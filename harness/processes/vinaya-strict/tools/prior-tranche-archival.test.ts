@@ -30,8 +30,11 @@ const allClosed = (slug = 'prior-tranche-v1', project = 'cli'): ActiveTrancheIss
   issues: [taskIssue(slug, 1, 'CLOSED', project), taskIssue(slug, 2, 'CLOSED', project)]
 })
 
+const noWait = async () => {}
+
 const deps = (tranches: ActiveTrancheIssues[] = [allClosed()]): PriorTrancheArchivalDeps => ({
-  activeTranches: async () => tranches
+  activeTranches: async () => tranches,
+  sleep: noWait
 })
 
 const unarchived = (slug: string): PriorTrancheArchivalFact => ({
@@ -45,7 +48,8 @@ describe('resolvePriorTrancheArchival — a failed read is unknown, never "no pr
     const result = await resolvePriorTrancheArchival(['cli'], 'x', REPO, {
       activeTranches: async () => {
         throw new Error('milestones unreachable')
-      }
+      },
+      sleep: noWait
     })
     expect(result.infraFailure).toContain('severity:infra')
     expect(result.infraFailure).toContain('active tranches')
@@ -57,7 +61,8 @@ describe('resolvePriorTrancheArchival — a failed read is unknown, never "no pr
     const result = await resolvePriorTrancheArchival(['cli'], 'x', REPO, {
       activeTranches: async () => {
         throw new Error('gh exploded')
-      }
+      },
+      sleep: noWait
     })
     expect(result.infraFailure).not.toContain('verify-dispatch')
   })
@@ -102,13 +107,89 @@ describe('resolvePriorTrancheArchival — answers when every read succeeds', () 
     const result = await resolvePriorTrancheArchival([], 'x', REPO, {
       activeTranches: async () => {
         throw new Error('must not be read')
-      }
+      },
+      sleep: noWait
     })
     expect(result).toEqual({ facts: [], infraFailure: null })
   })
 })
 
-describe('the default read lists each tranche label once and retries a failed read once', () => {
+describe('resolvePriorTrancheArchival — a blocker is confirmed by one more reading after a wait', () => {
+  const slug = 'prior-tranche-v1'
+  const stale = allClosed(slug)
+  const archivedNow: ActiveTrancheIssues[] = []
+
+  function sequence(readings: ActiveTrancheIssues[][]) {
+    const waits: number[] = []
+    let reads = 0
+    const d: PriorTrancheArchivalDeps = {
+      activeTranches: async () => readings[Math.min(reads++, readings.length - 1)]!,
+      sleep: async (ms) => {
+        waits.push(ms)
+      }
+    }
+    return { d, waits, reads: () => reads }
+  }
+
+  it('a stale first reading followed by a clean one yields no blocker after exactly one wait of fifteen seconds', async () => {
+    const s = sequence([[stale], archivedNow])
+    const result = await resolvePriorTrancheArchival(['cli'], 'x', REPO, s.d)
+    expect(result).toEqual({ facts: [{ project: 'cli', priorTrancheSlug: null, archived: false }], infraFailure: null })
+    expect(s.waits).toEqual([15_000])
+    expect(s.reads()).toBe(2)
+  })
+
+  it('a blocker read twice is returned after two reads and one wait', async () => {
+    const s = sequence([[stale], [stale]])
+    const result = await resolvePriorTrancheArchival(['cli'], 'x', REPO, s.d)
+    expect(result).toEqual({ facts: [unarchived(slug)], infraFailure: null })
+    expect(s.waits).toEqual([15_000])
+    expect(s.reads()).toBe(2)
+  })
+
+  it('a clean first reading reads once and never waits', async () => {
+    const s = sequence([archivedNow])
+    const result = await resolvePriorTrancheArchival(['cli'], 'x', REPO, s.d)
+    expect(result.facts).toEqual([{ project: 'cli', priorTrancheSlug: null, archived: false }])
+    expect(s.waits).toEqual([])
+    expect(s.reads()).toBe(1)
+  })
+
+  it('a failed first read is the infrastructure failure with no wait and no second read', async () => {
+    const waits: number[] = []
+    let reads = 0
+    const result = await resolvePriorTrancheArchival(['cli'], 'x', REPO, {
+      activeTranches: async () => {
+        reads++
+        throw new Error('reset')
+      },
+      sleep: async (ms) => {
+        waits.push(ms)
+      }
+    })
+    expect(result.infraFailure).toContain('severity:infra')
+    expect(result.facts).toEqual([])
+    expect(waits).toEqual([])
+    expect(reads).toBe(1)
+  })
+
+  it('a second reading that fails is the infrastructure failure, never a pass', async () => {
+    let reads = 0
+    const result = await resolvePriorTrancheArchival(['cli'], 'x', REPO, {
+      activeTranches: async () => {
+        if (reads++ === 0) return [stale]
+        throw new Error('reset')
+      },
+      sleep: noWait
+    })
+    expect(result.infraFailure).toContain('severity:infra')
+    expect(result.facts).toEqual([])
+  })
+})
+
+describe('the default read lists each tranche label once per reading and retries a failed read once', () => {
+  const noWaitDeps = (): PriorTrancheArchivalDeps => ({ ...defaultPriorTrancheArchivalDeps(), sleep: noWait })
+
   const MILESTONES = [
     { number: 1, title: 'prior-tranche-v1', description: 'Prior.', state: 'open' },
     { number: 2, title: 'other-tranche-v1', description: 'Other.', state: 'open' },
@@ -146,9 +227,9 @@ describe('the default read lists each tranche label once and retries a failed re
     return counts
   }
 
-  it('reads every active tranche label at most once in a whole resolution, candidates included, and no other', async () => {
+  it('reads every active tranche label once per reading, candidates included, and no other', async () => {
     mockForge()
-    const result = await resolvePriorTrancheArchival(['cli', 'sources', 'vinaya'], 'own-tranche-v1', REPO)
+    const result = await resolvePriorTrancheArchival(['cli', 'sources', 'vinaya'], 'own-tranche-v1', REPO, noWaitDeps())
     expect(result).toEqual({
       facts: [
         unarchived('prior-tranche-v1'),
@@ -163,15 +244,15 @@ describe('the default read lists each tranche label once and retries a failed re
         .filter((label) => label !== 'vinaya/tranche:planned-v1')
         .sort()
     )
-    for (const count of counts.values()) expect(count).toBe(1)
-    expect(mocked(ghApiGetAllPagesAsync)).toHaveBeenCalledTimes(2)
+    for (const count of counts.values()) expect(count).toBe(2)
+    expect(mocked(ghApiGetAllPagesAsync)).toHaveBeenCalledTimes(4)
   })
 
   it('a label read that fails once is retried once and the resolution still answers', async () => {
     mockForge('vinaya/tranche:prior-tranche-v1')
-    const result = await resolvePriorTrancheArchival(['cli'], 'own-tranche-v1', REPO)
+    const result = await resolvePriorTrancheArchival(['cli'], 'own-tranche-v1', REPO, noWaitDeps())
     expect(result).toEqual({ facts: [unarchived('prior-tranche-v1')], infraFailure: null })
-    expect(readsPerLabel().get('vinaya/tranche:prior-tranche-v1')).toBe(2)
+    expect(readsPerLabel().get('vinaya/tranche:prior-tranche-v1')).toBe(3)
   })
 
   it('a label read that fails twice is the infrastructure failure, never a pass', async () => {
@@ -184,7 +265,7 @@ describe('the default read lists each tranche label once and retries a failed re
       if (label === 'vinaya/tranche:label-only-v1') throw new Error('read: connection reset by peer')
       return ISSUES[label] ?? []
     })
-    const result = await resolvePriorTrancheArchival(['cli'], 'own-tranche-v1', REPO)
+    const result = await resolvePriorTrancheArchival(['cli'], 'own-tranche-v1', REPO, noWaitDeps())
     expect(result.facts).toEqual([])
     expect(result.infraFailure).toContain('severity:infra')
     expect(result.infraFailure).toContain('could not read the active tranches')

@@ -34,8 +34,11 @@ command refuses a snapshot that reaches the forge read limit because it may
 be incomplete. The batch holds the open tasks. Closed siblings still count
 as tranche members. The command refuses an empty batch and reports a cycle
 for each cyclic group of open tasks, unknown edge targets, and Issue
-rationale findings before writing a record. An open labeled Issue must have a
-task title. Qualify bare task-number edges with a tranche slug when its
+rationale findings before writing a record. An edge that names an Issue outside
+the tranche by its number (`#<n>`) is not unknown: the record keeps it. A bare
+task number that names no task of the tranche, or an edge qualified with
+another tranche's slug, is refused; the refusal says to write that Issue's
+number as `#<n>`. An open labeled Issue must have a task title. Qualify bare task-number edges with a tranche slug when its
 Milestone contains multiple tranches.
 
 ## Record and identity
@@ -78,7 +81,9 @@ code host reports it (or the Principal closed it by hand and the dispatch gate
 recognizes that), no Conflicts-with sibling has an open pull request or a run on
 this host, the task has no merged pull request and no cancellation, and a
 capacity slot is free. A closed Issue or a published run never counts as merged.
-A conflict declared on either task blocks both.
+A conflict declared on either task blocks both. A dependency on an Issue outside
+the batch waits until the code host reports that Issue closed as completed; a
+conflict with an outside Issue never holds a task.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (publishedRound !== null) return { kind: 'published' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return disposition === 'awaiting_ruling' ? 'principal' : 'operator' -->
@@ -199,6 +204,18 @@ every task is merged, 3 when any task is paused (a task waiting behind a paused
 sibling counts), and 4 when none is paused and any is cancelled. A batch that
 cannot move for any other reason exits 1 and names the tasks it is stuck on.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const EXITED_GRACE_MS = 10 * 60 * 1000 -->
+A task whose run reads as exited on this host does not end the batch at once: a
+run restarted in place, as when it widens its Surface, shows no live driver for a
+while. From the first such reading the batch keeps reading this host's run
+records on its tick for a grace of ten minutes and writes one line saying it
+waits for a driver and until when. When the record shows a live driver again
+within the grace, the batch reads the task as running, writes one line saying the
+run is live again and goes on. When the grace runs out and the task still reads as
+exited, the batch ends as for any paused task, with exit 3. A task that recovers
+and exits again starts a new grace. A pause for any other reason ends the batch
+at once. The batch only reads: it never starts or resumes the exited run.
+
 ## Merge
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest) continue -->
@@ -228,8 +245,11 @@ checks and commit statuses. Every required check and commit status has
 completed passing on the head. A check that is not required may be not passing
 only while it is queued or in progress, or when it was cancelled before any of
 its steps ran; one that failed, timed out, needed an action or was cancelled
-after a step ran blocks, as does a commit status that is not required and is
-not success or pending. The Principal's test plan wait check is judged like any
+after a step ran blocks. A commit status that is not required never blocks;
+one that is failing or in error lets the merge go ahead and is named as a
+warning in the line written for that merge step, whether the step merged, was
+ready to merge or waited for another reason. A required commit status that is
+not success blocks. The Principal's test plan wait check is judged like any
 other, so its open hold blocks. A failed workflow run of the head blocks,
 unless it has at least one check on the head and every one of that run's checks
 that is not passing is tolerated; the run is matched to its checks by check
@@ -251,7 +271,7 @@ again and starts the dependent tasks that became ready (see Continuation).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:return config?.factoryMode === true -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return resolveFactoryMode(loadTrustAnchorConfig(trustAnchor, { quiet: true })) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead, ...carried } -->
 Factory mode is the repository configuration key `factoryMode`, off when
 absent. It is read from the default branch's configuration only, as the
 Principal list is, so a pull request cannot turn it on for itself. With it off,

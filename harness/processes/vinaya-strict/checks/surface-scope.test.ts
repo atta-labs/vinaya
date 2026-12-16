@@ -710,6 +710,117 @@ describe('surface-scope — controller-generated output', () => {
       repo.cleanup()
     }
   })
+
+  it('commits the generator bytes though a pre-commit hook rewrites the staged output, and the proof exempts it', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 20\n')
+      const head = repo.commit('Feat(engine): change')
+      const hook = join(repo.root, '.git', 'hooks', 'pre-commit')
+      mkdirSync(dirname(hook), { recursive: true })
+      writeFileSync(hook, `#!/bin/sh\nprintf ' ' >> "${CORPUS_REL}"\ngit add -- "${CORPUS_REL}"\n`)
+      chmodSync(hook, 0o755)
+      const evidence: GeneratedOutputEvidence[] = []
+      expect(generate(repo, evidence)).toMatchObject({ ok: true, committed: { paths: [CORPUS_REL] } })
+      const tip = repo.git('rev-parse', 'HEAD').trim()
+      expect(repo.git('rev-parse', `${tip}^`).trim()).toBe(head)
+      expect(repo.git('rev-parse', `${tip}^{tree}`)).not.toBe(repo.git('rev-parse', `${head}^{tree}`))
+      expect(repo.git('show', `${tip}:${CORPUS_REL}`)).not.toEndWith(' ')
+      expect(repo.git('log', '-1', '--format=%B')).toContain('Vinaya-Generated-Output: loop-scenario-baseline')
+      const verified = exempt(repo, evidence)
+      expect(verified.refusals).toEqual([])
+      expect([...verified.exempt]).toEqual([CORPUS_REL])
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('removes an empty or byte-different commit, records no evidence and refuses by name, keeping other work', () => {
+    const wrongBytes = (git: (args: string[]) => string, args: string[]) => {
+      const at = args.indexOf('commit')
+      if (at < 0) return git(args)
+      writeFileSync(join(repoRoot(), CORPUS_REL), 'not the generator output\n')
+      git(['add', '--', CORPUS_REL])
+      return git(args)
+    }
+    const emptyCommit = (git: (args: string[]) => string, args: string[]) => {
+      const at = args.indexOf('commit')
+      if (at < 0) return git(args)
+      // A hook that rewrote the staged output back to the parent's bytes leaves exactly this: a commit with no change.
+      git(['reset', '-q', '--', CORPUS_REL])
+      return git([...args.slice(0, at), 'commit', '--allow-empty', '-m', 'empty'])
+    }
+    let current = ''
+    const repoRoot = (): string => current
+    for (const [name, wrap, why] of [
+      ['byte-different', wrongBytes, 'differ from the generator'],
+      ['empty', emptyCommit, 'changes no path']
+    ] as const) {
+      const repo = open()
+      current = repo.root
+      try {
+        repo.write(FIXTURE_LOOP_FILE, `export const a = 21 // ${name}\n`)
+        const head = repo.commit('Feat(engine): change')
+        repo.write('mine.txt', 'uncommitted developer work\n')
+        const evidence: GeneratedOutputEvidence[] = []
+        const made = produceGeneratedCommit({
+          worktree: repo.root,
+          commit: head,
+          config: { 'loop-scenario-baseline': [CORPUS_REL] },
+          git: (args) => wrap((a) => repo.git(...a), args),
+          recordEvidence: (e) => evidence.push(e)
+        })
+        const reason = made.ok ? '' : made.reason
+        expect(reason).toContain('generated-output refusal')
+        expect(reason).toContain(why)
+        expect(evidence).toEqual([])
+        expect(repo.git('rev-parse', 'HEAD').trim()).toBe(head)
+        expect(repo.git('show', `HEAD:${CORPUS_REL}`)).toBe(FIXTURE_CORPUS_TEXT)
+        expect(readFileSync(join(repo.root, CORPUS_REL), 'utf8')).toBe(FIXTURE_CORPUS_TEXT)
+        expect(readFileSync(join(repo.root, 'mine.txt'), 'utf8')).toBe('uncommitted developer work\n')
+      } finally {
+        repo.cleanup()
+      }
+    }
+  })
+
+  it('names a failed removal of a refused commit in the refusal and records no evidence', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 22\n')
+      const head = repo.commit('Feat(engine): change')
+      const evidence: GeneratedOutputEvidence[] = []
+      const made = produceGeneratedCommit({
+        worktree: repo.root,
+        commit: head,
+        config: { 'loop-scenario-baseline': [CORPUS_REL] },
+        git: (args) => {
+          if (args.includes('reset') && args.includes('--soft')) throw new Error('cannot move the branch')
+          if (args.includes('commit')) {
+            writeFileSync(join(repo.root, CORPUS_REL), 'not the generator output\n')
+            repo.git('add', '--', CORPUS_REL)
+          }
+          return repo.git(...args)
+        },
+        recordEvidence: (e) => evidence.push(e)
+      })
+      const reason = made.ok ? '' : made.reason
+      expect(reason).toContain('generated-output refusal')
+      expect(reason).toContain('removing it failed and it stays on the branch: cannot move the branch')
+      expect(evidence).toEqual([])
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  it('writes the package snapshot in the formatter form: the committed facts serialize to the committed file', () => {
+    const committed = readFileSync(join(REPO_ROOT, 'scripts/package-compat/snapshot.json'), 'utf8')
+    // Loaded by a computed path, as the other cases load the repository's scripts, so no import edge is added.
+    const { serializeSnapshot } = require(join(REPO_ROOT, 'scripts', 'package-compat', 'facts')) as {
+      serializeSnapshot: (snapshot: unknown, root: string) => string
+    }
+    expect(serializeSnapshot(JSON.parse(committed), REPO_ROOT)).toBe(committed)
+  })
 })
 
 // ── every enabled generator, against the real scratch-loading check ──────────

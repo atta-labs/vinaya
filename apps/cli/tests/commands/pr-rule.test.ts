@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { PRINCIPAL_RULING_MARKER } from '@harness/workflow/tools/legacy-markers'
+import { LOOP_PAUSED_MARKER, PRINCIPAL_RULING_MARKER } from '@harness/workflow/tools/legacy-markers'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
@@ -306,5 +306,98 @@ describe.each([
     expect(runCli([...args, '7a', '--kind', 'continue', '--file', plain], repo, path).status).toBe(1)
     expect(runCli([...args, '7', '--kind', 'continue', '--file', verdict], repo, path).status).toBe(1)
     expect(readFileSync(commentsLogPath, 'utf-8')).toBe('')
+  })
+})
+
+/**
+ * A `gh` stub for `task rule`'s pause-place read: `issue view` answers the
+ * Issue's comments and the pull requests that close it, `pr view <n>` answers
+ * that pull request's file (or fails when none is written), a comment call
+ * appends to the post log.
+ */
+function stubPausePlace(opts: { issue: unknown; prs: Record<number, unknown> }): {
+  path: Record<string, string>
+  postedLog: string
+} {
+  const dir = tempDir('task-rule-pause-')
+  const postedLog = join(dir, 'posted.log')
+  writeFileSync(postedLog, '')
+  writeFileSync(join(dir, 'issue.json'), JSON.stringify(opts.issue))
+  for (const [n, body] of Object.entries(opts.prs)) writeFileSync(join(dir, `pr-${n}.json`), JSON.stringify(body))
+  const config = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
+  const gh = join(dir, 'gh')
+  writeFileSync(
+    gh,
+    [
+      '#!/bin/sh',
+      `if [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${config}'; exit 0; fi`,
+      'if [ "$1" = "api" ] && [ "$2" = "user" ]; then echo daniboomerang; exit 0; fi',
+      `if [ "$1" = "issue" ] && [ "$2" = "view" ]; then cat "${dir}/issue.json"; exit 0; fi`,
+      'if [ "$1" = "pr" ] && [ "$2" = "view" ]; then',
+      `  if [ -f "${dir}/pr-$3.json" ]; then cat "${dir}/pr-$3.json"; exit 0; fi`,
+      '  echo "boom" >&2; exit 1',
+      'fi',
+      'if [ "$2" = "comment" ]; then',
+      `  echo "$1:$3" >> "${postedLog}"`,
+      '  echo "https://github.com/acme/widget/issues/7#issuecomment-1"',
+      '  exit 0',
+      'fi',
+      'exit 1',
+      ''
+    ].join('\n')
+  )
+  chmodSync(gh, 0o755)
+  return { path: { PATH: `${dir}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'acme/widget' }, postedLog }
+}
+
+describe('vinaya task rule — the pause place', () => {
+  const pause = (createdAt: string, spelling: 'current' | 'old' = 'current') => ({
+    body: `<!-- ${LOOP_PAUSED_MARKER[spelling]}:escalation -->\npaused`,
+    createdAt
+  })
+  const closing = [{ number: 12 }]
+  const run = (stub: { path: Record<string, string> }) => {
+    const repo = tempDir('task-rule-repo-')
+    const filePath = writeFixture(repo, 'ruling.md', 'Ruling text.\n')
+    return runCli(['task', 'rule', '7', '--kind', 'continue', '--file', filePath], repo, stub.path)
+  }
+
+  it('refuses naming the pull request and pr rule when the pull request holds the newest pause — nothing posted', () => {
+    const stub = stubPausePlace({
+      issue: { comments: [pause('2026-12-01T10:00:00Z')], closedByPullRequestsReferences: closing },
+      prs: { 12: { state: 'OPEN', comments: [pause('2026-12-02T10:00:00Z', 'old')] } }
+    })
+    const r = run(stub)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('PR 12')
+    expect(r.stderr).toContain('vinaya pr rule 12')
+    expect(readFileSync(stub.postedLog, 'utf-8')).toBe('')
+  })
+
+  it('posts on the Issue when the Issue holds the newest pause', () => {
+    const stub = stubPausePlace({
+      issue: { comments: [pause('2026-12-03T10:00:00Z')], closedByPullRequestsReferences: closing },
+      prs: { 12: { state: 'OPEN', comments: [pause('2026-12-02T10:00:00Z')] } }
+    })
+    expect(run(stub).status).toBe(0)
+    expect(readFileSync(stub.postedLog, 'utf-8')).toContain('issue:7')
+  })
+
+  it('posts on the Issue when no open pull request closes it, or the pull request is not open', () => {
+    const none = stubPausePlace({ issue: { comments: [pause('2026-12-01T10:00:00Z')] }, prs: {} })
+    expect(run(none).status).toBe(0)
+    const merged = stubPausePlace({
+      issue: { comments: [], closedByPullRequestsReferences: closing },
+      prs: { 12: { state: 'MERGED', comments: [pause('2026-12-02T10:00:00Z')] } }
+    })
+    expect(run(merged).status).toBe(0)
+  })
+
+  it('refuses and says to retry when a pull request read fails — nothing posted', () => {
+    const stub = stubPausePlace({ issue: { comments: [], closedByPullRequestsReferences: closing }, prs: {} })
+    const r = run(stub)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('Retry')
+    expect(readFileSync(stub.postedLog, 'utf-8')).toBe('')
   })
 })

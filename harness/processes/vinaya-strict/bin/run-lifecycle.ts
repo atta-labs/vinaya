@@ -1558,6 +1558,49 @@ function engineGit(root: string, transportEnv: NodeJS.ProcessEnv, ...args: strin
   ).trim()
 }
 
+const DIRTY_PATHS_NAMED = 5
+
+function describeDirtyPaths(paths: readonly string[]): string {
+  const named = paths.slice(0, DIRTY_PATHS_NAMED).map((path) => JSON.stringify(path))
+  const more = paths.length - named.length
+  return more > 0 ? `${named.join(', ')} and ${more} more` : named.join(', ')
+}
+
+/**
+ * The paths that make the source checkout dirty, from `git status --porcelain=v1 -z` output: every tracked change,
+ * every untracked file at the root, and every untracked file whose top-level directory holds a tracked file. An
+ * untracked file under a top-level directory with no tracked file is not reachable by the Engine's imports or
+ * directory readers, so it is left out. `listTracked` is only read when an untracked path sits under a directory.
+ */
+function dirtyEnginePaths(status: string, listTracked: () => string): string[] {
+  const entries = status.split('\0').filter((entry) => entry !== '')
+  const changed: string[] = []
+  const untracked: string[] = []
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index] as string
+    if (entry.startsWith('?? ')) {
+      untracked.push(entry.slice(3))
+      continue
+    }
+    // The command's output is trimmed, which can drop the first entry's leading status space.
+    const match = /^ ?([A-Z!?][ A-Z!?]?) (.*)$/s.exec(entry)
+    changed.push(match?.[2] ?? entry)
+    // A rename or copy is followed by its origin path as a separate entry.
+    if (match?.[1]?.includes('R') || match?.[1]?.includes('C')) index++
+  }
+  let trackedTops: Set<string> | undefined
+  const holdsTracked = (path: string): boolean => {
+    trackedTops ??= new Set(
+      listTracked()
+        .split('\0')
+        .filter((tracked) => tracked.includes('/'))
+        .map((tracked) => tracked.slice(0, tracked.indexOf('/')))
+    )
+    return trackedTops.has(path.slice(0, path.indexOf('/')))
+  }
+  return [...changed, ...untracked.filter((path) => !path.includes('/') || holdsTracked(path))]
+}
+
 /** Inspect loaded source without consulting the driver's repository config or refreshing its index. */
 export function cleanEngineRevision(root: string): string {
   const metadata = join(root, '.git')
@@ -1588,8 +1631,11 @@ export function cleanEngineRevision(root: string): string {
         `--work-tree=${root}`,
         ...args
       )
-    if (git('status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=all') !== '')
-      throw new Error('the Engine source checkout is dirty')
+    const offending = dirtyEnginePaths(
+      git('status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'),
+      () => git('ls-files', '-z')
+    )
+    if (offending.length > 0) throw new Error(`the Engine source checkout is dirty: ${describeDirtyPaths(offending)}`)
     if (
       git('ls-files', '-v', '-z')
         .split('\0')
