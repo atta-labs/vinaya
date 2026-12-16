@@ -34,8 +34,11 @@ command refuses a snapshot that reaches the forge read limit because it may
 be incomplete. The batch holds the open tasks. Closed siblings still count
 as tranche members. The command refuses an empty batch and reports a cycle
 for each cyclic group of open tasks, unknown edge targets, and Issue
-rationale findings before writing a record. An open labeled Issue must have a
-task title. Qualify bare task-number edges with a tranche slug when its
+rationale findings before writing a record. An edge that names an Issue outside
+the tranche by its number (`#<n>`) is not unknown: the record keeps it. A bare
+task number that names no task of the tranche, or an edge qualified with
+another tranche's slug, is refused; the refusal says to write that Issue's
+number as `#<n>`. An open labeled Issue must have a task title. Qualify bare task-number edges with a tranche slug when its
 Milestone contains multiple tranches.
 
 ## Record and identity
@@ -78,7 +81,9 @@ code host reports it (or the Principal closed it by hand and the dispatch gate
 recognizes that), no Conflicts-with sibling has an open pull request or a run on
 this host, the task has no merged pull request and no cancellation, and a
 capacity slot is free. A closed Issue or a published run never counts as merged.
-A conflict declared on either task blocks both.
+A conflict declared on either task blocks both. A dependency on an Issue outside
+the batch waits until the code host reports that Issue closed as completed; a
+conflict with an outside Issue never holds a task.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (publishedRound !== null) return { kind: 'published' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return disposition === 'awaiting_ruling' ? 'principal' : 'operator' -->

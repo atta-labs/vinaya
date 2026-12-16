@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type GhIssue, LABELED_ISSUE_LIMIT } from '@harness/kernel/adapters/code-host/github/gh'
 import { checkedTrancheSnapshot } from '@harness/workflow/tools/task-contract/forge/derive-from-forge'
+import { type ForgeTaskReading, gatherBatchSnapshot } from './batch-controller'
+import { decideBatch, NO_RUN } from './batch-eligibility'
 import { batchRecordPath } from './batch-record'
 import { startBatch } from './batch-start'
 
@@ -75,6 +77,50 @@ test('records only open tasks, keeping edges to closed siblings and resolving Is
     { id: '3', issue: 103, dependsOn: [], conflictsWith: [] }
   ])
   expect(JSON.parse(readFileSync(batchRecordPath(runtimeDir, scope), 'utf8'))).toEqual(record)
+})
+
+test('records edges to Issues outside the tranche and reads them on each snapshot', async () => {
+  const source = sourceFor([issue(1, rationale('#900', '#901'))])
+  const record = await startBatch(input, { source, runtimeDir, repo })
+  expect(record.tasks).toEqual([{ id: '1', issue: 101, dependsOn: ['#900'], conflictsWith: ['#901'] }])
+
+  const outsideClosed = { value: false }
+  const asked: number[] = []
+  const readDeps = {
+    runtimeDir,
+    repo,
+    readForge: async (_: unknown, tasks: readonly { id: string }[]) =>
+      new Map<string, ForgeTaskReading>(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])),
+    readOutsideMerged: async (outside: number) => {
+      asked.push(outside)
+      return outside === 900 && outsideClosed.value
+    },
+    readRun: () => NO_RUN,
+    launchedProcessAlive: () => false,
+    engineRunInFlight: () => false
+  }
+  const dispositionOfTask = async () => {
+    const { snapshot } = await gatherBatchSnapshot(record, readDeps)
+    return decideBatch(snapshot).find(({ id }) => id === '1')?.disposition
+  }
+
+  expect(await dispositionOfTask()).toEqual({ kind: 'waiting_dependency', unmerged: ['#900'] })
+  outsideClosed.value = true
+  expect(await dispositionOfTask()).toMatchObject({ kind: 'ready' })
+  // The outside conflict never held the task in either reading.
+  expect(asked).toContain(900)
+})
+
+test('refuses a bare number naming no task and a slug-qualified edge into another tranche, advising the number form', async () => {
+  const bare = sourceFor([issue(1, rationale('99'))])
+  await expect(startBatch(input, { source: bare, runtimeDir, repo })).rejects.toThrow(
+    'Depends-on names 99, which tranche published-plan does not have'
+  )
+  const qualified = sourceFor([issue(1, rationale('other-plan 4', 'other-plan 5'))])
+  await expect(startBatch(input, { source: qualified, runtimeDir, repo })).rejects.toThrow(
+    /Depends-on names other-plan 4.*write its number as #4[\s\S]*Conflicts-with names other-plan 5.*write its number as #5/
+  )
+  expect(() => readFileSync(batchRecordPath(runtimeDir, scope))).toThrow(/ENOENT/)
 })
 
 test('refuses capacity above the configured maximum before reading the forge', async () => {

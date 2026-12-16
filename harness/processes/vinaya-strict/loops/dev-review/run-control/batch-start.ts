@@ -95,9 +95,14 @@ function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTranche
   )
 
   for (const { from, to, kind } of graph.unknownEdges) {
+    const ref = classifyEdge(to, tranche)
+    // An Issue named by its number is a published Issue outside the tranche; it stays on the recorded edge.
+    if (ref?.kind === 'issue') continue
     const field = kind === 'depends-on' ? 'Depends-on' : 'Conflicts-with'
+    const advice =
+      ref?.kind === 'other-tranche' ? `. To name an Issue of another tranche, write its number as #${ref.number}` : ''
     findings.push(
-      `task ${byIssue.get(from)?.id} (Issue ${from}): ${field} names ${to}, which tranche ${tranche} does not have`
+      `task ${byIssue.get(from)?.id} (Issue ${from}): ${field} names ${to}, which tranche ${tranche} does not have${advice}`
     )
   }
 
