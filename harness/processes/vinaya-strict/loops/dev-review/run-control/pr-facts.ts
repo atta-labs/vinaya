@@ -41,6 +41,7 @@ import {
 import { COMMENT_MARKER_PREFIX_PATTERN } from '@harness/workflow/tools/legacy-markers'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { parseDeveloperRoundMarker } from '@harness/workflow/tools/task-contract/review-status'
+import { isBoundToPatch } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import {
   MAX_RETURNED_TEXT_CHARS,
   type TaskPrCheck,
@@ -662,14 +663,27 @@ export function summarizeChecks(
   return outcomes.every((outcome) => outcome === 'pass') ? 'green' : 'red'
 }
 
-/** A verdict this pull request cast on THIS head, or `null` — a verdict bound to another head (or to none) says nothing about the head a reader is looking at. */
+/**
+ * A verdict this pull request cast on THIS head, or `null` — a verdict bound to another head (or to none) says nothing about the head a reader is looking at.
+ *
+ * Without `patchIdOf` the verdict binds by the exact head only. With it, the review gate's own binding decides
+ * (`isBoundToPatch`): the exact head first, then an equal own patch identity between the judged head and this one,
+ * so a head that only merges the default branch keeps the verdicts. A patch identity that cannot be read is never a match.
+ */
 function verdictOnHead(
   verdicts: readonly TaskPrVerdict[],
   role: TaskPrVerdict['role'],
-  head: string | null
+  head: string | null,
+  patchIdOf?: (sha: string) => string | null
 ): string | null {
   if (head === null) return null
-  const found = verdicts.find((verdict) => verdict.role === role && verdict.judgedHead === head)
+  const found = verdicts.find(
+    (verdict) =>
+      verdict.role === role &&
+      (patchIdOf === undefined
+        ? verdict.judgedHead === head
+        : verdict.judgedHead === head || isBoundToPatch({ headSha: verdict.judgedHead }, head, patchIdOf))
+  )
   return found ? found.value : null
 }
 
@@ -690,7 +704,8 @@ export function taskPrFactsFrom(
   nodes: readonly RollupNode[],
   comments: readonly PrComment[],
   allowlist: readonly string[],
-  workflowRuns?: readonly RestWorkflowRun[] | null
+  workflowRuns?: readonly RestWorkflowRun[] | null,
+  patchIdOf?: (sha: string) => string | null
 ): TaskPrFacts {
   // Check runs only, before anything else reads a name or a conclusion — see
   // `isCheckRun` for the green gate a commit status could otherwise claim.
@@ -713,8 +728,8 @@ export function taskPrFactsFrom(
     head,
     ci: summarizeChecks(mechanical, workflowRuns),
     gate: gate === null ? null : summarizeChecks(toChecks([gate], () => null)),
-    codeReview: verdictOnHead(review.verdicts, 'code-review', head),
-    security: verdictOnHead(review.verdicts, 'security', head)
+    codeReview: verdictOnHead(review.verdicts, 'code-review', head, patchIdOf),
+    security: verdictOnHead(review.verdicts, 'security', head, patchIdOf)
   }
 }
 
@@ -808,7 +823,8 @@ export function readTaskPrFacts(
   pr: number,
   allowlist: readonly string[],
   fetchPayload: (pr: number) => string = fetchPrFactsPayload,
-  fetchWorkflowRuns: (head: string | null) => RestWorkflowRun[] | null = fetchPrWorkflowRuns
+  fetchWorkflowRuns: (head: string | null) => RestWorkflowRun[] | null = fetchPrWorkflowRuns,
+  patchIdOf?: (sha: string) => string | null
 ): TaskPrRead | null {
   // Checked HERE, before the number reaches an argument list — the same guard
   // `readPrComments` (`task-status-history.ts`) states at the identical
@@ -843,7 +859,8 @@ export function readTaskPrFacts(
         nodes,
         comments,
         allowlist,
-        fetchWorkflowRuns(parsed.headRefOid ?? null)
+        fetchWorkflowRuns(parsed.headRefOid ?? null),
+        patchIdOf
       ),
       comments
     }
