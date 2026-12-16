@@ -8,7 +8,9 @@ import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import {
+  composeVibeBody,
   liveMarkCommand,
+  readShortRecord,
   runVibeShip,
   VIBE_WORKFLOW,
   type VibeShipDeps,
@@ -799,5 +801,34 @@ describe('vibe ship --approve on a branch that moved forward', () => {
     const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('no longer descends')
+  })
+})
+
+describe('vibe ship composes one Boundary even when the Planner wrote its own sections', () => {
+  it('keeps the account and drops the Planner Project, headings, Surface lines, pins and Out clause', () => {
+    const record = readShortRecord({
+      title: 'Fix(planner): A Boundary pins a path',
+      labels: ['vinaya/vibe'],
+      body: [
+        '**Project:** vinaya',
+        '',
+        '## Objectives',
+        '',
+        'O1. A Boundary pins the path.',
+        '',
+        '## Surface',
+        '',
+        'in: src/lib',
+        'out: —',
+        '',
+        '**Boundary** — The reader dropped the path. Pinned files: `src/lib/a.ts`. Out: `src/other`.'
+      ].join('\n')
+    })
+    expect(record.summary).toBe('The reader dropped the path.')
+    expect(record.objectives).toEqual(['A Boundary pins the path.'])
+    const body = composeVibeBody({ record, registry: [{ name: 'app', path: '.' }], changed: ['src/lib/a.ts'] })
+    expect(body.match(/\*\*Boundary\*\*/g)).toHaveLength(1)
+    expect(body).toContain('**Boundary** — The reader dropped the path. Pinned files: `src/lib/a.ts`.')
+    expect(body).not.toContain('Out:')
   })
 })
