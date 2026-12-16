@@ -13,7 +13,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readdirSync } from 'node:fs'
 import { processLocalCopyPlace } from '@harness/kernel/log/log-sink.js'
-import { ATTRIBUTE_NAMES, type OtelRecord, readOtlpDocument, SPAN_NAMES, traceIdFor } from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES, SPAN_NAMES } from '@attalabs/vinaya-log-sdk/catalogue'
+import { type OtelRecord, readOtlpDocument } from '@attalabs/vinaya-log-sdk/reader'
+import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import {
   openOutputTee,
   timeoutWarningLeadMs,

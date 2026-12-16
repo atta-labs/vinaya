@@ -1,8 +1,8 @@
 # Statistics — the run summary
 
-`summarizeRun(records)` in `harness/kernel/telemetry/statistics/summary.ts` turns one run's OpenTelemetry records, as the Log SDK's reader returns them (`OtelRecord`), into one `RunSummary`. It is a pure function: no I/O, no clock. It reads a folder or a server nowhere, keeps nothing, and answers no question; each of those is another module's work. A run is one trace, never keyed by its work reference, so two runs of one task are two summaries.
+`summarizeRun(records)` in `harness/kernel/telemetry/statistics/summary.ts` turns one run's OpenTelemetry records, as the Log SDK's reader entry, `@attalabs/vinaya-log-sdk/reader`, returns them (`OtelRecord`), into one `RunSummary`. It is a pure function: no I/O, no clock. It reads a folder or a server nowhere, keeps nothing, and answers no question; each of those is another module's work. A run is one trace, never keyed by its work reference, so two runs of one task are two summaries.
 
-Every name below is read through the Log SDK catalogue (`packages/log-sdk/src/contract/catalogue.ts`: `SPAN_NAMES`, `EVENT_NAMES`, `ATTRIBUTE_NAMES`), so a renamed attribute fails the typecheck instead of reading unknown. The summary holds counts, check names, seats, models and versions only: no prompt, reply, finding text or finding place.
+Every name below is read through the Log SDK catalogue entry, `@attalabs/vinaya-log-sdk/catalogue` (source `packages/log-sdk/src/contract/catalogue.ts`: `SPAN_NAMES`, `EVENT_NAMES`, `ATTRIBUTE_NAMES`), so a renamed attribute fails the typecheck instead of reading unknown. The summary holds counts, check names, seats, models and versions only: no prompt, reply, finding text or finding place.
 
 ## The unknown rule
 

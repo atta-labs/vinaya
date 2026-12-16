@@ -13,16 +13,9 @@
  * that names its task.
  */
 
-import {
-  ATTRIBUTE_NAMES as A,
-  EVENT_NAMES as E,
-  identityOf,
-  type NarratableRecord,
-  narrate as narrateRecord,
-  type OtelRecord,
-  SPAN_NAMES as S,
-  type SeatNames
-} from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
+import { identityOf, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { type NarratableRecord, narrate as narrateRecord, type SeatNames } from '@attalabs/vinaya-log-sdk/narration'
 import { reasonWaitsOn } from '@harness/kernel/log/client/narration'
 import { emptyRecordMemory, isStage, rememberAgent, translateRecord } from '../record-lines'
 import {

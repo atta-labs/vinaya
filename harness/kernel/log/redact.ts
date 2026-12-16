@@ -1,1 +1,1 @@
-export { redact } from '@attalabs/vinaya-log-sdk'
+export { redact } from '@attalabs/vinaya-log-sdk/contract'

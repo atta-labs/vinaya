@@ -17,7 +17,7 @@ import {
   CLAUDE_STOP_HOOK_SCRIPT_PATH,
   logHookCommand
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
-import { CLAUDE_CODE_EVENTS } from '@attalabs/vinaya-log-sdk'
+import { CLAUDE_CODE_EVENTS } from '@attalabs/vinaya-log-sdk/hooks'
 
 type Settings = { hooks: Record<string, { hooks: { command: string }[] }[]> } & Record<string, unknown>
 const commandsFor = (settings: Settings, event: string): string[] =>

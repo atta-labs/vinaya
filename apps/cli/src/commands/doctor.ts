@@ -60,7 +60,7 @@ import {
   CODEX_HOOKS_PATH,
   holdsLogSdkSource
 } from '@harness/workflow/integration/claude-stop-hook-emitter.js'
-import { inspectCommandHook } from '@attalabs/vinaya-log-sdk'
+import { inspectCommandHook } from '@attalabs/vinaya-log-sdk/hooks'
 import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-command-emitter.js'
 import { type DoctrineSource, resolveDoctrineRootInfo } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'

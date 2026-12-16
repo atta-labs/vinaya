@@ -46,7 +46,7 @@ import {
   reconcileGhComment
 } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import { writePersonAnswered, writePersonAsked } from '@harness/kernel/log/outside-log.js'
-import { spanIdFor } from '@attalabs/vinaya-log-sdk'
+import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import {
   isRateLimitPauseDetail,
   isUsageLimitPauseDetail,

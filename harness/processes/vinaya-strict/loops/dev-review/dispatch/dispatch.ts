@@ -95,7 +95,7 @@ import {
 import type { TranscriptSummary } from '@harness/kernel/adapters/agents/claude-code/transcript-summary'
 import type { Role, RoleAttemptOutcome } from '@harness/kernel/log/schema'
 import { drainLogSpool } from '@harness/kernel/log/log-sink.js'
-import type { LogHandle } from '@attalabs/vinaya-log-sdk'
+import type { LogHandle } from '@attalabs/vinaya-log-sdk/writer'
 import { type AgentTurn, reviewInputVersions, runRecorder } from '@harness/kernel/log/run-recorder.js'
 import { createVinayaLogSink } from '@harness/workflow/integration/log/log-sink-factory.js'
 // The command line installs the process's sink factory through the dispatch module it already loads.

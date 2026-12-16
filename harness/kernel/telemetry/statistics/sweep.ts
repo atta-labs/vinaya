@@ -18,7 +18,9 @@
  */
 
 import { execFile } from 'node:child_process'
-import { EVENT_NAMES as E, latestOpenStart, type OtelRecord, type SweptRun } from '@attalabs/vinaya-log-sdk'
+import { EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk/catalogue'
+import { latestOpenStart, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import type { SweptRun } from '@attalabs/vinaya-log-sdk/writer'
 import { type CollectServer, readRunRecords } from './collect'
 import { createStatisticsStore } from './store'
 import { forgeFact, type RunSummary } from './summary'

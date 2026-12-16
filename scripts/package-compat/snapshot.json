@@ -1583,6 +1583,113 @@
             ]
           }
         },
+        "./forge": {
+          "symbols": ["Gh", "RunSync", "SyncOptions", "syncForge"],
+          "runtimeExports": ["syncForge"],
+          "declarations": {
+            "Gh": ["type Gh = (args: readonly string[]) => string | undefined;"],
+            "RunSync": ["type RunSync = { runId: string; pr?: number; wrote: string[]; };"],
+            "SyncOptions": [
+              "type SyncOptions = { /** The local copy's folder for this repository, where the runs' records are. */ folder: string; repoRoot: string; /** `owner/repo`; without it the forge cannot be asked and nothing is written. */ repository?: string; /** Sync this run only; by default every run in the folder that recorded a branch. */ runId?: string; gh?: Gh; now?: () => number; /** Opens the handle a run's forge records are written through; the SDK's `connect` by default. */ open?: (runId: string, workRef: string, onError: () => void, workflow?: string) => LogHandle; };"
+            ],
+            "syncForge": ["function syncForge(options: SyncOptions): Promise<RunSync[]>;"]
+          }
+        },
+        "./hooks": {
+          "symbols": [
+            "CLAUDE_CODE_COMMAND",
+            "CLAUDE_CODE_EVENTS",
+            "CODEX_COMMAND",
+            "CODEX_EVENTS",
+            "CODEX_HOOKS_FILE",
+            "CODEX_TRUST_STEPS",
+            "CommandHook",
+            "HookEventState",
+            "inspectCommandHook",
+            "logHookHost",
+            "mergeCommandHooks"
+          ],
+          "runtimeExports": [
+            "CLAUDE_CODE_COMMAND",
+            "CLAUDE_CODE_EVENTS",
+            "CODEX_COMMAND",
+            "CODEX_EVENTS",
+            "CODEX_HOOKS_FILE",
+            "CODEX_TRUST_STEPS",
+            "inspectCommandHook",
+            "logHookHost",
+            "mergeCommandHooks"
+          ],
+          "declarations": {
+            "CLAUDE_CODE_COMMAND": ["const CLAUDE_CODE_COMMAND = \"vinaya-log hook claude-code\""],
+            "CLAUDE_CODE_EVENTS": [
+              "const CLAUDE_CODE_EVENTS: readonly [\"SessionStart\", \"SessionEnd\", \"SubagentStart\", \"SubagentStop\", \"PreToolUse\", \"PostToolUse\", \"PostToolUseFailure\", \"Stop\"]"
+            ],
+            "CODEX_COMMAND": ["const CODEX_COMMAND = \"vinaya-log hook codex\""],
+            "CODEX_EVENTS": [
+              "const CODEX_EVENTS: readonly [\"SessionStart\", \"UserPromptSubmit\", \"SubagentStart\", \"SubagentStop\", \"PreToolUse\", \"PostToolUse\", \"PostModelRequest\", \"Stop\"]"
+            ],
+            "CODEX_HOOKS_FILE": ["const CODEX_HOOKS_FILE: string"],
+            "CODEX_TRUST_STEPS": [
+              "const CODEX_TRUST_STEPS: readonly [\"Codex runs them only in a trusted project, once you trust the hooks: start `codex` in this project,\", \"accept the trust prompt, then review and trust the hooks with /hooks.\"]"
+            ],
+            "CommandHook": ["type CommandHook = { command: string; events: readonly string[]; timeout?: number; };"],
+            "HookEventState": [
+              "type HookEventState = { event: string; state: 'current'; } | { event: string; state: 'other'; found: string; } | { event: string; state: 'duplicate'; count: number; } | { event: string; state: 'missing'; };"
+            ],
+            "inspectCommandHook": [
+              "function inspectCommandHook(text: string, hook: CommandHook, label: string): { ok: true; events: HookEventState[]; } | { ok: false; message: string; };"
+            ],
+            "logHookHost": ["function logHookHost(command: string): 'claude-code' | 'codex' | undefined;"],
+            "mergeCommandHooks": [
+              "function mergeCommandHooks(text: string | undefined, wanted: readonly CommandHook[], label: string): { ok: true; content: string | undefined; } | { ok: false; message: string; };"
+            ]
+          }
+        },
+        "./ids": {
+          "symbols": ["RunIdGenerator", "SpanParent", "createRunIdGenerator", "spanIdFor", "traceIdFor"],
+          "runtimeExports": ["createRunIdGenerator", "spanIdFor", "traceIdFor"],
+          "declarations": {
+            "RunIdGenerator": ["type RunIdGenerator = ReturnType<typeof createRunIdGenerator>;"],
+            "SpanParent": ["type SpanParent = { traceId: string; spanId: string; };"],
+            "createRunIdGenerator": [
+              "function createRunIdGenerator(runId: string): { generateTraceId(): string; generateSpanId(): string; useNextSpanId(id: string | undefined): void; };"
+            ],
+            "spanIdFor": ["function spanIdFor(runId: string, key: string): string;"],
+            "traceIdFor": ["function traceIdFor(runId: string): string;"]
+          }
+        },
+        "./narration": {
+          "symbols": [
+            "NARRATION_KINDS",
+            "NarratableRecord",
+            "NarrationKind",
+            "NarrationLine",
+            "SeatNames",
+            "narrate",
+            "reasonWaitsOn"
+          ],
+          "runtimeExports": ["NARRATION_KINDS", "narrate", "reasonWaitsOn"],
+          "declarations": {
+            "NARRATION_KINDS": [
+              "const NARRATION_KINDS: readonly [\"starting\", \"working\", \"done\", \"failed\", \"waiting\", \"paused\", \"blocked\", \"information\"]"
+            ],
+            "NarratableRecord": [
+              "type NarratableRecord = { kind: string; name: string; startTime: string | null; time: string; attributes: Readonly<Record<string, unknown>>; };"
+            ],
+            "NarrationKind": ["type NarrationKind = (typeof NARRATION_KINDS)[number];"],
+            "NarrationLine": ["type NarrationLine = { kind: NarrationKind; text: string; };"],
+            "SeatNames": [
+              "type SeatNames = Readonly<Record<string, string | { reading: string; reviews?: boolean; }>>;"
+            ],
+            "narrate": [
+              "function narrate(record: unknown, seatNames?: SeatNames, earlier?: readonly unknown[]): NarrationLine | null;"
+            ],
+            "reasonWaitsOn": [
+              "function reasonWaitsOn(reasonCode: string | null, fallbackReason?: string | null): 'person' | 'loop' | null;"
+            ]
+          }
+        },
         "./package.json": {
           "symbols": [],
           "runtimeExports": [
@@ -1606,6 +1713,331 @@
             "version"
           ],
           "declarations": {}
+        },
+        "./reader": {
+          "symbols": [
+            "AttributeValue",
+            "Attributes",
+            "FolderSourceOptions",
+            "LineProblem",
+            "LineReader",
+            "LineResult",
+            "Ordered",
+            "OtelRecord",
+            "OtlpPage",
+            "OtlpSourceOptions",
+            "OtlpSupplier",
+            "ReadGap",
+            "Reader",
+            "ReaderOptions",
+            "ReaderUpdate",
+            "RecordKind",
+            "RecordSource",
+            "SourceBatch",
+            "SourceProblem",
+            "agentSpanIdFor",
+            "applyTrust",
+            "createFolderSource",
+            "createLineReader",
+            "createOrdering",
+            "createOtlpSource",
+            "createReader",
+            "identityOf",
+            "latestOpenStart",
+            "readOtlpDocument"
+          ],
+          "runtimeExports": [
+            "agentSpanIdFor",
+            "applyTrust",
+            "createFolderSource",
+            "createLineReader",
+            "createOrdering",
+            "createOtlpSource",
+            "createReader",
+            "identityOf",
+            "latestOpenStart",
+            "readOtlpDocument"
+          ],
+          "declarations": {
+            "AttributeValue": [
+              "type AttributeValue = string | number | boolean | null | AttributeValue[] | { [key: string]: AttributeValue; };"
+            ],
+            "Attributes": ["type Attributes = Readonly<Record<string, AttributeValue>>;"],
+            "FolderSourceOptions": [
+              "type FolderSourceOptions = { /** The Log folder holding the local copy's files. */ folder: string; /** The run whose files are read. */ runId: string; name?: string; /** Defaults to `false`: the local copy is the SDK's own. */ foreign?: boolean; home?: string; /** Runs after the folder is listed and before any file is opened; a test's way to let a writer move in between. */ afterListing?: () => void | Promise<void>; /** The caller already resolved the folder and expects it to remain at this path. */ canonicalFolder?: boolean; };"
+            ],
+            "LineProblem": [
+              "type LineProblem = { reason: 'not_json' | 'not_a_log_line' | 'unknown_version' | 'invalid_earlier_line' | 'conversion_failed'; detail: string; };"
+            ],
+            "LineReader": [
+              "type LineReader = { /** One stored line: an OTLP traces or logs document, or an earlier-format line. Never throws. */ readLine(line: string): LineResult; /** One OTLP traces or logs document already parsed. `null` when the value is neither. */ readDocument(document: unknown): OtelRecord[] | null; };"
+            ],
+            "LineResult": ["type LineResult = { records: OtelRecord[]; problem: LineProblem | null; };"],
+            "Ordered": ["type Ordered = { ready: OtelRecord[]; gaps: ReadGap[]; duplicates: number; };"],
+            "OtelRecord": [
+              "type OtelRecord = { kind: RecordKind; traceId: string; spanId: string; /** The parent span's id; `null` for a root span and for every event. */ parentSpanId: string | null; name: string; /** A span's start; `null` for an event. */ startTime: string | null; /** A span's end, or an event's time. */ time: string; attributes: Attributes; resource: Attributes; /** The writer's sequence number; `null` when the record carries none. */ seq: number | null; writerId: string | null; /** An event's identity as its writer stamped it; `null` when it states none. */ eventId: string | null; provenance: RecordProvenance; /** The name of the source the record came from. */ source: string; };"
+            ],
+            "OtlpPage": ["type OtlpPage = { documents: readonly unknown[]; cursor?: string | undefined; };"],
+            "OtlpSourceOptions": [
+              "type OtlpSourceOptions = { name: string; supply: OtlpSupplier; /** * Whether another tool wrote what the supplier hands. Defaults to `true`: * a record's own claim of `governed` is trusted only from a source the * caller says is the Log's own. */ foreign?: boolean; home?: string; };"
+            ],
+            "OtlpSupplier": ["type OtlpSupplier = (cursor: string | undefined) => Promise<OtlpPage>;"],
+            "ReadGap": [
+              "type ReadGap = { kind: 'sequence' | 'file_missing' | 'unreadable_line' | 'unrecognised_document' | 'source_unavailable' | 'contract'; writerId: string | null; place: string; detail: string; };"
+            ],
+            "Reader": [
+              "type Reader = { /** One read of the source from the reader's position. */ pull(): Promise<ReaderUpdate>; /** One read, then everything still held is handed and every missing number reported. */ readAll(): Promise<ReaderUpdate>; /** Reads again and again, handing each update that holds a record or a gap, until stopped. */ follow(options?: { intervalMs?: number; signal?: AbortSignal; }): AsyncGenerator<ReaderUpdate, void>; /** The started events whose span has not arrived. */ openSpans(): OtelRecord[]; position(): string | undefined; };"
+            ],
+            "ReaderOptions": [
+              "type ReaderOptions = { /** First expected sequence for each writer when reading from the beginning. */ firstSequence?: number; /** Where to read on from; omitted reads from the start. */ position?: string; /** The caller's home directory, shortened to `~` in strings. */ home?: string; /** Reads that may leave a record held behind a missing number before the number is reported as a gap. */ patience?: number; };"
+            ],
+            "ReaderUpdate": [
+              "type ReaderUpdate = { /** Records ready now: redacted, deduplicated, each writer's in its own order, writers interleaved by time. */ records: OtelRecord[]; gaps: ReadGap[]; /** The position to keep: pass it as `position` to read on after a restart. */ position: string | undefined; };"
+            ],
+            "RecordKind": ["type RecordKind = 'span' | 'started' | 'event';"],
+            "RecordSource": [
+              "interface RecordSource { /** Names the source on every record it hands. */ readonly name: string; /** Whether another tool wrote what it hands: a foreign source's records are all `reported`. */ readonly foreign: boolean; read(position?: string): Promise<SourceBatch>; }"
+            ],
+            "SourceBatch": [
+              "type SourceBatch = { records: OtelRecord[]; problems: SourceProblem[]; /** Opaque. The caller keeps it and passes it to the next `read`, also after a restart. */ position: string | undefined; };"
+            ],
+            "SourceProblem": [
+              "type SourceProblem = Omit<ReadGap, 'kind'> & { kind: Exclude<ReadGap['kind'], 'sequence'>; };"
+            ],
+            "agentSpanIdFor": ["function agentSpanIdFor(runId: string, effectId: string): string;"],
+            "applyTrust": [
+              "function applyTrust(record: OtelRecord, options: { foreign: boolean; home?: string; }): OtelRecord;"
+            ],
+            "createFolderSource": ["function createFolderSource(options: FolderSourceOptions): RecordSource;"],
+            "createLineReader": [
+              "function createLineReader(source: string, options?: { home?: string; }): LineReader;"
+            ],
+            "createOrdering": [
+              "function createOrdering(options?: { patience?: number; fromStart?: boolean; firstSequence?: number; remember?: number; maxHeld?: number; /** * Withholds a record that is ready to leave, reporting the gap it returns. * The record still takes its place in its writer's sequence, so the * records around it are not held behind a number that never comes. */ withhold?: (record: OtelRecord) => ReadGap | null; }): { /** Takes the records a source just read; returns those now ready, in order. */ push: (records: OtelRecord[]) => Ordered; /** Ends the run's reading: every held record leaves and every missing number is reported. */ flush: () => Ordered; /** The started events whose span has not arrived. */ openSpans: () => OtelRecord[]; };"
+            ],
+            "createOtlpSource": ["function createOtlpSource(options: OtlpSourceOptions): RecordSource;"],
+            "createReader": ["function createReader(source: RecordSource, options?: ReaderOptions): Reader;"],
+            "identityOf": ["function identityOf(record: OtelRecord): string;"],
+            "latestOpenStart": [
+              "function latestOpenStart(records: readonly OtelRecord[], event: string, traceId: string, accept?: (record: OtelRecord) => boolean): OtelRecord | undefined;"
+            ],
+            "readOtlpDocument": ["function readOtlpDocument(document: unknown, source: string): OtelRecord[] | null;"]
+          }
+        },
+        "./sender": {
+          "symbols": ["LocalCopyReport", "SendLocalCopyOptions", "sendLocalCopy"],
+          "runtimeExports": ["sendLocalCopy"],
+          "declarations": {
+            "LocalCopyReport": [
+              "type LocalCopyReport = { sent: number; setAside: Array<{ file: string; offset: number; reason: string; }>; failures: Array<{ file?: string; offset?: number; reason: string; }>; };"
+            ],
+            "SendLocalCopyOptions": [
+              "type SendLocalCopyOptions = { folder: string; repository?: string; url: string; headers?: Record<string, string>; /** Home directory to shorten in posted values. Defaults to the process's home directory. */ home?: string; fetch?: (url: string, init: RequestInit) => Promise<Response>; /** Absolute deadline in Unix milliseconds. */ deadline?: number; };"
+            ],
+            "sendLocalCopy": ["function sendLocalCopy(options: SendLocalCopyOptions): Promise<LocalCopyReport>;"]
+          }
+        },
+        "./writer": {
+          "symbols": [
+            "ActionVerified",
+            "AgentFailed",
+            "AgentReturned",
+            "AgentSent",
+            "ChangeConflicted",
+            "ChangeIncident",
+            "ChangeMerged",
+            "ChangeOpened",
+            "ChangePushProgress",
+            "ChangePushed",
+            "ChangeReverted",
+            "ChangeSaved",
+            "CheckNotPassed",
+            "ChecksCi",
+            "ChecksLocal",
+            "ChecksRan",
+            "ChecksRead",
+            "ChecksRerun",
+            "CommandCompleted",
+            "ConfidenceStated",
+            "ConnectOptions",
+            "DEFAULT_KEEP_DAYS",
+            "EndRound",
+            "EndRun",
+            "ExitKind",
+            "FindingsCompared",
+            "ForgeRefusal",
+            "ForgeWrite",
+            "InputVersions",
+            "LogHandle",
+            "LogsSetting",
+            "PassedSettings",
+            "Pause",
+            "PersonAnswered",
+            "PersonAsked",
+            "PersonKind",
+            "PhaseEnded",
+            "ReadableLogRecord",
+            "ReadableSpan",
+            "ResolvedSettings",
+            "Resume",
+            "ReviewVerdicts",
+            "SettingsResult",
+            "Stage",
+            "StartRound",
+            "StartRun",
+            "StepEnded",
+            "StepStarted",
+            "StopRule",
+            "SweptRun",
+            "Timers",
+            "UsageRecorded",
+            "Work",
+            "connect",
+            "defaultRuntimeDir",
+            "repoSegment",
+            "resolveSettings",
+            "writeWholeSpan"
+          ],
+          "runtimeExports": [
+            "DEFAULT_KEEP_DAYS",
+            "connect",
+            "defaultRuntimeDir",
+            "repoSegment",
+            "resolveSettings",
+            "writeWholeSpan"
+          ],
+          "declarations": {
+            "ActionVerified": [
+              "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
+            ],
+            "AgentFailed": [
+              "type AgentFailed = { /** timeout, crash, refused, wrote outside its place or usage limit */ errorType: string; /** When a usage limit resets, as an ISO time. */ resetAt?: string; attempt?: number; agent?: SpanParent; endTime?: TimeInput; };"
+            ],
+            "AgentReturned": [
+              "type AgentReturned = { /** change opened, round pushed, verdict, escalation, plan or done */ outcome?: string; attempt?: number; responseModel?: string; agent?: SpanParent; endTime?: TimeInput; };"
+            ],
+            "AgentSent": [
+              "type AgentSent = { /** The seat the agent sits in; the span name and `gen_ai.agent.name` carry it. */ seat: string; provider?: string; model?: string; codingAgent?: string; codingAgentVersion?: string; /** The effort the agent was asked to work at, as plain text. */ effort?: string; /** Defaults to the open round. */ round?: number; id?: string; /** The span the agent belongs to, which another process may have started; with none, the open round, else the run. */ parent?: SpanParent; spanId?: string; key?: string; startTime?: TimeInput; };"
+            ],
+            "ChangeConflicted": ["type ChangeConflicted = { reentry?: number; };"],
+            "ChangeIncident": ["type ChangeIncident = Independent & { severity?: string; link?: string; };"],
+            "ChangeMerged": ["type ChangeMerged = Independent & { by?: string; };"],
+            "ChangeOpened": ["type ChangeOpened = { change: string; commit?: string; link?: string; };"],
+            "ChangePushProgress": [
+              "type ChangePushProgress = { moment: (typeof pushMoments)[number]; pushId?: string; total?: number; done?: number; failed?: number; file?: string; result?: 'passed' | 'failed'; ms?: number; };"
+            ],
+            "ChangePushed": [
+              "type ChangePushed = { result: 'passed' | 'refused'; picked?: number; failed?: number; ms?: number; };"
+            ],
+            "ChangeReverted": ["type ChangeReverted = Independent & { reason?: string; };"],
+            "ChangeSaved": ["type ChangeSaved = { branch?: string; commit?: string; };"],
+            "CheckNotPassed": [
+              "type CheckNotPassed = { name: string; version?: string; result: string; reason?: string; };"
+            ],
+            "ChecksCi": [
+              "type ChecksCi = Times & { result: 'green' | 'red' | 'pending' | 'skipped'; failing?: readonly string[]; waitMs?: number; };"
+            ],
+            "ChecksLocal": ["type ChecksLocal = Times & { passed: boolean; };"],
+            "ChecksRan": [
+              "type ChecksRan = Times & { where: 'hook' | 'local' | 'push' | 'ci'; ran: number; passed: number; failed: number; skipped: number; failedNames: readonly string[]; };"
+            ],
+            "ChecksRead": ["type ChecksRead = { round?: number; green: boolean; };"],
+            "ChecksRerun": ["type ChecksRerun = Times & { failed: number; affected: number; total: number; };"],
+            "CommandCompleted": [
+              "type CommandCompleted = { action: string; target?: string; result: 'ok' | 'error' | 'refused' | 'timeout' | 'cancelled' | 'unavailable'; errorType?: string; };"
+            ],
+            "ConfidenceStated": [
+              "type ConfidenceStated = { /** 0 to 100; absent when the agent gave none. */ confidence?: number; reason?: string; afterExtraTurn?: boolean; agent?: SpanParent; };"
+            ],
+            "ConnectOptions": ["sha256:e229f47e02d213c15d2d5032838cf13c584b196e93fe97b309855ab63c5e7a81"],
+            "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
+            "EndRound": [
+              "type EndRound = EndOptions & { filesChanged?: number; linesAdded?: number; linesRemoved?: number; outcome?: string; };"
+            ],
+            "EndRun": [
+              "type EndRun = { rounds?: number; totalMs?: number; timeToGreenMs?: number; filesChanged?: number; outcome?: 'ready' | 'stopped'; errorType?: string; endTime?: TimeInput; };"
+            ],
+            "ExitKind": ["type ExitKind = 'finished' | 'paused' | 'restarted' | 'error' | 'signal';"],
+            "FindingsCompared": [
+              "type FindingsCompared = { open: readonly string[]; resolved: readonly string[]; new: readonly string[]; recurring: readonly string[]; };"
+            ],
+            "ForgeRefusal": ["type ForgeRefusal = ForgeWrite & { why: string; };"],
+            "ForgeWrite": ["type ForgeWrite = { action: string; target: string; };"],
+            "InputVersions": [
+              "type InputVersions = { brief?: string | number | undefined; objectives?: string | number | undefined; ruling?: string | number | undefined; policy?: string | number | undefined; };"
+            ],
+            "LogHandle": ["sha256:b074e16c26cd2f7c66847d30f0850dcf5d6292b9cfdc4383eaf257cf6459caae"],
+            "LogsSetting": ["type LogsSetting = z.infer<typeof logsSchema>;"],
+            "PassedSettings": [
+              "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
+            ],
+            "Pause": ["type Pause = { key?: string; round?: number; why?: string; startTime?: TimeInput; };"],
+            "PersonAnswered": [
+              "type PersonAnswered = { kind: PersonKind; spanId: string; /** When the question was asked; with none, this handle's own question or the one in the run's local copy. */ startTime?: TimeInput; endTime?: TimeInput; /** The answer, as a short code. */ answer?: string; /** Who gave it. */ by: string; /** What a later process knows of the question it answers. */ why?: string; decision?: string; howToAnswer?: string; };"
+            ],
+            "PersonAsked": [
+              "type PersonAsked = { kind: PersonKind; /** Names the question; every process derives the same span id from it. */ key: string; /** Why the person is asked, as a short code. */ why?: string; /** The decision asked for, as a short code. */ decision?: string; /** How to answer, as short text a loop fills, for example the command to run. */ howToAnswer?: string; spanId?: string; startTime: TimeInput; };"
+            ],
+            "PersonKind": ["type PersonKind = 'authority' | 'strategy' | 'product';"],
+            "PhaseEnded": [
+              "type PhaseEnded = { /** developer, local checks, review, push, CI or other */ phase: string; step?: string; startTime?: TimeInput; endTime?: TimeInput; errorType?: string; };"
+            ],
+            "ReadableLogRecord": ["from @opentelemetry/sdk-logs"],
+            "ReadableSpan": ["from @opentelemetry/sdk-trace"],
+            "ResolvedSettings": [
+              "type ResolvedSettings = { /** `false` when the repository turned the Log off; `undefined` when nothing is configured. */ logs: LogsSetting | undefined; runtimeDir: string; /** Days a local-copy file is kept after its last write. */ keepDays: number; };"
+            ],
+            "Resume": [
+              "type Resume = { /** The pause span `paused` returned; with none, the handle's latest open pause. */ pause?: SpanParent; by: 'person' | 'run'; /** What a later process knows of the pause it resumes: when it began, its round and why. */ startTime?: TimeInput; round?: number; why?: string; endTime?: TimeInput; };"
+            ],
+            "ReviewVerdicts": [
+              "type ReviewVerdicts = { seats: readonly { seat: string; verdict: string; }[]; blockingCount: number; findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string; }[]; /** The round the verdicts belong to, when the writing process did not start it; else the round open here. */ parent?: SpanParent; };"
+            ],
+            "SettingsResult": [
+              "type SettingsResult = { ok: true; settings: ResolvedSettings; declarations: CustomEventDeclarations; } | { ok: false; error: Error; };"
+            ],
+            "Stage": [
+              "type Stage = (string & {}) | 'develop' | 'local_checks' | 'review' | 'ready_push' | 'focused_checks' | 'change_opened' | 'waiting_on_ci' | 'waiting_for_merge' | 'paused_for_a_person';"
+            ],
+            "StartRound": [
+              "type StartRound = { number: number; startingCommit?: string; spanId?: string; key?: string; startTime?: TimeInput; };"
+            ],
+            "StartRun": [
+              "type StartRun = { /** The process that runs the work; the span name carries it. */ process?: string; processVersion?: string; work?: Work; inputs?: InputVersions; roundLimit?: number; /** Each seat and, when known, the model it runs. */ seats?: readonly { seat: string; model?: string; }[]; /** The run span's id, when the caller already holds one. */ spanId?: string; /** Defaults to `run`, so every process given the run id derives the same run span id. */ key?: string; startTime?: TimeInput; };"
+            ],
+            "StepEnded": [
+              "type StepEnded = { errorType?: string; errorLine?: string; /** The exit code the agent reported for a command, a whole number; written only when given. */ exitCode?: number; endTime?: TimeInput; };"
+            ],
+            "StepStarted": [
+              "type StepStarted = { tool: string; callId?: string; /** reading, searching, editing, creating, removing, running tests, type-checking, git, GitHub, tool request, skill, fetching, delegating, reporting, running, writing, checking or publishing */ kind?: string; /** The file or command the step works on. */ target?: string; /** Whole lines an edit or create step added and removed, as its own tool input gave them; absent when none were given. */ linesAdded?: number; linesRemoved?: number; spanId?: string; key?: string; startTime?: TimeInput; /** The agent span the step belongs to, which another process may have started; with none, the handle's current agent span. */ parent?: SpanParent; };"
+            ],
+            "StopRule": [
+              "type StopRule = 'approved' | 'round_limit' | 'no_progress' | 'escalated' | 'person_stop' | 'confidence' | 'fixed_finding_returned' | 'same_finding' | 'same_failure' | 'time_budget';"
+            ],
+            "SweptRun": [
+              "type SweptRun = { /** The run's records, read from wherever the sweep found them: the Log server or the local copy. */ records: readonly OtelRecord[]; outcome: 'ready' | 'stopped'; /** The rule that closed it, in words: carried as `vinaya.reason`. */ rule: string; endTime: TimeInput; };"
+            ],
+            "Timers": [
+              "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"
+            ],
+            "UsageRecorded": [
+              "type UsageRecorded = { /** The started record's nanosecond timestamp when the span lives in another writer. */ spanStart?: string; inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cost?: { amount: number; kind: 'exact' | 'estimated'; }; /** Why usage is unknown, as a short code; with it no figure is recorded. */ unknownReason?: string; /** Why the cost is unknown, as a short code; the token figures are still recorded, and a cost wins over it. */ costUnknownReason?: string; agent?: SpanParent; };"
+            ],
+            "Work": [
+              "type Work = { ref?: string | undefined; title?: string | undefined; change?: string | undefined; commit?: string | undefined; /** The tracker's name, such as `github`. */ tracker?: string | undefined; /** The task's address in its tracker. */ url?: string | undefined; /** The batch the task belongs to. */ group?: string | undefined; /** The larger goal the task serves. */ milestone?: string | undefined; /** The document paths the task was planned from. */ sources?: string[] | undefined; /** The project names the task names. */ projects?: string[] | undefined; /** The folder the session ran in, relative to the repository root: `.` at the root. */ folder?: string | undefined; };"
+            ],
+            "connect": ["function connect(options: ConnectOptions): LogHandle;"],
+            "defaultRuntimeDir": [
+              "function defaultRuntimeDir(repository: string | undefined, vinayaHome?: string): string;"
+            ],
+            "repoSegment": ["function repoSegment(repository: string | undefined): string;"],
+            "resolveSettings": [
+              "function resolveSettings(input: { repoRoot: string; repository?: string; vinayaHome?: string; passed?: PassedSettings; }): SettingsResult;"
+            ],
+            "writeWholeSpan": [
+              "function writeWholeSpan(handle: WriterCore, name: string, own: SpanParent, parent: SpanParent | undefined, startTime: TimeInput, endTime: TimeInput, attributes?: Attrs): void;"
+            ]
+          }
         }
       },
       "files": [
@@ -1643,8 +2075,12 @@
         "dist/contract/store.js",
         "dist/contract/version.d.ts",
         "dist/contract/version.js",
+        "dist/forge-entry.d.ts",
+        "dist/forge-entry.js",
         "dist/forge/sync.d.ts",
         "dist/forge/sync.js",
+        "dist/hooks-entry.d.ts",
+        "dist/hooks-entry.js",
         "dist/hooks/branch.d.ts",
         "dist/hooks/branch.js",
         "dist/hooks/claude-code.d.ts",
@@ -1671,10 +2107,14 @@
         "dist/local-copy/converted-copy.js",
         "dist/local-copy/file-exporters.d.ts",
         "dist/local-copy/file-exporters.js",
+        "dist/narration-entry.d.ts",
+        "dist/narration-entry.js",
         "dist/narration/narrate.d.ts",
         "dist/narration/narrate.js",
         "dist/narration/wording.d.ts",
         "dist/narration/wording.js",
+        "dist/reader-entry.d.ts",
+        "dist/reader-entry.js",
         "dist/reader/folder-source.d.ts",
         "dist/reader/folder-source.js",
         "dist/reader/lines.d.ts",
@@ -1691,8 +2131,12 @@
         "dist/reader/span-start.js",
         "dist/reader/trust.d.ts",
         "dist/reader/trust.js",
+        "dist/sender-entry.d.ts",
+        "dist/sender-entry.js",
         "dist/sender/send.d.ts",
         "dist/sender/send.js",
+        "dist/writer-entry.d.ts",
+        "dist/writer-entry.js",
         "dist/writer/agent.d.ts",
         "dist/writer/agent.js",
         "dist/writer/attributes.d.ts",
@@ -1740,7 +2184,9 @@
         "src/contract/schema.ts",
         "src/contract/store.ts",
         "src/contract/version.ts",
+        "src/forge-entry.ts",
         "src/forge/sync.ts",
+        "src/hooks-entry.ts",
         "src/hooks/branch.ts",
         "src/hooks/claude-code.ts",
         "src/hooks/codex.ts",
@@ -1754,8 +2200,10 @@
         "src/index.ts",
         "src/local-copy/converted-copy.ts",
         "src/local-copy/file-exporters.ts",
+        "src/narration-entry.ts",
         "src/narration/narrate.ts",
         "src/narration/wording.ts",
+        "src/reader-entry.ts",
         "src/reader/folder-source.ts",
         "src/reader/lines.ts",
         "src/reader/order.ts",
@@ -1764,7 +2212,9 @@
         "src/reader/source.ts",
         "src/reader/span-start.ts",
         "src/reader/trust.ts",
+        "src/sender-entry.ts",
         "src/sender/send.ts",
+        "src/writer-entry.ts",
         "src/writer/agent.ts",
         "src/writer/attributes.ts",
         "src/writer/batch.ts",

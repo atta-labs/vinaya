@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
-import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type OtelRecord, spanIdFor } from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk/catalogue'
+import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { registerVinayaLogRoles } from '../integration/log/log-roles.js'
 import { createRecordFollow } from './follow-records.js'
 import { emptyRecordMemory, translateRecord } from './record-lines.js'
@@ -444,7 +446,7 @@ test('a run whose Log SDK writer numbers from 1 reports no gap', async () => {
   const { mkdtempSync, readdirSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const { connect } = await import('@attalabs/vinaya-log-sdk')
+  const { connect } = await import('@attalabs/vinaya-log-sdk/writer')
   const { readTaskRuns } = await import('./follow-records.js')
   const dir = mkdtempSync(join(tmpdir(), 'follow-first-sequence-'))
   try {

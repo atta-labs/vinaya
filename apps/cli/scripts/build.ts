@@ -307,13 +307,29 @@ function rewriteAliasSpecifiers(declarationFile: string, text: string): string {
     return whole
   })
 }
+/**
+ * The declaration step's paths for the Log SDK built beside a `--out` fixture: the bare package name and each entry
+ * the package declares map to the declaration file its own manifest names, so an import of an entry types against
+ * the installed copy and never against the workspace folder.
+ */
+function installedSdkPaths(): Record<string, string[]> {
+  const installed = join(outRoot, 'node_modules', sdkName)
+  const exportsMap = (
+    JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')) as {
+      exports: Record<string, string | { types?: string }>
+    }
+  ).exports
+  const paths: Record<string, string[]> = {}
+  for (const [subpath, target] of Object.entries(exportsMap)) {
+    if (typeof target === 'string' || target.types === undefined) continue
+    paths[subpath === '.' ? sdkName : `${sdkName}/${subpath.slice(2)}`] = [join(installed, target.types)]
+  }
+  return paths
+}
 const declarationProgram = ts.createProgram(
   [...LIBRARY_ENTRIES.map((entry) => join(repoRoot, entry.source)), ...(probeFile ? [probeFile] : [])],
   {
-    paths:
-      outFlag === -1
-        ? aliasPaths
-        : { ...aliasPaths, [sdkName]: [join(outRoot, 'node_modules', sdkName, 'dist', 'index.d.ts')] },
+    paths: outFlag === -1 ? aliasPaths : { ...aliasPaths, ...installedSdkPaths() },
     strict: true,
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
