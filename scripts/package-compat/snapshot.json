@@ -1966,7 +1966,7 @@
             "InputVersions": [
               "type InputVersions = { brief?: string | number | undefined; objectives?: string | number | undefined; ruling?: string | number | undefined; policy?: string | number | undefined; };"
             ],
-            "LogHandle": ["sha256:5f60cad627e095804194ce4184f0ce50f1e00d7101a047c732fb8093150c0274"],
+            "LogHandle": ["sha256:b074e16c26cd2f7c66847d30f0850dcf5d6292b9cfdc4383eaf257cf6459caae"],
             "LogsSetting": ["type LogsSetting = z.infer<typeof logsSchema>;"],
             "PassedSettings": [
               "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
