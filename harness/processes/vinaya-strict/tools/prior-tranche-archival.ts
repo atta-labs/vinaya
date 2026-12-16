@@ -35,7 +35,12 @@ export type ActiveTrancheIssues = { slug: string; issues: GhIssue[] }
  */
 export type PriorTrancheArchivalDeps = {
   activeTranches: (excludeSlug: string, repo: RepoRef) => Promise<ActiveTrancheIssues[]>
+  /** Waits the given milliseconds — injectable so a test confirms a blocker with no real wait. */
+  sleep: (ms: number) => Promise<void>
 }
+
+/** How long the resolution waits before it reads the active tranches once more to confirm a blocker. */
+export const PRIOR_TRANCHE_CONFIRM_WAIT_MS = 15_000
 
 /**
  * The default read: the async Milestone index, which decides which tranches
@@ -55,7 +60,8 @@ export function defaultPriorTrancheArchivalDeps(): PriorTrancheArchivalDeps {
           if (!issues) throw new Error(`the Milestone index holds no Issue list for tranche \`${m.slug}\``)
           return { slug: m.slug, issues }
         })
-    }
+    },
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   }
 }
 
@@ -81,6 +87,20 @@ export async function resolvePriorTrancheArchival(
 ): Promise<{ facts: PriorTrancheArchivalFact[]; infraFailure: string | null }> {
   if (projects.length === 0) return { facts: [], infraFailure: null }
 
+  const first = await readFacts(projects, excludeSlug, repo, deps)
+  if (first.infraFailure !== null || !first.facts.some((fact) => fact.priorTrancheSlug !== null)) return first
+
+  // A blocker right after an archive can be the code host's earlier answer: confirm it once.
+  await deps.sleep(PRIOR_TRANCHE_CONFIRM_WAIT_MS)
+  return readFacts(projects, excludeSlug, repo, deps)
+}
+
+async function readFacts(
+  projects: string[],
+  excludeSlug: string,
+  repo: RepoRef,
+  deps: PriorTrancheArchivalDeps
+): Promise<{ facts: PriorTrancheArchivalFact[]; infraFailure: string | null }> {
   let candidates: ActiveTrancheIssues[]
   try {
     candidates = await deps.activeTranches(excludeSlug, repo)
