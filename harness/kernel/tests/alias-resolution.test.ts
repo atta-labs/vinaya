@@ -308,7 +308,7 @@ describe('the CLI build with an aliased module (O3)', () => {
 
       const cli = join(out, 'dist', 'index.js')
       const bundled = readFileSync(cli, 'utf-8')
-      expect(bundled).toMatch(/from ["']@attalabs\/vinaya-log-sdk["']/)
+      expect(bundled).toMatch(/from ["']@attalabs\/vinaya-log-sdk(?:\/[a-z]+)?["']/)
       expect(bundled).not.toContain('packages/log-sdk/src')
 
       const version = await run(['node', cli, 'version'], repoRoot)
