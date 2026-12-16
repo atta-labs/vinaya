@@ -430,6 +430,159 @@ describe('batch controller ending', () => {
     expect(fx.launches).toHaveLength(1)
   })
 
+  describe('pacing of code host reads', () => {
+    const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
+    const INTERVAL = 30_000
+    const START = Date.parse('2026-12-16T00:00:00.000Z')
+
+    /** A batch of one running task on a fake clock: `sleep` records each wait and advances the clock. */
+    function paced(options: {
+      stopAfterReads: number
+      forge?: (read: number) => Promise<ReadonlyMap<string, ForgeTaskReading>>
+      run?: () => BatchRunReading
+      readRateLimitReset?: () => Promise<number | null>
+      onSleep?: (clock: number) => void
+    }) {
+      const fx = fixture()
+      const batch = makeBatch([{ id: '1' }])
+      const stop = new AbortController()
+      const state = { clock: START, readAt: [] as number[], sleeps: [] as number[], lines: [] as string[] }
+      const controller = controllerFor(batch, fx, {
+        intervalMs: INTERVAL,
+        now: () => new Date(state.clock),
+        log: (line) => state.lines.push(line),
+        readRun: () => options.run?.() ?? running,
+        readRateLimitReset: options.readRateLimitReset,
+        readForge: async (_, tasks) => {
+          state.readAt.push(state.clock)
+          if (options.forge) return options.forge(state.readAt.length)
+          return new Map(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])) as Map<
+            string,
+            ForgeTaskReading
+          >
+        },
+        sleep: async (ms) => {
+          state.sleeps.push(ms)
+          state.clock += ms
+          options.onSleep?.(state.clock)
+          if (state.readAt.length >= options.stopAfterReads) stop.abort()
+        }
+      })
+      return { controller, stop, state, fx }
+    }
+    const seconds = (state: { readAt: number[] }) => state.readAt.map((at) => (at - START) / 1000)
+
+    test('an unchanged batch reads the code host after 30, 60, 120, 240 and then every 300 seconds', async () => {
+      const { controller, stop, state } = paced({ stopAfterReads: 8 })
+      expect(await controller.run(stop.signal)).toBe(BATCH_EXIT.failed)
+      expect(seconds(state)).toEqual([0, 30, 90, 210, 450, 750, 1050, 1350])
+      // This host's run records are read on every tick interval, so no sleep is longer than the interval.
+      expect(new Set(state.sleeps)).toEqual(new Set([INTERVAL]))
+    })
+
+    test('a run reading that changes between code host reads reads the code host on that tick', async () => {
+      let reading = running
+      const { controller, stop, state } = paced({
+        stopAfterReads: 5,
+        run: () => reading,
+        onSleep: (clock) => {
+          // At 150 seconds, the middle of the 120-second wait that began at 90.
+          if (clock === START + 150_000) reading = { ...running, publishedRound: 2 }
+        }
+      })
+      await controller.run(stop.signal)
+      expect(seconds(state)).toEqual([0, 30, 90, 150, 180])
+    })
+
+    test('a changed summary and a dispatch return the next read to the tick interval', async () => {
+      const fx = fixture()
+      const batch = makeBatch([{ id: '1' }, { id: '2', dependsOn: ['#101'] }])
+      const stop = new AbortController()
+      const readAt: number[] = []
+      let clock = START
+      const controller = controllerFor(batch, fx, {
+        intervalMs: INTERVAL,
+        // Task 1 runs throughout; task 2 runs once it was launched.
+        readRun: (task) => (task.id === '1' || fx.launches.length > 0 ? running : NO_RUN),
+        readForge: async (_, tasks) => {
+          readAt.push(clock)
+          // Task 1 reads merged from 200 seconds on: that makes task 2 ready, and the tick dispatches it.
+          const merged = clock >= START + 200_000
+          return new Map(
+            tasks.map((task) => [
+              task.id,
+              { pullRequest: task.id === '1' && merged ? 'merged' : 'none', remoteBranch: false }
+            ])
+          ) as Map<string, ForgeTaskReading>
+        },
+        sleep: async (ms) => {
+          clock += ms
+          if (readAt.length >= 6) stop.abort()
+        }
+      })
+      await controller.run(stop.signal)
+      expect(fx.launches).toHaveLength(1)
+      // Unchanged reads double the wait (30, 60, 120); the dispatch at 210 and the summary change after it read at 30.
+      expect(readAt.map((at) => (at - START) / 1000)).toEqual([0, 30, 90, 210, 240, 270])
+    })
+
+    test('a read refused for a rate limit waits until the reported reset plus slack and reads again', async () => {
+      const resetEpochSeconds = (START + 200_000) / 1000
+      const { controller, stop, state, fx } = paced({
+        stopAfterReads: 3,
+        readRateLimitReset: async () => resetEpochSeconds,
+        forge: async (count) => {
+          if (count <= 2) throw new Error('gh: API rate limit already exceeded for user ID 1')
+          return new Map([['1', { pullRequest: 'none', remoteBranch: false }]]) as Map<string, ForgeTaskReading>
+        },
+        run: () => NO_RUN
+      })
+      expect(await controller.run(stop.signal)).toBe(BATCH_EXIT.failed)
+      // The first refusal waits to the reset plus slack; the second reads the same reset, now past: five minutes.
+      expect(state.sleeps.slice(0, 2)).toEqual([205_000, 300_000])
+      expect(seconds(state)).toEqual([0, 205, 505])
+      expect(state.lines.filter((line) => line.includes('rate limit'))).toEqual([
+        'code host read refused for a rate limit (gh: API rate limit already exceeded for user ID 1); reading again at 2026-12-16T00:03:25.000Z',
+        'code host read refused for a rate limit (gh: API rate limit already exceeded for user ID 1); reading again at 2026-12-16T00:08:25.000Z'
+      ])
+      // The ready task is dispatched on the first read that works, after both waits.
+      expect(fx.launches).toHaveLength(1)
+    })
+
+    test('a rate-limit wait is five minutes when no reset is read, and a local change does not end it early', async () => {
+      let reading = NO_RUN
+      const { controller, stop, state } = paced({
+        stopAfterReads: 2,
+        run: () => reading,
+        readRateLimitReset: async () => {
+          throw new Error('no headers')
+        },
+        forge: async (count) => {
+          if (count === 1) throw new Error('GraphQL: API rate limit already exceeded')
+          return new Map([['1', { pullRequest: 'none', remoteBranch: false }]]) as Map<string, ForgeTaskReading>
+        },
+        onSleep: () => {
+          reading = running
+        }
+      })
+      await controller.run(stop.signal)
+      expect(state.sleeps[0]).toBe(300_000)
+      expect(seconds(state)).toEqual([0, 300])
+    })
+
+    test('a read that fails for another reason is read again after the tick interval', async () => {
+      const { controller, stop, state } = paced({
+        stopAfterReads: 2,
+        forge: async (count) => {
+          if (count === 1) throw new Error('connection reset')
+          return new Map([['1', { pullRequest: 'none', remoteBranch: false }]]) as Map<string, ForgeTaskReading>
+        }
+      })
+      await controller.run(stop.signal)
+      expect(seconds(state)).toEqual([0, 30])
+    })
+  })
+
   test('a restarted batch whose first read fails reports earlier dispatches on its first good tick and starts none again', async () => {
     const fx = fixture()
     const batch = makeBatch([{ id: '1' }])
