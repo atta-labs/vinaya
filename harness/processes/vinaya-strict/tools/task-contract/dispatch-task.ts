@@ -25,7 +25,6 @@
  * precedes the frozen post; a refused candidate is never written.
  */
 
-import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -62,9 +61,10 @@ import {
 import { resolveTrustedPrincipals } from '../../integration/config/compose.js'
 import {
   collectTaskIssueErrors,
-  currentGhLogin,
-  postMarkedComment,
-  readPinnedFileImporters
+  makeCheckError,
+  markedCommentBody,
+  readPinnedFileImporters,
+  refuse
 } from './forge/forge-write.js'
 import {
   readUnchangedRenames,
@@ -74,7 +74,10 @@ import {
   type DependencyWaitClock
 } from './plan-repair'
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
-import { isForgeReadOversize, readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read.js'
+import { isForgeReadOversize } from '@harness/kernel/adapters/code-host/github/forge-read.js'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { resolveTracker } from '@harness/kernel/adapters/tracker/resolve-tracker'
+import type { Tracker } from '@harness/kernel/adapters/tracker/tracker'
 import { emitCheckError } from '@harness/kernel/gates/checks/contract'
 
 export { FROZEN_BRIEF_V1_MARKER, contentAfterTwoLines } from './brief-validation'
@@ -100,72 +103,164 @@ export type DispatchTaskResult = { posted: boolean; commentUrl: string | null; b
  * a direct caller (a test, `runTask` later) catches it like any `Error`. */
 export class DispatchTaskError extends Error {}
 
-// `execFileSync`'s own default `maxBuffer` (1 MiB) is the same ceiling that
-// broke `gate-reading.ts`'s `gh` reads once a tracker comment payload
-// reached 1,597,599 bytes — bounded here, once, generously (64 MiB), for
-// the identical reason: an Issue's comment payload is adopter-influenced
-// content this process should not buffer with no ceiling at all (O3).
-const MAX_GH_OUTPUT_BYTES = 64 * 1024 * 1024
-
-function sh(cmd: string, args: string[]): string {
-  return execFileSync(cmd, args, {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: MAX_GH_OUTPUT_BYTES
-  }).trim()
-}
+/** A value a dependency may return at once or later: synchronous fixtures stay valid beside the asynchronous tracker-backed defaults. */
+export type MaybePromise<T> = T | Promise<T>
 
 type IssueComment = { body: string; url: string; author: string | null }
 
-export function fetchIssueComments(n: number): IssueComment[] {
-  try {
-    return readIssueComments(n, `Issue #${n}`).map((c) => ({
-      body: c.body,
-      url: c.url,
-      author: c.author?.login ?? null
-    }))
-  } catch (err) {
-    if (isForgeReadOversize(err)) {
-      throw new DispatchTaskError(
-        `${err.message} Cannot check for an existing brief — refusing rather than risking a duplicate.`
-      )
+/** Supplies the tracker one call reads or writes through; production resolves the repository's own, tests hand one in. */
+export type DispatchTrackerSource = () => Promise<Tracker>
+
+/** The production source: the repository's tracker from `resolveTracker`, resolved on first use; a failed resolution is retried, never cached. */
+export function repositoryTrackerSource(): DispatchTrackerSource {
+  let pending: Promise<Tracker> | undefined
+  return () => {
+    if (pending === undefined) {
+      const attempt = (async () => {
+        const repo = await resolveRepo()
+        if (repo === null) {
+          throw new DispatchTaskError('could not resolve this repository (`owner/name`) to reach its tracker.')
+        }
+        return resolveTracker(`${repo.owner}/${repo.repo}`)
+      })()
+      pending = attempt
+      attempt.catch(() => {
+        if (pending === attempt) pending = undefined
+      })
     }
-    if (err instanceof SyntaxError) throw new DispatchTaskError(`could not parse Issue #${n}'s comments listing.`)
-    throw new DispatchTaskError(
-      `could not fetch Issue #${n}'s comments (\`gh api\`) to check for an existing brief — refusing rather than risking a duplicate: ${err instanceof Error ? err.message : String(err)}`
-    )
+    return pending
   }
+}
+
+const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** The innermost cause of a tracker failure, so a read-ceiling or parse diagnostic survives the tracker's own error. */
+function rootCause(err: unknown): unknown {
+  let current = err
+  for (let depth = 0; depth < 5; depth++) {
+    const cause = (current as { cause?: unknown } | null)?.cause
+    if (cause === undefined || cause === null) break
+    current = cause
+  }
+  return current
+}
+
+/** Names the tracker's task for an Issue number; the GitHub tracker's reference is that number in decimal. */
+export type DispatchTaskRefFor = (issue: number) => string
+
+const decimalTaskRef: DispatchTaskRefFor = (issue) => String(issue)
+
+/** What dispatch asks of one tracker; each operation is one call on the tracker contract. */
+export type DispatchTrackerOps = {
+  fetchIssueComments: (n: number) => Promise<IssueComment[]>
+  fetchIssueBody: (n: number) => Promise<string>
+  fetchIssueLabels: (n: number) => Promise<string[]>
+  /** The Issue's assignee logins, or `null` when they cannot be read. */
+  fetchIssueAssignees: (n: number) => Promise<string[] | null>
+  /** The tracker's authenticated login, or `null` when unresolvable. */
+  currentLogin: () => Promise<string | null>
+  addAssignee: (issue: number, login: string) => Promise<void>
+  writeBody: (issue: number, body: string) => Promise<void>
+  /** Posts `markedCommentBody(marker, body)` and returns the tracker's own comment URL; throws on failure. */
+  postMarkedCommentOrThrow: (issue: number, marker: string, body: string) => Promise<string>
+  /** The same post; a failure is the repository's hard refusal (emit the finding, exit 1). */
+  postMarkedComment: (issue: number, marker: string, body: string) => Promise<string>
+}
+
+export function createDispatchTrackerOps(
+  source: DispatchTrackerSource,
+  taskRef: DispatchTaskRefFor = decimalTaskRef
+): DispatchTrackerOps {
+  const postOrThrow = async (issue: number, marker: string, body: string): Promise<string> => {
+    const tracker = await source()
+    return (await tracker.postComment(taskRef(issue), markedCommentBody(marker, body))).url
+  }
+  return {
+    async fetchIssueComments(n) {
+      try {
+        const tracker = await source()
+        return (await tracker.listComments(taskRef(n))).map((c) => ({ body: c.body, url: c.url, author: c.author }))
+      } catch (err) {
+        const cause = rootCause(err)
+        if (isForgeReadOversize(cause)) {
+          throw new DispatchTaskError(
+            `${cause.message} Cannot check for an existing brief — refusing rather than risking a duplicate.`
+          )
+        }
+        if (cause instanceof SyntaxError) throw new DispatchTaskError(`could not parse Issue #${n}'s comments listing.`)
+        throw new DispatchTaskError(
+          `could not fetch Issue #${n}'s comments to check for an existing brief — refusing rather than risking a duplicate: ${errorMessage(err)}`
+        )
+      }
+    },
+    async fetchIssueBody(n) {
+      try {
+        const task = await (await source()).getTask(taskRef(n))
+        if (task === null) throw new Error(`no Issue #${n}`)
+        return task.body ?? ''
+      } catch (err) {
+        throw new DispatchTaskError(
+          `could not fetch Issue #${n}'s body to resolve its suggested agent-class or run its write gate: ${errorMessage(err)}`
+        )
+      }
+    },
+    async fetchIssueLabels(n) {
+      try {
+        const task = await (await source()).getTask(taskRef(n))
+        if (task === null) throw new Error(`no Issue #${n}`)
+        return [...task.labels]
+      } catch (err) {
+        throw new DispatchTaskError(`could not fetch Issue #${n}'s labels to run its write gate: ${errorMessage(err)}`)
+      }
+    },
+    async fetchIssueAssignees(n) {
+      try {
+        const task = await (await source()).getTask(taskRef(n))
+        return task === null ? null : task.assignees.filter(Boolean)
+      } catch {
+        return null
+      }
+    },
+    async currentLogin() {
+      try {
+        const login = (await (await source()).authenticatedUser()).trim()
+        return login || null
+      } catch {
+        return null
+      }
+    },
+    async addAssignee(issue, login) {
+      await (await source()).updateTask(taskRef(issue), { assignees: [login] })
+    },
+    async writeBody(issue, body) {
+      await (await source()).updateTask(taskRef(issue), { body })
+    },
+    postMarkedCommentOrThrow: postOrThrow,
+    async postMarkedComment(issue, marker, body) {
+      try {
+        return await postOrThrow(issue, marker, body)
+      } catch (err) {
+        return refuse([
+          makeCheckError(
+            'forge-comment',
+            `Could not post comment on issue ${issue} (tracker): ${errorMessage(err)}`,
+            'Check `gh auth status` and network, then retry.'
+          )
+        ])
+      }
+    }
+  }
+}
+
+const defaultOps: DispatchTrackerOps = createDispatchTrackerOps(repositoryTrackerSource())
+
+export function fetchIssueComments(n: number): Promise<IssueComment[]> {
+  return defaultOps.fetchIssueComments(n)
 }
 
 /** Same allowlist machinery every principal-authored-comment reader in this codebase shares (`dev-review-loop.ts`'s identical `principalAllowlist`); throws `PrincipalsUnresolvedError` when no list resolves. */
 function principalAllowlist(): string[] {
   return resolveTrustedPrincipals()
-}
-
-function fetchIssueBody(n: number): string {
-  try {
-    return JSON.parse(sh('gh', ['issue', 'view', String(n), '--json', 'body'])).body as string
-  } catch (err) {
-    throw new DispatchTaskError(
-      `could not fetch Issue #${n}'s body (\`gh issue view\`) to resolve its suggested agent-class or run its write gate: ${err instanceof Error ? err.message : String(err)}`
-    )
-  }
-}
-
-function fetchIssueLabels(n: number): string[] {
-  let out: string
-  try {
-    out = sh('gh', ['issue', 'view', String(n), '--json', 'labels'])
-  } catch (err) {
-    throw new DispatchTaskError(
-      `could not fetch Issue #${n}'s labels (\`gh issue view\`) to run its write gate: ${err instanceof Error ? err.message : String(err)}`
-    )
-  }
-  try {
-    return (JSON.parse(out) as { labels: Array<{ name: string }> }).labels.map((l) => l.name)
-  } catch {
-    throw new DispatchTaskError(`could not parse \`gh issue view ${n} --json labels\` output.`)
-  }
 }
 
 /**
@@ -222,9 +317,13 @@ export async function validateIssueWriteGate(
 }
 
 /** The real, forge-reading default for `PrepareTaskDeps.runIssueWriteGate`/`PrepareIssueTaskDeps.runIssueWriteGate` — fetches Issue `issue`'s live body and labels, then grades them with `validateIssueWriteGate`. */
-export async function runIssueWriteGate(issue: number, retryCommand: string): Promise<void> {
-  const body = fetchIssueBody(issue)
-  const labels = fetchIssueLabels(issue)
+export async function runIssueWriteGate(
+  issue: number,
+  retryCommand: string,
+  ops: DispatchTrackerOps = defaultOps
+): Promise<void> {
+  const body = await ops.fetchIssueBody(issue)
+  const labels = await ops.fetchIssueLabels(issue)
   await validateIssueWriteGate(body, labels, issue, retryCommand)
 }
 
@@ -232,8 +331,8 @@ export type DispatchRepairDeps = {
   collect: (body: string, labels: string[], issue: number, retryCommand: string) => Promise<CheckError[]>
   importers: typeof readPinnedFileImporters
   renames: (body: string) => ReturnType<typeof readUnchangedRenames>
-  writeBody: (issue: number, body: string) => void
-  postRepair: (issue: number, reasons: string[]) => void
+  writeBody: (issue: number, body: string) => MaybePromise<void>
+  postRepair: (issue: number, reasons: string[]) => MaybePromise<void>
   /** Keeps current review records current across a written repair; absent, a repair leaves every record as it was. */
   records?: RecordRefreshDeps
 }
@@ -242,13 +341,16 @@ export type DispatchRepairDeps = {
 export type RecordRefreshDeps = {
   readers: ReviewRecordReaders
   /** Posts a review record comment (the text below its marker line) on Issue `issue` as the dispatching principal; throws on failure. */
-  postRecord: (issue: number, body: string) => void
+  postRecord: (issue: number, body: string) => MaybePromise<void>
 }
 
-const defaultRecordRefreshDeps: RecordRefreshDeps = {
-  readers: realReviewRecordReaders,
-  postRecord: (issue, body) => {
-    postMarkedComment('issue', String(issue), PLAN_REVIEW_RECORD_MARKER, body)
+/** The tracker-backed record posting: a failure throws, and the refresh reports it as a stale record. */
+function recordRefreshDepsFor(ops: DispatchTrackerOps): RecordRefreshDeps {
+  return {
+    readers: realReviewRecordReaders,
+    postRecord: async (issue, body) => {
+      await ops.postMarkedCommentOrThrow(issue, PLAN_REVIEW_RECORD_MARKER, body)
+    }
   }
 }
 
@@ -333,12 +435,12 @@ function planRecordRefreshes(
  * vouches for a text that was not the one repaired. Returns one line per record
  * posted or left stale, for the repair comment.
  */
-function postRecordRefreshes(
+async function postRecordRefreshes(
   issue: number,
   repairedBody: string,
   planned: { plans: PlannedRecordRefresh[] },
   deps: RecordRefreshDeps
-): string[] {
+): Promise<string[]> {
   if (planned.plans.length === 0) return []
   try {
     if (normalizeEndings(deps.readers.readIssue(issue).body).trimEnd() !== normalizeEndings(repairedBody).trimEnd()) {
@@ -347,52 +449,45 @@ function postRecordRefreshes(
   } catch (err) {
     return [`no review record was refreshed: Issue #${issue} could not be read back: ${errorMessage(err)}`]
   }
-  return planned.plans.map((p) => {
+  const lines: string[] = []
+  for (const p of planned.plans) {
     try {
-      deps.postRecord(p.issue, p.body)
-      return p.note
+      await deps.postRecord(p.issue, p.body)
+      lines.push(p.note)
     } catch (err) {
-      return `the review record on Issue #${p.issue} could not be refreshed and stays stale: ${errorMessage(err)}`
+      lines.push(`the review record on Issue #${p.issue} could not be refreshed and stays stale: ${errorMessage(err)}`)
     }
-  })
+  }
+  return lines
 }
 
-const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
-const defaultRepairDeps: DispatchRepairDeps = {
-  collect: async (body, labels, issue, retry) =>
-    (
-      await collectTaskIssueErrors(
-        body,
-        null,
-        labels,
-        retry,
+/** The repair seams over one tracker: the gate collection and importer reads stay as they were; edits and comments go through the tracker. */
+export function createRepairDeps(ops: DispatchTrackerOps): DispatchRepairDeps {
+  return {
+    collect: async (body, labels, issue, retry) =>
+      (
+        await collectTaskIssueErrors(
+          body,
+          null,
+          labels,
+          retry,
+          issue,
+          { kind: 'edit', issueRef: String(issue) },
+          undefined,
+          'pull-requests'
+        )
+      ).errors,
+    importers: readPinnedFileImporters,
+    renames: (body) => readUnchangedRenames(process.cwd(), boundaryPinnedFiles(body)),
+    writeBody: (issue, body) => ops.writeBody(issue, body),
+    records: recordRefreshDepsFor(ops),
+    postRepair: async (issue, reasons) => {
+      await ops.postMarkedComment(
         issue,
-        { kind: 'edit', issueRef: String(issue) },
-        undefined,
-        'pull-requests'
+        '<!-- vinaya:plan-repair:v1 -->',
+        `Dispatch repaired the Issue before creating a worktree:\n${reasons.map((r) => `- ${r}`).join('\n')}`
       )
-    ).errors,
-  importers: readPinnedFileImporters,
-  renames: (body) => readUnchangedRenames(process.cwd(), boundaryPinnedFiles(body)),
-  writeBody: (issue, body) => {
-    const dir = mkdtempSync(join(tmpdir(), 'vinaya-plan-repair-'))
-    try {
-      const path = join(dir, 'body.md')
-      writeFileSync(path, body, 'utf8')
-      sh('gh', ['issue', 'edit', String(issue), '--body-file', path])
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
     }
-  },
-  records: defaultRecordRefreshDeps,
-  postRepair: (issue, reasons) => {
-    postMarkedComment(
-      'issue',
-      String(issue),
-      '<!-- vinaya:plan-repair:v1 -->',
-      `Dispatch repaired the Issue before creating a worktree:\n${reasons.map((r) => `- ${r}`).join('\n')}`
-    )
   }
 }
 
@@ -402,7 +497,7 @@ export async function repairIssueAtDispatch(
   body: string,
   labels: string[],
   retryCommand: string,
-  deps: DispatchRepairDeps = defaultRepairDeps
+  deps: DispatchRepairDeps = createRepairDeps(defaultOps)
 ): Promise<string> {
   const findings = await deps.collect(body, labels, issue, retryCommand)
   if (!findings.some((e) => e.severity !== 'warning')) {
@@ -423,9 +518,10 @@ export async function repairIssueAtDispatch(
   }
   // Judged before the write: a record already stale stays a refusal, and only a current one is refreshed.
   const planned = deps.records ? planRecordRefreshes(issue, repaired.body, deps.records.readers) : null
-  deps.writeBody(issue, repaired.body)
-  const refreshed = deps.records && planned ? postRecordRefreshes(issue, repaired.body, planned, deps.records) : []
-  deps.postRepair(issue, [...repaired.reasons, ...refreshed])
+  await deps.writeBody(issue, repaired.body)
+  const refreshed =
+    deps.records && planned ? await postRecordRefreshes(issue, repaired.body, planned, deps.records) : []
+  await deps.postRepair(issue, [...repaired.reasons, ...refreshed])
   return repaired.body
 }
 
@@ -553,9 +649,14 @@ export function widenSurfaceInLine(
  * refuse before any supersede posts runs this first, so a widening the gate
  * refuses leaves the Issue and its frozen briefs exactly as they were.
  */
-export async function gradeWidenedSurface(issue: number, addedGlobs: string[], retryCommand: string): Promise<void> {
-  const body = fetchIssueBody(issue)
-  const labels = fetchIssueLabels(issue)
+export async function gradeWidenedSurface(
+  issue: number,
+  addedGlobs: string[],
+  retryCommand: string,
+  ops: DispatchTrackerOps = defaultOps
+): Promise<void> {
+  const body = await ops.fetchIssueBody(issue)
+  const labels = await ops.fetchIssueLabels(issue)
   const { newBody } = widenSurfaceInLine(body, addedGlobs)
   await validateIssueWriteGate(newBody, labels, issue, retryCommand)
 }
@@ -569,25 +670,21 @@ export async function gradeWidenedSurface(issue: number, addedGlobs: string[], r
  * this is the sanctioned, versioned-by-supersede widen `## Surface` itself
  * has no other self-serve edit path for), then writes it.
  */
-async function widenSurface(issue: number, addedGlobs: string[], retryCommand: string): Promise<void> {
-  const body = fetchIssueBody(issue)
-  const labels = fetchIssueLabels(issue)
+async function widenSurface(
+  issue: number,
+  addedGlobs: string[],
+  retryCommand: string,
+  ops: DispatchTrackerOps = defaultOps
+): Promise<void> {
+  const body = await ops.fetchIssueBody(issue)
+  const labels = await ops.fetchIssueLabels(issue)
   const { newBody } = widenSurfaceInLine(body, addedGlobs)
   await validateIssueWriteGate(newBody, labels, issue, retryCommand)
   try {
-    const dir = mkdtempSync(join(tmpdir(), 'vinaya-surface-widen-'))
-    const tmpPath = join(dir, 'body.md')
-    try {
-      writeFileSync(tmpPath, newBody, 'utf8')
-      sh('gh', ['issue', 'edit', String(issue), '--body-file', tmpPath])
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    await ops.writeBody(issue, newBody)
   } catch (err) {
     if (err instanceof DispatchTaskError) throw err
-    throw new DispatchTaskError(
-      `could not write the widened \`## Surface\` to Issue #${issue} (\`gh issue edit\`): ${err instanceof Error ? err.message : String(err)}`
-    )
+    throw new DispatchTaskError(`could not write the widened \`## Surface\` to Issue #${issue}: ${errorMessage(err)}`)
   }
 }
 
@@ -648,13 +745,14 @@ export function resolveModelFromRationale(
  * than re-derived, so the two commands can never disagree on what a task's
  * suggested agent-class resolves to.
  */
-export function resolveModelForDispatch(
+export async function resolveModelForDispatch(
   agent: DispatchAgent,
   issue: number,
-  explicitModel: string | undefined
-): string | undefined {
+  explicitModel: string | undefined,
+  ops: DispatchTrackerOps = defaultOps
+): Promise<string | undefined> {
   if (explicitModel !== undefined) return explicitModel
-  const raw = parseRationaleFields(fetchIssueBody(issue)).suggestedAgentClass
+  const raw = parseRationaleFields(await ops.fetchIssueBody(issue)).suggestedAgentClass
   return resolveModelFromRationale(agent, raw, undefined)
 }
 
@@ -665,8 +763,12 @@ export function resolveModelForDispatch(
  * APPENDED comment, so the guard below (and `--supersede`'s own predecessor
  * lookup) must see the highest version posted, not the first.
  */
-function findExistingFrozenBrief(n: number): (IssueComment & { version: number }) | null {
-  return resolveNewestFrozenBrief(fetchIssueComments(n), principalAllowlist())
+async function findExistingFrozenBrief(
+  n: number,
+  ops: DispatchTrackerOps = defaultOps,
+  principals: () => string[] = principalAllowlist
+): Promise<(IssueComment & { version: number }) | null> {
+  return resolveNewestFrozenBrief(await ops.fetchIssueComments(n), principals())
 }
 
 /**
@@ -706,40 +808,33 @@ export type DispatchAuthorization = { authorized: boolean; login: string | null 
  * `pr rule`/`task_objectives_edit`): an unresolvable identity refuses the
  * same as a disallowed one.
  */
-export function resolveDispatchAuthorization(): DispatchAuthorization {
-  const login = currentGhLogin()
-  const allowlist = resolveTrustedPrincipals()
+export async function resolveDispatchAuthorization(
+  ops: DispatchTrackerOps = defaultOps,
+  principals: () => string[] = resolveTrustedPrincipals
+): Promise<DispatchAuthorization> {
+  const login = await ops.currentLogin()
+  const allowlist = principals()
   return { authorized: login !== null && isPrincipal(login, allowlist), login }
 }
 
 export type IssueAssignmentDeps = {
   /** The Issue's current assignee logins, or `null` when they cannot be read. */
-  fetchAssignees: (issue: number) => string[] | null
-  /** The identity `gh` is authenticated as, or `null` when unresolvable. */
-  currentLogin: () => string | null
+  fetchAssignees: (issue: number) => MaybePromise<string[] | null>
+  /** The identity the tracker is authenticated as, or `null` when unresolvable. */
+  currentLogin: () => MaybePromise<string | null>
   /** Adds `login` as an assignee; throws on failure. */
-  addAssignee: (issue: number, login: string) => void
+  addAssignee: (issue: number, login: string) => MaybePromise<void>
   warn: (message: string) => void
 }
 
-function fetchIssueAssignees(issue: number): string[] | null {
-  try {
-    const parsed = JSON.parse(sh('gh', ['issue', 'view', String(issue), '--json', 'assignees'])) as {
-      assignees?: Array<{ login?: string }>
-    }
-    return (parsed.assignees ?? []).map((a) => a.login ?? '').filter(Boolean)
-  } catch {
-    return null
+/** The assignment seams over one tracker; the warning-only policy stays in `assignIssueAtRunStart`. */
+export function createIssueAssignmentDeps(ops: DispatchTrackerOps): IssueAssignmentDeps {
+  return {
+    fetchAssignees: (issue) => ops.fetchIssueAssignees(issue),
+    currentLogin: () => ops.currentLogin(),
+    addAssignee: (issue, login) => ops.addAssignee(issue, login),
+    warn: (message) => console.error(message)
   }
-}
-
-const defaultIssueAssignmentDeps: IssueAssignmentDeps = {
-  fetchAssignees: fetchIssueAssignees,
-  currentLogin: currentGhLogin,
-  addAssignee: (issue, login) => {
-    sh('gh', ['issue', 'edit', String(issue), '--add-assignee', login])
-  },
-  warn: (message) => console.error(message)
 }
 
 /**
@@ -751,19 +846,22 @@ const defaultIssueAssignmentDeps: IssueAssignmentDeps = {
  * failed read, an unresolvable identity or a failed write prints one warning
  * and the run continues, since a missing assignee blocks nothing.
  */
-export function assignIssueAtRunStart(issue: number, deps: IssueAssignmentDeps = defaultIssueAssignmentDeps): void {
+export async function assignIssueAtRunStart(
+  issue: number,
+  deps: IssueAssignmentDeps = createIssueAssignmentDeps(defaultOps)
+): Promise<void> {
   try {
-    const assignees = deps.fetchAssignees(issue)
-    const login = assignees !== null && assignees.length === 0 ? deps.currentLogin() : null
+    const assignees = await deps.fetchAssignees(issue)
+    const login = assignees !== null && assignees.length === 0 ? await deps.currentLogin() : null
     const decision = decideIssueAssignment({ issue, assignees, login })
     if (decision.action === 'skip') {
       if (decision.missingFact) deps.warn(`vinaya task run: warning — Issue not self-assigned. ${decision.reason}`)
       return
     }
-    deps.addAssignee(decision.issue, decision.login)
+    await deps.addAssignee(decision.issue, decision.login)
   } catch (err) {
     deps.warn(
-      `vinaya task run: warning — could not assign Issue #${issue} to the authenticated identity (\`gh issue edit\`): ${err instanceof Error ? err.message : String(err)}`
+      `vinaya task run: warning — could not assign Issue #${issue} to the authenticated identity (\`gh issue edit\`): ${errorMessage(err)}`
     )
   }
 }
@@ -850,26 +948,54 @@ export type PrepareTaskDeps = {
   repairIssue?: typeof repairIssueAtDispatch
   dependencyClock?: DependencyWaitClock
   assembleAndRenderBrief: typeof assembleAndRenderBrief
-  findExistingFrozenBrief: (n: number) => (IssueComment & { version: number }) | null
-  postMarkedComment: typeof postMarkedComment
-  resolveDispatchAuthorization: () => DispatchAuthorization
+  findExistingFrozenBrief: (n: number) => MaybePromise<(IssueComment & { version: number }) | null>
+  postMarkedComment: DispatchPostComment
+  resolveDispatchAuthorization: () => MaybePromise<DispatchAuthorization>
   /** O2 — the same Issue write gate `task_issue_create`/`task_issue_edit` already run, over Issue `issue`'s live body, before any brief freezes from it. */
   runIssueWriteGate: (issue: number, retryCommand: string) => Promise<void>
   /** O3 — widens Issue `issue`'s `## Surface` `in:` list with `addedGlobs`, validated by `runIssueWriteGate`'s own gate, then written. */
   widenSurface: (issue: number, addedGlobs: string[], retryCommand: string) => Promise<void>
   /** The review record of Issue `issue`: read only when a first brief is about to post, never for a superseding one. */
-  readReviewRecord: (issue: number) => ReviewRecordVerdict
+  readReviewRecord: (issue: number) => MaybePromise<ReviewRecordVerdict>
   beforePost?: (issue: number) => void | Promise<void>
 }
 
+/** The comment-post seam: the tracker-backed default returns the tracker's own URL; a failed post is a hard refusal. */
+export type DispatchPostComment = (kind: 'issue', ref: string, marker: string, body: string) => MaybePromise<string>
+
+/** Every dispatch-owned tracker seam over one tracker: reads, edits, identity, comment lookup and the post. A test passes the in-memory tracker's ops here. */
+export function createDispatchTrackerDeps(ops: DispatchTrackerOps, principals?: () => string[]) {
+  return {
+    repairIssue: ((issue, body, labels, retryCommand, repairDeps) =>
+      repairIssueAtDispatch(
+        issue,
+        body,
+        labels,
+        retryCommand,
+        repairDeps ?? createRepairDeps(ops)
+      )) as typeof repairIssueAtDispatch,
+    findExistingFrozenBrief: (n: number) => findExistingFrozenBrief(n, ops, principals),
+    postMarkedComment: ((_kind, ref, marker, body) =>
+      ops.postMarkedComment(Number(ref), marker, body)) as DispatchPostComment,
+    resolveDispatchAuthorization: () => resolveDispatchAuthorization(ops, principals),
+    resolveModelForDispatch: (agent: DispatchAgent, issue: number, explicitModel: string | undefined) =>
+      resolveModelForDispatch(agent, issue, explicitModel, ops),
+    runIssueWriteGate: (issue: number, retryCommand: string) => runIssueWriteGate(issue, retryCommand, ops),
+    widenSurface: (issue: number, addedGlobs: string[], retryCommand: string) =>
+      widenSurface(issue, addedGlobs, retryCommand, ops)
+  }
+}
+
+const defaultTrackerDeps = createDispatchTrackerDeps(defaultOps)
+
 const defaultPrepareTaskDeps: PrepareTaskDeps = {
-  repairIssue: repairIssueAtDispatch,
+  repairIssue: defaultTrackerDeps.repairIssue,
   assembleAndRenderBrief,
-  findExistingFrozenBrief,
-  postMarkedComment,
-  resolveDispatchAuthorization,
-  runIssueWriteGate,
-  widenSurface,
+  findExistingFrozenBrief: defaultTrackerDeps.findExistingFrozenBrief,
+  postMarkedComment: defaultTrackerDeps.postMarkedComment,
+  resolveDispatchAuthorization: defaultTrackerDeps.resolveDispatchAuthorization,
+  runIssueWriteGate: defaultTrackerDeps.runIssueWriteGate,
+  widenSurface: defaultTrackerDeps.widenSurface,
   readReviewRecord
 }
 
@@ -898,7 +1024,7 @@ export async function prepareTask(
   // Authorization is checked before anything else — no render, no forge
   // read, no post.
   {
-    const { authorized, login } = deps.resolveDispatchAuthorization()
+    const { authorized, login } = await deps.resolveDispatchAuthorization()
     if (!authorized) {
       throw new DispatchTaskError(
         login === null
@@ -959,7 +1085,7 @@ export async function prepareTask(
     await deps.runIssueWriteGate(issue, retryCommand)
   }
 
-  const existing = deps.findExistingFrozenBrief(issue)
+  const existing = await deps.findExistingFrozenBrief(issue)
 
   let marker: string
   let commentBody: string
@@ -1000,7 +1126,7 @@ export async function prepareTask(
     if (existing) {
       throw new DispatchTaskError(`Task ${n} in tranche \`${tranche}\` is already dispatched — see ${existing.url}`)
     }
-    accepted = refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Task ${n} in tranche \`${tranche}\``)
+    accepted = refuseWithoutCurrentRecord(await deps.readReviewRecord(issue), `Task ${n} in tranche \`${tranche}\``)
     version = 1
     marker = FROZEN_BRIEF_V1_MARKER
     commentBody = `Brief hash: ${briefHash(brief)}\n${brief}`
@@ -1010,7 +1136,7 @@ export async function prepareTask(
     await deps.beforePost(issue)
   }
 
-  const url = deps.postMarkedComment('issue', String(issue), marker, commentBody)
+  const url = await deps.postMarkedComment('issue', String(issue), marker, commentBody)
 
   return { issue, brief, commentUrl: url, version, ...(accepted.length > 0 ? { acceptedWithoutReview: accepted } : {}) }
 }
@@ -1026,24 +1152,24 @@ export type PrepareIssueTaskDeps = {
   repairIssue?: typeof repairIssueAtDispatch
   dependencyClock?: DependencyWaitClock
   assembleAndRenderBriefForIssue: typeof assembleAndRenderBriefForIssue
-  findExistingFrozenBrief: (n: number) => (IssueComment & { version: number }) | null
-  postMarkedComment: typeof postMarkedComment
-  resolveDispatchAuthorization: () => DispatchAuthorization
+  findExistingFrozenBrief: (n: number) => MaybePromise<(IssueComment & { version: number }) | null>
+  postMarkedComment: DispatchPostComment
+  resolveDispatchAuthorization: () => MaybePromise<DispatchAuthorization>
   runIssueWriteGate: (issue: number, retryCommand: string) => Promise<void>
   widenSurface: (issue: number, addedGlobs: string[], retryCommand: string) => Promise<void>
   /** Same meaning as `PrepareTaskDeps.readReviewRecord`. */
-  readReviewRecord: (issue: number) => ReviewRecordVerdict
+  readReviewRecord: (issue: number) => MaybePromise<ReviewRecordVerdict>
   beforePost?: (issue: number) => void | Promise<void>
 }
 
 const defaultPrepareIssueTaskDeps: PrepareIssueTaskDeps = {
-  repairIssue: repairIssueAtDispatch,
+  repairIssue: defaultTrackerDeps.repairIssue,
   assembleAndRenderBriefForIssue,
-  findExistingFrozenBrief,
-  postMarkedComment,
-  resolveDispatchAuthorization,
-  runIssueWriteGate,
-  widenSurface,
+  findExistingFrozenBrief: defaultTrackerDeps.findExistingFrozenBrief,
+  postMarkedComment: defaultTrackerDeps.postMarkedComment,
+  resolveDispatchAuthorization: defaultTrackerDeps.resolveDispatchAuthorization,
+  runIssueWriteGate: defaultTrackerDeps.runIssueWriteGate,
+  widenSurface: defaultTrackerDeps.widenSurface,
   readReviewRecord
 }
 
@@ -1061,7 +1187,7 @@ export async function prepareIssueTask(
   const { issue: n, supersede } = input
 
   {
-    const { authorized, login } = deps.resolveDispatchAuthorization()
+    const { authorized, login } = await deps.resolveDispatchAuthorization()
     if (!authorized) {
       throw new DispatchTaskError(
         login === null
@@ -1111,7 +1237,7 @@ export async function prepareIssueTask(
     await deps.runIssueWriteGate(issue, retryCommand)
   }
 
-  const existing = deps.findExistingFrozenBrief(issue)
+  const existing = await deps.findExistingFrozenBrief(issue)
 
   let marker: string
   let commentBody: string
@@ -1144,7 +1270,7 @@ export async function prepareIssueTask(
     if (existing) {
       throw new DispatchTaskError(`Issue #${n} is already dispatched — see ${existing.url}`)
     }
-    accepted = refuseWithoutCurrentRecord(deps.readReviewRecord(issue), `Issue #${n}`)
+    accepted = refuseWithoutCurrentRecord(await deps.readReviewRecord(issue), `Issue #${n}`)
     version = 1
     marker = FROZEN_BRIEF_V1_MARKER
     commentBody = `Brief hash: ${briefHash(brief)}\n${brief}`
@@ -1154,7 +1280,7 @@ export async function prepareIssueTask(
     await deps.beforePost(issue)
   }
 
-  const url = deps.postMarkedComment('issue', String(issue), marker, commentBody)
+  const url = await deps.postMarkedComment('issue', String(issue), marker, commentBody)
 
   return { issue, brief, commentUrl: url, version, ...(accepted.length > 0 ? { acceptedWithoutReview: accepted } : {}) }
 }
@@ -1188,31 +1314,31 @@ export type DispatchTaskDeps = {
   repairIssue?: typeof repairIssueAtDispatch
   dependencyClock?: DependencyWaitClock
   assembleAndRenderBrief: typeof assembleAndRenderBrief
-  findExistingFrozenBrief: (n: number) => (IssueComment & { version: number }) | null
-  postMarkedComment: typeof postMarkedComment
+  findExistingFrozenBrief: (n: number) => MaybePromise<(IssueComment & { version: number }) | null>
+  postMarkedComment: DispatchPostComment
   dispatchRole: typeof dispatchRole
-  resolveDispatchAuthorization: () => DispatchAuthorization
+  resolveDispatchAuthorization: () => MaybePromise<DispatchAuthorization>
   resolveModelForDispatch: (
     agent: DispatchAgent,
     issue: number,
     explicitModel: string | undefined
-  ) => string | undefined
+  ) => MaybePromise<string | undefined>
   runIssueWriteGate: (issue: number, retryCommand: string) => Promise<void>
   widenSurface: (issue: number, addedGlobs: string[], retryCommand: string) => Promise<void>
   /** Same meaning as `PrepareTaskDeps.readReviewRecord`. */
-  readReviewRecord: (issue: number) => ReviewRecordVerdict
+  readReviewRecord: (issue: number) => MaybePromise<ReviewRecordVerdict>
 }
 
 const defaultDeps: DispatchTaskDeps = {
-  repairIssue: repairIssueAtDispatch,
+  repairIssue: defaultTrackerDeps.repairIssue,
   assembleAndRenderBrief,
-  findExistingFrozenBrief,
-  postMarkedComment,
+  findExistingFrozenBrief: defaultTrackerDeps.findExistingFrozenBrief,
+  postMarkedComment: defaultTrackerDeps.postMarkedComment,
   dispatchRole,
-  resolveDispatchAuthorization,
-  resolveModelForDispatch,
-  runIssueWriteGate,
-  widenSurface,
+  resolveDispatchAuthorization: defaultTrackerDeps.resolveDispatchAuthorization,
+  resolveModelForDispatch: defaultTrackerDeps.resolveModelForDispatch,
+  runIssueWriteGate: defaultTrackerDeps.runIssueWriteGate,
+  widenSurface: defaultTrackerDeps.widenSurface,
   readReviewRecord
 }
 
@@ -1264,7 +1390,7 @@ export async function dispatchTask(
             // own class-to-model table — `undefined` either way falls
             // through to `dispatchRole`'s existing "no --model flag added"
             // behavior.
-            resolvedModel = deps.resolveModelForDispatch(agent, issue, model)
+            resolvedModel = await deps.resolveModelForDispatch(agent, issue, model)
           }
         : undefined
     }
