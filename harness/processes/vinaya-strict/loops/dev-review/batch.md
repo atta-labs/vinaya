@@ -200,8 +200,11 @@ unless it has at least one check on the head and every one of that run's checks
 that is not passing is tolerated; the run is matched to its checks by check
 suite, never by name. A checks read or a workflow run read that cannot be made
 or parsed is read again on the next tick. The review gate is green. The newest code review approves and the newest
-security review passes that same head, so a verdict on an older head counts for
-nothing. No send-back is waiting to be consumed, and no Principal ruling of any
+security review passes that same head. A verdict counts for the head by the review
+gate's own binding: its judged head is the head, or the judged head and the head
+carry the same own patch against the pull request's base branch, as when the head
+only merges the default branch into the task. A verdict on any other head counts
+for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling of any
 kind was posted after the newest approval.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:'--squash', '--match-head-commit', head], -->

@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
 import { principalRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import {
   decideMerge,
+  mergeBlockers,
   defaultMergeStepDeps,
   describeMergeOutcome,
   inspectMerge,
@@ -531,6 +537,148 @@ describe('readMergeReading from a pull request payload', () => {
     const result = read(payload({ mergeable: undefined, mergeStateStatus: undefined }, verdicts))
     expect(result).toMatchObject({ mergeable: 'UNKNOWN', mergeState: 'UNKNOWN' })
     expect(read('not json')).toBeNull()
+  })
+})
+
+describe('readMergeReading binds verdicts by own patch', () => {
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe']
+    }).trim()
+  const commitFile = (cwd: string, file: string, content: string, message: string): string => {
+    writeFileSync(join(cwd, file), content)
+    git(cwd, 'add', file)
+    git(cwd, 'commit', '-q', '-m', message)
+    return git(cwd, 'rev-parse', 'HEAD')
+  }
+
+  /** A scratch repository: a judged task head, a merge of the default branch on top of it, and a task commit on top of that. */
+  function scratch(): { cwd: string; judged: string; merged: string; changed: string } {
+    const cwd = mkdtempSync(join(tmpdir(), 'batch-merge-patch-'))
+    git(cwd, 'init', '-q', '-b', 'main')
+    commitFile(cwd, 'base.txt', 'one\ntwo\nthree\n', 'base')
+    git(cwd, 'checkout', '-q', '-b', 'task')
+    const judged = commitFile(cwd, 'task.txt', 'task line\n', 'task change')
+    git(cwd, 'checkout', '-q', 'main')
+    commitFile(cwd, 'other.txt', 'main line\n', 'main moves')
+    git(cwd, 'checkout', '-q', 'task')
+    git(cwd, 'merge', '-q', '--no-ff', '-m', 'merge main', 'main')
+    const merged = git(cwd, 'rev-parse', 'HEAD')
+    const changed = commitFile(cwd, 'task.txt', 'task line\nsecond task line\n', 'more task change')
+    return { cwd, judged, merged, changed }
+  }
+
+  const check = {
+    __typename: 'CheckRun',
+    name: 'unit',
+    status: 'COMPLETED',
+    conclusion: 'SUCCESS',
+    startedAt: '2026-01-01T00:00:00Z'
+  }
+  const verdictsOn = (sha: string) => [
+    { body: `VERDICT: APPROVE\n\nJudged head: ${sha}`, author: { login: 'daniboomerang' } },
+    { body: `VERDICT: PASS\n\nJudged head: ${sha}`, author: { login: 'daniboomerang' } }
+  ]
+  const readOn = (
+    head: string,
+    judged: string,
+    ownPatchId: (baseRef: string, sha: string) => string | null,
+    over: Record<string, unknown> = {}
+  ) =>
+    readMergeReading(
+      repo,
+      77,
+      PRINCIPALS,
+      () =>
+        JSON.stringify({
+          number: 77,
+          headRefName: BRANCH,
+          baseRefName: 'main',
+          headRefOid: head,
+          mergeable: 'MERGEABLE',
+          mergeStateStatus: 'CLEAN',
+          author: { login: 'daniboomerang' },
+          statusCheckRollup: [check],
+          comments: verdictsOn(judged),
+          ...over
+        }),
+      () => [],
+      () => ({ head, runs: [], statuses: [] }),
+      ownPatchId
+    )
+
+  test('a head that only merges the default branch keeps the verdicts of the judged head (O1)', () => {
+    const { cwd, judged, merged } = scratch()
+    try {
+      const ids: string[] = []
+      const result = readOn(merged, judged, (baseRef, sha) => {
+        ids.push(baseRef)
+        return ownPatchIdAt(baseRef, sha, { cwd })
+      })
+      expect(result?.facts).toMatchObject({ codeReview: 'APPROVE', security: 'PASS' })
+      expect(ids.every((id) => id === 'main')).toBe(true)
+      const input = {
+        reading: { ...(result as MergeReading), facts: { ...(result as MergeReading).facts, gate: 'green' as const } },
+        publishedHead: merged,
+        expectedBranch: BRANCH,
+        factoryMode: true,
+        isReleasePr: false
+      }
+      expect(mergeBlockers(input).filter((reason) => /code review|security review/.test(reason))).toEqual([])
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  test('a head that adds a task commit on top of the judged head waits on both verdicts (O2)', () => {
+    const { cwd, judged, changed } = scratch()
+    try {
+      const result = readOn(changed, judged, (baseRef, sha) => ownPatchIdAt(baseRef, sha, { cwd }))
+      expect(result?.facts).toMatchObject({ codeReview: null, security: null })
+      const reasons = mergeBlockers({
+        reading: result as MergeReading,
+        publishedHead: changed,
+        expectedBranch: BRANCH,
+        factoryMode: true,
+        isReleasePr: false
+      })
+      expect(reasons).toContain('no code review approval on the head (none)')
+      expect(reasons).toContain('no security review pass on the head (none)')
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  test('a patch identity that cannot be read for either head counts no verdict (O3)', () => {
+    const { cwd, judged, merged } = scratch()
+    try {
+      const real = (baseRef: string, sha: string) => ownPatchIdAt(baseRef, sha, { cwd })
+      const noJudged = readOn(merged, judged, (baseRef, sha) => (sha === judged ? null : real(baseRef, sha)))
+      const noHead = readOn(merged, judged, (baseRef, sha) => (sha === merged ? null : real(baseRef, sha)))
+      const noBase = readOn(merged, judged, real, { baseRefName: undefined })
+      for (const result of [noJudged, noHead, noBase]) {
+        expect(result?.facts).toMatchObject({ codeReview: null, security: null })
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
+
+  test('an exact judged head never reads a patch identity', () => {
+    const { cwd, merged } = scratch()
+    try {
+      let reads = 0
+      const result = readOn(merged, merged, () => {
+        reads++
+        return null
+      })
+      expect(result?.facts).toMatchObject({ codeReview: 'APPROVE', security: 'PASS' })
+      expect(reads).toBe(0)
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
   })
 })
 
