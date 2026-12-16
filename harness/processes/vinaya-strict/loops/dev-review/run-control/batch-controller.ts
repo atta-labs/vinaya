@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
-import type { LogHandle } from '@attalabs/vinaya-log-sdk'
+import type { LogHandle } from '@attalabs/vinaya-log-sdk/writer'
 import type { BatchScope } from '@harness/kernel/run-paths'
 import { taskToolError, type TaskStartResult, type TaskToolErrorKind } from '@harness/kernel/tools/catalog/task-tools'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
