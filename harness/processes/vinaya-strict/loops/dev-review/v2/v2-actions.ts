@@ -3,7 +3,7 @@ import type { DevReviewLoopEventInput, PauseReason } from '@harness/workflow/too
 import type { ActionContext } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { runCli } from '@harness/kernel/gates/checks/run-checks'
 import { ciResultReadEvent, failedTestsRerunEvent, prOpenedEvent, readyPushEvent } from '../flow-v2-events'
-import { discardHeldVerdicts } from '../standalone/dev-review-loop/reviewer-dispatch'
+import { discardHeldVerdicts, writeRoundTestsSection } from '../standalone/dev-review-loop/reviewer-dispatch'
 import {
   checkPremiseAtHead,
   describeFailingCheckRun,
@@ -114,6 +114,7 @@ import {
   recordedDispatch,
   recordedRoundTests,
   recordOutput,
+  renderRoundTestsSection,
   safeRead,
   requiredRead,
   type SendBack,
@@ -505,6 +506,15 @@ export async function runRoundTestsStep(
   const dispatch = recordedDispatch(context.results)
   const round = dispatch?.round ?? task.reviewRound()
   const head = dispatch?.inputs?.manifest.headSha ?? worktreeHeadOf(task)
+  // The recorded result also goes to the round's run folder, beside its held verdicts, for the next round's reviewers.
+  // A write that fails costs the reviewers that section only: the step's own record stands.
+  const writeSection = (recorded: RecordedRoundTests): void => {
+    try {
+      writeRoundTestsSection(task.runtimeDir, task.issueNumber, recorded.round, renderRoundTestsSection(recorded))
+    } catch (error) {
+      fns.log?.(`round tests: the section for the next round's reviewers was not written: ${String(error)}`)
+    }
+  }
   const record = (result: RecordedRoundTests['result'], head: string): { exitCode: number; stdout: string } => {
     const failed = result.outcome === 'failed' ? result.firstFailure : undefined
     const errorLine = failed ? firstFailureLine(failed.excerpt) : ''
@@ -526,6 +536,7 @@ export async function runRoundTestsStep(
     fns.log?.(
       `round tests: ${result.outcome} for round ${round} at ${head.slice(0, 12)}${named}${preExisting}${flaky}${result.detail ? `: ${result.detail}` : ''}`
     )
+    writeSection({ round, head, result })
     return ok(JSON.stringify({ round, head, result } satisfies RecordedRoundTests))
   }
   if (head === null)
@@ -541,6 +552,7 @@ export async function runRoundTestsStep(
     (previous.result.outcome === 'passed' || previous.result.outcome === 'failed')
   ) {
     fns.log?.(`round tests: reusing the ${previous.result.outcome} result for round ${round} at ${head.slice(0, 12)}`)
+    writeSection(previous)
     return ok(JSON.stringify(previous))
   }
   // A run with no round-test function wired has nothing to report: the record stands, and the driver log stays as it was.

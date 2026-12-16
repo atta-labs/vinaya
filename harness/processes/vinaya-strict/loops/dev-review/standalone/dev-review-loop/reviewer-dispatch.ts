@@ -597,6 +597,17 @@ export function writeHeldVerdict(
   writeFileSync(heldVerdictPath(root, task, round, role), renderedComment, 'utf8')
 }
 
+/** The round's recorded round tests section, in that round's own run folder beside its held verdicts — never in a reviewer's candidate copy or the worktree. */
+export function roundTestsPath(root: string, task: number, round: number): string {
+  return runPath(root, task, { area: 'round', round, file: 'round-tests.md' })
+}
+
+/** Writes the round's round tests section for the next round's reviewers; the caller renders it from the recorded result. */
+export function writeRoundTestsSection(root: string, task: number, round: number, section: string): void {
+  ensureRunDir(runPath(root, task, { area: 'round', round }), root)
+  writeFileSync(roundTestsPath(root, task, round), section, 'utf8')
+}
+
 /**
  * O1: "the prior round's findings" the driver stages for both reviewer
  * roles — the rendered REVIEWER and SECURITY verdict text `round - 1` held
@@ -612,12 +623,15 @@ export function buildPriorRoundFindingsText(root: string, task: number, round: n
   if (round <= 1) return 'This is round 1 — there is no prior round.'
   const reviewerBody = readIfExists(heldVerdictPath(root, task, round - 1, 'reviewer'))
   const securityBody = readIfExists(heldVerdictPath(root, task, round - 1, 'security'))
+  // The loop's own test record for the previous round, when its round test step recorded one: the same text for both roles.
+  const roundTests = readIfExists(roundTestsPath(root, task, round - 1))
   if (!reviewerBody && !securityBody) {
-    return `No held verdict survives on disk from round ${round - 1} — its findings could not be recovered.`
+    return `No held verdict survives on disk from round ${round - 1} — its findings could not be recovered.${roundTests ? `\n\n---\n\n${roundTests.trimEnd()}` : ''}`
   }
   return [
     reviewerBody ? `## Code-reviewer verdict — round ${round - 1}\n\n${reviewerBody}` : null,
-    securityBody ? `## Security verdict — round ${round - 1}\n\n${securityBody}` : null
+    securityBody ? `## Security verdict — round ${round - 1}\n\n${securityBody}` : null,
+    roundTests ? roundTests.trimEnd() : null
   ]
     .filter((s): s is string => s !== null)
     .join('\n\n---\n\n')

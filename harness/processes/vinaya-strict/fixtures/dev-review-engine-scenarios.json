@@ -58,7 +58,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.ts",
-        "sha256": "df2a52c52edd92d8282e0dfa224baa9e3eaf93bb33f54976275f7171921cd5ee"
+        "sha256": "7fc7832c67e0ca83064c9f207400144f347c4d4b466cb33ce99764a235bce8c6"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-isolation.ts",

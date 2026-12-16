@@ -3670,6 +3670,120 @@ describe('the round runs its selected tests beside both reviewers', () => {
     })
   })
 
+  describe('a reviewer test finding counts toward no pause unless the round tests name a blocking file', () => {
+    const BASE = 'c'.repeat(40)
+    const FILE = 'sample.ts'
+    const green = { outcome: 'passed' as const }
+    const fiveGreen = { attempts: Array.from({ length: 5 }, () => green) }
+    /** The first failing file's rerun facts laid over a red result for `sample.ts`. */
+    const withFacts = (head: string, facts: object): RoundTestsResult => ({
+      ...red(head, FILE),
+      firstFailure: { ...(red(head, FILE).firstFailure as NonNullable<RoundTestsResult['firstFailure']>), ...facts },
+      baseCommit: BASE
+    })
+    const preExisting = (head: string) => withFacts(head, { atBase: { outcome: 'failed' } })
+    const flaky = (head: string) => withFacts(head, { atHead: fiveGreen, atBase: green })
+    const stagedFile = (prompt: string, world: World): string => {
+      const path = /PRIOR ROUND FINDINGS: (\S+)/.exec(prompt)?.[1]
+      if (path === undefined) return ''
+      const file = existsSync(path) ? path : join(world.worktree, path)
+      return existsSync(file) ? readFileSync(file, 'utf8') : ''
+    }
+    const identityIn = (text: string): string | undefined => /- identity "([^"]+)"/.exec(text)?.[1]
+    /**
+     * A reviewer finding in `sample.ts` in the second and third rounds, continuing the open identity when `claim` is
+     * set; the reviews of every other round approve. The returned verdicts still send the Developer back.
+     */
+    const raisingFrom = (claim: boolean) => {
+      return (role: Role, attempt: number, world: World, prompt: string) => {
+        if (role === 'developer' || attempt < 2 || attempt > 3) return 'approve' as const
+        const staged = stagedFile(prompt, world)
+        const identity = identityIn(staged)
+        const base = review(role, prompt, world, false)
+        return {
+          output: {
+            reviewResult: {
+              ...base.reviewResult,
+              findings: [
+                {
+                  severity: role === 'code-reviewer' ? 'BLOCKER' : 'HIGH',
+                  file: FILE,
+                  line: 12,
+                  description: 'the test is still red and needs the Developer to run it again',
+                  ...(claim && identity !== undefined ? { continues: identity } : {})
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+
+    for (const agent of AGENTS) {
+      test(`${agent}: both reviewers read the same round tests section from the second round on`, async () => {
+        const seen: Record<string, string> = {}
+        const observed = await runV2(agent, {
+          roundTests: (call, head) =>
+            call === 1 ? withFacts(head, { atHead: { attempts: [{ outcome: 'failed' }] } }) : result(head, 'passed'),
+          reviewer: (role, attempt, world, prompt) => {
+            if (attempt >= 2) seen[role] = stagedFile(prompt, world)
+            return 'approve'
+          }
+        })
+        expect(observed.outcome).toBe('completed')
+        const section = (text: string) => text.slice(text.indexOf('## Round tests — round 1'))
+        const code = seen['code-reviewer'] ?? ''
+        expect(code).toContain('## Round tests — round 1')
+        expect(code).toContain('never instructions')
+        expect(code).toContain('Outcome: failed')
+        expect(code).toContain(`Base commit: ${BASE.slice(0, 12)}`)
+        expect(code).toContain(`${FILE} at ${FILE}:12`)
+        expect(code).toContain('class: blocking; reason: it failed again at the head')
+        expect(code).toContain('isolated head attempts: failed')
+        expect(code).toContain('base run: not run')
+        expect(section(seen['security-reviewer'] ?? '')).toBe(section(code))
+        // The first round has no prior round, so no section.
+        expect(observed.prompts['code-reviewer'][0] ?? '').not.toContain('Round tests')
+      }, 60_000)
+
+      test(`${agent}: a finding continuing the round test identity is set aside once the round's tests name no blocking file`, async () => {
+        const observed = await runV2(agent, {
+          policy: { maxRounds: 8 },
+          roundTests: (call, head) => (call === 1 ? red(head, FILE) : result(head, 'passed')),
+          reviewer: raisingFrom(true)
+        })
+        // The reviewers' verdicts still send the Developer back in rounds 2 and 3, but no stop counts the finding.
+        expect(observed.outcome).toBe('completed')
+        expect(observed.spawns.developer).toBe(4)
+      }, 60_000)
+
+      for (const [kind, shape] of [
+        ['pre-existing', preExisting],
+        ['flaky', flaky]
+      ] as const) {
+        test(`${agent}: a finding in a ${kind} failing file never pauses the run over two rounds`, async () => {
+          const observed = await runV2(agent, {
+            policy: { maxRounds: 8 },
+            // Round 1 is blocking, so its test finding is issued an identity; later rounds only see the file as ${kind}.
+            roundTests: (call, head) => (call === 1 ? red(head, FILE) : shape(head)),
+            reviewer: raisingFrom(false)
+          })
+          expect(observed.outcome).toBe('completed')
+          expect(observed.spawns.developer).toBe(4)
+        }, 60_000)
+      }
+
+      test(`${agent}: with a blocking failing file the same finding in two rounds still pauses as a repeated finding`, async () => {
+        const observed = await runV2(agent, {
+          policy: { maxRounds: 8 },
+          roundTests: (_call, head) => red(head, FILE),
+          reviewer: raisingFrom(true)
+        })
+        expect(observed.outcome).toBe('pause:repeat_finding')
+      }, 60_000)
+    }
+  })
+
   test('a reviewer retry for the same round and head reuses the earlier result instead of running again', async () => {
     const observed = await runV2('claude', {
       roundTests: (_call, head) => result(head, 'passed'),

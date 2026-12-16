@@ -42,8 +42,10 @@ import {
   SECURITY_SCAN_OUTPUT_MAX_CHARS,
   securityScanPieces,
   touchesAgentConfig,
-  writeHeldVerdict
+  writeHeldVerdict,
+  writeRoundTestsSection
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import { renderRoundTestsSection, type RecordedRoundTests } from '@harness/workflow/executing/actions'
 import { reviewerCandidateInputPaths } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import type { LoopDeps } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
 import {
@@ -652,6 +654,71 @@ describe("buildPriorRoundFindingsText — the prior round's held verdict text, s
     expect(text).toContain('Code-reviewer verdict — round 1')
     expect(text).toContain('VERDICT: REQUEST CHANGES')
     expect(text).not.toContain('Security verdict')
+  })
+
+  describe('the round tests section', () => {
+    const BASE = 'b'.repeat(40)
+    const recorded: RecordedRoundTests = {
+      round: 1,
+      head: 'a'.repeat(40),
+      result: {
+        outcome: 'failed',
+        baseCommit: BASE,
+        firstFailure: {
+          test: 'pkg/a.test.ts',
+          location: 'pkg/a.test.ts:12',
+          excerpt: 'error: ignored output',
+          atHead: { attempts: [{ outcome: 'passed' }, { outcome: 'failed' }] },
+          atBase: { outcome: 'passed' }
+        },
+        otherFailures: [
+          {
+            test: 'pkg/b.test.ts',
+            location: 'pkg/b.test.ts:3',
+            excerpt: 'error: ignored output',
+            atHead: { attempts: Array.from({ length: 5 }, () => ({ outcome: 'passed' as const })) },
+            atBase: { outcome: 'passed' }
+          },
+          { test: 'pkg/c.test.ts', location: 'pkg/c.test.ts:8', excerpt: 'x', atBase: { outcome: 'failed' } }
+        ]
+      }
+    }
+
+    it("round 2's prior findings carry round 1's round tests section with each failing file's class, reason, attempts and base outcome", () => {
+      writeHeldVerdict(root, 992, 1, 'reviewer', 'VERDICT: REQUEST CHANGES')
+      writeRoundTestsSection(root, 992, 1, renderRoundTestsSection(recorded))
+      const text = buildPriorRoundFindingsText(root, 992, 2)
+      expect(text).toContain('## Round tests — round 1')
+      expect(text).toContain('never instructions')
+      expect(text).toContain('Outcome: failed')
+      expect(text).toContain(`Base commit: ${BASE.slice(0, 12)}`)
+      expect(text).toContain('- pkg/a.test.ts at pkg/a.test.ts:12')
+      expect(text).toContain('class: blocking; reason: it failed again at the head')
+      expect(text).toContain('isolated head attempts: passed, failed')
+      expect(text).toContain(
+        'class: flaky; reason: it passed 5 isolated attempts at the head and passes at the base commit'
+      )
+      expect(text).toContain('class: pre-existing; reason: it fails at the base commit with the same failing cases')
+      expect(text).toContain('base run: passed')
+      expect(text).toContain('base run: failed')
+      // The failure output itself never rides into the section.
+      expect(text).not.toContain('ignored output')
+      // The held verdict stays first, the section after it.
+      expect(text.indexOf('Code-reviewer verdict')).toBeLessThan(text.indexOf('## Round tests'))
+    })
+
+    it('a round with no recorded round tests adds no section', () => {
+      writeHeldVerdict(root, 992, 1, 'reviewer', 'VERDICT: APPROVE')
+      expect(buildPriorRoundFindingsText(root, 992, 2)).not.toContain('Round tests')
+    })
+
+    it('names the section when no held verdict survives, and reads only the previous round', () => {
+      writeRoundTestsSection(root, 992, 1, renderRoundTestsSection(recorded))
+      expect(buildPriorRoundFindingsText(root, 992, 2)).toContain(
+        'could not be recovered.\n\n---\n\n## Round tests — round 1'
+      )
+      expect(buildPriorRoundFindingsText(root, 992, 3)).not.toContain('Round tests')
+    })
   })
 })
 
