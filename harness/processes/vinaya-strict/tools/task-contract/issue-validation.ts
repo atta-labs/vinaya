@@ -2113,7 +2113,7 @@ export function checkDocsWithinSurface(
 /**
  * A backticked repo-path token — at least two `/`-separated segments, so a bare identifier or filename in backticks
  * (`` `log()` ``, `` `foo.ts` ``) never matches. A whole segment may be wrapped in parentheses, as a Next.js route
- * group is (`app/(site)/page.tsx`). Never a URL (filtered by the caller).
+ * group is, such as (site). Never a URL (filtered by the caller).
  */
 const RATIONALE_PATH_RE_GLOBAL = /`((?:\([\w.@-]+\)|[\w.@-]+)(?:\/(?:\([\w.@-]+\)|[\w.@-]+))+)`/g
 
