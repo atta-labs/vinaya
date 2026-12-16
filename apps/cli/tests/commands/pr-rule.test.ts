@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { PRINCIPAL_RULING_MARKER } from '@harness/workflow/tools/legacy-markers'
+import { LOOP_PAUSED_MARKER, PRINCIPAL_RULING_MARKER } from '@harness/workflow/tools/legacy-markers'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const INDEX = join(CLI_ROOT, 'src', 'index.ts')
@@ -351,8 +351,8 @@ function stubPausePlace(opts: { issue: unknown; prs: Record<number, unknown> }):
 }
 
 describe('vinaya task rule — the pause place', () => {
-  const pause = (createdAt: string, marker = 'vinaya') => ({
-    body: `<!-- ${marker}:loop:paused:escalation -->\npaused`,
+  const pause = (createdAt: string, spelling: 'current' | 'old' = 'current') => ({
+    body: `<!-- ${LOOP_PAUSED_MARKER[spelling]}:escalation -->\npaused`,
     createdAt
   })
   const closing = [{ number: 12 }]
@@ -365,7 +365,7 @@ describe('vinaya task rule — the pause place', () => {
   it('refuses naming the pull request and pr rule when the pull request holds the newest pause — nothing posted', () => {
     const stub = stubPausePlace({
       issue: { comments: [pause('2026-12-01T10:00:00Z')], closedByPullRequestsReferences: closing },
-      prs: { 12: { state: 'OPEN', comments: [pause('2026-12-02T10:00:00Z', 'aeg')] } }
+      prs: { 12: { state: 'OPEN', comments: [pause('2026-12-02T10:00:00Z', 'old')] } }
     })
     const r = run(stub)
     expect(r.status).toBe(1)
