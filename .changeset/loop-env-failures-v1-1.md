@@ -1,0 +1,5 @@
+---
+"@attalabs/vinaya": patch
+---
+
+The Engine's round test run now tests a head on dependencies installed for that head. Every successful install of a task worktree records a digest of the tracked dependency inputs it installed (`bun.lock`, `package.json`, `bunfig.toml` and `.npmrc`, at any depth) in the worktree's own git directory. Before a round selects any test it compares the head's inputs with that record and runs `bun install --frozen-lockfile --ignore-scripts` as a supervised child when they differ or none was recorded, so a task that changes a manifest or the lockfile is no longer tested on an install made before the change; a head that matches installs nothing, and a failing install ends the round `unavailable` with the installer's error and runs no test. A failing test file whose base commit has a different dependency lockfile is now run in a base worktree with its own frozen-lockfile install, instead of giving no verdict, so such a file can be ruled pre-existing or flaky; a failed base install gives it no verdict naming the install.

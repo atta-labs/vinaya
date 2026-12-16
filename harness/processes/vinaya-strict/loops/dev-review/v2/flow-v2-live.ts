@@ -224,6 +224,11 @@ import {
   truncateAgentOutput
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
 import { defaultReadDefaultBranchTip } from '../standalone/dev-review-loop'
+import {
+  dependencyInputsDigestOf,
+  readInstalledInputs,
+  recordInstalledInputs
+} from '../standalone/dev-review-loop/developer-defaults'
 import { readPostedReviewVerdicts, readUnconsumedSendBack } from '../review-gate-input'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
 import {
@@ -1319,6 +1324,8 @@ export async function runRoundTestsLive(input: {
   lock?: Partial<Omit<RoundTestLockOptions, 'rootDir' | 'deadlineAt' | 'signal' | 'onWait'>>
   /** Where the run's live progress goes; none when absent. */
   progress?: ProgressContext | null
+  /** The install command a round install and a base install run, for a test; `bun install --frozen-lockfile --ignore-scripts` when absent. */
+  installArgv?: string[]
 }): Promise<RoundTestsResult> {
   const now = input.now ?? (() => Date.now())
   const log = input.log ?? (() => {})
@@ -1389,6 +1396,49 @@ export async function runRoundTestsLive(input: {
   }
 }
 
+/** The install a round test run and a base run make: the installer's own command, run by the round's own bun. */
+const ROUND_INSTALL_ARGV = ['install', '--frozen-lockfile', '--ignore-scripts']
+
+/** The installer's own limit, which a supervised install keeps. */
+const ROUND_INSTALL_LIMIT_MS = 10 * 60 * 1000
+
+/**
+ * Runs one frozen-lockfile install in `cwd` as a supervised child under the round's environment, process registry,
+ * cancel and remaining deadline, bounded by the installer's ten-minute limit. `failure` is null when the install
+ * exited successfully (or was stopped, which the caller reads from `run.interrupted`), else why it did not: the
+ * installer's error, its last lines.
+ */
+async function superviseInstall(input: {
+  cwd: string
+  env: NodeJS.ProcessEnv
+  label: string
+  runToken: string
+  registry: { dir: string }
+  deadlineAt: number
+  now: () => number
+  installArgv?: string[]
+  signal?: AbortSignal
+  register?: typeof registerProcess
+  startDeadline?: (fire: () => void, ms: number) => () => void
+}): Promise<{ run: SupervisedRun; failure: string | null }> {
+  const run = await superviseChild({
+    argv: input.installArgv ?? [process.execPath, ...ROUND_INSTALL_ARGV],
+    cwd: input.cwd,
+    env: input.env,
+    label: input.label,
+    runToken: input.runToken,
+    registry: input.registry,
+    ...(input.register ? { register: input.register } : {}),
+    ...(input.signal ? { signal: input.signal } : {}),
+    deadlineMs: Math.max(1, Math.min(input.deadlineAt - input.now(), ROUND_INSTALL_LIMIT_MS)),
+    ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
+  })
+  if (run.interrupted !== null || (run.status === 0 && !run.error)) return { run, failure: null }
+  const output = `${run.stdout}\n${run.stderr}`.trim().split('\n').slice(-20).join('\n')
+  const cause = run.error?.message ?? run.signal ?? `exit ${run.status ?? 'unknown'}`
+  return { run, failure: `(${cause}): ${output}` }
+}
+
 /** The part of a round-test run that holds the host lock. */
 async function runRoundTestsLocked(
   input: Parameters<typeof runRoundTestsLive>[0],
@@ -1456,6 +1506,43 @@ async function runRoundTestsLocked(
         })
       }
       return null
+    }
+    // The task's own commits can change a dependency input, so the install the worktree holds is compared with the
+    // head's inputs before any test is selected, and made again when they differ or none was recorded.
+    if (existsSync(join(input.worktreePath, 'bun.lock'))) {
+      const listed = await runGit(['ls-files', '-s', '-z'], input.worktreePath, gitEnvOf(), input.signal)
+      if (listed.status !== 0) return done('unavailable', { detail: "the head's dependency inputs could not be read" })
+      const inputsNow = dependencyInputsDigestOf(listed.stdout)
+      const recordedInputs = readInstalledInputs(input.worktreePath)
+      if (recordedInputs !== inputsNow) {
+        ctx.log(
+          `round tests: installing dependencies at ${input.head.slice(0, 12)}: ${recordedInputs === null ? 'no install is recorded for this worktree' : "the head's dependency inputs differ from the last install"}`
+        )
+        const installed = await superviseInstall({
+          cwd: input.worktreePath,
+          env,
+          label: 'round-tests install',
+          runToken,
+          registry,
+          deadlineAt: ctx.deadlineAt,
+          now,
+          ...(input.installArgv ? { installArgv: input.installArgv } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+          ...(input.register ? { register: input.register } : {}),
+          ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
+        })
+        const installStop = stopped(installed.run)
+        if (installStop) return installStop
+        if (installed.failure !== null)
+          return done('unavailable', { detail: `the dependency install failed ${installed.failure}` })
+        // An install must leave the tracked tree as it found it.
+        const afterInstall = await worktreeDrift(input.worktreePath, input.head, input.signal, true)
+        if (afterInstall !== null)
+          return done('unavailable', {
+            detail: `the dependency install changed the worktree: ${afterInstall.split('\n')[0]}`
+          })
+        recordInstalledInputs(input.worktreePath, inputsNow)
+      }
     }
     // The adapter's plan: one selected file per line on stdout, a refusal otherwise.
     const select = await child([process.execPath, REPOSITORY_LOCAL_RUN, 'select'], 'round-tests select')
@@ -1582,6 +1669,7 @@ async function runRoundTestsLocked(
       deadlineAt: ctx.deadlineAt,
       now,
       log: ctx.log,
+      ...(input.installArgv ? { installArgv: input.installArgv } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.register ? { register: input.register } : {}),
       ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
@@ -1640,6 +1728,8 @@ export async function classifyReadyFailuresLive(input: {
   log?: (line: string) => void
   registryDir?: string
   register?: typeof registerProcess
+  /** The install command a base install runs, for a test; the installer's own command when absent. */
+  installArgv?: string[]
 }): Promise<ReadyFailureRuling> {
   const now = input.now ?? (() => Date.now())
   const log = input.log ?? (() => {})
@@ -1705,6 +1795,7 @@ export async function classifyReadyFailuresLive(input: {
       deadlineAt: input.deadlineAt,
       now,
       log,
+      ...(input.installArgv ? { installArgv: input.installArgv } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.register ? { register: input.register } : {}),
       ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
@@ -1856,8 +1947,9 @@ function attemptOf(run: SupervisedRun, what: string): RoundTestAttempt {
  * group ran in, stopping at its first failure or when its {@link ROUND_TEST_FILE_BUDGET_MS} budget (or the round's
  * deadline, when earlier) runs out; then one isolated run at the round's base commit, with its own budget of the same
  * size. The base run is made in a detached worktree of the base commit under the round's own temporary folder, removed
- * afterwards, that reuses the task worktree's installed dependencies (`mirrorNodeModules`) and installs none, so a
- * base whose dependency lockfile differs from the head's gives no verdict. Every run is supervised under the round's
+ * afterwards. When the base's dependency lockfile matches the head's it reuses the task worktree's installed
+ * dependencies (`mirrorNodeModules`); when it differs the base worktree gets its own supervised frozen-lockfile
+ * install, and a failed install gives every file no verdict naming it. Every run is supervised under the round's
  * own environment, process registry, cancel and remaining deadline, while the round still holds its slot.
  *
  * Only a verified red run is `failed`; each such run carries the test cases it reported failing. A file with no
@@ -1877,6 +1969,7 @@ async function rerunFailures(input: {
   deadlineAt: number
   now: () => number
   log: (line: string) => void
+  installArgv?: string[]
   signal?: AbortSignal
   register?: typeof registerProcess
   startDeadline?: (fire: () => void, ms: number) => () => void
@@ -1977,11 +2070,9 @@ async function rerunFailures(input: {
       gitEnv,
       input.signal
     )
-    if (lockfiles.status === 1) {
-      everyRemaining('the dependency lockfile differs between the base and the head')
-      return verdicts
-    }
-    if (lockfiles.status !== 0) {
+    // A base whose lockfile differs gets its own install; one that matches reuses the task worktree's.
+    const ownInstall = lockfiles.status === 1
+    if (lockfiles.status !== 0 && !ownInstall) {
       everyRemaining('the base and head lockfiles could not be compared')
       return verdicts
     }
@@ -2003,12 +2094,41 @@ async function rerunFailures(input: {
       )
       return verdicts
     }
-    const installed = await runGit(
-      ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory'],
-      input.worktreePath,
-      gitEnv,
-      input.signal
-    )
+    if (ownInstall) {
+      const baseInstall = await superviseInstall({
+        cwd: worktree,
+        env: input.env,
+        label: 'round-tests base install',
+        runToken: input.runToken,
+        registry: input.registry,
+        deadlineAt: input.deadlineAt,
+        now: input.now,
+        ...(input.installArgv ? { installArgv: input.installArgv } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+        ...(input.register ? { register: input.register } : {}),
+        ...(input.startDeadline ? { startDeadline: input.startDeadline } : {})
+      })
+      if (baseInstall.run.interrupted === 'cancel') {
+        everyRemaining('cancelled')
+        return verdicts
+      }
+      if (baseInstall.run.interrupted === 'deadline') {
+        everyRemaining("timed out at the round's limit")
+        return verdicts
+      }
+      if (baseInstall.failure !== null) {
+        everyRemaining(`the base worktree dependency install failed ${baseInstall.failure}`)
+        return verdicts
+      }
+    }
+    const installed = ownInstall
+      ? { status: 0, stdout: '' }
+      : await runGit(
+          ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory'],
+          input.worktreePath,
+          gitEnv,
+          input.signal
+        )
     if (installed.status !== 0) {
       everyRemaining("the base worktree could not be set up: the task worktree's installed folders could not be listed")
       return verdicts

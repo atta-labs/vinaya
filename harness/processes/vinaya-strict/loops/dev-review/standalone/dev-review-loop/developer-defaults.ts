@@ -3,7 +3,8 @@ import type { VerdictObservation } from '@harness/workflow/tools/dev-review-poli
 import type { recoverLoopState } from './pause-resume.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { firstErrorLine } from '../../actions/live-developer-context.js'
 import { WORKER_ENV_ALLOWLIST_KEYS } from '@harness/kernel/isolation/confinement.js'
@@ -151,8 +152,78 @@ export function worktreeInstallEnv(sourceEnv: NodeJS.ProcessEnv = process.env): 
   return env
 }
 
+/** The tracked files, by name at any depth, whose content decides what an install puts in the worktree. */
+export const WORKTREE_DEPENDENCY_INPUT_NAMES: ReadonlySet<string> = new Set([
+  'bun.lock',
+  'package.json',
+  'bunfig.toml',
+  '.npmrc'
+])
+
+/**
+ * A digest of the dependency inputs in `lsFilesStage` (the output of `git ls-files -s -z`): each tracked file named
+ * in {@link WORKTREE_DEPENDENCY_INPUT_NAMES}, at any depth, by its path and blob identity. Untracked and ignored
+ * files never count.
+ */
+export function dependencyInputsDigestOf(lsFilesStage: string): string {
+  const lines = lsFilesStage
+    .split('\0')
+    .filter((entry) => entry !== '')
+    .flatMap((entry) => {
+      const tab = entry.indexOf('\t')
+      if (tab < 0) return []
+      const path = entry.slice(tab + 1)
+      const name = path.slice(path.lastIndexOf('/') + 1)
+      if (!WORKTREE_DEPENDENCY_INPUT_NAMES.has(name)) return []
+      return [`${entry.slice(0, tab).split(' ')[1] ?? ''} ${path}`]
+    })
+    .sort()
+  return createHash('sha256').update(lines.join('\n')).digest('hex')
+}
+
+/** The digest of the worktree's dependency inputs, or null when git cannot list them. */
+export function worktreeDependencyInputsDigest(worktreePath: string): string | null {
+  const listed = spawnSync('git', ['ls-files', '-s', '-z'], {
+    cwd: worktreePath,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024
+  })
+  return listed.error || listed.status !== 0 ? null : dependencyInputsDigestOf(listed.stdout)
+}
+
+/** Where the worktree's install record lives: beside the install, in the worktree's own git directory. */
+function installRecordPath(worktreePath: string): string | null {
+  const read = spawnSync('git', ['rev-parse', '--git-path', 'vinaya-installed-inputs'], {
+    cwd: worktreePath,
+    encoding: 'utf8'
+  })
+  const path = read.status === 0 ? read.stdout.trim() : ''
+  if (read.error || path === '') return null
+  return isAbsolute(path) ? path : join(worktreePath, path)
+}
+
+/** The dependency inputs the worktree's last successful install recorded, or null when none was recorded. */
+export function readInstalledInputs(worktreePath: string): string | null {
+  const path = installRecordPath(worktreePath)
+  if (path === null) return null
+  try {
+    const text = readFileSync(path, 'utf8').trim()
+    return text === '' ? null : text
+  } catch {
+    return null
+  }
+}
+
+/** Records `digest` as the dependency inputs the worktree's install was made from. */
+export function recordInstalledInputs(worktreePath: string, digest: string): void {
+  const path = installRecordPath(worktreePath)
+  if (path === null) return
+  writeFileSync(path, `${digest}\n`)
+}
+
 export function defaultInstallWorktreeDependencies(worktreePath: string): void {
   if (!existsSync(join(worktreePath, 'bun.lock'))) return
+  const inputs = worktreeDependencyInputsDigest(worktreePath)
   const result = spawnSync('bun', ['install', '--frozen-lockfile', '--ignore-scripts'], {
     cwd: worktreePath,
     env: worktreeInstallEnv(),
@@ -167,6 +238,7 @@ export function defaultInstallWorktreeDependencies(worktreePath: string): void {
     const cause = result.error?.message ?? `exit ${result.status ?? 'unknown'}`
     throw new Error(`dependency install failed in worktree ${worktreePath} (${cause}):\n${output}`)
   }
+  if (inputs !== null) recordInstalledInputs(worktreePath, inputs)
 }
 
 export function defaultCommitWorktree(worktreePath: string, header: string): CommitWorktreeResult {
