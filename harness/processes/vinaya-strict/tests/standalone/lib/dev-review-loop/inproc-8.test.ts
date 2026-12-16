@@ -180,12 +180,10 @@ describe("devReviewLoop — O1 (#674): a resume continues from the pull request'
     // reviewers fresh on the ruling — the SAME reviewer escalates again,
     // with the identical reason/detail (the ruling never touched the
     // underlying disagreement, and `world.roleOutcomes[1]` is left
-    // unchanged), on the SAME round and head. `sameEscalationInstance`
-    // (`control-store/local.ts`) reads this as a rerun of the identical
-    // pause instance, so it lands back on the exact escalation id
-    // `--resume` already consumed — this world's own `pause-state.json`
-    // never advances past it, the same shape a genuine crash right after
-    // the resolve would leave behind.
+    // unchanged), on the SAME round and head. The escalation id `--resume`
+    // already consumed is spent, so `writeEscalation`
+    // (`control-store/local.ts`) records this pause under the next free id
+    // with no resolution, and the pause state names it.
     const firstResume = await runLoopInProcess(world, { resumePr: world.prNumber, agent: 'claude' })
     expect(firstResume.finalDecision).toMatchObject({ type: 'pause', reason: 'escalation' })
 
@@ -194,7 +192,7 @@ describe("devReviewLoop — O1 (#674): a resume continues from the pull request'
 
     const pauseStatePath = join(ipControlDir(world), 'pause-state.json')
     const heldAfterFirstResume = JSON.parse(readFileSync(pauseStatePath, 'utf8')) as Record<string, unknown>
-    expect(heldAfterFirstResume.escalationId).toBe(escalationIdFor(world.task, 1, world.head))
+    expect(heldAfterFirstResume.escalationId).toBe(`${escalationIdFor(world.task, 1, world.head)}-2`)
 
     // Second --resume: no driver owns the task any more (the first resume's
     // own call already returned, clearing its lock), and this world's own
@@ -228,7 +226,7 @@ describe("devReviewLoop — O1 (#674): a resume continues from the pull request'
     writeFileSync(driverLockPath(world), JSON.stringify({ pid: process.pid, startedAt: new Date(0).toISOString() }))
 
     await expect(runLoopInProcess(world, { resumePr: world.prNumber, agent: 'claude' })).rejects.toThrow(
-      /already has a consumed resolution|replay refused/
+      /a driver is already running/
     )
   })
 })
@@ -338,7 +336,7 @@ describe('devReviewLoop — a pull request counts as concluded only while the re
     writeFileSync(driverLockPath(world), JSON.stringify({ pid: process.pid, startedAt: new Date(0).toISOString() }))
 
     await expect(runLoopInProcess(world, { resumePr: world.prNumber, agent: 'claude' })).rejects.toThrow(
-      /already has a consumed resolution|replay refused/
+      /a driver is already running/
     )
   })
 })
