@@ -461,12 +461,47 @@ function newestVerifiedPair(
  * waiting-for-merge stage with no ending after it, and only that round's verdict pair, both verified for one head,
  * is read. A run between publishing and that stage (still reading required checks, or sent back to the Developer)
  * has no publication here.
+ *
+ * A round that a conflict repair left with its own patch unchanged carries its earlier approvals instead of
+ * posting new ones (`carried-<judged head>-<seat>-verdict`, no round in the key). Failing a round-keyed pair, such a
+ * carried pair counts when both seats are verified for one judged head and no verified branch push was recorded
+ * after the later of the two: the carried approvals are posted after the repaired head was pushed, so a later push
+ * starts a new round. The judged head is never compared with the pushed head, which differ after a repair; the merge
+ * step binds every verdict to the pull request's head itself.
  */
 export function newestEnginePublication(root: string, task: number): Publication | null {
   const stage = readEngineStage(root, task)
   if (stage === null || stage.ended || stage.recordedPhase !== 'waiting_merge') return null
   const deps = defaultControlStoreDeps(() => tasksExecutionRoot(root))
-  return newestVerifiedPair(deps, task, (round) => round === stage.round)
+  return newestVerifiedPair(deps, task, (round) => round === stage.round) ?? newestCarriedPair(deps, task, stage.round)
+}
+
+/** The newest carried approval pair (both seats verified for one judged head) with no verified branch push recorded after it, answered at `round`. */
+function newestCarriedPair(
+  deps: ReturnType<typeof defaultControlStoreDeps>,
+  task: number,
+  round: number
+): Publication | null {
+  const carried = new Map<string, string>()
+  let newestPush: string | null = null
+  for (const record of readEffects(deps, task)) {
+    if (record.status !== 'ok' || record.value.status !== 'verified') continue
+    const { key, recordedAt } = record.value
+    if (/^(?:branch-push|branch-lease-push)-[0-9a-f]{40}$/.test(key)) {
+      if (newestPush === null || recordedAt > newestPush) newestPush = recordedAt
+    } else if (/^carried-[0-9a-f]{40}-(?:reviewer|security)-verdict$/.test(key)) carried.set(key, recordedAt)
+  }
+  let newest: Publication | null = null
+  for (const [key, reviewerAt] of carried) {
+    const match = /^carried-([0-9a-f]{40})-reviewer-verdict$/.exec(key)
+    if (!match) continue
+    const securityAt = carried.get(`carried-${match[1]}-security-verdict`)
+    if (securityAt === undefined) continue
+    const recordedAt = reviewerAt > securityAt ? reviewerAt : securityAt
+    if (newestPush !== null && newestPush > recordedAt) continue
+    if (newest === null || recordedAt > newest.recordedAt) newest = { round, recordedAt }
+  }
+  return newest
 }
 
 /**
