@@ -102,10 +102,13 @@ export type MergeInput = {
   isReleasePr: boolean
 }
 
+/** Commit statuses the code host does not require that were failing or in error; the decision let them through and names each. */
+export type MergeWarnings = { warnings?: string[] }
+
 export type MergeDecision =
-  | { kind: 'merge'; head: string }
-  | { kind: 'ready_to_merge'; head: string }
-  | { kind: 'waiting'; reasons: string[]; checksGreen?: true }
+  | ({ kind: 'merge'; head: string } & MergeWarnings)
+  | ({ kind: 'ready_to_merge'; head: string } & MergeWarnings)
+  | ({ kind: 'waiting'; reasons: string[]; checksGreen?: true } & MergeWarnings)
   | { kind: 'never'; reason: string }
 
 const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
@@ -145,7 +148,7 @@ function toleratedWhileNotPassing(run: MergeCheckRun): boolean {
 /**
  * Why the head's checks do not allow a merge; empty when they do. Every check and commit status the code host requires
  * must have completed passing. A check it does not require may be not passing only while queued or running, or when
- * cancelled without a step run; a commit status it does not require only while pending. A failed workflow run blocks,
+ * cancelled without a step run; a commit status it does not require never blocks. A failed workflow run blocks,
  * unless it has a check on the head and every non-passing check of it is tolerated, matched by check suite.
  */
 export function mergeChecksBlockers(
@@ -165,10 +168,8 @@ export function mergeChecksBlockers(
     blockers.push(`${run.required ? 'required ' : ''}check ${run.name} is ${state.toLowerCase()}`)
   }
   for (const status of checks.statuses) {
-    if (status.state === 'SUCCESS' || (!status.required && status.state === 'PENDING')) continue
-    blockers.push(
-      `${status.required ? 'required ' : ''}commit status ${status.context} is ${status.state.toLowerCase()}`
-    )
+    if (status.state === 'SUCCESS' || !status.required) continue
+    blockers.push(`required commit status ${status.context} is ${status.state.toLowerCase()}`)
   }
   if (workflowRuns === null) {
     blockers.push('the workflow runs on the head could not be read; read again next tick')
@@ -183,6 +184,13 @@ export function mergeChecksBlockers(
     if (!excused) blockers.push(`workflow run ${run.name ?? run.id} ended ${run.conclusion}`)
   }
   return blockers
+}
+
+/** The commit statuses the code host does not require that are failing or in error, each named as a warning. */
+export function mergeCommitStatusWarnings(checks: MergeChecks): string[] {
+  return checks.statuses
+    .filter((status) => !status.required && (status.state === 'FAILURE' || status.state === 'ERROR'))
+    .map((status) => `commit status ${status.context} is ${status.state.toLowerCase()} and not required`)
 }
 
 /** Why a pull request is not mergeable yet, in the order the conditions are listed; empty when every condition holds. */
@@ -220,8 +228,10 @@ export function decideMerge(input: MergeInput): MergeDecision {
   if (input.isReleasePr)
     return { kind: 'never', reason: 'the changesets release pull request is never merged by a batch' }
   const blockers = mergeBlockers(input)
-  if (blockers.length > 0) return { kind: 'waiting', reasons: blockers }
-  return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead }
+  const warnings = mergeCommitStatusWarnings(input.reading.checks)
+  const carried = warnings.length > 0 ? { warnings } : {}
+  if (blockers.length > 0) return { kind: 'waiting', reasons: blockers, ...carried }
+  return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead, ...carried }
 }
 
 // --- reading the pull request ---------------------------------------------------
@@ -503,9 +513,9 @@ export async function mergePullRequest(repo: BatchScope['repo'], pr: number, hea
 }
 
 export type MergeStepOutcome =
-  | { kind: 'merged'; head: string; recordError?: string }
-  | { kind: 'ready_to_merge'; head: string }
-  | { kind: 'waiting'; reasons: string[]; checksGreen?: true }
+  | ({ kind: 'merged'; head: string; recordError?: string } & MergeWarnings)
+  | ({ kind: 'ready_to_merge'; head: string } & MergeWarnings)
+  | ({ kind: 'waiting'; reasons: string[]; checksGreen?: true } & MergeWarnings)
   | { kind: 'never'; reason: string }
   | { kind: 'refused'; message: string }
 
@@ -588,6 +598,7 @@ export async function stepMerge(
   try {
     const decision = inspectMerge(deps, tranche, task, pr, deps.readFactoryMode())
     if (decision.kind !== 'merge') return decision
+    const carried = decision.warnings === undefined ? {} : { warnings: decision.warnings }
     await deps.merge(pr, decision.head)
     // The merge has landed: a failure to record it never turns the outcome back into a refusal.
     try {
@@ -596,16 +607,23 @@ export async function stepMerge(
       return {
         kind: 'merged',
         head: decision.head,
-        recordError: error instanceof Error ? error.message : String(error)
+        recordError: error instanceof Error ? error.message : String(error),
+        ...carried
       }
     }
-    return { kind: 'merged', head: decision.head }
+    return { kind: 'merged', head: decision.head, ...carried }
   } catch (error) {
     return { kind: 'refused', message: error instanceof Error ? error.message : String(error) }
   }
 }
 
 export function describeMergeOutcome(outcome: MergeStepOutcome): string {
+  const line = describeOutcomeWithoutWarnings(outcome)
+  const warnings = 'warnings' in outcome ? outcome.warnings : undefined
+  return warnings !== undefined && warnings.length > 0 ? `${line}; warning: ${warnings.join('; ')}` : line
+}
+
+function describeOutcomeWithoutWarnings(outcome: MergeStepOutcome): string {
   switch (outcome.kind) {
     case 'merged':
       return `merged at ${outcome.head}${outcome.recordError ? `; the forge write was not recorded: ${outcome.recordError}` : ''}`

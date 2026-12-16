@@ -228,8 +228,11 @@ checks and commit statuses. Every required check and commit status has
 completed passing on the head. A check that is not required may be not passing
 only while it is queued or in progress, or when it was cancelled before any of
 its steps ran; one that failed, timed out, needed an action or was cancelled
-after a step ran blocks, as does a commit status that is not required and is
-not success or pending. The Principal's test plan wait check is judged like any
+after a step ran blocks. A commit status that is not required never blocks;
+one that is failing or in error lets the merge go ahead and is named as a
+warning in the line written for that merge step, whether the step merged, was
+ready to merge or waited for another reason. A required commit status that is
+not success blocks. The Principal's test plan wait check is judged like any
 other, so its open hold blocks. A failed workflow run of the head blocks,
 unless it has at least one check on the head and every one of that run's checks
 that is not passing is tolerated; the run is matched to its checks by check

@@ -190,19 +190,42 @@ describe('decideMerge', () => {
       expect(merges(withChecks([cancelled])).kind).toBe('waiting')
     })
 
-    test('a failed optional commit status waits and a pending one does not', () => {
-      const status = (state: string, isRequired = false) => ({ context: 'ext', required: isRequired, state })
-      expect(merges(withChecks([required], [status('FAILURE')])).kind).toBe('waiting')
-      expect(merges(withChecks([required], [status('ERROR')])).kind).toBe('waiting')
-      expect(merges(withChecks([required], [status('EXPECTED')])).kind).toBe('waiting')
+    test('a not-required failing or errored commit status merges and is named as a warning', () => {
+      const status = (state: string) => ({ context: 'ext', required: false, state })
+      for (const state of ['FAILURE', 'ERROR']) {
+        const decision = merges(withChecks([required], [status(state)]))
+        expect(decision.kind).toBe('merge')
+        const warnings = decision.kind === 'merge' ? decision.warnings : undefined
+        const line = describeMergeOutcome({ kind: 'merged', head: HEAD, warnings })
+        expect(line).toContain(`warning: commit status ext is ${state.toLowerCase()}`)
+      }
       expect(merges(withChecks([required], [status('PENDING')])).kind).toBe('merge')
       expect(merges(withChecks([required], [status('SUCCESS')])).kind).toBe('merge')
+      expect(merges(withChecks([required], [status('PENDING')]))).toEqual({ kind: 'merge', head: HEAD })
     })
 
-    test('a required commit status pending waits', () => {
-      expect(merges(withChecks([required], [{ context: 'ext', required: true, state: 'PENDING' }])).kind).toBe(
-        'waiting'
-      )
+    test('a warning survives a wait for another reason and a ready-to-merge decision', () => {
+      const status = { context: 'ext', required: false, state: 'FAILURE' }
+      const waiting = merges(withChecks([checkRun('unit', { conclusion: 'FAILURE' })], [status]))
+      if (waiting.kind !== 'waiting') throw new Error('expected a wait')
+      expect(describeMergeOutcome(waiting)).toContain('warning: commit status ext is failure')
+      const ready = decideMerge(input({ factoryMode: false }, withChecks([required], [status])))
+      if (ready.kind !== 'ready_to_merge') throw new Error('expected ready to merge')
+      expect(describeMergeOutcome(ready)).toContain('warning: commit status ext is failure')
+    })
+
+    test('a required commit status that is not success waits naming it', () => {
+      for (const state of ['PENDING', 'FAILURE', 'ERROR']) {
+        const decision = merges(withChecks([required], [{ context: 'ext', required: true, state }]))
+        expect(waitingReasons(decision).join(' ')).toContain(`required commit status ext is ${state.toLowerCase()}`)
+        expect('warnings' in decision).toBe(false)
+      }
+    })
+
+    test('a not-required failed check run still waits beside a not-required failing status', () => {
+      const failed = checkRun('unit', { conclusion: 'FAILURE' })
+      const status = { context: 'ext', required: false, state: 'FAILURE' }
+      expect(merges(withChecks([required, failed], [status])).kind).toBe('waiting')
     })
 
     test('a failed workflow run with no check waits', () => {
