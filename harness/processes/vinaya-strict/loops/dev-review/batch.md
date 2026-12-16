@@ -3,7 +3,7 @@
 Status: draft
 
 <!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:onRecord: (record) => console.log(JSON.stringify(record, null, 2)) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:return recordBatch(deps.runtimeDir, deps.repo, identity, planned) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:return recordBatch(deps.runtimeDir, deps.repo, identity, planned, deps.onCreated) -->
 Run `vinaya batch run <tranche> --agent <claude|codex>` to validate a published
 tranche and record a batch on this host. The command prints the record as JSON,
 then keeps running: it dispatches the tranche's tasks until the batch ends (see
@@ -150,7 +150,7 @@ cannot move for any other reason exits 1 and names the tasks it is stuck on.
 ## Merge
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest) continue -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (runs.get(id)?.publishedRound == null) continue -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const pullRequest = publishedPullRequest(gathered, id) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(input: MergeInput): MergeDecision { -->
 After the dispatch, each tick takes every task that reads published, has a
 published round on this host and an open pull request, and asks the merge step
@@ -158,8 +158,9 @@ about it. A task in a Developer or review round reads running and a task with a
 pause reads paused, so neither is merged.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.head !== publishedHead) { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:} else if (reading.mergeable !== 'MERGEABLE' || reading.mergeState !== 'CLEAN') { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.ci !== 'green') blockers.push( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:(reading.mergeState !== 'CLEAN' && reading.mergeState !== 'UNSTABLE') -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:isRequired(pullRequestNumber: $pr) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.codeReview !== 'APPROVE') { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.security !== 'PASS') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.unconsumedSendBack) blockers.push( -->
@@ -167,9 +168,21 @@ pause reads paused, so neither is merged.
 The merge conditions are all required at once. The head the pull request
 reports equals the head the run published, which is the tip of the task's
 branch read from the remote, because the pull request view can lag a push. The
-code host reports the pull request mergeable and clean; a state of unknown is
-read again on the next tick and never taken as clean. The checks on the head
-and the review gate are green. The newest code review approves and the newest
+code host reports the pull request mergeable and either clean or unstable; a
+state of unknown is read again on the next tick and never taken as clean, and
+any other state waits. The checks are judged by whether the code host requires
+each for this pull request, read in one paginated query of the pull request's
+checks and commit statuses. Every required check and commit status has
+completed passing on the head. A check that is not required may be not passing
+only while it is queued or in progress, or when it was cancelled before any of
+its steps ran; one that failed, timed out, needed an action or was cancelled
+after a step ran blocks, as does a commit status that is not required and is
+not success or pending. The Principal's test plan wait check is judged like any
+other, so its open hold blocks. A failed workflow run of the head blocks,
+unless it has at least one check on the head and every one of that run's checks
+that is not passing is tolerated; the run is matched to its checks by check
+suite, never by name. A checks read or a workflow run read that cannot be made
+or parsed is read again on the next tick. The review gate is green. The newest code review approves and the newest
 security review passes that same head, so a verdict on an older head counts for
 nothing. No send-back is waiting to be consumed, and no Principal ruling of any
 kind was posted after the newest approval.
@@ -243,7 +256,7 @@ batch. A record that does not parse refuses the start with the record's path,
 and nothing is read from the code host and nothing is started.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function reconcileRun( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(task, batch, deps) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(task, batch, deps, dispatchedHere) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (launched(task, batch)) return { run: live, found: 'its launched process is alive' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (inFlight(task)) return { run: live, found: 'its Engine run is in flight' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return named && claimLaunchIsAlive(record, isDriverPidAlive, getProcessSnapshot) -->
@@ -265,3 +278,80 @@ tick logs what it found for each task already dispatched. A batch that stopped
 after a merge and before the next dispatch starts each newly ready task once on
 restart, because the tick's own snapshot reads the merge and a repeated start
 of a claimed task answers from its claim (see Dispatch).
+
+## Status
+
+<!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:Usage: vinaya batch status <tranche> [--json] -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const gathered = await gatherBatchSnapshot(batch, deps, true) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const done = readBatchCompletion(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, true) -->
+Run `vinaya batch status <tranche>` from the checkout on the host that holds
+the batch record. The table shows each task and Issue, its disposition, its
+reason when known, and the Principal or Operator when a pause needs someone
+to act. Use `--json` to read the same rows as an array. A live batch uses the
+controller's snapshot of local runs and the code host. A completed batch
+uses the saved outcomes.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:inspectMerge(mergeDeps, tranche, task, pr, false) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome.checksGreen ? 'waiting_to_merge' : 'waiting_on_ci' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const pr = publishedPullRequest(gathered, id) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:reading.facts.head === publishedHead -->
+For a task with a local published round and an open pull request, status reads
+the checks and merge conditions. The checks must refer to the current published
+head. A task whose only non-passing checks are tolerated ones counts as having
+green checks, so it can still be waiting to merge if another merge condition
+holds it back. Status never starts or merges a task.
+
+## Batch events
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:log?.batch.started({ tranche: input.tranche, batchId: id }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:} else if (!deliver(current, event)) { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:event = { kind: 'taskWaiting', task: named, reason: 'running' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:terminal: kind === 'merged' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:recordDispatch(task, start.startedAt, start.requestId) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:if (!exclusiveCreateFile(queued, JSON.stringify(enqueue), runtimeDir).created) return false -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const pausedAfterStart = -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const outcomes = tasks.map(({ taskNumber, issue, outcome }) => [taskNumber, issue, outcome]) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome: outcome.kind, -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const driverAfterStart = -->
+The batch writes start and refusal events, dispatches, changes in observed task
+disposition, and merges on its own Log trace. A transition back to running
+without a new launch uses the task waiting event with reason `running`.
+The controller queues events before taking the delivery lock. On restart it
+checks pending writes against the writer's local Log and replays missing
+events. An observation equal to the newest queued or delivered one is not
+queued again, and a reading taken before the delivered one never replaces it.
+A recorded merge survives stale observations. Restart also checks the batch's
+start claims for launches whose event was never saved, including a worker that
+paused, or whose driver started, after its start claim was accepted.
+The completion event carries each task's outcome, its ruling count, and batch
+wall time. It is written once, when every task is merged or cancelled; a
+cancelled exit with a dependant still waiting writes no completion.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/connect.ts contains:taskWaiting: g((d: batch.BatchTaskWaiting) => batch.taskWaiting(core, d)), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:log?.enabled ? deliveryFor(record.id) : undefined -->
+The controller makes the same dispatch and merge decisions when recording is
+off or the Log cannot write. The batch record and the code host remain the
+sources for decisions and status.
+
+## Proven scenarios
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:export const SCENARIOS = [ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'independent tasks run in parallel within capacity', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'a dependency releases only after its pull request is merged', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'a conflicting sibling waits', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'two starts race on one task and one worker starts', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'the controller dies after a merge and before the next dispatch and the restart dispatches once', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'a paused task does not block an unrelated ready task', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'factory mode off stops at ready to merge', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:'a send-back after approval blocks the merge' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-scenarios.test.ts contains:expect(SCENARIOS.filter((name) => !covered.has(name))).toEqual([]) -->
+One scenario suite drives a whole batch against a fake code host, fake task
+runs and a fixed clock; it reaches no forge and launches no agent. It proves
+eight scenarios: independent tasks run in parallel within capacity; a
+dependency releases only after its pull request is merged; a conflicting
+sibling waits; two starts race on one task and one worker starts; the
+controller dies after a merge and before the next dispatch and the restart
+dispatches once; a paused task does not block an unrelated ready task; factory
+mode off stops at ready to merge; a send-back after approval blocks the merge.
+The scenarios are an explicit list the suite iterates, and the suite fails when
+a scenario in the list has no test case.

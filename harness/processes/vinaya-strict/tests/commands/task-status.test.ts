@@ -977,7 +977,36 @@ describe('vinaya task status --follow (task-run-v1 task 15, O6)', () => {
     expect(r.stderr).toContain('task 99 in tranche `demo` is not an open task Issue')
   })
 
-  it("--issue <n> --follow prints the log file's existing content, then keeps running (killed by timeout, same as a real tail -f)", () => {
+  // `tail -f` never exits on its own: read stdout until the expected text shows up (or a generous limit passes), then kill.
+  async function followUntil(args: string[], env: Record<string, string | undefined>, needle: string): Promise<string> {
+    const child = Bun.spawn(['bun', INDEX, ...args], {
+      cwd: CLI_ROOT,
+      stdout: 'pipe',
+      stderr: 'ignore',
+      env: { ...stripVinayaEnv(process.env), ...env }
+    })
+    const decoder = new TextDecoder()
+    let out = ''
+    const deadline = Date.now() + 20_000
+    const reader = child.stdout.getReader()
+    try {
+      while (Date.now() < deadline && !out.includes(needle)) {
+        const next = await Promise.race([
+          reader.read(),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(0, deadline - Date.now())))
+        ])
+        if (next === null || next.done) break
+        out += decoder.decode(next.value)
+      }
+      // Output already flushed with the needle may carry later lines in the same chunk; give them a moment.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    } finally {
+      child.kill('SIGKILL')
+    }
+    return out
+  }
+
+  it("--issue <n> --follow prints the log file's existing content, then keeps running (killed by timeout, same as a real tail -f)", async () => {
     const { home, env } = setUp()
     const logPath = join(taskRunDir(home, 521), 'output', 'driver.log')
     mkdirSync(dirname(logPath), { recursive: true })
@@ -986,24 +1015,11 @@ describe('vinaya task status --follow (task-run-v1 task 15, O6)', () => {
       '=== run started 2026-09-12T00:00:00.000Z role=dev-review-loop pid=1 ===\n[developer] hello\n'
     )
 
-    let caught: { stdout?: string } | null = null
-    try {
-      execFileSync('bun', [INDEX, 'task', 'status', '--issue', '521', '--follow'], {
-        cwd: CLI_ROOT,
-        encoding: 'utf8',
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...stripVinayaEnv(process.env), ...env },
-        timeout: 1500,
-        killSignal: 'SIGKILL'
-      })
-    } catch (e) {
-      caught = e as { stdout?: string }
-    }
-    expect(caught).not.toBeNull()
-    expect(String(caught?.stdout ?? '')).toContain('[developer] hello')
+    const out = await followUntil(['task', 'status', '--issue', '521', '--follow'], env, '[developer] hello')
+    expect(out).toContain('[developer] hello')
   })
 
-  function followOutput(quiet: boolean): string {
+  async function followOutput(quiet: boolean): Promise<string> {
     const { home, env } = setUp()
     const logPath = join(taskRunDir(home, 522), 'output', 'driver.log')
     mkdirSync(dirname(logPath), { recursive: true })
@@ -1012,29 +1028,17 @@ describe('vinaya task status --follow (task-run-v1 task 15, O6)', () => {
       '2026-10-08T00:00:00.000Z  > Developer   Editing a.ts\n2026-10-08T00:00:00.000Z  · detail text\n2026-10-08T00:00:01.000Z  x Developer   Test run failed\n'
     )
     const args = ['task', 'status', '--issue', '522', '--follow', ...(quiet ? ['--quiet'] : [])]
-    try {
-      execFileSync('bun', [INDEX, ...args], {
-        cwd: CLI_ROOT,
-        encoding: 'utf8',
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...stripVinayaEnv(process.env), ...env },
-        timeout: 1500,
-        killSignal: 'SIGKILL'
-      })
-    } catch (e) {
-      return String((e as { stdout?: string }).stdout ?? '')
-    }
-    return ''
+    return followUntil(args, env, 'Test run failed')
   }
 
-  it('--follow prints actions and detail lines by default', () => {
-    const out = followOutput(false)
+  it('--follow prints actions and detail lines by default', async () => {
+    const out = await followOutput(false)
     expect(out).toContain('Editing a.ts')
     expect(out).toContain('detail text')
   })
 
-  it('--follow --quiet prints actions and failures without the detail lines', () => {
-    const out = followOutput(true)
+  it('--follow --quiet prints actions and failures without the detail lines', async () => {
+    const out = await followOutput(true)
     expect(out).toContain('Editing a.ts')
     expect(out).toContain('Test run failed')
     expect(out).not.toContain('detail text')

@@ -1,8 +1,20 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, unlinkSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  unlinkSync
+} from 'node:fs'
+import { dirname, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { exclusiveCreateFile, syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { isTrustedDirStat, readTrustedOverflowUid } from '@harness/kernel/connectors/checkpoint/control-store/local'
 import { type BatchScope, ensureRunDir, isSafeRepoSegment, runPath } from '@harness/kernel/run-paths'
 import { DISPATCH_EFFORT_LEVELS } from '../dispatch/dispatch'
 import { DISPATCH_AGENTS } from '@harness/workflow/tools/task-contract/dispatch-task'
@@ -70,13 +82,48 @@ function canonicalRepo(repo: BatchScope['repo']): BatchScope['repo'] {
   return { owner: repo.owner.toLowerCase(), repo: repo.repo.toLowerCase() }
 }
 
+function checkBatchDirectories(path: string, runtimeDir: string): void {
+  const root = resolve(runtimeDir)
+  const ownUid = process.getuid?.()
+  const overflowUid = readTrustedOverflowUid((file) => readFileSync(file, 'utf8'))
+  const ancestors: string[] = []
+  for (let directory = dirname(resolve(path)); dirname(directory) !== directory; directory = dirname(directory)) {
+    ancestors.push(directory)
+  }
+  for (const directory of ancestors.reverse()) {
+    const inRuntime = directory === root || directory.startsWith(root.endsWith(sep) ? root : root + sep)
+    const entry = lstatSync(directory)
+    const info = entry.isSymbolicLink() && !inRuntime ? statSync(directory) : entry
+    if (!info.isDirectory() || !isTrustedDirStat(info, ownUid, inRuntime ? undefined : overflowUid)) {
+      throw new Error(`Untrusted batch directory at ${directory}`)
+    }
+  }
+}
+
+function readTrustedBatchFile(path: string, runtimeDir: string): string {
+  checkBatchDirectories(path, runtimeDir)
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile() || !isTrustedDirStat(info, process.getuid?.()) || (info.mode & 0o022) !== 0) {
+      throw new Error(`Expected a trusted regular file at ${path}`)
+    }
+    return readFileSync(fd, 'utf8')
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** A corrupt or unreadable record still occupies the batch slot. */
-export function readBatchRecord(runtimeDir: string, scope: BatchScope): BatchRecord | null {
+export function readBatchRecord(runtimeDir: string, scope: BatchScope, readOnly = false): BatchRecord | null {
   const path = batchRecordPath(runtimeDir, scope)
   let fd: number
   try {
     lstatSync(path)
-    ensureRunDir(dirname(path), runtimeDir)
+    if (readOnly) checkBatchDirectories(path, runtimeDir)
+    else {
+      ensureRunDir(dirname(path), runtimeDir)
+    }
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -84,13 +131,16 @@ export function readBatchRecord(runtimeDir: string, scope: BatchScope): BatchRec
   }
 
   try {
-    if (!fstatSync(fd).isFile()) throw new Error('expected a regular file')
+    const info = fstatSync(fd)
+    if (!info.isFile() || (readOnly && (!isTrustedDirStat(info, process.getuid?.()) || (info.mode & 0o022) !== 0))) {
+      throw new Error('expected a trusted regular file')
+    }
     const record = recordSchema.parse(JSON.parse(readFileSync(fd, 'utf8')))
     const repo = canonicalRepo(scope.repo)
     if (record.tranche !== scope.batch || record.repo.owner !== repo.owner || record.repo.repo !== repo.repo) {
       throw new Error('the stored repository or tranche does not match its path')
     }
-    syncBatchPath(path, runtimeDir)
+    if (!readOnly) syncBatchPath(path, runtimeDir)
     return record
   } catch (error) {
     throw new Error(
@@ -129,7 +179,8 @@ export function recordBatch(
   runtimeDir: string,
   repo: BatchScope['repo'],
   identity: BatchIdentity,
-  tasks: BatchTask[]
+  tasks: BatchTask[],
+  onCreated?: (record: BatchRecord) => void
 ): BatchRecord {
   const record = recordSchema.parse({
     tranche: identity.tranche,
@@ -149,6 +200,7 @@ export function recordBatch(
   const claim = exclusiveCreateFile(path, `${JSON.stringify(record, null, 2)}\n`, runtimeDir)
   if (claim.created) {
     syncBatchPath(path, runtimeDir)
+    onCreated?.(record)
     return record
   }
 
@@ -183,11 +235,16 @@ export function dispatchClaimPath(runtimeDir: string, scope: BatchScope, taskId:
 }
 
 /** The claim a task already holds, or null. A corrupt claim throws: it still stands for a dispatch. */
-export function readDispatchClaim(runtimeDir: string, scope: BatchScope, taskId: string): DispatchClaim | null {
+export function readDispatchClaim(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  readOnly = false
+): DispatchClaim | null {
   const path = dispatchClaimPath(runtimeDir, scope, taskId)
   let text: string
   try {
-    text = readFileSync(path, 'utf8')
+    text = readOnly ? readTrustedBatchFile(path, runtimeDir) : readFileSync(path, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
@@ -253,6 +310,10 @@ export function acquireDispatchLock(
 ): DispatchLock | null {
   requireSafeTask(taskId)
   const path = runPath(runtimeDir, scope, { area: 'control', file: `dispatch-${taskId}.lock` })
+  return acquireBatchLock(runtimeDir, path, isAlive)
+}
+
+function acquireBatchLock(runtimeDir: string, path: string, isAlive: (pid: number) => boolean): DispatchLock | null {
   const body = `${JSON.stringify({ pid: process.pid })}\n`
   for (let attempt = 0; attempt < 3; attempt++) {
     if (exclusiveCreateFile(path, body, runtimeDir).created) {
@@ -281,6 +342,196 @@ export function acquireDispatchLock(
     }
   }
   return null
+}
+
+export type BatchLogAttempt = {
+  writerId: string
+  write: () => void
+}
+
+const logTaskSchema = z.object({ taskNumber: z.string(), issue: z.number() })
+const batchLogEventSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('taskDispatched'), task: logTaskSchema }),
+  z.object({ kind: z.literal('taskMerged'), task: logTaskSchema }),
+  z.object({ kind: z.literal('taskReadyToMerge'), task: logTaskSchema }),
+  z.object({ kind: z.literal('taskPaused'), task: logTaskSchema, addressee: z.string() }),
+  z.object({ kind: z.literal('taskWaiting'), task: logTaskSchema, reason: z.string() }),
+  z.object({ kind: z.literal('startRefused'), reason: z.string() }),
+  z.object({
+    kind: z.literal('completed'),
+    tasks: z.array(logTaskSchema.extend({ outcome: z.string(), rulingCount: z.number() })),
+    wallMs: z.number()
+  })
+])
+export type BatchLogEvent = z.infer<typeof batchLogEventSchema>
+
+const queuedLogEventSchema = z.object({
+  fingerprint: z.string(),
+  event: batchLogEventSchema,
+  terminal: z.boolean().optional(),
+  /** When the controller read the state this event reports; an older reading never replaces a newer delivered one. */
+  observedAt: z.number().optional()
+})
+
+const logCheckpointSchema = z.object({
+  fingerprint: z.string(),
+  terminal: z.boolean(),
+  observedAt: z.number().optional(),
+  pending: z.object({ writerId: z.string(), event: batchLogEventSchema }).optional()
+})
+
+/** A pending checkpoint names one SDK writer. Its local record confirms delivery after a restart. */
+export function recordBatchLogTransition(
+  runtimeDir: string,
+  scope: BatchScope,
+  key: string,
+  next: z.infer<typeof queuedLogEventSchema> | undefined,
+  options: {
+    open: (event: BatchLogEvent) => BatchLogAttempt | undefined
+    recorded: (writerId: string) => boolean
+  }
+): boolean {
+  try {
+    requireSafeTask(key)
+    const path = runPath(runtimeDir, scope, { area: 'control', file: `log-${key}.json` })
+    const directory = dirname(path)
+    const prefix = `log-queue-${key}~`
+    const queuedNames = (): string[] => {
+      let names: string[]
+      try {
+        names = readdirSync(directory)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+        throw error
+      }
+      return names
+        .filter((name) => name.startsWith(prefix) && /^\d+-[\da-f-]{36}\.json$/.test(name.slice(prefix.length)))
+        .sort()
+    }
+    // An observation equal to the newest one already queued or delivered adds nothing: a long wait must not grow
+    // the control directory while the Log cannot be written.
+    let enqueue = next
+    if (next) {
+      let latest: string | undefined
+      const names = queuedNames()
+      const newest = names.at(-1)
+      if (newest) {
+        latest = queuedLogEventSchema.parse(
+          JSON.parse(readTrustedBatchFile(runPath(runtimeDir, scope, { area: 'control', file: newest }), runtimeDir))
+        ).fingerprint
+      } else {
+        try {
+          const saved = readTrustedBatchFile(path, runtimeDir)
+          if (saved.startsWith('{')) latest = logCheckpointSchema.parse(JSON.parse(saved)).fingerprint
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+      }
+      if (latest === next.fingerprint) enqueue = undefined
+    }
+    // Publish the payload before competing for the delivery lock. The holder may be waiting on an older event.
+    if (enqueue) {
+      const timestamp = Math.floor((performance.timeOrigin + performance.now()) * 1000).toString()
+      const name = `${prefix}${timestamp}-${randomUUID()}.json`
+      const queued = runPath(runtimeDir, scope, { area: 'control', file: name })
+      if (!exclusiveCreateFile(queued, JSON.stringify(enqueue), runtimeDir).created) return false
+    }
+    if (!enqueue) {
+      let checkpoint: string | undefined
+      try {
+        checkpoint = readTrustedBatchFile(path, runtimeDir)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+      if (
+        !queuedNames().length &&
+        !(checkpoint?.startsWith('{') && logCheckpointSchema.parse(JSON.parse(checkpoint)).pending)
+      ) {
+        return true
+      }
+    }
+    const lockPath = runPath(runtimeDir, scope, { area: 'control', file: `log-${key}.lock` })
+    const lock = acquireBatchLock(runtimeDir, lockPath, pidAlive)
+    if (!lock) return false
+    try {
+      let previous: string | undefined
+      try {
+        previous = readTrustedBatchFile(path, runtimeDir)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+      function save(value: string): void {
+        const temporary = `${path}.${randomUUID()}`
+        if (!exclusiveCreateFile(temporary, value, runtimeDir).created) throw new Error('Log checkpoint already exists')
+        try {
+          renameSync(temporary, path)
+        } catch (error) {
+          unlinkSync(temporary)
+          throw error
+        }
+        syncDirectory(dirname(path))
+      }
+      function deliver(checkpoint: z.infer<typeof logCheckpointSchema>, event: BatchLogEvent): boolean {
+        const attempt = options.open(event)
+        if (!attempt) return false
+        save(JSON.stringify({ ...checkpoint, pending: { writerId: attempt.writerId, event } }))
+        attempt.write()
+        if (!options.recorded(attempt.writerId)) return false
+        save(
+          JSON.stringify({
+            fingerprint: checkpoint.fingerprint,
+            terminal: checkpoint.terminal,
+            observedAt: checkpoint.observedAt
+          })
+        )
+        return true
+      }
+      let current = previous?.startsWith('{') ? logCheckpointSchema.parse(JSON.parse(previous)) : undefined
+      if (current?.pending) {
+        const { writerId, event } = current.pending
+        if (options.recorded(writerId)) {
+          save(
+            JSON.stringify({
+              fingerprint: current.fingerprint,
+              terminal: current.terminal,
+              observedAt: current.observedAt
+            })
+          )
+        } else if (!deliver(current, event)) {
+          return false
+        }
+      }
+      // Earlier checkpoints had no payload. Keep confirmed fingerprints and check the receipt of pending ones.
+      const [legacyFingerprint, legacyWriter] = previous?.split('\n') ?? []
+      for (const name of queuedNames()) {
+        const queued = runPath(runtimeDir, scope, { area: 'control', file: name })
+        const {
+          fingerprint,
+          event,
+          terminal = false,
+          observedAt
+        } = queuedLogEventSchema.parse(JSON.parse(readTrustedBatchFile(queued, runtimeDir)))
+        const stale = observedAt !== undefined && current?.observedAt !== undefined && observedAt < current.observedAt
+        if (!current?.terminal && !stale && current?.fingerprint !== fingerprint) {
+          const checkpoint = { fingerprint, terminal, observedAt }
+          if (!current && legacyFingerprint === fingerprint && (!legacyWriter || options.recorded(legacyWriter))) {
+            save(JSON.stringify(checkpoint))
+          } else if (!deliver(checkpoint, event)) {
+            return false
+          }
+          current = checkpoint
+        }
+        unlinkSync(queued)
+        syncDirectory(directory)
+      }
+      return true
+    } finally {
+      lock.release()
+    }
+  } catch {
+    // A missing checkpoint must never hold a batch decision or cause an untracked write.
+    return false
+  }
 }
 
 // --- the completed record -----------------------------------------------------
@@ -322,11 +573,11 @@ export function batchCompletionPath(runtimeDir: string, scope: BatchScope): stri
 }
 
 /** The completed record of a batch, or null while it is not completed. A corrupt record throws: it still stands for a completion. */
-export function readBatchCompletion(runtimeDir: string, scope: BatchScope): BatchCompletion | null {
+export function readBatchCompletion(runtimeDir: string, scope: BatchScope, readOnly = false): BatchCompletion | null {
   const path = batchCompletionPath(runtimeDir, scope)
   let text: string
   try {
-    text = readFileSync(path, 'utf8')
+    text = readOnly ? readTrustedBatchFile(path, runtimeDir) : readFileSync(path, 'utf8')
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
@@ -349,7 +600,8 @@ export function recordBatchCompletion(
   repo: BatchScope['repo'],
   batch: Pick<BatchRecord, 'id' | 'tranche' | 'createdAt'>,
   tasks: readonly CompletedTask[],
-  now: () => Date = () => new Date()
+  now: () => Date = () => new Date(),
+  onCreated?: (completion: BatchCompletion) => void
 ): BatchCompletion {
   const scope = { batch: batch.tranche, repo }
   const completedAt = now()
@@ -362,7 +614,10 @@ export function recordBatchCompletion(
     tasks
   })
   const path = batchCompletionPath(runtimeDir, scope)
-  if (exclusiveCreateFile(path, `${JSON.stringify(completion, null, 2)}\n`, runtimeDir).created) return completion
+  if (exclusiveCreateFile(path, `${JSON.stringify(completion, null, 2)}\n`, runtimeDir).created) {
+    onCreated?.(completion)
+    return completion
+  }
   const existing = readBatchCompletion(runtimeDir, scope)
   if (!existing) throw new Error(`The completed record for ${batch.tranche} disappeared during completion.`)
   return existing

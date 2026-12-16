@@ -146,6 +146,14 @@ export type LivePublicationScope = {
   state: LivePublicationState
 }
 
+/** A task's generated-output evidence file, directly under the runtime root. */
+export const generatedOutputEvidencePath = (runtimeRoot: string, task: string | number): string =>
+  join(runtimeRoot, 'generated-output', `${task}.jsonl`)
+
+/** A task's generated-output observations file, directly under the runtime root. */
+export const generatedOutputObservationsPath = (runtimeRoot: string, task: string | number): string =>
+  join(runtimeRoot, 'generated-output', `${task}.observations.jsonl`)
+
 /**
  * The controller's generated-output control for one task: `produce` runs the
  * registered generators over the pinned head and commits changed output as a
@@ -170,8 +178,8 @@ export function createGeneratedOutputControl(options: {
   runProgram?: GeneratorContext['runProgram']
 }): GeneratedOutputControl {
   const history = createGitHistory(options.worktree)
-  const evidencePath = join(options.runtimeRoot, 'generated-output', `${options.task}.jsonl`)
-  const observationsPath = join(options.runtimeRoot, 'generated-output', `${options.task}.observations.jsonl`)
+  const evidencePath = generatedOutputEvidencePath(options.runtimeRoot, options.task)
+  const observationsPath = generatedOutputObservationsPath(options.runtimeRoot, options.task)
   /** The first trusted default-branch ref that holds the configuration: the tip the candidate has merged. */
   const trustedRef = (): string | null =>
     options.trustedRefs().find((ref) => history.bytes(ref, 'vinaya.config.json') !== null) ?? null

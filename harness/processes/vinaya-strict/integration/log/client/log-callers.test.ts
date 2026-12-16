@@ -178,6 +178,8 @@ const LOG_BRANCH_ISSUE_PATH = 'harness/processes/vinaya-strict/integration/log/b
  * never touches the outbox path.
  */
 const TASK_TOOLS_SERVER_PATH = 'harness/processes/vinaya-strict/integration/server.ts'
+// Batch events use the SDK writer. The sink only supplies the trusted destination.
+const BATCH_RUN_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts'
 /** Exactly what `DOCTOR_PATH` is allowed to take from the sink module (sorted). */
 const DOCTOR_SINK_IMPORTS = [
   'FolderFallbackRecord',
@@ -192,6 +194,7 @@ const DOCTOR_SINK_IMPORTS = [
 ]
 const CALLER_ALLOWLIST = new Set([
   ...FUTURE_CALLER_ALLOWLIST,
+  BATCH_RUN_PATH,
   LOG_WEBHOOK_DRAIN_LIB_PATH,
   DISPATCH_PATH,
   DEV_REVIEW_LOOP_CANCEL_PATH,

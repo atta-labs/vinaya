@@ -259,7 +259,7 @@ function taskOutboxDir(root: string, task: number): string {
 
 type DriverLock = { pid: number; startedAt: string }
 
-function readDriverLock(root: string, task: number): DriverLock | null {
+export function readDriverLock(root: string, task: number): DriverLock | null {
   const raw = readIfExists(runPath(root, task, { area: 'task', file: DRIVER_LOCK_FILENAME }))
   if (!raw) return null
   try {
