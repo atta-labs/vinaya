@@ -154,6 +154,7 @@ import {
   parseResumeArgs,
   recordedCheckpointEffort,
   runEngine,
+  versionTwoPublishedWatchReads,
   shimContent,
   type EngineRunOptions,
   type RunTrace,
@@ -879,6 +880,8 @@ describe('a published pull request that falls into conflict with the default bra
     mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
     /** The head's CI under the every-run-completed rule; default pending. */
     ci?: 'green' | 'red' | 'pending'
+    /** The head's failing checks, as the watch's failing-check read answers them; default none. */
+    failing?: Array<{ name: string; id: number; startedAt: string | null; workflowPath?: string }>
     /** What the read at a re-entry's start answers, when it differs from the poll's own state; THROW fails it. */
     atReentry?: 'OPEN' | 'MERGED' | 'CLOSED' | 'THROW'
   }
@@ -935,6 +938,7 @@ describe('a published pull request that falls into conflict with the default bra
           reReads = 2
           return current().ci ?? 'pending'
         },
+        readFailingChecks: () => ({ head: 'h'.repeat(40), failing: current().failing ?? [] }),
         pollMs: 0,
         sleep: async () => {
           reReads = 0
@@ -1035,6 +1039,55 @@ describe('a published pull request that falls into conflict with the default bra
       'comment:pr:repeat_failure'
     ])
     expect(readTrace(result.tracePath).pauseReason).toBe('repeat_failure')
+  })
+
+  test('body checks: a head red only on its body checks spawns the Developer once and spends no re-entry', async () => {
+    const bodyCheck = {
+      name: 'pr-body',
+      id: 1,
+      startedAt: null,
+      workflowPath: '.github/workflows/vinaya-body-checks.yml'
+    }
+    const run = publishedRun([
+      { state: 'OPEN', mergeable: 'MERGEABLE', ci: 'red', failing: [bodyCheck] },
+      { state: 'MERGED', mergeable: 'MERGEABLE', ci: 'green' }
+    ])
+    const result = await runEngine(run.options)
+    expect(result.exitCode).toBe(0)
+    expect(spawned(run.calls, 'develop')).toBe(1)
+    expect(reentries(run.emitted)).toEqual([])
+    const driverLog = readFileSync(loopLogPathFor(null, 7, run.runtimeDir), 'utf8')
+    expect(driverLog).toContain('pr-body')
+    expect(driverLog).toContain('body checks are red')
+    expect(run.ends).toEqual([{ state: 'merged', task: 7, pr: 70 }])
+  })
+
+  test('body checks: the version 2 watch reads the failing checks of the remote head through the bound read', () => {
+    const entries = [
+      { name: 'pr-body', id: 1, startedAt: null, workflowPath: '.github/workflows/vinaya-body-checks.yml' }
+    ]
+    const heads: string[] = []
+    const reads = versionTwoPublishedWatchReads(
+      {
+        branch: 'task/x/1',
+        remoteHead: () => 'c'.repeat(40),
+        bound: {
+          fetchFailingCheckRuns: (head: string) => {
+            heads.push(head)
+            return entries
+          }
+        }
+      } as unknown as TaskInput,
+      {
+        fetchSettledCiConclusion: () => 'green',
+        fetchFailingCheckRuns: () => {
+          throw new Error('the live forge must not be read when a bound read is present')
+        }
+      },
+      () => null
+    )
+    expect(reads.readFailingChecks?.(70)).toEqual({ head: 'c'.repeat(40), failing: entries })
+    expect(heads).toEqual(['c'.repeat(40)])
   })
 
   test('a red head once every run completed starts a fresh run at the Developer, then the merge ends the runner', async () => {
