@@ -8,6 +8,7 @@ import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
 import { newestPrincipalRulingOrdinal } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
+import { isGitHubRateLimitError, rateLimitWaitMs } from '../standalone/dev-review-loop/round-assess.js'
 import type { CallerContext } from '@harness/workflow/integration/server'
 import {
   type BatchDecision,
@@ -106,6 +107,8 @@ export type BatchControllerDeps = {
   startHandler: (input: unknown, ctx: CallerContext) => Promise<TaskToolCallResult<TaskStartResult>>
   sleep?: (ms: number) => Promise<void>
   intervalMs?: number
+  /** The reset (epoch seconds) the code host reported for its latest rate-limit refusal. Absent or null: unknown. */
+  readRateLimitReset?: () => Promise<number | null>
   isPidAlive?: (pid: number) => boolean
   /** Whether a process a start claim of this task launched is still alive, by the claim's own identity check. Absent: read this host's start claims. */
   launchedProcessAlive?: (task: BatchTask, batch: BatchRecord) => boolean
@@ -135,6 +138,9 @@ type BatchReadDeps = Pick<
 >
 
 export const DEFAULT_TICK_INTERVAL_MS = 30_000
+
+/** The longest wait between two code host reads while nothing changes: five minutes. */
+const CODE_HOST_WAIT_CEILING_MS = 300_000
 
 /** The caller identity the batch presents to the start handler. It is fixed per tranche, so a retry computes the same request identity. */
 export function batchCaller(tranche: string): { caller: NonNullable<CallerContext['caller']> } {
@@ -825,20 +831,66 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     return { decisions, dispatched, merges, completed, reconciled }
   }
 
+  /** This host's run records of every batch task, as one comparable text. A reading that only aged is no change. */
+  function localReading(): string {
+    return JSON.stringify(batch.tasks.map((task) => [task.id, deps.readRun(task, batch)]))
+  }
+
   async function run(stop?: AbortSignal): Promise<number> {
     const interval = deps.intervalMs ?? DEFAULT_TICK_INTERVAL_MS
+    const ceiling = Math.max(interval, CODE_HOST_WAIT_CEILING_MS)
+    const nowMs = () => (deps.now ?? (() => new Date()))().getTime()
     let previous = ''
     let restarted = false
+    // The code host is read when its own wait has run out or a batch task's run reading changed; this host's run
+    // records are read every tick interval. `waited` counts the sleeps since the last code host read.
+    let codeHostWait = interval
+    let waited = 0
+    let local: string | null = null
+    let localChange = false
+    const pause = async (ms: number = interval) => {
+      await sleep(ms)
+      waited += ms
+    }
     while (!stop?.aborted) {
+      if (local !== null && waited < codeHostWait) {
+        const reading = localReading()
+        if (reading === local) {
+          await pause()
+          continue
+        }
+        codeHostWait = interval
+        localChange = true
+      }
+      waited = 0
       const { decisions, dispatched, merges, completed, reconciled, readFailed } = await tick()
       if (readFailed !== undefined) {
         // Nothing was decided on this tick; the restart report waits for the first tick that reads successfully.
-        log(`code host read failed: ${readFailed}`)
+        codeHostWait = interval
+        localChange = false
+        local = localReading()
         for (const { task, outcome } of merges) log(`merge ${task}: ${describeMergeOutcome(outcome)}`)
         for (const outcome of dispatched) {
           log(`dispatch ${outcome.task}: ${outcome.outcome}${'message' in outcome ? ` — ${outcome.message}` : ''}`)
         }
-        await sleep(interval)
+        if (isGitHubRateLimitError(new Error(readFailed))) {
+          // A batch has no Principal to hand a rate limit to: wait out the reset, read again, never exit or pause.
+          let reset: number | null = null
+          try {
+            reset = (await deps.readRateLimitReset?.()) ?? null
+          } catch {
+            reset = null
+          }
+          const refusedAt = nowMs()
+          const waitMs = rateLimitWaitMs(reset, refusedAt)
+          log(
+            `code host read refused for a rate limit (${readFailed}); reading again at ${new Date(refusedAt + waitMs).toISOString()}`
+          )
+          await pause(waitMs)
+          continue
+        }
+        log(`code host read failed: ${readFailed}`)
+        await pause()
         continue
       }
       // The first tick of a restarted batch reads every task before it acts; say what it found for tasks already dispatched.
@@ -855,7 +907,12 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         ...decisions.map(({ id, disposition }) => `${id}: ${describeDisposition(disposition)}`),
         ...mergeLines
       ].join('\n')
-      if (summary !== previous || dispatched.length > 0) {
+      // An unchanged read (same summary, nothing dispatched) doubles the wait before the next code host read.
+      const changed = summary !== previous || dispatched.length > 0 || localChange
+      localChange = false
+      codeHostWait = changed ? interval : Math.min(codeHostWait * 2, ceiling)
+      local = localReading()
+      if (changed) {
         log(summary)
         for (const outcome of dispatched) {
           log(`dispatch ${outcome.task}: ${outcome.outcome}${'message' in outcome ? ` — ${outcome.message}` : ''}`)
@@ -864,7 +921,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       }
       // Every task is merged or cancelled yet no record was written: the record is retried next tick.
       if (isCompletable(decisions)) {
-        await sleep(interval)
+        codeHostWait = interval
+        await pause()
         continue
       }
       const ending = classifyEnding(decisions)
@@ -882,7 +940,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         log(`batch cannot move: ${stuckDetail(decisions)}`)
         return BATCH_EXIT.failed
       }
-      await sleep(interval)
+      await pause()
     }
     return BATCH_EXIT.failed
   }
@@ -950,6 +1008,27 @@ const FORGE_MAX_BUFFER = 16 * 1024 * 1024
 async function gh(args: string[]): Promise<string> {
   const { stdout } = await execFileAsync('gh', args, { timeout: FORGE_TIMEOUT_MS, maxBuffer: FORGE_MAX_BUFFER })
   return stdout
+}
+
+/** The `X-Ratelimit-Reset` header (epoch seconds) of a response printed by `gh api -i`, or null when it carries none. */
+export function rateLimitResetOf(response: string): number | null {
+  const match = /^x-ratelimit-reset:\s*(\d+)\s*$/im.exec(response)
+  return match?.[1] ? Number(match[1]) : null
+}
+
+/**
+ * The reset the code host reports for a refusal, read from the headers of a GraphQL request's own response: the
+ * `rate_limit` endpoint reports a different budget than the one a GraphQL request is refused on. A refused request
+ * makes `gh` exit non-zero with the response still on its standard output.
+ */
+export async function readGraphqlRateLimitReset(): Promise<number | null> {
+  const args = ['api', '-i', 'graphql', '-f', 'query=query { viewer { login } }']
+  try {
+    return rateLimitResetOf(await gh(args))
+  } catch (error) {
+    const stdout = (error as { stdout?: unknown }).stdout
+    return typeof stdout === 'string' ? rateLimitResetOf(stdout) : null
+  }
 }
 
 type ListedPullRequest = { state: string; isCrossRepository?: boolean; number?: number }
@@ -1189,6 +1268,7 @@ export function createDefaultBatchController(
     readRulings: defaultReadRulings(base.repo),
     merge: (task, pullRequest) => stepMerge(mergeDeps, batch.tranche, task, pullRequest),
     startHandler: createBatchStartHandler(batch),
+    readRateLimitReset: readGraphqlRateLimitReset,
     log,
     batchLogDelivery,
     readBatchStartClaims: () => readStartClaims(base.runtimeDir)

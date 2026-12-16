@@ -109,10 +109,31 @@ taken waits on it. The rest wait for capacity.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:{ decisions } = decideGathered(gathered) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const forge = await deps.readForge(batch, batch.tasks) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const DEFAULT_TICK_INTERVAL_MS = 30_000 -->
-The batch process repeats a tick every 30 seconds. A tick reads the code host
+The batch process repeats a tick every 30 seconds. A tick that reads the code host
 afresh (each task's pull request and whether its developer branch exists on the
-remote) and this host's run records, asks the eligibility decision which tasks
+remote) and this host's run records asks the eligibility decision which tasks
 are ready, and starts each ready task in parallel.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:codeHostWait = changed ? interval : Math.min(codeHostWait * 2, ceiling) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const CODE_HOST_WAIT_CEILING_MS = 300_000 -->
+The code host is not read on every tick. This host's run records are local files
+and are read every tick interval; the code host is read when its own wait has run
+out or when any batch task's run reading changed (a run that started, published
+a round, paused or ended). A reading that only aged is no change. The wait starts
+at the tick interval and doubles after each code host read whose tick logged the
+same summary as the tick before and dispatched nothing, up to five minutes. A
+tick whose summary changed, a tick that dispatched a task and a read caused by a
+change in a run reading return the wait to the tick interval. The merge step
+reads the code host too, so it runs only on ticks that read it.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (isGitHubRateLimitError(new Error(readFailed))) { -->
+A code host read refused for a rate limit makes the run wait until the reset the
+refused request's own response reports (its `X-Ratelimit-Reset` header) plus a
+few seconds, or five minutes when no reset can be read or the reset has passed,
+and then read again. The run writes one line naming the refused read and the
+time it reads again. It makes no code host read while it waits, neither exits nor
+pauses or cancels a task for the limit, and a refusal after the wait waits again,
+with no bound on the number of waits.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:states: [OPEN, CLOSED, MERGED], first: 100 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (settledOutside.has(issue)) return true -->
@@ -131,7 +152,8 @@ again on every snapshot.
 A code host read that fails does not end the batch run. The tick that could not
 read decides nothing: it starts no task, merges no pull request and writes no
 completion record. The run writes the failed read and its error as one line,
-sleeps the tick interval and reads again. The restart report waits for the
+sleeps the tick interval and reads again (a read refused for a rate limit waits
+as described above instead). The restart report waits for the
 first tick that reads successfully, so it is written once, and a task already
 dispatched is not started a second time.
 
