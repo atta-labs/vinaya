@@ -82,6 +82,7 @@ A conflict declared on either task blocks both.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (publishedRound !== null) return { kind: 'published' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return disposition === 'awaiting_ruling' ? 'principal' : 'operator' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-status.ts contains:if (newestPush !== null && newestPush > recordedAt) continue -->
 Every waiting disposition names its reason: the unmerged dependencies, the
 conflicting siblings, or the capacity in use. A paused task names its pause
 reason and who must act: the Principal for a ruling still owed, the Operator for
@@ -91,8 +92,11 @@ publication to watch the pull request. The published round of a live driver
 comes from the run's loop state record when it has one; a live Engine run writes
 none, so its round is read from its newest driver log stage record, and counts
 only when that record is the waiting-for-merge stage with no ending after it and
-its round has a code-review and a security verdict verified for one head. A live
-Engine run in any other stage keeps its slot. A paused or published task holds no
+its round has a code-review and a security verdict verified for one head. A round
+whose conflict repair left the patch unchanged carries its earlier approvals
+instead; that carried code-review and security pair counts when both are
+verified for one judged head and no branch push was verified after the later of
+the two. A live Engine run in any other stage keeps its slot. A paused or published task holds no
 capacity slot, yet its open branch still blocks its Conflicts-with siblings.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:const inUse = tasks.filter((task) => settled.get(task.id)?.kind === 'running').length -->
