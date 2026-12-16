@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   acquireOwnership,
+  consumeResolutionOnce,
   defaultControlStoreDeps,
   type EscalationInput,
   readResolution,
@@ -24,6 +25,7 @@ import {
 import {
   isDriverPidAlive,
   readDriverLock,
+  readPauseState,
   resolveEscalation,
   writePauseState
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
@@ -64,6 +66,8 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(sandbox, { recursive: true, force: true })
 })
+
+const ESCALATION_ID = `${ISSUE}-1-headsha1`
 
 function writePause(overrides: Partial<Parameters<typeof writePauseState>[1]> = {}) {
   writePauseState(outbox, {
@@ -777,6 +781,62 @@ describe('task_resume handler — a pause recorded before its pull request exist
       expect(result.error.message).toContain('vinaya task run x 1')
     }
     expect(readResolutionRecord().status).toBe('ok')
+  })
+
+  it('continues a held pause whose escalation was resolved before it was raised, once a newer ruling is posted', async () => {
+    writePause({ prNumber: null })
+    // The decision was consumed on the first of January; the same pause was raised again on the second.
+    writeEscalationFixture({ pr: null, recordedAt: '2026-01-02T00:00:00.000Z' })
+    const acquired = acquireOwnership(controlStoreDeps, ISSUE, 'test-fixture')
+    if (!acquired.acquired) throw new Error('fixture: could not acquire epoch')
+    consumeResolutionOnce(controlStoreDeps, ISSUE, acquired.epoch, {
+      escalationId: ESCALATION_ID,
+      decision: 'resume',
+      authenticatedBy: 'principal-1',
+      authenticatedFrom: `issue-${ISSUE}-0`,
+      consumedAt: '2026-01-01T00:00:00.000Z'
+    })
+    const { handler, launches } = harness({
+      issueRulings: ['Ruling: proceed as briefed.'],
+      newestIssueRulingOrdinal: 1
+    })
+    const result = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.result.outcome).toBe('started')
+    expect(result.result.escalationId).toBe(`${ESCALATION_ID}-2`)
+    expect(launches).toHaveLength(1)
+    expect(readPauseState(outbox, ISSUE)?.escalationId).toBe(`${ESCALATION_ID}-2`)
+    // The new escalation's decision is the one the ruling consumed; the earlier one stays as it was.
+    expect(readResolution(controlStoreDeps, ISSUE, `${ESCALATION_ID}-2`)).toMatchObject({
+      status: 'ok',
+      value: { decision: 'resume', authenticatedFrom: `issue-${ISSUE}-1` }
+    })
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID)).toMatchObject({
+      status: 'ok',
+      value: { consumedAt: '2026-01-01T00:00:00.000Z' }
+    })
+  })
+
+  it('continues a pull-request pause resolved before it was raised instead of answering already resumed', async () => {
+    writePause()
+    writeEscalationFixture({ recordedAt: '2026-01-02T00:00:00.000Z' })
+    const acquired = acquireOwnership(controlStoreDeps, ISSUE, 'test-fixture')
+    if (!acquired.acquired) throw new Error('fixture: could not acquire epoch')
+    consumeResolutionOnce(controlStoreDeps, ISSUE, acquired.epoch, {
+      escalationId: ESCALATION_ID,
+      decision: 'resume',
+      authenticatedBy: 'principal-1',
+      authenticatedFrom: `${PR}-0`,
+      consumedAt: '2026-01-01T00:00:00.000Z'
+    })
+    const { handler, launches } = harness({ newestRulingOrdinal: 1 })
+    const result = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.result.outcome).toBe('started')
+    expect(launches).toHaveLength(1)
+    expect(readPauseState(outbox, ISSUE)?.escalationId).toBe(`${ESCALATION_ID}-2`)
   })
 
   it('refuses a second resume of the same escalation as a replay, launching nothing twice', async () => {

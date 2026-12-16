@@ -1459,6 +1459,74 @@ describe('the send-back ruling a published pull request owes its Developer', () 
   })
 })
 
+describe('body checks: a red head only the pull request body can fix is watched', () => {
+  const entry = (name: string, extra: object = {}) => ({
+    name,
+    id: 1,
+    startedAt: null,
+    workflowPath: '.github/workflows/vinaya-body-checks.yml',
+    ...extra
+  })
+  const watchOf = (states: Array<'OPEN' | 'MERGED'>, failing: () => unknown, ciReads = { n: 0 }) => {
+    let read = -1
+    return {
+      fetchPrState: () => states[Math.min(++read, states.length - 1)]!,
+      fetchMergeableState: () => 'MERGEABLE' as const,
+      fetchHeadCiConclusion: () => {
+        ciReads.n += 1
+        return 'red' as const
+      },
+      readFailingChecks: () => failing() as { head: string; failing: ReturnType<typeof entry>[] },
+      pollMs: 0,
+      sleep: async () => {}
+    }
+  }
+
+  test('keeps watching, narrates once per head, and ends merged on a later merge', async () => {
+    const lines: string[] = []
+    const ciReads = { n: 0 }
+    const watch = watchOf(
+      ['OPEN', 'OPEN', 'OPEN', 'OPEN', 'OPEN', 'MERGED'],
+      () => ({ head: 'h1', failing: [entry('pr-body'), entry('evidence')] }),
+      ciReads
+    )
+    const read = await watchPublishedPullRequest(400, watch, new AbortController().signal, (l) => lines.push(l))
+    expect(read).toBe('merged')
+    expect(ciReads.n).toBeGreaterThan(1)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('pr-body')
+    expect(lines[0]).toContain('evidence')
+    expect(lines[0]).toContain('edit of the pull request')
+  })
+
+  const returnsRed = (failing: () => unknown) =>
+    watchPublishedPullRequest(401, watchOf(['OPEN'], failing), new AbortController().signal)
+
+  test('a mixed red returns red', async () => {
+    const mixed = {
+      head: 'h',
+      failing: [entry('pr-body'), entry('tests', { workflowPath: '.github/workflows/ci.yml' })]
+    }
+    expect(await returnsRed(() => mixed)).toBe('red')
+  })
+  test('a failed workflow run returns red', async () => {
+    const failed = { head: 'h', failing: [entry('body', { detail: 'workflow body run 5 ended failure' })] }
+    expect(await returnsRed(() => failed)).toBe('red')
+  })
+  test('an unowned check run returns red', async () => {
+    expect(await returnsRed(() => ({ head: 'h', failing: [{ name: 'app', id: 2, startedAt: null }] }))).toBe('red')
+  })
+  test('an empty failing read returns red', async () => {
+    expect(await returnsRed(() => ({ head: 'h', failing: [] }))).toBe('red')
+  })
+  test('a failing-check read that throws returns red', async () => {
+    const throwing = () => {
+      throw new Error('forge unreadable')
+    }
+    expect(await returnsRed(throwing)).toBe('red')
+  })
+})
+
 describe('a watched pull request that ends is recorded on the run', () => {
   const where = { runId: 'run-1', repository: 'atta-labs/vinaya' }
   const watchOf = (states: Array<'OPEN' | 'MERGED' | 'CLOSED'>) => {

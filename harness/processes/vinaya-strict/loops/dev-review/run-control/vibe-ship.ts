@@ -33,7 +33,7 @@
  */
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -115,6 +115,8 @@ export type VibeShipDeps = {
   doctrineCommand: () => string
   readActor: () => string | null
   principals: () => string[]
+  /** Installs the dependencies, from the lockfile as it stands, in a throwaway worktree the push and evidence run in. */
+  install: (checkout: string) => ProgramRun
   /** Runs one of the process's programs (`task-brief`, `pr-report`, `pr`) from `cwd`. */
   runProgram: (name: string, args: readonly string[], cwd: string) => ProgramRun
   /** Runs the Log's command that marks the current session's run. */
@@ -269,6 +271,7 @@ const LIVE: VibeShipDeps = {
   },
   principals: () => resolveTrustedPrincipals(),
   // With `bun`, like the tool server: the brief preparation reaches the same SQLite-backed modules.
+  install: (checkout) => run('bun', ['install', '--frozen-lockfile'], checkout),
   runProgram: (name, args, cwd) => run('bun', [programFile(name), ...args], cwd),
   markSession: (workRef, workflow, cwd) => {
     const mark = liveMarkCommand(workRef, workflow)
@@ -385,15 +388,35 @@ export type Registry = readonly { name: string; path: string }[]
 /** The short record the Planner writes: its title, what changed and why, and its outcomes. */
 export type ShortRecord = { title: string; summary: string; objectives: string[] }
 
+/**
+ * One line of the Planner's body as account text, or null for a line the command writes itself: a heading, the
+ * Project line, a Surface `in:`/`out:` line. A Boundary line keeps only its account — its marker, its pinned files and
+ * its `Out:` clause go — since the command composes the Issue's one Boundary from the diff.
+ */
+function accountLine(line: string): string | null {
+  const text = line.trim()
+  if (text === '' || /^#{1,6}\s/.test(text) || /^\*\*Project:?\*\*/i.test(text) || /^(?:in|out)\s*:/i.test(text)) {
+    return null
+  }
+  const boundary = /^\*\*Boundary\*\*\s*[—–-]?\s*(.*)$/i.exec(text)
+  if (!boundary) return text
+  const account = (boundary[1] as string).split(/\b(?:Pinned files|Out)\s*:/i)[0]?.trim() ?? ''
+  return account === '' ? null : account
+}
+
 /** Reads a stored task's title and body as the short record, or names what the Planner left out. */
-function readShortRecord(task: DraftTask | undefined): ShortRecord {
+export function readShortRecord(task: DraftTask | undefined): ShortRecord {
   if (!task) return refuse('The Planner stored a draft with no task.')
   const objectives: string[] = []
   const summary: string[] = []
   for (const line of task.body.split('\n')) {
     const outcome = /^O\d+\.\s+(\S.*)$/.exec(line.trim())
-    if (outcome) objectives.push((outcome[1] as string).trim())
-    else if (line.trim() !== '') summary.push(line.trim())
+    if (outcome) {
+      objectives.push((outcome[1] as string).trim())
+      continue
+    }
+    const account = accountLine(line)
+    if (account !== null) summary.push(account)
   }
   const problems: string[] = []
   if (task.title.trim() === '') problems.push('no title')
@@ -618,24 +641,6 @@ function withWorktree<T>(cwd: string, addArgs: readonly string[], work: (path: s
   } finally {
     if (added) tryGit(cwd, ['worktree', 'remove', '--force', path])
     rmSync(root, { recursive: true, force: true })
-  }
-}
-
-/**
- * Makes the checkout's installed dependencies resolve in a throwaway worktree:
- * the top-level `node_modules` and each workspace package's, linked into the
- * same place. The worktree's hooks stay on, so the push keeps every check.
- */
-function linkDependencies(cwd: string, checkout: string): void {
-  const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
-  if (top === null) return
-  const manifests = (tryGit(cwd, ['ls-files', '--', '**/package.json']) ?? '').split('\n').filter(Boolean)
-  const dirs = new Set(['', ...manifests.map((file) => dirname(file)).filter((dir) => dir !== '.')])
-  for (const dir of dirs) {
-    const from = join(top, dir, 'node_modules')
-    const to = join(checkout, dir, 'node_modules')
-    if (!existsSync(from) || existsSync(to) || !existsSync(dirname(to))) continue
-    symlinkSync(from, to, 'dir')
   }
 }
 
@@ -880,7 +885,11 @@ function openPullRequest(
   }
   try {
     return withWorktree(deps.cwd, ['-b', branch, fit.head], (checkout) => {
-      linkDependencies(deps.cwd, checkout)
+      // Its own install, never links to the checkout's: a linked workspace package resolves into the checkout,
+      // so the push's test selection would read files outside the commit it tests.
+      const install = deps.install(checkout)
+      if (install.status !== 0)
+        refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
       try {
         git(checkout, ['push', 'origin', `${fit.head}:refs/heads/${branch}`])
       } catch (error) {

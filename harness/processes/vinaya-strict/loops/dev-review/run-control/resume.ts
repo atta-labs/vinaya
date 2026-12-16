@@ -86,7 +86,9 @@ import {
   noPushResumeArgv,
   noPushResumeCommandFor,
   readPauseState,
+  reraiseSpentEscalation,
   ReplayedResolutionError,
+  resolutionPredatesPause,
   resolveEscalation,
   rulingAuthenticatesResume,
   StaleEscalationError,
@@ -452,10 +454,19 @@ export function createTaskResumeHandler(
     const escalationPr = escalationPrOf(held)
     /** Where this pause's own comment was posted, and so where its ruling is read from. */
     const rulingSource = escalationPr === null ? `Issue ${issue}` : `PR ${escalationPr}`
-    const escalationId = held.escalationId ?? escalationIdFor(issue, held.round, held.head)
+    let escalationId = held.escalationId ?? escalationIdFor(issue, held.round, held.head)
 
     const resolutionRead = readResolution(controlStoreDeps, issue, escalationId)
-    const existingResolution = resolutionRead.status === 'ok' ? resolutionRead.value : null
+    const recordedResolution = resolutionRead.status === 'ok' ? resolutionRead.value : null
+    const heldEscalation =
+      recordedResolution === null ? null : readEscalationRecord(issue, escalationId, controlStoreDeps)
+    // A decision consumed before the held pause was raised again is spent for an earlier pause: it refuses nothing
+    // here, and a ruling newer than the pause moves the pause onto a fresh escalation below.
+    const spentBeforePause =
+      recordedResolution !== null &&
+      heldEscalation !== null &&
+      resolutionPredatesPause(heldEscalation, recordedResolution)
+    const existingResolution = spentBeforePause ? null : recordedResolution
     if (existingResolution) {
       if (existingResolution.decision === 'cancel') {
         emitOperationEvent(deps.record, issue, target, 'refused', 'precondition')
@@ -482,8 +493,9 @@ export function createTaskResumeHandler(
         // (`consumeResolutionOnce`) no matter how many rulings land. An
         // identical pause raised again even reuses the same id
         // (`sameEscalationInstance` matches on round/head/branch/pr/reason/
-        // detail), so this tool is permanently done with this escalation. The
-        // continuation that IS still available is the command itself, which is
+        // detail) — except that a pause raised again after this decision was
+        // consumed takes a fresh id, so this tool is done with THIS escalation
+        // only. The continuation that IS still available is the command itself, which is
         // why the message names it rather than an action that cannot work.
         emitOperationEvent(deps.record, issue, target, 'refused', 'precondition')
         return fail(
@@ -583,6 +595,19 @@ export function createTaskResumeHandler(
             : `${rulingSource}'s newest ruling (ordinal ${newestRulingOrdinal}) is no newer than the ruling this escalation was already raised under (ordinal ${escalation.rulingOrdinal}) — nothing new authenticates resuming this pause`
         )
       )
+    }
+    if (spentBeforePause) {
+      try {
+        escalationId = reraiseSpentEscalation(root, held, escalationId, controlStoreDeps) ?? escalationId
+      } catch (err) {
+        emitOperationEvent(deps.record, issue, target, 'error', 'infrastructure')
+        return fail(
+          taskToolError(
+            'infrastructure',
+            `task_resume could not re-raise task ${issue}'s spent escalation: ${(err as Error).message}`
+          )
+        )
+      }
     }
     const authenticatedBy =
       (escalationPr === null ? deps.fetchNewestIssueRulingAuthor(issue) : deps.fetchNewestRulingAuthor(escalationPr)) ??

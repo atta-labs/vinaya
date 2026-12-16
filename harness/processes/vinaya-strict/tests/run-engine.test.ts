@@ -154,6 +154,7 @@ import {
   parseResumeArgs,
   recordedCheckpointEffort,
   runEngine,
+  versionTwoPublishedWatchReads,
   shimContent,
   type EngineRunOptions,
   type RunTrace,
@@ -879,6 +880,10 @@ describe('a published pull request that falls into conflict with the default bra
     mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
     /** The head's CI under the every-run-completed rule; default pending. */
     ci?: 'green' | 'red' | 'pending'
+    /** The head's failing checks, as the watch's failing-check read answers them; default none. */
+    failing?: Array<{ name: string; id: number; startedAt: string | null; workflowPath?: string }>
+    /** What the read at a re-entry's start answers, when it differs from the poll's own state; THROW fails it. */
+    atReentry?: 'OPEN' | 'MERGED' | 'CLOSED' | 'THROW'
   }
   /** A stub run whose first run opens PR #70; each later run attaches to it, and its first mergeability read is the conflict the re-entry answers. */
   function publishedRun(reads: Read[], runtimeDir?: string) {
@@ -906,8 +911,9 @@ describe('a published pull request that falls into conflict with the default bra
       bound: { findOpenPrForBranch: () => ({ number: 70 }) }
     } as unknown as TaskInput
     let read = -1
-    // The watch reads the state once more before a re-entry: that read answers the poll's own state, not the next one.
-    let reReading = false
+    // After a mergeability or CI read two state reads answer the poll's own state, not the next one: the watch's read
+    // before a re-entry, then the read at the re-entry's start.
+    let reReads = 0
     const current = () => reads[Math.min(read, reads.length - 1)]!
     const ends: Array<{ state: 'merged' | 'closed'; task: number; pr: number; halted?: boolean }> = []
     run.options.lifecycle = {
@@ -915,21 +921,27 @@ describe('a published pull request that falls into conflict with the default bra
       handleSignals: false,
       publishedWatch: {
         fetchPrState: () => {
-          if (reReading) reReading = false
-          else read += 1
+          if (reReads > 0) {
+            reReads -= 1
+            const atStart = reReads === 0 ? current().atReentry : undefined
+            if (atStart === 'THROW') throw new Error('forge unreachable')
+            return atStart ?? current().state
+          }
+          read += 1
           return current().state
         },
         fetchMergeableState: () => {
-          reReading = true
+          reReads = 2
           return current().mergeable
         },
         fetchHeadCiConclusion: () => {
-          reReading = true
+          reReads = 2
           return current().ci ?? 'pending'
         },
+        readFailingChecks: () => ({ head: 'h'.repeat(40), failing: current().failing ?? [] }),
         pollMs: 0,
         sleep: async () => {
-          reReading = false
+          reReads = 0
         }
       }
     }
@@ -1029,6 +1041,55 @@ describe('a published pull request that falls into conflict with the default bra
     expect(readTrace(result.tracePath).pauseReason).toBe('repeat_failure')
   })
 
+  test('body checks: a head red only on its body checks spawns the Developer once and spends no re-entry', async () => {
+    const bodyCheck = {
+      name: 'pr-body',
+      id: 1,
+      startedAt: null,
+      workflowPath: '.github/workflows/vinaya-body-checks.yml'
+    }
+    const run = publishedRun([
+      { state: 'OPEN', mergeable: 'MERGEABLE', ci: 'red', failing: [bodyCheck] },
+      { state: 'MERGED', mergeable: 'MERGEABLE', ci: 'green' }
+    ])
+    const result = await runEngine(run.options)
+    expect(result.exitCode).toBe(0)
+    expect(spawned(run.calls, 'develop')).toBe(1)
+    expect(reentries(run.emitted)).toEqual([])
+    const driverLog = readFileSync(loopLogPathFor(null, 7, run.runtimeDir), 'utf8')
+    expect(driverLog).toContain('pr-body')
+    expect(driverLog).toContain('body checks are red')
+    expect(run.ends).toEqual([{ state: 'merged', task: 7, pr: 70 }])
+  })
+
+  test('body checks: the version 2 watch reads the failing checks of the remote head through the bound read', () => {
+    const entries = [
+      { name: 'pr-body', id: 1, startedAt: null, workflowPath: '.github/workflows/vinaya-body-checks.yml' }
+    ]
+    const heads: string[] = []
+    const reads = versionTwoPublishedWatchReads(
+      {
+        branch: 'task/x/1',
+        remoteHead: () => 'c'.repeat(40),
+        bound: {
+          fetchFailingCheckRuns: (head: string) => {
+            heads.push(head)
+            return entries
+          }
+        }
+      } as unknown as TaskInput,
+      {
+        fetchSettledCiConclusion: () => 'green',
+        fetchFailingCheckRuns: () => {
+          throw new Error('the live forge must not be read when a bound read is present')
+        }
+      },
+      () => null
+    )
+    expect(reads.readFailingChecks?.(70)).toEqual({ head: 'c'.repeat(40), failing: entries })
+    expect(heads).toEqual(['c'.repeat(40)])
+  })
+
   test('a red head once every run completed starts a fresh run at the Developer, then the merge ends the runner', async () => {
     const run = publishedRun([
       { state: 'OPEN', mergeable: 'MERGEABLE', ci: 'pending' },
@@ -1125,6 +1186,69 @@ describe('a published pull request that falls into conflict with the default bra
     expect((await runEngine(authorized.options)).exitCode).toBe(0)
     expect(spawned(authorized.calls, 'develop')).toBe(1)
     expect(readEngineReentry(first.runtimeDir, 7)?.attempt).toBe(1)
+  })
+
+  for (const [state, name] of [
+    ['MERGED', 'merged'],
+    ['CLOSED', 'closed']
+  ] as const) {
+    test(`a replacement runner taking up a red re-entry of a pull request ${name} before its re-entry starts no run`, async () => {
+      const first = publishedRun([{ state: 'OPEN', mergeable: 'MERGEABLE', ci: 'red' }])
+      const supervisor = 5000
+      const token = 'reentry-supervisor'
+      writeDriverLock(first.runtimeDir, 7, { pid: supervisor, token, startedAt: new Date().toISOString() })
+      const setSource = (run: ReturnType<typeof publishedRun>, revision: string, check: () => string) => {
+        run.options.revision = revision
+        run.options.lifecycle = {
+          ...run.options.lifecycle,
+          isPidAlive: (pid) => pid === supervisor,
+          source: { token, supervisor, check }
+        }
+      }
+      setSource(first, 'old', () => 'new')
+      expect((await runEngine(first.options)).exitCode).toBe(ENGINE_REPLACE_EXIT)
+      expect(readEngineReentry(first.runtimeDir, 7)).toMatchObject({ attempt: 1, pr: 70, reason: 'red' })
+      const before = first.generation()
+
+      const second = publishedRun([{ state, mergeable: 'MERGEABLE' }], first.runtimeDir)
+      setSource(second, 'new', () => 'new')
+      const result = await runEngine(second.options)
+      expect(result.exitCode).toBe(0)
+      expect(spawned(second.calls, 'develop')).toBe(0)
+      expect(second.generation()).toBe(before)
+      expect(second.ends).toEqual([{ state: name, task: 7, pr: 70 }])
+      expect(readEngineReentry(first.runtimeDir, 7)).toBeNull()
+      const driverLog = readFileSync(loopLogPathFor(null, 7, second.runtimeDir), 'utf8')
+      expect(driverLog).toContain(`PR #70 was ${name} before its re-entry started; ending`)
+    })
+
+    test(`a live runner whose pull request is ${name} before its re-entry starts no run`, async () => {
+      const run = publishedRun([{ state: 'OPEN', mergeable: 'CONFLICTING', atReentry: state }])
+      const result = await runEngine(run.options)
+      expect(result.exitCode).toBe(0)
+      expect(spawned(run.calls, 'develop')).toBe(1)
+      expect(run.generation()).toBe(1)
+      expect(reentries(run.emitted)).toEqual([])
+      expect(run.ends).toEqual([{ state: name, task: 7, pr: 70 }])
+      expect(readEngineReentry(run.runtimeDir, 7)).toBeNull()
+      const driverLog = readFileSync(loopLogPathFor(null, 7, run.runtimeDir), 'utf8')
+      expect(driverLog).toContain(`PR #70 was ${name} before its re-entry started; ending`)
+      expect(driverLog).not.toContain('starting a fresh run')
+    })
+  }
+
+  test('a state read that fails at a re-entry start re-enters as before', async () => {
+    const run = publishedRun([
+      { state: 'OPEN', mergeable: 'CONFLICTING', atReentry: 'THROW' },
+      { state: 'MERGED', mergeable: 'MERGEABLE' }
+    ])
+    const result = await runEngine(run.options)
+    expect(result.exitCode).toBe(0)
+    expect(spawned(run.calls, 'develop')).toBe(2)
+    expect(run.generation()).toBe(2)
+    expect(run.ends).toEqual([{ state: 'merged', task: 7, pr: 70 }])
+    const driverLog = readFileSync(loopLogPathFor(null, 7, run.runtimeDir), 'utf8')
+    expect(driverLog).toContain('starting the re-entry')
   })
 
   test('a failed refresh after a completed re-entry does not replenish the allowance for the next supervisor', async () => {

@@ -8,7 +8,9 @@ import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
 import {
+  composeVibeBody,
   liveMarkCommand,
+  readShortRecord,
   runVibeShip,
   VIBE_WORKFLOW,
   type VibeShipDeps,
@@ -200,6 +202,12 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
     doctrineCommand: () => 'vinaya doctrine --role planner --print',
     readActor: () => opts.actor ?? 'principal-login',
     principals: () => ['principal-login'],
+    install: (checkout) => {
+      calls.push('install')
+      mkdirSync(join(checkout, 'node_modules'), { recursive: true })
+      writeFileSync(join(checkout, 'node_modules', 'marker'), 'installed\n')
+      return { status: 0, stdout: '', stderr: '' }
+    },
     runProgram: (name, args, cwd) => {
       calls.push(`program ${name} ${args[0]}`)
       programCwds[name] = cwd
@@ -312,6 +320,7 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
       `approve ${draft} ${FINGERPRINT}`,
       `publish ${draft}`,
       'program task-brief --issue',
+      'install',
       'program pr-report --write',
       'program pr create'
     ])
@@ -483,7 +492,9 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
       `approve ${draft} ${FINGERPRINT}`,
       `publish ${draft}`,
       'program task-brief --issue',
+      'install',
       'program pr-report --write',
+      'install',
       'program pr-report --write',
       'program pr create'
     ])
@@ -695,10 +706,10 @@ describe('vibe ship --approve ends with a reviewed pull request', () => {
 })
 
 describe('vibe ship --approve pushes and fills evidence where dependencies resolve', () => {
-  it('runs the push and the evidence program from a worktree that resolves the checkout node_modules', async () => {
+  it('installs the dependencies in its own worktree, never linking the checkout node_modules', async () => {
     const w = world()
     mkdirSync(join(w.work, 'node_modules'))
-    writeFileSync(join(w.work, 'node_modules', 'marker'), 'installed\n')
+    writeFileSync(join(w.work, 'node_modules', 'checkout-only'), 'linked\n')
     const hooks = join(git(w.main, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks')
     mkdirSync(hooks, { recursive: true })
     writeFileSync(
@@ -709,14 +720,30 @@ describe('vibe ship --approve pushes and fills evidence where dependencies resol
     const seen: boolean[] = []
     const runProgram = w.deps.runProgram
     w.deps.runProgram = (name, args, cwd) => {
-      if (name === 'pr-report') seen.push(existsSync(join(cwd, 'node_modules', 'marker')))
+      if (name === 'pr-report') {
+        seen.push(existsSync(join(cwd, 'node_modules', 'marker')))
+        seen.push(existsSync(join(cwd, 'node_modules', 'checkout-only')))
+      }
       return runProgram(name, args, cwd)
     }
     await runVibeShip({ agent: 'claude' }, w.deps)
     const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
     expect(result.kind, result.message).toBe('opened')
-    expect(seen).toEqual([true])
+    expect(seen).toEqual([true, false])
     expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(git(w.work, 'rev-parse', 'HEAD'))
+  })
+})
+
+describe('vibe ship --approve refuses when the worktree install fails', () => {
+  it('names the install and pushes nothing', async () => {
+    const w = world()
+    w.deps.install = () => ({ status: 1, stdout: '', stderr: 'lockfile had changes, but lockfile is frozen' })
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('installing its dependencies failed')
+    expect(result.message).toContain('lockfile is frozen')
+    expect(() => git(w.remote, 'rev-parse', '--verify', `refs/heads/task/issue-${ISSUE}`)).toThrow()
   })
 })
 
@@ -799,5 +826,34 @@ describe('vibe ship --approve on a branch that moved forward', () => {
     const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('no longer descends')
+  })
+})
+
+describe('vibe ship composes one Boundary even when the Planner wrote its own sections', () => {
+  it('keeps the account and drops the Planner Project, headings, Surface lines, pins and Out clause', () => {
+    const record = readShortRecord({
+      title: 'Fix(planner): A Boundary pins a path',
+      labels: ['vinaya/vibe'],
+      body: [
+        '**Project:** vinaya',
+        '',
+        '## Objectives',
+        '',
+        'O1. A Boundary pins the path.',
+        '',
+        '## Surface',
+        '',
+        'in: src/lib',
+        'out: —',
+        '',
+        '**Boundary** — The reader dropped the path. Pinned files: `src/lib/a.ts`. Out: `src/other`.'
+      ].join('\n')
+    })
+    expect(record.summary).toBe('The reader dropped the path.')
+    expect(record.objectives).toEqual(['A Boundary pins the path.'])
+    const body = composeVibeBody({ record, registry: [{ name: 'app', path: '.' }], changed: ['src/lib/a.ts'] })
+    expect(body.match(/\*\*Boundary\*\*/g)).toHaveLength(1)
+    expect(body).toContain('**Boundary** — The reader dropped the path. Pinned files: `src/lib/a.ts`.')
+    expect(body).not.toContain('Out:')
   })
 })

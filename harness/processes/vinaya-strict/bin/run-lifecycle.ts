@@ -105,8 +105,10 @@ import {
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
+  type FailingCheckRun,
   fetchPrState,
   type MergeableState,
+  onlyBodyChecksFail,
   type PrOpenState,
   type PublishedPullRequestRead,
   readPublishedPullRequest
@@ -293,6 +295,12 @@ export interface PublishedWatch {
    * forge cannot be read.
    */
   readUnconsumedSendBack?: (prNumber: number) => { ordinal: number } | null
+  /**
+   * The remote head the watch's CI read took and that head's failing checks. When a red head's failing checks are all
+   * body checks, the watch keeps watching: only an edit of the pull request's body runs them again. Absent, or any
+   * other answer or a read that throws, leaves the red read as it is.
+   */
+  readFailingChecks?: (prNumber: number) => { head: string; failing: readonly FailingCheckRun[] }
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
 }
@@ -316,12 +324,31 @@ export async function watchPublishedPullRequest(
   stop: AbortSignal,
   narrate: (line: string) => void = () => {}
 ): Promise<PublishedWatchResult> {
+  const narratedBodyRed = new Set<string>()
   while (!stop.aborted) {
     let read: PublishedPullRequestRead = 'watching'
     try {
       read = readPublishedPullRequest(prNumber, watch)
     } catch (error) {
       narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+    }
+    // A head red only on its body checks is no code red: a commit never runs them again, so a re-entry could not fix
+    // it. Any other answer, or a read that fails, leaves the red read.
+    if (read === 'red' && watch.readFailingChecks) {
+      try {
+        const { head, failing } = watch.readFailingChecks(prNumber)
+        if (onlyBodyChecksFail(failing)) {
+          if (!narratedBodyRed.has(head)) {
+            narratedBodyRed.add(head)
+            narrate(
+              `the pull request's body checks are red on ${head}: ${failing.map((f) => f.name).join(', ')}; an edit of the pull request's body runs them again, so the watch keeps watching`
+            )
+          }
+          read = 'watching'
+        }
+      } catch {
+        // unreadable: stays red
+      }
     }
     if (read === 'conflicting' || read === 'red') {
       // A person may merge or close the pull request while its mergeability and CI are read: a re-entry would then
@@ -440,12 +467,22 @@ export function restoreExecutionRound(input: {
   resumed: EffectiveResumedState | null
   mirror: ParsedRecord<ExecutionRoundMirrorRecord>
   effects: readonly ParsedRecord<EffectRecord>[]
+  /**
+   * When the resuming run's own generation began (the time of its first checkpoint). A later generation restarts its
+   * execution round at 1, so an effect recorded before this time belongs to an earlier generation and is not judged
+   * against the round; absent, every effect of the task is judged.
+   */
+  generationStartedAt?: string
 }): ExecutionRoundRestore {
   const recorded = input.resumed === null ? null : readExecutionRound(input.resumed)
   if (recorded === null || input.resumed === null) return { kind: 'unrecorded' }
   const { round } = recorded
   const effects = input.effects.flatMap((effect) => (effect.status === 'ok' ? [effect.value] : []))
-  const ahead = effects.filter((effect) => effect.inputVersion > round)
+  const startedAt = input.generationStartedAt === undefined ? Number.NaN : Date.parse(input.generationStartedAt)
+  const ownEffects = Number.isNaN(startedAt)
+    ? effects
+    : effects.filter((effect) => !(Date.parse(effect.recordedAt) < startedAt))
+  const ahead = ownEffects.filter((effect) => effect.inputVersion > round)
   if (ahead.length > 0) {
     const named = ahead.map((effect) => `${effect.key} at input version ${effect.inputVersion}`).join(', ')
     return {
@@ -483,8 +520,11 @@ export function restoreExecutionRoundBeforeDispatch(input: {
   task: number
   threadId: string
   resumed: EffectiveResumedState | null
+  /** The time the resuming run's own generation began; see `restoreExecutionRound`. */
+  generationStartedAt?: string
 }): ExecutionRoundRestore {
   const restore = restoreExecutionRound({
+    generationStartedAt: input.generationStartedAt,
     threadId: input.threadId,
     resumed: input.resumed,
     mirror: readExecutionRoundMirror(input.store, input.task, input.threadId),

@@ -87,7 +87,12 @@ conflicting siblings, or the capacity in use. A paused task names its pause
 reason and who must act: the Principal for a ruling still owed, the Operator for
 every other pause. A pause resolved as cancel reads cancelled. A published run
 wins over a live driver, because the Engine runner stays alive after
-publication to watch the pull request. A paused or published task holds no
+publication to watch the pull request. The published round of a live driver
+comes from the run's loop state record when it has one; a live Engine run writes
+none, so its round is read from its newest driver log stage record, and counts
+only when that record is the waiting-for-merge stage with no ending after it and
+its round has a code-review and a security verdict verified for one head. A live
+Engine run in any other stage keeps its slot. A paused or published task holds no
 capacity slot, yet its open branch still blocks its Conflicts-with siblings.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:const inUse = tasks.filter((task) => settled.get(task.id)?.kind === 'running').length -->
