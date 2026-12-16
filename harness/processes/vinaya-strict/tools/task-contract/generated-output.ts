@@ -55,7 +55,8 @@ export const TRUSTED_HELPER_SOURCES: readonly string[] = [
 export const GENERATOR_OWN_CODE_PATHS: Readonly<Record<string, readonly string[]>> = {
   'managed-files': ['apps/cli/src', 'harness/processes/vinaya-strict/integration'],
   'process-version': ['scripts/vinaya-checks/process-version-bump.ts'],
-  'package-compat-snapshot': ['scripts/package-compat/facts.ts'],
+  // The writer and the formatter rules its snapshot bytes are written by.
+  'package-compat-snapshot': ['scripts/package-compat/facts.ts', 'biome.json'],
   // The renderer and everything its configuration module imports, plus the formatter rules the snapshot is written by.
   'config-golden': [
     CONFIG_GOLDEN_PROGRAM_REL,
@@ -884,6 +885,52 @@ export type ProduceGeneratedCommitInput = {
   recordEvidence: (evidence: GeneratedOutputEvidence) => void
 }
 
+/** Why the commit just made is not the generator's output, or `null` when it holds exactly its bytes and changes the tree. */
+function badGeneratedCommit(
+  git: (args: string[]) => string,
+  history: GeneratedOutputHistory,
+  sha: string,
+  parent: string,
+  outputs: readonly (readonly [string, Buffer])[]
+): string | null {
+  try {
+    if (git(['rev-parse', `${sha}^{tree}`]).trim() === git(['rev-parse', `${parent}^{tree}`]).trim())
+      return 'changes no path'
+    const wrong = outputs.find(([path, bytes]) => history.bytes(sha, path)?.equals(bytes) !== true)
+    return wrong === undefined ? null : `holds bytes at \`${wrong[0]}\` that differ from the generator's output`
+  } catch (err) {
+    return `could not be checked: ${err instanceof Error ? err.message : String(err)}`
+  }
+}
+
+/**
+ * Takes the refused commit off the branch: the branch moves back to the parent with the index and worktree kept
+ * (never a hard reset), and only the output paths are restored from the parent, so uncommitted work elsewhere survives.
+ */
+function removeGeneratedCommit(
+  git: (args: string[]) => string,
+  history: GeneratedOutputHistory,
+  worktree: string,
+  parent: string,
+  paths: readonly string[]
+): string | null {
+  try {
+    git(['reset', '--soft', parent])
+    for (const path of paths) {
+      if (history.entry(parent, path) !== null)
+        git(['restore', `--source=${parent}`, '--staged', '--worktree', '--', path])
+      else {
+        git(['rm', '-q', '-f', '--cached', '--ignore-unmatch', '--', path])
+        rmSync(join(worktree, path), { force: true })
+      }
+    }
+    return null
+  } catch (err) {
+    // The branch or paths stay as they are; the next call sees them as dirty and refuses, preserving them.
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
 /**
  * Runs each registered generator twice in scratch, and commits changed
  * output as one separate commit with the fixed trailer. Idempotent: output
@@ -990,8 +1037,12 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
     try {
       for (const [path, bytes] of changed) write(path, bytes)
       git(['add', '--', ...changedPaths])
-      // The controller's own commit carries the controller's identity, so it never depends on a configured user.
+      // The controller's own commit carries the controller's identity, so it never depends on a configured user, and
+      // runs no repository hook: a hook that formats or rewrites staged files would change the generator's bytes. The
+      // hooks folder is pointed at a path holding no hook for this one command only; the configuration is untouched.
       git([
+        '-c',
+        'core.hooksPath=/dev/null',
         '-c',
         'user.name=Vinaya Engine',
         '-c',
@@ -1018,6 +1069,16 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
       }
     }
     const sha = git(['rev-parse', 'HEAD']).trim()
+    const bad = badGeneratedCommit(git, history, sha, parent, changed)
+    if (bad !== null) {
+      const stuck = removeGeneratedCommit(git, history, input.worktree, parent, changedPaths)
+      return {
+        ok: false,
+        reason: `generated-output refusal: the commit for generator \`${id}\` ${bad}${
+          stuck === null ? '' : `; removing it failed and it stays on the branch: ${stuck}`
+        }`
+      }
+    }
     committed = { sha, parent, generator: id, paths: changedPaths }
     pinned = sha
     input.recordEvidence(committed)
