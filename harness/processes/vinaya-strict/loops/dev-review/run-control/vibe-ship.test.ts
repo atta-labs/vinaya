@@ -225,6 +225,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
       }
       return { status: 0, stdout: 'https://example.test/pull/7\n', stderr: '' }
     },
+    readRepository: () => 'atta-labs/vinaya',
     markSession: (workRef, workflow) => {
       marks.push([workRef, workflow])
       return opts.markFails
@@ -335,7 +336,8 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(git(w.main, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('other')
     expect(readFileSync(join(w.main, 'README.md'), 'utf8')).toBe('a change the person has not committed\n')
     expect(git(w.work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feature/shine')
-    expect(w.marks).toEqual([[String(ISSUE), VIBE_WORKFLOW]])
+    // The session is marked with the review run's own work reference, `owner/repo#n`.
+    expect(w.marks).toEqual([[`atta-labs/vinaya#${ISSUE}`, VIBE_WORKFLOW]])
     expect(tip).toBeDefined()
   })
 
@@ -362,6 +364,15 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(result.message).toContain('Marking this session')
     expect(result.message).toContain('no session run is live')
     expect(result.message).toContain('https://example.test/pull/7')
+  })
+
+  it('marks the session with the bare Issue number when the repository cannot be read', async () => {
+    const w = world()
+    w.deps.readRepository = () => undefined
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(w.marks).toEqual([[String(ISSUE), VIBE_WORKFLOW]])
   })
 
   it('a fingerprint other than the stored draft publishes nothing', async () => {
