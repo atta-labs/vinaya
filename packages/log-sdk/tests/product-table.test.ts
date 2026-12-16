@@ -46,6 +46,11 @@ const endAgent = (h: Handle) => {
   endRound(h)
 }
 
+const batch = { tranche: 'acme', batchId: 'batch-1' }
+const batchTask = { ...batch, taskNumber: '1', issue: 12 }
+const batchFields = ['vinaya.batch.tranche', 'vinaya.batch.id']
+const batchTaskFields = [...batchFields, 'vinaya.batch.task.number', 'vinaya.batch.task.issue']
+
 const ROWS: Row[] = [
   {
     row: 'log.run.started',
@@ -476,6 +481,62 @@ const ROWS: Row[] = [
         answer: 'option_a',
         by: 'principal'
       })
+  },
+  {
+    row: 'log.batch.started',
+    event: 'vinaya.batch.started',
+    fields: batchFields,
+    call: (h) => h.batch.started(batch)
+  },
+  {
+    row: 'log.batch.taskDispatched',
+    event: 'vinaya.batch.task_dispatched',
+    fields: batchTaskFields,
+    call: (h) => h.batch.taskDispatched(batchTask)
+  },
+  {
+    row: 'log.batch.taskWaiting',
+    event: 'vinaya.batch.task_waiting',
+    fields: [...batchTaskFields, 'vinaya.reason'],
+    call: (h) => h.batch.taskWaiting({ ...batchTask, reason: 'dependency' })
+  },
+  {
+    row: 'log.batch.taskPaused',
+    event: 'vinaya.batch.task_paused',
+    fields: [...batchTaskFields, 'vinaya.batch.task.addressee'],
+    call: (h) => h.batch.taskPaused({ ...batchTask, addressee: 'principal' })
+  },
+  {
+    row: 'log.batch.taskReadyToMerge',
+    event: 'vinaya.batch.task_ready_to_merge',
+    fields: batchTaskFields,
+    call: (h) => h.batch.taskReadyToMerge(batchTask)
+  },
+  {
+    row: 'log.batch.taskMerged',
+    event: 'vinaya.batch.task_merged',
+    fields: batchTaskFields,
+    call: (h) => h.batch.taskMerged(batchTask)
+  },
+  {
+    row: 'log.batch.completed',
+    event: 'vinaya.batch.completed',
+    fields: [
+      ...batchFields,
+      'vinaya.batch.task_numbers',
+      'vinaya.batch.task_issues',
+      'vinaya.batch.task_outcomes',
+      'vinaya.batch.task_ruling_counts',
+      'vinaya.batch.wall_ms'
+    ],
+    call: (h) =>
+      h.batch.completed({ ...batch, tasks: [{ ...batchTask, outcome: 'merged', rulingCount: 1 }], wallMs: 100 })
+  },
+  {
+    row: 'log.batch.startRefused',
+    event: 'vinaya.batch.start_refused',
+    fields: [...batchFields, 'vinaya.reason'],
+    call: (h) => h.batch.startRefused({ ...batch, reason: 'already_running' })
   },
   {
     row: 'log.forge.validated',

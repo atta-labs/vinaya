@@ -50,3 +50,15 @@ export async function runVibeShip(input: { agent: 'claude' | 'codex' } | { appro
   const { runVibeShip } = await import('../loops/dev-review/run-control/vibe-ship.js')
   return runVibeShip(input)
 }
+export async function runBatch(
+  input: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runBatch>[0],
+  hooks?: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runBatch>[1]
+) {
+  const { runBatch: run } = await import('../loops/dev-review/run-control/batch-run.js')
+  return run(input, hooks)
+}
+
+export async function readBatchStatus(tranche: string, json: boolean): Promise<string> {
+  const { batchStatus } = await import('../loops/dev-review/run-control/batch-status.js')
+  return batchStatus(tranche, json)
+}

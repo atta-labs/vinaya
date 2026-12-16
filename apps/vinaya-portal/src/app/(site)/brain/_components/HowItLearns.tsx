@@ -8,6 +8,7 @@ import {
   Badge,
   Button,
   Card,
+  Frame,
   Heading,
   NextLink,
   Text,
@@ -144,6 +145,13 @@ const STAGES = [
   { role: 'review', name: 'Review' }
 ] as const
 
+/** Each stage column's tint, falling from its top over the page's own colour. */
+const STAGE_TINT = {
+  plan: 'from-chart-5/9',
+  code: 'from-ring/9',
+  review: 'from-success/9'
+} as const
+
 /** One step: who plays it, by an agent's drawn icon (drawn bare: the drawing is its own frame), a tool's brand or a
  * generic icon, in a round node; its name under it. */
 function StepNode({ step }: { step: Step }) {
@@ -210,9 +218,15 @@ function LoopCards({ className }: { className?: string }) {
       <div className={css.lanes}>
         <div aria-hidden='true' className={css.bands}>
           <span />
-          {STAGES.map((stage) => (
-            <span key={stage.role} className={cn(css.band, css[stage.role])} />
-          ))}
+          {/* the three stage columns: tiles on one frame's band, as far apart as the band is thick */}
+          <Frame className='col-span-3 -m-1 grid grid-cols-3'>
+            {STAGES.map((stage) => (
+              <span
+                key={stage.role}
+                className={cn('rounded-xl bg-background bg-linear-to-b to-transparent to-55%', STAGE_TINT[stage.role])}
+              />
+            ))}
+          </Frame>
         </div>
         <div className={css.stages}>
           <span />
@@ -314,11 +328,16 @@ function PartPeek({ id }: { id: string }) {
 /** The Brain: its four parts as a grid of tiles, each opening that part, a faded corner of its screen behind. */
 function BrainCard({ className }: { className?: string }) {
   return (
-    <Card variant='flat' className={cn(css.brain, className)}>
-      <ul className={css.parts}>
+    // the four parts: tiles on one frame's band, with no border until pointed at
+    <Frame className={cn('flex flex-col', className)}>
+      <ul className='m-0 grid list-none grid-cols-2 gap-2 p-0'>
         {BRAIN_PARTS.map((part) => (
           <li key={part.id}>
-            <NextLink href={brainPartHref(part)} variant='unstyled' className={css.part}>
+            <NextLink
+              href={brainPartHref(part)}
+              variant='unstyled'
+              className={cn(css.part, 'border-transparent! bg-card')}
+            >
               <span className={css.partTop}>
                 <span className={css.verb}>{part.verb}</span>
                 <Badge variant={part.built ? 'status' : 'label'} tone={part.built ? 'success' : undefined} size='xs'>
@@ -342,7 +361,7 @@ function BrainCard({ className }: { className?: string }) {
           </li>
         ))}
       </ul>
-    </Card>
+    </Frame>
   )
 }
 

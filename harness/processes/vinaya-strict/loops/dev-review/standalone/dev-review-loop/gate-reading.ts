@@ -477,7 +477,21 @@ export function fetchSettledCiConclusion(headSha: string, opts: ForgeReadOpts = 
 }
 
 /** One completed, non-passing mechanical check-run — the identity a pause built from it can be audited against. A failed workflow run carries `detail`, its whole display form: it is no job, so no job log is read for it. */
-export type FailingCheckRun = { name: string; id: number; startedAt: string | null; detail?: string }
+export type FailingCheckRun = {
+  name: string
+  id: number
+  startedAt: string | null
+  detail?: string
+  /** The workflow file of the workflow run that owns this check run's check suite, when the runs list names one. */
+  workflowPath?: string
+}
+
+/** Pure: true only when the list is not empty and every entry is a check run owned by the body-checks workflow; a failed workflow run entry or a check run with no owning workflow is not a body check. */
+export function onlyBodyChecksFail(failing: readonly FailingCheckRun[]): boolean {
+  return (
+    failing.length > 0 && failing.every((r) => r.detail === undefined && r.workflowPath === BODY_CHECKS_WORKFLOW_PATH)
+  )
+}
 
 /** The jobs of one workflow run, `null` when the read fails. */
 function fetchWorkflowRunJobConclusions(runId: number, opts: ForgeReadOpts = {}): (string | null)[] | null {
@@ -524,7 +538,15 @@ export function fetchFailingCheckRuns(headSha: string, opts: ForgeReadOpts = {})
   const failingChecks = latest
     .filter((r) => r.status === 'completed')
     .filter((r) => r.conclusion !== 'success' && r.conclusion !== 'neutral' && r.conclusion !== 'skipped')
-    .map((r): FailingCheckRun => ({ name: r.name, id: r.id, startedAt: r.started_at ?? null }))
+    .map((r): FailingCheckRun => {
+      const entry: FailingCheckRun = { name: r.name, id: r.id, startedAt: r.started_at ?? null }
+      const owner =
+        typeof r.check_suite_id === 'number' && workflowRuns !== null
+          ? workflowRuns.find((w) => w.check_suite_id === r.check_suite_id && w.path != null)
+          : undefined
+      if (owner?.path != null) entry.workflowPath = owner.path
+      return entry
+    })
   if (workflowRuns === null) return failingChecks
   const failingWorkflows = failedWorkflowRuns(
     withoutAdvisoryWorkflows(latest, workflowRuns, advisory).workflowRuns
@@ -708,6 +730,11 @@ export function conflictReentryBoundDetail(prNumber: number, bound: number): str
 /** The pause detail a red head leaves once the re-entry bound it shares with conflicts is spent. */
 export function ciRedReentryBoundDetail(prNumber: number, bound: number): string {
   return `PR #${prNumber}'s CI turned red after it was published, and this driver has already re-entered it automatically ${bound} time${bound === 1 ? '' : 's'} (the bound it shares with conflict re-entries) — a person decides whether to fix it again, or how`
+}
+
+/** The pause detail a Principal's send-back leaves once the re-entry bound it shares with conflicts and red heads is spent. */
+export function sendBackReentryBoundDetail(prNumber: number, bound: number): string {
+  return `PR #${prNumber} was sent back by a Principal ruling after it was published, and this driver has already re-entered it automatically ${bound} time${bound === 1 ? '' : 's'} (the bound it shares with conflict and red CI re-entries) — a person decides whether to send it back again, or how`
 }
 
 /**

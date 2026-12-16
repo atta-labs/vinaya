@@ -503,7 +503,9 @@ for (const vendor of VENDORS)
         })
         world = createWorld()
         // 17:55:30 local; the vendor's "try again at 5:55 PM" is 30 seconds ago.
-        const now = new Date(2026, 11, 14, 17, 55, 30).getTime()
+        // On the host's current date: the vendor's clock time is read against the real calendar day.
+        const today = new Date()
+        const now = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 17, 55, 30).getTime()
         const run = await replay({
           vendor,
           world,

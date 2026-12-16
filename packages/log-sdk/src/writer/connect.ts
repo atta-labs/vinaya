@@ -23,6 +23,7 @@ import { createRunIdGenerator, type SpanParent, traceIdFor } from '../contract/i
 import { cleanLocalCopy, copyFilePrefix, copyFolder, createFileExporters } from '../local-copy/file-exporters.js'
 import * as agent from './agent.js'
 import { type Attrs, guard, type InputVersions, type Work, type WriterCore } from './attributes.js'
+import * as batch from './batch.js'
 import { carryOn } from './carried.js'
 import * as change from './change.js'
 import * as checks from './checks.js'
@@ -184,6 +185,16 @@ export type LogHandle = {
   readonly person: {
     asked(d: person.PersonAsked): SpanParent
     answered(d: person.PersonAnswered): void
+  }
+  readonly batch: {
+    started(d: batch.BatchIdentity): void
+    taskDispatched(d: batch.BatchTask): void
+    taskWaiting(d: batch.BatchTaskWaiting): void
+    taskPaused(d: batch.BatchTaskPaused): void
+    taskReadyToMerge(d: batch.BatchTask): void
+    taskMerged(d: batch.BatchTask): void
+    completed(d: batch.BatchCompleted): void
+    startRefused(d: batch.BatchStartRefused): void
   }
   readonly forge: {
     validated(d: outside.ForgeWrite): void
@@ -519,6 +530,16 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
     person: {
       asked: s((d: person.PersonAsked) => person.asked(core, d)),
       answered: g((d: person.PersonAnswered) => person.answered(core, d))
+    },
+    batch: {
+      started: g((d: batch.BatchIdentity) => batch.started(core, d)),
+      taskDispatched: g((d: batch.BatchTask) => batch.taskDispatched(core, d)),
+      taskWaiting: g((d: batch.BatchTaskWaiting) => batch.taskWaiting(core, d)),
+      taskPaused: g((d: batch.BatchTaskPaused) => batch.taskPaused(core, d)),
+      taskReadyToMerge: g((d: batch.BatchTask) => batch.taskReadyToMerge(core, d)),
+      taskMerged: g((d: batch.BatchTask) => batch.taskMerged(core, d)),
+      completed: g((d: batch.BatchCompleted) => batch.completed(core, d)),
+      startRefused: g((d: batch.BatchStartRefused) => batch.startRefused(core, d))
     },
     forge: {
       validated: g((d: outside.ForgeWrite) => outside.forgeValidated(core, d)),

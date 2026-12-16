@@ -24,6 +24,7 @@ import {
 } from '@harness/workflow/tests/round-fakes'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { clearDriverLock, pauseMarker, writePauseState } from '../standalone/dev-review-loop/pause-resume'
+import { carriedVerdictEffectKey, verifyCarriedReadBack } from '../standalone/dev-review-loop/publication'
 import { cleanupAllReviewerIsolationArtifacts } from '../standalone/dev-review-loop/reviewer-isolation'
 import { parseMergeTreeConflictFiles } from '../standalone/dev-review-loop/gate-reading'
 import {
@@ -95,6 +96,8 @@ export interface Scenario {
   roundTests?: (call: number, head: string) => RoundTestsResult
   /** The gate results in turn; the last repeats. */
   gates?: Array<{ code: number; output: string }>
+  /** What running a brief's named Test Plan test reports, by file and name; default a pass. Each call is recorded. */
+  namedTest?: (file: string, name: string) => { status: number | null; output: string }
   policy?: Partial<ReviewPolicy>
   clock?: { elapsedMs: number; byPhaseMs: Record<string, number> }
   /** The Developer's launches in turn, by attempt (1-based); the default publishes a new head and reports confidence 90. */
@@ -138,6 +141,10 @@ export interface Scenario {
   pullRequestLookupFails?: (world: World) => boolean
   /** The verdict comments the forge holds on the pull request, newest of each role; default none. */
   postedVerdicts?: (world: World) => { reviewer: string | null; security: string | null } | null
+  /** The Principal send-back ruling the posted approvals do not yet bind, as the forge read gives it; default none. */
+  unconsumedSendBack?: (world: World) => { ordinal: number; text: string } | null
+  /** What the forge holds of a carried verdict once posted, given the body posted; default the body itself. */
+  carriedPostBody?: (body: string) => string
   /** The open pull request's head's CI once every run on it completed, as the reconcile step reads it; default green. */
   settledCi?: 'green' | 'red' | 'pending'
   /** The default branch's ready-tests policy (`unreadable` throws); absent: no policy is wired, local tests. */
@@ -172,6 +179,8 @@ export interface World {
   prsOpened: number
   /** Approved heads whose verdicts have been published. */
   verdictHeads: string[]
+  /** The carried verdict comments the publication posted, in order, as the forge holds them. */
+  carriedPosts: Array<{ key: string; seat: 'reviewer' | 'security'; head: string; body: string }>
   /** CI reads made. */
   ciReads: number
   /** Whether a pull request was open each time a reviewer launched. */
@@ -237,6 +246,8 @@ export interface World {
   readyDeferrals: boolean[]
   /** The head and commands of each explicit-command phase the driver ran. */
   explicitRuns: Array<{ head: string; commands: readonly string[] }>
+  /** Each named Test Plan test the local checks ran, as `<file> -t <name>`. */
+  namedTestRuns: string[]
   /** The heads each strict required-CI read was made for. */
   requiredCiReads: string[]
   /** The run ids each rerun request of failed jobs named, in order. */
@@ -438,6 +449,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     roundTestRuns: [],
     readyDeferrals: [],
     explicitRuns: [],
+    namedTestRuns: [],
     requiredCiReads: [],
     reruns: [],
     baselineChecks: 0,
@@ -449,6 +461,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     readySignals: [],
     prsOpened: 0,
     verdictHeads: [],
+    carriedPosts: [],
     ciReads: 0,
     prOpenAtReview: [],
     remoteAfterTurn: [],
@@ -654,7 +667,22 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       localGateControl: () => ({ control: 'local-gate', active: true, detail: '', remedy: '' }),
       probeAgentSandbox: async () => ({ ok: true }),
       // The security-scan command is the default branch's trust-anchor config: none is declared here, so no read of the real GitHub.
-      resolveSecurityScanCommand: () => null
+      resolveSecurityScanCommand: () => null,
+      // Posts a carried verdict once per head and seat, then reads it back through the gate's own extractor.
+      publishCarriedVerdicts: (_runtime, input) => {
+        for (const { seat, body } of input.verdicts) {
+          const key = carriedVerdictEffectKey(input.judgedHead, seat)
+          if (!world.carriedPosts.some((post) => post.key === key))
+            world.carriedPosts.push({
+              key,
+              seat,
+              head: input.judgedHead,
+              body: scenario.carriedPostBody?.(body) ?? body
+            })
+          const held = world.carriedPosts.filter((post) => post.seat === seat).map((post) => post.body)
+          verifyCarriedReadBack(seat, held, input.judgedHead)
+        }
+      }
     }
     if (scenario.clock) fresh.clock = scenario.clock
     // A mergeability the forge never resolves spends its poll budget at once.
@@ -665,8 +693,20 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     fresh.stagedPullRequest = () => world.staged
     fresh.v2 = {
       now: scenario.now,
+      runNamedTest: ({ file, name }) => {
+        world.namedTestRuns.push(`${file} -t ${name}`)
+        return scenario.namedTest?.(file, name) ?? { status: 0, output: '1 pass' }
+      },
       readMainTip: () => world.mainTip(),
-      readPostedVerdicts: () => scenario.postedVerdicts?.(world) ?? null,
+      // The scenario's pull request comments, with each carried verdict this run posted as its seat's newest.
+      readPostedVerdicts: () => {
+        const base = scenario.postedVerdicts?.(world) ?? null
+        const newest = (seat: 'reviewer' | 'security') =>
+          world.carriedPosts.filter((post) => post.seat === seat).at(-1)?.body ?? base?.[seat] ?? null
+        const merged = { reviewer: newest('reviewer'), security: newest('security') }
+        return base === null && world.carriedPosts.length === 0 ? null : merged
+      },
+      readUnconsumedSendBack: () => scenario.unconsumedSendBack?.(world) ?? null,
       readCheckExcerpt: (jobId) => scenario.jobExcerpts?.[jobId] ?? null,
       stagedPullRequest: () => world.staged,
       findOpenPullRequest: () => (world.prOpen && !scenario.pullRequestLookupFails?.(world) ? { number: PR } : null),

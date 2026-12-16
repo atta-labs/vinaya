@@ -34,7 +34,8 @@ export function createGhMock() {
     ghIssueListByLabelAsync: mock(),
     ghIssueListByAnyLabel: mock(),
     ghIssueListByAnyLabelAsync: mock(),
-    ghLabelIssueCountsAsync: mock()
+    ghLabelIssueCountsAsync: mock(),
+    LABELED_ISSUE_LIMIT: 200
   }
   // By default the label counts follow whatever this suite's own label list
   // and Issue-list stubs answer, so a suite that stubs `ghIssueListByLabelAsync`

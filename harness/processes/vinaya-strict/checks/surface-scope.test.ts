@@ -1,14 +1,42 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baseline'
 import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { runChecks } from '@harness/kernel/gates/checks/runner'
+import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baseline'
+import { CONFIG_REFERENCE } from '../integration/config-reference'
+import { VinayaConfigShape } from '../integration/config/compose'
+import { coreCheckRegistry } from './registry'
+import {
+  BUILT_IN_GENERATORS,
+  GENERATED_OUTPUT_REPLAY_BUDGET_MS,
   GENERATOR_CODE_PATHS,
+  GENERATOR_ORDER,
   type GeneratedOutputEvidence,
+  type GeneratorContext,
+  type GeneratorId,
   type GeneratorImpl,
+  createGitHistory,
+  gitGeneratorContext,
+  MANAGED_FILES_TIMEOUT_MS,
+  mergeBaseOf,
+  PACKAGE_COMPAT_TIMEOUT_MS,
   parseGeneratedOutputs,
   produceGeneratedCommit,
+  proveDeterministicOutput,
+  trustedGeneratedOutputs,
   verifyBranchGeneratedOutputs
 } from '../tools/task-contract/generated-output'
 import {
@@ -19,7 +47,7 @@ import {
   replaceWithSymlink
 } from '../tools/task-contract/generated-output-fixture'
 import { checkSurfaceScope, renderBeyondSurfaceBlock } from '../tools/task-contract/issue-validation'
-import { describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
 
 const BIN_PATH = join(import.meta.dir, 'bin', 'check-surface-scope.ts')
 
@@ -680,6 +708,454 @@ describe('surface-scope — controller-generated output', () => {
       expect(readFileSync(join(repo.root, CORPUS_REL), 'utf8')).toBe('developer scratch\n')
     } finally {
       repo.cleanup()
+    }
+  })
+})
+
+// ── every enabled generator, against the real scratch-loading check ──────────
+//
+// These cases run the repository's real writers over a real copy of its own tree: no generator is replaced by a
+// stand-in, so a byte comparison or a Surface acceptance here is a fact about the real program. Each case takes
+// minutes (the package writer installs from the registry), so each carries its own long timeout.
+
+const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..')
+const LONG_CASE_MS = 3 * 60 * 60_000
+/** The minutes-long real-writer cases run when asked for: the shared test shards stop a file at fifteen minutes. */
+const heavyIt = process.env.VINAYA_GENERATED_REPLAY === '1' ? it : it.skip
+
+function sh(cwd: string, ...args: string[]): string {
+  return execFileSync(
+    'git',
+    ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 512 * 1024 * 1024 }
+  )
+}
+
+/** The default branch's registered generated outputs, as this checkout's `vinaya.config.json` records them. */
+function registeredOutputs(): Record<string, readonly string[]> {
+  const parsed = trustedGeneratedOutputs(readFileSync(join(REPO_ROOT, 'vinaya.config.json'), 'utf8'))
+  if (parsed === null || !parsed.ok) throw new Error('vinaya.config.json lists no valid generatedOutputs')
+  return parsed.value as Record<string, readonly string[]>
+}
+
+let mainFixture: string | null = null
+
+/**
+ * The repository's working files (tracked, plus untracked and not ignored) committed as `main` of a throwaway
+ * repository: the tree a main checkout holds once this change has merged. The installed dependencies are linked in,
+ * untracked, as the controller's own extraction expects to find them beside the repository.
+ */
+function mainRepo(): string {
+  if (mainFixture !== null) return mainFixture
+  const root = mkdtempSync(join(tmpdir(), 'generated-main-'))
+  const listed = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+    cwd: REPO_ROOT,
+    maxBuffer: 256 * 1024 * 1024
+  })
+    .toString('utf8')
+    .split('\0')
+    .filter(Boolean)
+  for (const rel of new Set(listed)) {
+    const from = join(REPO_ROOT, rel)
+    let stat: ReturnType<typeof lstatSync>
+    try {
+      stat = lstatSync(from)
+    } catch {
+      continue
+    }
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    if (stat.isSymbolicLink()) symlinkSync(readlinkSync(from), join(root, rel))
+    else if (stat.isFile()) copyFileSync(from, join(root, rel))
+  }
+  sh(root, 'init', '-q', '-b', 'main')
+  sh(root, 'add', '-A')
+  sh(root, 'commit', '-q', '-m', 'main')
+  linkDependencies(root)
+  mainFixture = root
+  return root
+}
+
+afterAll(() => {
+  if (mainFixture !== null) rmSync(mainFixture, { recursive: true, force: true })
+})
+
+function linkDependencies(root: string): void {
+  writeFileSync(join(root, '.git', 'info', 'exclude'), '/node_modules\n', { flag: 'a' })
+  if (!existsSync(join(root, 'node_modules'))) symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'))
+}
+
+/** A clone of the main fixture on a task branch; `stale` edits the default branch first, so its output is out of date. */
+function caseRepo(stale?: (root: string) => void): string {
+  const root = mkdtempSync(join(tmpdir(), 'generated-case-'))
+  execFileSync('git', ['clone', '-q', mainRepo(), root], { stdio: 'ignore' })
+  linkDependencies(root)
+  if (stale) {
+    stale(root)
+    sh(root, 'add', '-A')
+    sh(root, 'commit', '-q', '-m', 'stale default branch')
+    sh(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  }
+  sh(root, 'checkout', '-q', '-b', 'task/issue-541')
+  return root
+}
+
+const edit = (root: string, path: string, change: (text: string) => string): void => {
+  writeFileSync(join(root, path), change(readFileSync(join(root, path), 'utf8')))
+}
+
+/** The first existing file the process definition governs, so a change to it needs a version above the default branch's. */
+function governedFile(root: string): string {
+  const { governedFiles, parseProcessDefinition } = require(
+    join(REPO_ROOT, 'scripts', 'vinaya-checks', 'process-version-bump')
+  )
+  const definition = parseProcessDefinition(
+    readFileSync(join(root, 'harness/processes/vinaya-strict/process.yaml'), 'utf8'),
+    'head'
+  )
+  const found = [...(governedFiles(definition) as Set<string>)].find((path) => existsSync(join(root, path)))
+  if (found === undefined) throw new Error('the process definition governs no existing file')
+  return found
+}
+
+/** The first loop file the scenario corpus records a digest for. */
+function corpusLoopFile(root: string): string {
+  const text = readFileSync(join(root, CORPUS_REL), 'utf8')
+  const found = [...text.slice(text.indexOf('"loopSurface"')).matchAll(/"path":\s*"([^"]+)"/g)]
+    .map((match) => match[1] as string)
+    .find((path) => existsSync(join(root, path)))
+  if (found === undefined) throw new Error('the scenario corpus records no existing loop file')
+  return found
+}
+
+type GeneratedCase = {
+  id: GeneratorId
+  /** Edits the default branch so the generator's committed output is out of date there. */
+  stale?: (root: string) => void
+  /** The Developer's in-Surface change that makes the generator's output change; returns the paths it touched. */
+  trigger: (root: string) => string[]
+}
+
+const NOTE = 'notes/change.txt'
+const note = (root: string): string[] => {
+  mkdirSync(join(root, 'notes'), { recursive: true })
+  writeFileSync(join(root, NOTE), 'a change\n')
+  return [NOTE]
+}
+
+const GENERATED_CASES: GeneratedCase[] = [
+  {
+    id: 'managed-files',
+    stale: (root) => edit(root, 'AGENTS.md', (text) => text.replace('# Vinaya doctrine', '# Vinaya doctrine (stale)')),
+    trigger: note
+  },
+  {
+    id: 'process-version',
+    trigger: (root) => {
+      const path = governedFile(root)
+      edit(root, path, (text) => `${text}\n`)
+      return [path]
+    }
+  },
+  {
+    id: 'package-compat-snapshot',
+    stale: (root) =>
+      edit(root, 'scripts/package-compat/snapshot.json', (text) =>
+        text.replace('"vinaya": "dist/index.js"', '"vinaya": "dist/stale.js"')
+      ),
+    trigger: (root) => {
+      edit(root, 'apps/cli/src/index.ts', (text) => `${text}\n// a published source change\n`)
+      return ['apps/cli/src/index.ts']
+    }
+  },
+  {
+    id: 'config-golden',
+    // The default branch of the fixture registers the golden (the real one does so in a follow-up) and holds a stale snapshot.
+    stale: (root) => {
+      edit(root, 'vinaya.config.json', (text) => {
+        const config = JSON.parse(text) as { generatedOutputs: Record<string, string[]> }
+        config.generatedOutputs['config-golden'] = [...BUILT_IN_GENERATORS['config-golden'].outputs]
+        return `${JSON.stringify(config, null, 2)}\n`
+      })
+      edit(root, 'harness/processes/vinaya-strict/integration/config/fixtures/config-golden/snapshot.json', (text) =>
+        text.replace('"rings"', '"rings_stale"')
+      )
+    },
+    trigger: note
+  },
+  {
+    id: 'loop-scenario-baseline',
+    trigger: (root) => {
+      const path = corpusLoopFile(root)
+      edit(root, path, (text) => `${text}\n`)
+      return [path]
+    }
+  }
+]
+
+function checkEnv(binDir: string): Record<string, string> {
+  return {
+    ...(process.env as Record<string, string>),
+    PATH: `${binDir}:${process.env.PATH}`,
+    BRANCH: 'task/issue-541',
+    BASE_SHA: 'origin/main',
+    VINAYA_REPO: '',
+    PR_BODY: '',
+    PR_BODY_FILE: ''
+  }
+}
+
+/** Runs the check's executable in `root` with a fixture forge whose Issue carries `in:` as its whole Surface. */
+function runSurfaceBin(root: string, inGlobs: string[]) {
+  const binDir = mkdtempSync(join(tmpdir(), 'generated-gh-'))
+  try {
+    writeFakeGh(binDir, JSON.stringify({ body: `## Surface\n\nin: ${inGlobs.join(', ')}\nout: zz-unused\n` }))
+    return Bun.spawnSync(['bun', BIN_PATH], {
+      cwd: root,
+      env: checkEnv(binDir),
+      timeout: GENERATED_OUTPUT_REPLAY_BUDGET_MS
+    })
+  } finally {
+    rmSync(binDir, { recursive: true, force: true })
+  }
+}
+
+/** Runs the same check through the registry's own spec and the runner, bounded by the spec's own timeout. */
+async function runRegisteredSurface(root: string, inGlobs: string[]) {
+  const spec = coreCheckRegistry().find((candidate) => candidate.name === 'surface-scope')
+  if (!spec) throw new Error('the registry no longer registers surface-scope')
+  const binDir = mkdtempSync(join(tmpdir(), 'generated-gh-'))
+  const before = process.cwd()
+  try {
+    writeFakeGh(binDir, JSON.stringify({ body: `## Surface\n\nin: ${inGlobs.join(', ')}\nout: zz-unused\n` }))
+    process.chdir(root)
+    const [outcome] = await runChecks([spec], {
+      parallel: 1,
+      diffOnly: false,
+      changedFiles: null,
+      defaultTimeoutMs: 15_000,
+      callerEnv: checkEnv(binDir),
+      log: { checks: { ran: () => {}, notPassed: () => {} } } as never
+    })
+    return outcome
+  } finally {
+    process.chdir(before)
+    rmSync(binDir, { recursive: true, force: true })
+  }
+}
+
+describe('surface-scope — the enabled generators are registered exactly', () => {
+  const registered = registeredOutputs()
+
+  it('registers the enabled identities with their exact paths; the schema and reference know all five', () => {
+    expect(Object.keys(registered).sort()).toEqual([...GENERATOR_ORDER].sort())
+    for (const id of GENERATOR_ORDER.filter((candidate) => registered[candidate] !== undefined)) {
+      if (BUILT_IN_GENERATORS[id].configured !== true) expect(registered[id]).toEqual(BUILT_IN_GENERATORS[id].outputs)
+    }
+    const schemaKeys = Object.keys(
+      (VinayaConfigShape.generatedOutputs as unknown as { unwrap: () => { shape: object } }).unwrap().shape
+    ).sort()
+    expect(schemaKeys).toEqual([...GENERATOR_ORDER].sort())
+    const referenced = CONFIG_REFERENCE.map((field) => field.key)
+    for (const key of schemaKeys) expect(referenced).toContain(`generatedOutputs.${key}`)
+  })
+
+  it('lists every installer-owned path and no adopter, ownership or permission file', () => {
+    const owned = (registered['managed-files'] ?? []).slice()
+    expect(owned.length).toBeGreaterThan(0)
+    const tracked = new Set(
+      execFileSync('git', ['ls-files', '-z'], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\0').filter(Boolean)
+    )
+    for (const path of owned) expect(tracked.has(path) || existsSync(join(REPO_ROOT, path))).toBe(true)
+    for (const forbidden of ['vinaya.config.json', '.vinaya/doc-owners', '.claude/settings.json', '.codex/hooks.json'])
+      expect(owned).not.toContain(forbidden)
+    expect(parseGeneratedOutputs(registered).ok).toBe(true)
+  })
+
+  it('gives the registered Surface check a budget covering every writer twice, with startup and cleanup', () => {
+    const spec = coreCheckRegistry().find((candidate) => candidate.name === 'surface-scope')
+    expect(spec?.timeoutMs).toBe(GENERATED_OUTPUT_REPLAY_BUDGET_MS)
+    expect(GENERATED_OUTPUT_REPLAY_BUDGET_MS).toBeGreaterThan(
+      2 * (MANAGED_FILES_TIMEOUT_MS + PACKAGE_COMPAT_TIMEOUT_MS)
+    )
+  })
+})
+
+describe('surface-scope — byte parity of every writer over a main tree', () => {
+  const registered = registeredOutputs()
+  const main = (): GeneratorContext => gitGeneratorContext(mainRepo(), 'HEAD', 'HEAD')
+  const readAt = (path: string): Buffer | null => createGitHistory(mainRepo()).bytes('HEAD', path)
+
+  it('the scenario baseline writer reproduces the committed corpus', () => {
+    const run = proveDeterministicOutput('loop-scenario-baseline', readAt, undefined, undefined, main())
+    expect(run.ok).toBe(true)
+    if (!run.ok) return
+    expect(run.outputs.size).toBe(1)
+    expect(run.outputs.get(CORPUS_REL)?.equals(readAt(CORPUS_REL) as Buffer)).toBe(true)
+  })
+
+  it('the version writer keeps a committed version, and raises a governed change from an equal base by one patch', () => {
+    const path = 'harness/processes/vinaya-strict/process.yaml'
+    const committed = readAt(path) as Buffer
+    const quiet = proveDeterministicOutput('process-version', readAt, undefined, undefined, {
+      ...main(),
+      changedSinceBase: () => []
+    })
+    expect(quiet.ok && quiet.outputs.size).toBe(0)
+    const governed = governedFile(mainRepo())
+    const run = proveDeterministicOutput('process-version', readAt, undefined, undefined, {
+      ...main(),
+      changedSinceBase: () => [governed]
+    })
+    expect(run.ok).toBe(true)
+    if (!run.ok) return
+    const text = committed.toString('utf8')
+    const version = /^version:\s*(\d+)\.(\d+)\.(\d+)\s*$/m.exec(text) as RegExpExecArray
+    const next = `version: ${version[1]}.${version[2]}.${Number(version[3]) + 1}`
+    expect(run.outputs.get(path)?.toString('utf8')).toBe(text.replace(/^version:.*$/m, next))
+  })
+
+  heavyIt(
+    'the configuration golden writer reproduces the committed snapshot byte for byte',
+    () => {
+      const configured = BUILT_IN_GENERATORS['config-golden'].outputs
+      const [snapshot] = configured
+      const run = proveDeterministicOutput('config-golden', readAt, undefined, undefined, main(), configured)
+      expect(run.ok).toBe(true)
+      if (!run.ok) return
+      expect([...run.outputs.keys()]).toEqual([snapshot as string])
+      expect(run.outputs.get(snapshot as string)?.equals(readAt(snapshot as string) as Buffer)).toBe(true)
+    },
+    LONG_CASE_MS
+  )
+
+  heavyIt(
+    'the installer finds every owned file current on a main tree, so it writes none',
+    () => {
+      const run = proveDeterministicOutput(
+        'managed-files',
+        readAt,
+        undefined,
+        undefined,
+        main(),
+        registered['managed-files']
+      )
+      expect(run.ok).toBe(true)
+      if (run.ok) expect([...run.outputs.keys()]).toEqual([])
+    },
+    LONG_CASE_MS
+  )
+})
+
+describe('surface-scope — a controller commit for each generator, judged by the real check executable', () => {
+  const registered = registeredOutputs()
+
+  for (const generated of GENERATED_CASES) {
+    // The scenario and version writers finish in seconds; the installer, package writer and golden renderer each take
+    // minutes per case, so they run only when VINAYA_GENERATED_REPLAY=1 asks for the real-writer replay.
+    const caseIt = ['loop-scenario-baseline', 'process-version'].includes(generated.id) ? it : heavyIt
+    caseIt(
+      `${generated.id}: accepts the controller's own output outside the Surface, and refuses the same path changed any other way`,
+      async () => {
+        const root = caseRepo(generated.stale)
+        try {
+          // A Surface names folders, never files: the folders of the Developer's own change.
+          const touched = generated.trigger(root).map((path) => dirname(path))
+          sh(root, 'add', '-A')
+          sh(root, 'commit', '-q', '-m', 'Feat(engine): a change that needs regeneration')
+          const triggerCommit = sh(root, 'rev-parse', 'HEAD').trim()
+          const evidence: GeneratedOutputEvidence[] = []
+          const made = produceGeneratedCommit({
+            worktree: root,
+            commit: triggerCommit,
+            config: {
+              [generated.id]: (registered[generated.id] ?? BUILT_IN_GENERATORS[generated.id].outputs) as string[]
+            },
+            context: (parent) => gitGeneratorContext(root, parent, mergeBaseOf(root, 'origin/main', parent)),
+            recordEvidence: (entry) => evidence.push(entry)
+          })
+          expect(made).toMatchObject({ ok: true, committed: { generator: generated.id } })
+          if (!made.ok || made.committed === null) throw new Error('the controller made no generated commit')
+          const outputs = made.committed.paths
+          expect(outputs.length).toBeGreaterThan(0)
+          expect(sh(root, 'log', '-1', '--format=%B')).toContain(`Vinaya-Generated-Output: ${generated.id}`)
+          // Every generated path lies outside the Surface, so the ordinary rules alone refuse it.
+          expect(checkSurfaceScope(outputs, { in: touched, out: ['zz-unused'] }, []).ok).toBe(false)
+          // A stale default branch is repaired to the bytes a main tree holds.
+          // The package writer carries fields over from the snapshot it starts from, so its repaired bytes are
+          // proven by the replay itself, not compared to a main tree's.
+          if (
+            generated.stale &&
+            !['loop-scenario-baseline', 'config-golden', 'package-compat-snapshot'].includes(generated.id)
+          )
+            for (const path of outputs)
+              expect(sh(root, 'show', `HEAD:${path}`)).toBe(sh(mainRepo(), 'show', `HEAD:${path}`))
+
+          if (generated.id === 'managed-files') {
+            // A spent replay budget is a named refusal, never a silent exemption.
+            const spent = verifyBranchGeneratedOutputs({
+              cwd: root,
+              baseRef: 'origin/main',
+              deadlineMs: Date.now() - 1
+            })
+            expect(spent.exempt.size).toBe(0)
+            expect(spent.refusals.map((refusal) => refusal.reason).join('\n')).toContain('replay budget')
+          }
+
+          const accepted =
+            generated.id === 'package-compat-snapshot'
+              ? await runRegisteredSurface(root, touched)
+              : (() => {
+                  const run = runSurfaceBin(root, touched)
+                  return { status: run.exitCode === 0 ? 'pass' : 'fail', stderr: run.stderr.toString() }
+                })()
+          expect(accepted).toMatchObject({ status: 'pass' })
+
+          // The same output changed by hand, with no controller commit, is judged by the Surface alone.
+          sh(root, 'reset', '-q', '--hard', triggerCommit)
+          const path = outputs[0] as string
+          edit(root, path, (text) => `${text}\n`)
+          sh(root, 'add', '-A')
+          sh(root, 'commit', '-q', '-m', 'Fix(engine): hand edit of an output')
+          const handEdited = runSurfaceBin(root, touched)
+          expect(handEdited.exitCode).toBe(1)
+          expect(JSON.parse(handEdited.stderr.toString().trim().split('\n').pop() as string).file).toBe(path)
+
+          // A trailer on a commit that also changes an unregistered path proves nothing, and is refused before any rerun.
+          sh(root, 'reset', '-q', '--hard', triggerCommit)
+          writeFileSync(join(root, 'extra.txt'), 'unregistered\n')
+          edit(root, path, (text) => `${text}\n`)
+          sh(root, 'add', '-A')
+          sh(root, 'commit', '-q', '-m', `Chore(engine): mixed\n\nVinaya-Generated-Output: ${generated.id}`)
+          const mixed = runSurfaceBin(root, touched)
+          expect(mixed.exitCode).toBe(1)
+          expect(mixed.stderr.toString()).toContain('generated output refused')
+          expect(mixed.stderr.toString()).toContain('extra.txt')
+        } finally {
+          rmSync(root, { recursive: true, force: true })
+        }
+      },
+      LONG_CASE_MS
+    )
+  }
+
+  it('gives no exemption when the default branch holds no verifier, so the output is judged by the Surface alone', () => {
+    const root = caseRepo((fixture) =>
+      rmSync(join(fixture, 'harness/processes/vinaya-strict/tools/task-contract/generated-output.ts'))
+    )
+    try {
+      const touched = note(root).map((path) => dirname(path))
+      sh(root, 'add', '-A')
+      sh(root, 'commit', '-q', '-m', 'Feat(engine): a note')
+      edit(root, 'harness/processes/vinaya-strict/process.yaml', (text) => `${text}\n`)
+      sh(root, 'add', '-A')
+      sh(root, 'commit', '-q', '-m', 'Chore(engine): output\n\nVinaya-Generated-Output: process-version')
+      const run = runSurfaceBin(root, touched)
+      expect(run.exitCode).toBe(1)
+      expect(JSON.parse(run.stderr.toString().trim().split('\n').pop() as string).file).toBe(
+        'harness/processes/vinaya-strict/process.yaml'
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

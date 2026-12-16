@@ -1,5 +1,5 @@
 import { ArrowUpRight } from 'lucide-react'
-import { Card, Heading, NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
+import { Card, Frame, Heading, NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
 import { BRAIN_HREF } from '../../_components/site-pages'
 import { SyncScene } from './SyncScene'
 
@@ -64,13 +64,14 @@ export function WhereItRunsSection() {
             ))}
           </div>
           <SyncScene />
-          <div className='mt-3 grid gap-6 md:grid-cols-2 md:gap-10'>
+          {/* the two places' facts, side by side: two tiles on one frame's band */}
+          <Frame className='mt-3 grid md:grid-cols-2'>
             {PLACES.map((place) => (
-              <div key={place.name} className='flex flex-col gap-3'>
+              <div key={place.name} className='flex flex-col gap-3 rounded-xl bg-card p-4 sm:p-6'>
                 <Heading level={3} weight='normal' variant='subtitle' className='md:hidden'>
                   {place.name}
                 </Heading>
-                <dl className='flex flex-col border-t border-border/60'>
+                <dl className='flex flex-col'>
                   {place.facts.map(([term, fact]) => (
                     <div
                       key={term}
@@ -91,7 +92,7 @@ export function WhereItRunsSection() {
                 </dl>
               </div>
             ))}
-          </div>
+          </Frame>
         </Card>
       </ShowcaseHeading>
     </div>

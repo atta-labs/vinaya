@@ -259,7 +259,7 @@ function taskOutboxDir(root: string, task: number): string {
 
 type DriverLock = { pid: number; startedAt: string }
 
-function readDriverLock(root: string, task: number): DriverLock | null {
+export function readDriverLock(root: string, task: number): DriverLock | null {
   const raw = readIfExists(runPath(root, task, { area: 'task', file: DRIVER_LOCK_FILENAME }))
   if (!raw) return null
   try {
@@ -424,6 +424,19 @@ export function newestPublication(root: string, task: number): Publication | nul
   const deps = defaultControlStoreDeps(() => tasksExecutionRoot(root))
   const loopState = readLoopState(deps, task)
   if (loopState.status !== 'ok') return null
+  const bound = loopState.value.round
+  return newestVerifiedPair(deps, task, (round) => round <= bound)
+}
+
+/**
+ * The newest round whose reviewer and security verdict effects are both verified for one head, among the rounds
+ * `admits` accepts. Both key shapes are read.
+ */
+function newestVerifiedPair(
+  deps: ReturnType<typeof defaultControlStoreDeps>,
+  task: number,
+  admits: (round: number) => boolean
+): Publication | null {
   const verified = new Map<string, string>()
   for (const record of readEffects(deps, task))
     if (record.status === 'ok' && record.value.status === 'verified')
@@ -434,12 +447,26 @@ export function newestPublication(root: string, task: number): Publication | nul
     if (!match) continue
     const round = Number(match[1])
     const securityAt = verified.get(`${match[1]}${match[2] ?? ''}-security-verdict`)
-    if (securityAt === undefined || round > loopState.value.round) continue
+    if (securityAt === undefined || !admits(round)) continue
     const recordedAt = reviewerAt > securityAt ? reviewerAt : securityAt
     if (newest === null || round > newest.round || (round === newest.round && recordedAt > newest.recordedAt))
       newest = { round, recordedAt }
   }
   return newest
+}
+
+/**
+ * The publication of an Engine run that is watching its pull request for merge. The Engine writes no `loop_state`
+ * record, so its round comes from the newest stage record of its driver log: it counts only when that record is the
+ * waiting-for-merge stage with no ending after it, and only that round's verdict pair, both verified for one head,
+ * is read. A run between publishing and that stage (still reading required checks, or sent back to the Developer)
+ * has no publication here.
+ */
+export function newestEnginePublication(root: string, task: number): Publication | null {
+  const stage = readEngineStage(root, task)
+  if (stage === null || stage.ended || stage.recordedPhase !== 'waiting_merge') return null
+  const deps = defaultControlStoreDeps(() => tasksExecutionRoot(root))
+  return newestVerifiedPair(deps, task, (round) => round === stage.round)
 }
 
 /**

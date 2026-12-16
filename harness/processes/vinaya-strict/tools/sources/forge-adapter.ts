@@ -1,9 +1,13 @@
-import { deriveTrancheFromForge } from '../task-contract/forge/derive-from-forge'
+import { deriveTrancheFromForge, readTrancheSnapshot } from '../task-contract/forge/derive-from-forge'
 import type { StateSource } from './contract'
 
 export type ForgeSourceConfig = {
   owner: string
   repo: string
+}
+
+export type ForgeTrancheSource = StateSource & {
+  getTrancheSnapshot(slug: string): ReturnType<typeof readTrancheSnapshot>
 }
 
 /**
@@ -16,10 +20,13 @@ export type ForgeSourceConfig = {
  * re-homing it would be a rename with no functional benefit and would break
  * those consumers.
  */
-export function createForgeSource(config: ForgeSourceConfig): StateSource {
+export function createForgeSource(config: ForgeSourceConfig): ForgeTrancheSource {
   return {
     async getTranche(slug: string) {
       return deriveTrancheFromForge(config.owner, config.repo, slug)
+    },
+    async getTrancheSnapshot(slug: string) {
+      return readTrancheSnapshot(config.owner, config.repo, slug)
     }
   }
 }

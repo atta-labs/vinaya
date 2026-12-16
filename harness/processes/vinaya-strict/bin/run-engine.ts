@@ -102,6 +102,7 @@ import {
   type NodeLifecycle
 } from '@harness/kernel/log/client/translate'
 import { createVinayaLogProducers, handoffHaltReason, STEP_FAILED } from '../executing/log-events'
+import { readUnconsumedSendBack } from '../loops/dev-review/review-gate-input'
 import { registeredSeatNames } from '../executing/seat-names'
 import {
   createHandoff,
@@ -122,6 +123,7 @@ import {
   fetchSettledCiConclusion,
   MAX_AUTOMATIC_CONFLICT_REENTRIES,
   readWorktreeHead,
+  sendBackReentryBoundDetail,
   parentBranchOncePerRun,
   RemoteBranchAbsentError,
   rerunFailedWorkflowJobs,
@@ -1627,7 +1629,8 @@ export const V2_PURE_READS: ReadonlySet<string> = new Set([
   'sleep',
   'log',
   'readCheckExcerpt',
-  'readPostedVerdicts'
+  'readPostedVerdicts',
+  'readUnconsumedSendBack'
 ])
 
 /**
@@ -1890,7 +1893,17 @@ export interface EngineRunResult {
 const reentryReason = (reason: EngineReentry['reason']): string =>
   reason === 'conflicting'
     ? 'fell into conflict with the default branch'
-    : 'read red CI on its head once every run completed'
+    : reason === 'send-back'
+      ? 'was sent back by a Principal ruling its approvals do not yet bind'
+      : 'read red CI on its head once every run completed'
+
+/** The bound's pause detail for the reason that spent it. */
+export const reentryBoundDetail = (reason: EngineReentry['reason'], pr: number, bound: number): string =>
+  (reason === 'conflicting'
+    ? conflictReentryBoundDetail
+    : reason === 'send-back'
+      ? sendBackReentryBoundDetail
+      : ciRedReentryBoundDetail)(pr, bound)
 
 /**
  * Runs the task on the Engine, its Log events naming the task, the `loop`
@@ -2542,7 +2555,31 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     }
     // This runner's automatic conflict re-entries of the published pull request.
     let conflictReentries = 0
-    const reenterPublished = (reentry: Omit<EngineReentry, 'checkpointId'>): void => {
+    // Set when a re-entry found its pull request merged or closed at its start: no run is started and no leg runs.
+    let endedAtReentry = false
+    // Returns false when the pull request merged or closed since the watch read it: the run then ends instead of
+    // starting a fresh run, which would take a merged pull request for no pull request and send the Developer to it.
+    // A pull request that reads open, a failed read and a runner with no published watch re-enter as usual.
+    const reenterPublished = (reentry: Omit<EngineReentry, 'checkpointId'>): boolean => {
+      let now: 'MERGED' | 'CLOSED' | 'OPEN' | null = null
+      if (lifecycle.publishedWatch) {
+        try {
+          now = lifecycle.publishedWatch.fetchPrState(reentry.pr)
+        } catch (thrown) {
+          narrate(
+            `a forge read failed: ${thrown instanceof Error ? thrown.message : String(thrown)}; starting the re-entry`
+          )
+        }
+      }
+      if (now === 'MERGED' || now === 'CLOSED') {
+        const state = now === 'MERGED' ? 'merged' : 'closed'
+        recordChangeEnded({ state, task: args.task, pr: reentry.pr })
+        resetEngineReentries(options.runtimeDir, args.task)
+        narrate(`PR #${reentry.pr} was ${state} before its re-entry started; ending`)
+        legOutcome = { reason: 'completed' } as unknown as LegOutcome
+        endedAtReentry = true
+        return false
+      }
       if (reentry.reason === 'conflicting')
         log(
           conflictReentryEvent({
@@ -2557,6 +2594,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       narrate(
         `PR #${reentry.pr} ${reentryReason(reentry.reason)} after it was published: starting a fresh run (${identity.runId}) to send it back to the Developer (re-entry ${reentry.attempt} of ${MAX_AUTOMATIC_CONFLICT_REENTRIES})`
       )
+      return true
     }
     // The run compiles its own Flow, ceilings from the review policy; an unreadable policy leaves the checked-in one,
     // and the prepare-run step pauses on that policy before any decision is reached.
@@ -2572,6 +2610,12 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     // The round a resumed thread is in, from its effective resumed state; mirrored and checked when a store is wired.
     const restoreRoundOf = async (opened: SqliteCheckpointer, threadId: string): Promise<ExecutionRoundRestore> => {
       const resumed = await readEffectiveResumedStateFrom(opened, threadId)
+      // A later generation restarts its round at 1, so only the effects it recorded itself are judged against it.
+      let generationStartedAt: string | undefined
+      if (generation > 1) {
+        for await (const tuple of opened.list({ configurable: { thread_id: threadId } }))
+          generationStartedAt = tuple.checkpoint.ts
+      }
       const mirror = lifecycle.executionRound
       return mirror
         ? restoreExecutionRoundBeforeDispatch({
@@ -2579,9 +2623,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             repository: mirror.repository,
             task: args.task,
             threadId,
-            resumed
+            resumed,
+            generationStartedAt
           })
-        : restoreExecutionRound({ threadId, resumed, mirror: { status: 'absent' }, effects: [] })
+        : restoreExecutionRound({ threadId, resumed, mirror: { status: 'absent' }, effects: [], generationStartedAt })
     }
     // Set when a ruling or a usage-limit reset moved the run from the watch to its next leg: who resumed it, and the
     // round its pause was raised in, read before the leg seeds its round counter.
@@ -2623,6 +2668,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       conflictReentries = reentry?.attempt ?? 0
       if (reentry && resumed?.checkpointId === reentry.checkpointId) {
         reenterPublished(reentry)
+        // An ended re-entry is already settled: the loop below runs no leg.
       } else if (pending !== null && resumed?.checkpointId === pending.checkpointId) {
         legResume = { by: pending.by, round: pending.round }
         inputRecovered = pending.refreshInputs
@@ -2980,6 +3026,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       translator.endLeg(legOutcome as LegOutcome)
     }
     for (;;) {
+      if (endedAtReentry) break
       try {
         await runLeg()
       } catch (thrown) {
@@ -2995,12 +3042,12 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         narrateStage({ round: stageRound(), stage: 'waiting_merge' })
         const read = await watchPublishedPullRequest(published, lifecycle.publishedWatch, stopWatching.signal, narrate)
         if (read === 'merged' || read === 'closed') recordChangeEnded({ state: read, task: args.task, pr: published })
-        if (read !== 'conflicting' && read !== 'red') {
+        if (read !== 'conflicting' && read !== 'red' && read !== 'send-back') {
           narrate(read === 'stopped' ? 'the watch was stopped; ending' : `PR #${published} was ${read}; ending`)
           break
         }
         const happened = reentryReason(read)
-        // A red head and a conflict share one re-entry bound.
+        // A red head, a conflict and a Principal's send-back share one re-entry bound.
         if (conflictReentries >= MAX_AUTOMATIC_CONFLICT_REENTRIES) {
           // The bound is spent: a person decides, through the ordinary pause and its comment.
           narrate(
@@ -3010,10 +3057,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           if (taskForHandoff) taskForHandoff.handoff = handoff
           handoff.pause({
             reason: 'repeat_failure',
-            detail: (read === 'conflicting' ? conflictReentryBoundDetail : ciRedReentryBoundDetail)(
-              published,
-              MAX_AUTOMATIC_CONFLICT_REENTRIES
-            )
+            detail: reentryBoundDetail(read, published, MAX_AUTOMATIC_CONFLICT_REENTRIES)
           })
           legOutcome = { reason: 'paused', haltReason: handoffHaltReason('repeat_failure') }
           break
@@ -3034,8 +3078,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           break
         // A completed checkpoint has nothing left to run: the re-entry is a fresh run of the next generation, which
         // attaches to the open pull request, and whose reconcile step sends the Developer back with the conflicting
-        // files or the failing checks.
-        reenterPublished(reentry)
+        // files, the failing checks or the Principal's ruling.
+        if (!reenterPublished(reentry)) break
         control = createRunControl()
         reapOnHalt()
         handoff = makeHandoff()
@@ -5006,14 +5050,7 @@ async function runLive(
         // Only version 2's reconcile step sends a red head back to the Developer; the pull request's head is its task
         // branch's head on the remote.
         ...(loaded.flowKey === 'v2'
-          ? {
-              // Both reads go through the retrying forge the task's bound functions carry, and strictly.
-              fetchHeadCiConclusion: () => {
-                const head = taskInput.remoteHead?.() ?? null
-                if (head === null) throw new Error(`branch ${taskInput.branch} has no head on the remote`)
-                return (taskInput.bound?.fetchSettledCiConclusion ?? liveForge.fetchSettledCiConclusion)(head)
-              }
-            }
+          ? versionTwoPublishedWatchReads(taskInput, liveForge, (pr) => readUnconsumedSendBack(pr))
           : {}),
         pollMs: rulingPollMs(),
         sleep: abortableSleep
@@ -5681,6 +5718,34 @@ export function withTurnSchema(
 }
 
 /** The live read behind a held verdict's conflict guard: the task's open pull request, polled for mergeability as the Flow's own step polls it. */
+/**
+ * The reads version 2's published watch makes, built from the task's bound functions (the live forge's where none is
+ * bound) and the pull request's head, which is the task branch's head on the remote. The CI conclusion and the failing
+ * checks are read strictly through the retrying forge the bound functions carry, and the failing-check read answers
+ * with the head it read.
+ */
+export function versionTwoPublishedWatchReads(
+  taskInput: Pick<TaskInput, 'branch' | 'remoteHead' | 'bound'>,
+  forge: Pick<EngineForge, 'fetchSettledCiConclusion' | 'fetchFailingCheckRuns'>,
+  readSendBack: (pr: number) => { ordinal: number } | null
+): Pick<PublishedWatch, 'fetchHeadCiConclusion' | 'readUnconsumedSendBack' | 'readFailingChecks'> {
+  const remoteHead = (): string => {
+    const head = taskInput.remoteHead?.() ?? null
+    if (head === null) throw new Error(`branch ${taskInput.branch} has no head on the remote`)
+    return head
+  }
+  return {
+    fetchHeadCiConclusion: () =>
+      (taskInput.bound?.fetchSettledCiConclusion ?? forge.fetchSettledCiConclusion)(remoteHead()),
+    // The same read the reconcile step of the re-entry makes, so the watch and the Developer's turn agree.
+    readUnconsumedSendBack: (pr) => readSendBack(pr),
+    readFailingChecks: () => {
+      const head = remoteHead()
+      return { head, failing: (taskInput.bound?.fetchFailingCheckRuns ?? forge.fetchFailingCheckRuns)(head) }
+    }
+  }
+}
+
 export function heldPullRequestConflictsLive(task: TaskInput | undefined): () => Promise<boolean> {
   return async () => {
     if (!task) return false

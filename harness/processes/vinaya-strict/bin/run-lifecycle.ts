@@ -105,8 +105,10 @@ import {
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
+  type FailingCheckRun,
   fetchPrState,
   type MergeableState,
+  onlyBodyChecksFail,
   type PrOpenState,
   type PublishedPullRequestRead,
   readPublishedPullRequest
@@ -287,15 +289,27 @@ export interface PublishedWatch {
    * whose reconcile step reacts to conflicts only, which the watch then never ends on red.
    */
   fetchHeadCiConclusion?: (prNumber: number) => 'green' | 'red' | 'pending'
+  /**
+   * Whether a Principal `send-back` ruling on the pull request is one its posted approvals do not yet bind; absent for
+   * a Flow whose reconcile step does not send a ruling back, which the watch then never ends on one. Throws when the
+   * forge cannot be read.
+   */
+  readUnconsumedSendBack?: (prNumber: number) => { ordinal: number } | null
+  /**
+   * The remote head the watch's CI read took and that head's failing checks. When a red head's failing checks are all
+   * body checks, the watch keeps watching: only an edit of the pull request's body runs them again. Absent, or any
+   * other answer or a read that throws, leaves the red read as it is.
+   */
+  readFailingChecks?: (prNumber: number) => { head: string; failing: readonly FailingCheckRun[] }
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
 }
 
 /**
  * How the watch of a published pull request ended: merged, closed, conflicting with the default branch, red on its
- * head, or stopped.
+ * head, sent back by a Principal ruling its approvals do not yet bind, or stopped.
  */
-export type PublishedWatchResult = 'merged' | 'closed' | 'conflicting' | 'red' | 'stopped'
+export type PublishedWatchResult = 'merged' | 'closed' | 'conflicting' | 'red' | 'send-back' | 'stopped'
 
 /**
  * After a run that published: reads the pull request until it is merged or closed, until the forge reports it
@@ -310,12 +324,31 @@ export async function watchPublishedPullRequest(
   stop: AbortSignal,
   narrate: (line: string) => void = () => {}
 ): Promise<PublishedWatchResult> {
+  const narratedBodyRed = new Set<string>()
   while (!stop.aborted) {
     let read: PublishedPullRequestRead = 'watching'
     try {
       read = readPublishedPullRequest(prNumber, watch)
     } catch (error) {
       narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+    }
+    // A head red only on its body checks is no code red: a commit never runs them again, so a re-entry could not fix
+    // it. Any other answer, or a read that fails, leaves the red read.
+    if (read === 'red' && watch.readFailingChecks) {
+      try {
+        const { head, failing } = watch.readFailingChecks(prNumber)
+        if (onlyBodyChecksFail(failing)) {
+          if (!narratedBodyRed.has(head)) {
+            narratedBodyRed.add(head)
+            narrate(
+              `the pull request's body checks are red on ${head}: ${failing.map((f) => f.name).join(', ')}; an edit of the pull request's body runs them again, so the watch keeps watching`
+            )
+          }
+          read = 'watching'
+        }
+      } catch {
+        // unreadable: stays red
+      }
     }
     if (read === 'conflicting' || read === 'red') {
       // A person may merge or close the pull request while its mergeability and CI are read: a re-entry would then
@@ -327,6 +360,24 @@ export async function watchPublishedPullRequest(
       } catch (error) {
         narrate(
           `a forge read failed: ${error instanceof Error ? error.message : String(error)}; keeping the ${read} read`
+        )
+      }
+    }
+    // A Principal's send-back on a pull request that is still open ends the watch before a conflict or a red head
+    // does: the ruling names what the Developer is to do. Any other ruling kind leaves the watch as it is. A read that
+    // fails is tried again on the next poll and never ends the watch.
+    if (read !== 'merged' && read !== 'closed' && watch.readUnconsumedSendBack) {
+      try {
+        if (watch.readUnconsumedSendBack(prNumber) !== null) {
+          // As for a conflict or a red head: a person may have merged or closed the pull request meanwhile.
+          const now = read === 'watching' ? watch.fetchPrState(prNumber) : 'OPEN'
+          if (now === 'MERGED') return 'merged'
+          if (now === 'CLOSED') return 'closed'
+          return 'send-back'
+        }
+      } catch (error) {
+        narrate(
+          `a forge read of the pull request's rulings failed: ${error instanceof Error ? error.message : String(error)}; trying again`
         )
       }
     }
@@ -416,12 +467,22 @@ export function restoreExecutionRound(input: {
   resumed: EffectiveResumedState | null
   mirror: ParsedRecord<ExecutionRoundMirrorRecord>
   effects: readonly ParsedRecord<EffectRecord>[]
+  /**
+   * When the resuming run's own generation began (the time of its first checkpoint). A later generation restarts its
+   * execution round at 1, so an effect recorded before this time belongs to an earlier generation and is not judged
+   * against the round; absent, every effect of the task is judged.
+   */
+  generationStartedAt?: string
 }): ExecutionRoundRestore {
   const recorded = input.resumed === null ? null : readExecutionRound(input.resumed)
   if (recorded === null || input.resumed === null) return { kind: 'unrecorded' }
   const { round } = recorded
   const effects = input.effects.flatMap((effect) => (effect.status === 'ok' ? [effect.value] : []))
-  const ahead = effects.filter((effect) => effect.inputVersion > round)
+  const startedAt = input.generationStartedAt === undefined ? Number.NaN : Date.parse(input.generationStartedAt)
+  const ownEffects = Number.isNaN(startedAt)
+    ? effects
+    : effects.filter((effect) => !(Date.parse(effect.recordedAt) < startedAt))
+  const ahead = ownEffects.filter((effect) => effect.inputVersion > round)
   if (ahead.length > 0) {
     const named = ahead.map((effect) => `${effect.key} at input version ${effect.inputVersion}`).join(', ')
     return {
@@ -459,8 +520,11 @@ export function restoreExecutionRoundBeforeDispatch(input: {
   task: number
   threadId: string
   resumed: EffectiveResumedState | null
+  /** The time the resuming run's own generation began; see `restoreExecutionRound`. */
+  generationStartedAt?: string
 }): ExecutionRoundRestore {
   const restore = restoreExecutionRound({
+    generationStartedAt: input.generationStartedAt,
     threadId: input.threadId,
     resumed: input.resumed,
     mirror: readExecutionRoundMirror(input.store, input.task, input.threadId),
@@ -1655,7 +1719,7 @@ export interface EngineReentry {
   checkpointId: string
   attempt: number
   pr: number
-  reason: 'conflicting' | 'red'
+  reason: 'conflicting' | 'red' | 'send-back'
 }
 
 const engineReentryPath = (root: string, task: number): string =>
@@ -1678,7 +1742,7 @@ export function readEngineReentry(root: string, task: number): EngineReentry | n
       record.attempt < 1 ||
       !Number.isSafeInteger(record.pr) ||
       record.pr < 1 ||
-      (record.reason !== 'conflicting' && record.reason !== 'red')
+      (record.reason !== 'conflicting' && record.reason !== 'red' && record.reason !== 'send-back')
     )
       throw new Error('invalid Engine re-entry record')
     return record

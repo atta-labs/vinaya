@@ -82,6 +82,7 @@ import {
   renameSync,
   statSync,
   unlinkSync,
+  writeFileSync,
   writeSync
 } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -380,7 +381,7 @@ export function segmentTrustedOverflowUid(
  * run-file directory in that package already goes through — share this
  * exact check rather than a second, independently-maintained copy of it.
  */
-export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string): void {
+export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string, syncAllCreatedParents = false): void {
   const absolute = resolve(dir)
   const rootSegments = resolve(trustedRoot)
     .split(sep)
@@ -397,6 +398,10 @@ export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string):
     // resolved and its real target trust-checked instead of refused outright.
     const atOrBelowTrustedRoot = isAtOrBelowTrustedRoot(index, rootSegments.length)
     const overflowUid = segmentTrustedOverflowUid(index, rootSegments.length, trustedOverflowUid)
+    if (syncAllCreatedParents && !existsSync(current)) {
+      // Refuse before creating an entry if its parent cannot commit the name.
+      syncDirectory(dirname(current))
+    }
     let created = false
     try {
       mkdirSync(current, { mode })
@@ -404,10 +409,9 @@ export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string):
     } catch (err) {
       if (!isErrnoException(err, 'EEXIST')) throw err
     }
-    // A directory this call created strictly inside the store's own root has
-    // its parent synced, so the new name reaches disk. Decided by path: an
-    // existing directory, or one outside the root, is never opened.
-    if (created && current.startsWith(trustedRootPrefix)) syncDirectory(dirname(current))
+    // Batch creation also persists a newly created runtime root and any
+    // ancestors it needed to create. Existing ancestors need only traversal.
+    if (created && (syncAllCreatedParents || current.startsWith(trustedRootPrefix))) syncDirectory(dirname(current))
     const stat = lstatSync(current)
     if (stat.isSymbolicLink()) {
       if (atOrBelowTrustedRoot) {
@@ -449,7 +453,7 @@ export function mkdirNoSymlinks(dir: string, mode: number, trustedRoot: string):
 }
 
 /** Syncs a directory's entries to disk: opens it read-only and `fsync`s that descriptor, since a file's own sync does not cover the directory entry naming it. */
-function syncDirectory(dir: string): void {
+export function syncDirectory(dir: string): void {
   const fd = openSync(dir, fsConstants.O_RDONLY)
   try {
     fsyncSync(fd)
@@ -485,7 +489,7 @@ function atomicWriteFile(path: string, contents: string, trustedRoot: string): v
  * used here. `trustedRoot` is this store's own root (`deps.root()`) — see
  * `mkdirNoSymlinks`.
  */
-function exclusiveCreateFile(
+export function exclusiveCreateFile(
   path: string,
   contents: string,
   trustedRoot: string
@@ -494,12 +498,12 @@ function exclusiveCreateFile(
   const tmp = `${path}.claim-${process.pid}-${randomUUID()}`
   const fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600)
   try {
-    writeSync(fd, contents, null, 'utf8')
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
-  try {
+    try {
+      writeFileSync(fd, contents, 'utf8')
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
     try {
       linkSync(tmp, path)
     } catch (err) {
@@ -1428,7 +1432,7 @@ function sameEscalationInstance(a: EscalationInput, b: EscalationInput): boolean
 }
 
 /** Bounds the disambiguating-suffix probe below — real collisions never approach this; exists so a pathological repeated-collision case fails loudly rather than spinning forever. */
-const MAX_ESCALATION_COLLISION_ATTEMPTS = 8
+const MAX_ESCALATION_COLLISION_ATTEMPTS = 32
 
 /**
  * Refuses (`StaleEpochWriteError`) unless `epoch` is still the task's
@@ -1473,9 +1477,12 @@ function writeEscalationHeld(
   assertCurrentEpoch(deps, task, epoch)
   const canonicalId = input.escalationId
   const existing = readEscalation(deps, task, canonicalId)
-  if (existing.status !== 'ok' || sameEscalationInstance(existing.value, input)) {
+  // A resolution already consumed for an id means the pause that id named is over: a pause raised again, even with
+  // every field identical, is a new instance and never reuses an id whose decision is spent.
+  const resolved = (id: string): boolean => readResolution(deps, task, id).status !== 'absent'
+  if (!resolved(canonicalId) && (existing.status !== 'ok' || sameEscalationInstance(existing.value, input))) {
     // Absent, corrupt (healed by overwrite), or a genuine rerun of the
-    // identical instance — safe to (re)write at the canonical key.
+    // identical, still-unresolved instance — safe to (re)write at the canonical key.
     const record: EscalationRecord = { version: 1, kind: 'escalation', task, ...input }
     atomicWriteFile(escalationPath(deps.root(), task, canonicalId), JSON.stringify(record), deps.root())
     return record
@@ -1490,7 +1497,8 @@ function writeEscalationHeld(
     )
     if (result.created) return record
     const there = readEscalation(deps, task, candidateId)
-    if (there.status === 'ok' && sameEscalationInstance(there.value, input)) return there.value
+    if (there.status === 'ok' && sameEscalationInstance(there.value, input) && !resolved(candidateId))
+      return there.value
     // Slot taken by yet another distinct instance — try the next suffix.
   }
   throw new Error(

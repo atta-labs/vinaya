@@ -224,7 +224,7 @@ import {
   truncateAgentOutput
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
 import { defaultReadDefaultBranchTip } from '../standalone/dev-review-loop'
-import { readPostedReviewVerdicts } from '../review-gate-input'
+import { readPostedReviewVerdicts, readUnconsumedSendBack } from '../review-gate-input'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
 import {
   type ExplicitCommandsResult,
@@ -2432,6 +2432,8 @@ export function liveV2Functions(input: {
     readMainTip: () => readFetchedMainTip(input.worktreePath, input.remoteUrl ?? null),
     // The approvals a conflict re-entry starts from: the Principal-authored verdicts the gate itself reads.
     readPostedVerdicts: (pr) => readPostedReviewVerdicts(pr),
+    // The Principal's send-back the watch of a published pull request found, which a re-entry sends the Developer back with.
+    readUnconsumedSendBack: (pr) => readUnconsumedSendBack(pr),
     ...(input.readyTestsPolicy ? { readyTestsPolicy: input.readyTestsPolicy } : {}),
     ...(input.requiredCiPolicy ? { requiredCiPolicy: input.requiredCiPolicy } : {}),
     checkReadyBaseline: () => checkReadyBaseline(input.baselineRoot ?? input.worktreePath),

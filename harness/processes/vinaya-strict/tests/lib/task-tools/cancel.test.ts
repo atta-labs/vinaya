@@ -10,6 +10,7 @@ import {
   type EscalationInput,
   listStartedEffectKeys,
   markEffectUncertain,
+  readResolution,
   readEffect,
   StaleEpochWriteError,
   writeEffect,
@@ -18,7 +19,10 @@ import {
 import type { CallerContext } from '@harness/workflow/integration/server.js'
 import { createTaskCancelHandler } from '@harness/workflow/loops/dev-review/run-control/cancel.js'
 import type { CancelInput } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
-import { writePauseState } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import {
+  readPauseState,
+  writePauseState
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import { isolatedConfigFixture } from '@harness/kernel/conformance/unit/process-fixture'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log'
 import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/local-copy-fixture'
@@ -358,6 +362,52 @@ describe('task_cancel handler', () => {
     }
   })
 
+  it('cancels a held pause whose escalation was resolved before it was raised, once a newer ruling is posted', async () => {
+    writePause()
+    // The decision was consumed on the first of January; the same pause was raised again on the second.
+    writeEscalationFixture({ host: 'test-host', recordedAt: '2026-01-02T00:00:00.000Z' })
+    const acquired = acquireOwnership(controlStoreDeps, ISSUE, 'test-fixture')
+    if (!acquired.acquired) throw new Error('fixture: could not acquire epoch')
+    consumeResolutionOnce(controlStoreDeps, ISSUE, acquired.epoch, {
+      escalationId: ESCALATION_ID,
+      decision: 'resume',
+      authenticatedBy: 'principal-1',
+      authenticatedFrom: `${PR}-1`,
+      consumedAt: '2026-01-01T00:00:00.000Z'
+    })
+    const { handler, calls } = harness({ hostname: 'test-host', newestRulingOrdinal: 1 })
+    const result = await handler({ task: { issue: ISSUE }, reason: 'superseded' }, CALLER)
+    expect(result.ok).toBe(true)
+    // The pause now names a new escalation with no resolution; the consumed record is untouched.
+    const held = readPauseState(outbox, ISSUE)
+    expect(held?.escalationId).toBe(`${ESCALATION_ID}-2`)
+    expect(readResolution(controlStoreDeps, ISSUE, `${ESCALATION_ID}-2`)).toEqual({ status: 'absent' })
+    expect(readResolution(controlStoreDeps, ISSUE, ESCALATION_ID)).toMatchObject({
+      status: 'ok',
+      value: { decision: 'resume', consumedAt: '2026-01-01T00:00:00.000Z' }
+    })
+    expect(calls).toEqual([{ cancelPr: PR, agent: 'claude' }])
+  })
+
+  it('keeps refusing a stale ruling for a pause resolved before it was raised', async () => {
+    writePause()
+    writeEscalationFixture({ host: 'test-host', recordedAt: '2026-01-02T00:00:00.000Z', rulingOrdinal: 1 })
+    const acquired = acquireOwnership(controlStoreDeps, ISSUE, 'test-fixture')
+    if (!acquired.acquired) throw new Error('fixture: could not acquire epoch')
+    consumeResolutionOnce(controlStoreDeps, ISSUE, acquired.epoch, {
+      escalationId: ESCALATION_ID,
+      decision: 'resume',
+      authenticatedBy: 'principal-1',
+      authenticatedFrom: `${PR}-1`,
+      consumedAt: '2026-01-01T00:00:00.000Z'
+    })
+    const { handler, calls } = harness({ hostname: 'test-host', newestRulingOrdinal: 1 })
+    const result = await handler({ task: { issue: ISSUE }, reason: 'superseded' }, CALLER)
+    expect(result.ok).toBe(false)
+    expect(readPauseState(outbox, ISSUE)?.escalationId).toBe(ESCALATION_ID)
+    expect(calls).toHaveLength(0)
+  })
+
   it('fences a late in-flight effect on cancel — a write under the old epoch is refused after', async () => {
     // Exercises the SAME control-store primitives `cancelDevReviewLoop`'s own
     // `resolveEscalation` + `fenceStartedEffectsAsUncertain` compose, against
@@ -527,7 +577,7 @@ describe('cancelDevReviewLoop — real subprocess, real control store (security 
     const scriptPath = join(import.meta.dir, `.cancel-integration-fixture-${process.pid}-${Date.now()}.ts`)
     const script = `
 import { acquireOwnership, defaultControlStoreDeps, writeEscalation } from '../../../../../kernel/connectors/checkpoint/control-store/index.js'
-import { writePauseState } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import { readPauseState, writePauseState } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import { cancelDevReviewLoop, ReplayedResolutionError } from '../../../loops/dev-review/standalone/dev-review-loop.js'
 import { runtimeDir } from '../../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.js'
 import { installVinayaLogSinkFactory } from '../../../integration/log/log-sink-factory.js'
@@ -640,7 +690,7 @@ try {
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { acquireOwnership, defaultControlStoreDeps, writeEscalation } from '../../../../../kernel/connectors/checkpoint/control-store/index.js'
-import { writePauseState } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import { readPauseState, writePauseState } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import { cancelDevReviewLoop } from '../../../loops/dev-review/standalone/dev-review-loop.js'
 import { runtimeDir } from '../../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.js'
 import { installVinayaLogSinkFactory } from '../../../integration/log/log-sink-factory.js'

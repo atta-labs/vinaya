@@ -1323,6 +1323,47 @@ export function readEscalationRecord(
 }
 
 /**
+ * True when a held pause's escalation carries a resolution consumed BEFORE the pause was raised (the escalation record
+ * is rewritten by every raise, so its `recordedAt` is the latest one): the decision was spent by an earlier pause
+ * under the same id, and it says nothing about this one.
+ */
+export function resolutionPredatesPause(escalation: EscalationRecord, resolution: ResolutionRecord): boolean {
+  return Date.parse(resolution.consumedAt) < Date.parse(escalation.recordedAt)
+}
+
+/**
+ * Moves a held pause whose named escalation was resolved before the pause was raised onto a new escalation instance,
+ * so a cancel or a resume can act on it. The new escalation repeats the old one's facts under the next free id
+ * (`writeEscalation`) and carries no resolution; the pause state names it. The spent resolution and the old
+ * escalation record stay exactly as they were. Returns the new id, or null when the held escalation needs no move.
+ */
+export function reraiseSpentEscalation(
+  root: string,
+  held: PauseState,
+  escalationId: string,
+  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
+): string | null {
+  const escalation = readEscalation(deps, held.task, escalationId)
+  const resolution = readResolution(deps, held.task, escalationId)
+  if (escalation.status !== 'ok' || resolution.status !== 'ok') return null
+  if (!resolutionPredatesPause(escalation.value, resolution.value)) return null
+  const acquired = acquireOwnership(deps, held.task, `dev-review-loop:${held.task}:escalation:${escalationId}`)
+  if (!acquired.acquired) {
+    throw new Error(
+      `reraiseSpentEscalation: could not acquire a control-store epoch for task ${held.task} — epoch ${acquired.currentEpoch} is currently held by ${acquired.currentOwnerId ?? 'unknown'}`
+    )
+  }
+  const { version: _version, kind: _kind, task: _task, ...facts } = escalation.value
+  const record = writeEscalation(deps, held.task, acquired.epoch, {
+    ...facts,
+    escalationId,
+    recordedAt: new Date().toISOString()
+  })
+  writePauseState(root, { ...held, escalationId: record.escalationId })
+  return record.escalationId
+}
+
+/**
  * Does a Principal ruling posted where this pause's own comment went
  * authenticate continuing past it? The ONE comparison `task_resume` makes,
  * shared so the start tool's ruled-pause disposition and `task_resume` can

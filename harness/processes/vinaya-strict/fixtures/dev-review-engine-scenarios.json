@@ -34,7 +34,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/gate-reading.ts",
-        "sha256": "30e99e45ca6077c6041454070c36970f062801590f574f162d91a237a1920866"
+        "sha256": "350a393eb3b07d12e30c7fac71ce08880c17ffe1a4615ac56af61ddf04327b46"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/journal-history.ts",
@@ -46,11 +46,11 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts",
-        "sha256": "8fa7bf9f08254d545c48bee68dceb7fb4bfea2b5b783fec7bc477dbb79e8c1eb"
+        "sha256": "fca7de73b877954da953b5b2717ebd63e48d32f4458535e7b4f7e4a9f3e96861"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts",
-        "sha256": "0b0afe01f21edd2c8f407b4cc0960eaa76e265d1abf8f7a3d661f0bfc6fbc722"
+        "sha256": "e1e359054f27ea7bb2372baecd85e37101c4a5cb91e8b4b86f584021d9203c2e"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/rate-limit-waits.ts",

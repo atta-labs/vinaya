@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'bun:test'
 import { join } from 'node:path'
-import { carriedPass, carryKey, passCarries, repositorySelectionBetween, testPlanTargets } from './test-plan-carry'
+import {
+  carriedPass,
+  carryKey,
+  isMissingNamedTest,
+  missingNamedTests,
+  namedTestLines,
+  passCarries,
+  repositorySelectionBetween,
+  testPlanTargets
+} from './test-plan-carry'
 
 const REPO_ROOT = join(import.meta.dir, '../../../../../..')
 const P = 'harness/processes/vinaya-strict'
@@ -61,6 +70,50 @@ describe('carrying a recorded pass to a later head', () => {
   })
   it('keys a command per worktree', () => {
     expect(carryKey(command, '/a')).not.toBe(carryKey(command, '/b'))
+  })
+})
+
+describe('the named tests of a brief', () => {
+  const FILE = `${P}/loops/dev-review/v2/test-plan-carry.test.ts`
+  const brief = [
+    '## 9. Test Plan',
+    '',
+    '```',
+    `bun test ${FILE} -t 'a named test that matches nothing is missing' → names it (O1)`,
+    "bun test a.test.ts -t 'x' --bail",
+    "bun test ../outside.test.ts -t 'x'",
+    'bun test a.test.ts',
+    '```',
+    ''
+  ].join('\n')
+  const none = () => ({ status: 0, output: 'error: regex "x" matched 0 tests. Searched 1 file' })
+
+  it('reads a bun test line with one file and one -t name and nothing else', () => {
+    expect(namedTestLines(brief)).toEqual([
+      {
+        command: `bun test ${FILE} -t 'a named test that matches nothing is missing'`,
+        file: FILE,
+        name: 'a named test that matches nothing is missing'
+      }
+    ])
+  })
+
+  it('a named test that matches nothing is missing', () => {
+    expect(missingNamedTests(brief, REPO_ROOT, none, 1000).map((line) => line.name)).toEqual([
+      'a named test that matches nothing is missing'
+    ])
+    const absent = "## 9. Test Plan\n\n```\nbun test nope.test.ts -t 'y'\n```\n"
+    let ran = 0
+    const missing = missingNamedTests(absent, REPO_ROOT, () => (ran++, none()), 1000)
+    expect(missing.map((line) => line.file)).toEqual(['nope.test.ts'])
+    expect(ran).toBe(0)
+  })
+
+  it('a failing named test is present', () => {
+    expect(isMissingNamedTest(true, { status: 1, output: '1 fail\nerror: expect(received)' })).toBe(false)
+    expect(isMissingNamedTest(true, { status: null, output: 'spawn error' })).toBe(false)
+    expect(isMissingNamedTest(true, { status: 0, output: '1 pass' })).toBe(false)
+    expect(missingNamedTests(brief, REPO_ROOT, () => ({ status: 1, output: '1 fail' }), 1000)).toEqual([])
   })
 })
 

@@ -12,6 +12,9 @@
  * ever exercise the exact-match side of `compareManifest`.
  */
 import { describe, expect, it } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   briefHash,
   policyDigest,
@@ -32,8 +35,12 @@ import { checkReviewGate } from '@harness/workflow/tools/review-gate'
 import type { VerdictExtraction } from '@harness/workflow/tools/task-contract/verdict-extraction'
 import {
   bindingOfPosted,
+  carriedVerdictEffectKey,
+  postForgeEffectOnce,
   publicationComment,
-  unboundFields
+  publishCarriedVerdictsThrough,
+  unboundFields,
+  verifyCarriedReadBack
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/publication'
 
 const HEAD = 'a'.repeat(40)
@@ -251,5 +258,38 @@ describe('publicationComment — the loop posts no round table (O1, O2)', () => 
     const body = publicationComment(journal, 'abc1234', { issue: 77 } as never)
     expect(extractCodeReviewVerdict([body]).danglingNote).not.toBeNull()
     expect(extractSecurityReviewVerdict([body]).danglingNote).not.toBeNull()
+  })
+})
+
+describe('publishCarriedVerdictsThrough — a carried verdict is posted as cast, once, against its judged head', () => {
+  const verdict = (head: string, value: string) => `VERDICT: ${value}\n\nJudged head: ${head}\n\nFINDINGS: none.`
+  const reviewer = verdict(HEAD, 'APPROVE')
+  const input = { task: 7, prNumber: 3, judgedHead: HEAD, verdicts: [{ seat: 'reviewer' as const, body: reviewer }] }
+
+  it('posts the recorded body under a head-and-seat key, and a repeat posts nothing again', () => {
+    const root = mkdtempSync(join(tmpdir(), 'carried-'))
+    const comments: string[] = []
+    const io = {
+      post: (key: string, body: string) =>
+        void postForgeEffectOnce(root, 7, key, () => {
+          comments.push(body)
+          return 'url'
+        }),
+      read: () => comments
+    }
+    publishCarriedVerdictsThrough(io, input)
+    publishCarriedVerdictsThrough(io, input)
+    expect(comments).toEqual([reviewer])
+    expect(carriedVerdictEffectKey(HEAD, 'reviewer')).toBe(`carried-${HEAD}-reviewer-verdict`)
+  })
+
+  it('stops when the read-back names another head, a prefix of the head, or no verdict', () => {
+    const other = verdict('b'.repeat(40), 'APPROVE')
+    expect(() => publishCarriedVerdictsThrough({ post: () => {}, read: () => [other] }, input)).toThrow(
+      'does not re-parse clean'
+    )
+    expect(() => verifyCarriedReadBack('reviewer', [verdict(HEAD.slice(0, 7), 'APPROVE')], HEAD)).toThrow()
+    expect(() => verifyCarriedReadBack('reviewer', ['no verdict here'], HEAD)).toThrow()
+    expect(() => verifyCarriedReadBack('reviewer', [reviewer], HEAD)).not.toThrow()
   })
 })

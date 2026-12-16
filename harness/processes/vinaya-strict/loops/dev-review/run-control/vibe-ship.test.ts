@@ -7,7 +7,16 @@ import type { PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
-import { runVibeShip, VIBE_WORKFLOW, type VibeShipDeps, vibeDraftName, WITHHELD_PLANNER_TOOLS } from './vibe-ship.js'
+import {
+  composeVibeBody,
+  liveMarkCommand,
+  readShortRecord,
+  runVibeShip,
+  VIBE_WORKFLOW,
+  type VibeShipDeps,
+  vibeDraftName,
+  WITHHELD_PLANNER_TOOLS
+} from './vibe-ship.js'
 
 const FINGERPRINT = 'fp-reviewed'
 const ISSUE = 42
@@ -80,13 +89,18 @@ type World = {
   drafts: Map<string, { draft: PlanDraft; approved: boolean }>
   /** Every planner tool the command called, in order. */
   toolsCalled: string[]
+  /** The scan states the next reads answer, in order; `present` once empty. */
+  scanQueue: ('absent' | 'present')[]
+  scanReads: string[]
+  sleeps: number[]
+  reviews: string[]
 }
 
 /**
  * A bare remote on `main`, a main checkout left on another branch with a dirty
  * tracked file, and a linked worktree on the branch to ship, one commit ahead.
  */
-function world(opts: { actor?: string; markFails?: boolean } = {}): World {
+function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: string } = {}): World {
   const root = tempDir('vinaya-vibe-ship-')
   const remote = join(root, 'origin.git')
   const main = join(root, 'main')
@@ -121,6 +135,10 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
   const marks: string[][] = []
   const drafts = new Map<string, { draft: PlanDraft; approved: boolean }>()
   const toolsCalled: string[] = []
+  const scanQueue: ('absent' | 'present')[] = []
+  const scanReads: string[] = []
+  const sleeps: number[] = []
+  const reviews: string[] = []
   const draftOf = (name: string): PlanDraft =>
     ({
       schemaVersion: 1,
@@ -184,6 +202,12 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
     doctrineCommand: () => 'vinaya doctrine --role planner --print',
     readActor: () => opts.actor ?? 'principal-login',
     principals: () => ['principal-login'],
+    install: (checkout) => {
+      calls.push('install')
+      mkdirSync(join(checkout, 'node_modules'), { recursive: true })
+      writeFileSync(join(checkout, 'node_modules', 'marker'), 'installed\n')
+      return { status: 0, stdout: '', stderr: '' }
+    },
     runProgram: (name, args, cwd) => {
       calls.push(`program ${name} ${args[0]}`)
       programCwds[name] = cwd
@@ -201,15 +225,44 @@ function world(opts: { actor?: string; markFails?: boolean } = {}): World {
       }
       return { status: 0, stdout: 'https://example.test/pull/7\n', stderr: '' }
     },
+    readRepository: () => 'atta-labs/vinaya',
     markSession: (workRef, workflow) => {
       marks.push([workRef, workflow])
       return opts.markFails
         ? { status: 1, stdout: '', stderr: 'no session run is live' }
         : { status: 0, stdout: '', stderr: '' }
     },
+    scanState: async (pr, branch, head) => {
+      scanReads.push(`${pr} ${branch} ${head}`)
+      return scanQueue.shift() ?? 'present'
+    },
+    sleep: async () => {
+      sleeps.push(1)
+    },
+    review: async (pr, agent) => {
+      reviews.push(`${pr} ${agent}`)
+      return opts.reviewRefusal
+        ? { kind: 'refused', message: opts.reviewRefusal }
+        : { kind: 'posted', message: 'Both verdicts posted.' }
+    },
     out: () => {}
   }
-  return { remote, main, work, runtime, calls, programCwds, marks, deps, drafts, toolsCalled }
+  return {
+    remote,
+    main,
+    work,
+    runtime,
+    calls,
+    programCwds,
+    marks,
+    deps,
+    drafts,
+    toolsCalled,
+    scanQueue,
+    scanReads,
+    sleeps,
+    reviews
+  }
 }
 
 describe('vibe ship refuses an unfit branch, writing nothing', () => {
@@ -268,6 +321,7 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
       `approve ${draft} ${FINGERPRINT}`,
       `publish ${draft}`,
       'program task-brief --issue',
+      'install',
       'program pr-report --write',
       'program pr create'
     ])
@@ -282,7 +336,8 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(git(w.main, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('other')
     expect(readFileSync(join(w.main, 'README.md'), 'utf8')).toBe('a change the person has not committed\n')
     expect(git(w.work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feature/shine')
-    expect(w.marks).toEqual([[String(ISSUE), VIBE_WORKFLOW]])
+    // The session is marked with the review run's own work reference, `owner/repo#n`.
+    expect(w.marks).toEqual([[`atta-labs/vinaya#${ISSUE}`, VIBE_WORKFLOW]])
     expect(tip).toBeDefined()
   })
 
@@ -309,6 +364,15 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(result.message).toContain('Marking this session')
     expect(result.message).toContain('no session run is live')
     expect(result.message).toContain('https://example.test/pull/7')
+  })
+
+  it('marks the session with the bare Issue number when the repository cannot be read', async () => {
+    const w = world()
+    w.deps.readRepository = () => undefined
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(w.marks).toEqual([[String(ISSUE), VIBE_WORKFLOW]])
   })
 
   it('a fingerprint other than the stored draft publishes nothing', async () => {
@@ -439,7 +503,9 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
       `approve ${draft} ${FINGERPRINT}`,
       `publish ${draft}`,
       'program task-brief --issue',
+      'install',
       'program pr-report --write',
+      'install',
       'program pr-report --write',
       'program pr create'
     ])
@@ -573,4 +639,249 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
       expect(w.calls.filter((c) => !c.startsWith('dispatch'))).toEqual([])
     })
   }
+})
+
+describe('vibe ship --approve ends with a reviewed pull request', () => {
+  it('waits through an absent then pending scan, then reviews with the drafted agent', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'codex' }, w.deps)
+    w.scanQueue.push('absent', 'absent', 'present')
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(w.scanReads).toHaveLength(3)
+    expect(w.scanReads[0]).toBe(`7 task/issue-${ISSUE} ${git(w.work, 'rev-parse', 'HEAD')}`)
+    expect(w.sleeps).toHaveLength(2)
+    expect(w.reviews).toEqual(['7 codex'])
+    expect(result.message).toContain('Both verdicts posted.')
+    expect(existsSync(join(w.runtime, 'vibe-ship', `${vibeDraftName('feature/shine')}.json`))).toBe(false)
+  })
+
+  it('a scan still absent at the bound runs no review and prints the command that resumes it', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    w.deps.scanState = async () => 'absent'
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('opened')
+    expect(w.reviews).toEqual([])
+    expect(result.message).toContain('vinaya vibe review 7 --agent claude')
+  })
+
+  it('a refused review prints its reason and the resume command, keeping the agent for a retry', async () => {
+    const w = world({ reviewRefusal: 'The secret scan failed.' })
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('opened')
+    expect(result.message).toContain('The secret scan failed.')
+    expect(result.message).toContain('vinaya vibe review 7 --agent claude')
+    const again = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(again.kind, again.message).toBe('opened')
+    expect(w.reviews).toEqual(['7 claude', '7 claude'])
+    expect(w.marks).toHaveLength(1)
+  })
+
+  it('a scan read that throws runs no review and prints the resume command', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    w.deps.scanState = async () => {
+      throw new Error('forge unreachable')
+    }
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(w.reviews).toEqual([])
+    expect(result.message).toContain('forge unreachable')
+    expect(result.message).toContain('vinaya vibe review 7 --agent claude')
+  })
+
+  it('a failed Log mark is retried on the next resume, not reported as done', async () => {
+    const w = world({ markFails: true, reviewRefusal: 'not yet' })
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    const again = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(w.marks).toHaveLength(2)
+    expect(again.message).not.toContain('already marked')
+  })
+
+  it('a ship record with no agent skips the review and prints the review command', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const file = join(w.runtime, 'vibe-ship', `${vibeDraftName('feature/shine')}.json`)
+    const record = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    delete record.agent
+    writeFileSync(file, JSON.stringify(record))
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(w.reviews).toEqual([])
+    expect(w.scanReads).toEqual([])
+    expect(result.message).toContain('vinaya vibe review 7 --agent <claude|codex>')
+  })
+})
+
+describe('vibe ship --approve pushes and fills evidence where dependencies resolve', () => {
+  it('installs the dependencies in its own worktree, never linking the checkout node_modules', async () => {
+    const w = world()
+    mkdirSync(join(w.work, 'node_modules'))
+    writeFileSync(join(w.work, 'node_modules', 'checkout-only'), 'linked\n')
+    const hooks = join(git(w.main, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks')
+    mkdirSync(hooks, { recursive: true })
+    writeFileSync(
+      join(hooks, 'pre-push'),
+      '#!/bin/sh\ntest -e node_modules/marker || { echo "no node_modules" >&2; exit 1; }\n',
+      { mode: 0o755 }
+    )
+    const seen: boolean[] = []
+    const runProgram = w.deps.runProgram
+    w.deps.runProgram = (name, args, cwd) => {
+      if (name === 'pr-report') {
+        seen.push(existsSync(join(cwd, 'node_modules', 'marker')))
+        seen.push(existsSync(join(cwd, 'node_modules', 'checkout-only')))
+      }
+      return runProgram(name, args, cwd)
+    }
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(seen).toEqual([true, false])
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(git(w.work, 'rev-parse', 'HEAD'))
+  })
+})
+
+describe('vibe ship --approve refuses when the worktree install fails', () => {
+  it('names the install and pushes nothing', async () => {
+    const w = world()
+    w.deps.install = () => ({ status: 1, stdout: '', stderr: 'lockfile had changes, but lockfile is frozen' })
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('installing its dependencies failed')
+    expect(result.message).toContain('lockfile is frozen')
+    expect(() => git(w.remote, 'rev-parse', '--verify', `refs/heads/task/issue-${ISSUE}`)).toThrow()
+  })
+})
+
+describe('the Log mark command', () => {
+  it("runs the repository's own log-sdk program with bun, never a bare vinaya-log", () => {
+    const mark = liveMarkCommand('42', 'vibe')
+    expect(mark.command).toBe('bun')
+    expect(mark.args[0]).toMatch(/log-sdk\/(src|dist)\/bin\/vinaya-log\.(ts|js)$/)
+    expect(existsSync(mark.args[0] as string)).toBe(true)
+    expect(mark.args.slice(1)).toEqual(['mark', '--work', '42', '--workflow', 'vibe'])
+  })
+})
+
+describe('vibe ship --approve on a branch that moved forward', () => {
+  function commitOn(w: World, file: string): string {
+    writeFileSync(join(w.work, file), `${file}\n`)
+    git(w.work, 'add', file)
+    git(w.work, 'commit', '-m', file)
+    return git(w.work, 'rev-parse', 'HEAD')
+  }
+  /** Makes the named program fail while `state.on` holds, passing every other call through. */
+  function failing(w: World, name: string): { on: boolean } {
+    const state = { on: true }
+    const runProgram = w.deps.runProgram
+    w.deps.runProgram = (program, args, cwd) =>
+      program === name && state.on
+        ? { status: 1, stdout: '', stderr: `${name} failed` }
+        : runProgram(program, args, cwd)
+    return state
+  }
+
+  it('an unpublished draft is refused with its redraft command', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    commitOn(w, 'src/more.ts')
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('draft it again')
+    expect(w.calls.filter((c) => !c.startsWith('dispatch'))).toEqual([])
+  })
+
+  it('a published Issue on a branch moved forward ships the current head, publishing nothing twice', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const brief = failing(w, 'task-brief')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('refused')
+    brief.on = false
+    const moved = commitOn(w, 'src/more.ts')
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(moved)
+    expect(w.calls.filter((c) => c === `publish ${vibeDraftName('feature/shine')}`)).toHaveLength(1)
+  })
+
+  it('a second resume after a failed later step ships the recorded head, not a newer one', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const brief = failing(w, 'task-brief')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('refused')
+    brief.on = false
+    const report = failing(w, 'pr-report')
+    const moved = commitOn(w, 'src/more.ts')
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('refused')
+    commitOn(w, 'src/even-more.ts')
+    git(w.remote, 'update-ref', '-d', `refs/heads/task/issue-${ISSUE}`)
+    report.on = false
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(moved)
+  })
+
+  it('a head that does not descend from the drafted one is refused', async () => {
+    const w = world()
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const brief = failing(w, 'task-brief')
+    await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    brief.on = false
+    git(w.work, 'reset', '--hard', 'main')
+    commitOn(w, 'OTHER.md')
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('no longer descends')
+  })
+})
+
+describe('vibe ship composes one Boundary even when the Planner wrote its own sections', () => {
+  it('keeps the account and drops the Planner Project, headings, Surface lines, pins and Out clause', () => {
+    const record = readShortRecord({
+      title: 'Fix(planner): A Boundary pins a path',
+      labels: ['vinaya/vibe'],
+      body: [
+        '**Project:** vinaya',
+        '',
+        '## Objectives',
+        '',
+        'O1. A Boundary pins the path.',
+        '',
+        '## Surface',
+        '',
+        'in: src/lib',
+        'out: —',
+        '',
+        '**Boundary** — The reader dropped the path. Pinned files: `src/lib/a.ts`. Out: `src/other`.'
+      ].join('\n')
+    })
+    expect(record.summary).toBe('The reader dropped the path.')
+    expect(record.objectives).toEqual(['A Boundary pins the path.'])
+    const body = composeVibeBody({ record, registry: [{ name: 'app', path: '.' }], changed: ['src/lib/a.ts'] })
+    expect(body.match(/\*\*Boundary\*\*/g)).toHaveLength(1)
+    expect(body).toContain('**Boundary** — The reader dropped the path. Pinned files: `src/lib/a.ts`.')
+    expect(body).not.toContain('Out:')
+  })
+})
+
+describe('vibe ship pins only the files the diff changes', () => {
+  it('leaves a path the Planner backticks in its account as plain text', () => {
+    const record = readShortRecord({
+      title: 'Fix(planner): A Boundary pins a route-group path',
+      labels: ['vinaya/vibe'],
+      body: [
+        'A path like `app/(site)/_components/Glow.tsx` was dropped; `parse()` stays code.',
+        '',
+        'O1. A Boundary pins the path.'
+      ].join('\n')
+    })
+    const body = composeVibeBody({ record, registry: [{ name: 'app', path: '.' }], changed: ['src/lib/a.ts'] })
+    expect(body).toContain('A path like app/(site)/_components/Glow.tsx was dropped; `parse()` stays code.')
+    expect(body).toContain('Pinned files: `src/lib/a.ts`.')
+  })
 })

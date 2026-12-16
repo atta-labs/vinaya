@@ -142,6 +142,7 @@ export {
   ShowcaseGrid,
   ShowcaseHead,
   ShowcaseHeading,
+  ShowcaseLight,
   ShowcasePage,
   ShowcasePanel,
   ShowcasePiece,
@@ -181,6 +182,7 @@ export { Toggle, type ToggleProps, toggleVariants } from './toggle'
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip'
 export { Logo, type LogoProps } from './display/logo'
 export { Flex, type FlexProps } from './layout/flex'
+export { FRAME_BAND, Frame, FrameFoot, type FrameSize, type FrameTint, type FrameTintFrom } from './frame'
 export { Heading } from './typography/heading'
 export {
   closeNavigationMenus,
@@ -188,7 +190,10 @@ export {
   NavigationMenuContent,
   NavigationMenuLink,
   NavigationMenuTrigger,
-  useAnyNavigationMenuOpen
+  NavigationMenuViewport,
+  useAnyNavigationMenuOpen,
+  useNavigationMenuSurfaceOpen
 } from './navigation-menu'
 export { Text } from './typography/text'
 export { toneClasses } from './typography/type-classes'
+export { ShowcaseTint } from './showcase-tint'

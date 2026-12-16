@@ -49,6 +49,7 @@ import {
   readDriverLock,
   readEscalationRecord,
   readPauseState,
+  reraiseSpentEscalation,
   ReplayedResolutionError,
   StaleEscalationError,
   WrongTargetResolutionError
@@ -203,7 +204,7 @@ export function createTaskCancelHandler(
     const escalationPr = held ? escalationPrOf(held) : pr
     /** Where this pause's ruling was posted, and so where it is read from — the pull request when one exists, the task Issue when the pause predates one. */
     const rulingSource = escalationPr === null ? `Issue ${issue}` : `PR ${escalationPr}`
-    const escalationId = held?.escalationId ?? escalationIdFor(issue, packet.inputs.round, packet.inputs.head)
+    let escalationId = held?.escalationId ?? escalationIdFor(issue, packet.inputs.round, packet.inputs.head)
     const peekedEscalation = readEscalationRecord(issue, escalationId, controlStoreDeps)
 
     // The same gate as `resume.ts`'s, for the same reason:
@@ -234,6 +235,22 @@ export function createTaskCancelHandler(
 
     const agent: AgentVendor =
       peekedEscalation?.agent && isAgentVendor(peekedEscalation.agent) ? peekedEscalation.agent : 'claude'
+
+    // A held pause whose escalation was resolved before the pause was raised again carries a spent decision that says
+    // nothing about this pause; the newer ruling above authenticates it, so it moves onto a fresh escalation first.
+    if (held !== null) {
+      try {
+        escalationId = reraiseSpentEscalation(root, held, escalationId, controlStoreDeps) ?? escalationId
+      } catch (err) {
+        emitOperationEvent(deps.record, issue, target, 'error', 'infrastructure')
+        return fail(
+          taskToolError(
+            'infrastructure',
+            `task_cancel could not re-raise task ${issue}'s spent escalation: ${(err as Error).message}`
+          )
+        )
+      }
+    }
 
     appendRoleLine(loopLogPathFor(null, issue, root), 'operator', `task_cancel requested: ${parsed.data.reason}`)
 

@@ -1,7 +1,8 @@
 'use client'
 
 import { cn } from '@vinaya/ui'
-import { motion, useReducedMotion } from 'motion/react'
+import { motion, useInView, useReducedMotion } from 'motion/react'
+import { useRef } from 'react'
 
 /* An aura: a section glow that lives like the northern lights, and is felt more than seen. It never travels; only its
    edges move: three soft layers of one colour (a body, a tongue reaching out of it and a thin wisp across it), each
@@ -76,27 +77,11 @@ const PLACES: Record<AuraPlace, readonly (readonly [string, string, string])[]> 
   ]
 }
 
-/** each layer's outline over one loop: organic, never a circle, never the same twice in a row */
+/** each layer's outline: organic, never a circle; it holds still so the blur is drawn once */
 const OUTLINES = [
-  [
-    '58% 42% 63% 37% / 41% 55% 45% 59%',
-    '38% 62% 44% 56% / 60% 38% 62% 40%',
-    '66% 34% 52% 48% / 36% 62% 38% 64%',
-    '45% 55% 35% 65% / 52% 44% 56% 48%',
-    '58% 42% 63% 37% / 41% 55% 45% 59%'
-  ],
-  [
-    '40% 60% 55% 45% / 62% 40% 60% 38%',
-    '65% 35% 40% 60% / 38% 62% 42% 58%',
-    '35% 65% 62% 38% / 55% 45% 35% 65%',
-    '40% 60% 55% 45% / 62% 40% 60% 38%'
-  ],
-  [
-    '50% 50% 70% 30% / 50% 30% 70% 50%',
-    '70% 30% 40% 60% / 30% 60% 40% 70%',
-    '35% 65% 60% 40% / 65% 40% 60% 35%',
-    '50% 50% 70% 30% / 50% 30% 70% 50%'
-  ]
+  '58% 42% 63% 37% / 41% 55% 45% 59%',
+  '40% 60% 55% 45% / 62% 40% 60% 38%',
+  '50% 50% 70% 30% / 50% 30% 70% 50%'
 ] as const
 
 /** each layer's lean, stretch and beat; each shape leans its own way and keeps its own time */
@@ -122,11 +107,17 @@ export function AuraGlow({
   strong?: boolean
   className?: string
 }) {
-  const reduced = useReducedMotion() ?? false
+  // the shapes move only while near the screen: off it, each would still repaint a large blur every frame.
+  // Each keeps one outline and moves by transform alone, so the browser blurs it once and moves the
+  // cached layer: morphing the outline made Firefox re-blur every shape on every frame.
+  const box = useRef<HTMLDivElement>(null)
+  const near = useInView(box, { margin: '200px 0px' })
+  const reduced = (useReducedMotion() ?? false) || !near
   const places = PLACES[at][shape] ?? PLACES[at][0] ?? []
   const fills = strong && at === 'middle' ? MIDDLE_STRONG : FILLS[at]
   return (
     <div
+      ref={box}
       aria-hidden='true'
       className={cn('pointer-events-none absolute inset-x-0 -inset-y-[30%] -z-10 dark:opacity-70', tone, className)}
     >
@@ -137,12 +128,12 @@ export function AuraGlow({
         return (
           <motion.div
             key={place}
-            className={cn('absolute blur-2xl', place, fills[i])}
-            initial={{ borderRadius: outline[0], rotate: rotate[0] }}
+            className={cn('absolute blur-2xl will-change-transform', place, fills[i])}
+            initial={{ borderRadius: outline, rotate: rotate[0] }}
             animate={
               reduced
-                ? { borderRadius: outline[0], rotate: rotate[0] }
-                : { borderRadius: [...outline], rotate, scaleX: [...move.scaleX], scaleY: [...move.scaleY] }
+                ? { borderRadius: outline, rotate: rotate[0] }
+                : { borderRadius: outline, rotate, scaleX: [...move.scaleX], scaleY: [...move.scaleY] }
             }
             transition={
               reduced

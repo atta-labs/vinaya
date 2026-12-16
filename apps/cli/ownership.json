@@ -13,6 +13,8 @@
       "stats",
       "eject",
       "doctrine",
+      "batch run",
+      "batch status",
       "task run",
       "task status",
       "task switch",
@@ -27,6 +29,7 @@
   },
   "files": {
     "human-command": [
+      "src/commands/batch.ts",
       "src/commands/demo.ts",
       "src/commands/doctor.ts",
       "src/commands/doctrine.ts",
@@ -48,6 +51,7 @@
     ],
     "command-line": [
       "src/index.ts",
+      "src/lib/batch-status.ts",
       "src/lib/log-destination.ts",
       "src/lib/output.ts",
       "src/lib/package-root.ts",

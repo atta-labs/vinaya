@@ -26,7 +26,7 @@ A merged or closed task stays on the board for one hour after that record, then 
 
 ## Where the picture comes from
 
-The board is read from the Log's OpenTelemetry records: a run's records say what the loop is doing, and the board holds nothing the records do not say. A task is known by the work reference its run's records carry, and a record that names none belongs to the task its run was first seen on. A fact no record carries is shown as unknown.
+The board is read from the Log's OpenTelemetry records: a run's records say what the loop is doing, and the board holds nothing the records do not say. A task is known by the work reference its run's records carry, and a record that names none belongs to the task its run was first seen on. A reference is a task number or an Issue qualified by the repository the record is stamped with (`owner/repo#N`); a vibe task's review run and session run carry the same qualified Issue and are one row, showing the title, reviewer models and exit its records recorded and nothing they do not. A fact no record carries is shown as unknown.
 
 Each round shows its seats: the Developer, code review, security, and any other seat by the name it was recorded under. A seat is **not started**, **working**, **done**, **changes requested**, **needs a person** or **no word back**, as its agent's records and its review verdict say.
 

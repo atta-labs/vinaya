@@ -31,6 +31,7 @@ import {
   checkIssueRationale,
   checkIntroducedCommandsCovered,
   checkIntroducedConfigKeysCovered,
+  checkSchemaAndConfigSplit,
   checkPinnedFileChecksDecided,
   checkDecisionsText,
   findCheckDecisions,
@@ -3506,6 +3507,48 @@ describe('checkIntroducedConfigKeysCovered', () => {
   })
 })
 
+describe('checkSchemaAndConfigSplit (the schema and its use)', () => {
+  const SCHEMA = [
+    'harness/kernel/config/schema/config-schema.ts',
+    'harness/processes/vinaya-strict/integration/config/compose.ts'
+  ]
+  const body = (pins: string) =>
+    issueBody({
+      boundary: `One change. Pinned files: ${pins}. Out: nothing else.`,
+      objectives: ['O1. The gate refuses the body.'],
+      partLines: ['Part 1 (O1) — the gate refuses the body.'],
+      in: 'harness/kernel/config',
+      out: 'apps/log-server'
+    })
+
+  it('schema and its use: refuses a Boundary pinning a schema file and the configuration file, naming both and the split', () => {
+    const result = checkSchemaAndConfigSplit(
+      body('`harness/processes/vinaya-strict/integration/config/compose.ts`, `vinaya.config.json`'),
+      SCHEMA
+    )
+    expect(result.status).toBe('fail')
+    expect(result.errors).toHaveLength(1)
+    expect(result.errors[0]).toContain('harness/processes/vinaya-strict/integration/config/compose.ts')
+    expect(result.errors[0]).toContain('vinaya.config.json')
+    expect(result.errors[0]).toContain('follow-up task that depends on the first')
+  })
+
+  it('schema and its use: passes a schema file alone and the configuration file alone', () => {
+    expect(checkSchemaAndConfigSplit(body('`harness/kernel/config/schema/config-schema.ts`'), SCHEMA).status).toBe(
+      'pass'
+    )
+    expect(checkSchemaAndConfigSplit(body('`vinaya.config.json`'), SCHEMA).status).toBe('pass')
+  })
+
+  it('schema and its use: compares exact paths, so a fixture named like the configuration file is not it', () => {
+    const result = checkSchemaAndConfigSplit(
+      body('`harness/kernel/config/schema/config-schema.ts`, `tests/fixtures/vinaya.config.json`'),
+      SCHEMA
+    )
+    expect(result.status).toBe('pass')
+  })
+})
+
 describe('boundaryPinnedFiles', () => {
   it('returns the file-shaped paths the Boundary pins, and never one its `Out:` clause disclaims', () => {
     const body = issueBody({
@@ -3532,6 +3575,18 @@ describe('boundaryPinnedFiles', () => {
       out: '—'
     })
     expect(boundaryPinnedFiles(body)).toEqual(['src/cart.ts', 'README.md', 'package.json'])
+  })
+
+  it('pins a path whose segment is a parenthesised route group, and reads no call in backticks as a path', () => {
+    const body = issueBody({
+      boundary:
+        'In: the glow, beside `render()`. Pinned files: `apps/web/src/app/(site)/_components/Glow.tsx`. Out: `apps/web/src/app/(docs)/page.tsx`.',
+      objectives: ['O1. The glow holds one outline.'],
+      partLines: ['Part 1 (O1) — the glow holds one outline.'],
+      in: 'apps/web/src',
+      out: '—'
+    })
+    expect(boundaryPinnedFiles(body)).toEqual(['apps/web/src/app/(site)/_components/Glow.tsx'])
   })
 })
 

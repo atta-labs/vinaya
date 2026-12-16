@@ -24,19 +24,50 @@ export const CORPUS_REL = 'harness/processes/vinaya-strict/fixtures/dev-review-e
 /** The package-compatibility snapshot the `package-compat-snapshot` generator writes. */
 export const PACKAGE_SNAPSHOT_REL = 'scripts/package-compat/snapshot.json'
 
+/** The recorded configuration golden the `config-golden` generator writes. */
+export const CONFIG_GOLDEN_SNAPSHOT_REL =
+  'harness/processes/vinaya-strict/integration/config/fixtures/config-golden/snapshot.json'
+
+/** The program that renders the configuration golden over an extracted tree. */
+export const CONFIG_GOLDEN_PROGRAM_REL = 'harness/processes/vinaya-strict/integration/config/config-golden.ts'
+
 /** This module is every generator's shared code; a branch that edits it earns no exemption (see `verifyBranchGeneratedOutputs`). */
 export const GENERATOR_CODE_PATHS: readonly string[] = [
   'harness/processes/vinaya-strict/tools/task-contract/generated-output.ts'
 ]
 
 /**
+ * The helper programs this module loads into its own process, as the default branch holds them. The Surface check
+ * writes exactly these, read from a git object of the default branch, beside the verifier it loads from scratch, in
+ * the same relative layout as the repository, so `repositoryRoot()` finds them there.
+ */
+export const TRUSTED_HELPER_SOURCES: readonly string[] = [
+  'scripts/package-compat/facts.ts',
+  'scripts/vinaya-checks/process-version-bump.ts'
+]
+
+/**
  * The code only one generator runs, beyond the shared module. A branch that edits any of it earns no exemption for
  * that generator's output, and the other generators keep theirs: a path, or a folder whose whole tree must match.
+ * A registered output path never counts as code, so one generator's own committed output cannot withdraw another's
+ * exemption.
  */
 export const GENERATOR_OWN_CODE_PATHS: Readonly<Record<string, readonly string[]>> = {
   'managed-files': ['apps/cli/src', 'harness/processes/vinaya-strict/integration'],
   'process-version': ['scripts/vinaya-checks/process-version-bump.ts'],
-  'package-compat-snapshot': ['scripts/package-compat/facts.ts']
+  'package-compat-snapshot': ['scripts/package-compat/facts.ts'],
+  // The renderer and everything its configuration module imports, plus the formatter rules the snapshot is written by.
+  'config-golden': [
+    CONFIG_GOLDEN_PROGRAM_REL,
+    'harness/processes/vinaya-strict/integration/config/compose.ts',
+    'harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts',
+    'harness/processes/vinaya-strict/integration/claude-command-emitter.ts',
+    'harness/processes/vinaya-strict/integration/gemini-command-emitter.ts',
+    'harness/processes/vinaya-strict/tools',
+    'apps/cli/src/lib',
+    'harness/kernel',
+    'biome.json'
+  ]
 }
 
 /**
@@ -93,7 +124,12 @@ export const GENERATED_OUTPUT_TRAILER = 'Vinaya-Generated-Output'
 /** The commit header of the controller's generated commit. */
 export const GENERATED_OUTPUT_HEADER = 'Chore(engine): Regenerate controller-generated outputs'
 
-export type GeneratorId = 'managed-files' | 'process-version' | 'package-compat-snapshot' | 'loop-scenario-baseline'
+export type GeneratorId =
+  | 'managed-files'
+  | 'process-version'
+  | 'package-compat-snapshot'
+  | 'config-golden'
+  | 'loop-scenario-baseline'
 
 /**
  * The generator identities this controller knows, in the order the controller runs them: each one runs over the
@@ -105,6 +141,7 @@ export const BUILT_IN_GENERATORS: Readonly<Record<GeneratorId, { outputs: readon
   'managed-files': { outputs: [], configured: true },
   'process-version': { outputs: [PROCESS_FILE] },
   'package-compat-snapshot': { outputs: [PACKAGE_SNAPSHOT_REL] },
+  'config-golden': { outputs: [CONFIG_GOLDEN_SNAPSHOT_REL] },
   'loop-scenario-baseline': { outputs: [CORPUS_REL] }
 }
 
@@ -181,6 +218,8 @@ export interface GeneratedOutputHistory {
   changedPaths(sha: string, parent: string): string[] | null
   entry(rev: string, path: string): TreeEntry | null
   bytes(rev: string, path: string): Buffer | null
+  /** Every file path `rev` tracks, in git's own order, or `null` when it cannot be read. */
+  trackedPaths?(rev: string): string[] | null
 }
 
 export function createGitHistory(cwd: string): GeneratedOutputHistory {
@@ -222,6 +261,10 @@ export function createGitHistory(cwd: string): GeneratedOutputHistory {
     },
     bytes(rev, path) {
       return run(['cat-file', 'blob', `${rev}:${path}`])
+    },
+    trackedPaths(rev) {
+      const out = run(['ls-tree', '-r', '-z', '--name-only', rev])
+      return out === null ? null : out.toString('utf8').split('\0').filter(Boolean)
     }
   }
 }
@@ -254,6 +297,8 @@ export type GeneratorContext = {
   changedSinceBase: () => string[] | null
   /** Extracts the pinned tree into an empty folder, with the dependency folder linked in. */
   extractTree: (destination: string) => void
+  /** Every path the pinned tree tracks, or `null` when git cannot say; the extracted tree holds no git folder to ask. */
+  trackedPaths?: () => string[] | null
   /** Replaces the `bun` program run over an extracted tree; tests inject a counting stand-in. */
   runProgram?: (cwd: string, args: string[], timeoutMs: number) => { ok: boolean; output: string }
   /** Said by the generator once it knows whether its trigger fired. */
@@ -289,6 +334,7 @@ export function gitGeneratorContext(cwd: string, rev: string, base: string | nul
     readBase: (path) => (base === null ? null : history.bytes(base, path)),
     changedSinceBase: () => (base === null ? null : history.changedPaths(rev, base)),
     trigger: () => {},
+    trackedPaths: () => history.trackedPaths?.(rev) ?? null,
     extractTree: (destination) => {
       mkdirSync(destination, { recursive: true })
       const archive = execFileSync('git', ['archive', '--format=tar', rev], {
@@ -331,6 +377,14 @@ function runBun(cwd: string, args: string[], timeoutMs: number): { ok: boolean; 
 /** Bounds on the programs a generator runs over an extracted tree. */
 export const MANAGED_FILES_TIMEOUT_MS = 5 * 60_000
 export const PACKAGE_COMPAT_TIMEOUT_MS = 20 * 60_000
+export const CONFIG_GOLDEN_TIMEOUT_MS = 5 * 60_000
+
+/**
+ * The time the registered Surface check may spend replaying generated commits: every generator runs twice per
+ * proof, each bounded by its own program timeout, and five minutes cover extraction, process start and cleanup.
+ */
+export const GENERATED_OUTPUT_REPLAY_BUDGET_MS =
+  2 * (MANAGED_FILES_TIMEOUT_MS + PACKAGE_COMPAT_TIMEOUT_MS + CONFIG_GOLDEN_TIMEOUT_MS) + 5 * 60_000
 
 type PackageCompatFacts = {
   compatTrigger: (input: {
@@ -433,6 +487,32 @@ function processVersionOutputs(readAt: (path: string) => Buffer | null, context:
       : 'no governed file changed, or the version already rose'
   )
   return next === headText ? new Map<string, Buffer>() : new Map([[PROCESS_FILE, Buffer.from(next)]])
+}
+
+/** The configuration paths of a tree's tracked files: the only ones the golden renderer reads (same rule as the renderer's own). */
+const isTrackedConfigFile = (path: string): boolean => /(^|\/)vinaya\.config[^/]*\.json$/.test(path)
+
+/** The configuration golden, rendered by the tree's own renderer over the pinned tree's tracked configuration paths. */
+function configGoldenOutputs(readAt: (path: string) => Buffer | null, scratch: string, context: GeneratorContext) {
+  const tracked = context.trackedPaths?.() ?? null
+  if (tracked === null) {
+    context.trigger(false, 'the tracked paths of the pinned tree could not be read')
+    return new Map<string, Buffer>()
+  }
+  const configs = tracked.filter(isTrackedConfigFile).sort()
+  context.trigger(true, `the golden is rendered over ${configs.length} tracked configuration files`)
+  const tree = join(scratch, 'tree')
+  context.extractTree(tree)
+  assertNoEscapingLinks(tree)
+  const args = [CONFIG_GOLDEN_PROGRAM_REL, '--root', tree]
+  for (const path of configs) args.push('--tracked', path)
+  const run = (context.runProgram ?? runBun)(tree, args, CONFIG_GOLDEN_TIMEOUT_MS)
+  if (!run.ok) throw new Error(`the configuration golden writer failed: ${run.output.slice(-2000)}`)
+  assertNoEscapingLinks(tree)
+  const changed = changedAgainstPinned(tree, readAt)
+  const stray = changed.filter((path) => path !== CONFIG_GOLDEN_SNAPSHOT_REL)
+  if (stray.length > 0) throw new Error(`the configuration golden writer changed ${stray.join(', ')}`)
+  return readOutputs(tree, [CONFIG_GOLDEN_SNAPSHOT_REL])
 }
 
 /** The package snapshot, regenerated by the package-compatibility program only when its inputs changed. */
@@ -554,6 +634,7 @@ export function runBuiltInGenerator(
     if (id === 'managed-files') return observed(managedFilesOutputs(readAt, scratch, observing))
     if (id === 'process-version') return observed(processVersionOutputs(readAt, observing))
     if (id === 'package-compat-snapshot') return observed(packageSnapshotOutputs(readAt, scratch, observing))
+    if (id === 'config-golden') return observed(configGoldenOutputs(readAt, scratch, observing))
     if (id === 'loop-scenario-baseline') {
       const corpus = readAt(CORPUS_REL)
       if (corpus === null) return { ok: false, reason: `\`${CORPUS_REL}\` is not in the pinned tree` }
@@ -956,6 +1037,22 @@ export function trustedlyGenerated(cwd: string, refs: readonly string[], path: s
   return false
 }
 
+/** A program runner that never starts past `deadlineMs` and never runs beyond it; the refusal names the spent budget. */
+function boundedProgram(
+  run: NonNullable<GeneratorContext['runProgram']>,
+  deadlineMs: number | undefined
+): NonNullable<GeneratorContext['runProgram']> {
+  if (deadlineMs === undefined) return run
+  return (cwd, args, timeoutMs) => {
+    const left = deadlineMs - Date.now()
+    if (left <= 0) return { ok: false, output: 'the replay budget of the generated-output check is spent' }
+    const result = run(cwd, args, Math.min(timeoutMs, left))
+    return result.ok || Date.now() < deadlineMs
+      ? result
+      : { ok: false, output: `the replay budget of the generated-output check ran out: ${result.output.slice(-500)}` }
+  }
+}
+
 /**
  * The verified generated paths of the branch checked out in `cwd`, measured
  * from its merge base with `baseRef` and judged by `baseRef`'s own
@@ -969,6 +1066,8 @@ export function verifyBranchGeneratedOutputs(input: {
   scratchParent?: string
   /** Replaces the `bun` program a generator runs over an extracted tree; tests stand in for the installer and the package writer. */
   runProgram?: GeneratorContext['runProgram']
+  /** The moment (epoch milliseconds) the replay must end by; a program started later, or running past it, is refused. */
+  deadlineMs?: number
 }): VerifiedGeneratedOutputs {
   const none: VerifiedGeneratedOutputs = { exempt: new Set(), refusals: [] }
   const history = createGitHistory(input.cwd)
@@ -977,13 +1076,13 @@ export function verifyBranchGeneratedOutputs(input: {
   if (parsed === null || !parsed.ok) return none
   const head = input.head ?? 'HEAD'
   // The generator that decides the exemption runs from this checkout; it is trusted only
-  // when the branch left its code exactly as the default branch holds it.
-  const unchanged = (codePath: string): boolean => {
-    const atBase = history.entry(input.baseRef, codePath)
-    const atHead = history.entry(head, codePath)
-    if (atBase === null && atHead === null) return true
-    return atBase !== null && atHead !== null && atBase.oid === atHead.oid
-  }
+  // when the branch left its code exactly as the default branch holds it. A registered output is generated, not
+  // code, so it never counts as a change to code that lives in the same folder.
+  const registered = new Set<string>(Object.values(parsed.value).flatMap((paths) => paths ?? []))
+  const differing = history.changedPaths(head, input.baseRef)
+  if (differing === null) return none
+  const unchanged = (codePath: string): boolean =>
+    !differing.some((path) => (path === codePath || path.startsWith(`${codePath}/`)) && !registered.has(path))
   if (!GENERATOR_CODE_PATHS.every(unchanged)) return none
   // Each generator also runs code only it uses; a branch that edited that earns no exemption for that
   // generator's output alone.
@@ -1001,7 +1100,9 @@ export function verifyBranchGeneratedOutputs(input: {
     history,
     context: (parent) => ({
       ...gitGeneratorContext(input.cwd, parent, mergeBase),
-      ...(input.runProgram ? { runProgram: input.runProgram } : {})
+      ...(input.runProgram || input.deadlineMs !== undefined
+        ? { runProgram: boundedProgram(input.runProgram ?? runBun, input.deadlineMs) }
+        : {})
     }),
     ...(input.evidence ? { evidence: input.evidence } : {}),
     ...(input.scratchParent ? { scratchParent: input.scratchParent } : {})

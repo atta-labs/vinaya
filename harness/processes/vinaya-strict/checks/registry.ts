@@ -4,6 +4,7 @@ import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cliPackageRoot } from '../../../../apps/cli/src/lib/package-root.js'
 import { DOCTRINE_REPO_PATHS } from '../tools/doctrine/doctrine-map'
+import { GENERATED_OUTPUT_REPLAY_BUDGET_MS } from '../tools/task-contract/generated-output'
 import type { CheckSpec } from '@harness/kernel/gates/checks/contract'
 
 // `cliPackageRoot()` walks up to the nearest `package.json`
@@ -352,7 +353,9 @@ const REGISTRY: ReadonlyArray<readonly [CheckSpec, CoreCheckRing]> = [
       name: 'surface-scope',
       run: bin('check-surface-scope'),
       scope: 'diff',
-      timeoutMs: 15_000,
+      // Covers the generated-output replay: every generator run twice at its own program timeout, plus startup and
+      // cleanup. The check ends its replay before this budget does and prints why.
+      timeoutMs: GENERATED_OUTPUT_REPLAY_BUDGET_MS,
       // Reads the pull request body's `VINAYA:BEYOND-SURFACE` record, which
       // exists only once the pull request is open — the local hooks skip it.
       // See `CheckSpec.requiresOpenPr`'s doc comment.

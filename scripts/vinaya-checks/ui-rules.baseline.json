@@ -17,9 +17,6 @@
       "arbitrary radius": 1,
       "arbitrary spacing": 7
     },
-    "apps/vinaya-portal/src/app/(site)/_components/landing/ZeroLockInSection.tsx": {
-      "arbitrary spacing": 1
-    },
     "apps/vinaya-portal/src/app/(site)/_components/menu-previews.tsx": {
       "arbitrary font size": 1
     },
