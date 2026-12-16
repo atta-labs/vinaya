@@ -7,6 +7,8 @@ import {
   type BatchControllerDeps,
   createBatchController,
   createBatchStartHandler,
+  createForgeReaders,
+  type ForgeCommands,
   type ForgeTaskReading,
   OUTSIDE_RUN_DETAIL,
   pullRequestStateOf,
@@ -539,5 +541,153 @@ describe('Engine-shaped control store', () => {
 
   test('the same store at the required CI stage reads running and merges nothing', async () => {
     expect(await tickOver('required_ci')).toEqual({ kind: 'running', merged: [] })
+  })
+})
+
+describe('the default code host readers', () => {
+  type Facts = {
+    pullRequests: Record<string, { state: string; number: number; isCrossRepository?: boolean }[]>
+    issues: Record<number, { state: string; stateReason: string | null }>
+  }
+
+  function fakeCommands(facts: Facts) {
+    const calls: string[][] = []
+    const commands: ForgeCommands = {
+      gh: async (args) => {
+        calls.push(args)
+        const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+        const branch = (index: number) => args.find((arg) => arg.startsWith(`b${index}=`))?.slice(`b${index}=`.length)
+        const repository: Record<string, unknown> = {}
+        for (const match of query.matchAll(/p(\d+): pullRequests/g)) {
+          repository[`p${match[1]}`] = { nodes: facts.pullRequests[branch(Number(match[1])) ?? ''] ?? [] }
+        }
+        for (const match of query.matchAll(/i(\d+): issue\(number: (\d+)\)/g)) {
+          repository[`i${match[1]}`] = facts.issues[Number(match[2])] ?? null
+        }
+        return JSON.stringify({ data: { repository } })
+      },
+      listBranches: () => `abc\trefs/heads/task/${tranche}/1\n`
+    }
+    return { commands, calls }
+  }
+
+  const graphql = (calls: string[][]) => calls.filter((args) => args[0] === 'api' && args[1] === 'graphql')
+
+  function batchWithOutside() {
+    return recordBatch(runtimeDir, repo, { tranche, agent: 'claude', capacity: 2 }, [
+      { id: '1', issue: 101, dependsOn: ['#500'], conflictsWith: [] },
+      { id: '2', issue: 102, dependsOn: ['#501'], conflictsWith: ['#500'] },
+      { id: '3', issue: 103, dependsOn: [], conflictsWith: [] },
+      { id: '9', issue: 9_000_009, dependsOn: ['1'], conflictsWith: [] }
+    ])
+  }
+
+  const branch = (id: string) => `task/${tranche}/${id}`
+
+  test('one snapshot of four tasks and two outside Issues makes one request, and a settled one makes none', async () => {
+    const batch = batchWithOutside()
+    const { commands, calls } = fakeCommands({
+      pullRequests: {
+        [branch('1')]: [{ state: 'MERGED', number: 11 }],
+        [branch('2')]: [{ state: 'OPEN', number: 12 }],
+        [branch('3')]: [
+          { state: 'CLOSED', number: 13 },
+          { state: 'MERGED', number: 14, isCrossRepository: true }
+        ]
+      },
+      issues: {
+        101: { state: 'CLOSED', stateReason: 'COMPLETED' },
+        102: { state: 'OPEN', stateReason: null },
+        103: { state: 'CLOSED', stateReason: 'NOT_PLANNED' },
+        9000009: { state: 'OPEN', stateReason: null },
+        500: { state: 'CLOSED', stateReason: 'COMPLETED' },
+        501: { state: 'CLOSED', stateReason: 'NOT_PLANNED' }
+      }
+    })
+    const readers = createForgeReaders(repo, commands)
+    const forge = await readers.readForge(batch, batch.tasks)
+    expect(graphql(calls)).toHaveLength(1)
+    expect(forge.get('1')).toEqual({
+      pullRequest: 'merged',
+      openPullRequest: null,
+      mergedPullRequest: 11,
+      remoteBranch: true
+    })
+    expect(forge.get('2')).toMatchObject({ pullRequest: 'open', openPullRequest: 12, remoteBranch: false })
+    expect(forge.get('3')).toMatchObject({ pullRequest: 'closed', mergedPullRequest: null })
+    expect(forge.get('9')).toMatchObject({ pullRequest: 'none' })
+    expect(await readers.readNotPlanned(103)).toBe(true)
+    expect(await readers.readNotPlanned(102)).toBe(false)
+    expect(await readers.readNotPlanned(101)).toBe(false)
+    expect(await readers.readOutsideMerged(500)).toBe(true)
+    expect(await readers.readOutsideMerged(501)).toBe(false)
+    expect(calls).toHaveLength(1)
+
+    // Task 1 stays merged and outside Issue 500 stays completed without being asked again.
+    const next = await readers.readForge(batch, batch.tasks)
+    expect(graphql(calls)).toHaveLength(2)
+    const query = graphql(calls)[1]?.find((arg) => arg.startsWith('query=')) ?? ''
+    expect(query).not.toContain('issue(number: 101)')
+    expect(query).not.toContain('issue(number: 500)')
+    expect(query).toContain('issue(number: 501)')
+    expect(next.get('1')?.mergedPullRequest).toBe(11)
+  })
+
+  test('a snapshot with every task merged and every outside Issue completed makes no request', async () => {
+    const batch = batchWithOutside()
+    const merged = Object.fromEntries(
+      batch.tasks.map((task, index) => [branch(task.id), [{ state: 'MERGED', number: 20 + index }]])
+    )
+    const { commands, calls } = fakeCommands({
+      pullRequests: merged,
+      issues: { 500: { state: 'CLOSED', stateReason: 'COMPLETED' }, 501: { state: 'CLOSED', stateReason: 'COMPLETED' } }
+    })
+    const readers = createForgeReaders(repo, commands)
+    await readers.readForge(batch, batch.tasks)
+    expect(graphql(calls)).toHaveLength(1)
+    const again = await readers.readForge(batch, batch.tasks)
+    expect(await readers.readOutsideMerged(500)).toBe(true)
+    expect(await readers.readOutsideMerged(501)).toBe(true)
+    expect(calls).toHaveLength(1)
+    expect([...again.values()].every((reading) => reading.pullRequest === 'merged')).toBe(true)
+  })
+
+  test('an open pull request and an open Issue are asked about again, and a reopened task reads open', async () => {
+    const batch = batchWithOutside()
+    const facts: Facts = {
+      pullRequests: { [branch('2')]: [{ state: 'CLOSED', number: 12 }] },
+      issues: { 500: { state: 'OPEN', stateReason: null }, 501: { state: 'OPEN', stateReason: null } }
+    }
+    const { commands, calls } = fakeCommands(facts)
+    const readers = createForgeReaders(repo, commands)
+    expect((await readers.readForge(batch, batch.tasks)).get('2')?.pullRequest).toBe('closed')
+    facts.pullRequests[branch('2')] = [
+      { state: 'CLOSED', number: 12 },
+      { state: 'OPEN', number: 15 }
+    ]
+    expect((await readers.readForge(batch, batch.tasks)).get('2')).toMatchObject({
+      pullRequest: 'open',
+      openPullRequest: 15
+    })
+    expect(graphql(calls)).toHaveLength(2)
+  })
+
+  test('an Issue the answer does not hold is read on its own, and a failed request rejects', async () => {
+    const batch = batchWithOutside()
+    const { commands, calls } = fakeCommands({ pullRequests: {}, issues: {} })
+    const readers = createForgeReaders(repo, {
+      ...commands,
+      gh: async (args) =>
+        args[0] === 'issue' ? JSON.stringify({ state: 'CLOSED', stateReason: 'COMPLETED' }) : commands.gh(args)
+    })
+    expect(await readers.readOutsideMerged(777)).toBe(true)
+    expect(calls).toHaveLength(0)
+    const failing = createForgeReaders(repo, {
+      ...commands,
+      gh: async () => {
+        throw new Error('GraphQL: API rate limit already exceeded')
+      }
+    })
+    await expect(failing.readForge(batch, batch.tasks)).rejects.toThrow('rate limit')
   })
 })
