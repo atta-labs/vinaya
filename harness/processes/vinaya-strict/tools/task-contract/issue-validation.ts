@@ -2110,8 +2110,12 @@ export function checkDocsWithinSurface(
   return { status: errors.length > 0 ? 'fail' : 'pass', errors }
 }
 
-/** A backticked repo-path token — at least two `/`-separated segments, so a bare identifier or filename in backticks (`` `log()` ``, `` `foo.ts` ``) never matches. Never a URL (filtered by the caller). */
-const RATIONALE_PATH_RE_GLOBAL = /`([\w.@-]+(?:\/[\w.@-]+)+)`/g
+/**
+ * A backticked repo-path token — at least two `/`-separated segments, so a bare identifier or filename in backticks
+ * (`` `log()` ``, `` `foo.ts` ``) never matches. A whole segment may be wrapped in parentheses, as a Next.js route
+ * group is, such as (site). Never a URL (filtered by the caller).
+ */
+const RATIONALE_PATH_RE_GLOBAL = /`((?:\([\w.@-]+\)|[\w.@-]+)(?:\/(?:\([\w.@-]+\)|[\w.@-]+))+)`/g
 
 /** How many leading `/`-separated segments two paths/globs share — the "nearest" ranking O4's message uses. A trailing `/**`/`/*` is stripped from the glob side first so `packages/core/**` compares as `packages/core`. */
 function sharedLeadingSegments(path: string, glob: string): number {

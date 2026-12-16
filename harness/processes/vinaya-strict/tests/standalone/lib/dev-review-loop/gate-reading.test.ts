@@ -35,6 +35,7 @@ import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/u
 import {
   checkPremiseAtHead,
   judgeCiConclusion,
+  onlyBodyChecksFail,
   pollMergeableState,
   readPublishedPullRequest,
   renderConflictPrompt,
@@ -108,6 +109,52 @@ function runGateReading(
     'gate-reading bun -e'
   )
 }
+
+describe('body checks: failing check runs name the workflow that owns their check suite', () => {
+  const BODY_PATH = '.github/workflows/vinaya-body-checks.yml'
+  const body = (extra: object = {}) => ({ name: 'pr-body', id: 1, startedAt: null, workflowPath: BODY_PATH, ...extra })
+
+  it('a failing check run carries the workflow file of the workflow run that owns its check suite', () => {
+    const dir = tempDir('vinaya-gh-body-owner-')
+    writeFakeGh(
+      dir,
+      `
+if [ "$1" = "api" ]; then
+  case "$2" in
+    *actions/runs/*/jobs*) exit 0 ;;
+    *actions/runs*)
+      printf '%s\\n' '{"id":50,"name":"body","path":"${BODY_PATH}","check_suite_id":900,"status":"completed","conclusion":"failure","created_at":"2026-12-16T10:00:00Z"}'
+      printf '%s\\n' '{"id":51,"name":"ci","path":".github/workflows/ci.yml","check_suite_id":901,"status":"completed","conclusion":"success","created_at":"2026-12-16T10:00:00Z"}'
+      exit 0 ;;
+  esac
+  printf '%s\\n' '{"id":1,"name":"pr-body","status":"completed","conclusion":"failure","started_at":"2026-12-16T10:00:00Z","check_suite_id":900}'
+  printf '%s\\n' '{"id":2,"name":"app-check","status":"completed","conclusion":"failure","started_at":"2026-12-16T10:00:00Z","check_suite_id":777}'
+  exit 0
+fi
+exit 1
+`
+    )
+    const r = runGateReading(dir, `console.log(JSON.stringify(fetchFailingCheckRuns(${JSON.stringify(HEAD)})))`)
+    expect(r.stderr).toBe('')
+    const runs = JSON.parse(r.stdout.trim()) as Array<Record<string, unknown>>
+    expect(runs.find((x) => x.name === 'pr-body')?.workflowPath).toBe(BODY_PATH)
+    expect(runs.find((x) => x.name === 'app-check')).toEqual({
+      name: 'app-check',
+      id: 2,
+      startedAt: '2026-12-16T10:00:00Z'
+    })
+  })
+
+  it('the predicate holds only for a non-empty list of body-checks jobs', () => {
+    const other = { name: 'x', id: 3, startedAt: null, workflowPath: '.github/workflows/ci.yml' }
+    expect(onlyBodyChecksFail([])).toBe(false)
+    expect(onlyBodyChecksFail([body()])).toBe(true)
+    expect(onlyBodyChecksFail([body(), body({ id: 2, name: 'other-body-job' })])).toBe(true)
+    expect(onlyBodyChecksFail([body(), other])).toBe(false)
+    expect(onlyBodyChecksFail([body(), { name: 'x', id: 3, startedAt: null }])).toBe(false)
+    expect(onlyBodyChecksFail([body({ detail: 'workflow body run 5 ended failure' })])).toBe(false)
+  })
+})
 
 describe('fetchMechanicalCheckRuns dedupe — O3 (#595): newest started_at wins, not the highest id', () => {
   it('an older-id, newer-started_at success wins over an older-started_at failure', () => {

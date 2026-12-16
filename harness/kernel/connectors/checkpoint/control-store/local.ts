@@ -1432,7 +1432,7 @@ function sameEscalationInstance(a: EscalationInput, b: EscalationInput): boolean
 }
 
 /** Bounds the disambiguating-suffix probe below — real collisions never approach this; exists so a pathological repeated-collision case fails loudly rather than spinning forever. */
-const MAX_ESCALATION_COLLISION_ATTEMPTS = 8
+const MAX_ESCALATION_COLLISION_ATTEMPTS = 32
 
 /**
  * Refuses (`StaleEpochWriteError`) unless `epoch` is still the task's
@@ -1477,9 +1477,12 @@ function writeEscalationHeld(
   assertCurrentEpoch(deps, task, epoch)
   const canonicalId = input.escalationId
   const existing = readEscalation(deps, task, canonicalId)
-  if (existing.status !== 'ok' || sameEscalationInstance(existing.value, input)) {
+  // A resolution already consumed for an id means the pause that id named is over: a pause raised again, even with
+  // every field identical, is a new instance and never reuses an id whose decision is spent.
+  const resolved = (id: string): boolean => readResolution(deps, task, id).status !== 'absent'
+  if (!resolved(canonicalId) && (existing.status !== 'ok' || sameEscalationInstance(existing.value, input))) {
     // Absent, corrupt (healed by overwrite), or a genuine rerun of the
-    // identical instance — safe to (re)write at the canonical key.
+    // identical, still-unresolved instance — safe to (re)write at the canonical key.
     const record: EscalationRecord = { version: 1, kind: 'escalation', task, ...input }
     atomicWriteFile(escalationPath(deps.root(), task, canonicalId), JSON.stringify(record), deps.root())
     return record
@@ -1494,7 +1497,8 @@ function writeEscalationHeld(
     )
     if (result.created) return record
     const there = readEscalation(deps, task, candidateId)
-    if (there.status === 'ok' && sameEscalationInstance(there.value, input)) return there.value
+    if (there.status === 'ok' && sameEscalationInstance(there.value, input) && !resolved(candidateId))
+      return there.value
     // Slot taken by yet another distinct instance — try the next suffix.
   }
   throw new Error(

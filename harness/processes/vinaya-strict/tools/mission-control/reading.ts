@@ -623,9 +623,21 @@ function strings(value: unknown): string[] {
 /** The task a record belongs to: the work reference it is stamped with, else the task its run was first seen on. */
 function taskOfRecord(picture: Picture, record: OtelRecord): number | null {
   const ref = text(record.attributes[A.workRef])
-  const match = ref === null ? null : /^#?(\d+)$/.exec(ref)
-  if (match) return Number(match[1])
+  const match = ref === null ? null : /^(?:([^#\s/]+\/[^#\s/]+)#|#)?([1-9]\d*)$/.exec(ref)
+  if (match) {
+    // A qualified Issue reads only for the repository the record is stamped with; any other repository's is no task here.
+    const repository = text(record.resource[A.repository])
+    if (match[1] !== undefined && (repository === null || repository.toLowerCase() !== match[1].toLowerCase())) {
+      return null
+    }
+    return Number(match[2])
+  }
   return picture.loops[record.traceId] ?? null
+}
+
+/** Whether the record belongs to vibe work: its run's flow, or the workflow its session was marked with. */
+function isVibeRecord(record: OtelRecord): boolean {
+  return record.resource[A.flowId] === 'vibe' || record.attributes[A.workflowName] === 'vibe'
 }
 
 function changeNumber(value: unknown): number | null {
@@ -1220,7 +1232,14 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
     return read
   }
   let task = known ?? newTask(id, event.receivedAt)
-  if (record.name === E.runStarted && task.loopIds.length > 0 && !task.loopIds.includes(record.traceId)) {
+  // A run started on another trace begins the task over. A vibe task's review and session runs are traces of one task,
+  // so a start of either joins what the other recorded (its pull request, its merge) and never begins it over.
+  if (
+    record.name === E.runStarted &&
+    task.loopIds.length > 0 &&
+    !task.loopIds.includes(record.traceId) &&
+    !isVibeRecord(record)
+  ) {
     task = freshRun(task)
   }
   task = { ...task, lastSign: Math.max(task.lastSign, event.receivedAt) }
