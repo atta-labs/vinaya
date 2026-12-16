@@ -1008,7 +1008,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'factoryMode',
     type: 'boolean (optional)',
     semantics: [
-      "Lets a batch merge a task's pull request itself, once the code host reports it mergeable and clean at the head the run published, its required checks are green, the newest code review approves and the newest security review passes that head, and no Principal ruling is newer than the publication. Absent means off: the batch shows the task as ready to merge and merges nothing, then continues when a person merges. Read from the default branch's configuration only, so a pull request cannot turn it on for itself. The changesets release pull request is never merged by a batch."
+      "Lets a batch merge a task's pull request itself, once the code host reports it mergeable and clean or unstable at the head the run published, every check and commit status the code host requires for it has completed passing and every other check is only queued, in progress or cancelled before a step ran (a failure, a time-out or a cancellation after a step blocks, and so does the Principal's test plan wait while it holds), the newest code review approves and the newest security review passes that head, and no Principal ruling is newer than the publication. Absent means off: the batch shows the task as ready to merge and merges nothing, then continues when a person merges. Read from the default branch's configuration only, so a pull request cannot turn it on for itself. The changesets release pull request is never merged by a batch."
     ],
     example: `{ "factoryMode": true }`
   },

@@ -91,6 +91,22 @@ function cleanReading(overrides: Partial<MergeReading> = {}): MergeReading {
     mergeable: 'MERGEABLE',
     mergeState: 'CLEAN',
     facts: { head: HEAD, ci: 'green', gate: 'green', codeReview: 'APPROVE', security: 'PASS' },
+    checks: {
+      head: HEAD,
+      runs: [
+        {
+          name: 'unit',
+          required: true,
+          status: 'COMPLETED',
+          conclusion: 'SUCCESS',
+          stepCount: 4,
+          checkSuiteId: 1,
+          startedAt: '2026-01-01T00:00:00Z'
+        }
+      ],
+      statuses: []
+    },
+    workflowRuns: [],
     unconsumedSendBack: false,
     rulingAfterPublication: false,
     ...overrides

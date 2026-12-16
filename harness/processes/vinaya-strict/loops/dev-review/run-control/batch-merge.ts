@@ -19,7 +19,11 @@ import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { unconsumedSendBackOf } from '../review-gate-input'
 import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
 import type { BatchTask } from './batch-record'
-import type { RestWorkflowRun } from '../standalone/dev-review-loop/gate-reading.js'
+import {
+  FAILED_WORKFLOW_CONCLUSIONS,
+  latestMechanicalWorkflowRuns,
+  type RestWorkflowRun
+} from '../standalone/dev-review-loop/gate-reading.js'
 import { type PrComment, readTaskPrFacts, type TaskPrFacts } from './pr-facts'
 
 /**
@@ -30,6 +34,38 @@ import { type PrComment, readTaskPrFacts, type TaskPrFacts } from './pr-facts'
  * is on and every condition holds. A reading that cannot be made or a state that is not yet settled is a wait
  * for the next tick, never a merge.
  */
+
+/** One check run on the head, as the merge judgement reads it. */
+export type MergeCheckRun = {
+  name: string
+  /** Whether the code host requires this check for this pull request. */
+  required: boolean
+  /** The check run's status word, upper case: `QUEUED`, `IN_PROGRESS`, `COMPLETED` and the others. */
+  status: string
+  /** The conclusion word, upper case, or `null` while it has none. */
+  conclusion: string | null
+  /** How many steps the check run ran. */
+  stepCount: number
+  /** The check suite the run belongs to, matched to a workflow run's own suite. */
+  checkSuiteId: number | null
+  startedAt: string | null
+}
+
+/** One commit status on the head, as the merge judgement reads it. */
+export type MergeCommitStatus = {
+  context: string
+  required: boolean
+  /** `SUCCESS`, `PENDING`, `EXPECTED`, `ERROR` or `FAILURE`. */
+  state: string
+}
+
+/** The head's check runs and commit statuses with the code host's own required flag on each, from one paginated rollup read. */
+export type MergeChecks = {
+  /** The commit the rollup was read for. */
+  head: string | null
+  runs: MergeCheckRun[]
+  statuses: MergeCommitStatus[]
+}
 
 /** What one read of a task's pull request says. */
 export type MergeReading = {
@@ -45,6 +81,10 @@ export type MergeReading = {
   mergeState: string
   /** The checks and the newest verdicts, each bound to `head`. */
   facts: TaskPrFacts
+  /** The head's checks and commit statuses with whether the code host requires each; the merge judges checks from this, not from `facts.ci`. */
+  checks: MergeChecks
+  /** The head's workflow runs; `null` when they could not be read. */
+  workflowRuns: RestWorkflowRun[] | null
   /** A Principal send-back ruling the posted approvals do not yet bind. */
   unconsumedSendBack: boolean
   /** A Principal ruling of any kind posted after the newest approval of either review role. */
@@ -67,6 +107,83 @@ export type MergeDecision =
   | { kind: 'waiting'; reasons: string[]; checksGreen?: true }
   | { kind: 'never'; reason: string }
 
+const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
+
+/** The newest run per check name by start time, ties and unreadable times keeping the first seen, as the shared fact reader does. */
+function newestRunPerName(runs: readonly MergeCheckRun[]): MergeCheckRun[] {
+  const latest = new Map<string, MergeCheckRun>()
+  for (const run of runs) {
+    const seen = latest.get(run.name)
+    if (seen === undefined) {
+      latest.set(run.name, run)
+      continue
+    }
+    const at = Date.parse(run.startedAt ?? '')
+    const seenAt = Date.parse(seen.startedAt ?? '')
+    if (Number.isFinite(at) && Number.isFinite(seenAt)) {
+      if (at > seenAt) latest.set(run.name, run)
+    } else if (passed(seen) && !passed(run)) {
+      // Start times that cannot be compared never let a passing run hide a run that did not pass.
+      latest.set(run.name, run)
+    }
+  }
+  return [...latest.values()]
+}
+
+function passed(run: MergeCheckRun): boolean {
+  return run.status === 'COMPLETED' && run.conclusion !== null && PASSING_CONCLUSIONS.has(run.conclusion)
+}
+
+/** A check the merge tolerates though it did not pass: not required, and still queued or running, or cancelled without a step run. */
+function toleratedWhileNotPassing(run: MergeCheckRun): boolean {
+  if (run.required) return false
+  if (run.status !== 'COMPLETED') return true
+  return run.conclusion === 'CANCELLED' && run.stepCount === 0
+}
+
+/**
+ * Why the head's checks do not allow a merge; empty when they do. Every check and commit status the code host requires
+ * must have completed passing. A check it does not require may be not passing only while queued or running, or when
+ * cancelled without a step run; a commit status it does not require only while pending. A failed workflow run blocks,
+ * unless it has a check on the head and every non-passing check of it is tolerated, matched by check suite.
+ */
+export function mergeChecksBlockers(
+  checks: MergeChecks,
+  workflowRuns: readonly RestWorkflowRun[] | null,
+  publishedHead: string
+): string[] {
+  const blockers: string[] = []
+  if (checks.head !== publishedHead) {
+    blockers.push(`the checks were read for head ${checks.head ?? 'none'}, not the published head ${publishedHead}`)
+  }
+  const runs = newestRunPerName(checks.runs)
+  if (runs.length === 0) blockers.push('no check run is reported on the head')
+  for (const run of runs) {
+    if (passed(run) || toleratedWhileNotPassing(run)) continue
+    const state = run.status === 'COMPLETED' ? `completed ${run.conclusion ?? 'without a conclusion'}` : run.status
+    blockers.push(`${run.required ? 'required ' : ''}check ${run.name} is ${state.toLowerCase()}`)
+  }
+  for (const status of checks.statuses) {
+    if (status.state === 'SUCCESS' || (!status.required && status.state === 'PENDING')) continue
+    blockers.push(
+      `${status.required ? 'required ' : ''}commit status ${status.context} is ${status.state.toLowerCase()}`
+    )
+  }
+  if (workflowRuns === null) {
+    blockers.push('the workflow runs on the head could not be read; read again next tick')
+    return blockers
+  }
+  for (const run of latestMechanicalWorkflowRuns(workflowRuns)) {
+    if (run.status !== 'completed' || run.conclusion === null || !FAILED_WORKFLOW_CONCLUSIONS.includes(run.conclusion))
+      continue
+    const own =
+      typeof run.check_suite_id === 'number' ? runs.filter((check) => check.checkSuiteId === run.check_suite_id) : []
+    const excused = own.length > 0 && own.every((check) => passed(check) || toleratedWhileNotPassing(check))
+    if (!excused) blockers.push(`workflow run ${run.name ?? run.id} ended ${run.conclusion}`)
+  }
+  return blockers
+}
+
 /** Why a pull request is not mergeable yet, in the order the conditions are listed; empty when every condition holds. */
 export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeInput): string[] {
   const blockers: string[] = []
@@ -77,10 +194,15 @@ export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeI
   }
   if (reading.mergeable === 'UNKNOWN' || reading.mergeState === 'UNKNOWN') {
     blockers.push('the code host has not settled whether it is mergeable; read again next tick')
-  } else if (reading.mergeable !== 'MERGEABLE' || reading.mergeState !== 'CLEAN') {
-    blockers.push(`the code host reports ${reading.mergeable} and ${reading.mergeState}, not MERGEABLE and CLEAN`)
+  } else if (
+    reading.mergeable !== 'MERGEABLE' ||
+    (reading.mergeState !== 'CLEAN' && reading.mergeState !== 'UNSTABLE')
+  ) {
+    blockers.push(
+      `the code host reports ${reading.mergeable} and ${reading.mergeState}, not MERGEABLE and CLEAN or UNSTABLE`
+    )
   }
-  if (reading.facts.ci !== 'green') blockers.push(`checks on the head are ${reading.facts.ci}`)
+  blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead))
   if (reading.facts.gate !== 'green') blockers.push(`the review gate on the head is ${reading.facts.gate ?? 'absent'}`)
   if (reading.facts.codeReview !== 'APPROVE') {
     blockers.push(`no code review approval on the head (${reading.facts.codeReview ?? 'none'})`)
@@ -138,9 +260,11 @@ export function readMergeReading(
       maxBuffer: READ_MAX_BUFFER,
       timeout: READ_TIMEOUT_MS
     }).trim(),
-  fetchRuns: (head: string) => RestWorkflowRun[] | null = (head) => fetchWorkflowRuns(repo, head)
+  fetchRuns: (head: string) => RestWorkflowRun[] | null = (head) => fetchWorkflowRuns(repo, head),
+  fetchChecks: (pr: number) => MergeChecks | null = (number) => fetchMergeChecks(repo, number)
 ): MergeReading | null {
   let raw = ''
+  let workflowRuns: RestWorkflowRun[] | null = null
   const read = readTaskPrFacts(
     pr,
     principals,
@@ -148,9 +272,14 @@ export function readMergeReading(
       raw = fetchPayload(number)
       return raw
     },
-    (head) => (head === null ? null : fetchRuns(head))
+    (head) => {
+      workflowRuns = head === null ? null : fetchRuns(head)
+      return workflowRuns
+    }
   )
   if (read === null) return null
+  const checks = fetchChecks(pr)
+  if (checks === null) return null
   let view: PrView
   try {
     view = JSON.parse(raw) as PrView
@@ -167,8 +296,129 @@ export function readMergeReading(
     mergeable: view.mergeable ?? 'UNKNOWN',
     mergeState: view.mergeStateStatus ?? 'UNKNOWN',
     facts: read.facts,
+    checks,
+    workflowRuns: workflowRuns as RestWorkflowRun[] | null,
     unconsumedSendBack: unconsumedSendBackOf(comments, principals, pr, posted) !== null,
     rulingAfterPublication: rulingFollowsPublication(comments, principals)
+  }
+}
+
+const CHECKS_QUERY = `query($owner: String!, $repo: String!, $pr: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $pr) {
+      commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          __typename
+          ... on CheckRun { name status conclusion startedAt isRequired(pullRequestNumber: $pr) steps(first: 1) { totalCount } checkSuite { databaseId } }
+          ... on StatusContext { context state isRequired(pullRequestNumber: $pr) }
+        }
+      } } } } }
+    }
+  }
+}`
+
+/** More pages than this is a read this step does not trust: it waits. */
+const MAX_CHECK_PAGES = 10
+
+type RollupPage = {
+  data?: {
+    repository?: {
+      pullRequest?: {
+        commits?: {
+          nodes?: {
+            commit?: {
+              oid?: unknown
+              statusCheckRollup?: {
+                contexts?: {
+                  pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }
+                  nodes?: unknown[]
+                }
+              } | null
+            }
+          }[]
+        }
+      } | null
+    } | null
+  }
+}
+
+/** One check node of the rollup as a check run, or `null` when a field the judgement needs is missing or of the wrong kind. */
+function parseCheckNode(node: Record<string, unknown>): MergeCheckRun | null {
+  const steps = node.steps as { totalCount?: unknown } | null | undefined
+  const suite = node.checkSuite as { databaseId?: unknown } | null | undefined
+  const { name, status, isRequired, conclusion, startedAt } = node
+  if (
+    typeof name !== 'string' ||
+    typeof status !== 'string' ||
+    typeof isRequired !== 'boolean' ||
+    typeof steps?.totalCount !== 'number' ||
+    !(conclusion === null || typeof conclusion === 'string') ||
+    !(startedAt === null || typeof startedAt === 'string')
+  )
+    return null
+  return {
+    name,
+    required: isRequired,
+    status: status.toUpperCase(),
+    conclusion: conclusion === null ? null : conclusion.toUpperCase(),
+    stepCount: steps.totalCount,
+    checkSuiteId: typeof suite?.databaseId === 'number' ? suite.databaseId : null,
+    startedAt
+  }
+}
+
+/**
+ * The head's check runs and commit statuses with the code host's required flag for this pull request, read page by
+ * page. `null` when any page cannot be read or parsed, or more pages remain than this step reads.
+ */
+export function fetchMergeChecks(
+  repo: BatchScope['repo'],
+  pr: number,
+  readPage: (args: string[]) => string = (args) =>
+    execFileSync('gh', args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: READ_MAX_BUFFER,
+      timeout: READ_TIMEOUT_MS
+    })
+): MergeChecks | null {
+  if (!Number.isInteger(pr) || pr <= 0) return null
+  try {
+    let after: string | null = null
+    const runs: MergeCheckRun[] = []
+    const statuses: MergeCommitStatus[] = []
+    for (let page = 0; page < MAX_CHECK_PAGES; page++) {
+      const args = ['api', 'graphql', '-f', `query=${CHECKS_QUERY}`, '-f', `owner=${repo.owner}`]
+      args.push('-f', `repo=${repo.repo}`, '-F', `pr=${pr}`)
+      if (after !== null) args.push('-f', `after=${after}`)
+      const parsed = JSON.parse(readPage(args)) as RollupPage
+      const commit = parsed.data?.repository?.pullRequest?.commits?.nodes?.[0]?.commit
+      if (!commit || typeof commit.oid !== 'string') return null
+      const contexts = commit.statusCheckRollup?.contexts
+      if (!contexts) return { head: commit.oid, runs, statuses }
+      for (const raw of contexts.nodes ?? []) {
+        if (raw === null || typeof raw !== 'object') return null
+        const node = raw as Record<string, unknown>
+        if (node.__typename === 'CheckRun') {
+          const run = parseCheckNode(node)
+          if (run === null) return null
+          runs.push(run)
+        } else if (node.__typename === 'StatusContext') {
+          const { context, state, isRequired } = node
+          if (typeof context !== 'string' || typeof state !== 'string' || typeof isRequired !== 'boolean') return null
+          statuses.push({ context, required: isRequired, state: state.toUpperCase() })
+        } else {
+          return null
+        }
+      }
+      if (contexts.pageInfo?.hasNextPage !== true) return { head: commit.oid, runs, statuses }
+      if (!contexts.pageInfo.endCursor) return null
+      after = contexts.pageInfo.endCursor
+    }
+    return null
+  } catch {
+    return null
   }
 }
 
@@ -181,7 +431,7 @@ function fetchWorkflowRuns(repo: BatchScope['repo'], head: string): RestWorkflow
         'api',
         `repos/${repo.owner}/${repo.repo}/actions/runs?head_sha=${head}&per_page=100`,
         '--jq',
-        '.workflow_runs[] | {id, name, path, workflow_id, status, conclusion, created_at, run_started_at}'
+        '.workflow_runs[] | {id, name, path, workflow_id, check_suite_id, status, conclusion, created_at, run_started_at}'
       ],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: READ_MAX_BUFFER, timeout: READ_TIMEOUT_MS }
     )
@@ -292,7 +542,7 @@ export function inspectMerge(
   return decision.kind === 'waiting' &&
     reading.head === publishedHead &&
     reading.facts.head === publishedHead &&
-    reading.facts.ci === 'green'
+    mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead ?? '').length === 0
     ? { ...decision, checksGreen: true }
     : decision
 }
