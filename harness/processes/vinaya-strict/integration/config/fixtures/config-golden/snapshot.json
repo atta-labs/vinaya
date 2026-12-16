@@ -15,6 +15,7 @@
     "dispatch",
     "batch",
     "factoryMode",
+    "scopeBoundary",
     "reviewPolicy",
     "securityScan",
     "gateCutovers",

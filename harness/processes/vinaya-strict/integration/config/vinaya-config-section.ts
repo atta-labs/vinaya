@@ -479,6 +479,10 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // `principals` and `releaseActor`: a merge decision, so it is read only through `loadTrustAnchorConfig` (the
   // default branch) and never from the checkout, which would let a pull request turn it on for itself.
   factoryMode: z.boolean().optional(),
+  // What a publication does with a non-protected path outside the task's Surface after a non-scope ruling
+  // continued the run: `refuse` stops it, `record` publishes it and marks it in the beyond-Surface block. Absent
+  // means `refuse`. A scope decision, so it is read only through `loadTrustAnchorConfig` (the default branch).
+  scopeBoundary: z.enum(['refuse', 'record']).optional(),
   // Which severities block is repository policy — two separate thresholds,
   // one per review role's own ordered
   // severity scale (`@attalabs/process-vinaya`'s `CODE_REVIEW_SEVERITY_ORDER`/
@@ -768,6 +772,11 @@ export function resolveReleaseActor(config: VinayaSectionConfig | null): string 
  */
 export function resolveFactoryMode(config: VinayaSectionConfig | null): boolean {
   return config?.factoryMode === true
+}
+
+/** The scope-boundary mode: `record` only when the key says so, `refuse` when the key or the configuration is absent. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`. */
+export function resolveScopeBoundary(config: VinayaSectionConfig | null): 'refuse' | 'record' {
+  return config?.scopeBoundary === 'record' ? 'record' : 'refuse'
 }
 
 /**

@@ -451,9 +451,13 @@ export function checkSurfaceGlobsResolve(body: string, resolvesToFile: (glob: st
  * `out:` glob (`glob` names it — the stronger signal, decided first), or it
  * matches no `in:` glob (`glob` is `null`).
  */
-export type BeyondSurfacePath =
+export type BeyondSurfacePath = (
   | { path: string; reason: 'out'; glob: string }
   | { path: string; reason: 'in'; glob: null }
+) & {
+  /** The identity of the non-scope ruling after which the path was published; the block's line marks it. */
+  afterRuling?: string
+}
 
 /**
  * Every path in `changedPaths` the Surface does not cover, in input order —
@@ -483,9 +487,12 @@ const BEYOND_SURFACE_LEAD =
 
 /** One recorded path's line — the path first, in a code span, so the reader below can recover it and the body's bare-digit rule never sees a digit in it. */
 function beyondSurfaceLine(entry: BeyondSurfacePath): string {
-  return entry.reason === 'out'
-    ? `- \`${entry.path}\` crosses the \`out:\` glob \`${entry.glob}\``
-    : `- \`${entry.path}\` matches no \`in:\` glob`
+  const base =
+    entry.reason === 'out'
+      ? `- \`${entry.path}\` crosses the \`out:\` glob \`${entry.glob}\``
+      : `- \`${entry.path}\` matches no \`in:\` glob`
+  // The ruling identity holds digits, so it sits in its own code span.
+  return entry.afterRuling === undefined ? base : `${base}, added after the ruling \`${entry.afterRuling}\``
 }
 
 /** The whole marked block — the `VINAYA:BEYOND-SURFACE` pair around the lead line and one line per entry, or around nothing when there is none. */
