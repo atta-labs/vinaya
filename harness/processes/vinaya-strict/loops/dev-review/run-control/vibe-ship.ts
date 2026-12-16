@@ -33,7 +33,7 @@
  */
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -115,6 +115,8 @@ export type VibeShipDeps = {
   doctrineCommand: () => string
   readActor: () => string | null
   principals: () => string[]
+  /** Installs the dependencies, from the lockfile as it stands, in a throwaway worktree the push and evidence run in. */
+  install: (checkout: string) => ProgramRun
   /** Runs one of the process's programs (`task-brief`, `pr-report`, `pr`) from `cwd`. */
   runProgram: (name: string, args: readonly string[], cwd: string) => ProgramRun
   /** Runs the Log's command that marks the current session's run. */
@@ -269,6 +271,7 @@ const LIVE: VibeShipDeps = {
   },
   principals: () => resolveTrustedPrincipals(),
   // With `bun`, like the tool server: the brief preparation reaches the same SQLite-backed modules.
+  install: (checkout) => run('bun', ['install', '--frozen-lockfile'], checkout),
   runProgram: (name, args, cwd) => run('bun', [programFile(name), ...args], cwd),
   markSession: (workRef, workflow, cwd) => {
     const mark = liveMarkCommand(workRef, workflow)
@@ -641,24 +644,6 @@ function withWorktree<T>(cwd: string, addArgs: readonly string[], work: (path: s
   }
 }
 
-/**
- * Makes the checkout's installed dependencies resolve in a throwaway worktree:
- * the top-level `node_modules` and each workspace package's, linked into the
- * same place. The worktree's hooks stay on, so the push keeps every check.
- */
-function linkDependencies(cwd: string, checkout: string): void {
-  const top = tryGit(cwd, ['rev-parse', '--show-toplevel'])
-  if (top === null) return
-  const manifests = (tryGit(cwd, ['ls-files', '--', '**/package.json']) ?? '').split('\n').filter(Boolean)
-  const dirs = new Set(['', ...manifests.map((file) => dirname(file)).filter((dir) => dir !== '.')])
-  for (const dir of dirs) {
-    const from = join(top, dir, 'node_modules')
-    const to = join(checkout, dir, 'node_modules')
-    if (!existsSync(from) || existsSync(to) || !existsSync(dirname(to))) continue
-    symlinkSync(from, to, 'dir')
-  }
-}
-
 /** The value of a brief header field (`**For:** …`), or `null`. */
 function briefField(brief: string, field: string): string | null {
   const match = new RegExp(`^\\*\\*${field}:\\*\\*\\s*(.+)$`, 'm').exec(brief)
@@ -900,7 +885,11 @@ function openPullRequest(
   }
   try {
     return withWorktree(deps.cwd, ['-b', branch, fit.head], (checkout) => {
-      linkDependencies(deps.cwd, checkout)
+      // Its own install, never links to the checkout's: a linked workspace package resolves into the checkout,
+      // so the push's test selection would read files outside the commit it tests.
+      const install = deps.install(checkout)
+      if (install.status !== 0)
+        refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
       try {
         git(checkout, ['push', 'origin', `${fit.head}:refs/heads/${branch}`])
       } catch (error) {
