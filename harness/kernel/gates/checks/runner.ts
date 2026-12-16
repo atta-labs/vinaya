@@ -685,6 +685,7 @@ async function runOne(
 
   const errors: CheckError[] = []
   let malformed = false
+  let firstUnreadable: string | null = null
   for (const line of lines) {
     try {
       const parsed = JSON.parse(line)
@@ -692,9 +693,11 @@ async function runOne(
         errors.push(parsed)
       } else {
         malformed = true
+        firstUnreadable ??= line
       }
     } catch {
       malformed = true
+      firstUnreadable ??= line
     }
   }
 
@@ -725,6 +728,29 @@ async function runOne(
       outcome: waiting ? 'wait' : 'fail',
       reason: waiting ? 'pending_principal_action' : `errors:${errors.length}`
     })
+  }
+
+  if (malformed && firstUnreadable !== null) {
+    // Shown to the person at the command line only; the Log record above keeps its reason alone.
+    // Control characters (escape sequences, carriage returns) are replaced so the quote cannot steer a terminal.
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+    const readable = firstUnreadable.replace(/[\u0000-\u001f\u007f-\u009f]/g, '?')
+    const quoted = readable.length > 300 ? `${readable.slice(0, 297)}...` : readable
+    return {
+      name: spec.name,
+      status,
+      exitCode,
+      errors: [
+        {
+          schema: 1,
+          check: spec.name,
+          severity: 'error',
+          message: `Check "${spec.name}" wrote standard-error output that is not a check-contract finding; the first such line reads: ${quoted}`,
+          agent_recovery_prompt: `Change check "${spec.name}" to report every finding through \`emitCheckError\` and write nothing else to standard error, then re-run.`
+        }
+      ],
+      durationMs
+    }
   }
 
   return { name: spec.name, status, exitCode, errors, durationMs }

@@ -148,6 +148,18 @@ describe('the Issue-rationale template, filled as written, passes the Issue gate
     expect(block).toContain('`no-doc-surface`')
   })
 
+  it('the stop-and-escalate guidance names a protected path or an objectives change, never a path outside the Surface', () => {
+    const line = block.split('\n').find((l) => l.startsWith('**Stop-and-escalate**')) ?? ''
+    expect(line).toContain('only when the fix needs a protected administrative path the Surface does not cover')
+    expect(line).toContain("a change of the task's objectives")
+    expect(line).not.toContain('needs a path outside the Surface')
+    const planner = readFileSync(join(root, doctrineSource('roles/planner/reference.md')), 'utf8')
+    expect(planner).toContain(
+      "the fix needs a protected administrative path the Surface does not cover, or a change of the task's objectives"
+    )
+    expect(planner).not.toContain('the fix needs a path outside the Surface')
+  })
+
   it('the single-fix form — the filled body without Sizing, Project(s) + blast radius and Dependency rationale — passes as a single-fix Issue and is refused as a tranche task', () => {
     const singleFix = filled.replace(
       /\*\*(?:Sizing|Project\(s\) \+ blast radius|Dependency rationale)\*\* — [^\n]*\n\n/g,

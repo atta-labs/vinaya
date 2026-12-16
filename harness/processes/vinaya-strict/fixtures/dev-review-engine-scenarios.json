@@ -110,7 +110,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-defaults.ts",
-        "sha256": "4540cf709f6cdbbf4ef12476f7eb77aeb4fa3f40a59ae7d938dbc702a9c46bfd"
+        "sha256": "4d2778e6d628746c400b610b49b231c042d112888f8523a5def6c983d8289474"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-prompts.ts",

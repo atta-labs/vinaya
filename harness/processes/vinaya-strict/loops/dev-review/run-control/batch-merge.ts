@@ -13,6 +13,7 @@ import {
   isChangesetsReleasePr,
   newestVerdictBodies
 } from '@harness/workflow/tools/review-gate'
+import { fetchFromOrigin, ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
 import { recordForgeWritten } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { parseRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
@@ -235,16 +236,28 @@ export function rulingFollowsPublication(comments: readonly PrComment[], princip
   return ruling > publication
 }
 
+/**
+ * A head's own patch identity against the pull request's base branch as the remote holds it, read from the
+ * controller's checkout: the base branch and the head are fetched first, since either may not be local yet.
+ * `null` on every uncertainty.
+ */
+function ownPatchIdAgainstOrigin(baseRef: string, sha: string): string | null {
+  const base = `origin/${baseRef}`
+  return ownPatchIdAt(base, sha, { fetch: (rev) => fetchFromOrigin(rev === base ? baseRef : rev) })
+}
+
 type PrView = {
   number?: number
   headRefName?: string
+  baseRefName?: string
   headRefOid?: string | null
   mergeable?: string
   mergeStateStatus?: string
   author?: { login?: string } | null
 }
 
-const PR_FIELDS = 'number,headRefName,headRefOid,mergeable,mergeStateStatus,author,statusCheckRollup,comments'
+const PR_FIELDS =
+  'number,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,author,statusCheckRollup,comments'
 const READ_TIMEOUT_MS = 20_000
 const READ_MAX_BUFFER = 64 * 1024 * 1024
 
@@ -261,10 +274,27 @@ export function readMergeReading(
       timeout: READ_TIMEOUT_MS
     }).trim(),
   fetchRuns: (head: string) => RestWorkflowRun[] | null = (head) => fetchWorkflowRuns(repo, head),
-  fetchChecks: (pr: number) => MergeChecks | null = (number) => fetchMergeChecks(repo, number)
+  fetchChecks: (pr: number) => MergeChecks | null = (number) => fetchMergeChecks(repo, number),
+  ownPatchId: (baseRef: string, sha: string) => string | null = ownPatchIdAgainstOrigin
 ): MergeReading | null {
   let raw = ''
   let workflowRuns: RestWorkflowRun[] | null = null
+  // The verdicts bind to the head the review gate's way: the exact head, or an equal own patch against the pull
+  // request's base. The base branch name comes from the same payload; a payload that names none reads no patch.
+  // Each head's identity is read once per reading: both verdict roles ask for the same heads.
+  const patchIds = new Map<string, string | null>()
+  const patchIdOf = (sha: string): string | null => {
+    if (patchIds.has(sha)) return patchIds.get(sha) ?? null
+    let baseRef: unknown
+    try {
+      baseRef = (JSON.parse(raw) as PrView).baseRefName
+    } catch {
+      return null
+    }
+    const id = typeof baseRef === 'string' && baseRef !== '' ? ownPatchId(baseRef, sha) : null
+    patchIds.set(sha, id)
+    return id
+  }
   const read = readTaskPrFacts(
     pr,
     principals,
@@ -275,7 +305,8 @@ export function readMergeReading(
     (head) => {
       workflowRuns = head === null ? null : fetchRuns(head)
       return workflowRuns
-    }
+    },
+    patchIdOf
   )
   if (read === null) return null
   const checks = fetchChecks(pr)

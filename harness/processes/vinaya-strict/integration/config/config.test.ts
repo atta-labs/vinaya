@@ -27,6 +27,7 @@ import {
   resolveCiTrustAnchorProbeRef,
   resolveAgentVendors,
   resolveFactoryMode,
+  resolveScopeBoundary,
   resolveReviewPolicy,
   resolveSecurityScanCommand,
   resolveTrustedPrincipals,
@@ -110,6 +111,17 @@ describe('config', () => {
     expect(VinayaConfigSchema.safeParse({ dispatch: { reviewerTimeoutMs: 1_200_000 } }).success).toBe(true)
     expect(VinayaConfigSchema.safeParse({ dispatch: { reviewerTimeoutMs: 0 } }).success).toBe(false)
     expect(VinayaConfigSchema.safeParse({ dispatch: { reviewerTimeoutMs: 1.5 } }).success).toBe(false)
+  })
+
+  it('accepts scopeBoundary refuse or record, refuses any other value, and defaults to refuse', () => {
+    expect(VinayaConfigSchema.safeParse({ scopeBoundary: 'refuse' }).success).toBe(true)
+    expect(VinayaConfigSchema.safeParse({ scopeBoundary: 'record' }).success).toBe(true)
+    expect(VinayaConfigSchema.safeParse({ scopeBoundary: 'allow' }).success).toBe(false)
+    expect(VinayaConfigSchema.safeParse({ scopeBoundary: true }).success).toBe(false)
+    expect(resolveScopeBoundary({ scopeBoundary: 'record' })).toBe('record')
+    expect(resolveScopeBoundary({ scopeBoundary: 'refuse' })).toBe('refuse')
+    expect(resolveScopeBoundary({})).toBe('refuse')
+    expect(resolveScopeBoundary(null)).toBe('refuse')
   })
 
   it('accepts a boolean factoryMode and defaults it off', () => {

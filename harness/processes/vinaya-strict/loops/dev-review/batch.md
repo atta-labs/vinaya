@@ -114,6 +114,27 @@ afresh (each task's pull request and whether its developer branch exists on the
 remote) and this host's run records, asks the eligibility decision which tasks
 are ready, and starts each ready task in parallel.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:states: [OPEN, CLOSED, MERGED], first: 100 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (settledOutside.has(issue)) return true -->
+A snapshot asks the code host once. One GraphQL request carries every task's
+pull requests by its branch, in every state, and the state of every task's Issue
+and of every Issue outside the batch that a task depends on or conflicts with;
+the not-planned and outside-dependency reads answer from it, and read on their
+own only an Issue it does not hold. The branch listing is no GraphQL request.
+A pull request read merged and an outside Issue read closed as completed cannot
+change back: they are kept for the life of the process and left out of later
+requests, so a snapshot with nothing left to ask makes no request. An open
+pull request, an open Issue and an Issue closed as not planned are asked about
+again on every snapshot.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:log(`code host read failed: ${readFailed}`) -->
+A code host read that fails does not end the batch run. The tick that could not
+read decides nothing: it starts no task, merges no pull request and writes no
+completion record. The run writes the failed read and its error as one line,
+sleeps the tick interval and reads again. The restart report waits for the
+first tick that reads successfully, so it is written once, and a task already
+dispatched is not started a second time.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return createTaskStartHandler({ -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:agent: () => batch.agent, -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:launch: launchFor({ model: batch.model, effort: batch.effort }), -->
@@ -192,8 +213,11 @@ unless it has at least one check on the head and every one of that run's checks
 that is not passing is tolerated; the run is matched to its checks by check
 suite, never by name. A checks read or a workflow run read that cannot be made
 or parsed is read again on the next tick. The review gate is green. The newest code review approves and the newest
-security review passes that same head, so a verdict on an older head counts for
-nothing. No send-back is waiting to be consumed, and no Principal ruling of any
+security review passes that same head. A verdict counts for the head by the review
+gate's own binding: its judged head is the head, or the judged head and the head
+carry the same own patch against the pull request's base branch, as when the head
+only merges the default branch into the task. A verdict on any other head counts
+for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling of any
 kind was posted after the newest approval.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:'--squash', '--match-head-commit', head], -->

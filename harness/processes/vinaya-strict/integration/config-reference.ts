@@ -1013,6 +1013,14 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "factoryMode": true }`
   },
   {
+    key: 'scopeBoundary',
+    type: '"refuse" | "record" (optional)',
+    semantics: [
+      "Chooses what a publication does with a path outside the task's Surface that is not a protected administrative path, once a non-scope Principal ruling has continued the run. `refuse` stops the publication, naming the path and the ruling. `record` publishes the path, writes one driver-log line per such path naming the ruling, and marks the path in the pull request body's beyond-Surface block as added after that ruling. Absent means `refuse`; any other value is refused by the schema. A protected administrative path the Surface does not cover, a continuing ruling that cannot be read and a Surface that cannot be read refuse in both modes. Read from the default branch's configuration only, so a pull request cannot switch its own guard to `record`."
+    ],
+    example: `{ "scopeBoundary": "record" }`
+  },
+  {
     key: 'runtimeDir',
     type: 'string (optional)',
     semantics: [

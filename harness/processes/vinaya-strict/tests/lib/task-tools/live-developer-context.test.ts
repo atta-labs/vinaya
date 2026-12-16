@@ -26,6 +26,7 @@ import {
   recordRunFlow,
   remoteHeadOf
 } from '@harness/workflow/bin/run-engine'
+import { recordedBeyondSurfacePaths } from '@harness/workflow/tools/task-contract/issue-validation'
 import { stripVinayaEnv } from '../dispatch/dispatch-fixtures'
 import { pushBranchClassified } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
 import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
@@ -659,6 +660,84 @@ describe('publication preconditions on the shared live context', () => {
       }
       expect(world.commits).toEqual([])
       expect(world.pushes).toEqual([])
+    })
+
+    test('with scopeBoundary refuse, an out-of-Surface path refuses as under the default', async () => {
+      const world = makeWorld({ changed: [OWN, OUTSIDE] })
+      const state = createLivePublicationState(BASE)
+      state.turnPreHead = world.head
+      const result = await createLiveDeveloperContext({
+        ...paramsFor(world, state),
+        readContinuation: () => continued,
+        scopeBoundary: () => 'refuse'
+      }).publishChanges(HEADER)
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.check).toBe('scope-boundary')
+      expect(world.pushes).toEqual([])
+    })
+
+    test('with scopeBoundary record, an out-of-Surface path publishes, is logged, and its block line names the ruling', async () => {
+      const world = makeWorld({ changed: [OWN, OUTSIDE] })
+      const state = createLivePublicationState(BASE)
+      state.turnPreHead = world.head
+      const context = createLiveDeveloperContext({
+        ...paramsFor(world, state),
+        readContinuation: () => continued,
+        scopeBoundary: () => 'record'
+      })
+      const result = await context.publishChanges(HEADER)
+      expect(result.ok).toBe(true)
+      expect(world.pushes).toHaveLength(1)
+      const log = readFileSync(join(runtimeRoot, 'driver.log'), 'utf8')
+      expect(log).toContain(OUTSIDE)
+      expect(log).toContain('7-2')
+      // The mark survives a driver restart: a fresh context over the same runtime root still writes it.
+      const restarted = createLiveDeveloperContext({ ...paramsFor(world, state), readContinuation: () => continued })
+      await restarted.openPullRequest('[t] 8 — Title', PR_BODY)
+      const body = world.opened[0]?.body ?? ''
+      expect(body).toContain(`\`${OUTSIDE}\` matches no \`in:\` glob, added after the ruling \`7-2\``)
+      expect(recordedBeyondSurfacePaths(body)).toEqual([OUTSIDE])
+    })
+
+    test('with scopeBoundary record, a protected path the Surface does not cover is still refused before any push, and never logged', async () => {
+      const world = makeWorld({ changed: [OWN, WORKFLOW] })
+      world.push = brokerPush(() => runtimeRoot)
+      const state = createLivePublicationState(BASE)
+      state.turnPreHead = world.head
+      const result = await createLiveDeveloperContext({
+        ...paramsFor(world, state),
+        readContinuation: () => continued,
+        scopeBoundary: () => 'record'
+      }).publishChanges(HEADER)
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.output).toContain('protected administrative policy path')
+      expect(world.remote).toBe('head-0')
+      let log = ''
+      try {
+        log = readFileSync(join(runtimeRoot, 'driver.log'), 'utf8')
+      } catch {
+        log = ''
+      }
+      expect(log).not.toContain(WORKFLOW)
+    })
+
+    test('with scopeBoundary record, an unreadable continuation or Surface still refuses', async () => {
+      for (const unreadable of ['continuation', 'surface'] as const) {
+        const world = makeWorld({ changed: [OWN, OUTSIDE] })
+        const state = createLivePublicationState(BASE)
+        state.turnPreHead = world.head
+        const deps = unreadable === 'surface' ? { ...fakeDeps(world), resolveTaskSurface: () => null } : fakeDeps(world)
+        const result = await createLiveDeveloperContext({
+          ...paramsFor(world, state, deps),
+          readContinuation: () => {
+            if (unreadable === 'continuation') throw new Error('forge unreadable')
+            return continued
+          },
+          scopeBoundary: () => 'record'
+        }).publishChanges(HEADER)
+        expect(result.ok).toBe(false)
+        expect(world.pushes).toEqual([])
+      }
     })
 
     test('in-Surface work still publishes', async () => {

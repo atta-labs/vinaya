@@ -160,6 +160,11 @@ describe('runChecks', () => {
   it('reports error (never a silent pass) when a check emits non-JSON stderr', async () => {
     const [outcome] = await runChecks([fullScope({ name: 'malformed', run: MALFORMED })], BASE_OPTS)
     expect(outcome?.status).toBe('error')
+    expect(outcome?.errors).toHaveLength(1)
+    expect(outcome?.errors[0]?.severity).toBe('error')
+    expect(outcome?.errors[0]?.check).toBe('malformed')
+    expect(outcome?.errors[0]?.message).toContain('this is not json')
+    expect(outcome?.errors[0]?.agent_recovery_prompt).toBeTruthy()
   })
 
   it('enforces the runner timeout — a slow check is killed and reported as timeout', async () => {
