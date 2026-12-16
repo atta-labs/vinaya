@@ -466,7 +466,12 @@ export function composeVibeBody(input: {
   registry: Registry
   changed: readonly string[]
 }): string {
-  const account = input.record.summary.replace(/\s+/g, ' ').trim()
+  // The pinned files come from the diff alone: a path the Planner backticks in its account (an example, a
+  // neighbour) is left as plain text, so the Boundary never pins a file the branch does not change.
+  const account = input.record.summary
+    .replace(/`([^`\s]*\/[^`\s]*)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
   const boundary = /[.!?]$/.test(account) ? account : `${account}.`
   return [
     `**Project:** ${projectLine(input.registry, input.changed)}`,
