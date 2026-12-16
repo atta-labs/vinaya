@@ -113,7 +113,9 @@ export function serializeSnapshot(snapshot: Snapshot, root: string = REPO_ROOT):
     encoding: 'utf8'
   })
   if (run.status !== 0)
-    throw new Error(`package-compat: the snapshot could not be formatted: ${run.stdout}${run.stderr}`)
+    throw new Error(
+      `package-compat: the snapshot could not be formatted: ${run.stdout ?? ''}${run.stderr ?? ''}${run.error ? String(run.error) : ''}`
+    )
   return run.stdout
 }
 

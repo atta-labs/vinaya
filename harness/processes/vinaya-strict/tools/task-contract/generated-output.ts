@@ -913,7 +913,7 @@ function removeGeneratedCommit(
   worktree: string,
   parent: string,
   paths: readonly string[]
-): void {
+): string | null {
   try {
     git(['reset', '--soft', parent])
     for (const path of paths) {
@@ -924,8 +924,10 @@ function removeGeneratedCommit(
         rmSync(join(worktree, path), { force: true })
       }
     }
-  } catch {
+    return null
+  } catch (err) {
     // The branch or paths stay as they are; the next call sees them as dirty and refuses, preserving them.
+    return err instanceof Error ? err.message : String(err)
   }
 }
 
@@ -1069,8 +1071,13 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
     const sha = git(['rev-parse', 'HEAD']).trim()
     const bad = badGeneratedCommit(git, history, sha, parent, changed)
     if (bad !== null) {
-      removeGeneratedCommit(git, history, input.worktree, parent, changedPaths)
-      return { ok: false, reason: `generated-output refusal: the commit for generator \`${id}\` ${bad}` }
+      const stuck = removeGeneratedCommit(git, history, input.worktree, parent, changedPaths)
+      return {
+        ok: false,
+        reason: `generated-output refusal: the commit for generator \`${id}\` ${bad}${
+          stuck === null ? '' : `; removing it failed and it stays on the branch: ${stuck}`
+        }`
+      }
     }
     committed = { sha, parent, generator: id, paths: changedPaths }
     pinned = sha
