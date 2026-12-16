@@ -226,7 +226,8 @@ function writeEffectRecord(
   task: number,
   key: string,
   status: 'started' | 'verified',
-  recordedAt = '2026-09-15T00:00:00.000Z'
+  recordedAt = '2026-09-15T00:00:00.000Z',
+  inputVersion = 1
 ): void {
   const dir = join(controlDir(root, task), 'effect')
   mkdirSync(dir, { recursive: true })
@@ -239,7 +240,7 @@ function writeEffectRecord(
       key,
       operation: 'pr-comment',
       target: 'pr:517',
-      inputVersion: 1,
+      inputVersion,
       payloadDigest: 'digest',
       status,
       ...(status === 'verified' ? { url: 'https://example.test/comment' } : {}),
@@ -1458,6 +1459,93 @@ describe('Engine run watching for merge', () => {
     writeLog(root, [stageLine(3, 'waiting_merge')])
     writePair(root, 2)
     expect(newestEnginePublication(root, TASK)).toBeNull()
+  })
+
+  describe('a carried approval pair', () => {
+    const JUDGED = 'c'.repeat(40)
+    const OTHER = 'd'.repeat(40)
+    const PUSHED = 'e'.repeat(40)
+    const at = (minute: number) => `2026-10-29T06:${String(minute).padStart(2, '0')}:00.000Z`
+    const carried = (root: string, head: string, seat: 'reviewer' | 'security', minute: number) =>
+      writeEffectRecord(root, TASK, `carried-${head}-${seat}-verdict`, 'verified', at(minute), 0)
+    const waiting = (root: string) => writeLog(root, [stageLine(2, 'waiting_merge')])
+
+    it('reads published at the stage round when no push follows it', () => {
+      const root = tempDir()
+      waiting(root)
+      writeEffectRecord(root, TASK, `branch-push-${PUSHED}`, 'verified', at(1))
+      carried(root, JUDGED, 'reviewer', 2)
+      carried(root, JUDGED, 'security', 3)
+      expect(newestEnginePublication(root, TASK)).toEqual({ round: 2, recordedAt: at(3) })
+      expect(newestPublication(root, TASK)).toBeNull()
+    })
+
+    it('reads no publication after a branch push or lease push recorded later', () => {
+      for (const kind of ['branch-push', 'branch-lease-push']) {
+        const root = tempDir()
+        waiting(root)
+        carried(root, JUDGED, 'reviewer', 2)
+        carried(root, JUDGED, 'security', 3)
+        writeEffectRecord(root, TASK, `${kind}-${PUSHED}`, 'verified', at(4))
+        expect(newestEnginePublication(root, TASK)).toBeNull()
+      }
+    })
+
+    it('ignores a push that never verified', () => {
+      const root = tempDir()
+      waiting(root)
+      carried(root, JUDGED, 'reviewer', 2)
+      carried(root, JUDGED, 'security', 3)
+      writeEffectRecord(root, TASK, `branch-push-${PUSHED}`, 'started', at(4))
+      expect(newestEnginePublication(root, TASK)).toEqual({ round: 2, recordedAt: at(3) })
+    })
+
+    it('reads no publication for one seat, an unverified seat or two judged heads', () => {
+      const one = tempDir()
+      waiting(one)
+      carried(one, JUDGED, 'reviewer', 2)
+      expect(newestEnginePublication(one, TASK)).toBeNull()
+      const unverified = tempDir()
+      waiting(unverified)
+      carried(unverified, JUDGED, 'reviewer', 2)
+      writeEffectRecord(unverified, TASK, `carried-${JUDGED}-security-verdict`, 'started', at(3), 0)
+      expect(newestEnginePublication(unverified, TASK)).toBeNull()
+      const split = tempDir()
+      waiting(split)
+      carried(split, JUDGED, 'reviewer', 2)
+      carried(split, OTHER, 'security', 3)
+      expect(newestEnginePublication(split, TASK)).toBeNull()
+    })
+
+    it('reads no publication in another stage or after the run ended', () => {
+      const stage = tempDir()
+      writeLog(stage, [stageLine(2, 'required_ci')])
+      carried(stage, JUDGED, 'reviewer', 2)
+      carried(stage, JUDGED, 'security', 3)
+      expect(newestEnginePublication(stage, TASK)).toBeNull()
+      const ended = tempDir()
+      writeLog(ended, [
+        stageLine(2, 'waiting_merge'),
+        '2026-10-29T07:30:00.000Z  driver exited (paused, cancel); driver lock cleared'
+      ])
+      carried(ended, JUDGED, 'reviewer', 2)
+      carried(ended, JUDGED, 'security', 3)
+      expect(newestEnginePublication(ended, TASK)).toBeNull()
+    })
+
+    it('leaves the round-keyed pair first and the stand-alone reader blind to carried records', () => {
+      const root = tempDir()
+      waiting(root)
+      writePair(root, 2)
+      carried(root, JUDGED, 'reviewer', 2)
+      carried(root, JUDGED, 'security', 3)
+      expect(newestEnginePublication(root, TASK)).toEqual({ round: 2, recordedAt: '2026-10-29T06:01:00.000Z' })
+      const standalone = tempDir()
+      writeLoopStateRound(standalone, TASK, 2)
+      carried(standalone, JUDGED, 'reviewer', 2)
+      carried(standalone, JUDGED, 'security', 3)
+      expect(newestPublication(standalone, TASK)).toBeNull()
+    })
   })
 })
 
