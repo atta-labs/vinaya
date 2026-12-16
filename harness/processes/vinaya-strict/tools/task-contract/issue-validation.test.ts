@@ -3576,6 +3576,18 @@ describe('boundaryPinnedFiles', () => {
     })
     expect(boundaryPinnedFiles(body)).toEqual(['src/cart.ts', 'README.md', 'package.json'])
   })
+
+  it('pins a path whose segment is a parenthesised route group, and reads no call in backticks as a path', () => {
+    const body = issueBody({
+      boundary:
+        'In: the glow, beside `render()`. Pinned files: `apps/web/src/app/(site)/_components/Glow.tsx`. Out: `apps/web/src/app/(docs)/page.tsx`.',
+      objectives: ['O1. The glow holds one outline.'],
+      partLines: ['Part 1 (O1) — the glow holds one outline.'],
+      in: 'apps/web/src',
+      out: '—'
+    })
+    expect(boundaryPinnedFiles(body)).toEqual(['apps/web/src/app/(site)/_components/Glow.tsx'])
+  })
 })
 
 describe('checkPinnedFileImportersCovered', () => {
