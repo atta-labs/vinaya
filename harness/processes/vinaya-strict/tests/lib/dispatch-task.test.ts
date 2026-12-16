@@ -3,11 +3,18 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createMemoryTracker } from '@harness/kernel/adapters/tracker/memory-tracker'
+import { markedCommentBody } from '../../tools/task-contract/forge/forge-write.js'
+import { briefMarkerFor } from '../../tools/task-contract/brief-validation'
 import {
   FROZEN_BRIEF_V1_MARKER,
   assignIssueAtRunStart,
   briefHash,
   contentAfterTwoLines,
+  createDispatchTrackerDeps,
+  createDispatchTrackerOps,
+  createIssueAssignmentDeps,
+  createRepairDeps,
   type DispatchRepairDeps,
   type DispatchTaskDeps,
   DispatchTaskError,
@@ -1839,50 +1846,364 @@ describe('assignIssueAtRunStart — the Issue is assigned when its task run star
     return { deps, added, warnings }
   }
 
-  it('assigns an unassigned Issue to the authenticated identity, warning nothing', () => {
+  it('assigns an unassigned Issue to the authenticated identity, warning nothing', async () => {
     const w = world()
-    assignIssueAtRunStart(427, w.deps)
+    await assignIssueAtRunStart(427, w.deps)
     expect(w.added).toEqual([{ issue: 427, login: 'principal-login' }])
     expect(w.warnings).toEqual([])
   })
 
-  it('leaves an Issue with any assignee as it is, without resolving the identity or warning', () => {
+  it('leaves an Issue with any assignee as it is, without resolving the identity or warning', async () => {
     const w = world({
       fetchAssignees: () => ['someone-else'],
       currentLogin: () => {
         throw new Error('the identity is not needed for an assigned Issue')
       }
     })
-    assignIssueAtRunStart(427, w.deps)
+    await assignIssueAtRunStart(427, w.deps)
     expect(w.added).toEqual([])
     expect(w.warnings).toEqual([])
   })
 
-  it('prints one warning and writes nothing when the assignees cannot be read', () => {
+  it('prints one warning and writes nothing when the assignees cannot be read', async () => {
     const w = world({ fetchAssignees: () => null })
-    assignIssueAtRunStart(427, w.deps)
+    await assignIssueAtRunStart(427, w.deps)
     expect(w.added).toEqual([])
     expect(w.warnings).toHaveLength(1)
     expect(w.warnings[0]).toContain('current assignees')
   })
 
-  it('prints one warning and writes nothing when the identity cannot be resolved', () => {
+  it('prints one warning and writes nothing when the identity cannot be resolved', async () => {
     const w = world({ currentLogin: () => null })
-    assignIssueAtRunStart(427, w.deps)
+    await assignIssueAtRunStart(427, w.deps)
     expect(w.added).toEqual([])
     expect(w.warnings).toHaveLength(1)
     expect(w.warnings[0]).toContain('authenticated')
   })
 
-  it('prints one warning and never throws when the write fails', () => {
+  it('prints one warning and never throws when the write fails', async () => {
     const w = world({
       addAssignee: () => {
         throw new Error('HTTP 403')
       }
     })
-    expect(() => assignIssueAtRunStart(427, w.deps)).not.toThrow()
+    await expect(assignIssueAtRunStart(427, w.deps)).resolves.toBeUndefined()
     expect(w.warnings).toHaveLength(1)
     expect(w.warnings[0]).toContain('Issue #427')
     expect(w.warnings[0]).toContain('HTTP 403')
+  })
+})
+
+describe('dispatch over the in-memory tracker — no GitHub command is reachable', () => {
+  const PRINCIPAL = 'a-principal'
+  const memoryRef = (issue: number) => `memory-${issue}`
+  const REPO_ROOT = join(import.meta.dir, '../../../../..')
+
+  /** A tracker holding one task, memory-1, so Issue 1 names it. */
+  async function world(options: Parameters<typeof createMemoryTracker>[0] = {}, body = 'Issue text') {
+    const tracker = createMemoryTracker({ user: PRINCIPAL, ...options })
+    await tracker.createTask({ title: 'task', body, labels: ['planned'] })
+    const ops = createDispatchTrackerOps(async () => tracker, memoryRef)
+    const trackerDeps = createDispatchTrackerDeps(ops, () => [PRINCIPAL])
+    const base = {
+      assembleAndRenderBrief: async () => ({ ok: true as const, brief: BRIEF_TEXT, issue: 1 }),
+      readReviewRecord: () => ({ state: 'current' as const }),
+      ...trackerDeps,
+      runIssueWriteGate: async () => {}
+    }
+    return { tracker, ops, trackerDeps, base }
+  }
+
+  const savedPath = process.env.PATH
+  beforeEach(() => {
+    // No `gh` can run: a dispatch operation that still reaches for it fails here.
+    process.env.PATH = '/nonexistent-dir'
+  })
+  afterEach(() => {
+    process.env.PATH = savedPath
+  })
+
+  it('posts a first brief with the formatter bytes and returns the tracker-supplied URL', async () => {
+    const w = await world()
+    const result = await prepareTask({ tranche: 'fixture', n: 1 }, w.base)
+    const comments = await w.tracker.listComments('memory-1')
+    expect(comments).toHaveLength(1)
+    expect(comments[0]?.body).toBe(
+      markedCommentBody(FROZEN_BRIEF_V1_MARKER, `Brief hash: ${briefHash(BRIEF_TEXT)}\n${BRIEF_TEXT}`)
+    )
+    expect(comments[0]?.body.endsWith('\n')).toBe(true)
+    expect(result.commentUrl).toBe(comments[0]?.url as string)
+    expect(result.version).toBe(1)
+  })
+
+  it('refuses a second plain dispatch naming the existing comment, and supersedes with the next version', async () => {
+    const w = await world()
+    const first = await prepareTask({ tranche: 'fixture', n: 1 }, w.base)
+    await expect(prepareTask({ tranche: 'fixture', n: 1 }, w.base)).rejects.toThrow(
+      `is already dispatched — see ${first.commentUrl}`
+    )
+    const second = await prepareTask({ tranche: 'fixture', n: 1, supersede: { reason: 'wrong scope' } }, w.base)
+    expect(second.version).toBe(2)
+    const comments = await w.tracker.listComments('memory-1')
+    expect(comments).toHaveLength(2)
+    expect(comments[1]?.body).toBe(
+      markedCommentBody(
+        briefMarkerFor(2),
+        `Brief hash: ${briefHash(BRIEF_TEXT)}\nSupersedes: ${first.commentUrl} — wrong scope\n${BRIEF_TEXT}`
+      )
+    )
+    expect(second.commentUrl).toBe(comments[1]?.url as string)
+  })
+
+  it('serves both task address forms from the same tracker', async () => {
+    const w = await world()
+    const result = await prepareIssueTask(
+      { issue: 1 },
+      {
+        ...w.base,
+        assembleAndRenderBriefForIssue: async () => ({ ok: true as const, brief: BRIEF_TEXT, issue: 1 })
+      }
+    )
+    expect(result.issue).toBe(1)
+    expect((await w.tracker.listComments('memory-1'))[0]?.url as string).toBe(result.commentUrl)
+  })
+
+  it('ignores a frozen brief an untrusted author posted when it picks the newest', async () => {
+    // The memory tracker stamps its own login on each comment: here that login is not a Principal.
+    const outsider = await world({ user: 'someone-else' })
+    await outsider.ops.postMarkedComment(
+      1,
+      FROZEN_BRIEF_V1_MARKER,
+      `Brief hash: ${briefHash(BRIEF_TEXT)}\n${BRIEF_TEXT}`
+    )
+    expect(await outsider.tracker.listComments('memory-1')).toHaveLength(1)
+    expect(await outsider.trackerDeps.findExistingFrozenBrief(1)).toBeNull()
+    const trusted = await world()
+    await trusted.ops.postMarkedComment(
+      1,
+      FROZEN_BRIEF_V1_MARKER,
+      `Brief hash: ${briefHash(BRIEF_TEXT)}\n${BRIEF_TEXT}`
+    )
+    expect((await trusted.trackerDeps.findExistingFrozenBrief(1))?.version).toBe(1)
+  })
+
+  it('refuses duplicate detection when the comment read fails, posting nothing', async () => {
+    const w = await world({ faults: { listComments: 'the tracker is down' } })
+    await expect(prepareTask({ tranche: 'fixture', n: 1 }, w.base)).rejects.toThrow(
+      /could not fetch Issue #1's comments.*refusing rather than risking a duplicate.*the tracker is down/s
+    )
+  })
+
+  it('refuses before any read or write when the tracker identity is not a Principal', async () => {
+    const w = await world({
+      user: 'random-collaborator',
+      faults: { getTask: 'must not be read', listComments: 'must not be read' }
+    })
+    let rendered = false
+    await expect(
+      prepareTask(
+        { tranche: 'fixture', n: 1 },
+        {
+          ...w.base,
+          assembleAndRenderBrief: async () => {
+            rendered = true
+            return { ok: true as const, brief: BRIEF_TEXT, issue: 1 }
+          }
+        }
+      )
+    ).rejects.toThrow(/random-collaborator.*Principal allowlist/s)
+    expect(rendered).toBe(false)
+  })
+
+  it('treats an unresolvable tracker identity as unauthorized', async () => {
+    const w = await world({ faults: { authenticatedUser: 'no identity' } })
+    expect(await w.trackerDeps.resolveDispatchAuthorization()).toEqual({ authorized: false, login: null })
+  })
+
+  it('awaits delayed callbacks in order: authorization, gate, lookup, review record, before-post, post', async () => {
+    const w = await world()
+    const order: string[] = []
+    const later = <T>(value: T, ms = 5) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms))
+    await prepareTask(
+      { tranche: 'fixture', n: 1 },
+      {
+        ...w.base,
+        repairIssue: undefined,
+        resolveDispatchAuthorization: async () => {
+          order.push('auth')
+          return later({ authorized: true, login: PRINCIPAL })
+        },
+        runIssueWriteGate: async () => {
+          order.push('gate')
+          await later(undefined)
+        },
+        findExistingFrozenBrief: async () => {
+          order.push('lookup')
+          return later(null)
+        },
+        readReviewRecord: async () => {
+          order.push('record')
+          return later({ state: 'current' as const })
+        },
+        beforePost: async () => {
+          order.push('before-post')
+          await later(undefined)
+        },
+        postMarkedComment: async (...args) => {
+          order.push('post')
+          return later(await w.base.postMarkedComment(...args))
+        }
+      }
+    )
+    expect(order).toEqual(['auth', 'gate', 'lookup', 'record', 'before-post', 'post'])
+  })
+
+  it('a failed post is a hard refusal, never a success with an empty URL', () => {
+    const script = join(mkdtempSync(join(tmpdir(), 'vinaya-failed-post-')), 'post.ts')
+    writeFileSync(
+      script,
+      [
+        `import { createMemoryTracker } from ${JSON.stringify(join(REPO_ROOT, 'harness/kernel/adapters/tracker/memory-tracker'))}`,
+        `import { createDispatchTrackerOps } from ${JSON.stringify(join(REPO_ROOT, 'harness/processes/vinaya-strict/tools/task-contract/dispatch-task'))}`,
+        `const tracker = createMemoryTracker({ faults: { postComment: 'tracker down' } })`,
+        `await tracker.createTask({ title: 't' })`,
+        `const ops = createDispatchTrackerOps(async () => tracker, (n) => 'memory-' + n)`,
+        `const url = await ops.postMarkedComment(1, '<!-- m -->', 'body')`,
+        `console.log('SUCCESS:' + url)`
+      ].join('\n')
+    )
+    const run = Bun.spawnSync([process.execPath, script], { cwd: REPO_ROOT, env: { ...process.env, PATH: savedPath } })
+    const out = `${run.stdout.toString()}${run.stderr.toString()}`
+    expect(run.exitCode).toBe(1)
+    expect(out).not.toContain('SUCCESS')
+    expect(out).toContain('Could not post comment on issue 1')
+    expect(out).toContain('tracker down')
+  })
+
+  it('reads body, labels, assignees and identity through the tracker', async () => {
+    const w = await world({}, '## Objectives\nO1. x')
+    expect(await w.ops.fetchIssueBody(1)).toBe('## Objectives\nO1. x')
+    expect(await w.ops.fetchIssueLabels(1)).toEqual(['planned'])
+    expect(await w.ops.fetchIssueAssignees(1)).toEqual([])
+    expect(await w.ops.currentLogin()).toBe(PRINCIPAL)
+  })
+
+  it('a failed body or label read refuses with the failure named', async () => {
+    const w = await world({ faults: { getTask: 'gone' } })
+    await expect(w.ops.fetchIssueBody(1)).rejects.toThrow(/could not fetch Issue #1's body.*gone/s)
+    await expect(w.ops.fetchIssueLabels(1)).rejects.toThrow(/could not fetch Issue #1's labels.*gone/s)
+  })
+
+  it('resolves the model from the Issue rationale, and an explicit model never reads the tracker', async () => {
+    const w = await world({}, '**Suggested agent-class** — high — hard.')
+    const fromRationale = await w.trackerDeps.resolveModelForDispatch('claude', 1, undefined)
+    expect(fromRationale).toBe(
+      resolveModelFromRationale('claude', '**Suggested agent-class** — high — hard.', undefined)
+    )
+    const down = await world({ faults: { getTask: 'down' } })
+    expect(await down.trackerDeps.resolveModelForDispatch('codex', 1, 'gpt-explicit')).toBe('gpt-explicit')
+    expect(await down.trackerDeps.resolveModelForDispatch('claude', 1, 'claude-explicit')).toBe('claude-explicit')
+    await expect(down.trackerDeps.resolveModelForDispatch('claude', 1, undefined)).rejects.toThrow(
+      /could not fetch Issue #1's body/
+    )
+  })
+
+  it('resolves the model before the post for both agents, and a failed resolution freezes nothing', async () => {
+    for (const agent of ['claude', 'codex'] as const) {
+      const w = await world({}, '**Suggested agent-class** — mid — ok.')
+      const started: Array<string | undefined> = []
+      await dispatchTask(
+        { tranche: 'fixture', n: 1, agent },
+        {
+          ...w.base,
+          dispatchRole: (async (_role: string, _agent: string, _prompt: string, opts: { model?: string }) => {
+            started.push(opts.model)
+            expect(await w.tracker.listComments('memory-1')).toHaveLength(1)
+          }) as unknown as DispatchTaskDeps['dispatchRole']
+        }
+      )
+      expect(started).toHaveLength(1)
+    }
+    const broken = await world({ faults: { getTask: 'down' } })
+    await expect(
+      dispatchTask(
+        { tranche: 'fixture', n: 1, agent: 'claude' },
+        {
+          ...broken.base,
+          dispatchRole: (async () => {
+            throw new Error('must not start')
+          }) as unknown as DispatchTaskDeps['dispatchRole']
+        }
+      )
+    ).rejects.toThrow(/could not fetch Issue #1's body/)
+    expect(await broken.tracker.listComments('memory-1').catch(() => [])).toEqual([])
+  })
+
+  describe('assignment', () => {
+    it('assigns the tracker identity to an unassigned task', async () => {
+      const w = await world()
+      await assignIssueAtRunStart(1, createIssueAssignmentDeps(w.ops))
+      expect((await w.tracker.getTask('memory-1'))?.assignees).toEqual([PRINCIPAL])
+    })
+
+    it('never adds an assignee to an already-assigned task', async () => {
+      const w = await world()
+      await w.tracker.updateTask('memory-1', { assignees: ['someone-else'] })
+      await assignIssueAtRunStart(1, createIssueAssignmentDeps(w.ops))
+      expect((await w.tracker.getTask('memory-1'))?.assignees).toEqual(['someone-else'])
+    })
+
+    it('warns and continues when the read, the identity or the write fails', async () => {
+      for (const fault of ['getTask', 'authenticatedUser', 'updateTask'] as const) {
+        const w = await world({ faults: { [fault]: 'down' } })
+        const warnings: string[] = []
+        await expect(
+          assignIssueAtRunStart(1, { ...createIssueAssignmentDeps(w.ops), warn: (m) => warnings.push(m) })
+        ).resolves.toBeUndefined()
+        expect(warnings).toHaveLength(1)
+      }
+    })
+  })
+
+  describe('repair', () => {
+    const original =
+      '## Objectives\nO1. Keep the objective.\n\n## Surface\nin: src\nout: —\n\n**Boundary** — Pinned files: `src/module.ts`. Out: other work.\n'
+    const finding = (message: string): CheckError => ({
+      schema: 1,
+      check: 'issue-content',
+      severity: 'error',
+      message,
+      agent_recovery_prompt: 'Fix.'
+    })
+    const repairDepsFor = (ops: ReturnType<typeof createDispatchTrackerOps>): DispatchRepairDeps => ({
+      ...createRepairDeps(ops),
+      records: undefined,
+      collect: async (candidate) =>
+        boundaryPinnedFiles(candidate).includes('src/module.ts') ? [finding('missing pin')] : [],
+      importers: () => [],
+      renames: () => [{ from: 'src/module.ts', to: 'src/renamed.ts' }]
+    })
+
+    it('edits the body, then posts the repair comment with the formatter bytes', async () => {
+      const w = await world({}, original)
+      const repaired = await repairIssueAtDispatch(1, original, [], 'retry', repairDepsFor(w.ops))
+      expect((await w.tracker.getTask('memory-1'))?.body).toBe(repaired)
+      const comments = await w.tracker.listComments('memory-1')
+      expect(comments).toHaveLength(1)
+      expect(
+        comments[0]?.body.startsWith(
+          '<!-- vinaya:plan-repair:v1 -->\nDispatch repaired the Issue before creating a worktree:\n- '
+        )
+      ).toBe(true)
+      expect(comments[0]?.body.endsWith('\n')).toBe(true)
+    })
+
+    it('a failed edit posts nothing', async () => {
+      const w = await world({ faults: { updateTask: 'edit refused' } }, original)
+      await expect(repairIssueAtDispatch(1, original, [], 'retry', repairDepsFor(w.ops))).rejects.toThrow(
+        /edit refused/
+      )
+      expect(await w.tracker.listComments('memory-1')).toEqual([])
+    })
   })
 })
