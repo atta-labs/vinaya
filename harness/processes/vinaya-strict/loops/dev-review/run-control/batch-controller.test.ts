@@ -606,6 +606,82 @@ describe('batch controller ending', () => {
     expect(fx.launches).toHaveLength(1)
   })
 
+  describe('a run that exited on this host', () => {
+    const INTERVAL = 30_000
+    const START = Date.parse('2026-12-16T00:00:00.000Z')
+    const exited: BatchRunReading = {
+      recorded: true,
+      driverLive: false,
+      publishedRound: null,
+      pause: { reason: 'stale_driver', detail: 'the run exited on this host', disposition: 'resolved_resume' }
+    }
+    const live: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
+
+    /** One task on a fake clock: `sleep` advances it; `run` reads the record at the current time. */
+    function exitedBatch(run: (elapsedMs: number) => BatchRunReading, maxSleeps = 200) {
+      const fx = fixture()
+      const batch = makeBatch([{ id: '1' }])
+      const state = { clock: START, lines: [] as string[], sleeps: 0 }
+      const stop = new AbortController()
+      const controller = controllerFor(batch, fx, {
+        intervalMs: INTERVAL,
+        now: () => new Date(state.clock),
+        log: (line) => state.lines.push(line),
+        readRun: () => run(state.clock - START),
+        readForge: async (_, tasks) =>
+          new Map(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])) as Map<
+            string,
+            ForgeTaskReading
+          >,
+        sleep: async (ms) => {
+          state.clock += ms
+          state.sleeps += 1
+          if (state.sleeps >= maxSleeps) stop.abort()
+        }
+      })
+      return { controller, stop, state }
+    }
+
+    test('a task that reads running again within ten minutes keeps the batch alive and says so', async () => {
+      const { controller, stop, state } = exitedBatch((elapsed) => (elapsed >= 300_000 ? live : exited), 40)
+      expect(await controller.run(stop.signal)).toBe(BATCH_EXIT.failed)
+      const waiting = state.lines.filter((line) => line.includes('waiting for a driver'))
+      expect(waiting).toEqual([
+        'task 1: the run exited on this host; waiting for a driver until 2026-12-16T00:10:00.000Z'
+      ])
+      expect(state.lines.filter((line) => line.includes('the run is live again'))).toEqual([
+        'task 1: the run is live again'
+      ])
+    })
+
+    test('a task still exited after ten minutes ends the batch with the paused code', async () => {
+      const { controller, state } = exitedBatch(() => exited)
+      expect(await controller.run()).toBe(BATCH_EXIT.paused)
+      expect(state.clock - START).toBeGreaterThanOrEqual(600_000)
+      expect(state.lines.filter((line) => line.includes('waiting for a driver'))).toHaveLength(1)
+    })
+
+    test('a task that recovers and exits again starts a new grace', async () => {
+      const { controller, state } = exitedBatch((elapsed) => (elapsed >= 120_000 && elapsed < 180_000 ? live : exited))
+      expect(await controller.run()).toBe(BATCH_EXIT.paused)
+      expect(state.lines.filter((line) => line.includes('waiting for a driver'))).toHaveLength(2)
+      expect(state.clock - START).toBeGreaterThanOrEqual(180_000 + 600_000)
+    })
+
+    test('a task paused for a ruling still ends the batch at once', async () => {
+      const awaiting: BatchRunReading = {
+        recorded: true,
+        driverLive: false,
+        publishedRound: null,
+        pause: { reason: 'max_rounds', disposition: 'awaiting_ruling' }
+      }
+      const { controller, state } = exitedBatch(() => awaiting)
+      expect(await controller.run()).toBe(BATCH_EXIT.paused)
+      expect(state.clock).toBe(START)
+      expect(state.lines.filter((line) => line.includes('waiting for a driver'))).toEqual([])
+    })
+  })
+
   test('a batch that cannot move exits one', async () => {
     const fx = fixture()
     const batch = makeBatch([{ id: '1', dependsOn: ['#999'] }])
