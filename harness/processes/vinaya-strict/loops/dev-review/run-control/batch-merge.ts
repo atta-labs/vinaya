@@ -281,14 +281,19 @@ export function readMergeReading(
   let workflowRuns: RestWorkflowRun[] | null = null
   // The verdicts bind to the head the review gate's way: the exact head, or an equal own patch against the pull
   // request's base. The base branch name comes from the same payload; a payload that names none reads no patch.
+  // Each head's identity is read once per reading: both verdict roles ask for the same heads.
+  const patchIds = new Map<string, string | null>()
   const patchIdOf = (sha: string): string | null => {
+    if (patchIds.has(sha)) return patchIds.get(sha) ?? null
     let baseRef: unknown
     try {
       baseRef = (JSON.parse(raw) as PrView).baseRefName
     } catch {
       return null
     }
-    return typeof baseRef === 'string' && baseRef !== '' ? ownPatchId(baseRef, sha) : null
+    const id = typeof baseRef === 'string' && baseRef !== '' ? ownPatchId(baseRef, sha) : null
+    patchIds.set(sha, id)
+    return id
   }
   const read = readTaskPrFacts(
     pr,
