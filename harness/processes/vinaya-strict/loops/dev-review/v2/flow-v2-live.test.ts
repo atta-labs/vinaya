@@ -2074,6 +2074,8 @@ describe('runRoundTestsLive', () => {
     /** Where `select` writes the `VINAYA_PUSH_BASE` it was started with (`<unset>` when absent). */
     baseFile?: string
     failedRecord?: boolean
+    /** The runner groups the recorded selection carries (`native.groups`); none when absent. */
+    nativeGroups?: { group?: string; runner: string; cwd: string; tests: string[] }[]
     result?: {
       outcome: 'passed' | 'failed'
       failed?: string[]
@@ -2121,7 +2123,7 @@ if (cfg.result) {
   const r = cfg.result
   writeFileSync(join(dir, 'pre-push-last-result.json'), JSON.stringify({
     version: 1, head, branch: 'task/issue-1', mode: 'ready', outcome: r.outcome,
-    selection: { head, selected: cfg.selected ?? [], ...(r.native === false ? {} : { native: { version: 1 } }) },
+    selection: { head, selected: cfg.selected ?? [], ...(r.native === false ? {} : { native: { version: 1, ...(cfg.nativeGroups ? { groups: cfg.nativeGroups } : {}) } }) },
     failed: r.outcome === 'passed' ? [] : (r.failed ?? 'all'), elapsedSeconds: 1,
     recordedAt: new Date().toISOString(), native: { completed: r.completed !== false },
     ...(r.unreported ? { unreported: r.unreported } : {})
@@ -2761,6 +2763,10 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
         headLock?: boolean
         baseFile?: string
         noStartLine?: boolean
+        /** The runner groups the run's recorded selection carries. */
+        groups?: { runner: string; cwd: string; tests: string[] }[]
+        /** The capture holds each failing file's header and error but no `(fail)` case line. */
+        noCaseLines?: boolean
         /** The failing case name the fake round prints per file; the file's own name by default. */
         caseNames?: Record<string, string>
       } = {}
@@ -2794,12 +2800,15 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
           selected: failing,
           exit: 1,
           ...(cfg.baseFile ? { baseFile: cfg.baseFile } : {}),
+          ...(cfg.groups ? { nativeGroups: cfg.groups } : {}),
           output: [
             ...(cfg.noStartLine ? [] : [groupStart(failing)]),
             ...failing.flatMap((file) => [
               `${file}:`,
               'error: it failed',
-              `(fail) ${cfg.caseNames?.[file] ?? file.replace(/\.test\.ts$/, '')} [1.00ms]`
+              ...(cfg.noCaseLines
+                ? []
+                : [`(fail) ${cfg.caseNames?.[file] ?? file.replace(/\.test\.ts$/, '')} [1.00ms]`])
             ])
           ].join('\n'),
           result: { outcome: 'failed', failed: failing.map((file) => `__DIR__/${file}`) }
@@ -3062,6 +3071,51 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       expect(failures(result)).toEqual([
         ['shared.test.ts', { outcome: 'none', detail: 'the base ref could not be resolved' }]
       ])
+    }, 60_000)
+
+    test('a capture with no group start line is placed by the recorded selection and each file reruns at the head and the base', async () => {
+      const tests = ['stable.test.ts', 'shared.test.ts']
+      const { dir, head } = repoAtBase(tests, { noStartLine: true, groups: [{ runner: 'bun', cwd: '.', tests }] })
+      const result = await runRoundTestsLive({ ...common(dir), head })
+      const all = [result.firstFailure, ...(result.otherFailures ?? [])]
+      expect(all.map((failure) => failure?.directory)).toEqual(['.', '.'])
+      expect(all.map((failure) => failure?.atHead !== undefined)).toEqual([true, true])
+      expect(failures(result)).toEqual([
+        ['stable.test.ts', { outcome: 'passed' }],
+        ['shared.test.ts', { outcome: 'failed', failedNames: ['shared'] }]
+      ])
+      expect(JSON.stringify(failures(result))).not.toContain('no runner folder was recorded for the file')
+      expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+    }, 120_000)
+
+    test('a file the recorded selection places under no Bun group has no base verdict naming that', async () => {
+      const tests = ['shared.test.ts']
+      const { dir, head } = repoAtBase(tests, {
+        noStartLine: true,
+        groups: [{ runner: 'vitest', cwd: '.', tests }]
+      })
+      const result = await runRoundTestsLive({ ...common(dir), head })
+      expect(failures(result)).toEqual([
+        ['shared.test.ts', { outcome: 'none', detail: 'no runner folder was recorded for the file' }]
+      ])
+      expect(result.firstFailure?.atHead).toBeUndefined()
+    }, 60_000)
+
+    test('a file whose capture named no case takes its first failed head attempt’s cases and is pre-existing', async () => {
+      const tests = ['shared.test.ts']
+      const { dir, head } = repoAtBase(tests, {
+        noStartLine: true,
+        noCaseLines: true,
+        groups: [{ runner: 'bun', cwd: '.', tests }]
+      })
+      const result = await runRoundTestsLive({ ...common(dir), head })
+      expect(result.firstFailure?.names).toEqual(['shared'])
+      expect(result.firstFailure?.atHead?.attempts).toEqual([{ outcome: 'failed', failedNames: ['shared'] }])
+      expect(result.firstFailure?.atBase).toEqual({ outcome: 'failed', failedNames: ['shared'] })
+      expect(classifyRoundTestFailure(result.firstFailure as RecordedRoundTestFailure, result.baseCommit)).toEqual({
+        classification: 'pre-existing',
+        reason: 'it fails at the base commit with the same failing cases'
+      })
     }, 60_000)
 
     test('a failing file with no recorded runner folder is never run at the base', async () => {

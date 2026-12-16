@@ -1234,6 +1234,20 @@ export function groupDirectoryOf(output: string, test: string): string | undefin
 }
 
 /**
+ * The directory the recorded selection's runner group that names `test` ran from: only a Bun group, only a plain
+ * relative path, and only when the file is under it. `undefined` when no group names the file, or the group is not a
+ * Bun group, or its directory is not plain.
+ */
+function recordedDirectoryOf(
+  groups: readonly { runner: string; cwd: string; tests: readonly string[] }[],
+  test: string
+): string | undefined {
+  const group = groups.find((candidate) => candidate.tests.includes(test))
+  if (group === undefined || group.runner !== 'bun' || !isPlainDirectory(group.cwd)) return undefined
+  return group.cwd === '.' || test.startsWith(`${group.cwd}/`) ? group.cwd : undefined
+}
+
+/**
  * The output block of one test file: from its own `path:` header line up to the next test file's header, or to the
  * line that ends or starts a runner group. Inside a group whose start line is in the capture, a header is matched
  * through the group's own scheduled files, so a header printed relative to the group's directory finds its file;
@@ -1630,6 +1644,7 @@ async function runRoundTestsLocked(
     const relative = (file: string) =>
       file.startsWith(`${input.worktreePath}/`) ? file.slice(input.worktreePath.length + 1) : file
     const test = relative(first)
+    const recordedGroups = record.selection?.native?.groups ?? []
     let budget = ROUND_TEST_OTHER_EXCERPTS_TOTAL
     const otherFailures = named.slice(1, 1 + MAX_OTHER_FAILURES).map((file) => {
       const other = relative(file)
@@ -1638,7 +1653,7 @@ async function runRoundTestsLocked(
           ? extractFailureExcerpt(testFileBlock(output, other), Math.min(ROUND_TEST_OTHER_EXCERPT_CHARS, budget))
           : ''
       budget -= excerpt.length
-      const directory = groupDirectoryOf(output, other)
+      const directory = recordedDirectoryOf(recordedGroups, other) ?? groupDirectoryOf(output, other)
       return {
         test: other,
         location: failureLocation(output, input.worktreePath, other),
@@ -1648,7 +1663,7 @@ async function runRoundTestsLocked(
       }
     })
     const otherFailuresOmitted = Math.max(0, named.length - 1 - MAX_OTHER_FAILURES)
-    const firstDirectory = groupDirectoryOf(output, test)
+    const firstDirectory = recordedDirectoryOf(recordedGroups, test) ?? groupDirectoryOf(output, test)
     const firstFailure: RoundTestFailure = {
       test,
       location: failureLocation(output, input.worktreePath, test),
@@ -1676,7 +1691,11 @@ async function runRoundTestsLocked(
     })
     const withBase = (failure: RoundTestFailure): RoundTestFailure => {
       const run = reruns.get(failure.test)
-      return run === undefined ? failure : { ...failure, ...run }
+      if (run === undefined) return failure
+      // A file whose capture named no failing case takes the cases of its first failed head attempt, never invented.
+      const headCases = run.atHead?.attempts.find((attempt) => attempt.outcome === 'failed')?.failedNames
+      const names = (failure.names ?? []).length === 0 && headCases !== undefined ? headCases : failure.names
+      return { ...failure, ...run, ...(names !== undefined ? { names } : {}) }
     }
     const failedResult = done('failed', {
       ...(otherFailures.length > 0 ? { otherFailures: otherFailures.map(withBase) } : {}),
