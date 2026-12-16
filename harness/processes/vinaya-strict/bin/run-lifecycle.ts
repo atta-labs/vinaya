@@ -467,12 +467,22 @@ export function restoreExecutionRound(input: {
   resumed: EffectiveResumedState | null
   mirror: ParsedRecord<ExecutionRoundMirrorRecord>
   effects: readonly ParsedRecord<EffectRecord>[]
+  /**
+   * When the resuming run's own generation began (the time of its first checkpoint). A later generation restarts its
+   * execution round at 1, so an effect recorded before this time belongs to an earlier generation and is not judged
+   * against the round; absent, every effect of the task is judged.
+   */
+  generationStartedAt?: string
 }): ExecutionRoundRestore {
   const recorded = input.resumed === null ? null : readExecutionRound(input.resumed)
   if (recorded === null || input.resumed === null) return { kind: 'unrecorded' }
   const { round } = recorded
   const effects = input.effects.flatMap((effect) => (effect.status === 'ok' ? [effect.value] : []))
-  const ahead = effects.filter((effect) => effect.inputVersion > round)
+  const startedAt = input.generationStartedAt === undefined ? Number.NaN : Date.parse(input.generationStartedAt)
+  const ownEffects = Number.isNaN(startedAt)
+    ? effects
+    : effects.filter((effect) => !(Date.parse(effect.recordedAt) < startedAt))
+  const ahead = ownEffects.filter((effect) => effect.inputVersion > round)
   if (ahead.length > 0) {
     const named = ahead.map((effect) => `${effect.key} at input version ${effect.inputVersion}`).join(', ')
     return {
@@ -510,8 +520,11 @@ export function restoreExecutionRoundBeforeDispatch(input: {
   task: number
   threadId: string
   resumed: EffectiveResumedState | null
+  /** The time the resuming run's own generation began; see `restoreExecutionRound`. */
+  generationStartedAt?: string
 }): ExecutionRoundRestore {
   const restore = restoreExecutionRound({
+    generationStartedAt: input.generationStartedAt,
     threadId: input.threadId,
     resumed: input.resumed,
     mirror: readExecutionRoundMirror(input.store, input.task, input.threadId),

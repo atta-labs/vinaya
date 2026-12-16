@@ -208,7 +208,13 @@ function recovery(world: World, loopState: () => TaskInput['loopState']): Recove
 }
 
 /** One driver process over `world`, stopped at `interrupt` when given. */
-export async function leg(runner: RecoveryRunner, world: World, interrupt?: Interrupt) {
+export async function leg(
+  runner: RecoveryRunner,
+  world: World,
+  interrupt?: Interrupt,
+  /** True when the pull request reads in conflict, so the leg starts the next run generation instead of resuming. */
+  conflicting = false
+) {
   const loaded = PROCESSES[runner]
   if (loaded === null) throw new Error(`${runner} has no Engine process`)
   const control: RunControl = createRunControl()
@@ -342,7 +348,7 @@ export async function leg(runner: RecoveryRunner, world: World, interrupt?: Inte
     control,
     out: (line) => void lines.push(line),
     revision: 'rev-a',
-    heldPullRequestConflicts: async () => false,
+    heldPullRequestConflicts: async () => conflicting,
     lifecycle: {
       killGraceMs: 200,
       handleSignals: false,
