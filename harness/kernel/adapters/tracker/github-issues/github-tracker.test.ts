@@ -1,0 +1,685 @@
+import { afterAll, describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  FORGE_READ_CEILING_BYTES,
+  type ForgeRunner,
+  readIssueBody,
+  readIssueComments
+} from '@harness/kernel/adapters/code-host/github/forge-read'
+import { TrackerError, type Tracker } from '../tracker'
+import { runTrackerConformance } from '../tracker-conformance'
+import { createGitHubTracker } from './github-tracker'
+
+const REPO = 'acme/widgets'
+
+type FakeIssue = {
+  number: number
+  title: string
+  body: string | null
+  state: 'open' | 'closed'
+  reason: string | null
+  labels: string[]
+  milestone: number | null
+  assignees: string[]
+  pull?: boolean
+}
+type FakeComment = { id: number; issue: number; body: string; user: string }
+
+export type Scripted = {
+  runner: ForgeRunner
+  calls: Array<{ args: string[]; maxBuffer: number }>
+  issues: FakeIssue[]
+  comments: FakeComment[]
+  /** The requests of one kind, as `METHOD path`. */
+  requests: () => string[]
+}
+
+type ScriptOptions = {
+  repository?: string
+  user?: string
+  milestones?: Array<{ number: number; title: string; state: 'open' | 'closed' }>
+  issues?: FakeIssue[]
+  comments?: FakeComment[]
+  /** Throws for the matching request instead of answering it. */
+  fail?: (args: string[]) => Error | undefined
+}
+
+function httpError(status: number, text: string): Error {
+  const message = `gh: ${text} (HTTP ${status})`
+  return Object.assign(new Error(`Command failed: gh api\n${message}`), { stderr: message })
+}
+
+/** A stateful stand-in for the GitHub REST API behind `gh`, answering only requests that name its repository. */
+export function scriptedGitHub(options: ScriptOptions = {}): Scripted {
+  const repository = options.repository ?? REPO
+  const milestones = options.milestones ?? []
+  const labels = new Map<string, { name: string; color: string; description: string | null }>()
+  const issues = options.issues ?? []
+  const comments = options.comments ?? []
+  const calls: Scripted['calls'] = []
+  let nextIssue = Math.max(0, ...issues.map((i) => i.number)) + 1
+  let nextComment = Math.max(1000, ...comments.map((c) => c.id)) + 1
+
+  const ensureLabel = (name: string) => {
+    if (!labels.has(name)) labels.set(name, { name, color: 'ededed', description: null })
+  }
+  for (const issue of issues) for (const name of issue.labels) ensureLabel(name)
+
+  const issueRow = (i: FakeIssue) => {
+    const milestone = milestones.find((m) => m.number === i.milestone)
+    return {
+      number: i.number,
+      title: i.title,
+      body: i.body,
+      state: i.state,
+      state_reason: i.state === 'closed' ? i.reason : i.reason === null ? null : 'reopened',
+      labels: i.labels.map((name) => ({ name })),
+      milestone: milestone ? { title: milestone.title, number: milestone.number } : null,
+      assignees: i.assignees.map((login) => ({ login })),
+      ...(i.pull ? { pull_request: {} } : {})
+    }
+  }
+  const commentRow = (c: FakeComment) => ({
+    id: c.id,
+    body: c.body,
+    html_url: `https://github.com/${repository}/issues/${c.issue}#issuecomment-${c.id}`,
+    issue_url: `https://api.github.com/repos/${repository}/issues/${c.issue}`,
+    user: { login: c.user }
+  })
+  const page = <T>(rows: T[], query: URLSearchParams): T[] => {
+    const per = Number(query.get('per_page') ?? 30)
+    const at = Number(query.get('page') ?? 1)
+    return rows.slice((at - 1) * per, at * per)
+  }
+  const issue = (n: string): FakeIssue => {
+    const found = issues.find((i) => i.number === Number(n))
+    if (!found) throw httpError(404, 'Not Found')
+    return found
+  }
+
+  const answer = (args: string[]): unknown => {
+    if (args[0] === 'issue') {
+      const at = args.indexOf('--repo')
+      if (at === -1 || args[at + 1] !== repository) throw new Error(`issue view without ${repository}: ${args}`)
+      const found = issues.find((i) => i.number === Number(args[2]))
+      if (!found)
+        throw Object.assign(new Error('Could not resolve to an Issue'), { stderr: 'GraphQL: Could not resolve' })
+      return { body: found.body }
+    }
+    let method = 'GET'
+    let jq: string | undefined
+    const fields: Record<string, string | string[] | null | number> = {}
+    const rest: string[] = []
+    for (let i = 1; i < args.length; i++) {
+      const arg = args[i] as string
+      if (arg === '-X') method = args[++i] as string
+      else if (arg === '--jq') jq = args[++i]
+      else if (arg === '-f' || arg === '-F') {
+        const text = args[++i] as string
+        const cut = text.indexOf('=')
+        const name = text.slice(0, cut)
+        const raw = arg === '-F'
+        const value = text.slice(cut + 1)
+        if (name.endsWith('[]')) {
+          const list = (fields[name.slice(0, -2)] as string[] | undefined) ?? []
+          fields[name.slice(0, -2)] = [...list, value]
+        } else fields[name] = raw ? (value === 'null' ? null : Number(value)) : value
+      } else rest.push(arg)
+    }
+    const [endpoint = '', queryText = ''] = (rest[0] ?? '').split('?')
+    const query = new URLSearchParams(queryText)
+    if (endpoint.includes('{owner}')) throw new Error(`unscoped request ${endpoint}`)
+    if (endpoint === 'user') return { login: options.user ?? 'tester' }
+    const prefix = `repos/${repository}/`
+    if (!endpoint.startsWith(prefix)) throw new Error(`request for another repository: ${endpoint}`)
+    const path = endpoint.slice(prefix.length)
+    const key = `${method} ${path}`
+    let m: RegExpExecArray | null
+
+    if (key === 'GET issues') {
+      const state = query.get('state') ?? 'open'
+      const wanted = (query.get('labels') ?? '').split(',').filter(Boolean)
+      const rows = issues
+        .filter((i) => state === 'all' || i.state === state)
+        .filter((i) => wanted.every((w) => i.labels.includes(decodeURIComponent(w))))
+      return page(rows, query).map(issueRow)
+    }
+    if (key === 'POST issues') {
+      const made: FakeIssue = {
+        number: nextIssue++,
+        title: String(fields.title),
+        body: typeof fields.body === 'string' ? fields.body : null,
+        state: 'open',
+        reason: null,
+        labels: (fields.labels as string[] | undefined) ?? [],
+        milestone: typeof fields.milestone === 'number' ? fields.milestone : null,
+        assignees: (fields.assignees as string[] | undefined) ?? []
+      }
+      for (const name of made.labels) ensureLabel(name)
+      issues.push(made)
+      return issueRow(made)
+    }
+    m = /^issues\/(\d+)$/.exec(path)
+    if (m && method === 'GET') {
+      const row: Record<string, unknown> = issueRow(issue(m[1] as string))
+      if (jq === 'del(.body)') delete row.body
+      return row
+    }
+    if (m && method === 'PATCH') {
+      const target = issue(m[1] as string)
+      if (typeof fields.title === 'string') target.title = fields.title
+      if (typeof fields.body === 'string') target.body = fields.body === '' ? null : fields.body
+      if (fields.state === 'open') {
+        target.state = 'open'
+        target.reason = target.reason === null ? null : 'reopened'
+      }
+      if (fields.state === 'closed') {
+        target.state = 'closed'
+        target.reason = typeof fields.state_reason === 'string' ? fields.state_reason : 'completed'
+      }
+      if ('milestone' in fields) target.milestone = fields.milestone as number | null
+      return issueRow(target)
+    }
+    m = /^issues\/(\d+)\/labels$/.exec(path)
+    if (m && method === 'POST') {
+      const target = issue(m[1] as string)
+      for (const name of (fields.labels as string[]) ?? []) {
+        ensureLabel(name)
+        if (!target.labels.includes(name)) target.labels.push(name)
+      }
+      return target.labels.map((name) => ({ name }))
+    }
+    m = /^issues\/(\d+)\/labels\/(.+)$/.exec(path)
+    if (m && method === 'DELETE') {
+      const target = issue(m[1] as string)
+      const name = decodeURIComponent(m[2] as string)
+      if (!target.labels.includes(name)) throw httpError(404, 'Label does not exist')
+      target.labels = target.labels.filter((l) => l !== name)
+      return target.labels.map((l) => ({ name: l }))
+    }
+    m = /^issues\/(\d+)\/assignees$/.exec(path)
+    if (m && (method === 'POST' || method === 'DELETE')) {
+      const target = issue(m[1] as string)
+      const logins = (fields.assignees as string[]) ?? []
+      target.assignees =
+        method === 'POST'
+          ? [...target.assignees, ...logins.filter((l) => !target.assignees.includes(l))]
+          : target.assignees.filter((l) => !logins.includes(l))
+      return issueRow(target)
+    }
+    m = /^issues\/(\d+)\/comments$/.exec(path)
+    if (m && method === 'GET') {
+      issue(m[1] as string)
+      return page(
+        comments.filter((c) => c.issue === Number(m?.[1])),
+        query
+      ).map(commentRow)
+    }
+    if (m && method === 'POST') {
+      const made: FakeComment = {
+        id: nextComment++,
+        issue: issue(m[1] as string).number,
+        body: String(fields.body),
+        user: options.user ?? 'tester'
+      }
+      comments.push(made)
+      return commentRow(made)
+    }
+    m = /^issues\/comments\/(\d+)$/.exec(path)
+    if (m) {
+      const found = comments.find((c) => c.id === Number(m?.[1]))
+      if (!found) throw httpError(404, 'Not Found')
+      if (method === 'PATCH') found.body = String(fields.body)
+      return commentRow(found)
+    }
+    if (key === 'GET milestones') {
+      return page(
+        milestones.filter((x) => (query.get('state') === 'all' ? true : x.state === 'open')),
+        query
+      )
+    }
+    if (key === 'GET labels') return page([...labels.values()], query)
+    m = /^labels\/(.+)$/.exec(path)
+    if (m && method === 'GET') {
+      const found = labels.get(decodeURIComponent(m[1] as string))
+      if (!found) throw httpError(404, 'Not Found')
+      return found
+    }
+    if (key === 'POST labels') {
+      const name = String(fields.name)
+      const made = {
+        name,
+        color: typeof fields.color === 'string' ? fields.color : 'ededed',
+        description: typeof fields.description === 'string' ? fields.description : null
+      }
+      labels.set(name, made)
+      return made
+    }
+    throw new Error(`the scripted GitHub has no answer for ${key}`)
+  }
+
+  const runner: ForgeRunner = (args, maxBuffer) => {
+    calls.push({ args, maxBuffer })
+    const refused = options.fail?.(args)
+    if (refused) throw refused
+    return JSON.stringify(answer(args))
+  }
+  const requests = () =>
+    calls.map(({ args }) => {
+      if (args[0] === 'issue') return `ISSUE ${args.join(' ')}`
+      const at = args.indexOf('-X')
+      return `${at === -1 ? 'GET' : args[at + 1]} ${args.find((a, i) => i > 0 && !a.startsWith('-') && args[i - 1] !== '-X' && args[i - 1] !== '--jq')}`
+    })
+  return { runner, calls, issues, comments, requests }
+}
+
+const issue = (over: Partial<FakeIssue> & { number: number }): FakeIssue => ({
+  title: `Issue ${over.number}`,
+  body: null,
+  state: 'open',
+  reason: null,
+  labels: [],
+  milestone: null,
+  assignees: [],
+  ...over
+})
+
+const tracker = (script: Scripted, env: NodeJS.ProcessEnv = {}): Tracker =>
+  createGitHubTracker({ repository: REPO, runner: script.runner, env })
+
+// The same cases the in-memory tracker passes, run over the scripted GitHub.
+runTrackerConformance('GitHub Issues tracker', () =>
+  tracker(scriptedGitHub({ milestones: [{ number: 3, title: 'Group one', state: 'open' }] }))
+)
+runTrackerConformance('GitHub Issues tracker with no milestones', () => tracker(scriptedGitHub()))
+
+describe('GitHub Issues tracker requests', () => {
+  it('creates a task with one request carrying its title, body, labels, assignees and milestone', async () => {
+    const script = scriptedGitHub({ milestones: [{ number: 3, title: 'Group one', state: 'open' }] })
+    const made = await tracker(script).createTask({
+      title: 'T',
+      body: 'B',
+      labels: ['a', 'b'],
+      assignees: ['me'],
+      group: 'Group one'
+    })
+    expect(made).toMatchObject({ ref: '1', title: 'T', body: 'B', group: 'Group one', assignees: ['me'] })
+    expect(script.requests()).toEqual([
+      `GET repos/${REPO}/milestones?state=all&per_page=100&page=1`,
+      `POST repos/${REPO}/issues`
+    ])
+    const post = script.calls[1]?.args.join(' ')
+    expect(post).toContain('-f title=T -f body=B -f labels[]=a -f labels[]=b -f assignees[]=me -F milestone=3')
+  })
+
+  it('updates title and body in one request, and clears a body with an empty one', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 5, body: 'old' })] })
+    const changed = await tracker(script).updateTask('5', { title: 'New', body: null })
+    expect(changed).toMatchObject({ title: 'New', body: null })
+    expect(script.calls.at(-1)?.args).toEqual([
+      'api',
+      '-X',
+      'PATCH',
+      `repos/${REPO}/issues/5`,
+      '-f',
+      'title=New',
+      '-f',
+      'body='
+    ])
+  })
+
+  it('adds and removes only the labels that differ', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 5, labels: ['keep', 'drop'] })] })
+    const changed = await tracker(script).updateTask('5', { labels: ['keep', 'new'] })
+    expect(changed.labels).toEqual(['keep', 'new'])
+    expect(script.requests().filter((r) => r.includes('/labels'))).toEqual([
+      `POST repos/${REPO}/issues/5/labels`,
+      `DELETE repos/${REPO}/issues/5/labels/drop`
+    ])
+  })
+
+  it('adds and removes only the assignees that differ', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 5, assignees: ['x', 'y'] })] })
+    const changed = await tracker(script).updateTask('5', { assignees: ['y', 'z'] })
+    expect(changed.assignees).toEqual(['y', 'z'])
+    expect(script.requests().filter((r) => r.includes('/assignees'))).toEqual([
+      `POST repos/${REPO}/issues/5/assignees`,
+      `DELETE repos/${REPO}/issues/5/assignees`
+    ])
+    expect(script.calls.find((c) => c.args.includes('DELETE'))?.args.slice(-2)).toEqual(['-f', 'assignees[]=x'])
+  })
+
+  it('closes with a vendor reason and reopens without one', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 5 })] })
+    const t = tracker(script)
+    const closed = await t.updateTask('5', { state: 'closed', closeReason: 'not_planned' })
+    expect(closed).toMatchObject({ state: 'closed', closeReason: 'not_planned' })
+    expect(script.calls.at(-1)?.args).toEqual([
+      'api',
+      '-X',
+      'PATCH',
+      `repos/${REPO}/issues/5`,
+      '-f',
+      'state=closed',
+      '-f',
+      'state_reason=not_planned'
+    ])
+    const reopened = await t.updateTask('5', { state: 'open', closeReason: 'completed' })
+    expect(reopened).toMatchObject({ state: 'open', closeReason: null })
+    expect(script.calls.at(-1)?.args.join(' ')).toBe(`api -X PATCH repos/${REPO}/issues/5 -f state=open`)
+  })
+
+  it('maps a close without a reason to what the vendor records', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 5 })] })
+    const closed = await tracker(script).updateTask('5', { state: 'closed' })
+    expect(closed).toMatchObject({ state: 'closed', closeReason: 'completed' })
+  })
+
+  it('attaches a group by milestone number and detaches it with null', async () => {
+    const script = scriptedGitHub({
+      milestones: [{ number: 4, title: 'Group one', state: 'open' }],
+      issues: [issue({ number: 5 })]
+    })
+    const t = tracker(script)
+    expect((await t.updateTask('5', { group: 'Group one' })).group).toBe('Group one')
+    expect(script.calls.at(-1)?.args.slice(-2)).toEqual(['-F', 'milestone=4'])
+    expect((await t.updateTask('5', { group: null })).group).toBeNull()
+    expect(script.calls.at(-1)?.args.slice(-2)).toEqual(['-F', 'milestone=null'])
+  })
+
+  it('refuses an unlisted group before it writes anything', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 5, title: 'Keep' })] })
+    const error = await tracker(script)
+      .updateTask('5', { title: 'Lost', group: 'nope' })
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(TrackerError)
+    expect(script.issues[0]?.title).toBe('Keep')
+    expect(script.requests().some((r) => r.startsWith('PATCH'))).toBe(false)
+  })
+
+  it('lists tasks with the state and labels in the request, skipping pull requests', async () => {
+    const script = scriptedGitHub({
+      issues: [
+        issue({ number: 1, labels: ['red'] }),
+        issue({ number: 2, labels: ['red'], pull: true }),
+        issue({ number: 3 })
+      ]
+    })
+    const tasks = await tracker(script).listTasks({ labels: ['red'], state: 'all' })
+    expect(tasks.map((t) => t.ref)).toEqual(['1'])
+    expect(script.requests()).toEqual([`GET repos/${REPO}/issues?state=all&labels=red&per_page=100&page=1`])
+  })
+
+  it('walks every page of a list', async () => {
+    const many = Array.from({ length: 205 }, (_, i) => issue({ number: i + 1 }))
+    const script = scriptedGitHub({ issues: many })
+    expect(await tracker(script).listTasks()).toHaveLength(205)
+    expect(script.requests()).toHaveLength(3)
+  })
+
+  it('ensures a label with its colour and description once, and leaves an existing one alone', async () => {
+    const script = scriptedGitHub()
+    const t = tracker(script)
+    const made = await t.ensureLabel({ name: 'a b', color: '#ff0000', description: 'D' })
+    expect(made).toEqual({ name: 'a b', color: 'ff0000', description: 'D' })
+    expect(script.requests()).toEqual([`GET repos/${REPO}/labels/a%20b`, `POST repos/${REPO}/labels`])
+    const again = await t.ensureLabel({ name: 'a b', color: '000000' })
+    expect(again.color).toBe('ff0000')
+    expect(script.requests().filter((r) => r.startsWith('POST'))).toHaveLength(1)
+  })
+
+  it('lists groups from every milestone, open and closed', async () => {
+    const script = scriptedGitHub({
+      milestones: [
+        { number: 1, title: 'One', state: 'open' },
+        { number: 2, title: 'Two', state: 'closed' }
+      ]
+    })
+    expect(await tracker(script).listGroups()).toEqual([
+      { title: 'One', state: 'open' },
+      { title: 'Two', state: 'closed' }
+    ])
+  })
+
+  it('names the authenticated login from the vendor', async () => {
+    expect(await tracker(scriptedGitHub({ user: 'octo' })).authenticatedUser()).toBe('octo')
+  })
+
+  it('sends every request to the one repository, with no default-repository placeholder', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 1, body: 'x' })], comments: [] })
+    const t = tracker(script)
+    await t.getTask('1')
+    await t.listComments('1')
+    await t.postComment('1', 'hi')
+    await t.updateTask('1', { title: 'n' })
+    for (const { args } of script.calls) {
+      expect(args.join(' ')).not.toContain('{owner}')
+      expect(args.join(' ')).toContain(REPO)
+    }
+  })
+
+  it('refuses a repository that is not owner/name', () => {
+    expect(() => createGitHubTracker({ repository: 'widgets' })).toThrow('owner/name')
+  })
+})
+
+describe('GitHub Issues tracker reads', () => {
+  it('answers absent for a confirmed 404 and for a pull request, never for another failure', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 2, pull: true })] })
+    const t = tracker(script)
+    expect(await t.getTask('999')).toBeNull()
+    expect(await t.getTask('2')).toBeNull()
+    for (const [status, text] of [
+      [401, 'Bad credentials'],
+      [403, 'API rate limit exceeded'],
+      [500, 'Server Error']
+    ] as const) {
+      const failing = tracker(scriptedGitHub({ fail: () => httpError(status, text) }))
+      const error = await failing.getTask('1').catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(TrackerError)
+      expect((error as TrackerError).operation).toBe('getTask')
+      expect((error as TrackerError).message).toContain(`HTTP ${status}`)
+    }
+  })
+
+  it('throws, never lists nothing, when a list cannot be read or parsed', async () => {
+    const down = await tracker(scriptedGitHub({ fail: () => new Error('network down') }))
+      .listTasks()
+      .catch((e: unknown) => e)
+    expect(down).toBeInstanceOf(TrackerError)
+    expect((down as TrackerError).operation).toBe('listTasks')
+    const garbled: ForgeRunner = () => 'not json'
+    const parse = await createGitHubTracker({ repository: REPO, runner: garbled, env: {} })
+      .listLabels()
+      .catch((e: unknown) => e)
+    expect(parse).toBeInstanceOf(TrackerError)
+    expect((parse as TrackerError).operation).toBe('listLabels')
+  })
+
+  it('reads the body through the bounded body reader, scoped to the repository', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 1, body: 'text\n' })] })
+    const task = await tracker(script).getTask('1')
+    expect(task?.body).toBe('text\n')
+    expect(script.calls.map((c) => c.args)).toEqual([
+      ['api', `repos/${REPO}/issues/1`, '--jq', 'del(.body)'],
+      ['issue', 'view', '1', '--json', 'body', '--repo', REPO]
+    ])
+    expect(script.calls.every((c) => c.maxBuffer <= FORGE_READ_CEILING_BYTES)).toBe(true)
+  })
+
+  it('keeps a comment body byte for byte and the URL the vendor gave', async () => {
+    const script = scriptedGitHub({ issues: [issue({ number: 1 })] })
+    const t = tracker(script)
+    const sent = '  keep\n\n  spacing \r\n\n'
+    const posted = await t.postComment('1', sent)
+    expect(posted.body).toBe(sent)
+    expect(posted.url).toBe(`https://github.com/${REPO}/issues/1#issuecomment-${posted.ref}`)
+    const [listed] = await t.listComments('1')
+    expect(listed).toEqual({ ref: posted.ref, body: sent, url: posted.url, author: 'tester' })
+    const edited = await t.editComment('1', posted.ref, 'edited\n')
+    expect(edited).toMatchObject({ ref: posted.ref, body: 'edited\n', url: posted.url })
+  })
+
+  it('refuses to edit a comment that belongs to another task', async () => {
+    const script = scriptedGitHub({
+      issues: [issue({ number: 1 }), issue({ number: 2 })],
+      comments: [{ id: 50, issue: 2, body: 'theirs', user: 'a' }]
+    })
+    const error = await tracker(script)
+      .editComment('1', '50', 'x')
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(TrackerError)
+    expect(script.comments[0]?.body).toBe('theirs')
+  })
+
+  it('pages comments, each once, in order', async () => {
+    const comments = Array.from({ length: 250 }, (_, i) => ({ id: 2000 + i, issue: 1, body: `c${i}`, user: 'a' }))
+    const script = scriptedGitHub({ issues: [issue({ number: 1 })], comments })
+    const listed = await tracker(script).listComments('1')
+    expect(listed.map((c) => c.body)).toEqual(comments.map((c) => c.body))
+    expect(script.requests()).toEqual(
+      [1, 2, 3].map((p) => `GET repos/${REPO}/issues/1/comments?per_page=100&page=${p}`)
+    )
+  })
+
+  it('keeps the read ceiling and its explanation when a read overflows', async () => {
+    const overflow = Object.assign(new Error('spawnSync gh ENOBUFS'), { code: 'ENOBUFS' })
+    const script = scriptedGitHub({
+      issues: [issue({ number: 1 })],
+      fail: (args) => (args.some((a) => a.includes('/comments')) ? overflow : undefined)
+    })
+    const error = await tracker(script)
+      .listComments('1')
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(TrackerError)
+    expect((error as TrackerError).operation).toBe('listComments')
+    expect((error as TrackerError).message).toContain('read ceiling (FORGE_READ_CEILING_BYTES)')
+    expect(script.calls.at(-1)?.maxBuffer).toBe(FORGE_READ_CEILING_BYTES)
+  })
+
+  it('reads a comment of a task that does not exist as a failure, not as an empty list', async () => {
+    const script = scriptedGitHub()
+    const error = await tracker(script)
+      .listComments('999')
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(TrackerError)
+    expect((error as TrackerError).operation).toBe('listComments')
+  })
+})
+
+describe('GitHub Issues tracker and the CI snapshot', () => {
+  const root = mkdtempSync(join(tmpdir(), 'github-tracker-'))
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  const snapshot = (name: string, files: Record<string, unknown>): string => {
+    const dir = join(root, name)
+    mkdirSync(dir)
+    for (const [file, value] of Object.entries(files)) writeFileSync(join(dir, file), JSON.stringify(value))
+    return dir
+  }
+  const complete = {
+    'pull.json': { number: 9, state: 'OPEN', title: 'p', body: 'Closes #7', author: null, labels: [] },
+    'pull-comments.json': { number: 9, comments: [] },
+    'issue.json': { number: 7, state: 'OPEN', title: 't', body: 'snapshot body', author: null, labels: [] },
+    'issue-comments.json': {
+      number: 7,
+      comments: [
+        { body: 'snap\n', url: `https://github.com/${REPO}/issues/7#issuecomment-70`, author: { login: 'someone' } }
+      ]
+    }
+  }
+  const seeded = () =>
+    scriptedGitHub({
+      issues: [issue({ number: 7, body: 'live body' }), issue({ number: 8, body: 'live eight' })],
+      comments: [{ id: 80, issue: 7, body: 'live comment', user: 'live' }]
+    })
+  const ci = (dir: string, repository?: string): NodeJS.ProcessEnv => ({
+    GITHUB_ACTIONS: 'true',
+    VINAYA_FORGE_SNAPSHOT_DIR: dir,
+    ...(repository ? { GITHUB_REPOSITORY: repository } : {})
+  })
+
+  it('serves a body and comments from the snapshot of the same repository, in any letter case', async () => {
+    const script = seeded()
+    const t = tracker(script, ci(snapshot('same', complete), 'Acme/Widgets'))
+    expect((await t.getTask('7'))?.body).toBe('snapshot body')
+    expect(await t.listComments('7')).toEqual([
+      { ref: '70', body: 'snap\n', url: `https://github.com/${REPO}/issues/7#issuecomment-70`, author: 'someone' }
+    ])
+    expect(script.requests()).toEqual([`GET repos/${REPO}/issues/7`])
+  })
+
+  it('reads live for a number the snapshot was not written for', async () => {
+    const script = seeded()
+    const t = tracker(script, ci(snapshot('other-number', complete), REPO))
+    expect((await t.getTask('8'))?.body).toBe('live eight')
+  })
+
+  it('reads live, not from the snapshot, when the snapshot is of another repository', async () => {
+    const script = seeded()
+    const t = tracker(script, ci(snapshot('other-repo', complete), 'elsewhere/place'))
+    expect((await t.getTask('7'))?.body).toBe('live body')
+    expect((await t.listComments('7')).map((c) => c.body)).toEqual(['live comment'])
+  })
+
+  it('fails when a snapshot is configured and its repository is unknown', async () => {
+    const t = tracker(seeded(), ci(snapshot('unknown', complete)))
+    for (const call of [() => t.getTask('7'), () => t.listComments('7')]) {
+      const error = await call().catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(TrackerError)
+      expect((error as TrackerError).message).toContain('GITHUB_REPOSITORY')
+    }
+  })
+
+  it('fails on an incomplete snapshot instead of falling back to the forge', async () => {
+    const script = seeded()
+    const t = tracker(script, ci(snapshot('incomplete', { 'issue.json': complete['issue.json'] }), REPO))
+    const error = await t.getTask('7').catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(TrackerError)
+    expect((error as TrackerError).message).toContain('pull.json')
+    expect(script.requests().some((r) => r.startsWith('ISSUE'))).toBe(false)
+  })
+
+  it('ignores the snapshot outside CI', async () => {
+    const t = tracker(seeded(), { VINAYA_FORGE_SNAPSHOT_DIR: snapshot('local', complete), GITHUB_REPOSITORY: REPO })
+    expect((await t.getTask('7'))?.body).toBe('live body')
+  })
+})
+
+describe('the shared readers keep their default behaviour', () => {
+  it('sends an unscoped body read exactly as before', () => {
+    const calls: string[][] = []
+    const runner: ForgeRunner = (args) => {
+      calls.push(args)
+      return JSON.stringify({ body: 'b' })
+    }
+    expect(readIssueBody(3, 'Issue 3', runner)).toBe('b')
+    expect(calls).toEqual([['issue', 'view', '3', '--json', 'body']])
+  })
+
+  it('sends an unscoped comment read through the default-repository placeholder as before', () => {
+    const calls: string[][] = []
+    const runner: ForgeRunner = (args) => {
+      calls.push(args)
+      return '[]'
+    }
+    expect(readIssueComments(3, 'Issue 3', runner)).toEqual([])
+    expect(calls).toEqual([['api', 'repos/{owner}/{repo}/issues/3/comments?per_page=100&page=1']])
+  })
+
+  it('points both readers at a named repository', () => {
+    const calls: string[][] = []
+    const runner: ForgeRunner = (args) => {
+      calls.push(args)
+      return args[0] === 'issue' ? JSON.stringify({ body: 'b' }) : '[]'
+    }
+    readIssueBody(3, 'Issue 3', runner, { repository: REPO, env: {} })
+    readIssueComments(3, 'Issue 3', runner, { repository: REPO, env: {} })
+    expect(calls).toEqual([
+      ['issue', 'view', '3', '--json', 'body', '--repo', REPO],
+      ['api', `repos/${REPO}/issues/3/comments?per_page=100&page=1`]
+    ])
+  })
+})
