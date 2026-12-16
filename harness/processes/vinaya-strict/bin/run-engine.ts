@@ -2555,7 +2555,31 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     }
     // This runner's automatic conflict re-entries of the published pull request.
     let conflictReentries = 0
-    const reenterPublished = (reentry: Omit<EngineReentry, 'checkpointId'>): void => {
+    // Set when a re-entry found its pull request merged or closed at its start: no run is started and no leg runs.
+    let endedAtReentry = false
+    // Returns false when the pull request merged or closed since the watch read it: the run then ends instead of
+    // starting a fresh run, which would take a merged pull request for no pull request and send the Developer to it.
+    // A pull request that reads open, a failed read and a runner with no published watch re-enter as usual.
+    const reenterPublished = (reentry: Omit<EngineReentry, 'checkpointId'>): boolean => {
+      let now: 'MERGED' | 'CLOSED' | 'OPEN' | null = null
+      if (lifecycle.publishedWatch) {
+        try {
+          now = lifecycle.publishedWatch.fetchPrState(reentry.pr)
+        } catch (thrown) {
+          narrate(
+            `a forge read failed: ${thrown instanceof Error ? thrown.message : String(thrown)}; starting the re-entry`
+          )
+        }
+      }
+      if (now === 'MERGED' || now === 'CLOSED') {
+        const state = now === 'MERGED' ? 'merged' : 'closed'
+        recordChangeEnded({ state, task: args.task, pr: reentry.pr })
+        resetEngineReentries(options.runtimeDir, args.task)
+        narrate(`PR #${reentry.pr} was ${state} before its re-entry started; ending`)
+        legOutcome = { reason: 'completed' } as unknown as LegOutcome
+        endedAtReentry = true
+        return false
+      }
       if (reentry.reason === 'conflicting')
         log(
           conflictReentryEvent({
@@ -2570,6 +2594,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       narrate(
         `PR #${reentry.pr} ${reentryReason(reentry.reason)} after it was published: starting a fresh run (${identity.runId}) to send it back to the Developer (re-entry ${reentry.attempt} of ${MAX_AUTOMATIC_CONFLICT_REENTRIES})`
       )
+      return true
     }
     // The run compiles its own Flow, ceilings from the review policy; an unreadable policy leaves the checked-in one,
     // and the prepare-run step pauses on that policy before any decision is reached.
@@ -2636,6 +2661,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       conflictReentries = reentry?.attempt ?? 0
       if (reentry && resumed?.checkpointId === reentry.checkpointId) {
         reenterPublished(reentry)
+        // An ended re-entry is already settled: the loop below runs no leg.
       } else if (pending !== null && resumed?.checkpointId === pending.checkpointId) {
         legResume = { by: pending.by, round: pending.round }
         inputRecovered = pending.refreshInputs
@@ -2993,6 +3019,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       translator.endLeg(legOutcome as LegOutcome)
     }
     for (;;) {
+      if (endedAtReentry) break
       try {
         await runLeg()
       } catch (thrown) {
@@ -3045,7 +3072,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         // A completed checkpoint has nothing left to run: the re-entry is a fresh run of the next generation, which
         // attaches to the open pull request, and whose reconcile step sends the Developer back with the conflicting
         // files, the failing checks or the Principal's ruling.
-        reenterPublished(reentry)
+        if (!reenterPublished(reentry)) break
         control = createRunControl()
         reapOnHalt()
         handoff = makeHandoff()
