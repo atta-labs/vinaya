@@ -732,7 +732,10 @@ async function runOne(
 
   if (malformed && firstUnreadable !== null) {
     // Shown to the person at the command line only; the Log record above keeps its reason alone.
-    const quoted = firstUnreadable.length > 300 ? `${firstUnreadable.slice(0, 297)}...` : firstUnreadable
+    // Control characters (escape sequences, carriage returns) are replaced so the quote cannot steer a terminal.
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+    const readable = firstUnreadable.replace(/[\u0000-\u001f\u007f-\u009f]/g, '?')
+    const quoted = readable.length > 300 ? `${readable.slice(0, 297)}...` : readable
     return {
       name: spec.name,
       status,
