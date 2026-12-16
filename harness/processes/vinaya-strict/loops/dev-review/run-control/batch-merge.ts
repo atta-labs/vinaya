@@ -120,7 +120,12 @@ function newestRunPerName(runs: readonly MergeCheckRun[]): MergeCheckRun[] {
     }
     const at = Date.parse(run.startedAt ?? '')
     const seenAt = Date.parse(seen.startedAt ?? '')
-    if (Number.isFinite(at) && (!Number.isFinite(seenAt) || at > seenAt)) latest.set(run.name, run)
+    if (Number.isFinite(at) && Number.isFinite(seenAt)) {
+      if (at > seenAt) latest.set(run.name, run)
+    } else if (passed(seen) && !passed(run)) {
+      // Start times that cannot be compared never let a passing run hide a run that did not pass.
+      latest.set(run.name, run)
+    }
   }
   return [...latest.values()]
 }

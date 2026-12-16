@@ -188,6 +188,7 @@ describe('decideMerge', () => {
       const status = (state: string, isRequired = false) => ({ context: 'ext', required: isRequired, state })
       expect(merges(withChecks([required], [status('FAILURE')])).kind).toBe('waiting')
       expect(merges(withChecks([required], [status('ERROR')])).kind).toBe('waiting')
+      expect(merges(withChecks([required], [status('EXPECTED')])).kind).toBe('waiting')
       expect(merges(withChecks([required], [status('PENDING')])).kind).toBe('merge')
       expect(merges(withChecks([required], [status('SUCCESS')])).kind).toBe('merge')
     })
@@ -219,6 +220,12 @@ describe('decideMerge', () => {
       const old = sandbox({ conclusion: 'FAILURE', startedAt: '2026-01-01T00:00:00Z' })
       const rerun = sandbox({ status: 'QUEUED', conclusion: null, stepCount: 0, startedAt: '2026-01-02T00:00:00Z' })
       expect(merges(withChecks([required, old, rerun])).kind).toBe('merge')
+    })
+
+    test('runs of one name with an unreadable start time never let a passing run hide a failed one', () => {
+      const passing = sandbox({ startedAt: null })
+      const failed = sandbox({ conclusion: 'FAILURE', startedAt: null })
+      expect(merges(withChecks([required, passing, failed])).kind).toBe('waiting')
     })
 
     test('a blocked merge state waits even when every check is tolerated', () => {
