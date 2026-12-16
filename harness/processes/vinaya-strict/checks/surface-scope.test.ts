@@ -785,6 +785,35 @@ describe('surface-scope — controller-generated output', () => {
     }
   })
 
+  it('names a failed removal of a refused commit in the refusal and records no evidence', () => {
+    const repo = open()
+    try {
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 22\n')
+      const head = repo.commit('Feat(engine): change')
+      const evidence: GeneratedOutputEvidence[] = []
+      const made = produceGeneratedCommit({
+        worktree: repo.root,
+        commit: head,
+        config: { 'loop-scenario-baseline': [CORPUS_REL] },
+        git: (args) => {
+          if (args.includes('reset') && args.includes('--soft')) throw new Error('cannot move the branch')
+          if (args.includes('commit')) {
+            writeFileSync(join(repo.root, CORPUS_REL), 'not the generator output\n')
+            repo.git('add', '--', CORPUS_REL)
+          }
+          return repo.git(...args)
+        },
+        recordEvidence: (e) => evidence.push(e)
+      })
+      const reason = made.ok ? '' : made.reason
+      expect(reason).toContain('generated-output refusal')
+      expect(reason).toContain('removing it failed and it stays on the branch: cannot move the branch')
+      expect(evidence).toEqual([])
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   it('writes the package snapshot in the formatter form: the committed facts serialize to the committed file', () => {
     const committed = readFileSync(join(REPO_ROOT, 'scripts/package-compat/snapshot.json'), 'utf8')
     expect(serializeSnapshot(JSON.parse(committed), REPO_ROOT)).toBe(committed)
