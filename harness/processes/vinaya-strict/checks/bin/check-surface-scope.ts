@@ -121,9 +121,14 @@ async function loadBaseVerifier(baseRef: string): Promise<{
     }
     return { verify: loaded.verifyBranchGeneratedOutputs, cleanup }
   } catch (err) {
-    process.stderr.write(
-      `surface-scope: the base's generated-output verifier could not be loaded, so no generated path is exempt: ${(err as Error).message}\n`
-    )
+    emitCheckError({
+      schema: CHECK_SCHEMA_VERSION,
+      check: CHECK_NAME,
+      severity: 'warning',
+      message: `surface-scope: the base's generated-output verifier could not be loaded, so no generated path is exempt: ${(err as Error).message}`,
+      agent_recovery_prompt:
+        "Make the default branch's generated-output module loadable, or put every path a generated commit changed into the pull request body's `VINAYA:BEYOND-SURFACE` block — then re-run `vinaya-check surface-scope`."
+    })
     cleanup()
     return null
   }
@@ -320,7 +325,14 @@ async function checkAgainstIssue(issue: number): Promise<void> {
       })
       for (const path of verified.exempt) generated.add(path)
       for (const refusal of verified.refusals)
-        process.stderr.write(`surface-scope: generated output refused at ${refusal.sha}: ${refusal.reason}\n`)
+        emitCheckError({
+          schema: CHECK_SCHEMA_VERSION,
+          check: CHECK_NAME,
+          severity: 'warning',
+          message: `surface-scope: generated output refused at ${refusal.sha}: ${refusal.reason}`,
+          agent_recovery_prompt:
+            "Regenerate that commit's output with the controller's built-in generator, or leave its paths out of the generated commit so the ordinary Surface judgment covers them."
+        })
     } finally {
       verifier.cleanup()
     }

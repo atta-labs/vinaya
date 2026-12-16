@@ -70,6 +70,17 @@ describe('the developer reference checklist sections', () => {
     expect(section).toContain('asks for no repetition')
   })
 
+  it('defines an irreconcilable contradiction by a protected path or an objectives change, never a path outside the Surface', () => {
+    const start = reference.indexOf('**What "contradicts the code irreconcilably" means.**')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const paragraph = reference.slice(start, reference.indexOf('\n', start))
+    expect(paragraph).toContain('only when the fix needs a protected administrative path the Surface does not cover')
+    expect(paragraph).toContain("a change of the task's objectives")
+    expect(paragraph).toContain('no question asked')
+    expect(paragraph).toContain('beyond-Surface block')
+    expect(paragraph).not.toContain('needs a path outside the Surface')
+  })
+
   it('assembles into the injected block with the short version and both sections', () => {
     const assembled = assembleDeveloperDoctrine(extractShortVersion(roleFile), reference) ?? ''
     expect(assembled).toContain('**You own**')
