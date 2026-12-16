@@ -857,3 +857,20 @@ describe('vibe ship composes one Boundary even when the Planner wrote its own se
     expect(body).not.toContain('Out:')
   })
 })
+
+describe('vibe ship pins only the files the diff changes', () => {
+  it('leaves a path the Planner backticks in its account as plain text', () => {
+    const record = readShortRecord({
+      title: 'Fix(planner): A Boundary pins a route-group path',
+      labels: ['vinaya/vibe'],
+      body: [
+        'A path like `app/(site)/_components/Glow.tsx` was dropped; `parse()` stays code.',
+        '',
+        'O1. A Boundary pins the path.'
+      ].join('\n')
+    })
+    const body = composeVibeBody({ record, registry: [{ name: 'app', path: '.' }], changed: ['src/lib/a.ts'] })
+    expect(body).toContain('A path like app/(site)/_components/Glow.tsx was dropped; `parse()` stays code.')
+    expect(body).toContain('Pinned files: `src/lib/a.ts`.')
+  })
+})
