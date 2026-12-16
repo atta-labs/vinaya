@@ -254,7 +254,7 @@ again and starts the dependent tasks that became ready (see Continuation).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:return config?.factoryMode === true -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return resolveFactoryMode(loadTrustAnchorConfig(trustAnchor, { quiet: true })) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead, ...carried } -->
 Factory mode is the repository configuration key `factoryMode`, off when
 absent. It is read from the default branch's configuration only, as the
 Principal list is, so a pull request cannot turn it on for itself. With it off,
