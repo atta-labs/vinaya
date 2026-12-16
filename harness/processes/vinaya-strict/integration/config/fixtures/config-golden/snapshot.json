@@ -827,6 +827,7 @@
         "dispatch": {
           "agent": "claude"
         },
+        "factoryMode": true,
         "reviewPolicy": {
           "codeReviewThreshold": "MAJOR",
           "securityThreshold": "HIGH",
@@ -1800,6 +1801,7 @@
               "dispatch": {
                 "agent": "claude"
               },
+              "factoryMode": true,
               "reviewPolicy": {
                 "codeReviewThreshold": "MAJOR",
                 "securityThreshold": "HIGH",

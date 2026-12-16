@@ -4,6 +4,7 @@
     "ring2_asyncAudits": true
   },
   "runner": "vinaya-engine",
+  "factoryMode": true,
   "prePush": {
     "alwaysRun": [
       "apps/cli/tests/ci-shards.test.ts",
