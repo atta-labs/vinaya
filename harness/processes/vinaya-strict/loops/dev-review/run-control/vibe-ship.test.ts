@@ -366,6 +366,15 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(result.message).toContain('https://example.test/pull/7')
   })
 
+  it('marks the session with the bare Issue number when the repository cannot be read', async () => {
+    const w = world()
+    w.deps.readRepository = () => undefined
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(w.marks).toEqual([[String(ISSUE), VIBE_WORKFLOW]])
+  })
+
   it('a fingerprint other than the stored draft publishes nothing', async () => {
     const w = world()
     await runVibeShip({ agent: 'claude' }, w.deps)
