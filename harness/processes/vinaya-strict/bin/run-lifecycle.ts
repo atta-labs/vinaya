@@ -105,8 +105,10 @@ import {
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
+  type FailingCheckRun,
   fetchPrState,
   type MergeableState,
+  onlyBodyChecksFail,
   type PrOpenState,
   type PublishedPullRequestRead,
   readPublishedPullRequest
@@ -293,6 +295,12 @@ export interface PublishedWatch {
    * forge cannot be read.
    */
   readUnconsumedSendBack?: (prNumber: number) => { ordinal: number } | null
+  /**
+   * The remote head the watch's CI read took and that head's failing checks. When a red head's failing checks are all
+   * body checks, the watch keeps watching: only an edit of the pull request's body runs them again. Absent, or any
+   * other answer or a read that throws, leaves the red read as it is.
+   */
+  readFailingChecks?: (prNumber: number) => { head: string; failing: readonly FailingCheckRun[] }
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
 }
@@ -316,12 +324,31 @@ export async function watchPublishedPullRequest(
   stop: AbortSignal,
   narrate: (line: string) => void = () => {}
 ): Promise<PublishedWatchResult> {
+  const narratedBodyRed = new Set<string>()
   while (!stop.aborted) {
     let read: PublishedPullRequestRead = 'watching'
     try {
       read = readPublishedPullRequest(prNumber, watch)
     } catch (error) {
       narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+    }
+    // A head red only on its body checks is no code red: a commit never runs them again, so a re-entry could not fix
+    // it. Any other answer, or a read that fails, leaves the red read.
+    if (read === 'red' && watch.readFailingChecks) {
+      try {
+        const { head, failing } = watch.readFailingChecks(prNumber)
+        if (onlyBodyChecksFail(failing)) {
+          if (!narratedBodyRed.has(head)) {
+            narratedBodyRed.add(head)
+            narrate(
+              `the pull request's body checks are red on ${head}: ${failing.map((f) => f.name).join(', ')}; an edit of the pull request's body runs them again, so the watch keeps watching`
+            )
+          }
+          read = 'watching'
+        }
+      } catch {
+        // unreadable: stays red
+      }
     }
     if (read === 'conflicting' || read === 'red') {
       // A person may merge or close the pull request while its mergeability and CI are read: a re-entry would then

@@ -5043,16 +5043,7 @@ async function runLive(
         // Only version 2's reconcile step sends a red head back to the Developer; the pull request's head is its task
         // branch's head on the remote.
         ...(loaded.flowKey === 'v2'
-          ? {
-              // Both reads go through the retrying forge the task's bound functions carry, and strictly.
-              fetchHeadCiConclusion: () => {
-                const head = taskInput.remoteHead?.() ?? null
-                if (head === null) throw new Error(`branch ${taskInput.branch} has no head on the remote`)
-                return (taskInput.bound?.fetchSettledCiConclusion ?? liveForge.fetchSettledCiConclusion)(head)
-              },
-              // The same read the reconcile step of the re-entry makes, so the watch and the Developer's turn agree.
-              readUnconsumedSendBack: (pr: number) => readUnconsumedSendBack(pr)
-            }
+          ? versionTwoPublishedWatchReads(taskInput, liveForge, (pr) => readUnconsumedSendBack(pr))
           : {}),
         pollMs: rulingPollMs(),
         sleep: abortableSleep
@@ -5720,6 +5711,34 @@ export function withTurnSchema(
 }
 
 /** The live read behind a held verdict's conflict guard: the task's open pull request, polled for mergeability as the Flow's own step polls it. */
+/**
+ * The reads version 2's published watch makes, built from the task's bound functions (the live forge's where none is
+ * bound) and the pull request's head, which is the task branch's head on the remote. The CI conclusion and the failing
+ * checks are read strictly through the retrying forge the bound functions carry, and the failing-check read answers
+ * with the head it read.
+ */
+export function versionTwoPublishedWatchReads(
+  taskInput: Pick<TaskInput, 'branch' | 'remoteHead' | 'bound'>,
+  forge: Pick<EngineForge, 'fetchSettledCiConclusion' | 'fetchFailingCheckRuns'>,
+  readSendBack: (pr: number) => { ordinal: number } | null
+): Pick<PublishedWatch, 'fetchHeadCiConclusion' | 'readUnconsumedSendBack' | 'readFailingChecks'> {
+  const remoteHead = (): string => {
+    const head = taskInput.remoteHead?.() ?? null
+    if (head === null) throw new Error(`branch ${taskInput.branch} has no head on the remote`)
+    return head
+  }
+  return {
+    fetchHeadCiConclusion: () =>
+      (taskInput.bound?.fetchSettledCiConclusion ?? forge.fetchSettledCiConclusion)(remoteHead()),
+    // The same read the reconcile step of the re-entry makes, so the watch and the Developer's turn agree.
+    readUnconsumedSendBack: (pr) => readSendBack(pr),
+    readFailingChecks: () => {
+      const head = remoteHead()
+      return { head, failing: (taskInput.bound?.fetchFailingCheckRuns ?? forge.fetchFailingCheckRuns)(head) }
+    }
+  }
+}
+
 export function heldPullRequestConflictsLive(task: TaskInput | undefined): () => Promise<boolean> {
   return async () => {
     if (!task) return false
