@@ -1159,3 +1159,89 @@ describe('surface-scope — a controller commit for each generator, judged by th
     }
   })
 })
+
+describe('surface-scope — diagnostics are check-contract findings, so a passing check stays a pass', () => {
+  /** Every standard-error line, parsed: a line that is not JSON fails the case by throwing. */
+  const findings = (stderr: Buffer | string) =>
+    stderr
+      .toString()
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { severity: string; message: string; file?: string })
+
+  /** A commit marked as generated output that changes an unregistered path the Surface covers: the proof refuses it. */
+  function refusedGeneratedCommit(root: string): string[] {
+    const touched = note(root).map((path) => dirname(path))
+    sh(root, 'add', '-A')
+    sh(root, 'commit', '-q', '-m', 'Chore(engine): output\n\nVinaya-Generated-Output: managed-files')
+    return touched
+  }
+
+  it('a refused generated commit inside the Surface exits 0 with one warning finding, and the runner reports a pass', async () => {
+    const root = caseRepo()
+    try {
+      const touched = refusedGeneratedCommit(root)
+      const sha = sh(root, 'rev-parse', 'HEAD').trim()
+      const run = runSurfaceBin(root, touched)
+      expect(run.exitCode).toBe(0)
+      const lines = findings(run.stderr)
+      expect(lines).toHaveLength(1)
+      expect(lines[0]?.severity).toBe('warning')
+      expect(lines[0]?.message).toContain(`generated output refused at ${sha}: `)
+
+      const outcome = await runRegisteredSurface(root, touched)
+      expect(outcome?.status).toBe('pass')
+      expect(outcome?.errors).toHaveLength(1)
+      expect(outcome?.errors[0]?.severity).toBe('warning')
+      expect(outcome?.errors[0]?.message).toContain(`generated output refused at ${sha}: `)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('a default branch whose verifier cannot be loaded gives one warning finding and the Surface decides', () => {
+    const root = caseRepo((fixture) =>
+      writeFileSync(
+        join(fixture, 'harness/processes/vinaya-strict/tools/task-contract/generated-output.ts'),
+        'export const = ;\n'
+      )
+    )
+    try {
+      const touched = note(root).map((path) => dirname(path))
+      sh(root, 'add', '-A')
+      sh(root, 'commit', '-q', '-m', 'Feat(engine): a note')
+      const inside = runSurfaceBin(root, touched)
+      expect(inside.exitCode).toBe(0)
+      const lines = findings(inside.stderr)
+      expect(lines).toHaveLength(1)
+      expect(lines[0]?.severity).toBe('warning')
+      expect(lines[0]?.message).toContain('verifier could not be loaded')
+
+      const outside = runSurfaceBin(root, ['zz-elsewhere'])
+      expect(outside.exitCode).toBe(1)
+      const last = findings(outside.stderr).pop()
+      expect(last?.severity).toBe('error')
+      expect(last?.file).toBe(NOTE)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('a path outside the Surface still fails with its error finding, after the refusal warning', () => {
+    const root = caseRepo()
+    try {
+      const touched = refusedGeneratedCommit(root)
+      writeFileSync(join(root, 'outside.txt'), 'beyond\n')
+      sh(root, 'add', '-A')
+      sh(root, 'commit', '-q', '-m', 'Feat(engine): beyond the Surface')
+      const run = runSurfaceBin(root, touched)
+      expect(run.exitCode).toBe(1)
+      const lines = findings(run.stderr)
+      expect(lines.map((line) => line.severity)).toEqual(['warning', 'error'])
+      expect(lines[1]?.file).toBe('outside.txt')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
