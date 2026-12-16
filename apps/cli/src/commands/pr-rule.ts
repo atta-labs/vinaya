@@ -12,6 +12,7 @@ import {
   refuse,
   refuseUnlessPrincipal
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
+import { LOOP_PAUSED_MARKER } from '@harness/workflow/tools/legacy-markers'
 import { isRulingKind, RULING_KINDS, type RulingKind } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 
 /** Where a ruling is posted: a pull request, or the task Issue before any pull request exists. */
@@ -105,6 +106,85 @@ function fetchCommentBodies(target: RulingTarget, ref: string): string[] {
         'forge-fetch',
         `Could not parse \`gh ${target} view ${ref} --json comments\` output.`,
         `Re-run \`${RETRY[target]}\`.`
+      )
+    ])
+  }
+}
+
+type TimedComment = { body?: string; createdAt?: string }
+
+/** A comment whose first line opens the loop's paused record, in either marker spelling. */
+function isPauseComment(body: string | undefined): boolean {
+  const first = (body ?? '').split('\n', 1)[0] ?? ''
+  return [LOOP_PAUSED_MARKER.current, LOOP_PAUSED_MARKER.old].some((m) => first.trimStart().startsWith(`<!-- ${m}:`))
+}
+
+function ghJson(args: string[], what: string, retry: string): Record<string, unknown> {
+  try {
+    const out = execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    return JSON.parse(out) as Record<string, unknown>
+  } catch (err) {
+    refuse([
+      makeCheckError(
+        'forge-fetch',
+        `Could not read ${what} (\`gh ${args.slice(0, 2).join(' ')}\`): ${err instanceof Error ? err.message : String(err)}`,
+        `The pause's place is unknown, so the ruling is not posted. Retry: check \`gh auth status\` and network, then re-run \`${retry}\`.`
+      )
+    ])
+  }
+}
+
+/** The creation time of the newest pause comment, or null when there is none; a pause comment with no readable time refuses. */
+function newestPauseTime(comments: TimedComment[] | undefined, what: string, retry: string): number | null {
+  let newest: number | null = null
+  for (const c of comments ?? []) {
+    if (!isPauseComment(c.body)) continue
+    const at = Date.parse(c.createdAt ?? '')
+    if (Number.isNaN(at)) {
+      refuse([
+        makeCheckError(
+          'forge-fetch',
+          `A pause comment on ${what} carries no creation time, so the newest pause cannot be told.`,
+          `The ruling is not posted. Retry: re-run \`${retry}\`.`
+        )
+      ])
+    }
+    if (newest === null || at > newest) newest = at
+  }
+  return newest
+}
+
+/**
+ * Refuses a ruling on the task Issue when an open pull request that closes it
+ * holds the newest pause comment: the paused run reads its ruling there.
+ */
+function refuseIfPauseIsOnPullRequest(issue: string): void {
+  const retry = RETRY.issue
+  const view = ghJson(
+    ['issue', 'view', issue, '--json', 'comments,closedByPullRequestsReferences'],
+    `Issue ${issue}'s comments and pull requests`,
+    retry
+  )
+  const refs = (view.closedByPullRequestsReferences as Array<{ number: number }> | undefined) ?? []
+  if (refs.length === 0) return
+  const issueNewest = newestPauseTime(view.comments as TimedComment[] | undefined, `Issue ${issue}`, retry)
+  let holder: { number: number; at: number } | null = null
+  for (const ref of refs) {
+    const pr = ghJson(
+      ['pr', 'view', String(ref.number), '--json', 'comments,state'],
+      `PR ${ref.number}'s comments`,
+      retry
+    )
+    if (pr.state !== 'OPEN') continue
+    const at = newestPauseTime(pr.comments as TimedComment[] | undefined, `PR ${ref.number}`, retry)
+    if (at !== null && (holder === null || at > holder.at)) holder = { number: ref.number, at }
+  }
+  if (holder !== null && (issueNewest === null || holder.at > issueNewest)) {
+    refuse([
+      makeCheckError(
+        'task-rule-pause-on-pr',
+        `The newest pause comment is on open PR ${holder.number}, which closes Issue ${issue}: the paused run reads its ruling there, so a ruling on the Issue would never be read.`,
+        `Post it where the run reads it: \`vinaya pr rule ${holder.number} --kind <${KIND_LIST}> --file <ruling.md>\`.`
       )
     ])
   }
@@ -206,6 +286,8 @@ function postRuling(target: RulingTarget, args: string[]): void {
 
   refuseIfCastsAVerdict(body, filePath, target)
   refuseIfAuthoredMarker(body, filePath, target)
+
+  if (target === 'issue') refuseIfPauseIsOnPullRequest(ref)
 
   // Rulings posted before the rename carry the retired spelling; counting both
   // keeps `k` strictly increasing across the rename.
