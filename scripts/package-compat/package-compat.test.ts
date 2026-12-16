@@ -120,7 +120,7 @@ describe('every published package matches the snapshot from a scratch install ou
     const holding = files.filter((file) => sdkOnly.some((text) => readFileSync(file, 'utf8').includes(text)))
     expect(holding.map((file) => file.slice(dist.length + 1))).toEqual([])
     const importing = files.filter((file) =>
-      /from\s*["']@attalabs\/vinaya-log-sdk["']/.test(readFileSync(file, 'utf8'))
+      /from\s*["']@attalabs\/vinaya-log-sdk(?:\/[a-z]+)?["']/.test(readFileSync(file, 'utf8'))
     )
     expect(importing.length).toBeGreaterThan(0)
   })

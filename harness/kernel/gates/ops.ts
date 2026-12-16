@@ -19,7 +19,7 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { type CommandHook, mergeCommandHooks } from '@attalabs/vinaya-log-sdk'
+import { type CommandHook, mergeCommandHooks } from '@attalabs/vinaya-log-sdk/hooks'
 import type { ManagedBlockRecord, ManagedManifest } from '../config/schema/config-schema'
 import { MANAGED_MANIFEST_VERSION } from '../config/schema/config-schema'
 

@@ -28,7 +28,7 @@ import {
 } from './forge/parse-rationale-deps'
 import { hasLabel, LABELS } from './forge/labels'
 import { projectFieldFromBody, projectsFromBody } from './forge/list-tasks'
-import { EVENT_NAMES } from '@attalabs/vinaya-log-sdk'
+import { EVENT_NAMES } from '@attalabs/vinaya-log-sdk/catalogue'
 import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import { anchoredRegion, anchoredRegionBounds, stripCode } from '@harness/kernel/gates/checks/anchored-region'
 import { REGION_PREFIX_CURRENT, REGION_PREFIXES } from '../legacy-markers'

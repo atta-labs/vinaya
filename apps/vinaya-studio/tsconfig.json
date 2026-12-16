@@ -37,6 +37,30 @@
       "@attalabs/vinaya-log-sdk/custom": [
         "../../packages/log-sdk/src/contract/custom.ts"
       ],
+      "@attalabs/vinaya-log-sdk/contract": [
+        "../../packages/log-sdk/src/contract-entry.ts"
+      ],
+      "@attalabs/vinaya-log-sdk/ids": [
+        "../../packages/log-sdk/src/contract/ids.ts"
+      ],
+      "@attalabs/vinaya-log-sdk/writer": [
+        "../../packages/log-sdk/src/writer-entry.ts"
+      ],
+      "@attalabs/vinaya-log-sdk/reader": [
+        "../../packages/log-sdk/src/reader-entry.ts"
+      ],
+      "@attalabs/vinaya-log-sdk/narration": [
+        "../../packages/log-sdk/src/narration-entry.ts"
+      ],
+      "@attalabs/vinaya-log-sdk/hooks": [
+        "../../packages/log-sdk/src/hooks-entry.ts"
+      ],
+      "@attalabs/vinaya-log-sdk/sender": [
+        "../../packages/log-sdk/src/sender-entry.ts"
+      ],
+      "@attalabs/vinaya-log-sdk/forge": [
+        "../../packages/log-sdk/src/forge-entry.ts"
+      ],
       "@attalabs/test-selection": [
         "../../packages/test-selection/src/index.ts"
       ],

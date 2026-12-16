@@ -35,6 +35,55 @@
       "import": "./dist/contract/custom.js",
       "default": "./dist/contract/custom.js"
     },
+    "./ids": {
+      "source": "./src/contract/ids.ts",
+      "bun": "./src/contract/ids.ts",
+      "types": "./dist/contract/ids.d.ts",
+      "import": "./dist/contract/ids.js",
+      "default": "./dist/contract/ids.js"
+    },
+    "./writer": {
+      "source": "./src/writer-entry.ts",
+      "bun": "./src/writer-entry.ts",
+      "types": "./dist/writer-entry.d.ts",
+      "import": "./dist/writer-entry.js",
+      "default": "./dist/writer-entry.js"
+    },
+    "./reader": {
+      "source": "./src/reader-entry.ts",
+      "bun": "./src/reader-entry.ts",
+      "types": "./dist/reader-entry.d.ts",
+      "import": "./dist/reader-entry.js",
+      "default": "./dist/reader-entry.js"
+    },
+    "./narration": {
+      "source": "./src/narration-entry.ts",
+      "bun": "./src/narration-entry.ts",
+      "types": "./dist/narration-entry.d.ts",
+      "import": "./dist/narration-entry.js",
+      "default": "./dist/narration-entry.js"
+    },
+    "./hooks": {
+      "source": "./src/hooks-entry.ts",
+      "bun": "./src/hooks-entry.ts",
+      "types": "./dist/hooks-entry.d.ts",
+      "import": "./dist/hooks-entry.js",
+      "default": "./dist/hooks-entry.js"
+    },
+    "./sender": {
+      "source": "./src/sender-entry.ts",
+      "bun": "./src/sender-entry.ts",
+      "types": "./dist/sender-entry.d.ts",
+      "import": "./dist/sender-entry.js",
+      "default": "./dist/sender-entry.js"
+    },
+    "./forge": {
+      "source": "./src/forge-entry.ts",
+      "bun": "./src/forge-entry.ts",
+      "types": "./dist/forge-entry.d.ts",
+      "import": "./dist/forge-entry.js",
+      "default": "./dist/forge-entry.js"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",

@@ -4,15 +4,14 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import {
   connect,
-  EVENT_NAMES,
   type InputVersions,
   type LogHandle,
-  type NarratableRecord,
   type ReadableLogRecord,
-  type ReadableSpan,
-  SPAN_NAMES,
-  type SpanParent
-} from '@attalabs/vinaya-log-sdk'
+  type ReadableSpan
+} from '@attalabs/vinaya-log-sdk/writer'
+import { EVENT_NAMES, SPAN_NAMES } from '@attalabs/vinaya-log-sdk/catalogue'
+import type { NarratableRecord } from '@attalabs/vinaya-log-sdk/narration'
+import type { SpanParent } from '@attalabs/vinaya-log-sdk/ids'
 import type { AgentStep } from '../adapters/agents/agent-stream.js'
 import type { LocalCopyPlace, LocalCopySender } from './local-copy-writer.js'
 import { currentRunId, processLocalCopyPlace, processLocalCopySender, registerLogDrain } from './log-sink.js'

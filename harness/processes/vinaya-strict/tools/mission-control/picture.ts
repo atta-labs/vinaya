@@ -8,7 +8,8 @@
  * The eight states and the rules that pick one are in `./README.md`.
  */
 
-import { EVENT_NAMES as E, type OtelRecord } from '@attalabs/vinaya-log-sdk'
+import { EVENT_NAMES as E } from '@attalabs/vinaya-log-sdk/catalogue'
+import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import type { NarrationKind } from '@harness/kernel/log/client/narration'
 import {
   type RecordMemory,

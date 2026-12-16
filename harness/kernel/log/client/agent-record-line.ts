@@ -4,7 +4,7 @@
  * the SDK there slows the observer's start-up.
  */
 
-import { type NarratableRecord, narrate as narrateRecord, type SeatNames } from '@attalabs/vinaya-log-sdk'
+import { type NarratableRecord, narrate as narrateRecord, type SeatNames } from '@attalabs/vinaya-log-sdk/narration'
 import { appendDriverLine, marksByKind } from './loop-log.js'
 
 /**

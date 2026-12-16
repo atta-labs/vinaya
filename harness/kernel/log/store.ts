@@ -12,4 +12,4 @@ export {
   type RecordIdentity,
   readPageFrom,
   recordIdentity
-} from '@attalabs/vinaya-log-sdk'
+} from '@attalabs/vinaya-log-sdk/contract'

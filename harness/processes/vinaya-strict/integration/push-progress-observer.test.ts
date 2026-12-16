@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ChangePushProgress } from '@attalabs/vinaya-log-sdk'
+import type { ChangePushProgress } from '@attalabs/vinaya-log-sdk/writer'
 import {
   appendProgressBytes,
   appendProgressRecord,

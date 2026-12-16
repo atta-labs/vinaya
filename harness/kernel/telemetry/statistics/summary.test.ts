@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type OtelRecord, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk'
+import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
+import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { SUMMARY_VERSION, summarizeRun } from './summary'
 
 const TRACE = 'a'.repeat(32)

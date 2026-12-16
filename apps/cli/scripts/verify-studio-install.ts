@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join, relative, sep } from 'node:path'
-import { connect } from '@attalabs/vinaya-log-sdk'
+import { connect } from '@attalabs/vinaya-log-sdk/writer'
 // The route and frame come from the host itself, so the proof cannot drift from what Studio serves.
 import { LIVE_ROUTE } from '../../vinaya-studio/src/server/mission-control/live-protocol'
 import { BOOTSTRAP_ROUTE } from '../src/commands/studio'

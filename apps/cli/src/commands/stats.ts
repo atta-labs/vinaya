@@ -20,7 +20,7 @@
  * `runStats` takes them from its dependencies, so a fake server and a temporary folder prove every behaviour.
  */
 
-import { type RunSync, syncForge } from '@attalabs/vinaya-log-sdk'
+import { type RunSync, syncForge } from '@attalabs/vinaya-log-sdk/forge'
 import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
 import { type CollectServer, collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
 import { groupByWorkflow, STATISTICS_QUESTIONS } from '@harness/kernel/telemetry/statistics/questions'
