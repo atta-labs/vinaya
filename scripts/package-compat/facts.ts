@@ -101,8 +101,20 @@ export function readSnapshot(root: string = REPO_ROOT): Snapshot {
   return JSON.parse(readFileSync(join(root, SNAPSHOT_PATH), 'utf8')) as Snapshot
 }
 
-export function serializeSnapshot(snapshot: Snapshot): string {
-  return `${JSON.stringify(snapshot, null, 2)}\n`
+/**
+ * The snapshot in the form the repository's formatter gives it, so the written bytes equal the committed file when
+ * the facts did not change. The formatter is the tree's own, run from `root` so the tree's `biome.json` applies.
+ */
+export function serializeSnapshot(snapshot: Snapshot, root: string = REPO_ROOT): string {
+  const run = spawnSync(join(root, 'node_modules', '.bin', 'biome'), ['format', `--stdin-file-path=${SNAPSHOT_PATH}`], {
+    cwd: root,
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root, LANG: 'C' },
+    input: `${JSON.stringify(snapshot, null, 2)}\n`,
+    encoding: 'utf8'
+  })
+  if (run.status !== 0)
+    throw new Error(`package-compat: the snapshot could not be formatted: ${run.stdout}${run.stderr}`)
+  return run.stdout
 }
 
 // ── The published packages ──────────────────────────────────────────────────
@@ -780,7 +792,7 @@ if (import.meta.main) {
       process.stderr.write(`${run.problems.join('\n')}\n`)
       process.exitCode = 1
     } else if (process.argv.includes('--write')) {
-      writeFileSync(join(REPO_ROOT, SNAPSHOT_PATH), serializeSnapshot(snapshotOf(run, previous)))
+      writeFileSync(join(REPO_ROOT, SNAPSHOT_PATH), serializeSnapshot(snapshotOf(run, previous), REPO_ROOT))
       process.stdout.write(`package-compat: wrote ${SNAPSHOT_PATH}\n`)
     } else {
       const differences = previous ? compareFacts(previous, run.facts) : ['no snapshot committed']
