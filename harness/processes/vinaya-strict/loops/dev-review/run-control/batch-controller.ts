@@ -972,66 +972,176 @@ export function pullRequestStateOf(listed: readonly ListedPullRequest[]): BatchP
   return own.length > 0 ? 'closed' : 'none'
 }
 
-/** One `git ls-remote` for the tranche's branches, one `gh pr list` per task. */
-export function defaultReadForge(repo: BatchScope['repo']): BatchControllerDeps['readForge'] {
-  return async (batch, tasks) => {
-    const prefix = `refs/heads/task/${batch.tranche}/`
-    const remote = execFileSync('git', ['ls-remote', '--heads', 'origin', `${prefix}*`], {
+/** The commands the default code host readers run, replaceable so a test counts requests without a network. */
+export type ForgeCommands = {
+  /** One `gh` call, returning its standard output. Every call is one GraphQL request. */
+  gh: (args: string[]) => Promise<string>
+  /** The remote's branch listing for a ref prefix: one `git ls-remote` line per branch. It is no GraphQL request. */
+  listBranches: (prefix: string) => string
+}
+
+const defaultForgeCommands: ForgeCommands = {
+  gh,
+  listBranches: (prefix) =>
+    execFileSync('git', ['ls-remote', '--heads', 'origin', `${prefix}*`], {
       encoding: 'utf8',
       timeout: FORGE_TIMEOUT_MS
     })
+}
+
+type IssueAnswer = { state: string; stateReason?: string | null }
+type PullRequestsAnswer = { nodes?: ListedPullRequest[] }
+
+/** The one GraphQL query of a snapshot: each branch's pull requests in every state and each Issue's state. */
+function forgeQuery(branchCount: number, issues: readonly number[]): string {
+  const variables = [
+    '$owner: String!',
+    '$repo: String!',
+    ...Array.from({ length: branchCount }, (_, index) => `$b${index}: String!`)
+  ]
+  const pullRequests = Array.from(
+    { length: branchCount },
+    (_, index) =>
+      `p${index}: pullRequests(headRefName: $b${index}, states: [OPEN, CLOSED, MERGED], first: 100) { nodes { state number isCrossRepository } }`
+  )
+  const issueFields = issues.map((issue, index) => {
+    if (!Number.isSafeInteger(issue) || issue <= 0) throw new Error(`not an Issue number: ${String(issue)}`)
+    return `i${index}: issue(number: ${issue}) { state stateReason }`
+  })
+  return `query(${variables.join(', ')}) { repository(owner: $owner, name: $repo) { ${[...pullRequests, ...issueFields].join(' ')} } }`
+}
+
+/**
+ * The default code host readers of one controller. A snapshot makes one GraphQL request, whatever the number of
+ * tasks and outside Issues: `readForge` asks for every named task's pull requests by branch and every task and
+ * outside Issue's state together, and `readNotPlanned` and `readOutsideMerged` answer from that answer. Only an
+ * Issue the answer does not hold is read on its own. A merged pull request and an outside Issue closed as completed
+ * cannot change back, so they are kept for the life of the readers and left out of later requests. A failed request
+ * rejects: nothing is answered from a read that was not made.
+ */
+export function createForgeReaders(
+  repo: BatchScope['repo'],
+  commands: ForgeCommands = defaultForgeCommands
+): Pick<BatchControllerDeps, 'readForge' | 'readOutsideMerged'> & {
+  readNotPlanned: NonNullable<BatchControllerDeps['readNotPlanned']>
+} {
+  const settledMerged = new Map<string, number | null>()
+  const settledOutside = new Set<number>()
+  let answered = new Map<number, IssueAnswer>()
+
+  const readIssue = async (issue: number): Promise<IssueAnswer> => {
+    const held = answered.get(issue)
+    if (held) return held
+    return JSON.parse(
+      await commands.gh([
+        'issue',
+        'view',
+        String(issue),
+        '--repo',
+        `${repo.owner}/${repo.repo}`,
+        '--json',
+        'state,stateReason'
+      ])
+    ) as IssueAnswer
+  }
+
+  const readForge: BatchControllerDeps['readForge'] = async (batch, tasks) => {
+    const prefix = `refs/heads/task/${batch.tranche}/`
     const branches = new Set(
-      remote
+      commands
+        .listBranches(prefix)
         .split('\n')
         .map((line) => line.split('\t')[1])
         .filter((ref): ref is string => ref !== undefined)
     )
-    const readings = await Promise.all(
-      tasks.map(async (task) => {
-        const branch = developerBranchForTask(batch.tranche, task)
-        const listed = JSON.parse(
-          await gh([
-            'pr',
-            'list',
-            '--repo',
-            `${repo.owner}/${repo.repo}`,
-            '--head',
-            branch,
-            '--state',
-            'all',
-            '--json',
-            'state,isCrossRepository,number'
-          ])
-        ) as ListedPullRequest[]
-        const reading: ForgeTaskReading = {
-          pullRequest: pullRequestStateOf(listed),
-          openPullRequest: openPullRequestOf(listed),
-          mergedPullRequest: mergedPullRequestOf(listed),
-          remoteBranch: branches.has(`refs/heads/${branch}`)
-        }
-        return [task.id, reading] as const
+    const inBatch = new Set(batch.tasks.map((task) => task.issue))
+    const askBranches = tasks
+      .map((task) => developerBranchForTask(batch.tranche, task))
+      .filter((branch) => !settledMerged.has(branch))
+    const askIssues = new Set<number>()
+    for (const task of tasks) {
+      if (!settledMerged.has(developerBranchForTask(batch.tranche, task))) askIssues.add(task.issue)
+      for (const edge of [...task.dependsOn, ...task.conflictsWith]) {
+        const match = /^#(\d+)$/.exec(edge)
+        const issue = match ? Number(match[1]) : null
+        if (issue !== null && !inBatch.has(issue) && !settledOutside.has(issue)) askIssues.add(issue)
+      }
+    }
+    const listed = new Map<string, ListedPullRequest[]>()
+    const issues = [...askIssues]
+    const fresh = new Map<number, IssueAnswer>()
+    if (askBranches.length > 0 || issues.length > 0) {
+      const output = await commands.gh([
+        'api',
+        'graphql',
+        '-f',
+        `query=${forgeQuery(askBranches.length, issues)}`,
+        '-f',
+        `owner=${repo.owner}`,
+        '-f',
+        `repo=${repo.repo}`,
+        ...askBranches.flatMap((branch, index) => ['-f', `b${index}=${branch}`])
+      ])
+      const parsed = JSON.parse(output) as {
+        data?: { repository?: Record<string, PullRequestsAnswer | IssueAnswer | null> | null }
+        errors?: unknown
+      }
+      const repository = parsed.data?.repository
+      if (!repository || parsed.errors) throw new Error(`code host query failed: ${output.slice(0, 300)}`)
+      askBranches.forEach((branch, index) => {
+        const answer = repository[`p${index}`] as PullRequestsAnswer | null | undefined
+        if (!answer?.nodes) throw new Error(`code host query failed: no pull requests answer for ${branch}`)
+        listed.set(branch, answer.nodes)
       })
-    )
+      issues.forEach((issue, index) => {
+        const answer = repository[`i${index}`] as IssueAnswer | null | undefined
+        if (answer) fresh.set(issue, answer)
+      })
+    }
+    answered = fresh
+    for (const [issue, answer] of fresh) {
+      if (!inBatch.has(issue) && answer.state === 'CLOSED' && answer.stateReason === 'COMPLETED')
+        settledOutside.add(issue)
+    }
+    const readings = tasks.map((task) => {
+      const branch = developerBranchForTask(batch.tranche, task)
+      const remoteBranch = branches.has(`refs/heads/${branch}`)
+      if (settledMerged.has(branch)) {
+        const settled: ForgeTaskReading = {
+          pullRequest: 'merged',
+          openPullRequest: null,
+          mergedPullRequest: settledMerged.get(branch) ?? null,
+          remoteBranch
+        }
+        return [task.id, settled] as const
+      }
+      const nodes = listed.get(branch) ?? []
+      const reading: ForgeTaskReading = {
+        pullRequest: pullRequestStateOf(nodes),
+        openPullRequest: openPullRequestOf(nodes),
+        mergedPullRequest: mergedPullRequestOf(nodes),
+        remoteBranch
+      }
+      if (reading.pullRequest === 'merged') settledMerged.set(branch, reading.mergedPullRequest ?? null)
+      return [task.id, reading] as const
+    })
     return new Map(readings)
   }
-}
 
-export function defaultReadOutsideMerged(repo: BatchScope['repo']): BatchControllerDeps['readOutsideMerged'] {
-  return async (issue) => {
-    const view = JSON.parse(
-      await gh(['issue', 'view', String(issue), '--repo', `${repo.owner}/${repo.repo}`, '--json', 'state,stateReason'])
-    ) as { state: string; stateReason?: string | null }
-    return view.state === 'CLOSED' && view.stateReason === 'COMPLETED'
-  }
-}
-
-/** Whether the code host closed the Issue as not planned. A closed-as-completed Issue is no cancellation. */
-export function defaultReadNotPlanned(repo: BatchScope['repo']): NonNullable<BatchControllerDeps['readNotPlanned']> {
-  return async (issue) => {
-    const view = JSON.parse(
-      await gh(['issue', 'view', String(issue), '--repo', `${repo.owner}/${repo.repo}`, '--json', 'state,stateReason'])
-    ) as { state: string; stateReason?: string | null }
-    return view.state === 'CLOSED' && view.stateReason === 'NOT_PLANNED'
+  return {
+    readForge,
+    readOutsideMerged: async (issue) => {
+      if (settledOutside.has(issue)) return true
+      const view = await readIssue(issue)
+      const merged = view.state === 'CLOSED' && view.stateReason === 'COMPLETED'
+      if (merged) settledOutside.add(issue)
+      return merged
+    },
+    /** Whether the code host closed the Issue as not planned. A closed-as-completed Issue is no cancellation. */
+    readNotPlanned: async (issue) => {
+      const view = await readIssue(issue)
+      return view.state === 'CLOSED' && view.stateReason === 'NOT_PLANNED'
+    }
   }
 }
 
@@ -1056,12 +1166,13 @@ export function defaultReadRulings(repo: BatchScope['repo']): NonNullable<BatchC
 }
 
 /** The controller over this host's real records, the code host and the shared start handler. */
-export function defaultBatchReadDeps(base: Pick<BatchReadDeps, 'runtimeDir' | 'repo'>): BatchReadDeps {
+export function defaultBatchReadDeps(
+  base: Pick<BatchReadDeps, 'runtimeDir' | 'repo'>,
+  commands?: ForgeCommands
+): BatchReadDeps {
   return {
     ...base,
-    readNotPlanned: defaultReadNotPlanned(base.repo),
-    readForge: defaultReadForge(base.repo),
-    readOutsideMerged: defaultReadOutsideMerged(base.repo),
+    ...createForgeReaders(base.repo, commands),
     readRun: (task, batch) => readRunOnThisHost(task, batch)
   }
 }
