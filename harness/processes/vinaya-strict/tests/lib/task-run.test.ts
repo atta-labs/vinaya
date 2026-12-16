@@ -674,6 +674,96 @@ describe('runTask — the Issue is assigned when the run starts', () => {
   })
 })
 
+describe('runTask — delayed model resolution and assignment finish before the loop starts', () => {
+  const later = <T>(value: T, ms = 10) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms))
+
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`${agent}: awaits the model, then the assignment, then starts the loop with that model`, async () => {
+      const calls: string[] = []
+      let loopInput: unknown
+      await runTask(
+        { tranche: 't', n: 1, agent },
+        deps({
+          prepareTask: async () => ({ issue: 480, brief: '', commentUrl: '', version: 1 }),
+          developerBranchFor: () => {
+            calls.push('branch')
+            return 'task/t/1'
+          },
+          findOpenPrForBranch: () => null,
+          resolveModelForDispatch: async () => {
+            calls.push('model:start')
+            const model = await later('resolved-model')
+            calls.push('model:done')
+            return model
+          },
+          assignIssue: async () => {
+            calls.push('assign:start')
+            await later(undefined)
+            calls.push('assign:done')
+          },
+          devReviewLoop: async (input) => {
+            calls.push('loop')
+            loopInput = input
+            return PUBLISH_RESULT
+          }
+        })
+      )
+      expect(calls).toEqual(['model:start', 'model:done', 'branch', 'assign:start', 'assign:done', 'loop'])
+      expect(loopInput).toEqual({ task: 480, agent, model: 'resolved-model' })
+    })
+
+    it(`${agent}: a failed model resolution starts nothing, assigns nothing`, async () => {
+      let started = false
+      await expect(
+        runTask(
+          { tranche: 't', n: 1, agent },
+          deps({
+            prepareTask: async () => ({ issue: 480, brief: '', commentUrl: '', version: 1 }),
+            developerBranchFor: () => 'task/t/1',
+            findOpenPrForBranch: () => null,
+            resolveModelForDispatch: async () => {
+              throw new Error('tracker down')
+            },
+            assignIssue: async () => {
+              started = true
+            },
+            devReviewLoop: async () => {
+              started = true
+              return PUBLISH_RESULT
+            }
+          })
+        )
+      ).rejects.toThrow('tracker down')
+      expect(started).toBe(false)
+    })
+  }
+
+  it('a rollback standalone start awaits the delayed assignment before its loop', async () => {
+    const calls: string[] = []
+    await runTask(
+      { tranche: 't', n: 1, agent: 'claude', rollback: true },
+      deps({
+        prepareTask: async () => ({ issue: 480, brief: '', commentUrl: '', version: 1 }),
+        developerBranchFor: () => 'task/t/1',
+        findOpenPrForBranch: () => null,
+        assignIssue: async () => {
+          await later(undefined)
+          calls.push('assign')
+        },
+        backendRollback: (async (issue: number, wiring: { startStandalone: (task: number) => Promise<unknown> }) => {
+          await wiring.startStandalone(issue)
+          return {}
+        }) as unknown as RunTaskDeps['backendRollback'],
+        devReviewLoop: async () => {
+          calls.push('loop')
+          return PUBLISH_RESULT
+        }
+      })
+    ).catch(() => undefined)
+    expect(calls).toEqual(['assign', 'loop'])
+  })
+})
+
 describe('runTask — O5: a dead driver lock is taken over, never refused', () => {
   it('a dead lock with an open PR and no pause state is taken over — devReviewLoop runs, nothing thrown', async () => {
     let loopCalled = false

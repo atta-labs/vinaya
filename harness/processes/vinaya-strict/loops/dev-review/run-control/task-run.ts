@@ -256,7 +256,11 @@ export type RunTaskDeps = {
    * "Suggested agent-class" rationale resolves through this vendor's
    * class-to-model table, `undefined` when neither yields one.
    */
-  resolveModelForDispatch: (agent: AgentVendor, issue: number, explicitModel: string | undefined) => string | undefined
+  resolveModelForDispatch: (
+    agent: AgentVendor,
+    issue: number,
+    explicitModel: string | undefined
+  ) => string | undefined | Promise<string | undefined>
   /**
    * issue-711 O5: widened from `{ task, agent, model? }` to the full
    * `LoopInput` union — the paused-PR redirect below now calls this with
@@ -275,7 +279,7 @@ export type RunTaskDeps = {
    * assignee (`dispatch-task.ts`'s `assignIssueAtRunStart`). Called once,
    * after the live-driver refusal and before the loop starts; never throws.
    */
-  assignIssue: (issue: number) => void
+  assignIssue: (issue: number) => void | Promise<void>
   /** Records the runner a run actually used, once it is known; absent, nothing is recorded. */
   recordRunner?: (issue: number, runner: TaskRunner) => void
   /** Why `runner` may not continue the task's held pause — another runner recorded it — or null when it may. */
@@ -353,7 +357,7 @@ export type WidenSurfaceFacts = {
 export type WidenSurfaceDeps = {
   readFacts: (issue: number) => WidenSurfaceFacts
   /** The Principal allowlist check `task brief --supersede` already applies; its login is the resolution's `authenticatedBy`. */
-  resolveAuthorization: () => DispatchAuthorization
+  resolveAuthorization: () => DispatchAuthorization | Promise<DispatchAuthorization>
   /** Grades the widened body and writes nothing (`dispatch-task.ts`'s `gradeWidenedSurface`). */
   gradeWidenedSurface: (issue: number, globs: string[], retryCommand: string) => Promise<void>
   /** `task brief --supersede --surface-in`'s own lib path: widens `## Surface`, re-renders and posts the next frozen brief. */
@@ -414,7 +418,7 @@ function realReadWidenSurfaceFacts(issue: number): WidenSurfaceFacts {
 
 const defaultWidenSurfaceDeps: WidenSurfaceDeps = {
   readFacts: realReadWidenSurfaceFacts,
-  resolveAuthorization: realResolveDispatchAuthorization,
+  resolveAuthorization: () => realResolveDispatchAuthorization(),
   gradeWidenedSurface: realGradeWidenedSurface,
   supersede: realPrepareTaskOrIssue,
   recordResolution: (issue, escalationId, authenticatedBy, authenticatedFrom) => {
@@ -590,7 +594,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // O1: resolved once, right after the Issue number is known and before
   // anything else — logged as the very first line THIS invocation prints,
   // ahead of any line `devReviewLoop` writes of its own.
-  const resolvedModel = deps.resolveModelForDispatch(agent, issue, explicitModel)
+  const resolvedModel = await deps.resolveModelForDispatch(agent, issue, explicitModel)
   console.error(`vinaya task run: ${taskLabel} — ${describeModelResolution(explicitModel, resolvedModel)}`)
   const branch = deps.developerBranchFor(issue)
 
@@ -601,7 +605,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
     const rehearsal = await rollback(issue, {
       recordRunner: (task, recorded) => deps.recordRunner?.(task, recorded),
       startStandalone: async (task) => {
-        deps.assignIssue(task)
+        await deps.assignIssue(task)
         // A fresh run from the frozen brief on the Issue: the cancelled pause is never resumed.
         const result = await deps.devReviewLoop({
           task,
@@ -699,7 +703,7 @@ export async function runTask(input: RunTaskInput, deps: RunTaskDeps = defaultRu
   // Every start path reaches this one call: the foreground command, the
   // detached child a `--background` start launches, and the Operator's
   // `task_start` tool all run `runTask` itself.
-  deps.assignIssue(issue)
+  await deps.assignIssue(issue)
   if (runner === 'vinaya-engine') {
     const exitCode = await runTaskEngine(
       {
@@ -982,7 +986,7 @@ async function widenSurfaceBeforeRun(
   const retryCommand = widenRetryCommand(input, request)
   const widen = deps.widen ?? defaultWidenSurfaceDeps
 
-  const { authorized, login } = widen.resolveAuthorization()
+  const { authorized, login } = await widen.resolveAuthorization()
   if (!authorized || login === null) {
     throw new RunTaskError(
       login === null

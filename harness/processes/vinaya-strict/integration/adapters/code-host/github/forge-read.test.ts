@@ -24,7 +24,7 @@ const BODY_BYTES = 5 * 1024
 // 250 comments of 5 KiB: 1.25 MiB of comment text, three REST pages.
 const comments = Array.from({ length: COUNT }, (_, i) => ({
   body: `c${i}:`.padEnd(BODY_BYTES, 'x'),
-  html_url: `https://example.test/c/${i}`,
+  html_url: `https://example.test/issues/7#issuecomment-${i + 1}`,
   user: { login: 'someone' }
 }))
 
@@ -82,7 +82,7 @@ describe('readIssueComments', () => {
     expect(got.map((c) => c.body.slice(0, c.body.indexOf(':')))).toEqual(comments.map((_, i) => `c${i}`))
     expect(got[0]).toEqual({
       body: comments[0]?.body ?? '',
-      url: 'https://example.test/c/0',
+      url: 'https://example.test/issues/7#issuecomment-1',
       author: { login: 'someone' }
     })
   })
@@ -139,8 +139,8 @@ describe('callers over 1 MiB of comments', () => {
     expect(ctx.comments).toHaveLength(COUNT)
   })
 
-  it('dispatch lookup for an existing brief', () => {
-    expect(fetchIssueComments(7)).toHaveLength(COUNT)
+  it('dispatch lookup for an existing brief', async () => {
+    expect(await fetchIssueComments(7)).toHaveLength(COUNT)
   })
 
   it('developer dispatch: frozen brief and objectives readers reach the no-brief refusal, not a buffer error', () => {
@@ -164,7 +164,7 @@ describe('callers over 1 MiB of comments', () => {
 })
 
 describe('callers over the ceiling', () => {
-  it('end in the same typed refusal text, never a raw buffer error', () => {
+  it('end in the same typed refusal text, never a raw buffer error', async () => {
     process.env.FAKE_GH_HUGE = String(FORGE_READ_CEILING_BYTES + 1024)
     try {
       for (const read of [
@@ -186,7 +186,7 @@ describe('callers over the ceiling', () => {
           throw new Error('exit')
         }) as typeof process.exit
         try {
-          read()
+          await read()
         } catch (err) {
           message = (err as Error).message
         } finally {
