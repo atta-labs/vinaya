@@ -16,6 +16,12 @@ import { forgeSnapshotDir, snapshotBody, snapshotComments } from './forge-snapsh
  * (`forge-snapshot.ts`), a body or comment read of the pull request or the
  * task Issue it closes is served from that snapshot instead of the forge;
  * every other number, and every run outside CI, reads live exactly as before.
+ *
+ * A caller may name the repository to read (`ForgeReadContext`). Without one a
+ * read goes to the checkout's own repository, as it always has. With one, every
+ * request names that repository, so a placeholder can never resolve to another
+ * one, and the CI snapshot serves the read only when it was taken from that
+ * same repository.
  */
 
 /** The declared ceiling, in bytes, on everything one forge read buffers. */
@@ -25,6 +31,50 @@ const PAGE_SIZE = 100
 
 /** An Issue or pull request comment, in the shape `gh issue view --json comments` returns. */
 export type ForgeComment = { body: string; url: string; author: { login: string } | null }
+
+/**
+ * Which repository a read is for. `repository` is `owner/name`; `env` is the
+ * environment the snapshot rule reads (the process's own by default).
+ */
+export type ForgeReadContext = { repository?: string; env?: NodeJS.ProcessEnv }
+
+/** `owner/name` with surrounding space removed, or `null` when the text is not that shape. */
+export function normalizeRepository(value: string | undefined): string | null {
+  const text = value?.trim() ?? ''
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(text) ? text : null
+}
+
+/** The same request with its default-repository placeholders pointing at `repository`. */
+function scopeArgs(args: string[], repository: string): string[] {
+  const scoped = args.map((arg) => arg.replaceAll('{owner}/{repo}', repository))
+  return scoped[0] === 'issue' ? [...scoped, '--repo', repository] : scoped
+}
+
+/** A runner that sends every request to `repository`; the runner itself when none is named. */
+function scopedRunner(runner: ForgeRunner, repository: string | undefined): ForgeRunner {
+  if (repository === undefined) return runner
+  return (args, maxBuffer) => runner(scopeArgs(args, repository), maxBuffer)
+}
+
+/**
+ * Whether the CI snapshot may answer a read for this context. With no
+ * repository named, or no snapshot configured, nothing changes. With one, the
+ * snapshot answers only when the run's own repository (`GITHUB_REPOSITORY`) is
+ * that repository; a snapshot whose repository is unknown is an error, never a
+ * guess, and a different repository reads live.
+ */
+function snapshotApplies(context: ForgeReadContext): boolean {
+  if (context.repository === undefined) return true
+  const env = context.env ?? process.env
+  if (forgeSnapshotDir(env) === null) return true
+  const own = normalizeRepository(env.GITHUB_REPOSITORY)
+  if (own === null) {
+    throw new Error(
+      'the forge snapshot is configured but GITHUB_REPOSITORY does not name its repository as owner/name, so it cannot be matched to the repository this read is for.'
+    )
+  }
+  return own.toLowerCase() === context.repository.toLowerCase()
+}
 
 /** Runs `gh` with the given args and returns stdout; the seam tests replace. */
 export type ForgeRunner = (args: string[], maxBuffer: number) => string
@@ -79,6 +129,7 @@ export function runBounded(runner: ForgeRunner, args: string[], subject: string,
 
 /** One row of the REST comment listing — the fields the readers below map from. */
 export type RestComment = {
+  id?: number
   body?: string | null
   html_url?: string
   created_at?: string
@@ -93,13 +144,15 @@ export type RestComment = {
 export function readRestCommentRows(
   number: number,
   subjectLabel = `Issue ${number}`,
-  runner: ForgeRunner = ghRunner
+  runner: ForgeRunner = ghRunner,
+  context: ForgeReadContext = {}
 ): RestComment[] {
+  const send = scopedRunner(runner, context.repository)
   const rows: RestComment[] = []
   let used = 0
   for (let page = 1; ; page++) {
     const out = runBounded(
-      runner,
+      send,
       ['api', `repos/{owner}/{repo}/issues/${number}/comments?per_page=${PAGE_SIZE}&page=${page}`],
       subjectLabel,
       used
@@ -115,12 +168,14 @@ export function readRestCommentRows(
 export function readIssueComments(
   issue: number | string,
   subjectLabel = `Issue ${issue}`,
-  runner: ForgeRunner = ghRunner
+  runner: ForgeRunner = ghRunner,
+  context: ForgeReadContext = {}
 ): ForgeComment[] {
-  const number = resolveNumber(issue, subjectLabel, runner)
-  const fromSnapshot = snapshotComments(number)
+  const send = scopedRunner(runner, context.repository)
+  const number = resolveNumber(issue, subjectLabel, send)
+  const fromSnapshot = snapshotApplies(context) ? snapshotComments(number, context.env) : null
   if (fromSnapshot !== null) return fromSnapshot
-  return readRestCommentRows(number, subjectLabel, runner).map((r) => ({
+  return readRestCommentRows(number, subjectLabel, send).map((r) => ({
     body: r.body ?? '',
     url: r.html_url ?? '',
     author: r.user?.login ? { login: r.user.login } : null
@@ -131,13 +186,15 @@ export function readIssueComments(
 export function readIssueBody(
   issue: number | string,
   subjectLabel = `Issue ${issue}`,
-  runner: ForgeRunner = ghRunner
+  runner: ForgeRunner = ghRunner,
+  context: ForgeReadContext = {}
 ): string {
-  if (forgeSnapshotDir() !== null) {
-    const fromSnapshot = snapshotBody(resolveNumber(issue, subjectLabel, runner))
+  const send = scopedRunner(runner, context.repository)
+  if (forgeSnapshotDir(context.env) !== null && snapshotApplies(context)) {
+    const fromSnapshot = snapshotBody(resolveNumber(issue, subjectLabel, send), context.env)
     if (fromSnapshot !== null) return fromSnapshot
   }
-  const out = runBounded(runner, ['issue', 'view', String(issue), '--json', 'body'], subjectLabel, 0)
+  const out = runBounded(send, ['issue', 'view', String(issue), '--json', 'body'], subjectLabel, 0)
   return (JSON.parse(out) as { body?: string | null }).body ?? ''
 }
 
