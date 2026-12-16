@@ -428,7 +428,16 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           'working'
         )
       }
-      recordRulingMarks(root, task, recordable, continuation.rulingId)
+      if (recordable.length > 0) {
+        try {
+          recordRulingMarks(root, task, recordable, continuation.rulingId)
+        } catch (err) {
+          return refuse(
+            `the ruling mark for ${recordable.map((path) => `\`${path}\``).join(', ')} could not be written: ${err instanceof Error ? err.message : String(err)}`,
+            'Stop and report the failed write; no change publishes until the mark can be recorded.'
+          )
+        }
+      }
       return null
     }
     return refuse(
@@ -1067,12 +1076,12 @@ const rulingMarksPath = (runtimeRoot: string, task: number): string =>
 function readRulingMarks(runtimeRoot: string, task: number): Record<string, string> {
   try {
     const parsed: unknown = JSON.parse(readFileSync(rulingMarksPath(runtimeRoot, task), 'utf8'))
-    if (typeof parsed !== 'object' || parsed === null) return {}
-    const marks: Record<string, string> = {}
+    if (typeof parsed !== 'object' || parsed === null) return Object.create(null)
+    const marks: Record<string, string> = Object.create(null)
     for (const [path, ruling] of Object.entries(parsed)) if (typeof ruling === 'string') marks[path] = ruling
     return marks
   } catch {
-    return {}
+    return Object.create(null)
   }
 }
 
