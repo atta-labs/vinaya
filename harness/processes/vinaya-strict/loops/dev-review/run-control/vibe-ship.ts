@@ -385,15 +385,35 @@ export type Registry = readonly { name: string; path: string }[]
 /** The short record the Planner writes: its title, what changed and why, and its outcomes. */
 export type ShortRecord = { title: string; summary: string; objectives: string[] }
 
+/**
+ * One line of the Planner's body as account text, or null for a line the command writes itself: a heading, the
+ * Project line, a Surface `in:`/`out:` line. A Boundary line keeps only its account — its marker, its pinned files and
+ * its `Out:` clause go — since the command composes the Issue's one Boundary from the diff.
+ */
+function accountLine(line: string): string | null {
+  const text = line.trim()
+  if (text === '' || /^#{1,6}\s/.test(text) || /^\*\*Project:?\*\*/i.test(text) || /^(?:in|out)\s*:/i.test(text)) {
+    return null
+  }
+  const boundary = /^\*\*Boundary\*\*\s*[—–-]?\s*(.*)$/i.exec(text)
+  if (!boundary) return text
+  const account = (boundary[1] as string).split(/\b(?:Pinned files|Out)\s*:/i)[0]?.trim() ?? ''
+  return account === '' ? null : account
+}
+
 /** Reads a stored task's title and body as the short record, or names what the Planner left out. */
-function readShortRecord(task: DraftTask | undefined): ShortRecord {
+export function readShortRecord(task: DraftTask | undefined): ShortRecord {
   if (!task) return refuse('The Planner stored a draft with no task.')
   const objectives: string[] = []
   const summary: string[] = []
   for (const line of task.body.split('\n')) {
     const outcome = /^O\d+\.\s+(\S.*)$/.exec(line.trim())
-    if (outcome) objectives.push((outcome[1] as string).trim())
-    else if (line.trim() !== '') summary.push(line.trim())
+    if (outcome) {
+      objectives.push((outcome[1] as string).trim())
+      continue
+    }
+    const account = accountLine(line)
+    if (account !== null) summary.push(account)
   }
   const problems: string[] = []
   if (task.title.trim() === '') problems.push('no title')
