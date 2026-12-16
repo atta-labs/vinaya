@@ -300,7 +300,12 @@ import {
   type DispatchUsageReading,
   type UsageLimit
 } from '../loops/dev-review/dispatch/dispatch'
-import { loadConfig, loadTrustAnchorConfigOrThrow, type VinayaConfig } from '../integration/config/compose'
+import {
+  loadConfig,
+  loadTrustAnchorConfigOrThrow,
+  resolveScopeBoundary,
+  type VinayaConfig
+} from '../integration/config/compose'
 import { crossRunnerRefusal, recordTaskRunner } from '../loops/dev-review/run-control/task-run-engine'
 import {
   createDispatchCapabilityTable,
@@ -3290,6 +3295,18 @@ function refusal<T>(check: string, output: string): DevToolResult<T> {
 }
 
 /**
+ * The `scopeBoundary` mode from the default branch's configuration — never the checkout's, so a pull request cannot
+ * switch its own guard to `record`. A configuration that cannot be read answers `refuse`.
+ */
+export function readTrustedScopeBoundary(): 'refuse' | 'record' {
+  try {
+    return resolveScopeBoundary(loadTrustAnchorConfigOrThrow())
+  } catch {
+    return 'refuse'
+  }
+}
+
+/**
  * The ruling that continued this task's halted run, when it is a non-scope one: read from the controller's own pause
  * record, the resolution the pause consumed and the ruling comment that resolution authenticates from — never from
  * anything the Developer wrote. `null` when no ruling continued the run (no pause, a cancel, a driver self-recovery,
@@ -3337,6 +3354,8 @@ export function engineLiveDevToolsContext(input: {
   deps?: LiveDeveloperContextLoopDeps
   /** Reads the non-scope ruling that continued the run; the real pause, resolution and forge reads unless a test supplies its own. */
   readContinuation?: () => NonScopeContinuation | null
+  /** Reads the `scopeBoundary` mode from the default branch's configuration; the real trust-anchor read unless a test supplies its own. */
+  readScopeBoundary?: () => 'refuse' | 'record'
   /** Writes the turn's Developer launch record; the real writer unless a test supplies its own. */
   recordLaunch?: typeof recordRunnerDeveloperLaunch
   /** Closes the turn's Developer launch record; the real one unless a test supplies its own. */
@@ -3424,6 +3443,7 @@ export function engineLiveDevToolsContext(input: {
         ...(input.enginePublication ? { enginePublication: input.enginePublication } : {}),
         ...(generatedOutputs ? { generatedOutputs } : {}),
         readContinuation: input.readContinuation ?? (() => readNonScopeContinuation(input.runtimeDir, input.task)),
+        scopeBoundary: input.readScopeBoundary ?? readTrustedScopeBoundary,
         agent: input.agent,
         round: input.round,
         helpers

@@ -23,7 +23,7 @@ import { createActions } from '../executing/actions'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 import { keepLogLocal, SCENARIO_ENV_KEYS, testForge, useRuntimeDir } from './round-fakes'
-import { fakeDeps, makeWorld, OWN, SURFACE, WORKFLOW } from './live-developer-context-world'
+import { brokerPush, fakeDeps, makeWorld, OWN, SURFACE, WORKFLOW } from './live-developer-context-world'
 
 // The forge gates of the Engine Flow — mergeability, the forge's CI and the premise re-check — each driven end to
 // end on the real runner, Flow and bound actions: a real git repository and worktree, a stand-in check command that
@@ -877,7 +877,12 @@ for (const agent of AGENTS) {
 
     function context(
       repo: ReturnType<typeof drifted>,
-      guard: { readContinuation?: () => { rulingId: string; kind: string } | null; mainDrift?: string[] } = {}
+      guard: {
+        readContinuation?: () => { rulingId: string; kind: string } | null
+        readScopeBoundary?: () => 'refuse' | 'record'
+        brokerRoot?: string
+        mainDrift?: string[]
+      } = {}
     ) {
       const world = makeWorld({ head: repo.taskHead, remote: 'remote-0', dirty: [], changed: [OWN, WORKFLOW] })
       const leases: Array<{ sha: string; expectedRemoteHead: string; touchedPaths: readonly string[] }> = []
@@ -885,6 +890,7 @@ for (const agent of AGENTS) {
         recordLaunch: () => 'test-run',
         completeLaunch: () => {},
         ...(guard.readContinuation ? { readContinuation: guard.readContinuation } : {}),
+        ...(guard.readScopeBoundary ? { readScopeBoundary: guard.readScopeBoundary } : {}),
         branch: 'task/t/8',
         worktreePath: repo.root,
         task: 8,
@@ -898,6 +904,7 @@ for (const agent of AGENTS) {
           readUnpushedWorkDetail: () => ({ dirtyFiles: [], aheadCount: 1 }),
           resolveTaskSurface: () => SURFACE,
           readDefaultBranchTip: () => repo.tip,
+          ...(guard.brokerRoot ? { pushTaskBranch: brokerPush(() => guard.brokerRoot as string) } : {}),
           // The default branch moved the workflow; the task never touched it.
           classifyAgainstDefaultTip: () => ({ sameAsTip: [], mainDrift: guard.mainDrift ?? [WORKFLOW] }),
           rebaseOntoDefaultTip: defaultRebaseOntoDefaultTip,
@@ -956,6 +963,27 @@ for (const agent of AGENTS) {
       }
       expect(leases).toEqual([])
       expect(world.pushes).toEqual([])
+    })
+
+    test('the Broker refuses the protected workflow path before any push under refuse and under record alike', async () => {
+      for (const mode of ['refuse', 'record'] as const) {
+        const repo = drifted(false)
+        const { live, world, leases } = context(repo, {
+          readContinuation: () => ({ rulingId: '7-2', kind: 'continue' }),
+          readScopeBoundary: () => mode,
+          brokerRoot: fixtureDir('forge-gates-broker-'),
+          mainDrift: []
+        })
+        await live.beginTurn()
+        const published = await live.context.publishChanges('Fix(cli): The task change')
+        expect(published.ok).toBe(false)
+        if (!published.ok) {
+          if (mode === 'refuse') expect(published.error.check).toBe('scope-boundary')
+          else expect(published.error.output).toContain('protected administrative policy path')
+        }
+        expect(leases).toEqual([])
+        expect(world.pushes).toEqual([])
+      }
     })
 
     test('a rebase that conflicts goes back to the Developer with its files, and nothing is pushed', async () => {

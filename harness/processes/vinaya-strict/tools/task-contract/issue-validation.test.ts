@@ -2582,6 +2582,21 @@ describe('the VINAYA:BEYOND-SURFACE body block', () => {
     ])
   })
 
+  it('marks an entry carrying a ruling identity in its own code span, and the reader returns the same paths', () => {
+    const plain = renderBeyondSurfaceBlock([{ path: 'docs/c.md', reason: 'in', glob: null }])
+    const marked = renderBeyondSurfaceBlock([{ path: 'docs/c.md', reason: 'in', glob: null, afterRuling: '7-2' }])
+    expect(plain).toContain('- `docs/c.md` matches no `in:` glob\n')
+    expect(marked).toContain('- `docs/c.md` matches no `in:` glob, added after the ruling `7-2`\n')
+    expect(
+      recordedBeyondSurfacePaths(
+        withBeyondSurfaceBlock(body, [{ path: 'docs/c.md', reason: 'in', glob: null, afterRuling: '7-2' }])
+      )
+    ).toEqual(['docs/c.md'])
+    expect(
+      recordedBeyondSurfacePaths(withBeyondSurfaceBlock(body, [{ path: 'docs/c.md', reason: 'in', glob: null }]))
+    ).toEqual(['docs/c.md'])
+  })
+
   it('is empty when no path is beyond the Surface', () => {
     expect(renderBeyondSurfaceBlock([])).toBe(
       '<!-- VINAYA:BEYOND-SURFACE:START -->\n<!-- VINAYA:BEYOND-SURFACE:END -->'

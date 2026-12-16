@@ -270,6 +270,11 @@ export type LiveDeveloperContextParams = LivePublicationScope & {
    * a ruling or the ruling moves scope, the ruling otherwise; throws when it cannot be read. Absent means no guard.
    */
   readContinuation?: () => NonScopeContinuation | null
+  /**
+   * Reads the repository's `scopeBoundary` mode from the default branch's configuration. Called only when a path lies
+   * outside the Surface after a non-scope ruling. Absent, or a throw, means `refuse`.
+   */
+  scopeBoundary?: () => 'refuse' | 'record'
   /** Controller recovery of a landed effect. This call cannot start or retry a push. */
   reconcileOnly?: boolean
   agent: AgentVendor
@@ -407,6 +412,25 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       (path) => !exempt.has(path) && !surface.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path)))
     )
     if (outside.length === 0) return null
+    let mode: 'refuse' | 'record' = 'refuse'
+    try {
+      mode = params.scopeBoundary?.() ?? 'refuse'
+    } catch {
+      mode = 'refuse'
+    }
+    if (mode === 'record') {
+      // A protected administrative path the Surface does not cover is refused at the push, never recorded here.
+      const recordable = outside.filter((path) => blockingPaths([path], surface).length === 0)
+      for (const path of recordable) {
+        appendDriverLine(
+          loopLogPath,
+          `Publishing \`${path}\` outside the task's Surface, recorded as added after the ruling \`${continuation.rulingId}\` (scopeBoundary record)`,
+          'working'
+        )
+      }
+      recordRulingMarks(root, task, recordable, continuation.rulingId)
+      return null
+    }
     return refuse(
       `${outside.map((path) => `\`${path}\``).join(', ')} lie outside the task's Surface, and the ruling that continued this run (${continuation.rulingId}, kind ${continuation.kind}) does not widen it.`,
       'Stop before publishing these paths: keep the change inside the Surface, or report that the Principal must rule widen-surface for them. A continue, answer or other non-scope ruling never authorizes an out-of-Surface edit.'
@@ -1036,6 +1060,30 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   return createDeveloperDevToolContext(deps)
 }
 
+const rulingMarksPath = (runtimeRoot: string, task: number): string =>
+  join(taskControlDir(runtimeRoot, task), 'beyond-surface-rulings.json')
+
+/** Each path recorded as published after a non-scope ruling, with that ruling's identity, from the task's control state; `{}` when none or unreadable. */
+function readRulingMarks(runtimeRoot: string, task: number): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(rulingMarksPath(runtimeRoot, task), 'utf8'))
+    if (typeof parsed !== 'object' || parsed === null) return {}
+    const marks: Record<string, string> = {}
+    for (const [path, ruling] of Object.entries(parsed)) if (typeof ruling === 'string') marks[path] = ruling
+    return marks
+  } catch {
+    return {}
+  }
+}
+
+/** Records `paths` as published after `rulingId` in the task's control state, so a restarted driver still marks them. The first ruling recorded for a path stays. */
+function recordRulingMarks(runtimeRoot: string, task: number, paths: readonly string[], rulingId: string): void {
+  const marks = readRulingMarks(runtimeRoot, task)
+  for (const path of paths) if (marks[path] === undefined) marks[path] = rulingId
+  mkdirSync(taskControlDir(runtimeRoot, task), { recursive: true })
+  writeFileSync(rulingMarksPath(runtimeRoot, task), `${JSON.stringify(marks, null, 2)}\n`)
+}
+
 /** `body` with its `VINAYA:BEYOND-SURFACE` block rewritten to list every path the task branch changed (from its merge base, the same three-dot diff the `surface-scope` check reads) that the task's Surface does not cover — the driver's own marked region, replaced on every body write the way the `**For:**` line is, so an agent edit to it never survives. The block is written empty when the Surface, the head or the merge base cannot be read, so a list the agent wrote never survives a read failure. */
 export async function withBeyondSurfaceRecord(scope: LivePublicationScope, body: string): Promise<string> {
   const { d, task, worktree } = scope
@@ -1045,7 +1093,13 @@ export async function withBeyondSurfaceRecord(scope: LivePublicationScope, body:
     const head = d.readWorktreeHead(worktree)
     if (head === null) return withBeyondSurfaceBlock(body, [])
     const base = await d.gitMergeBase(head)
-    return withBeyondSurfaceBlock(body, beyondSurfacePaths(d.gitWorktreeChangedPaths(worktree, base), surface))
+    const marks = readRulingMarks(scope.runtimeRoot, task)
+    return withBeyondSurfaceBlock(
+      body,
+      beyondSurfacePaths(d.gitWorktreeChangedPaths(worktree, base), surface).map((entry) =>
+        marks[entry.path] === undefined ? entry : { ...entry, afterRuling: marks[entry.path] }
+      )
+    )
   } catch {
     return withBeyondSurfaceBlock(body, [])
   }
