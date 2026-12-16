@@ -15,7 +15,6 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { runChecks } from '@harness/kernel/gates/checks/runner'
-import { serializeSnapshot } from '../../../../scripts/package-compat/facts'
 import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baseline'
 import { CONFIG_REFERENCE } from '../integration/config-reference'
 import { VinayaConfigShape } from '../integration/config/compose'
@@ -816,6 +815,10 @@ describe('surface-scope — controller-generated output', () => {
 
   it('writes the package snapshot in the formatter form: the committed facts serialize to the committed file', () => {
     const committed = readFileSync(join(REPO_ROOT, 'scripts/package-compat/snapshot.json'), 'utf8')
+    // Loaded by a computed path, as the other cases load the repository's scripts, so no import edge is added.
+    const { serializeSnapshot } = require(join(REPO_ROOT, 'scripts', 'package-compat', 'facts')) as {
+      serializeSnapshot: (snapshot: unknown, root: string) => string
+    }
     expect(serializeSnapshot(JSON.parse(committed), REPO_ROOT)).toBe(committed)
   })
 })
