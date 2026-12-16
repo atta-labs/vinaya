@@ -119,6 +119,8 @@ export type VibeShipDeps = {
   install: (checkout: string) => ProgramRun
   /** Runs one of the process's programs (`task-brief`, `pr-report`, `pr`) from `cwd`. */
   runProgram: (name: string, args: readonly string[], cwd: string) => ProgramRun
+  /** The repository the command runs in, as `owner/repo`; `undefined` when it cannot be read. */
+  readRepository: () => string | undefined
   /** Runs the Log's command that marks the current session's run. */
   markSession: (workRef: string, workflow: string, cwd: string) => ProgramRun
   /** Whether the secret scan has a workflow run for the pull request's head yet (`absent` until CI starts one). */
@@ -273,6 +275,17 @@ const LIVE: VibeShipDeps = {
   // With `bun`, like the tool server: the brief preparation reaches the same SQLite-backed modules.
   install: (checkout) => run('bun', ['install', '--frozen-lockfile'], checkout),
   runProgram: (name, args, cwd) => run('bun', [programFile(name), ...args], cwd),
+  readRepository: () => {
+    try {
+      return (
+        execFileSync('gh', ['repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner'], {
+          encoding: 'utf8'
+        }).trim() || undefined
+      )
+    } catch {
+      return undefined
+    }
+  },
   markSession: (workRef, workflow, cwd) => {
     const mark = liveMarkCommand(workRef, workflow)
     return run(mark.command, mark.args, cwd)
@@ -810,7 +823,10 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
 
   let marking = `This session's Log run is already marked with Issue #${n}.`
   if (record.marked !== true) {
-    const mark = deps.markSession(String(n), VIBE_WORKFLOW, deps.cwd)
+    // The same work reference the review's run records, so the session and the review read as one Issue's work.
+    const repository = deps.readRepository()
+    const workRef = repository === undefined ? String(n) : `${repository}#${n}`
+    const mark = deps.markSession(workRef, VIBE_WORKFLOW, deps.cwd)
     marking =
       mark.status === 0
         ? `Marked this session's Log run with Issue #${n} and workflow \`${VIBE_WORKFLOW}\`.`

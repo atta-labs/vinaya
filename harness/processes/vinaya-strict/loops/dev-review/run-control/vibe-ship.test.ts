@@ -225,6 +225,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
       }
       return { status: 0, stdout: 'https://example.test/pull/7\n', stderr: '' }
     },
+    readRepository: () => 'atta-labs/vinaya',
     markSession: (workRef, workflow) => {
       marks.push([workRef, workflow])
       return opts.markFails
@@ -335,7 +336,8 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(git(w.main, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('other')
     expect(readFileSync(join(w.main, 'README.md'), 'utf8')).toBe('a change the person has not committed\n')
     expect(git(w.work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feature/shine')
-    expect(w.marks).toEqual([[String(ISSUE), VIBE_WORKFLOW]])
+    // The session is marked with the review run's own work reference, `owner/repo#n`.
+    expect(w.marks).toEqual([[`atta-labs/vinaya#${ISSUE}`, VIBE_WORKFLOW]])
     expect(tip).toBeDefined()
   })
 
