@@ -2153,11 +2153,108 @@ process.exit(cfg.exit ?? 0)
     return { dir, head: git(dir, 'rev-parse', 'HEAD') }
   }
 
-  const common = (dir: string) => ({
+  /**
+   * A stand-in for `bun install`: it appends the directory it ran in to a log, and exits 1 with a fixed error when
+   * it ran in the base worktree (`failIn: 'base'`), in the task worktree (`'head'`), or anywhere (`'any'`).
+   */
+  const fakeInstall = (failIn?: 'head' | 'base' | 'any') => {
+    const folder = fixtureDir('round-install-')
+    const script = join(folder, 'install.ts')
+    const log = join(folder, 'runs.log')
+    writeFileSync(
+      script,
+      `import { appendFileSync } from 'node:fs'
+const [log, failIn] = process.argv.slice(2)
+appendFileSync(log, process.cwd() + '\\n')
+const inBase = process.cwd().includes('round-base')
+if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !inBase)) {
+  console.error('error: lockfile had changes, but lockfile is frozen')
+  process.exit(1)
+}
+`
+    )
+    return {
+      argv: [process.execPath, script, log, failIn ?? 'none'],
+      runs: (): string[] => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [])
+    }
+  }
+
+  const common = (dir: string, install = fakeInstall()) => ({
     worktreePath: dir,
     registryDir: join(dir, 'registry'),
     lockRoot: fixtureDir('round-root-'),
-    lock: { pollMs: 20, ...ONE_SLOT_HOST }
+    lock: { pollMs: 20, ...ONE_SLOT_HOST },
+    installArgv: install.argv
+  })
+
+  describe('the dependencies a round runs on', () => {
+    /** A repository whose head commits a lockfile and a manifest beside a passing fake adapter. */
+    const repoWithManifest = (cfg: Adapter = {}) => {
+      const { dir } = repoWith({ selected: ['a.test.ts'], result: { outcome: 'passed' }, ...cfg })
+      writeFileSync(join(dir, 'bun.lock'), 'lock\n')
+      writeFileSync(join(dir, 'package.json'), '{ "name": "x" }\n')
+      git(dir, 'add', '-A')
+      git(dir, 'commit', '-q', '-m', 'manifest')
+      return { dir, head: git(dir, 'rev-parse', 'HEAD') }
+    }
+
+    test('a head whose manifest changed since the recorded install is installed once, before select, and logs it', async () => {
+      const baseFile = join(fixtureDir('round-select-'), 'base')
+      const { dir, head } = repoWithManifest({ baseFile })
+      const install = fakeInstall()
+      const logs: string[] = []
+      expect((await runRoundTestsLive({ ...common(dir, install), head, log: (l) => logs.push(l) })).outcome).toBe(
+        'passed'
+      )
+      expect(install.runs()).toEqual([dir])
+      expect(logs.filter((line) => line.startsWith('round tests: installing dependencies'))).toHaveLength(1)
+      // Unchanged inputs: the record matches, so nothing installs.
+      expect((await runRoundTestsLive({ ...common(dir, install), head })).outcome).toBe('passed')
+      expect(install.runs()).toEqual([dir])
+      // A manifest the head changes after that install is installed again, once.
+      writeFileSync(join(dir, 'package.json'), '{ "name": "x", "exports": "./y.ts" }\n')
+      git(dir, 'add', '-A')
+      git(dir, 'commit', '-q', '-m', 'exports')
+      const changed = git(dir, 'rev-parse', 'HEAD')
+      const again: string[] = []
+      expect(
+        (await runRoundTestsLive({ ...common(dir, install), head: changed, log: (l) => again.push(l) })).outcome
+      ).toBe('passed')
+      expect(install.runs()).toEqual([dir, dir])
+      expect(again.some((line) => line.includes('differ from the last install'))).toBe(true)
+    }, 60_000)
+
+    test('a manifest at any depth counts, an untracked file does not', async () => {
+      const { dir, head } = repoWithManifest()
+      const install = fakeInstall()
+      await runRoundTestsLive({ ...common(dir, install), head })
+      writeFileSync(join(dir, 'notes.md'), 'x\n')
+      mkdirSync(join(dir, 'packages', 'p'), { recursive: true })
+      writeFileSync(join(dir, 'packages', 'p', 'package.json'), '{ "name": "p" }\n')
+      expect((await runRoundTestsLive({ ...common(dir, install), head })).outcome).toBe('passed')
+      expect(install.runs()).toEqual([dir])
+      git(dir, 'add', 'packages')
+      git(dir, 'commit', '-q', '-m', 'package')
+      await runRoundTestsLive({ ...common(dir, install), head: git(dir, 'rev-parse', 'HEAD') })
+      expect(install.runs()).toEqual([dir, dir])
+    }, 60_000)
+
+    test('a failed install is unavailable with the installer’s error and runs no test', async () => {
+      const baseFile = join(fixtureDir('round-select-'), 'base')
+      const { dir, head } = repoWithManifest({ baseFile })
+      const result = await runRoundTestsLive({ ...common(dir, fakeInstall('any')), head })
+      expect(result.outcome).toBe('unavailable')
+      expect(result.detail).toContain('the dependency install failed')
+      expect(result.detail).toContain('lockfile had changes, but lockfile is frozen')
+      expect(existsSync(baseFile)).toBe(false)
+    }, 60_000)
+
+    test('a repository with no lockfile installs nothing', async () => {
+      const { dir, head } = repoWith({ selected: ['a.test.ts'], result: { outcome: 'passed' } })
+      const install = fakeInstall()
+      expect((await runRoundTestsLive({ ...common(dir, install), head })).outcome).toBe('passed')
+      expect(install.runs()).toEqual([])
+    }, 60_000)
   })
 
   test('a repository that commits no native adapter is `none`, logged, and runs nothing', async () => {
@@ -2747,14 +2844,87 @@ process.exit(cfg.exit ?? 0)
       expect(existsSync(join(dir, 'node_modules', '.vinaya-junit'))).toBe(false)
     }, 60_000)
 
-    test('a lockfile that differs between the base and the head gives every failing file no verdict', async () => {
-      const { dir, head } = repoAtBase(['shared.test.ts'], { headLock: true })
-      const result = await runRoundTestsLive({ ...common(dir), head })
+    test('a lockfile that differs between the base and the head gives the base worktree its own install, and the file runs there', async () => {
+      const { dir, head } = repoAtBase(['shared.test.ts', 'passes.test.ts'], { headLock: true })
+      const install = fakeInstall()
+      const result = await runRoundTestsLive({ ...common(dir, install), head })
+      // The head's own install, then the base worktree's; nothing is linked into the base worktree, so a file that
+      // needs the task worktree's installed dependency fails there on its own.
+      const runs = install.runs()
+      expect(runs).toHaveLength(2)
+      expect(runs[0]).toBe(dir)
+      expect(runs[1]).toContain('round-base')
       expect(failures(result)).toEqual([
-        ['shared.test.ts', { outcome: 'none', detail: 'the dependency lockfile differs between the base and the head' }]
+        ['shared.test.ts', { outcome: 'failed', failedNames: ['shared'] }],
+        ['passes.test.ts', expect.objectContaining({ outcome: 'failed' })]
       ])
       expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
     }, 60_000)
+
+    test('a failed base install gives every failing file no verdict naming the install', async () => {
+      const { dir, head } = repoAtBase(['shared.test.ts'], { headLock: true })
+      const result = await runRoundTestsLive({ ...common(dir, fakeInstall('base')), head })
+      const atBase = result.firstFailure?.atBase
+      expect(atBase?.outcome).toBe('none')
+      expect(atBase?.detail).toContain('the base worktree dependency install failed')
+      expect(atBase?.detail).toContain('lockfile had changes, but lockfile is frozen')
+      expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+    }, 60_000)
+
+    test('a matching lockfile reuses the task worktree’s installed folders and installs nothing at the base', async () => {
+      const { dir, head } = repoAtBase(['passes.test.ts'])
+      const install = fakeInstall()
+      const result = await runRoundTestsLive({ ...common(dir, install), head })
+      expect(install.runs()).toEqual([dir])
+      expect(result.firstFailure?.atBase).toEqual({ outcome: 'passed' })
+    }, 60_000)
+
+    test('the ready gate gives a base with a different lockfile its own install and rules each file', async () => {
+      const { dir, head, base } = repoAtBase(['stable.test.ts'], { headLock: true })
+      const install = fakeInstall()
+      const tests = ['stable.test.ts', 'shared.test.ts']
+      const gate = {
+        passed: false,
+        output: 'shared.test.ts:\n(fail) shared [0.10ms]\n',
+        selection: {
+          version: 1,
+          head,
+          selected: tests.map((test) => join(dir, test)),
+          mode: 'full',
+          fullCount: 2,
+          native: { base, baseKind: 'merge-base', groups: [{ tests, runner: 'bun', cwd: '.' }] }
+        },
+        failed: tests.map((test) => join(dir, test)),
+        wallMs: 1
+      } as unknown as Parameters<typeof classifyReadyFailuresLive>[0]['gate']
+      const ruling = await classifyReadyFailuresLive({
+        worktreePath: dir,
+        head,
+        gate,
+        deadlineAt: Date.now() + 110_000,
+        registryDir: join(dir, 'registry'),
+        installArgv: install.argv
+      })
+      const byTest = Object.fromEntries(ruling.files.map((file) => [file.test, file]))
+      expect(byTest['stable.test.ts']).toMatchObject({ classification: 'flaky' })
+      expect(byTest['shared.test.ts']?.classification).toBe('pre-existing')
+      expect(install.runs()).toHaveLength(1)
+      expect(install.runs()[0]).toContain('round-base')
+      const failed = await classifyReadyFailuresLive({
+        worktreePath: dir,
+        head,
+        gate,
+        deadlineAt: Date.now() + 110_000,
+        registryDir: join(dir, 'registry'),
+        installArgv: fakeInstall('base').argv
+      })
+      expect(failed.files.map((file) => [file.test, file.classification])).toEqual([
+        ['stable.test.ts', 'blocking'],
+        ['shared.test.ts', 'blocking']
+      ])
+      expect(failed.files[0]?.atBase?.detail).toContain('the base worktree dependency install failed')
+      expect(onlyTaskWorktree(dir)).toEqual([`worktree ${dir}`])
+    }, 120_000)
 
     test('a base run stopped at the round deadline gives no verdict, and the base worktree is removed', async () => {
       const { dir, head } = repoAtBase(['slow.test.ts', 'shared.test.ts'])
