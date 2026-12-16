@@ -131,6 +131,8 @@ describe('runChecks — gate observations, one per terminal outcome', () => {
     const e = events[0] as NotPassed
     expect(e.result).toBe('invalid_input')
     expect(e.reason).toBe('malformed_output')
+    expect(JSON.stringify(e)).not.toContain('this is not json')
+    expect(outcome?.errors[0]?.message).toContain('this is not json')
   })
 
   it('unavailable_dependency — missing executable', async () => {
