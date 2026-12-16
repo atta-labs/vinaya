@@ -51,6 +51,9 @@ function pr(over: Partial<Pr> = {}): Pr {
   }
 }
 
+/** The pull request as `gh pr view --json` names its head branch. */
+const withBranch = (p: Pr) => ({ ...p, headRefName: p.headRef ?? 'feature/x' })
+
 /** A forge whose answers each test step sets; every call is kept. */
 function forge() {
   const world = {
@@ -71,11 +74,11 @@ function forge() {
     if (world.down) return undefined
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('--head')) {
       const branch = args[args.indexOf('--head') + 1]
-      return JSON.stringify(world.pulls.filter((p) => (p.headRef ?? 'feature/x') === branch))
+      return JSON.stringify(world.pulls.filter((p) => (p.headRef ?? 'feature/x') === branch).map(withBranch))
     }
     if (args[0] === 'pr' && args[1] === 'view') {
       const found = world.pulls.find((p) => String(p.number) === args[2])
-      return found === undefined ? undefined : JSON.stringify(found)
+      return found === undefined ? undefined : JSON.stringify(withBranch(found))
     }
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('--search')) return JSON.stringify(world.revertPulls)
     if (args[0] === 'api' && /\/commits\/[0-9a-f]+\/pulls\?/.test(args[1] ?? '')) {
@@ -573,7 +576,9 @@ test('a session run vinaya-log mark marked carries its workflow on the records t
     const written = (await marked.read()).filter((x) => x.name !== E.changeSaved)
     expect(written.length).toBeGreaterThan(3)
     expect(written.every((x) => x.attributes[A.workflowName] === 'vibe')).toBe(true)
-    expect(written.every((x) => x.attributes[A.workRef] === `${REPO}#7`)).toBe(true)
+    // The mark names the Issue; the pull request stays the change.
+    expect(written.every((x) => x.attributes[A.workRef] === `${REPO}#12`)).toBe(true)
+    expect(written.find((x) => x.name === E.changeOpened)?.attributes[A.change]).toBe('7')
 
     await unmarked.sync(gh)
     expect((await unmarked.read()).some((x) => x.attributes[A.workflowName] !== undefined)).toBe(false)
@@ -607,5 +612,70 @@ test('commits found in no pull request are not asked again for a while; after a 
     expect(asks()).toBe(1)
   } finally {
     r.clean()
+  }
+})
+
+async function markedRepo(mark: { workRef: string; workflow: string } | undefined) {
+  const r = await repo(['task/issue-34'])
+  if (mark !== undefined) {
+    mkdirSync(join(r.folder, '.hook-state'), { recursive: true })
+    writeFileSync(join(r.folder, '.hook-state', `${RUN}.json`), JSON.stringify({ run: null, agents: {}, mark }))
+  }
+  return r
+}
+
+test('a task branch links the run to its Issue; the pull request stays the change', async () => {
+  const { world, gh } = forge()
+  const r = await markedRepo(undefined)
+  try {
+    world.pulls = [pr({ headRef: 'task/issue-34' })]
+    expect((await r.sync(gh))[0]?.wrote).toEqual(['change.opened'])
+    const opened = (await r.read()).find((x) => x.name === E.changeOpened)
+    expect(opened?.attributes[A.workRef]).toBe(`${REPO}#34`)
+    expect(opened?.attributes[A.change]).toBe('7')
+    expect(opened?.attributes[A.changeLink]).toBe(`https://github.com/${REPO}/pull/7`)
+  } finally {
+    r.clean()
+  }
+})
+
+test('a vibe mark and the task branch name one Issue; a mark that contradicts the branch writes nothing', async () => {
+  const { world, gh } = forge()
+  const agree = await markedRepo({ workRef: `${REPO}#34`, workflow: 'vibe' })
+  const contradict = await markedRepo({ workRef: `${REPO}#35`, workflow: 'vibe' })
+  const foreign = await markedRepo({ workRef: 'mallory/widgets#34', workflow: 'vibe' })
+  try {
+    world.pulls = [pr({ headRef: 'task/issue-34' })]
+    await agree.sync(gh)
+    expect((await agree.read()).find((x) => x.name === E.changeOpened)?.attributes[A.workRef]).toBe(`${REPO}#34`)
+    expect(await contradict.sync(gh)).toEqual([])
+    expect(await foreign.sync(gh)).toEqual([])
+    expect((await contradict.read()).some((x) => x.name === E.changeOpened)).toBe(false)
+  } finally {
+    agree.clean()
+    contradict.clean()
+    foreign.clean()
+  }
+})
+
+test('a pull request from outside this repository, a malformed branch or another workflow keeps the pull request as work', async () => {
+  const { world, gh } = forge()
+  const other = await markedRepo({ workRef: 'plan-3', workflow: 'superpowers' })
+  const malformed = await repo(['task/issue-34x'])
+  const outside = await markedRepo(undefined)
+  try {
+    world.pulls = [pr({ headRef: 'task/issue-34' })]
+    await other.sync(gh)
+    expect((await other.read()).find((x) => x.name === E.changeOpened)?.attributes[A.workRef]).toBe(`${REPO}#7`)
+    world.pulls = [pr({ headRef: 'task/issue-34x' })]
+    await malformed.sync(gh)
+    expect((await malformed.read()).find((x) => x.name === E.changeOpened)?.attributes[A.workRef]).toBe(`${REPO}#7`)
+    world.pulls = [pr({ headRef: 'task/issue-34', url: 'https://github.com/mallory/widgets/pull/7' })]
+    await outside.sync(gh)
+    expect((await outside.read()).find((x) => x.name === E.changeOpened)?.attributes[A.workRef]).toBe(`${REPO}#7`)
+  } finally {
+    other.clean()
+    malformed.clean()
+    outside.clean()
   }
 })

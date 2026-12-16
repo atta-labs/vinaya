@@ -67,6 +67,7 @@ const pullRequest = z.object({
   number: z.number().int().positive(),
   url: z.string(),
   state: z.enum(['OPEN', 'MERGED', 'CLOSED']),
+  headRefName: z.string().optional(),
   headRefOid: z.string(),
   baseRefName: z.string(),
   createdAt: z.string(),
@@ -79,7 +80,7 @@ const pullRequest = z.object({
 })
 type PullRequest = z.infer<typeof pullRequest>
 const PR_FIELDS =
-  'number,url,state,headRefOid,baseRefName,createdAt,mergedAt,closedAt,mergedBy,mergeCommit,mergeable,isCrossRepository'
+  'number,url,state,headRefName,headRefOid,baseRefName,createdAt,mergedAt,closedAt,mergedBy,mergeCommit,mergeable,isCrossRepository'
 const prCommits = z.array(z.object({ sha: z.string() }))
 /** A pull request as GitHub's list of the pull requests associated with a commit gives it. */
 const commitPulls = z.array(
@@ -382,6 +383,44 @@ export const isSyncRunId = (id: string): boolean => SYNC_RUN_ID.test(id) && !id.
 const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
 export const isRepository = (name: string): boolean => REPOSITORY.test(name) && !name.split('/')[1]?.startsWith('.')
 
+/** The workflow a vibe task's session run is marked with. */
+const VIBE_WORKFLOW = 'vibe'
+
+/** The Issue a validated `task/issue-<n>` head branch names. */
+const TASK_BRANCH = /^task\/issue-([1-9]\d*)$/
+
+/**
+ * The work reference the run's forge records carry. A task's records carry the qualified Issue (`owner/repo#N`), taken
+ * from the session mark when it is a vibe mark naming an Issue of this repository, else from the validated
+ * `task/issue-<n>` head branch of a pull request that lives in this repository; the pull request stays the change.
+ * A mark and a branch that name different Issues, or a mark naming another repository's Issue, are `refused`: the Issue
+ * is never guessed. Any other run keeps the pull request as its work reference.
+ */
+export function workRefOfPullRequest(
+  repository: string,
+  pr: { number: number; url: string; headRefName?: string | undefined },
+  mark: { workRef: string; workflow: string } | undefined
+): string {
+  const own = repository.toLowerCase()
+  const generic = `${repository}#${pr.number}`
+  if (mark !== undefined && mark.workflow !== VIBE_WORKFLOW) return generic
+  const branch = TASK_BRANCH.exec(pr.headRefName ?? '')?.[1]
+  const inRepository = pr.url.toLowerCase().startsWith(`https://github.com/${own}/pull/`)
+  let marked: string | undefined
+  if (mark !== undefined) {
+    const match = /^(?:([^#\s]+)#|#)?([1-9]\d*)$/.exec(mark.workRef)
+    if (match === null) return REFUSED
+    if (match[1] !== undefined && match[1].toLowerCase() !== own) return REFUSED
+    marked = match[2]
+  }
+  if (marked !== undefined && branch !== undefined && marked !== branch) return REFUSED
+  const issue = marked ?? (inRepository ? branch : undefined)
+  return issue === undefined ? generic : `${repository}#${issue}`
+}
+
+/** What `workRefOfPullRequest` returns when the Issue cannot be named without guessing. */
+export const REFUSED = ''
+
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
 /**
@@ -510,9 +549,13 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
       const wrote: string[] = []
       let failed = false
       // A session run marked with a workflow keeps it on the records the sync writes into it after the mark.
+      const mark = sessionMarkOf(folder, runId)
+      const workRef = workRefOfPullRequest(repository, pr, mark)
+      // Ambiguous or contradictory task attribution writes nothing: the Issue is never guessed.
+      if (workRef === REFUSED) continue
       const log = open(
         runId,
-        `${repository}#${pr.number}`,
+        workRef,
         () => {
           failed = true
         },
