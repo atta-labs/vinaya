@@ -12,8 +12,12 @@ import {
   refuse,
   refuseUnlessPrincipal
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
-import { LOOP_PAUSED_MARKER } from '@harness/workflow/tools/legacy-markers'
-import { isRulingKind, RULING_KINDS, type RulingKind } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import {
+  isRulingKind,
+  LOOP_PAUSED_MARKER,
+  RULING_KINDS,
+  type RulingKind
+} from '@harness/workflow/tools/task-contract/ruling-ordinal'
 
 /** Where a ruling is posted: a pull request, or the task Issue before any pull request exists. */
 type RulingTarget = 'pr' | 'issue'

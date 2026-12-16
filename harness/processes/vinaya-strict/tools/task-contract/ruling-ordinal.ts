@@ -24,6 +24,9 @@
 import { COMMENT_MARKER_PREFIX_CURRENT, COMMENT_MARKER_PREFIX_PATTERN } from '../legacy-markers'
 import { isPrincipal } from './waiver-label'
 
+/** The loop's paused-record marker family, in both spellings, for the ruling commands that read where a pause was raised. */
+export { LOOP_PAUSED_MARKER } from '../legacy-markers'
+
 /**
  * The closed vocabulary of Principal ruling kinds. A ruling names exactly one;
  * the ruling commands write it into the marker line, and no reader infers it
