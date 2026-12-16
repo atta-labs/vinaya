@@ -54,6 +54,11 @@ import {
   postMarkedCommentOrThrow
 } from '../tools/task-contract/forge/forge-write'
 import { readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
+import {
+  rateLimitBudget,
+  readRateLimitReset,
+  type RateLimitReader
+} from '@harness/kernel/adapters/code-host/github/github-rate-limit'
 import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES, DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import {
   createRunControl,
@@ -77,6 +82,8 @@ import {
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
   DispatchUsageLimit,
+  engineRateLimitPauseDetail,
+  isRateLimitPauseDetail,
   isUsageLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   usageLimitPauseDetail
@@ -1731,6 +1738,8 @@ export interface EngineRunOptions {
   taskInput: TaskInput
   /** Replaces the actions built from `taskInput`; for a run that must not reach the forge. */
   actions?: ActionRegistry
+  /** Reads the rate-limit endpoint when a round ends on a GitHub rate limit. */
+  rateLimitReader?: RateLimitReader
   sink: LogSinkLike
   /** The recorder each launch's agent turn is written through; absent, the process's own. */
   turnRecorder?: RunRecorder
@@ -2249,12 +2258,22 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   /** An error the run could not absorb is a pause for the infrastructure, never a failed run. */
   const handOffError = (message: string): LegOutcome => {
     const round = taskForHandoff?.reviewRound?.() ?? 1
+    const error = new Error(message)
+    const errorClass = classifyDriverError(error)
+    let narration: string | undefined
+    if (errorClass === 'rate_limit') {
+      // The retry wrapper and GitHub CLI command errors can put their own context before the forge's text.
+      const graphql = /(?:^|\n|: )\s*(GraphQL:.*)/.exec(message)?.[1]
+      const budget = rateLimitBudget(graphql ?? message)
+      narration = engineRateLimitPauseDetail(budget, readRateLimitReset(budget, options.rateLimitReader))
+    }
     // The decision function names the pause. A forge connection failure was already retried where the forge was
     // read (`retryingForge`), so its bound is spent by the time an error reaches here.
     const stop = decideStop({
       kind: 'driver_error',
       runner: 'engine',
-      errorClass: classifyDriverError(new Error(message)),
+      errorClass,
+      narration,
       message,
       round,
       attempts: ENGINE_FORGE_RETRY_MAX_ATTEMPTS
@@ -2262,7 +2281,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     handoff.pause({
       reason: stop.type === 'pause' ? stop.reason : 'infrastructure',
       detail: stop.type === 'pause' ? stop.detail : uncaughtErrorDetail(round, message),
-      error: new Error(message)
+      error
     })
     return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
   }
@@ -3104,8 +3123,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       )
         break
       options.onRunHalted?.()
-      narrate('the run is halted; watching for a newer ruling or a cancel')
-      const heldReason = readPauseState(options.runtimeDir, args.task)?.reason
+      const held = readPauseState(options.runtimeDir, args.task)
+      if (!isRateLimitPauseDetail(held?.detail)) narrate('the run is halted; watching for a newer ruling or a cancel')
+      const heldReason = held?.reason
       const watched = await watchForRuling(options.runtimeDir, args.task, lifecycle.watch, stopWatching.signal, narrate)
       // A pause raised by a moved review input is continued on the inputs as they read now, whether the driver
       // recovered it or a Principal ruled on it once the automatic budget was spent: the next leg replaces the

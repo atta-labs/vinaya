@@ -353,6 +353,13 @@ export function rateLimitPauseDetail(waitsRun: number, resetEpochSeconds: number
   return `GitHub rate limit: ${what}${reset}. No ruling is needed — a plain resume continues once the limit has reset`
 }
 
+/** The Engine records the spent budget and its reset for the post-halt watch. */
+export function engineRateLimitPauseDetail(budget: 'GraphQL' | 'REST', resetEpochSeconds: number | null): string {
+  const reset =
+    resetEpochSeconds === null ? ' and reported no reset' : `; the reset it last read is epoch ${resetEpochSeconds}`
+  return `GitHub rate limit: GitHub refused a ${budget} request${reset}. The driver waits and resumes without a ruling`
+}
+
 /** Does this pause detail say the pause is a GitHub rate limit, so its comment must not ask for a ruling? */
 export function isRateLimitPauseDetail(detail: string | undefined): boolean {
   return detail?.startsWith('GitHub rate limit:') === true

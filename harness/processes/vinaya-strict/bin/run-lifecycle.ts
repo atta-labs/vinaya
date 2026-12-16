@@ -116,8 +116,11 @@ import {
 import {
   isUsageLimitPauseDetail,
   isGitHubRateLimitError,
+  isRateLimitPauseDetail,
   engineUsageLimitWaitMs,
   MAX_INFRASTRUCTURE_RETRIES,
+  rateLimitResetFromDetail,
+  rateLimitWaitMs,
   usageLimitResetFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { crossRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
@@ -706,11 +709,9 @@ const authenticatedFromOrdinal = (held: PauseState, task: number, ordinal: numbe
  * on the next poll; it never ends the watch. A claim whose call failed after recording its resolution is still the
  * watch's own: a resume resolution holding the author and source the watch passed to it ends the watch as ruled.
  *
- * A pause for an agent's usage limit that records a reset is the one exception that needs no ruling: the watch
- * sleeps to the recorded reset however far away it is and however often the limit recurs, then claims the resolution
- * as the runner's own (`driver-self`, which advances no ruling ordinal) — unless a cancel or another resolution was
- * recorded, or the pull request was merged or closed, meanwhile. With no valid reset recorded it waits for a ruling
- * like any other pause.
+ * A pause for a forge rate limit or an agent's usage limit with a reset is waited out however often it recurs.
+ * The watch claims the resolution as the runner's own (`driver-self`) unless cancelled, consumed or the pull
+ * request ends. Without a usable reset, a forge rate limit takes the fallback wait and a usage limit waits for a ruling.
  */
 export async function watchForRuling(
   root: string,
@@ -732,17 +733,24 @@ export async function watchForRuling(
     }
   }
   const isUsageLimit = isUsageLimitPauseDetail(held.detail)
-  const waitMs = isUsageLimit
-    ? engineUsageLimitWaitMs(usageLimitResetFromDetail(held.detail), (watch.now ?? Date.now)())
-    : null
+  const isRateLimit = isRateLimitPauseDetail(held.detail)
+  let waitMs: number | null = null
+  if (isRateLimit) {
+    const now = (watch.now ?? Date.now)()
+    waitMs = rateLimitWaitMs(rateLimitResetFromDetail(held.detail), now)
+    narrate(`GitHub rate limit: waiting until ${new Date(now + waitMs).toISOString()} before resuming`)
+  } else if (isUsageLimit) {
+    waitMs = engineUsageLimitWaitMs(usageLimitResetFromDetail(held.detail), (watch.now ?? Date.now)())
+  }
   if (isUsageLimit && waitMs === null)
     narrate('the usage limit pause records no valid reset time; it stays until a ruling or a cancel')
   if (waitMs !== null) {
-    narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
+    if (isUsageLimit) narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
     const escalationPr = escalationPrOf(held)
+    const resumeTag = isRateLimit ? 'rate-limit-reset' : 'usage-limit-reset'
     const authority = {
       authenticatedBy: 'driver-self',
-      authenticatedFrom: `${escalationPr ?? `issue-${task}`}-usage-limit-reset`
+      authenticatedFrom: `${escalationPr ?? `issue-${task}`}-${resumeTag}`
     }
     // A resolution read that fails is no evidence that none is held: it never lets the watch claim.
     const readResolutionNow = (): { read: true; record: ResolutionRecord | null } | { read: false } => {

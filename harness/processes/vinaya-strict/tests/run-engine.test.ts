@@ -10,7 +10,10 @@ import {
 } from './lib/dispatch/dispatch-fixtures'
 import { readDispatchUsage, recordUsage } from '../loops/dev-review/dispatch/dispatch'
 import { PAUSE_REASON_PROFILE } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { usageLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import {
+  rateLimitResetFromDetail,
+  usageLimitPauseDetail
+} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
 import { createStageNarrator, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
 import { ENGINE_REPLACE_EXIT } from '../bin/run-lifecycle'
@@ -119,6 +122,7 @@ import {
   pauseStatePath,
   readDriverLock,
   readPauseState,
+  renderPauseComment,
   writeDriverLock,
   writePauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
@@ -2880,6 +2884,76 @@ describe("version 2's stage-change lines", () => {
       const log = readFileSync(loopLogPathFor(null, V2_TASK, observed.world.runtimeDir), 'utf8').split('\n')
       expect(newestStage(log)).toMatchObject({ round: 1, stage: 'paused_principal', reason: 'max_rounds' })
     })
+  })
+})
+
+describe('the Engine runner waits out a rate-limited forge read', () => {
+  test.each([
+    { refusal: 'GraphQL: API rate limit already exceeded', budget: 'GraphQL', reset: 60, pauses: 3 },
+    { refusal: 'API rate limit exceeded', budget: 'REST', reset: 120, pauses: 1 },
+    { refusal: 'You have exceeded a secondary rate limit', budget: 'REST', reset: null, pauses: 1 }
+  ])('$budget refusal "$refusal" pauses and resumes without a ruling', async ({ refusal, budget, reset, pauses }) => {
+    const run = stubRun()
+    let reads = 0
+    let clock = 0
+    const claims: string[] = []
+    const waits: number[] = []
+    const forge = retryingForge(
+      testForge({
+        fetchNewestRulingOrdinal: () => {
+          if (++reads <= pauses) throw new Error(refusal)
+          return 0
+        }
+      }),
+      (ms) => waits.push(ms)
+    )
+    run.options.actions = {
+      ...run.options.actions,
+      'harness.run-gates': () => {
+        forge.fetchNewestRulingOrdinal(70)
+        return { exitCode: 0 }
+      }
+    }
+    run.options.rateLimitReader = () =>
+      JSON.stringify({
+        resources: {
+          graphql: { remaining: 0, reset: clock / 1000 + 60 },
+          core: { remaining: reset === null ? 10 : 0, reset: clock / 1000 + 120 }
+        }
+      })
+    run.options.onRunHalted = () => {
+      if (reads > pauses) return
+      const held = readPauseState(run.runtimeDir, 7)
+      expect(held?.reason).toBe('infrastructure')
+      expect(held?.infrastructureRetries).toBe(0)
+      expect(held?.detail).toContain(`GitHub refused a ${budget} request`)
+      expect(rateLimitResetFromDetail(held?.detail)).toBe(reset === null ? null : clock / 1000 + reset)
+      expect(renderPauseComment(70, 'infrastructure', held?.detail)).toContain('No Principal ruling is needed')
+    }
+    run.options.lifecycle = {
+      watch: {
+        deps: {
+          ...liveResumeDeps,
+          readResolution: () => null,
+          resolveEscalation: (_task, _id, _pr, decision, by, from) => {
+            claims.push(`${decision}:${by}:${from}`)
+            return {} as never
+          },
+          fetchNewestIssueRulingOrdinal: () => {
+            throw new Error('unexpected ruling read')
+          }
+        },
+        pollMs: 1,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms
+        }
+      }
+    }
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    expect(reads).toBe(pauses + 1)
+    expect(waits).toEqual([])
+    expect(claims).toEqual(Array(pauses).fill('resume:driver-self:issue-7-rate-limit-reset'))
   })
 })
 
