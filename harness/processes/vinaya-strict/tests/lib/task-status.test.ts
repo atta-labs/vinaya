@@ -27,6 +27,7 @@ import {
   confidenceFromSummaryComments,
   deriveLoopState,
   lastRoundVerdictLines,
+  newestEnginePublication,
   newestPublication,
   pauseSuperseded,
   NEXT_ACTION_BY_PAUSE_DISPOSITION,
@@ -1396,6 +1397,67 @@ describe('readEngineStage (O7, O8)', () => {
     })
     writeLog(root, [...lines, '2026-10-29T07:30:00.000Z  driver exited (paused, cancel); driver lock cleared'])
     expect(readEngineStage(root, TASK)?.ended).toBe(true)
+  })
+})
+
+describe('Engine run watching for merge', () => {
+  const stageLine = (round: number, stage: string) =>
+    `2026-10-29T07:00:00.000Z [stage=${stage} round=${round}]  # Loop   Round ${round}: ${stage}.`
+  const writeLog = (root: string, lines: string[]) => {
+    const path = join(root, 'tasks-execution', String(TASK), 'output', 'driver.log')
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, `${lines.join('\n')}\n`)
+  }
+  const writePair = (root: string, round: number, head = 'aaaa1111') => {
+    writeEffectRecord(root, TASK, `${round}-${head}-reviewer-verdict`, 'verified', '2026-10-29T06:00:00.000Z')
+    writeEffectRecord(root, TASK, `${round}-${head}-security-verdict`, 'verified', '2026-10-29T06:01:00.000Z')
+  }
+
+  it('answers the waiting round of a verified pair on one head, which the existing reader never reads', () => {
+    const root = tempDir()
+    writeLog(root, [stageLine(2, 'waiting_merge')])
+    writePair(root, 2)
+    expect(newestEnginePublication(root, TASK)).toEqual({ round: 2, recordedAt: '2026-10-29T06:01:00.000Z' })
+    expect(newestPublication(root, TASK)).toBeNull()
+  })
+
+  it('answers nothing in any other stage', () => {
+    const root = tempDir()
+    writeLog(root, [stageLine(2, 'required_ci')])
+    writePair(root, 2)
+    expect(newestEnginePublication(root, TASK)).toBeNull()
+  })
+
+  it('answers nothing once the run ended after the record, or with no driver log', () => {
+    const root = tempDir()
+    writePair(root, 2)
+    expect(newestEnginePublication(root, TASK)).toBeNull()
+    writeLog(root, [
+      stageLine(2, 'waiting_merge'),
+      '2026-10-29T07:30:00.000Z  driver exited (paused, cancel); driver lock cleared'
+    ])
+    expect(newestEnginePublication(root, TASK)).toBeNull()
+  })
+
+  it('answers nothing for a missing, unverified or split verdict pair', () => {
+    const root = tempDir()
+    writeLog(root, [stageLine(2, 'waiting_merge')])
+    writeEffectRecord(root, TASK, '2-aaaa1111-reviewer-verdict', 'verified')
+    expect(newestEnginePublication(root, TASK)).toBeNull()
+    writeEffectRecord(root, TASK, '2-aaaa1111-security-verdict', 'started')
+    expect(newestEnginePublication(root, TASK)).toBeNull()
+    const split = tempDir()
+    writeLog(split, [stageLine(2, 'waiting_merge')])
+    writeEffectRecord(split, TASK, '2-aaaa1111-reviewer-verdict', 'verified')
+    writeEffectRecord(split, TASK, '2-bbbb2222-security-verdict', 'verified')
+    expect(newestEnginePublication(split, TASK)).toBeNull()
+  })
+
+  it('answers nothing when the verified pair belongs to another round than the stage record', () => {
+    const root = tempDir()
+    writeLog(root, [stageLine(3, 'waiting_merge')])
+    writePair(root, 2)
+    expect(newestEnginePublication(root, TASK)).toBeNull()
   })
 })
 

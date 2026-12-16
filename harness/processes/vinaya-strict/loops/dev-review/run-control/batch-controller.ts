@@ -48,7 +48,13 @@ import {
   type TaskStartDeps
 } from './start'
 import { defaultMergeStepDeps, describeMergeOutcome, type MergeStepOutcome, stepMerge } from './batch-merge'
-import { deriveLoopState, newestPublication, readDriverLock, readStartClaim } from './task-status'
+import {
+  deriveLoopState,
+  newestEnginePublication,
+  newestPublication,
+  readDriverLock,
+  readStartClaim
+} from './task-status'
 import type { TaskToolCallResult } from './handlers'
 
 /**
@@ -850,26 +856,31 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
 // --- this host's run records and the code host --------------------------------
 
 /** What this host's run records say about a task, read the way `task status` reads them. */
-export function readRunOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tranche'>): BatchRunReading {
-  const reading = readRunStateOnThisHost(task, batch)
+export function readRunOnThisHost(
+  task: BatchTask,
+  batch: Pick<BatchRecord, 'tranche'>,
+  root: string = runtimeDirForThisRepo()
+): BatchRunReading {
+  const reading = readRunStateOnThisHost(task, batch, root)
   if (!reading.recorded) return reading
-  const driverStartedAt = readDriverLock(runtimeDirForThisRepo(), task.issue)?.startedAt
+  const driverStartedAt = readDriverLock(root, task.issue)?.startedAt
   return driverStartedAt ? { ...reading, driverStartedAt } : reading
 }
 
-function readRunStateOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tranche'>): BatchRunReading {
-  const root = runtimeDirForThisRepo()
+function readRunStateOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tranche'>, root: string): BatchRunReading {
   const state = deriveLoopState(root, task.issue, undefined, () =>
     readStartClaim(root, task.issue, { tranche: batch.tranche, id: task.id })
   )
   switch (state.kind) {
     case 'running':
     case 'starting':
-      // The runner stays alive while it watches the published pull request, so a live driver may carry a publication.
+      // The runner stays alive while it watches the published pull request, so a live driver may carry a publication:
+      // a stand-alone run's from its loop state record, an Engine run's from its waiting-for-merge stage.
       return {
         recorded: true,
         driverLive: true,
-        publishedRound: newestPublication(root, task.issue)?.round ?? null,
+        publishedRound:
+          (newestPublication(root, task.issue) ?? newestEnginePublication(root, task.issue))?.round ?? null,
         pause: null
       }
     case 'published':
@@ -1014,7 +1025,7 @@ export function defaultBatchReadDeps(base: Pick<BatchReadDeps, 'runtimeDir' | 'r
     readNotPlanned: defaultReadNotPlanned(base.repo),
     readForge: defaultReadForge(base.repo),
     readOutsideMerged: defaultReadOutsideMerged(base.repo),
-    readRun: readRunOnThisHost
+    readRun: (task, batch) => readRunOnThisHost(task, batch)
   }
 }
 

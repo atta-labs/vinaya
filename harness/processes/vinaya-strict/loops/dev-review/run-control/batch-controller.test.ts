@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -9,7 +9,8 @@ import {
   createBatchStartHandler,
   type ForgeTaskReading,
   OUTSIDE_RUN_DETAIL,
-  pullRequestStateOf
+  pullRequestStateOf,
+  readRunOnThisHost
 } from './batch-controller'
 import { NO_RUN } from './batch-eligibility'
 import type { BatchRunReading } from './batch-eligibility'
@@ -18,7 +19,7 @@ import type { LaunchOptions, StartRecord, TaskStartDeps } from './start'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'published-plan'
-const ISSUES: Record<string, number> = { '1': 101, '2': 102, '3': 103 }
+const ISSUES: Record<string, number> = { '1': 101, '2': 102, '3': 103, '9': 9_000_009 }
 
 let runtimeDir: string
 
@@ -381,5 +382,76 @@ describe('pull request state', () => {
     expect(pullRequestStateOf([{ state: 'CLOSED' }, { state: 'OPEN' }])).toBe('open')
     expect(pullRequestStateOf([{ state: 'OPEN' }, { state: 'MERGED' }])).toBe('merged')
     expect(pullRequestStateOf([{ state: 'OPEN', isCrossRepository: true }])).toBe('none')
+  })
+})
+
+describe('Engine-shaped control store', () => {
+  const ENGINE_ISSUE = 9_000_009
+  const taskDir = () => join(runtimeDir, 'tasks-execution', String(ENGINE_ISSUE))
+
+  function writeEffect(key: string): void {
+    const dir = join(taskDir(), 'control', 'effect')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, `${key}.json`),
+      JSON.stringify({
+        version: 1,
+        kind: 'effect',
+        task: ENGINE_ISSUE,
+        key,
+        operation: 'pr-comment',
+        target: 'pr:517',
+        inputVersion: 1,
+        payloadDigest: 'digest',
+        status: 'verified',
+        url: 'https://example.test/comment',
+        recordedAt: '2026-12-15T00:00:00.000Z'
+      }),
+      'utf8'
+    )
+  }
+
+  /** An Engine run's files: a live driver lock, verified verdicts for one head, and a driver log ending at `stage`. */
+  function writeEngineRun(stage: string): void {
+    mkdirSync(join(taskDir(), 'output'), { recursive: true })
+    writeFileSync(
+      join(taskDir(), 'driver.pid.json'),
+      JSON.stringify({ pid: process.pid, startedAt: '2026-12-15T00:00:00.000Z' }),
+      'utf8'
+    )
+    writeEffect('1-aaaa1111-reviewer-verdict')
+    writeEffect('1-aaaa1111-security-verdict')
+    writeEffect('1-aaaa1111-pr-open')
+    writeFileSync(
+      join(taskDir(), 'output', 'driver.log'),
+      `2026-12-15T00:00:00.000Z [stage=${stage} round=1]  # Loop   Round 1: ${stage}.\n`,
+      'utf8'
+    )
+  }
+
+  async function tickOver(stage: string) {
+    writeEngineRun(stage)
+    const merged: [string, number][] = []
+    const controller = controllerFor(makeBatch([{ id: '9' }]), fixture(), {
+      readForge: async (_, tasks) =>
+        new Map<string, ForgeTaskReading>(
+          tasks.map((task) => [task.id, { pullRequest: 'open', remoteBranch: true, openPullRequest: 517 }])
+        ),
+      readRun: (task, batch) => readRunOnThisHost(task, batch, runtimeDir),
+      merge: async (task, pullRequest) => {
+        merged.push([task.id, pullRequest])
+        return { kind: 'ready_to_merge', head: 'aaaa1111' }
+      }
+    })
+    const { decisions } = await controller.tick()
+    return { kind: decisions[0]?.disposition.kind, merged }
+  }
+
+  test('a live Engine run waiting for merge reads published and its pull request reaches the merge step', async () => {
+    expect(await tickOver('waiting_merge')).toEqual({ kind: 'published', merged: [['9', 517]] })
+  })
+
+  test('the same store at the required CI stage reads running and merges nothing', async () => {
+    expect(await tickOver('required_ci')).toEqual({ kind: 'running', merged: [] })
   })
 })
