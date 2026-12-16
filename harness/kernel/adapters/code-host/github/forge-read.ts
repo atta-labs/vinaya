@@ -41,7 +41,10 @@ export type ForgeReadContext = { repository?: string; env?: NodeJS.ProcessEnv }
 /** `owner/name` with surrounding space removed, or `null` when the text is not that shape. */
 export function normalizeRepository(value: string | undefined): string | null {
   const text = value?.trim() ?? ''
-  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(text) ? text : null
+  const match = /^([A-Za-z0-9_][A-Za-z0-9_.-]*)\/([A-Za-z0-9_][A-Za-z0-9_.-]*)$/.exec(text)
+  if (!match) return null
+  // A segment of dots only would walk out of `repos/<owner>/<name>`.
+  return /^\.+$/.test(match[1] as string) || /^\.+$/.test(match[2] as string) ? null : text
 }
 
 /** The same request with its default-repository placeholders pointing at `repository`. */
