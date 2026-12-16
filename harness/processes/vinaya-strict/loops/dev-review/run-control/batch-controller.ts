@@ -834,6 +834,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       if (readFailed !== undefined) {
         // Nothing was decided on this tick; the restart report waits for the first tick that reads successfully.
         log(`code host read failed: ${readFailed}`)
+        for (const { task, outcome } of merges) log(`merge ${task}: ${describeMergeOutcome(outcome)}`)
         for (const outcome of dispatched) {
           log(`dispatch ${outcome.task}: ${outcome.outcome}${'message' in outcome ? ` — ${outcome.message}` : ''}`)
         }
