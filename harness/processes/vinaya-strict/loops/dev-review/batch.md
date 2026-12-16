@@ -199,6 +199,18 @@ every task is merged, 3 when any task is paused (a task waiting behind a paused
 sibling counts), and 4 when none is paused and any is cancelled. A batch that
 cannot move for any other reason exits 1 and names the tasks it is stuck on.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const EXITED_GRACE_MS = 10 * 60 * 1000 -->
+A task whose run reads as exited on this host does not end the batch at once: a
+run restarted in place, as when it widens its Surface, shows no live driver for a
+while. From the first such reading the batch keeps reading this host's run
+records on its tick for a grace of ten minutes and writes one line saying it
+waits for a driver and until when. When the record shows a live driver again
+within the grace, the batch reads the task as running, writes one line saying the
+run is live again and goes on. When the grace runs out and the task still reads as
+exited, the batch ends as for any paused task, with exit 3. A task that recovers
+and exits again starts a new grace. A pause for any other reason ends the batch
+at once. The batch only reads: it never starts or resumes the exited run.
+
 ## Merge
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest) continue -->

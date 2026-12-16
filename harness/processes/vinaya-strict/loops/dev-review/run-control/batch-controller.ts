@@ -359,6 +359,18 @@ function decideGathered(gathered: GatheredSnapshot): { decisions: BatchDecision[
 
 // --- the ending --------------------------------------------------------------
 
+/** What a pause reads when the task's run exited on this host. */
+const EXITED_RUN_DETAIL = 'the run exited on this host'
+
+/** How long the batch waits for a live driver after a task first reads as a run that exited on this host. */
+export const EXITED_GRACE_MS = 10 * 60 * 1000
+
+function isExitedPause(disposition: BatchDecision['disposition']): boolean {
+  return (
+    disposition.kind === 'paused' && disposition.reason === 'stale_driver' && disposition.detail === EXITED_RUN_DETAIL
+  )
+}
+
 /**
  * How the batch ends, or null while it still moves: a task is ready, running or published.
  * A task waiting on a paused or cancelled sibling cannot move, so the batch ends with that
@@ -848,12 +860,15 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     let waited = 0
     let local: string | null = null
     let localChange = false
+    // Tasks whose run exited on this host, each with when its grace ends; `settled` once the grace ran out.
+    const exitedTasks = new Map<string, { until: number; settled: boolean }>()
     const pause = async (ms: number = interval) => {
       await sleep(ms)
       waited += ms
     }
     while (!stop?.aborted) {
-      if (local !== null && waited < codeHostWait) {
+      const graceDue = [...exitedTasks.values()].some(({ until, settled }) => !settled && nowMs() >= until)
+      if (local !== null && waited < codeHostWait && !graceDue) {
         const reading = localReading()
         if (reading === local) {
           await pause()
@@ -925,9 +940,38 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         await pause()
         continue
       }
-      const ending = classifyEnding(decisions)
+      // A run that exited on this host may be a run restarted in place: wait a fixed grace for a live driver.
+      const readAt = nowMs()
+      const exitedNow = new Set(
+        decisions
+          .filter(({ disposition }) => disposition.kind === 'paused' && isExitedPause(disposition))
+          .map(({ id }) => id)
+      )
+      for (const id of [...exitedTasks.keys()]) {
+        if (exitedNow.has(id)) continue
+        exitedTasks.delete(id)
+        if (decisions.some(({ id: other, disposition }) => other === id && disposition.kind === 'running')) {
+          log(`task ${id}: the run is live again`)
+        }
+      }
+      for (const id of exitedNow) {
+        const known = exitedTasks.get(id)
+        if (!known) {
+          const until = readAt + EXITED_GRACE_MS
+          exitedTasks.set(id, { until, settled: false })
+          log(`task ${id}: the run exited on this host; waiting for a driver until ${new Date(until).toISOString()}`)
+        } else if (readAt >= known.until) {
+          known.settled = true
+        }
+      }
+      const inGrace = [...exitedTasks.values()].some(({ settled }) => !settled)
+      const ending = inGrace ? null : classifyEnding(decisions)
       if (ending) {
         return BATCH_EXIT[ending]
+      }
+      if (inGrace) {
+        await pause()
+        continue
       }
       // Nothing can move and nothing is waiting on a pause: the plan is stuck on something no run can change.
       const moving = decisions.some(({ disposition }) =>
@@ -994,7 +1038,7 @@ function readRunStateOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tranc
         recorded: true,
         driverLive: false,
         publishedRound: null,
-        pause: { reason: 'stale_driver', detail: 'the run exited on this host', disposition: 'resolved_resume' }
+        pause: { reason: 'stale_driver', detail: EXITED_RUN_DETAIL, disposition: 'resolved_resume' }
       }
     default:
       return NO_RUN
