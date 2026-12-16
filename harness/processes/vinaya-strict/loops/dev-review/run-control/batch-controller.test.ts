@@ -365,6 +365,92 @@ describe('batch controller ending', () => {
     expect(sleeps).toEqual([1234, 1234])
   })
 
+  test('a failed code host read leaves the run alive, decides nothing, and the next good read acts as normal', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    let reads = 0
+    const lines: string[] = []
+    const sleeps: number[] = []
+    const controller = controllerFor(batch, fx, {
+      intervalMs: 77,
+      log: (line) => lines.push(line),
+      readForge: async (_, tasks) => {
+        reads += 1
+        if (reads === 1) throw new Error('gh issue view failed: connection reset')
+        return new Map(
+          tasks.map((task) => [task.id, { pullRequest: reads >= 3 ? 'merged' : 'none', remoteBranch: false }])
+        ) as Map<string, ForgeTaskReading>
+      },
+      sleep: async (ms) => {
+        sleeps.push(ms)
+      }
+    })
+    const failed = await controller.tick()
+    expect(failed.readFailed).toContain('connection reset')
+    expect(failed.decisions).toEqual([])
+    expect(failed.dispatched).toEqual([])
+    expect(failed.merges).toEqual([])
+    expect(failed.completed).toBeNull()
+    expect(fx.launches).toHaveLength(0)
+    expect(await controller.run()).toBe(BATCH_EXIT.merged)
+    expect(fx.launches).toHaveLength(1)
+    expect(sleeps).toEqual([77])
+    expect(lines.filter((line) => line.includes('code host read failed'))).toEqual([])
+  })
+
+  test('run writes one line for a failed read, sleeps the tick interval, and reads again', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    let reads = 0
+    const lines: string[] = []
+    const sleeps: number[] = []
+    const controller = controllerFor(batch, fx, {
+      intervalMs: 77,
+      log: (line) => lines.push(line),
+      readNotPlanned: async () => {
+        reads += 1
+        if (reads === 1) throw new Error('gh issue view failed: connection reset')
+        return false
+      },
+      readForge: async (_, tasks) =>
+        new Map(
+          tasks.map((task) => [task.id, { pullRequest: reads >= 2 ? 'merged' : 'none', remoteBranch: false }])
+        ) as Map<string, ForgeTaskReading>,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+      }
+    })
+    expect(await controller.run()).toBe(BATCH_EXIT.merged)
+    const failures = lines.filter((line) => line.includes('code host read failed'))
+    expect(failures).toEqual(['code host read failed: gh issue view failed: connection reset'])
+    expect(sleeps[0]).toBe(77)
+    // The failed tick started nothing; the good tick after it started the ready task once.
+    expect(fx.launches).toHaveLength(1)
+  })
+
+  test('a restarted batch whose first read fails reports earlier dispatches on its first good tick and starts none again', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    await controllerFor(batch, fx).tick()
+    expect(fx.launches).toHaveLength(1)
+    let reads = 0
+    const lines: string[] = []
+    const restarted = controllerFor(batch, fx, {
+      log: (line) => lines.push(line),
+      launchedProcessAlive: () => true,
+      readForge: async (_, tasks) => {
+        reads += 1
+        if (reads === 1) throw new Error('boom')
+        return new Map(
+          tasks.map((task) => [task.id, { pullRequest: reads >= 3 ? 'merged' : 'none', remoteBranch: false }])
+        ) as Map<string, ForgeTaskReading>
+      }
+    })
+    expect(await restarted.run()).toBe(BATCH_EXIT.merged)
+    expect(lines.filter((line) => line.startsWith('restart: task 1 was dispatched earlier'))).toHaveLength(1)
+    expect(fx.launches).toHaveLength(1)
+  })
+
   test('a batch that cannot move exits one', async () => {
     const fx = fixture()
     const batch = makeBatch([{ id: '1', dependsOn: ['#999'] }])

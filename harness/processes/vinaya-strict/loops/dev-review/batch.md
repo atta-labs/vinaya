@@ -114,6 +114,14 @@ afresh (each task's pull request and whether its developer branch exists on the
 remote) and this host's run records, asks the eligibility decision which tasks
 are ready, and starts each ready task in parallel.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:log(`code host read failed: ${readFailed}`) -->
+A code host read that fails does not end the batch run. The tick that could not
+read decides nothing: it starts no task, merges no pull request and writes no
+completion record. The run writes the failed read and its error as one line,
+sleeps the tick interval and reads again. The restart report waits for the
+first tick that reads successfully, so it is written once, and a task already
+dispatched is not started a second time.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return createTaskStartHandler({ -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:agent: () => batch.agent, -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:launch: launchFor({ model: batch.model, effort: batch.effort }), -->

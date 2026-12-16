@@ -454,6 +454,8 @@ export type BatchController = {
     completed: BatchCompletion | null
     /** What the reconciliation found for each task an earlier dispatch of this batch claimed, by task id. */
     reconciled: ReadonlyMap<string, string>
+    /** The error of a failed code host read. The tick decided, dispatched and merged nothing after that read. */
+    readFailed?: string
   }>
   run: (stop?: AbortSignal) => Promise<number>
 }
@@ -772,7 +774,20 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     }
 
     observedStamp = Date.now()
-    let gathered = await gatherBatchSnapshot(batch, deps)
+    let gathered: Awaited<ReturnType<typeof gatherBatchSnapshot>>
+    try {
+      gathered = await gatherBatchSnapshot(batch, deps)
+    } catch (error) {
+      // A read that could not be made decides nothing: no dispatch, no merge, no completion on this tick.
+      return {
+        decisions: [] as BatchDecision[],
+        dispatched: [],
+        merges: [],
+        completed: null,
+        reconciled: new Map<string, string>(),
+        readFailed: error instanceof Error ? error.message : String(error)
+      }
+    }
     recoverLog(gathered)
     const reconciled = gathered.reconciled
     let { decisions } = decideGathered(gathered)
@@ -784,7 +799,19 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     // no such step: the snapshot above already reads it merged.
     if (merges.some(({ outcome }) => outcome.kind === 'merged' || outcome.kind === 'refused')) {
       observedStamp = Date.now()
-      gathered = await gatherBatchSnapshot(batch, deps)
+      try {
+        gathered = await gatherBatchSnapshot(batch, deps)
+      } catch (error) {
+        // The merge attempt already happened; report it, decide nothing further and write no completion.
+        return {
+          decisions,
+          dispatched,
+          merges,
+          completed: null,
+          reconciled,
+          readFailed: error instanceof Error ? error.message : String(error)
+        }
+      }
       ;({ decisions } = decideGathered(gathered))
       dispatched.push(...(await dispatchReady(decisions, dispatched)))
       observeDecisions(decisions, dispatched, merges, true)
@@ -803,7 +830,16 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     let previous = ''
     let restarted = false
     while (!stop?.aborted) {
-      const { decisions, dispatched, merges, completed, reconciled } = await tick()
+      const { decisions, dispatched, merges, completed, reconciled, readFailed } = await tick()
+      if (readFailed !== undefined) {
+        // Nothing was decided on this tick; the restart report waits for the first tick that reads successfully.
+        log(`code host read failed: ${readFailed}`)
+        for (const outcome of dispatched) {
+          log(`dispatch ${outcome.task}: ${outcome.outcome}${'message' in outcome ? ` — ${outcome.message}` : ''}`)
+        }
+        await sleep(interval)
+        continue
+      }
       // The first tick of a restarted batch reads every task before it acts; say what it found for tasks already dispatched.
       if (!restarted) {
         restarted = true
