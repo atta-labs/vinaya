@@ -818,6 +818,46 @@ describe('consumeResolutionOnce / readResolution (#556, O2)', () => {
   it('reports absent when nothing was ever consumed for an escalationId', () => {
     expect(readResolution(deps, 556, 'never-written')).toEqual({ status: 'absent' })
   })
+
+  describe('a pause raised again after a consumed resolution', () => {
+    it('takes a new escalation id that carries no resolution, and leaves the consumed resolution as it was', () => {
+      const acquired = acquireOwnership(deps, 556, 'run-a')
+      const epoch = acquired.acquired ? acquired.epoch : -1
+      writeEscalation(deps, 556, epoch, escalationInput)
+      const consumed = consumeResolutionOnce(deps, 556, epoch, resolutionInput)
+
+      const raisedAgain = writeEscalation(deps, 556, epoch, {
+        ...escalationInput,
+        recordedAt: '2026-09-15T00:10:00.000Z'
+      })
+
+      expect(raisedAgain.escalationId).toBe(`${escalationInput.escalationId}-2`)
+      expect(readResolution(deps, 556, raisedAgain.escalationId)).toEqual({ status: 'absent' })
+      expect(readResolution(deps, 556, escalationInput.escalationId)).toEqual({
+        status: 'ok',
+        value: consumed.outcome === 'consumed' ? consumed.record : undefined
+      })
+      // The first escalation record is the one the resolution was consumed for, unchanged.
+      expect(readEscalation(deps, 556, escalationInput.escalationId)).toMatchObject({
+        status: 'ok',
+        value: { recordedAt: escalationInput.recordedAt }
+      })
+    })
+
+    it('keeps the id of an identical rerun while its escalation is still unresolved, and moves on once that one is resolved too', () => {
+      const acquired = acquireOwnership(deps, 556, 'run-a')
+      const epoch = acquired.acquired ? acquired.epoch : -1
+      writeEscalation(deps, 556, epoch, escalationInput)
+      consumeResolutionOnce(deps, 556, epoch, resolutionInput)
+      const second = writeEscalation(deps, 556, epoch, escalationInput)
+      const rerun = writeEscalation(deps, 556, epoch, { ...escalationInput, recordedAt: '2026-09-15T00:20:00.000Z' })
+      expect(rerun.escalationId).toBe(second.escalationId)
+
+      consumeResolutionOnce(deps, 556, epoch, { ...resolutionInput, escalationId: second.escalationId })
+      const third = writeEscalation(deps, 556, epoch, escalationInput)
+      expect(third.escalationId).toBe(`${escalationInput.escalationId}-3`)
+    })
+  })
 })
 
 describe('listStartedEffectKeys / markEffectUncertain (#556, O3)', () => {

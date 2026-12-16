@@ -8,10 +8,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { agentTurnsOf, processLocalCopyFolder } from '../lib/dispatch/dispatch-fixtures'
 import {
+  acquireOwnership,
   type EffectRecord,
   defaultControlStoreDeps,
   readEffect,
   readExecutionRoundMirror,
+  writeEffect,
   writeExecutionRoundMirror
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { clearDriverLock } from '../../loops/dev-review/standalone/dev-review-loop/pause-resume'
@@ -336,6 +338,34 @@ describe.each(ENGINE_RUNNERS)('%s', (runner) => {
     await expectCleanRun(world)
   })
 
+  test('a resume of a later generation dispatches past effects an earlier run generation recorded at higher input versions', async () => {
+    const world = createWorld()
+    const first = await leg(runner, world, { round: 1, at: 'after-handoff' })
+    expect(first.stopped).toBe(true)
+    // The pull request reads in conflict, so the next leg starts the second generation, which stops in round 2 and
+    // so holds round 3 in its own checkpoint.
+    clearDriverLock(world.runtimeDir, TASK)
+    const reentry = await leg(runner, world, { round: 2, at: 'after-handoff' }, true)
+    expect(reentry.stopped).toBe(true)
+    expect(readAgentProvenance(checkpointFile(world), threadOf(2))?.agent).toBe('claude')
+    // The first generation recorded effects at input versions above the round the second generation's checkpoint holds.
+    const acquired = acquireOwnership(world.store, TASK, 'earlier-generation-fixture')
+    if (!acquired.acquired) throw new Error('no epoch for the fixture')
+    for (const inputVersion of [4, 5, 6])
+      writeEffect(world.store, TASK, acquired.epoch, `earlier-generation-push-${inputVersion}`, {
+        operation: 'branch-push',
+        target: 't',
+        inputVersion,
+        payloadDigest: 'd',
+        status: 'verified',
+        recordedAt: '2000-01-01T00:00:00.000Z'
+      })
+    clearDriverLock(world.runtimeDir, TASK)
+    const second = await leg(runner, world)
+    expect(second.lines.join('\n')).not.toContain('not dispatching')
+    expect(second.result.exitCode).toBe(0)
+  })
+
   test('the agent the run started with is recorded in its checkpoint provenance and read back', async () => {
     const world = createWorld()
     await leg(runner, world, { round: 1, at: 'after-handoff' })
@@ -466,6 +496,57 @@ describe('restoring the execution round before dispatch', () => {
     expect(
       restoreExecutionRound({ threadId: 'thread', resumed: null, mirror: { status: 'absent' }, effects: [] })
     ).toEqual({ kind: 'unrecorded' })
+  })
+
+  describe('a later run generation', () => {
+    // Records shaped exactly as an existing store holds them: no run identity, only the time they were recorded.
+    const recordedAt = (value: ReturnType<typeof effect>, at: string) => ({
+      status: 'ok' as const,
+      value: { ...value.value, recordedAt: at }
+    })
+    const generationStart = '2026-12-10T10:00:00.000Z'
+    const before = '2026-12-10T09:00:00.000Z'
+    const after = '2026-12-10T11:00:00.000Z'
+
+    test('a checkpoint at round 1 is restored at round 1 despite earlier run generation effects at input versions 2, 3 and 4', () => {
+      const restore = restoreExecutionRound({
+        threadId: 'thread',
+        resumed: resumed(1),
+        mirror: { status: 'absent' },
+        effects: [
+          recordedAt(effect(2, 'verified'), before),
+          recordedAt(effect(3, 'verified'), before),
+          recordedAt(effect(4, 'verified'), before)
+        ],
+        generationStartedAt: generationStart
+      })
+      expect(restore).toMatchObject({ kind: 'restored', round: 1 })
+    })
+
+    test('an effect recorded by the resuming generation above its round still refuses the resume', () => {
+      const restore = restoreExecutionRound({
+        threadId: 'thread',
+        resumed: resumed(1),
+        mirror: { status: 'absent' },
+        effects: [recordedAt(effect(4, 'verified'), before), recordedAt(effect(2, 'verified'), after)],
+        generationStartedAt: generationStart
+      })
+      expect(restore.kind).toBe('refused')
+      if (restore.kind === 'refused') {
+        expect(restore.detail).toContain('branch-push-2 at input version 2')
+        expect(restore.detail).not.toContain('branch-push-4')
+      }
+    })
+
+    test('with no generation information every effect of the task is still judged', () => {
+      const restore = restoreExecutionRound({
+        threadId: 'thread',
+        resumed: resumed(1),
+        mirror: { status: 'absent' },
+        effects: [recordedAt(effect(4, 'verified'), before)]
+      })
+      expect(restore.kind).toBe('refused')
+    })
   })
 
   test('a fresh saver records the agent it is given', () => {

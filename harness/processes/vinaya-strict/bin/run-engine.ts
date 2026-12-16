@@ -2610,6 +2610,12 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     // The round a resumed thread is in, from its effective resumed state; mirrored and checked when a store is wired.
     const restoreRoundOf = async (opened: SqliteCheckpointer, threadId: string): Promise<ExecutionRoundRestore> => {
       const resumed = await readEffectiveResumedStateFrom(opened, threadId)
+      // A later generation restarts its round at 1, so only the effects it recorded itself are judged against it.
+      let generationStartedAt: string | undefined
+      if (generation > 1) {
+        for await (const tuple of opened.list({ configurable: { thread_id: threadId } }))
+          generationStartedAt = tuple.checkpoint.ts
+      }
       const mirror = lifecycle.executionRound
       return mirror
         ? restoreExecutionRoundBeforeDispatch({
@@ -2617,9 +2623,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             repository: mirror.repository,
             task: args.task,
             threadId,
-            resumed
+            resumed,
+            generationStartedAt
           })
-        : restoreExecutionRound({ threadId, resumed, mirror: { status: 'absent' }, effects: [] })
+        : restoreExecutionRound({ threadId, resumed, mirror: { status: 'absent' }, effects: [], generationStartedAt })
     }
     // Set when a ruling or a usage-limit reset moved the run from the watch to its next leg: who resumed it, and the
     // round its pause was raised in, read before the leg seeds its round counter.
