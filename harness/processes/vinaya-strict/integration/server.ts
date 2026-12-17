@@ -51,12 +51,20 @@ import {
   selectSeat,
   validateSeatTable
 } from '@harness/kernel/tools/host/seat-host.js'
+import { spawn, spawnSync } from 'node:child_process'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Writable } from 'node:stream'
 import { setBranchIssueFallback } from '@harness/kernel/log/log-sink.js'
 import { defaultTaskCancelHandler } from '../loops/dev-review/run-control/cancel.js'
 import type { TaskToolCallResult } from '../loops/dev-review/run-control/handlers.js'
 import { taskEscalationReadHandler, taskStatusHandler } from '../loops/dev-review/run-control/handlers.js'
-import { createMcpServerCore, MCP_PROTOCOL_VERSION, type McpServerCore } from '@harness/kernel/tools/mcp-protocol.js'
+import {
+  createMcpServerCore,
+  MCP_PROTOCOL_VERSION,
+  type McpServerCore,
+  type McpToolOutcome
+} from '@harness/kernel/tools/mcp-protocol.js'
 import { taskPrReadHandler } from '../loops/dev-review/run-control/pr-read.js'
 import { createTaskToolRouter } from '@harness/kernel/tools/host/router.js'
 import { vinayaRouterPolicies } from './policies/vinaya-policies.js'
@@ -313,12 +321,28 @@ export function toolListEntry(def: TaskToolDefinition): {
  */
 export type TaskToolsMcpServer = McpServerCore
 
+/**
+ * Lets a long-running server notice that the checkout it was started from has
+ * moved to other source. `startRevision` is the revision recorded at start;
+ * `readRevision` reads the checkout's revision again (called once per
+ * `tools/call`, never on a timer); `runFresh` answers one call in a fresh server
+ * process of the current source and resolves `null` when it cannot be started
+ * or gives no answer.
+ */
+export type SourceMoveGuard = {
+  startRevision: string
+  readRevision: () => string | null
+  runFresh: (call: { name: string; arguments: unknown }) => Promise<McpToolOutcome | null>
+}
+
 export type CreateTaskToolsMcpServerOptions = {
   serverVersion: string
   handlers?: TaskToolHandlers
   callerContext?: CallerContext
   /** The seat this launch serves, as its seat argument named it; absent serves the default seat (the Operator's). An undeclared seat throws `UnknownSeatError`. */
   seat?: string | null
+  /** When present, a call made after the checkout's revision moved is answered by `runFresh`. Absent, every call is answered in process. */
+  sourceMoveGuard?: SourceMoveGuard
 }
 
 /**
@@ -338,8 +362,136 @@ export function createTaskToolsMcpServer(opts: CreateTaskToolsMcpServerOptions):
     serverName: host.seat.serverName,
     serverVersion: opts.serverVersion,
     listTools: () => host.listTools(),
-    callTool: (name, args) => host.callTool(name, args, ctx)
+    callTool: async (name, args) => {
+      const guard = opts.sourceMoveGuard
+      if (guard !== undefined) {
+        const current = guard.readRevision()
+        if (current !== null && current !== guard.startRevision) {
+          const answer = await guard.runFresh({ name, arguments: args }).catch(() => null)
+          if (answer !== null) return answer
+          return {
+            ok: false,
+            error: {
+              kind: 'infrastructure',
+              message: `${name} was not answered: this tool server started on source revision ${guard.startRevision}, the checkout is now on ${current}, and a fresh process of the current source could not answer. Restart the tool server.`
+            }
+          }
+        }
+      }
+      return host.callTool(name, args, ctx)
+    }
   })
+}
+
+/** Set in a fresh process's environment so it never hands a call on again. */
+export const FRESH_PROCESS_ENV_VAR = 'VINAYA_TASK_TOOLS_FRESH'
+
+/** The revision of the git checkout holding `dir`, or `null` when `dir` is in no checkout. */
+export function readCheckoutRevision(dir: string): string | null {
+  const out = spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
+  const rev = out.status === 0 ? out.stdout.trim() : ''
+  return rev.length > 0 ? rev : null
+}
+
+/** The root of the git checkout holding `dir`, or `null`. */
+function checkoutRoot(dir: string): string | null {
+  const out = spawnSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' })
+  const root = out.status === 0 ? out.stdout.trim() : ''
+  return root.length > 0 ? root : null
+}
+
+const FRESH_PROCESS_TIMEOUT_MS = 5 * 60 * 1000
+
+/**
+ * Answers one `tools/call` in a fresh server process: the same entry program,
+ * started from the same checkout with the same arguments and environment, fed
+ * `initialize` and the one call, and ended. Resolves the call's outcome as the
+ * fresh process returned it, or `null` when it did not start or gave no answer.
+ */
+export function runCallInFreshProcess(
+  root: string,
+  entry: string,
+  argv: readonly string[],
+  call: { name: string; arguments: unknown }
+): Promise<McpToolOutcome | null> {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (value: McpToolOutcome | null): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(value)
+    }
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(process.execPath, [entry, ...argv], {
+        cwd: root,
+        env: { ...process.env, [FRESH_PROCESS_ENV_VAR]: '1' },
+        stdio: ['pipe', 'pipe', 'ignore']
+      })
+    } catch {
+      resolve(null)
+      return
+    }
+    const timer = setTimeout(() => {
+      child.kill()
+      done(null)
+    }, FRESH_PROCESS_TIMEOUT_MS)
+    let out = ''
+    child.stdout?.setEncoding('utf8')
+    child.stdout?.on('data', (chunk: string) => {
+      out += chunk
+    })
+    child.on('error', () => done(null))
+    child.on('close', () => {
+      for (const line of out.split('\n')) {
+        if (line.trim().length === 0) continue
+        let msg: { id?: unknown; result?: { isError?: unknown; structuredContent?: unknown } }
+        try {
+          msg = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (msg.id !== 2 || msg.result === undefined) continue
+        const content = msg.result.structuredContent
+        if (msg.result.isError === true) {
+          const error = (content as { error?: unknown } | undefined)?.error
+          return done({ ok: false, error: error ?? content })
+        }
+        return done({ ok: true, result: content })
+      }
+      done(null)
+    })
+    const lines = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: call.name, arguments: call.arguments } }
+    ]
+    child.stdin?.on('error', () => undefined)
+    child.stdin?.end(`${lines.map((l) => JSON.stringify(l)).join('\n')}\n`)
+  })
+}
+
+/**
+ * The guard for the production server: the checkout holding this module's own
+ * source, its revision now, and a runner that restarts the running entry
+ * program there. `null` when this source is in no git checkout (a published
+ * install) or this process is itself a fresh one — every call is then answered
+ * in process.
+ */
+function productionSourceMoveGuard(argv: readonly string[]): SourceMoveGuard | null {
+  if (process.env[FRESH_PROCESS_ENV_VAR] === '1') return null
+  const entry = process.argv[1]
+  if (entry === undefined) return null
+  const here = dirname(fileURLToPath(import.meta.url))
+  const root = checkoutRoot(here)
+  if (root === null) return null
+  const startRevision = readCheckoutRevision(root)
+  if (startRevision === null) return null
+  return {
+    startRevision,
+    readRevision: () => readCheckoutRevision(root),
+    runFresh: (call) => runCallInFreshProcess(root, entry, argv, call)
+  }
 }
 
 /**
@@ -371,7 +523,13 @@ export async function serveTaskToolsStdio(serverVersion: string, argv: readonly 
   setBranchIssueFallback(false)
   const seat = readSeatArgument(argv)
   const callerContext = resolveCallerFromEnv(process.env)
-  const server = createTaskToolsMcpServer({ serverVersion, callerContext, seat })
+  const guard = productionSourceMoveGuard(argv)
+  const server = createTaskToolsMcpServer({
+    serverVersion,
+    callerContext,
+    seat,
+    ...(guard === null ? {} : { sourceMoveGuard: guard })
+  })
 
   const realStdoutWrite = process.stdout.write.bind(process.stdout)
   const protocolOut = new Writable({
