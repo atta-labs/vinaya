@@ -50,7 +50,8 @@ import { runPath } from '@harness/kernel/run-paths'
 import {
   engineRateLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
-  RATE_LIMIT_FALLBACK_WAIT_MS
+  RATE_LIMIT_FALLBACK_WAIT_MS,
+  usageLimitAgentFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { parseReviewResult } from '../executing/code-reviewer/review-result'
 import { manifestDigest } from '../executing/code-reviewer/review-result'
@@ -86,12 +87,14 @@ import {
   runIdentityOfTask,
   takeDriverLock,
   liveResumeDeps,
+  RULING_FORGE_WAIT_CEILING_MS,
   USAGE_LIMIT_WAIT_SLICE_MS,
   watchForRuling,
   watchPublishedPullRequest,
   type RecoveryDeps,
   type ResumeDeps,
-  type RulingWatch
+  type RulingWatch,
+  type WatchResult
 } from '../bin/run-lifecycle'
 import { unconsumedSendBackOf } from '../loops/dev-review/review-gate-input'
 import type { EscalationRecord, ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
@@ -1938,6 +1941,91 @@ describe('the ruling watch knows the resolution its own claim recorded', () => {
   })
 })
 
+describe('the ruling watch is never silent while it waits', () => {
+  const TASK = 43
+  const PR = 430
+  const ESCALATION = 'esc-silent'
+  const HOUR_MS = 3_600_000
+  const POLL_MS = 30_000
+  const held: PauseState = {
+    task: TASK,
+    round: 1,
+    head: 'abc',
+    branch: `task/issue-${TASK}`,
+    prNumber: PR,
+    reason: 'escalation',
+    pausedAt: '2026-01-01T00:00:00.000Z',
+    agent: 'claude',
+    escalationId: ESCALATION
+  }
+
+  /** A watch on a fake clock whose sleep advances it; `ordinal` and `state` are read at the clock's time. */
+  async function run(
+    ordinalAt: (clock: number) => number | Error,
+    until: number
+  ): Promise<{ result: WatchResult; narrated: string[]; clock: number; answered: number[] }> {
+    const { liveResumeDeps } = await import('../bin/run-lifecycle')
+    let clock = 0
+    const answered: number[] = []
+    const narrated: string[] = []
+    const stop = new AbortController()
+    const deps: ResumeDeps = {
+      ...liveResumeDeps,
+      readPauseState: () => held,
+      readEscalationRecord: () => ({ rulingOrdinal: 1 }) as EscalationRecord,
+      readResolution: () => null,
+      resolveEscalation: () => ({ escalation: {} as EscalationRecord, resolution: {} as ResolutionRecord, epoch: 1 }),
+      fetchPrState: () => {
+        const next = ordinalAt(clock)
+        if (next instanceof Error) throw next
+        return 'OPEN'
+      },
+      fetchNewestRulingOrdinal: () => {
+        const next = ordinalAt(clock)
+        if (next instanceof Error) throw next
+        answered.push(clock)
+        return next
+      },
+      fetchNewestRulingAuthor: () => 'principal-1'
+    }
+    const watch: RulingWatch = {
+      deps,
+      pollMs: POLL_MS,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms
+        if (clock >= until) stop.abort()
+      }
+    }
+    const result = await watchForRuling(fixtureDir('silent-watch-'), TASK, watch, stop.signal, (line) =>
+      narrated.push(line)
+    )
+    return { result, narrated, clock, answered }
+  }
+
+  test('a watch whose forge reads succeed silently for an hour writes a still-watching line at least every ten minutes', async () => {
+    const { result, narrated } = await run(() => 1, HOUR_MS)
+    expect(result).toEqual({ kind: 'stopped' })
+    const lines = narrated.filter((line) => line.startsWith('still watching for a ruling'))
+    expect(lines.length).toBeGreaterThanOrEqual(6)
+    expect(lines[0]).toContain(`pull request #${PR}`)
+    expect(lines.at(-1)).toContain('the last forge read that answered: 1970-')
+  })
+
+  test('refused reads that then answer pick up a ruling within the forge wait ceiling plus one poll', async () => {
+    const lifted = HOUR_MS
+    const limit = new Error('gh: API rate limit exceeded for user ID 1.')
+    const { result, narrated, clock, answered } = await run((now) => (now < lifted ? limit : 2), 2 * HOUR_MS)
+    expect(result).toEqual({ kind: 'ruled', escalationId: ESCALATION })
+    expect(clock).toBeLessThanOrEqual(lifted + RULING_FORGE_WAIT_CEILING_MS + POLL_MS)
+    expect(answered).toHaveLength(1)
+    // While refused, every read is a full ceiling after the last: the pacing is unchanged.
+    const failures = narrated.filter((line) => line.startsWith('a forge read failed'))
+    expect(failures.length).toBeLessThanOrEqual(2 * Math.ceil(lifted / RULING_FORGE_WAIT_CEILING_MS) + 2)
+    expect(narrated.some((line) => line.startsWith('still watching for a ruling'))).toBe(true)
+  })
+})
+
 // --- the usage-limit wait: any known reset, no resume count ----------------------------
 
 describe('the ruling watch waits out usage limits and forge rate limits', () => {
@@ -1979,7 +2067,8 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
   const SEVEN_HOURS = 7 * 60 * 60 * 1000
   const NOW = Date.parse('2026-12-12T00:00:00.000Z')
 
-  const heldWith = (detail: string): PauseState => ({
+  // The held record names the agent the detail's limit belongs to unless a test switches the task on purpose.
+  const heldWith = (detail: string, agent?: string): PauseState => ({
     task: WAIT_TASK,
     round: 1,
     head: 'abc',
@@ -1987,7 +2076,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     prNumber: WAIT_PR,
     reason: 'infrastructure',
     pausedAt: '2026-01-01T00:00:00.000Z',
-    agent: 'claude',
+    agent: agent ?? usageLimitAgentFromDetail(detail) ?? 'claude',
     escalationId: ESCALATION,
     detail
   })
@@ -2000,6 +2089,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
   interface Scene {
     resolution: ResolutionRecord | null
     prNumber: number | null
+    pauseAgent?: string
     fetchPrForBranch?: RulingWatch['fetchPrForBranch']
     prState: Array<'OPEN' | 'MERGED' | 'CLOSED' | Error>
     resolutionReadFails: number
@@ -2026,7 +2116,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     const deps: ResumeDeps = {
       ...liveResumeDeps,
       infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
-      readPauseState: () => ({ ...heldWith(detail), prNumber: scene.prNumber }),
+      readPauseState: () => ({ ...heldWith(detail, scene.pauseAgent), prNumber: scene.prNumber }),
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
       readResolution: () => {
         if (scene.resolutionReadFails > 0) {
@@ -2172,6 +2262,19 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
       expect(Math.max(...run.sleeps)).toBeLessThanOrEqual(USAGE_LIMIT_WAIT_SLICE_MS)
       expect(run.rulingReads()).toBe(0)
     })
+
+  test.each([NOW + SEVEN_HOURS, null])(
+    "a switch to another agent ends the old agent's wait at once (reset %p)",
+    async (reset) => {
+      const run = await watchLimit(await detailOf('codex', reset), { pauseAgent: 'claude' })
+      expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+      expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${WAIT_PR}-usage-limit-reset` }])
+      expect(run.sleeps).toEqual([])
+      expect(run.narrated).toEqual([
+        "the usage limit is codex's and the task now runs on claude; resuming without waiting"
+      ])
+    }
+  )
 
   test('a reset in the past resumes after the slack alone', async () => {
     const run = await watchLimit(await detailOf('claude', NOW - 60_000))

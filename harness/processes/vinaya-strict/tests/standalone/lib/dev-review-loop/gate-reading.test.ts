@@ -516,6 +516,31 @@ exit 0
   })
 })
 
+describe('sh (gh reads) — every gh attempt ends in bounded time', () => {
+  it('a fake gh sleeping past the bound is stopped and the read throws an error naming the bound', () => {
+    const dir = tempDir('vinaya-gh-bound-')
+    writeFakeGh(dir, `sleep 30\necho '{"mergeable":"MERGEABLE"}'\n`)
+    const started = Date.now()
+    const r = runGateReading(dir, 'fetchMergeableState(123)', {
+      VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS: '1',
+      VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS: '2',
+      VINAYA_DEV_REVIEW_LOOP_GH_ATTEMPT_TIMEOUT_MS: '300'
+    })
+    expect(r.status).not.toBe(0)
+    expect(r.stderr).toContain('within 300 ms')
+    expect(Date.now() - started).toBeLessThan(15_000)
+  })
+
+  it('a fake gh that answers at once returns its output as before', () => {
+    const dir = tempDir('vinaya-gh-bound-ok-')
+    writeFakeGh(dir, `echo '{"mergeable":"MERGEABLE"}'\n`)
+    const r = runGateReading(dir, 'console.log(fetchMergeableState(123))', {
+      VINAYA_DEV_REVIEW_LOOP_GH_ATTEMPT_TIMEOUT_MS: '300'
+    })
+    expect(r.stdout.trim()).toBe('MERGEABLE')
+  })
+})
+
 describe('the gate reads both runners share, each value passed explicitly', () => {
   const poll = (answers: MergeableState[], maxAttempts = 5) => {
     const sleeps: number[] = []
