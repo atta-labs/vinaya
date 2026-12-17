@@ -373,7 +373,10 @@ export type WidenSurfaceDeps = {
 
 /** The tracked file list of the current checkout, one repository-relative path per entry. */
 function realTrackedFiles(): readonly string[] {
-  return execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  return execFileSync('git', ['ls-files', '-z', '--full-name', '--', ':/'], {
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024
+  })
     .split('\0')
     .filter((f) => f !== '')
 }
