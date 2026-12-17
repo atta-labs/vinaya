@@ -82,8 +82,13 @@ recognizes that), no Conflicts-with sibling has an open pull request or a run on
 this host, the task has no merged pull request and no cancellation, and a
 capacity slot is free. A closed Issue or a published run never counts as merged.
 A conflict declared on either task blocks both. A dependency on an Issue outside
-the batch waits until the code host reports that Issue closed as completed; a
-conflict with an outside Issue never holds a task.
+the batch waits until the code host reports that Issue closed as completed. A
+conflict with an outside Issue holds the task while that Issue is in flight: the
+Issue is open and either an open pull request on the default branch names it as
+closing it, or its task branch, derived from the Issue's title and tranche label,
+exists on the code host. The batch line names the Issue. An Issue that is merely
+open, or closed in any way, holds nothing, and the batch starts another ready task
+with a free slot meanwhile. A failed read holds the task.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (publishedRound !== null) return { kind: 'published' } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return disposition === 'awaiting_ruling' ? 'principal' : 'operator' -->
@@ -144,8 +149,9 @@ with no bound on the number of waits.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (settledOutside.has(issue)) return true -->
 A snapshot asks the code host once. One GraphQL request carries every task's
 pull requests by its branch, in every state, and the state of every task's Issue
-and of every Issue outside the batch that a task depends on or conflicts with;
-the not-planned and outside-dependency reads answer from it, and read on their
+and of every Issue outside the batch that a task depends on or conflicts with,
+with each outside Issue's closing pull requests, title and labels;
+the not-planned, outside-dependency and outside-conflict reads answer from it, and read on their
 own only an Issue it does not hold. The branch listing is no GraphQL request.
 A pull request read merged and an outside Issue read closed as completed cannot
 change back: they are kept for the life of the process and left out of later

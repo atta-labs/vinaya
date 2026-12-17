@@ -7,6 +7,11 @@ import { taskToolError, type TaskStartResult, type TaskToolErrorKind } from '@ha
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
 import { newestPrincipalRulingOrdinal } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import {
+  hasOpenClosingPullRequest,
+  outsideTaskBranch,
+  type ClosingPullRequest
+} from '@harness/workflow/tools/edge-resolve'
 import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
 import { isGitHubRateLimitError, rateLimitWaitMs } from '../standalone/dev-review-loop/round-assess.js'
 import type { CallerContext } from '@harness/workflow/integration/server'
@@ -94,6 +99,11 @@ export type BatchControllerDeps = {
   readForge: (batch: BatchRecord, tasks: readonly BatchTask[]) => Promise<ReadonlyMap<string, ForgeTaskReading>>
   /** Whether an Issue outside the batch that a task depends on is closed as completed. */
   readOutsideMerged: (issue: number) => Promise<boolean>
+  /**
+   * Whether an Issue outside the batch that a task conflicts with is in flight: open, and either an open pull request
+   * on the default branch closes it or its task branch exists. A read that fails rejects. Absent: no outside Issue is in flight.
+   */
+  readOutsideInFlight?: (issue: number) => Promise<boolean>
   /** Whether the code host closed a task's Issue as not planned. Absent: no task counts as cancelled that way. */
   readNotPlanned?: (issue: number) => Promise<boolean>
   /** The number of Principal rulings a task's Issue and its pull request received. Absent: zero. */
@@ -150,6 +160,7 @@ type BatchReadDeps = Pick<
   | 'repo'
   | 'readForge'
   | 'readOutsideMerged'
+  | 'readOutsideInFlight'
   | 'readNotPlanned'
   | 'readRun'
   | 'launchedProcessAlive'
@@ -288,7 +299,12 @@ export async function gatherBatchSnapshot(
   const forge = await deps.readForge(batch, batch.tasks)
   const byIssue = new Map(batch.tasks.map((task) => [task.issue, task.id]))
   const scope = { batch: batch.tranche, repo: deps.repo }
-  const outside = new Map<string, number | null>()
+  const outside = new Map<string, { issue: number | null; dependency: boolean; conflict: boolean }>()
+  const noteOutside = (target: { id: string; issue: number | null }, kind: 'dependency' | 'conflict'): void => {
+    if (byIssue.has(target.issue ?? -1)) return
+    const held = outside.get(target.id) ?? { issue: target.issue, dependency: false, conflict: false }
+    outside.set(target.id, { ...held, [kind]: true })
+  }
   const openPullRequests = new Map<string, number>()
   const mergedPullRequests = new Map<string, number>()
   const cancelCauses = new Map<string, CancelCause>()
@@ -329,15 +345,13 @@ export async function gatherBatchSnapshot(
       if (run.pause?.disposition === 'resolved_cancel') cancelCauses.set(task.id, 'pause_resolved_as_cancel')
       else if (notPlanned.has(task.id)) cancelCauses.set(task.id, 'issue_closed_as_not_planned')
     }
-    const targets = [...task.dependsOn, ...task.conflictsWith].map((edge) => edgeTarget(edge, byIssue))
-    for (const target of targets) if (!byIssue.has(target.issue ?? -1)) outside.set(target.id, target.issue)
+    for (const edge of task.dependsOn) noteOutside(edgeTarget(edge, byIssue), 'dependency')
+    for (const edge of task.conflictsWith) noteOutside(edgeTarget(edge, byIssue), 'conflict')
     return {
       id: task.id,
       dependsOn: task.dependsOn.map((edge) => edgeTarget(edge, byIssue).id),
-      conflictsWith: task.conflictsWith
-        .map((edge) => edgeTarget(edge, byIssue))
-        .filter((target) => byIssue.has(target.issue ?? -1))
-        .map((target) => target.id),
+      // An outside Issue a task conflicts with stays an edge: it occupies the conflict while it is in flight.
+      conflictsWith: task.conflictsWith.map((edge) => edgeTarget(edge, byIssue)).map((target) => target.id),
       pullRequest: reading.pullRequest,
       cancelled: notPlanned.has(task.id),
       run
@@ -345,13 +359,18 @@ export async function gatherBatchSnapshot(
   })
 
   // A dependency on an Issue the batch does not hold is a closed sibling: merged only when the code host closed it as completed.
-  for (const [id, issue] of outside) {
-    const merged = issue !== null && (await deps.readOutsideMerged(issue))
+  // A conflict with one holds the task only while that Issue is in flight, read as an open pull request.
+  for (const [id, { issue, dependency, conflict }] of outside) {
+    const merged = dependency && issue !== null && (await deps.readOutsideMerged(issue))
+    const inFlight =
+      !merged && conflict && issue !== null && deps.readOutsideInFlight !== undefined
+        ? await deps.readOutsideInFlight(issue)
+        : false
     tasks.push({
       id,
       dependsOn: [],
       conflictsWith: [],
-      pullRequest: merged ? 'merged' : 'none',
+      pullRequest: merged ? 'merged' : inFlight ? 'open' : 'none',
       cancelled: !merged,
       run: NO_RUN
     })
@@ -1184,7 +1203,13 @@ const defaultForgeCommands: ForgeCommands = {
     })
 }
 
-type IssueAnswer = { state: string; stateReason?: string | null }
+type IssueAnswer = {
+  state: string
+  stateReason?: string | null
+  title?: string
+  labels?: { nodes?: Array<{ name?: string }> }
+  closedByPullRequestsReferences?: { nodes?: ClosingPullRequest[] }
+}
 type PullRequestsAnswer = { nodes?: ListedPullRequest[] }
 
 /** The one GraphQL query of a snapshot: each branch's pull requests in every state and each Issue's state. */
@@ -1201,9 +1226,9 @@ function forgeQuery(branchCount: number, issues: readonly number[]): string {
   )
   const issueFields = issues.map((issue, index) => {
     if (!Number.isSafeInteger(issue) || issue <= 0) throw new Error(`not an Issue number: ${String(issue)}`)
-    return `i${index}: issue(number: ${issue}) { state stateReason }`
+    return `i${index}: issue(number: ${issue}) { state stateReason title labels(first: 30) { nodes { name } } closedByPullRequestsReferences(first: 20) { nodes { state baseRefName } } }`
   })
-  return `query(${variables.join(', ')}) { repository(owner: $owner, name: $repo) { ${[...pullRequests, ...issueFields].join(' ')} } }`
+  return `query(${variables.join(', ')}) { repository(owner: $owner, name: $repo) { defaultBranchRef { name } ${[...pullRequests, ...issueFields].join(' ')} } }`
 }
 
 /**
@@ -1219,10 +1244,12 @@ export function createForgeReaders(
   commands: ForgeCommands = defaultForgeCommands
 ): Pick<BatchControllerDeps, 'readForge' | 'readOutsideMerged'> & {
   readNotPlanned: NonNullable<BatchControllerDeps['readNotPlanned']>
+  readOutsideInFlight: NonNullable<BatchControllerDeps['readOutsideInFlight']>
 } {
   const settledMerged = new Map<string, number | null>()
   const settledOutside = new Set<number>()
   let answered = new Map<number, IssueAnswer>()
+  let defaultBranch: string | null = null
 
   const readIssue = async (issue: number): Promise<IssueAnswer> => {
     const held = answered.get(issue)
@@ -1278,11 +1305,18 @@ export function createForgeReaders(
         ...askBranches.flatMap((branch, index) => ['-f', `b${index}=${branch}`])
       ])
       const parsed = JSON.parse(output) as {
-        data?: { repository?: Record<string, PullRequestsAnswer | IssueAnswer | null> | null }
+        data?: {
+          repository?:
+            | (Record<string, PullRequestsAnswer | IssueAnswer | null> & {
+                defaultBranchRef?: { name?: string } | null
+              })
+            | null
+        }
         errors?: unknown
       }
       const repository = parsed.data?.repository
       if (!repository || parsed.errors) throw new Error(`code host query failed: ${output.slice(0, 300)}`)
+      defaultBranch = repository.defaultBranchRef?.name ?? defaultBranch
       askBranches.forEach((branch, index) => {
         const answer = repository[`p${index}`] as PullRequestsAnswer | null | undefined
         if (!answer?.nodes) throw new Error(`code host query failed: no pull requests answer for ${branch}`)
@@ -1331,6 +1365,46 @@ export function createForgeReaders(
       const merged = view.state === 'CLOSED' && view.stateReason === 'COMPLETED'
       if (merged) settledOutside.add(issue)
       return merged
+    },
+    /**
+     * Whether an outside Issue is in flight: open, and either an open pull request on the default branch closes it or
+     * its task branch exists on the code host. An Issue the snapshot's answer does not hold is asked about on its own.
+     */
+    readOutsideInFlight: async (issue) => {
+      if (settledOutside.has(issue)) return false
+      let answer = answered.get(issue)
+      if (!answer) {
+        const output = await commands.gh([
+          'api',
+          'graphql',
+          '-f',
+          `query=${forgeQuery(0, [issue])}`,
+          '-f',
+          `owner=${repo.owner}`,
+          '-f',
+          `repo=${repo.repo}`
+        ])
+        const parsed = JSON.parse(output) as {
+          data?: { repository?: { defaultBranchRef?: { name?: string } | null; i0?: IssueAnswer | null } | null }
+          errors?: unknown
+        }
+        const repository = parsed.data?.repository
+        if (!repository || parsed.errors) throw new Error(`code host query failed: ${output.slice(0, 300)}`)
+        defaultBranch = repository.defaultBranchRef?.name ?? defaultBranch
+        if (!repository.i0) throw new Error(`code host query failed: no answer for Issue ${issue}`)
+        answer = repository.i0
+      }
+      if (answer.state !== 'OPEN') return false
+      if (hasOpenClosingPullRequest(answer.closedByPullRequestsReferences?.nodes ?? [], defaultBranch)) return true
+      const branch = outsideTaskBranch(
+        answer.title,
+        (answer.labels?.nodes ?? []).flatMap((label) => (label.name ? [label.name] : []))
+      )
+      if (branch === null) return false
+      return commands
+        .listBranches(`refs/heads/${branch}`)
+        .split('\n')
+        .some((line) => line.split('\t')[1] === `refs/heads/${branch}`)
     },
     /** Whether the code host closed the Issue as not planned. A closed-as-completed Issue is no cancellation. */
     readNotPlanned: async (issue) => {

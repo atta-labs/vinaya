@@ -22,8 +22,9 @@ import { promisify } from 'node:util'
 import type { DispatchDependsOnFact } from './dispatch-gate'
 import { execErrorText } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
 import { deriveTrancheFromForge } from './task-contract/forge/derive-from-forge'
-import { fetchForgeFacts } from './task-contract/forge/fetch-forge-facts'
+import { buildBranchName, fetchForgeFacts } from './task-contract/forge/fetch-forge-facts'
 import { splitSlugQualifiedEdge } from './task-contract/forge/parse-rationale-deps'
+import { resolveTaskIssueRef } from './task-contract/forge/list-tasks'
 
 export type ResolvedEdge = {
   issue: number | null
@@ -82,7 +83,81 @@ const DIRECT_ISSUE_REF = /#(\d+)/
 type IssueStateJson = {
   state?: string
   stateReason?: string
+  title?: string
+  labels?: Array<{ name?: string }>
   closedByPullRequestsReferences?: Array<{ number?: number }>
+}
+
+/**
+ * The branch a task Issue's work lives on, read the way the loop reads it: the
+ * title's task shape gives the task id and the tranche label the slug. `null`
+ * for an Issue whose title or labels have no task shape — it has no branch.
+ */
+export function outsideTaskBranch(title: string | undefined, labelNames: readonly string[]): string | null {
+  const ref = resolveTaskIssueRef(title ?? '', [...labelNames])
+  return ref ? buildBranchName(ref.trancheSlug, ref.taskId) : null
+}
+
+/** One pull request that names an Issue as closed by it. */
+export type ClosingPullRequest = { state?: string; baseRefName?: string }
+
+/** Whether any of an Issue's closing pull requests is open on the default branch. */
+export function hasOpenClosingPullRequest(
+  closing: readonly ClosingPullRequest[],
+  defaultBranch: string | null | undefined
+): boolean {
+  return closing.some((pr) => pr.state === 'OPEN' && (!defaultBranch || pr.baseRefName === defaultBranch))
+}
+
+/** Whether one open outside Issue is in flight. A failed read throws. */
+export type OutsideInFlightReader = (num: number, repo: EdgeRepo, json: IssueStateJson) => Promise<boolean>
+
+const IN_FLIGHT_QUERY =
+  'query($owner: String!, $repo: String!, $n: Int!) { repository(owner: $owner, name: $repo) { defaultBranchRef { name } issue(number: $n) { closedByPullRequestsReferences(first: 20) { nodes { state baseRefName } } } } }'
+
+/**
+ * An open Issue is in flight when an open pull request on the default branch
+ * closes it, or its task branch exists on the code host. A merely open Issue
+ * is not. Any failed read throws, and the caller holds the conflict.
+ */
+const defaultReadInFlight: OutsideInFlightReader = async (num, repo, json) => {
+  const { stdout } = await execFileAsync(
+    'gh',
+    [
+      'api',
+      'graphql',
+      '-f',
+      `query=${IN_FLIGHT_QUERY}`,
+      '-f',
+      `owner=${repo.owner}`,
+      '-f',
+      `repo=${repo.repo}`,
+      '-F',
+      `n=${num}`
+    ],
+    { encoding: 'utf8' }
+  )
+  const parsed = JSON.parse(stdout) as {
+    data?: {
+      repository?: {
+        defaultBranchRef?: { name?: string } | null
+        issue?: { closedByPullRequestsReferences?: { nodes?: ClosingPullRequest[] } } | null
+      } | null
+    }
+  }
+  const repository = parsed.data?.repository
+  if (!repository) throw new Error('code host query failed: no repository answer')
+  const closing = repository.issue?.closedByPullRequestsReferences?.nodes ?? []
+  if (hasOpenClosingPullRequest(closing, repository.defaultBranchRef?.name)) return true
+  const branch = outsideTaskBranch(
+    json.title,
+    (json.labels ?? []).flatMap((label) => (label.name ? [label.name] : []))
+  )
+  if (branch === null) return false
+  const { stdout: listed } = await execFileAsync('git', ['ls-remote', '--heads', 'origin', branch], {
+    encoding: 'utf8'
+  })
+  return listed.split('\n').some((line) => line.split('\t')[1] === `refs/heads/${branch}`)
 }
 
 /** Keyed by `owner/repo#number`, not by number. A bare number is only unique
@@ -140,7 +215,7 @@ async function readIssueOnce(num: number, repo: EdgeRepo): Promise<IssueRead> {
         '-R',
         `${repo.owner}/${repo.repo}`,
         '--json',
-        'state,stateReason,closedByPullRequestsReferences'
+        'state,stateReason,title,labels,closedByPullRequestsReferences'
       ],
       { encoding: 'utf8' }
     )
@@ -197,12 +272,14 @@ export function clearEdgeCache(): void {
  * already draws the line the same way — `derive-tranche.ts` maps `NOT_PLANNED`
  * to *dropped (legitimately abandoned)*.
  *
- * `open` is always `false` on this path. It feeds `DispatchConflictsWithFact`'s
- * `openOrInFlight`, and a conflict only matters while a PR is genuinely open —
- * `verify-dispatch.ts` returns `false` here for that stated reason. Deriving it
- * from Issue state instead would block a cross-tranche conflict from Issue
- * creation through merge, which contradicts `harness/processes/vinaya-strict/doctrine/tranche-model.md`'s
- * definition of the conflicts predicate.
+ * `open` is `false` here. It feeds `DispatchConflictsWithFact`'s
+ * `openOrInFlight`, and a conflict matters only while the Issue is in flight:
+ * an open pull request on the default branch closes it, or its task branch
+ * exists. Deriving it from Issue state alone would block a cross-tranche
+ * conflict from Issue creation through merge, which contradicts
+ * `harness/processes/vinaya-strict/doctrine/tranche-model.md`'s definition of
+ * the conflicts predicate. This function reads no pull request or branch, so
+ * `resolveEdge` sets `open` from the in-flight reading for an open Issue.
  *
  * `closedByActor` stays `null`: the closing actor is not in this response, so
  * the hand-closed-by-a-Principal path cannot fire for a cross-tranche edge.
@@ -253,7 +330,8 @@ export async function resolveEdge(
   taskById: Map<string, EdgeTaskRef>,
   factsByTaskId: Map<string, EdgeFactsSubset>,
   repo: EdgeRepo,
-  resolveSibling: SiblingTrancheResolver = defaultResolveSiblingTranche
+  resolveSibling: SiblingTrancheResolver = defaultResolveSiblingTranche,
+  readInFlight: OutsideInFlightReader = defaultReadInFlight
 ): Promise<ResolvedEdge> {
   const target = taskById.get(id)
   if (target) {
@@ -272,7 +350,14 @@ export async function resolveEdge(
   if (direct) {
     const num = Number(direct[1])
     const read = await fetchIssueState(num, repo)
-    return edgeFromIssueJson(num, read.json, read.readFailed)
+    const edge = edgeFromIssueJson(num, read.json, read.readFailed)
+    if (read.json === null || edge.issueState !== 'open') return edge
+    // An open outside Issue holds a conflict only while in flight; a read that fails holds it too.
+    const inFlight = await readInFlight(num, repo, read.json).then(
+      (value) => value,
+      () => true
+    )
+    return { ...edge, open: inFlight }
   }
   const qualified = splitSlugQualifiedEdge(id)
   if (qualified) {
