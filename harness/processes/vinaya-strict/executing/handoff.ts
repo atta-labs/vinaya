@@ -64,7 +64,7 @@ export interface HandoffRun {
   /** The run's checkpoint generation, when it can be named; absent, the accepted result carries none. */
   generation?: () => number | null
   /** The pull request open for the branch, or null while none is. */
-  prNumber: () => number | null
+  prNumber: (detail: string) => number | null
   /** The input versions read when the pause is raised; may throw, in which case no escalation record is written. */
   versions: () => InputVersions
   /** Halts the run through its run control. */
@@ -174,7 +174,7 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       if (done !== null) return { ...done, repeated: true }
       const round = run.round()
       const head = run.head()
-      const pr = run.prNumber()
+      const pr = run.prNumber(request.detail)
       let generation: number | null = null
       try {
         generation = run.generation?.() ?? null

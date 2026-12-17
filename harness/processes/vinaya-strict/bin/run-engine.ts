@@ -2225,8 +2225,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           }
         },
         generation: () => legGeneration(),
-        // The Developer may have opened the pull request since the reconcile step looked.
-        prNumber: () => (prNumber > 0 ? prNumber : openPullRequest()),
+        // A rate-limit pause with no known PR leaves discovery to the watch's repository and base filters.
+        prNumber: (detail) => (prNumber > 0 ? prNumber : isRateLimitPauseDetail(detail) ? null : openPullRequest()),
         versions: () => {
           if (!taskForHandoff?.inputVersions) throw new Error('no input versions are wired for this run')
           return taskForHandoff.inputVersions()
@@ -5081,6 +5081,7 @@ async function runLive(
       },
       watch: {
         deps: liveResumeDeps,
+        ...(repository === null ? {} : { rateLimitRepository: repository }),
         pollMs: rulingPollMs(),
         sleep: abortableSleep,
         ...(loaded.flowKey === 'v2' ? { inputRecovery: true } : {})

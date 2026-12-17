@@ -651,6 +651,8 @@ export const abortableSleep = (ms: number, stop: AbortSignal): Promise<void> =>
 
 export interface RulingWatch {
   deps: ResumeDeps
+  /** The task's bound GitHub repository, in owner/name form. */
+  rateLimitRepository?: string
   /** Lists pull requests of every state when a rate-limit pause did not record a number. */
   fetchPrForBranch?: (
     branch: string,
@@ -674,6 +676,7 @@ const execFileAsync = promisify(execFile)
 
 export async function readRateLimitBranchPr(
   branch: string,
+  repository: string,
   signal: AbortSignal,
   run: (
     file: string,
@@ -682,14 +685,16 @@ export async function readRateLimitBranchPr(
   ) => Promise<{ stdout: string }> = execFileAsync
 ): Promise<RateLimitPullRequest | null> {
   const options = { signal, timeout: USAGE_LIMIT_WAIT_SLICE_MS }
-  const { stdout: remoteHead } = await run('git', ['ls-remote', '--symref', 'origin', 'HEAD'], options)
-  const base = /^ref:\s+refs\/heads\/(\S+)\s+HEAD$/m.exec(remoteHead)?.[1]
-  if (base === undefined) throw new Error('origin reports no default branch for HEAD')
+  const { stdout: metadata } = await run('gh', ['api', '--hostname', 'github.com', `repos/${repository}`], options)
+  const base = (JSON.parse(metadata) as { default_branch?: unknown }).default_branch
+  if (typeof base !== 'string' || base === '') throw new Error('the task repository reports no default branch')
   const { stdout } = await run(
     'gh',
     [
       'pr',
       'list',
+      '--repo',
+      `github.com/${repository}`,
       '--head',
       branch,
       '--base',
@@ -712,11 +717,15 @@ export async function readRateLimitBranchPr(
   return own.find((pr) => pr.state === 'OPEN') ?? own[0] ?? null
 }
 
-async function readRateLimitPrState(pr: number, signal: AbortSignal): Promise<PrOpenState> {
-  const { stdout } = await execFileAsync('gh', ['pr', 'view', String(pr), '--json', 'state'], {
-    signal,
-    timeout: USAGE_LIMIT_WAIT_SLICE_MS
-  })
+async function readRateLimitPrState(pr: number, repository: string, signal: AbortSignal): Promise<PrOpenState> {
+  const { stdout } = await execFileAsync(
+    'gh',
+    ['pr', 'view', String(pr), '--repo', `github.com/${repository}`, '--json', 'state'],
+    {
+      signal,
+      timeout: USAGE_LIMIT_WAIT_SLICE_MS
+    }
+  )
   return (JSON.parse(stdout) as { state: PrOpenState }).state
 }
 
@@ -827,6 +836,10 @@ export async function watchForRuling(
       }
     }
     let observedPr = held.prNumber
+    const rateLimitRepository = (): string => {
+      if (!watch.rateLimitRepository) throw new Error('the rate-limit watch has no bound repository')
+      return watch.rateLimitRepository
+    }
     // The pull request's state, or null when it could not be read: an unread state never lets the watch claim.
     const prStateNow = (signal: AbortSignal): PrOpenState | null | Promise<PrOpenState> => {
       try {
@@ -834,10 +847,14 @@ export async function watchForRuling(
         observedPr = (isRateLimit ? readPrNumber() : tolerate(readPrNumber, held.prNumber)) ?? observedPr
         if (observedPr !== null)
           return isRateLimit
-            ? (watch.fetchRateLimitPrState ?? readRateLimitPrState)(observedPr, signal)
+            ? watch.fetchRateLimitPrState
+              ? watch.fetchRateLimitPrState(observedPr, signal)
+              : readRateLimitPrState(observedPr, rateLimitRepository(), signal)
             : deps.fetchPrState(observedPr)
         if (!isRateLimit) return 'OPEN'
-        const found = (watch.fetchPrForBranch ?? readRateLimitBranchPr)(held.branch, signal)
+        const found = watch.fetchPrForBranch
+          ? watch.fetchPrForBranch(held.branch, signal)
+          : readRateLimitBranchPr(held.branch, rateLimitRepository(), signal)
         const observe = (pr: RateLimitPullRequest | null): PrOpenState => {
           observedPr = pr?.number ?? null
           return pr?.state ?? 'OPEN'

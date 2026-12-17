@@ -1943,13 +1943,14 @@ describe('the ruling watch knows the resolution its own claim recorded', () => {
 describe('the ruling watch waits out usage limits and forge rate limits', () => {
   test('rate-limit branch lookup selects the open pull request targeting the remote default branch', async () => {
     const branch = 'task/issue-7'
+    const repository = 'bound-owner/bound-repo'
     const open = { state: 'OPEN', headRefName: branch, isCrossRepository: false }
-    const found = await readRateLimitBranchPr(branch, new AbortController().signal, async (file, args) => {
-      if (file === 'git') {
-        expect(args).toEqual(['ls-remote', '--symref', 'origin', 'HEAD'])
-        return { stdout: 'ref: refs/heads/trunk\tHEAD\n' }
+    const calls: string[][] = []
+    const found = await readRateLimitBranchPr(branch, repository, new AbortController().signal, async (file, args) => {
+      calls.push([file, ...args])
+      if (args[0] === 'api') {
+        return { stdout: JSON.stringify({ default_branch: 'trunk' }) }
       }
-      expect(args.slice(args.indexOf('--base'), args.indexOf('--base') + 2)).toEqual(['--base', 'trunk'])
       return {
         stdout: JSON.stringify([
           { ...open, number: 81, baseRefName: 'release' },
@@ -1957,6 +1958,18 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
         ])
       }
     })
+    expect(calls[0]).toEqual(['gh', 'api', '--hostname', 'github.com', `repos/${repository}`])
+    expect(calls[1]?.slice(0, 9)).toEqual([
+      'gh',
+      'pr',
+      'list',
+      '--repo',
+      `github.com/${repository}`,
+      '--head',
+      branch,
+      '--base',
+      'trunk'
+    ])
     expect(found?.number).toBe(82)
   })
 

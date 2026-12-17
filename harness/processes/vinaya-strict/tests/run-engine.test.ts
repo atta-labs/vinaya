@@ -2986,6 +2986,55 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     for (const id of pauseIds) expect(readResolutionRecord(7, id, store)?.authenticatedBy).toBe('driver-self')
   })
 
+  test('leaves an unknown rate-limit PR to the filtered watch even when the head-only lookup works', async () => {
+    const run = stubRun()
+    const headOnlyLookups: string[] = []
+    const branch = 'task/issue-7'
+    run.options.taskInput = {
+      ...run.options.taskInput,
+      branch,
+      bound: {
+        ...run.options.taskInput.bound,
+        findOpenPrForBranch: (head) => {
+          headOnlyLookups.push(head)
+          return { number: 81 } as never
+        }
+      } as typeof run.options.taskInput.bound
+    }
+    run.options.actions = {
+      ...run.options.actions,
+      'harness.run-gates': () => {
+        throw new Error('You have exceeded a secondary rate limit')
+      }
+    }
+    const discovered: string[] = []
+    run.options.lifecycle = {
+      watch: {
+        deps: { ...liveResumeDeps, readResolution: () => null },
+        fetchPrForBranch: (head) => {
+          discovered.push(head)
+          return { number: 82, state: 'CLOSED' }
+        },
+        fetchRateLimitPrState: () => {
+          throw new Error('unexpected numbered PR read')
+        },
+        pollMs: 1,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms
+        }
+      }
+    }
+    let clock = 0
+    await runEngine(run.options)
+    expect(headOnlyLookups).toEqual([])
+    expect(discovered).toEqual([branch])
+    expect(readPauseState(run.runtimeDir, 7)?.prNumber).toBeNull()
+    expect(readFileSync(loopLogPathFor(null, 7, run.runtimeDir), 'utf8')).toContain(
+      'the pull request was closed while the run was halted; ending'
+    )
+  })
+
   test('same-round rate-limit pauses retain fresh resolution targets past the ordinary collision bound', () => {
     const fixture = fixtureDir('rate-limit-escalations-')
     const store = defaultControlStoreDeps(() => fixture)
