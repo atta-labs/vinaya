@@ -357,7 +357,7 @@ of a claimed task answers from its claim (see Dispatch).
 ## Moving onto new loop source
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:// The source is checked only here, where the loop waits for its next tick: never inside a tick or a dispatch. -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:log(`loop source changed from ${running} to ${prepared.revision}; handing the batch to a process on the new source`) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:`loop source changed from ${running} to ${prepared.revision}; handing the batch to a process on the new source` -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:currentTip: () => currentEngineSource(origin()), -->
 Between two ticks, never while a tick or a dispatch is in progress, the batch
 compares the default branch's tip on the remote, read as the task driver reads
