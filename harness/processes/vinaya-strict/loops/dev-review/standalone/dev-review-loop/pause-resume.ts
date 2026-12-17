@@ -54,6 +54,7 @@ import {
   loadLoopState,
   MAX_INFRASTRUCTURE_RETRIES
 } from './round-assess.js'
+import { readAdviceTaskRunner } from '../../run-control/task-run-engine.js'
 import { readIfExists } from './reviewer-dispatch.js'
 import { rulingNamesEscalation } from './developer-dispatch.js'
 import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
@@ -822,12 +823,16 @@ export function pauseGrantsBareResume(held: PauseState): boolean {
  * allowance included — has nothing a ruling can be bound to, so it names the
  * one Principal decision left.
  */
-export function missingEscalationNextStep(held: PauseState, bareResumable = pauseGrantsBareResume(held)): string {
+export function missingEscalationNextStep(
+  held: PauseState,
+  bareResumable = pauseGrantsBareResume(held),
+  root?: string
+): string {
   if (bareResumable && isHostRepairPause(held.reason)) {
-    return `This pause (${held.reason}) needs the host repaired, not a ruling. Once it is, continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, undefined, held.effort)}\`.`
+    return `This pause (${held.reason}) needs the host repaired, not a ruling. Once it is, continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, readAdviceTaskRunner(held.task, root), held.effort)}\`.`
   }
   return bareResumable
-    ? `This is an automatic-recovery pause (${held.reason}) — no ruling is needed. Continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, undefined, held.effort)}\`.`
+    ? `This is an automatic-recovery pause (${held.reason}) — no ruling is needed. Continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, readAdviceTaskRunner(held.task, root), held.effort)}\`.`
     : `No ruling can be bound to a ${held.reason} pause with no escalation record, so whether task ${held.task} continues or stops is a Principal decision.`
 }
 

@@ -95,7 +95,7 @@ import {
   WrongTargetResolutionError
 } from '../standalone/dev-review-loop/pause-resume.js'
 import { runtimeDir } from '../standalone/dev-review-loop.js'
-import { engineContinuationArgv, readTaskRunner } from './task-run-engine.js'
+import { engineContinuationArgv, readAdviceTaskRunner, readTaskRunner } from './task-run-engine.js'
 import { newestPublishedRound } from './task-status.js'
 import { widenSurfaceContinuationFor } from './task-run.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
@@ -501,7 +501,7 @@ export function createTaskResumeHandler(
         return fail(
           taskToolError(
             'precondition',
-            `task ${issue}'s escalation '${escalationId}' already has a consumed 'resume' resolution (by ${existingResolution.authenticatedBy}, from ${existingResolution.authenticatedFrom}) — replay refused. This escalation's decision is spent for good: no later ruling reopens it. Continue the task by running \`${noPushResumeCommandFor(issue, held.branch, held.agent, held.model, undefined, held.effort)}\` directly, and the run's next pause will carry the next decision.`
+            `task ${issue}'s escalation '${escalationId}' already has a consumed 'resume' resolution (by ${existingResolution.authenticatedBy}, from ${existingResolution.authenticatedFrom}) — replay refused. This escalation's decision is spent for good: no later ruling reopens it. Continue the task by running \`${noPushResumeCommandFor(issue, held.branch, held.agent, held.model, readAdviceTaskRunner(issue, root), held.effort)}\` directly, and the run's next pause will carry the next decision.`
           )
         )
       }
@@ -538,7 +538,7 @@ export function createTaskResumeHandler(
       return fail(
         taskToolError(
           'precondition',
-          `task ${issue}'s escalation '${escalationId}' has no durable record — cannot authenticate a resume through this tool. ${missingEscalationNextStep(held)}`
+          `task ${issue}'s escalation '${escalationId}' has no durable record — cannot authenticate a resume through this tool. ${missingEscalationNextStep(held, undefined, root)}`
         )
       )
     }
@@ -731,7 +731,7 @@ export function createTaskResumeHandler(
         taskToolError(
           'infrastructure',
           escalationPr === null
-            ? `task_resume: task ${issue} did not confirm alive: ${outcome.error.message}. Its ruling was already consumed as this escalation's resolution and no later ruling reopens that escalation, so this tool cannot retry it — run \`${noPushResumeCommandFor(issue, held.branch, held.agent, held.model, undefined, held.effort)}\` directly once the cause is fixed.`
+            ? `task_resume: task ${issue} did not confirm alive: ${outcome.error.message}. Its ruling was already consumed as this escalation's resolution and no later ruling reopens that escalation, so this tool cannot retry it — run \`${noPushResumeCommandFor(issue, held.branch, held.agent, held.model, readAdviceTaskRunner(issue, root), held.effort)}\` directly once the cause is fixed.`
             : `task_resume: task ${issue} (PR ${pr}) did not confirm alive: ${outcome.error.message}`,
           outcome.error.message
         )

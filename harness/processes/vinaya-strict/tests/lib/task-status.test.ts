@@ -22,8 +22,13 @@ import { fileURLToPath } from 'node:url'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
 import { FROZEN_BRIEF_MARKER } from '../../tools/legacy-markers'
 import {
+  readAdviceTaskRunner,
+  recordTaskRunner
+} from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
+import {
   BRIEF_CANDIDATE_SEARCH,
   claimDepsForOneRead,
+  continueCommandFor,
   confidenceFromSummaryComments,
   deriveLoopState,
   lastRoundVerdictLines,
@@ -2812,6 +2817,36 @@ describe('taskStatusIdentityMatches', () => {
     expect(taskStatusIdentityMatches({ issue: 601 }, trancheRow)).toBe(true)
     expect(taskStatusIdentityMatches({ issue: 604 }, backlogRow)).toBe(true)
     expect(taskStatusIdentityMatches({ issue: 999 }, trancheRow)).toBe(false)
+  })
+})
+
+describe('continueCommandFor', () => {
+  const task = { issue: 7, branch: 'task/x/1', prNumber: 70 }
+
+  it('names the Engine run command for a task run by the Engine', () => {
+    const command = continueCommandFor('vinaya-engine', task, { agent: 'codex' })
+    expect(command).toBe('vinaya task run x 1 --agent codex --runner vinaya-engine')
+    expect(command).not.toContain('--runner standalone')
+    expect(command).not.toContain('dev-review-loop --resume')
+  })
+
+  it('keeps the standalone command for a task run by the standalone runner', () => {
+    expect(continueCommandFor('standalone', task, { agent: 'codex' })).toBe(
+      'vinaya-dev-review-loop --resume 70 --agent codex'
+    )
+  })
+
+  it('reads the runner from the task record, the Engine when none is recorded', () => {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-advice-runner-'))
+    try {
+      expect(readAdviceTaskRunner(7, root)).toBe('vinaya-engine')
+      recordTaskRunner(7, 'standalone', root)
+      expect(readAdviceTaskRunner(7, root)).toBe('standalone')
+      recordTaskRunner(8, 'vinaya-engine', root)
+      expect(readAdviceTaskRunner(8, root)).toBe('vinaya-engine')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 
