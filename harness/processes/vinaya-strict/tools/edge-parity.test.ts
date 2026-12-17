@@ -16,7 +16,18 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import { clearEdgeCache, edgeFromIssueJson, resolveEdge } from './edge-resolve'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { checkDispatchReadiness, type DispatchGateInput } from './dispatch-gate'
+import {
+  clearEdgeCache,
+  edgeFromIssueJson,
+  hasOpenClosingPullRequest,
+  outsideTaskBranch,
+  readOutsideInFlight,
+  resolveEdge
+} from './edge-resolve'
 
 const REPO = { owner: 'atta-labs', repo: 'vinaya' }
 const NO_TASKS = new Map<string, { id: string; issue: number | null }>()
@@ -192,5 +203,169 @@ describe('edge resolution — the cache is keyed by repository, not by number', 
     // cached answer belonging to a different repository.
     expect(a.merged).toBe(false)
     expect(b.merged).toBe(false)
+  })
+})
+
+describe('edge resolution — a conflict with an outside Issue in flight is open', () => {
+  /** A fake `gh issue view <n>` answering from a table, on `PATH` for one call. */
+  async function withFakeGh<T>(issues: Record<number, object>, fn: () => Promise<T>): Promise<T> {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-inflight-gh-'))
+    const arms = Object.entries(issues).map(([n, json]) => `  ${n}) printf '%s' '${JSON.stringify(json)}' ;;`)
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh\ncase "$3" in\n${arms.join('\n')}\n  *) echo "unhandled fake gh call: $*" >&2; exit 1 ;;\nesac\n`
+    )
+    chmodSync(join(dir, 'gh'), 0o755)
+    const saved = process.env.PATH
+    process.env.PATH = `${dir}:${saved}`
+    try {
+      return await fn()
+    } finally {
+      process.env.PATH = saved
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  const OPEN_TASK = { state: 'OPEN', stateReason: null, title: '[other-tranche] 3 — Something', labels: [] }
+  const CLOSED_TASK = { state: 'CLOSED', stateReason: 'COMPLETED', closedByPullRequestsReferences: [] }
+  const gateInput = (conflict: { id: string; issue: number | null; open: boolean }): DispatchGateInput => ({
+    trancheSlug: 'sample-tranche-v1',
+    task: {
+      id: '12',
+      title: 'Some task',
+      issue: 326,
+      projects: ['app'],
+      dependsOn: [],
+      conflictsWith: [conflict.id],
+      rationaleMarkdown: ''
+    },
+    issue: { number: 326, state: 'open' },
+    issueRationalePass: true,
+    dependsOn: [],
+    conflictsWith: [{ id: conflict.id, issue: conflict.issue, openOrInFlight: conflict.open }],
+    priorTask: null,
+    priorTrancheArchival: [],
+    principalAllowlist: ['daniboomerang']
+  })
+
+  it('an open Issue in flight resolves open and the gate refuses the conflicting task naming it', async () => {
+    clearEdgeCache()
+    const e = await withFakeGh({ 777: OPEN_TASK }, () =>
+      resolveEdge('#777', NO_TASKS, NO_FACTS, REPO, undefined, async () => true)
+    )
+    expect(e.open).toBe(true)
+    const result = checkDispatchReadiness(gateInput({ id: '#777', issue: e.issue, open: e.open }))
+    expect(result.ready).toBe(false)
+    expect(result.blockers.join('\n')).toContain('#777')
+  })
+
+  it('an open Issue that is not in flight resolves not open', async () => {
+    clearEdgeCache()
+    const e = await withFakeGh({ 778: OPEN_TASK }, () =>
+      resolveEdge('#778', NO_TASKS, NO_FACTS, REPO, undefined, async () => false)
+    )
+    expect(e.open).toBe(false)
+    expect(checkDispatchReadiness(gateInput({ id: '#778', issue: e.issue, open: e.open })).ready).toBe(true)
+  })
+
+  it('a closed Issue resolves not open and is never read for flight', async () => {
+    clearEdgeCache()
+    let asked = 0
+    const e = await withFakeGh({ 779: CLOSED_TASK }, () =>
+      resolveEdge('#779', NO_TASKS, NO_FACTS, REPO, undefined, async () => {
+        asked += 1
+        return true
+      })
+    )
+    expect(e.open).toBe(false)
+    expect(asked).toBe(0)
+  })
+
+  it('a failed flight read holds the conflict', async () => {
+    clearEdgeCache()
+    const e = await withFakeGh({ 780: OPEN_TASK }, () =>
+      resolveEdge('#780', NO_TASKS, NO_FACTS, REPO, undefined, async () => {
+        throw new Error('rate limited')
+      })
+    )
+    expect(e.open).toBe(true)
+  })
+})
+
+describe('edge resolution — the default flight reader', () => {
+  /** A fake `gh` answering every call with `ghOut`, and a fake `git` printing `remote`, on `PATH`. */
+  async function withFakes<T>(ghOut: string, remote: string, fn: () => Promise<T>): Promise<T> {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-flight-default-'))
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s' '${ghOut}'\n`)
+    writeFileSync(join(dir, 'git'), `#!/bin/sh\nprintf '%s' '${remote}'\n`)
+    chmodSync(join(dir, 'gh'), 0o755)
+    chmodSync(join(dir, 'git'), 0o755)
+    const saved = process.env.PATH
+    process.env.PATH = `${dir}:${saved}`
+    try {
+      return await fn()
+    } finally {
+      process.env.PATH = saved
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const json = { title: '[other] 3 — Thing', labels: [{ name: 'vinaya/tranche:other' }] }
+  const answer = (nodes: object[]) =>
+    JSON.stringify({
+      data: { repository: { defaultBranchRef: { name: 'main' }, issue: { closedByPullRequestsReferences: { nodes } } } }
+    })
+
+  it('is in flight with an open pull request on the default branch', async () => {
+    const r = await withFakes(answer([{ state: 'OPEN', baseRefName: 'main' }]), '', () =>
+      readOutsideInFlight(1, REPO, json)
+    )
+    expect(r).toBe(true)
+  })
+
+  it('is in flight when the task branch exists, and not when it does not', async () => {
+    const yes = await withFakes(answer([]), 'abc\trefs/heads/task/other/3\n', () => readOutsideInFlight(1, REPO, json))
+    const no = await withFakes(answer([]), '', () => readOutsideInFlight(1, REPO, json))
+    expect(yes).toBe(true)
+    expect(no).toBe(false)
+  })
+
+  it('resolveEdge reads flight only when handed the reader, so a dependency edge makes no flight read', async () => {
+    clearEdgeCache()
+    const issue = JSON.stringify({ state: 'OPEN', ...json })
+    const dir = mkdtempSync(join(tmpdir(), 'edge-flight-gate-'))
+    const open = answer([{ state: 'OPEN', baseRefName: 'main' }])
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh\ncase "$1" in issue) printf '%s' '${issue}' ;; *) printf '%s' '${open}' ;; esac\n`
+    )
+    chmodSync(join(dir, 'gh'), 0o755)
+    const saved = process.env.PATH
+    process.env.PATH = `${dir}:${saved}`
+    try {
+      const plain = await resolveEdge('#4242', NO_TASKS, NO_FACTS, REPO)
+      const conflict = await resolveEdge('#4242', NO_TASKS, NO_FACTS, REPO, undefined, readOutsideInFlight)
+      expect(plain.open).toBe(false)
+      expect(conflict.open).toBe(true)
+    } finally {
+      process.env.PATH = saved
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('edge resolution — the flight reading', () => {
+  it('names the task branch from the title and the tranche label, and none for an Issue without a task shape', () => {
+    expect(outsideTaskBranch('[other-tranche] 3 — Something', ['vinaya/tranche:other-tranche'])).toBe(
+      'task/other-tranche/3'
+    )
+    expect(outsideTaskBranch('Backlog idea', ['vinaya/tranche:other-tranche'])).toBeNull()
+    expect(outsideTaskBranch('[other-tranche] 3 — Something', ['bug'])).toBeNull()
+  })
+
+  it('an open pull request counts only when it is on the default branch', () => {
+    expect(hasOpenClosingPullRequest([{ state: 'OPEN', baseRefName: 'main' }], 'main')).toBe(true)
+    expect(hasOpenClosingPullRequest([{ state: 'OPEN', baseRefName: 'next' }], 'main')).toBe(false)
+    expect(hasOpenClosingPullRequest([{ state: 'MERGED', baseRefName: 'main' }], 'main')).toBe(false)
+    expect(hasOpenClosingPullRequest([], 'main')).toBe(false)
   })
 })

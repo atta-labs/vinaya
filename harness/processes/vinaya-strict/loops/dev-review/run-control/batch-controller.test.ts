@@ -294,6 +294,50 @@ describe('batch controller dispatch', () => {
     expect((await merged.tick()).decisions[0]?.disposition.kind).toBe('ready')
   })
 
+  test('a conflict with an outside Issue in flight waits naming it while another ready task starts, and starts once it is not', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1', conflictsWith: ['#999'] }, { id: '2' }], 1)
+    let inFlight = true
+    const controller = controllerFor(batch, fx, { readOutsideInFlight: async () => inFlight })
+    const held = await controller.tick()
+    expect(held.decisions.map(({ id, disposition }) => [id, disposition.kind])).toEqual([
+      ['1', 'waiting_conflict'],
+      ['2', 'ready']
+    ])
+    expect(held.decisions[0]?.disposition).toEqual({ kind: 'waiting_conflict', siblings: ['#999'] })
+    expect(fx.launches.map((launch) => launch.issue)).toEqual([ISSUES['2'] as number])
+    inFlight = false
+    const released = await controller.tick()
+    expect(released.decisions[0]?.disposition.kind).toBe('ready')
+  })
+
+  test('a conflict with an outside Issue that is open but not in flight holds nothing, and a failed read holds the task', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1', conflictsWith: ['#999'] }])
+    const free = controllerFor(batch, fx, { readOutsideInFlight: async () => false })
+    expect((await free.tick()).decisions[0]?.disposition.kind).toBe('ready')
+    const failFx = fixture()
+    const failing = controllerFor(makeBatch([{ id: '1', conflictsWith: ['#999'] }]), failFx, {
+      readOutsideInFlight: async () => {
+        throw new Error('code host unavailable')
+      }
+    })
+    const failed = await failing.tick()
+    expect(failed.readFailed).toContain('code host unavailable')
+    expect(failed.dispatched).toEqual([])
+    expect(failFx.launches).toHaveLength(0)
+  })
+
+  test('a dependency on an outside Issue still waits for closed as completed, whether or not it is in flight', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1', dependsOn: ['#999'] }])
+    const waiting = controllerFor(batch, fx, {
+      readOutsideMerged: async () => false,
+      readOutsideInFlight: async () => false
+    })
+    expect((await waiting.tick()).decisions[0]?.disposition.kind).toBe('waiting_dependency')
+  })
+
   test('a dependency edge to a batch Issue waits on that task until its pull request merges', async () => {
     const fx = fixture()
     const batch = makeBatch([{ id: '1' }, { id: '2', dependsOn: ['#101'] }])
@@ -863,6 +907,51 @@ describe('the default code host readers', () => {
     expect(query).not.toContain('issue(number: 500)')
     expect(query).toContain('issue(number: 501)')
     expect(next.get('1')?.mergedPullRequest).toBe(11)
+  })
+
+  test('an outside Issue is in flight with an open pull request on the default branch or its task branch, and never when merely open or closed', async () => {
+    const issues: Record<number, object> = {
+      600: {
+        state: 'OPEN',
+        title: '[other] 1 — A',
+        labels: { nodes: [{ name: 'vinaya/tranche:other' }] },
+        closedByPullRequestsReferences: { nodes: [{ state: 'OPEN', baseRefName: 'main' }] }
+      },
+      601: {
+        state: 'OPEN',
+        title: '[other] 2 — B',
+        labels: { nodes: [{ name: 'vinaya/tranche:other' }] },
+        closedByPullRequestsReferences: { nodes: [] }
+      },
+      602: {
+        state: 'OPEN',
+        title: '[other] 3 — C',
+        labels: { nodes: [{ name: 'vinaya/tranche:other' }] },
+        closedByPullRequestsReferences: { nodes: [{ state: 'OPEN', baseRefName: 'feature' }] }
+      },
+      603: {
+        state: 'OPEN',
+        title: 'Backlog idea',
+        labels: { nodes: [] },
+        closedByPullRequestsReferences: { nodes: [] }
+      },
+      604: { state: 'CLOSED', stateReason: 'COMPLETED', title: '[other] 4 — D', labels: { nodes: [] } }
+    }
+    const commands: ForgeCommands = {
+      gh: async (args) => {
+        const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+        const match = /i0: issue\(number: (\d+)\)/.exec(query)
+        const answer = match ? (issues[Number(match[1])] ?? null) : null
+        return JSON.stringify({ data: { repository: { defaultBranchRef: { name: 'main' }, i0: answer } } })
+      },
+      listBranches: (prefix) => (prefix === 'refs/heads/task/other/2' ? 'abc\trefs/heads/task/other/2\n' : '')
+    }
+    const readers = createForgeReaders(repo, commands)
+    expect(await readers.readOutsideInFlight(600)).toBe(true)
+    expect(await readers.readOutsideInFlight(601)).toBe(true)
+    expect(await readers.readOutsideInFlight(602)).toBe(false)
+    expect(await readers.readOutsideInFlight(603)).toBe(false)
+    expect(await readers.readOutsideInFlight(604)).toBe(false)
   })
 
   test('a snapshot with every task merged and every outside Issue completed makes no request', async () => {
