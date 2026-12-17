@@ -2001,7 +2001,6 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     resolution: ResolutionRecord | null
     prNumber: number | null
     fetchPrForBranch?: RulingWatch['fetchPrForBranch']
-    fetchRateLimitPrState?: RulingWatch['fetchRateLimitPrState']
     prState: Array<'OPEN' | 'MERGED' | 'CLOSED' | Error>
     resolutionReadFails: number
     claimFailsAfterStoring: number
@@ -2072,8 +2071,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     let polls = 0
     const watch: RulingWatch = {
       deps,
-      fetchPrForBranch: scene.fetchPrForBranch,
-      fetchRateLimitPrState: scene.fetchRateLimitPrState ?? deps.fetchPrState,
+      fetchPrForBranch: scene.fetchPrForBranch ?? (() => ({ number: WAIT_PR, state: deps.fetchPrState(WAIT_PR) })),
       pollMs: 1,
       now: () => clock,
       sleep: async (ms) => {
@@ -2125,7 +2123,6 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
       })
     const run = await watchLimit(engineRateLimitPauseDetail('REST', NOW / 1000 - 10), {
       prNumber,
-      fetchRateLimitPrState: prRead,
       fetchPrForBranch: prRead,
       onSleep: (scene) => {
         if (pending) scene.resolution = { decision: 'cancel' } as ResolutionRecord

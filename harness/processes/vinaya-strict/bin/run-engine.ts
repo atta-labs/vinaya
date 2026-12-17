@@ -2225,7 +2225,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           }
         },
         generation: () => legGeneration(),
-        // A rate-limit pause with no known PR leaves discovery to the watch's repository and base filters.
+        // The rate-limit watch verifies the PR independently of the number recorded for resolution.
         prNumber: (detail) => (prNumber > 0 ? prNumber : isRateLimitPauseDetail(detail) ? null : openPullRequest()),
         versions: () => {
           if (!taskForHandoff?.inputVersions) throw new Error('no input versions are wired for this run')

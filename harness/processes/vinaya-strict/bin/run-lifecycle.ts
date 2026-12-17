@@ -653,12 +653,11 @@ export interface RulingWatch {
   deps: ResumeDeps
   /** The task's bound GitHub repository, in owner/name form. */
   rateLimitRepository?: string
-  /** Lists pull requests of every state when a rate-limit pause did not record a number. */
+  /** Finds the task's pull request across all states for a rate-limit pause. */
   fetchPrForBranch?: (
     branch: string,
     signal: AbortSignal
   ) => RateLimitPullRequest | null | Promise<RateLimitPullRequest | null>
-  fetchRateLimitPrState?: (pr: number, signal: AbortSignal) => PrOpenState | Promise<PrOpenState>
   /** How long to wait between two reads of the forge. */
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
@@ -715,18 +714,6 @@ export async function readRateLimitBranchPr(
     (pr) => pr.headRefName === branch && pr.baseRefName === base && pr.isCrossRepository === false
   )
   return own.find((pr) => pr.state === 'OPEN') ?? own[0] ?? null
-}
-
-async function readRateLimitPrState(pr: number, repository: string, signal: AbortSignal): Promise<PrOpenState> {
-  const { stdout } = await execFileAsync(
-    'gh',
-    ['pr', 'view', String(pr), '--repo', `github.com/${repository}`, '--json', 'state'],
-    {
-      signal,
-      timeout: USAGE_LIMIT_WAIT_SLICE_MS
-    }
-  )
-  return (JSON.parse(stdout) as { state: PrOpenState }).state
 }
 
 export type WatchResult =
@@ -843,15 +830,12 @@ export async function watchForRuling(
     // The pull request's state, or null when it could not be read: an unread state never lets the watch claim.
     const prStateNow = (signal: AbortSignal): PrOpenState | null | Promise<PrOpenState> => {
       try {
-        const readPrNumber = () => deps.readPauseState(root, task)?.prNumber ?? held.prNumber
-        observedPr = (isRateLimit ? readPrNumber() : tolerate(readPrNumber, held.prNumber)) ?? observedPr
-        if (observedPr !== null)
-          return isRateLimit
-            ? watch.fetchRateLimitPrState
-              ? watch.fetchRateLimitPrState(observedPr, signal)
-              : readRateLimitPrState(observedPr, rateLimitRepository(), signal)
-            : deps.fetchPrState(observedPr)
-        if (!isRateLimit) return 'OPEN'
+        if (!isRateLimit) {
+          const readPrNumber = () => deps.readPauseState(root, task)?.prNumber ?? held.prNumber
+          observedPr = tolerate(readPrNumber, held.prNumber) ?? observedPr
+          return observedPr === null ? 'OPEN' : deps.fetchPrState(observedPr)
+        }
+        // The recorded number binds the resolution. Only branch discovery verifies the PR that gates recovery.
         const found = watch.fetchPrForBranch
           ? watch.fetchPrForBranch(held.branch, signal)
           : readRateLimitBranchPr(held.branch, rateLimitRepository(), signal)

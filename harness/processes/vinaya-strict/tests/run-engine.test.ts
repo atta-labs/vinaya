@@ -2986,7 +2986,7 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     for (const id of pauseIds) expect(readResolutionRecord(7, id, store)?.authenticatedBy).toBe('driver-self')
   })
 
-  test('leaves an unknown rate-limit PR to the filtered watch even when the head-only lookup works', async () => {
+  test.each([false, true])('checks the task PR after a rate limit with cached PR = %p', async (cached) => {
     const run = stubRun()
     const headOnlyLookups: string[] = []
     const branch = 'task/issue-7'
@@ -3004,19 +3004,23 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     run.options.actions = {
       ...run.options.actions,
       'harness.run-gates': () => {
+        if (cached) expect(run.options.taskInput.bound?.findOpenPrForBranch?.(branch)?.number).toBe(81)
         throw new Error('You have exceeded a secondary rate limit')
       }
     }
     const discovered: string[] = []
     run.options.lifecycle = {
       watch: {
-        deps: { ...liveResumeDeps, readResolution: () => null },
+        deps: {
+          ...liveResumeDeps,
+          readResolution: () => null,
+          resolveEscalation: () => {
+            throw new Error('a closed task PR must not be resumed')
+          }
+        },
         fetchPrForBranch: (head) => {
           discovered.push(head)
           return { number: 82, state: 'CLOSED' }
-        },
-        fetchRateLimitPrState: () => {
-          throw new Error('unexpected numbered PR read')
         },
         pollMs: 1,
         now: () => clock,
@@ -3027,9 +3031,9 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     }
     let clock = 0
     await runEngine(run.options)
-    expect(headOnlyLookups).toEqual([])
+    expect(headOnlyLookups).toEqual(cached ? [branch] : [])
     expect(discovered).toEqual([branch])
-    expect(readPauseState(run.runtimeDir, 7)?.prNumber).toBeNull()
+    expect(readPauseState(run.runtimeDir, 7)?.prNumber).toBe(cached ? 81 : null)
     expect(readFileSync(loopLogPathFor(null, 7, run.runtimeDir), 'utf8')).toContain(
       'the pull request was closed while the run was halted; ending'
     )
