@@ -1,11 +1,16 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   assembleDeveloperDoctrine,
   checkTaskDispatchReadiness,
+  CodeHostBudgetsSpentError,
+  fetchPrBody,
+  findOpenPrForBranchStrict,
+  readRulingCommentRows,
+  readThroughEitherBudget,
   CONFIG_LOCK_STALE_MS,
   type ConfigLockEnv,
   createTaskWorktree,
@@ -953,6 +958,153 @@ describe('retryOnConfigLock', () => {
       expect(git(join(repoDir, '.worktrees', 'task/x/3'), 'rev-parse', '--abbrev-ref', 'task/x/3@{upstream}')).toBe(
         'origin/task/x/3'
       )
+    })
+  })
+})
+
+/**
+ * A `gh` on PATH whose GraphQL and REST budgets each answer or refuse as the
+ * test says — the reads under test shell out to `gh`, so this is the seam.
+ */
+describe('reads through whichever GitHub budget is not spent', () => {
+  const REFUSE_GRAPHQL = 'GraphQL: API rate limit already exceeded for user ID 1. (HTTP 403)'
+  const REFUSE_REST = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+  const ENV_KEYS = [
+    'PATH',
+    'FAKE_GH_GRAPHQL',
+    'FAKE_GH_REST',
+    'FAKE_GH_LIST',
+    'VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS'
+  ]
+  let binDir: string
+  const saved: Record<string, string | undefined> = {}
+
+  function installGh(): void {
+    binDir = mkdtempSync(join(tmpdir(), 'vinaya-fake-gh-'))
+    const script = `#!/bin/sh
+case "$*" in
+  "pr view "*"--json body")
+    if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
+    echo '{"body":"Closes #7 via graphql"}' ;;
+  "pr view "*"--json comments"|"issue view "*"--json comments")
+    if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
+    echo '{"comments":[{"body":"graphql comment","author":{"login":"principal-1"},"url":"u"}]}' ;;
+  "api repos/{owner}/{repo}/pulls/"*)
+    if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
+    echo '{"body":"Closes #7 via rest"}' ;;
+  "api repos/{owner}/{repo}/issues/"*)
+    if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
+    echo '[{"body":"rest comment","user":{"login":"principal-1"},"html_url":"u"}]' ;;
+  "api rate_limit")
+    echo '{"resources":{"graphql":{"remaining":0,"reset":1800000000},"core":{"remaining":0,"reset":1800000600}}}' ;;
+  "pr list "*)
+    if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
+    echo "$FAKE_GH_LIST" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+`
+    const ghPath = join(binDir, 'gh')
+    writeFileSync(ghPath, script)
+    chmodSync(ghPath, 0o755)
+  }
+
+  beforeEach(() => {
+    for (const key of ENV_KEYS) {
+      saved[key] = process.env[key]
+      if (key !== 'PATH') delete process.env[key]
+    }
+    process.env.VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS = '1'
+    installGh()
+    process.env.PATH = `${binDir}:${saved.PATH ?? ''}`
+  })
+
+  afterEach(() => {
+    for (const key of ENV_KEYS) {
+      const value = saved[key]
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(binDir, { recursive: true, force: true })
+  })
+
+  it('reads a pull request body through GraphQL while that budget has calls left', () => {
+    expect(fetchPrBody(7)).toBe('Closes #7 via graphql')
+  })
+
+  it('reads the pull request body through REST when GraphQL refuses on the rate limit', () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    expect(fetchPrBody(7)).toBe('Closes #7 via rest')
+  })
+
+  it('refuses naming both resets when both budgets refuse the body read', () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    process.env.FAKE_GH_REST = REFUSE_REST
+    expect(() => fetchPrBody(7)).toThrow(CodeHostBudgetsSpentError)
+    expect(() => fetchPrBody(7)).toThrow(
+      /GitHub rate limit \(GraphQL\), resets at .* UTC.*GitHub rate limit \(REST\), resets at .* UTC/
+    )
+  })
+
+  it('does not fall back on a failure that is not a rate limit', () => {
+    process.env.FAKE_GH_GRAPHQL = 'GraphQL: Could not resolve to a PullRequest with the number of 7.'
+    expect(() => fetchPrBody(7)).toThrow(/Could not resolve/)
+  })
+
+  it('reads the ruling comments through GraphQL, as the same rows, when REST refuses on the rate limit', () => {
+    process.env.FAKE_GH_REST = REFUSE_REST
+    expect(readRulingCommentRows(7, 'pr')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
+    expect(readRulingCommentRows(7, 'issue')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
+  })
+
+  it('reads the ruling comments through REST while that budget has calls left', () => {
+    expect(readRulingCommentRows(7, 'pr')).toMatchObject([{ body: 'rest comment', user: { login: 'principal-1' } }])
+  })
+
+  it('refuses when both budgets refuse the ruling read', () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    process.env.FAKE_GH_REST = REFUSE_REST
+    expect(() => readRulingCommentRows(7, 'pr')).toThrow(CodeHostBudgetsSpentError)
+  })
+
+  it('falls back only on a rate-limit refusal, whichever budget answers first', () => {
+    const rateLimited = (): never => {
+      throw new Error(REFUSE_GRAPHQL)
+    }
+    const other = (): never => {
+      throw new Error('connection reset')
+    }
+    expect(readThroughEitherBudget('x', { viaGraphql: rateLimited, viaRest: () => 'rest' }, 'GraphQL')).toBe('rest')
+    expect(readThroughEitherBudget('x', { viaGraphql: () => 'graphql', viaRest: rateLimited }, 'REST')).toBe('graphql')
+    expect(() => readThroughEitherBudget('x', { viaGraphql: other, viaRest: () => 'rest' }, 'GraphQL')).toThrow(
+      'connection reset'
+    )
+    expect(() => readThroughEitherBudget('x', { viaGraphql: rateLimited, viaRest: other }, 'GraphQL')).toThrow(
+      'connection reset'
+    )
+  })
+
+  describe('the branch lookup', () => {
+    const listing = JSON.stringify([
+      { number: 11, headRefName: 'task/x/1', isCrossRepository: false, baseRefName: 'release' },
+      { number: 12, headRefName: 'task/x/1', isCrossRepository: true, baseRefName: 'main' },
+      { number: 13, headRefName: 'task/x/1', isCrossRepository: false, baseRefName: 'main' }
+    ])
+
+    it('takes only a pull request from this repository whose base is the default branch', () => {
+      process.env.FAKE_GH_LIST = listing
+      expect(findOpenPrForBranchStrict('task/x/1', 'main')).toEqual({ number: 13, branch: 'task/x/1' })
+    })
+
+    it('finds none when the only same-repository pull request is based on another branch', () => {
+      process.env.FAKE_GH_LIST = JSON.stringify([
+        { number: 11, headRefName: 'task/x/1', isCrossRepository: false, baseRefName: 'release' }
+      ])
+      expect(findOpenPrForBranchStrict('task/x/1', 'main')).toBeNull()
+    })
+
+    it('throws on a failed read instead of reading as none open', () => {
+      process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+      expect(() => findOpenPrForBranchStrict('task/x/1', 'main')).toThrow(/rate limit/)
     })
   })
 })

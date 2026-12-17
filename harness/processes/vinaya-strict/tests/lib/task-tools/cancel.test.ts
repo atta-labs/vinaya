@@ -18,7 +18,8 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
 import { createTaskCancelHandler } from '@harness/workflow/loops/dev-review/run-control/cancel.js'
-import type { CancelInput } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+import { cancelDevReviewLoop, type CancelInput } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+import { CodeHostBudgetsSpentError } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
 import {
   readPauseState,
   writePauseState
@@ -813,6 +814,91 @@ console.log('DONE')
       rmSync(home, { recursive: true, force: true })
     }
   }, 20000)
+})
+
+describe('a cancel while a GitHub budget is spent', () => {
+  const BOTH_SPENT = new CodeHostBudgetsSpentError(
+    `PR #${PR}'s comments`,
+    'GitHub rate limit (GraphQL), resets at 11:00 UTC',
+    'GitHub rate limit (REST), resets at 11:10 UTC'
+  )
+
+  function unboundPause(): void {
+    writePause({ prNumber: null, branch: 'task/x/1' })
+  }
+
+  function cancelWith(overrides: Parameters<typeof cancelDevReviewLoop>[1]) {
+    return cancelDevReviewLoop(
+      { cancelPr: PR, agent: 'claude' },
+      {
+        fetchPrBody: () => `Closes #${ISSUE}`,
+        runtimeDir: () => outbox,
+        resolveRepo: async () => null,
+        terminateInFlightLaunchesOnShutdown: () => {},
+        ...overrides
+      }
+    )
+  }
+
+  it('refuses when the branch lookup fails, instead of reading it as no pull request, and binds nothing', async () => {
+    unboundPause()
+    const refusal = cancelWith({
+      findOpenPrForBranch: () => {
+        throw new Error('GraphQL: API rate limit already exceeded')
+      }
+    })
+    await expect(refusal).rejects.toThrow('could not read the open pull request on branch `task/x/1`')
+    await expect(refusal).rejects.toThrow('nothing was changed')
+    expect(readPauseState(outbox, ISSUE)?.prNumber).toBeNull()
+  })
+
+  it('refuses naming both resets when both budgets refuse the ruling read, and leaves the pause unbound', async () => {
+    unboundPause()
+    const refusal = cancelWith({
+      findOpenPrForBranch: (branch) => ({ number: PR, branch }),
+      fetchIssueRulings: () => {
+        throw BOTH_SPENT
+      }
+    })
+    await expect(refusal).rejects.toThrow(CodeHostBudgetsSpentError)
+    await expect(refusal).rejects.toThrow('resets at 11:00 UTC')
+    await expect(refusal).rejects.toThrow('resets at 11:10 UTC')
+    const held = readPauseState(outbox, ISSUE)
+    expect(held?.prNumber).toBeNull()
+    expect(held?.boundAt).toBeUndefined()
+  })
+
+  it('task_cancel answers an infrastructure refusal naming the resets, and cancels nothing', async () => {
+    writePause()
+    writeEscalationFixture({ host: 'test-host' })
+    const calls: unknown[] = []
+    const events: string[] = []
+    const handler = createTaskCancelHandler({
+      runtimeDir: () => outbox,
+      resolveIssueForRef: () => ISSUE,
+      fetchRulings: () => {
+        throw BOTH_SPENT
+      },
+      fetchNewestRulingOrdinal: () => 1,
+      fetchIssueRulings: () => [],
+      fetchNewestIssueRulingOrdinal: () => 0,
+      hostname: () => 'test-host',
+      cancelDevReviewLoop: async (input) => {
+        calls.push(input)
+        return { task: ISSUE, escalationId: ESCALATION_ID, fencedEffectKeys: [] }
+      },
+      record: (r) => events.push(`${r.result}:${r.errorType ?? ''}`)
+    })
+    const result = await handler({ task: { issue: ISSUE }, reason: 'no longer needed' }, CALLER)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.kind).toBe('infrastructure')
+      expect(result.error.message).toContain('resets at 11:00 UTC')
+      expect(result.error.message).toContain('nothing was written')
+    }
+    expect(calls).toHaveLength(0)
+    expect(events).toEqual(['refused:infrastructure'])
+  })
 })
 
 /**

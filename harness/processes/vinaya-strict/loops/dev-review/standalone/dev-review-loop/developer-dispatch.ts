@@ -73,14 +73,21 @@ import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loo
 import { ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
 import { documentationSourcePath, parseIssueDocumentation } from '@harness/kernel/issue-documentation.js'
 import type { TaskStartFacts } from '@harness/workflow/tools/dev-review-policy/types'
-import { sh } from './gate-reading.js'
+import { resolveParentBranch, sh } from './gate-reading.js'
 import { decideStop } from './stop-decision.js'
 import {
   type ForgeComment,
+  type RestComment,
   readRestCommentRows,
   isForgeReadOversize,
   readIssueComments
 } from '@harness/kernel/adapters/code-host/github/forge-read.js'
+import {
+  execErrorText,
+  isGithubRateLimitError,
+  type RateLimitReader,
+  rateLimitMessage
+} from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
 
 /** A ruling marker line in either spelling — a ruling posted before the rename still reaches the Developer. */
 const RULING_MARKER = {
@@ -121,6 +128,83 @@ export function markerComments(raw: string): MarkerComment[] {
     comments: { body: string; author?: { login?: string } | null; url?: string | null }[]
   }
   return parsed.comments.map((c) => ({ body: c.body, author: c.author?.login ?? null, url: c.url ?? null }))
+}
+
+/** Both of GitHub's separately counted budgets refused one read: nothing can be read until the earlier reset. */
+export class CodeHostBudgetsSpentError extends Error {
+  constructor(subject: string, graphqlRefusal: string, restRefusal: string) {
+    super(
+      `${subject}: both GitHub budgets refuse the read (${graphqlRefusal}; ${restRefusal}) — nothing was written; try again after the earlier reset.`
+    )
+    this.name = 'CodeHostBudgetsSpentError'
+  }
+}
+
+/** Is `err` GitHub refusing the call on a rate limit, as the kernel classifier reads `gh`'s own error text? */
+function isRateLimitRefusal(err: unknown): boolean {
+  return isGithubRateLimitError(execErrorText(err))
+}
+
+/**
+ * One read made through whichever of GitHub's two budgets is not spent. `viaGraphql` and `viaRest` are the same
+ * read through each API; `first` names the one tried first. Only a rate-limit refusal moves on to the other — any
+ * other failure keeps failing as it did. Both refusing on a rate limit throws `CodeHostBudgetsSpentError`, naming
+ * each reset.
+ */
+export function readThroughEitherBudget<T>(
+  subject: string,
+  reads: { viaGraphql: () => T; viaRest: () => T },
+  first: 'GraphQL' | 'REST',
+  rateLimitReader?: RateLimitReader
+): T {
+  const [primary, secondary] =
+    first === 'GraphQL' ? [reads.viaGraphql, reads.viaRest] : [reads.viaRest, reads.viaGraphql]
+  let refused: unknown
+  try {
+    return primary()
+  } catch (err) {
+    if (!isRateLimitRefusal(err)) throw err
+    refused = err
+  }
+  try {
+    return secondary()
+  } catch (err) {
+    if (!isRateLimitRefusal(err)) throw err
+    const label = (budget: 'GraphQL' | 'REST', e: unknown): string =>
+      rateLimitMessage(`${budget === 'GraphQL' ? 'GraphQL: ' : ''}${execErrorText(e)}`, rateLimitReader)
+    const [graphqlErr, restErr] = first === 'GraphQL' ? [refused, err] : [err, refused]
+    throw new CodeHostBudgetsSpentError(subject, label('GraphQL', graphqlErr), label('REST', restErr))
+  }
+}
+
+function restRowToMarkerComment(row: RestComment): MarkerComment {
+  return { body: row.body ?? '', author: row.user?.login ?? null, url: row.html_url ?? null }
+}
+
+/** A pull request's conversation comments, through the GraphQL budget or, when that refuses on a rate limit, the REST one. */
+function readPrComments(prNumber: number): MarkerComment[] {
+  return readThroughEitherBudget(
+    `PR #${prNumber}'s comments`,
+    {
+      viaGraphql: () => markerComments(sh('gh', ['pr', 'view', String(prNumber), '--json', 'comments'])),
+      viaRest: () => readRestCommentRows(prNumber, `PR #${prNumber}`).map(restRowToMarkerComment)
+    },
+    'GraphQL'
+  )
+}
+
+/** `readPrComments`, a failure worded by `caller`; a spent pair of budgets keeps its own error. */
+function readPrCommentsOrThrow(prNumber: number, caller: string): MarkerComment[] {
+  try {
+    return readPrComments(prNumber)
+  } catch (err) {
+    if (err instanceof CodeHostBudgetsSpentError) throw err
+    // The cause rides along so the connection-failure classifier reads the `gh` failure itself, not the rewrapped line.
+    throw new Error(
+      `${caller}: could not fetch PR #${prNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err }
+    )
+  }
 }
 
 /**
@@ -283,15 +367,7 @@ export function findPrincipalFrozenBrief(
 
 /** Every ruling comment's body (after its marker line) on PR `prNumber`, in the forge's own comment order — principal-authored only. */
 export function fetchRulings(prNumber: number): string[] {
-  let out: string
-  try {
-    out = sh('gh', ['pr', 'view', String(prNumber), '--json', 'comments'])
-  } catch (err) {
-    throw new Error(
-      `fetchRulings: could not fetch PR #${prNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`
-    )
-  }
-  return filterPrincipalRulings(markerComments(out), principalAllowlist())
+  return filterPrincipalRulings(readPrCommentsOrThrow(prNumber, 'fetchRulings'), principalAllowlist())
 }
 
 /**
@@ -317,6 +393,26 @@ export function fetchRulingKind(rulingId: string): ReturnType<typeof principalRu
   return comments === null ? null : principalRulingKindById(comments, principalAllowlist(), rulingId)
 }
 
+/**
+ * The conversation comments a ruling is bound against: the REST rows, or, when the REST budget refuses on a rate
+ * limit, the GraphQL read of the same comments reshaped as REST rows — the same comment bodies and author logins,
+ * so both paths hand the same principal allowlist the same comments.
+ */
+export function readRulingCommentRows(number: number, target: 'pr' | 'issue'): RestComment[] {
+  const subject = target === 'pr' ? `PR #${number}` : `Issue #${number}`
+  return readThroughEitherBudget(
+    `${subject}'s comments`,
+    {
+      viaGraphql: () =>
+        markerComments(sh('gh', [target === 'pr' ? 'pr' : 'issue', 'view', String(number), '--json', 'comments'])).map(
+          (c): RestComment => ({ body: c.body, user: c.author === null ? null : { login: c.author } })
+        ),
+      viaRest: () => readRestCommentRows(number, subject)
+    },
+    'REST'
+  )
+}
+
 /** Authenticates a ruling bound to one pause raised without an ordinal snapshot. */
 export function rulingNamesEscalation(
   rulingId: string,
@@ -324,7 +420,7 @@ export function rulingNamesEscalation(
   task: number,
   pr: number | null,
   escalationId: string,
-  readComments = readRestCommentRows,
+  readComments: (number: number, target: 'pr' | 'issue') => RestComment[] = readRulingCommentRows,
   readAllowlist = principalAllowlist
 ): boolean {
   const identity = parseRulingIdentity(rulingId)
@@ -332,7 +428,7 @@ export function rulingNamesEscalation(
     return false
   const allowlist = readAllowlist()
   // Issue and pull-request conversation comments use the same REST endpoint.
-  const comments = readComments(identity.ref)
+  const comments = readComments(identity.ref, identity.target)
   const matches = comments.filter((comment) => {
     const login = comment.user?.login
     const marker = parseRulingMarker(comment.body?.split('\n')[0] ?? '')
@@ -376,17 +472,11 @@ function fetchRulingComments(rulingId: string, caller: string): MarkerComment[] 
  * the moment it runs, which is exactly what O3's mid-round re-check needs.
  */
 export function fetchNewestRulingOrdinal(prNumber: number): number {
-  let out: string
-  try {
-    out = sh('gh', ['pr', 'view', String(prNumber), '--json', 'comments'])
-  } catch (err) {
-    // The cause rides along so the connection-failure classifier reads the `gh` failure itself, not the rewrapped line.
-    throw new Error(
-      `fetchNewestRulingOrdinal: could not fetch PR #${prNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`,
-      { cause: err }
-    )
-  }
-  return newestPrincipalRulingOrdinal(markerComments(out), principalAllowlist(), prNumber)
+  return newestPrincipalRulingOrdinal(
+    readPrCommentsOrThrow(prNumber, 'fetchNewestRulingOrdinal'),
+    principalAllowlist(),
+    prNumber
+  )
 }
 
 /**
@@ -413,15 +503,11 @@ export function fetchNewestScopeRulingOrdinal(prNumber: number): number {
  * distinct from `fetchNewestRulingOrdinal`'s WHICH.
  */
 export function fetchNewestRulingAuthor(prNumber: number): string | null {
-  let out: string
-  try {
-    out = sh('gh', ['pr', 'view', String(prNumber), '--json', 'comments'])
-  } catch (err) {
-    throw new Error(
-      `fetchNewestRulingAuthor: could not fetch PR #${prNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`
-    )
-  }
-  return newestPrincipalRulingAuthor(markerComments(out), principalAllowlist(), prNumber)
+  return newestPrincipalRulingAuthor(
+    readPrCommentsOrThrow(prNumber, 'fetchNewestRulingAuthor'),
+    principalAllowlist(),
+    prNumber
+  )
 }
 
 /**
@@ -508,8 +594,16 @@ export function fetchNewestIssueRulingAuthor(issueNumber: number): string | null
 
 function fetchIssueComments(issueNumber: number, caller: string): MarkerComment[] {
   try {
-    return readIssueComments(issueNumber, `Issue #${issueNumber}`).map(toMarkerComment)
+    return readThroughEitherBudget(
+      `Issue #${issueNumber}'s comments`,
+      {
+        viaGraphql: () => markerComments(sh('gh', ['issue', 'view', String(issueNumber), '--json', 'comments'])),
+        viaRest: () => readIssueComments(issueNumber, `Issue #${issueNumber}`).map(toMarkerComment)
+      },
+      'REST'
+    )
   } catch (err) {
+    if (err instanceof CodeHostBudgetsSpentError) throw err
     if (isForgeReadOversize(err)) throw new Error(`${caller}: ${err.message}`)
     throw new Error(
       `${caller}: could not fetch Issue #${issueNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`
@@ -1237,7 +1331,12 @@ export function checkTaskDispatchReadiness(
 type PrRef = { number: number; branch: string }
 
 /** One open pull request as `gh pr list --json number,headRefName,isCrossRepository` reports it. */
-export type OpenPrListing = { number: number; headRefName: string; isCrossRepository?: boolean }
+export type OpenPrListing = {
+  number: number
+  headRefName: string
+  isCrossRepository?: boolean
+  baseRefName?: string
+}
 
 /**
  * The task's own open pull request among `list`: its head is `branch` AND
@@ -1249,8 +1348,13 @@ export type OpenPrListing = { number: number; headRefName: string; isCrossReposi
  * `true` is refused, so a listing that predates the field still reads as it
  * did.
  */
-export function ownRepoPrForBranch(list: readonly OpenPrListing[], branch: string): PrRef | null {
-  const found = list.find((p) => p.headRefName === branch && p.isCrossRepository !== true)
+export function ownRepoPrForBranch(list: readonly OpenPrListing[], branch: string, baseBranch?: string): PrRef | null {
+  const found = list.find(
+    (p) =>
+      p.headRefName === branch &&
+      p.isCrossRepository !== true &&
+      (baseBranch === undefined || p.baseRefName === baseBranch)
+  )
   return found ? { number: found.number, branch } : null
 }
 
@@ -1259,7 +1363,7 @@ export function ownRepoPrForBranch(list: readonly OpenPrListing[], branch: strin
  * `findOpenPrForBranch`, but a failed forge call throws with its own message instead of reading as "none open":
  * `null` means the forge answered and listed no open pull request for `branch`.
  */
-export function findOpenPrForBranchStrict(branch: string): PrRef | null {
+export function findOpenPrForBranchStrict(branch: string, baseBranch?: string): PrRef | null {
   const out = sh('gh', [
     'pr',
     'list',
@@ -1268,9 +1372,18 @@ export function findOpenPrForBranchStrict(branch: string): PrRef | null {
     '--state',
     'open',
     '--json',
-    'number,headRefName,isCrossRepository'
+    'number,headRefName,isCrossRepository,baseRefName'
   ])
-  return ownRepoPrForBranch(JSON.parse(out) as OpenPrListing[], branch)
+  return ownRepoPrForBranch(JSON.parse(out) as OpenPrListing[], branch, baseBranch)
+}
+
+/**
+ * The open pull request on `branch` that a cancel may bind a pause to: from this repository and based on the default
+ * branch, as the remote reports it. A failed read — of the default branch or of the listing — throws instead of
+ * reading as "none open".
+ */
+export function findOpenDefaultBranchPrForBranch(branch: string): PrRef | null {
+  return findOpenPrForBranchStrict(branch, resolveParentBranch())
 }
 
 export function findOpenPrForBranch(branch: string): PrRef | null {
@@ -1433,8 +1546,18 @@ export function taskFromPrBody(body: string): number | null {
 }
 
 export function fetchPrBody(pr: number): string {
-  const out = sh('gh', ['pr', 'view', String(pr), '--json', 'body'])
-  return (JSON.parse(out) as { body: string }).body
+  return readThroughEitherBudget(
+    `PR #${pr}'s body`,
+    {
+      viaGraphql: () => {
+        const out = sh('gh', ['pr', 'view', String(pr), '--json', 'body'])
+        return (JSON.parse(out) as { body: string }).body
+      },
+      viaRest: () =>
+        (JSON.parse(sh('gh', ['api', `repos/{owner}/{repo}/pulls/${pr}`])) as { body?: string | null }).body ?? ''
+    },
+    'GraphQL'
+  )
 }
 
 // --- launch recovery (O3) --------------------------------------------------
