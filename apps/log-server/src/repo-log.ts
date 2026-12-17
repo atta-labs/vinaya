@@ -38,7 +38,15 @@ export interface Env {
   INGEST_TOKEN: string
   /** Read-only bearer token, accepted on the read, stats, rejected, live and OpenTelemetry records routes alone. A Worker secret, never in the repository. */
   READ_TOKEN: string
+  /** Where a notice of each newly stored question to a person is POSTed, as plain text. A Worker secret, never in the repository; when unset nothing is sent. */
+  NOTIFY_URL?: string
 }
+
+/** The name of the Log SDK's question-to-a-person event (the catalogue's `personAsked`); the contract entry the Worker reads does not export the catalogue. */
+const PERSON_ASKED_EVENT = 'vinaya.person.asked'
+
+/** The most characters of any one field a notice carries. */
+const NOTICE_FIELD_MAX = 500
 
 /** A line over this size is rejected rather than stored (spec § 3). */
 export const MAX_LINE_BYTES = 1024 * 1024
@@ -245,9 +253,9 @@ export class RepoLog extends DurableObject<Env> {
       case 'live':
         return this.live(url)
       case 'otlp-traces':
-        return await this.ingestOtlp(request, 'traces')
+        return await this.ingestOtlp(request, 'traces', repoName(parsed.route))
       case 'otlp-logs':
-        return await this.ingestOtlp(request, 'logs')
+        return await this.ingestOtlp(request, 'logs', repoName(parsed.route))
       case 'otlp-records':
         return this.readOtlpRecords(url)
     }
@@ -264,7 +272,7 @@ export class RepoLog extends DurableObject<Env> {
    * Only `otlp_records` and `otlp_rejected` are written. Nothing here touches
    * `events`, `rejected` or a live viewer.
    */
-  private async ingestOtlp(request: Request, signal: OtlpSignal): Promise<Response> {
+  private async ingestOtlp(request: Request, signal: OtlpSignal, repo: string): Promise<Response> {
     if (!isJsonContentType(request.headers.get('content-type'))) {
       return jsonError(415, 'the OpenTelemetry routes take OTLP JSON: content-type application/json')
     }
@@ -287,17 +295,26 @@ export class RepoLog extends DurableObject<Env> {
     const receivedAt = Date.now()
     let stored = 0
     let duplicates = 0
+    /** The notices this request's own new question rows become. */
+    let notices: string[] = []
     this.ctx.storage.transactionSync(() => {
       // Reset inside the closure, as an events ingest does: a retried
       // transaction must not fold an abandoned attempt's counts in.
       stored = 0
       duplicates = 0
+      notices = []
       for (const record of split.records) {
-        if (this.storeOtlpRecord(record, receivedAt)) stored += 1
-        else duplicates += 1
+        if (this.storeOtlpRecord(record, receivedAt)) {
+          stored += 1
+          const notice = questionNotice(record, repo)
+          if (notice !== null) notices.push(notice)
+        } else duplicates += 1
       }
       for (const refusal of split.refused) this.recordOtlpRefusal(refusal, receivedAt)
     })
+
+    // After the commit, never inside it, and only for rows this request inserted.
+    this.notify(notices)
 
     return Response.json(exportResponse(signal, split.refused), {
       headers: {
@@ -771,6 +788,37 @@ export class RepoLog extends DurableObject<Env> {
   }
 
   /**
+   * One POST of plain text per newly stored question to a person, to the
+   * address in the `NOTIFY_URL` secret (spec § 5, "Notice"). Nothing is sent
+   * when the secret is unset. The send runs under `waitUntil`, so the ingest's
+   * answer never waits for it, and a send that fails or is refused is dropped:
+   * the records are already stored, and there is exactly one attempt.
+   */
+  private notify(notices: readonly string[]): void {
+    const url = this.env.NOTIFY_URL
+    if (url === undefined || url === '' || notices.length === 0) return
+    for (const notice of notices) {
+      try {
+        this.ctx.waitUntil(
+          (async () => {
+            try {
+              await fetch(url, {
+                method: 'POST',
+                headers: { 'content-type': 'text/plain; charset=utf-8' },
+                body: notice
+              })
+            } catch {
+              // A failed send changes nothing about the ingest.
+            }
+          })()
+        )
+      } catch {
+        // Nothing else to do: the ingest's answer does not depend on the notice.
+      }
+    }
+  }
+
+  /**
    * A viewer never has to send anything to stay connected (spec § 5): the
    * runtime answers protocol pings itself, and an incoming message costs
    * twenty times an outgoing one, so anything a viewer does send is read and
@@ -792,4 +840,70 @@ export class RepoLog extends DurableObject<Env> {
     const row = this.sql.exec<{ seq: number }>('SELECT seq FROM events ORDER BY seq DESC LIMIT 1').toArray()[0]
     return row === undefined ? 0 : Number(row.seq)
   }
+}
+
+type OtlpJson = Record<string, unknown>
+
+function asObject(value: unknown): OtlpJson | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as OtlpJson) : null
+}
+
+function firstOf(value: unknown): OtlpJson | null {
+  return Array.isArray(value) ? asObject(value[0]) : null
+}
+
+/** The string attributes of an OTLP `attributes` array, by key. */
+function stringAttributes(list: unknown): Map<string, string> {
+  const found = new Map<string, string>()
+  if (!Array.isArray(list)) return found
+  for (const entry of list) {
+    const item = asObject(entry)
+    const value = asObject(item?.value)
+    if (item !== null && typeof item.key === 'string' && typeof value?.stringValue === 'string') {
+      found.set(item.key, value.stringValue)
+    }
+  }
+  return found
+}
+
+function oneLine(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return flat.length <= NOTICE_FIELD_MAX ? flat : `${flat.slice(0, NOTICE_FIELD_MAX)}…`
+}
+
+function present(...values: (string | undefined)[]): string[] {
+  return values.filter((part): part is string => part !== undefined && part.trim() !== '').map(oneLine)
+}
+
+/**
+ * The plain-text notice for a stored record that is a question to a person,
+ * or `null` for any other record. It carries the repository, the task, why the
+ * person is asked and how to answer: the event's own redacted fields and
+ * nothing else.
+ */
+function questionNotice(record: OtlpRecord, route: string): string | null {
+  if (record.kind !== 'log') return null
+  let document: unknown
+  try {
+    document = JSON.parse(record.line)
+  } catch {
+    return null
+  }
+  const group = firstOf(asObject(document)?.resourceLogs)
+  const entry = firstOf(firstOf(group?.scopeLogs)?.logRecords)
+  if (entry === null || entry.eventName !== PERSON_ASKED_EVENT) return null
+
+  const resource = stringAttributes(asObject(group?.resource)?.attributes)
+  const own = stringAttributes(entry.attributes)
+  const repository = present(resource.get('vinaya.repository'))[0] ?? route
+  const task = present(own.get('vinaya.work.ref'), own.get('vinaya.work.title'))
+  const why = present(own.get('vinaya.person.decision'), own.get('vinaya.person.why'))
+  const how = present(own.get('vinaya.person.how_to_answer'))
+
+  return [
+    `Repository: ${repository}`,
+    `Task: ${task.length === 0 ? 'not named' : task.join(' - ')}`,
+    `Why you are asked: ${why.length === 0 ? 'not stated' : why.join(' - ')}`,
+    `How to answer: ${how.length === 0 ? 'not stated' : how[0]}`
+  ].join('\n')
 }
