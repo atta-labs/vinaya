@@ -60,6 +60,34 @@ describe('Developer invocation packets', () => {
     expect(packet.constraints).toContain('Execute the frozen brief.')
     expect(packet.evidenceIndex).toContainEqual({ ref: 'finding:R1-CR-1', version: 'controller:R1-CR-1' })
     expect(packet.context.join('\n')).toContain('failed on the prior head')
+    expect(packet.context.join('\n')).not.toContain('Frozen brief')
+  })
+
+  it('a changed brief names the new hash and carries its text once, marked as superseding', () => {
+    const retainedPacket: ContextPacket = {
+      packetVersion: 'v1',
+      role: 'developer',
+      constraints: ['Execute the frozen brief.'],
+      evidenceIndex: [{ ref: 'brief', version: 'hash:new-digest' }],
+      context: []
+    }
+    const packet = buildDeveloperDeltaPacket({
+      retainedPacket,
+      previousSessionId: 'session-1',
+      changedFacts: [{ ref: 'brief', version: 'hash:new-digest' }],
+      unresolvedFindings: [],
+      gateOutput: [],
+      constraints: ['The new brief replaces the old.'],
+      supersedingBrief: 'NEW BRIEF TEXT'
+    })
+    expect(validateContextPacket(packet)).toEqual([])
+    expect(packet.evidenceIndex.filter((e) => e.ref === 'brief')).toEqual([
+      { ref: 'brief', version: 'hash:new-digest' },
+      { ref: 'brief', version: 'hash:new-digest' }
+    ])
+    const rendered = renderContextPacket(packet)
+    expect(rendered).toContain('## Frozen brief (supersedes the earlier frozen brief)')
+    expect(rendered.split('NEW BRIEF TEXT').length - 1).toBe(1)
   })
 })
 

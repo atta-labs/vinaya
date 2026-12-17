@@ -4386,9 +4386,23 @@ export function liveDeveloperFacts(input: {
     if (prepared.unavailable.length > 0) throw new RequiredSourcesUnavailable(prepared.unavailable)
     for (const receipt of injectedDeliveryReceipts(prepared.manifest, new Date().toISOString()))
       appendSourceDeliveryReceipt(sourceReceiptsPath(storeDir), receipt)
+    // The hash of the brief this turn hands the Developer is kept beside the sources, so the next turn, even in a
+    // restarted process, can tell a superseded brief from an unchanged one.
+    const deliveredBriefPath = join(storeDir, 'delivered-brief-hash')
+    let deliveredBriefHash: string | null = null
+    try {
+      deliveredBriefHash = existsSync(deliveredBriefPath)
+        ? readFileSync(deliveredBriefPath, 'utf8').trim() || null
+        : null
+      mkdirSync(storeDir, { recursive: true })
+      writeFileSync(deliveredBriefPath, `${briefHashOf(brief)}\n`)
+    } catch {
+      // No record means no comparison: the turn gets the delta packet as before.
+    }
     const remoteHead = remoteHeadOf(forge, branch)
     return {
       brief,
+      deliveredBriefHash,
       objectives: forge.resolveIssueObjectives(task),
       rulings,
       rulingOrdinal: pr ? forge.fetchNewestRulingOrdinal(pr.number) : forge.fetchNewestIssueRulingOrdinal(task),

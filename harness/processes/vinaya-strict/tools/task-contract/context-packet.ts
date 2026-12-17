@@ -103,7 +103,15 @@ export type DeveloperDeltaPacketFacts = {
   unresolvedFindings: readonly { id: string; description: string }[]
   gateOutput: readonly { reference: string; summary: string }[]
   constraints: readonly string[]
+  /**
+   * The text of the current frozen brief, given only when it replaces the brief the resumed session was last
+   * handed. It rides once in the context body, marked as the brief that supersedes the earlier one.
+   */
+  supersedingBrief?: string
 }
+
+/** Heading of the context section that carries a superseding brief; the earlier brief no longer applies. */
+export const SUPERSEDING_BRIEF_HEADING = '## Frozen brief (supersedes the earlier frozen brief)'
 
 /** Build a later-round/resume packet solely from durable records and evidence references. */
 export function buildDeveloperDeltaPacket(facts: DeveloperDeltaPacketFacts): ContextPacket {
@@ -122,6 +130,7 @@ export function buildDeveloperDeltaPacket(facts: DeveloperDeltaPacketFacts): Con
       ...facts.gateOutput.map((gate) => ({ ref: `gate:${gate.reference}`, version: `evidence:${gate.reference}` }))
     ],
     context: [
+      ...(facts.supersedingBrief === undefined ? [] : [SUPERSEDING_BRIEF_HEADING, facts.supersedingBrief]),
       '## Unresolved findings',
       ...facts.unresolvedFindings.map((finding) => `${finding.id}: ${finding.description}`),
       '## Relevant gate output',

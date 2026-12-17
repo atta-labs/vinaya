@@ -127,6 +127,47 @@ function loopReviewRound(f: DeveloperPromptFacts): string {
   return join([f.sources.block, renderContextPacket(packet), resume, promptText, turnResultInstruction(f.round)])
 }
 
+describe('a resumed turn after the frozen brief was superseded', () => {
+  const NEW_BRIEF = '# Frozen brief\nDo the widened thing.\n\n**Revision:** def'
+  const OLD_HASH = briefHash(FACTS.brief)
+
+  test('carries the current brief text once, the changed brief fact and the superseded line', () => {
+    const prompt = developerPrompt('x', { ...ROUND2, brief: NEW_BRIEF, deliveredBriefHash: OLD_HASH }, reviewResults, {
+      resumeSessionId: SESSION
+    })
+    expect(prompt.split('Do the widened thing.').length - 1).toBe(1)
+    expect(prompt).not.toContain('Do the one thing.')
+    expect(prompt).toContain('## Frozen brief (supersedes the earlier frozen brief)')
+    expect(prompt).toContain(`- brief @ hash:${briefHash(NEW_BRIEF)}`)
+    expect(prompt).toContain('The frozen brief was superseded')
+    expect(prompt).not.toContain('Continue the same frozen brief on the same task branch.')
+    expect(prompt).toContain(`prior-session @ id:${SESSION}`)
+  })
+
+  test('an unchanged hash keeps the delta packet with no brief text', () => {
+    const prompt = developerPrompt('x', { ...ROUND2, deliveredBriefHash: OLD_HASH }, reviewResults, {
+      resumeSessionId: SESSION
+    })
+    expect(prompt).not.toContain('Do the one thing.')
+    expect(prompt).not.toContain('supersedes the earlier frozen brief')
+    expect(prompt).toContain('Continue the same frozen brief on the same task branch.')
+    expect(prompt).toBe(developerPrompt('x', ROUND2, reviewResults, { resumeSessionId: SESSION }))
+  })
+
+  test('a first turn and a sessionless turn keep the full packet', () => {
+    const first = developerPrompt('x', { ...FACTS, brief: NEW_BRIEF, deliveredBriefHash: OLD_HASH }, {})
+    expect(first).toContain('## Frozen brief')
+    expect(first).not.toContain('supersedes the earlier frozen brief')
+    const sessionless = developerPrompt(
+      'x',
+      { ...ROUND2, brief: NEW_BRIEF, deliveredBriefHash: OLD_HASH },
+      reviewResults
+    )
+    expect(sessionless).toContain('Do the widened thing.')
+    expect(sessionless).not.toContain('supersedes the earlier frozen brief')
+  })
+})
+
 describe("the Engine Developer's prompt is today's loop prompt", () => {
   test('round 1 equals the loop round-1 prompt for the same inputs', () => {
     expect(developerPrompt('Develop the task Task 7.', FACTS, {})).toBe(loopRound1(FACTS))

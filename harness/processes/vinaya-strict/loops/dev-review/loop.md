@@ -68,6 +68,15 @@ from durable control records and evidence references. Those deltas identify
 changed authoritative facts, unresolved findings by controller identity,
 relevant gate evidence, and the prior provider-session identity; conversation
 memory is never their only source.
+When the frozen brief the Engine reads for a resumed turn hashes differently
+from the brief the session was last handed (the Engine keeps that hash beside
+the prepared sources, so a restarted process still has it), the brief was
+superseded: the delta packet names the brief as a changed fact with its new
+hash, carries the full text of the current brief once under a heading that says
+it supersedes the earlier one, and its constraint says the new text replaces
+the old. The session continues; no new session starts. With an unchanged hash
+the delta packet carries no brief text, and a first turn or a turn with no
+session to resume keeps the full packet.
 The unresolved findings (controller id and the finding line the Developer
 was handed) and the failing checks of the newest gate read live in the
 `loop_state` record's `developerHandoff` field, written the moment each
