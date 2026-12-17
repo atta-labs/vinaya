@@ -64,6 +64,7 @@ import {
   type TaskInput
 } from '../executing/actions'
 import {
+  abortableSleep,
   chooseStart,
   childCrashed,
   cleanEngineRevision,
@@ -71,6 +72,7 @@ import {
   currentEngineSource,
   prepareDetachedEngineSource,
   ENGINE_REPLACE_EXIT,
+  ENGINE_STARTUP_RATE_LIMIT_EXIT,
   liveStartTime,
   readEngineRestarts,
   readEngineReentry,
@@ -2870,6 +2872,99 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
       const run = fake({ exits: [{ code, signal: null }] })
       expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: code, restarts: 0 })
       expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+    }
+  })
+
+  test('a startup rate limit waits and retries the same launch after an initial start, crash, or source replacement', async () => {
+    const limited = { code: ENGINE_STARTUP_RATE_LIMIT_EXIT, signal: null }
+    for (const previous of [null, { code: null, signal: 'SIGKILL' }, { code: ENGINE_REPLACE_EXIT, signal: null }]) {
+      const run = fake({
+        exits: [...(previous === null ? [] : [previous]), limited, { code: 0, signal: null }]
+      })
+      const launches: boolean[] = []
+      const spawn = run.deps.spawnChild
+      run.deps.spawnChild = (retryingStartup) => {
+        launches.push(retryingStartup)
+        return spawn(retryingStartup)
+      }
+      const prepares: boolean[] = []
+      run.deps.prepareChild = (replacing) => {
+        prepares.push(replacing)
+        return replacing
+      }
+      const start = Date.parse('2026-12-16T12:00:00Z')
+      let now = start
+      run.deps.startupRateLimit = {
+        readReset: () => start / 1000 + 10,
+        signal: new AbortController().signal,
+        now: () => now,
+        sleep: async (ms) => {
+          run.calls.push(`sleep:${ms}`)
+          now += ms
+        }
+      }
+      const restarts = previous?.signal === 'SIGKILL' ? 1 : 0
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts })
+      expect(run.budget()).toBe(restarts)
+      expect(launches).toEqual(previous === null ? [false, true] : [false, false, true])
+      expect(prepares.at(-1)).toBe(previous?.code === ENGINE_REPLACE_EXIT)
+      expect(run.calls.filter((call) => call.startsWith('say:GitHub rate limit'))).toEqual([
+        'say:GitHub rate limit at Engine startup: waiting until 2026-12-16T12:00:15.000Z before restarting'
+      ])
+      const slept = run.calls.indexOf('sleep:15000')
+      expect(slept).toBeGreaterThan(0)
+      expect(run.calls[slept + 1]).toBe('spawn')
+    }
+  })
+
+  test('a failed reset read waits the fixed fallback even when the crash budget is spent', async () => {
+    const run = fake({
+      budget: MAX_INFRASTRUCTURE_RETRIES,
+      exits: [
+        { code: ENGINE_STARTUP_RATE_LIMIT_EXIT, signal: null },
+        { code: 0, signal: null }
+      ]
+    })
+    let now = Date.parse('2026-12-16T12:00:00Z')
+    run.deps.startupRateLimit = {
+      readReset: () => {
+        throw new Error('reset read failed')
+      },
+      signal: new AbortController().signal,
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms
+      }
+    }
+    expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 0 })
+    expect(run.calls).toContain(
+      'say:GitHub rate limit at Engine startup: waiting until 2026-12-16T12:05:00.000Z before restarting'
+    )
+    expect(now).toBe(Date.parse('2026-12-16T12:05:00Z'))
+    expect(run.calls).not.toContain('record')
+  })
+
+  test('a task cancel or shutdown during the startup rate-limit wait prevents another launch', async () => {
+    for (const shutdown of [false, true]) {
+      let cancelled = false
+      const signal = new AbortController()
+      const run = fake({
+        exits: [{ code: ENGINE_STARTUP_RATE_LIMIT_EXIT, signal: null }],
+        cancelled: () => cancelled
+      })
+      run.deps.startupRateLimit = {
+        readReset: () => null,
+        signal: signal.signal,
+        sleep: async (ms, stop) => {
+          const waiting = abortableSleep(shutdown ? ms : 0, stop)
+          if (shutdown) signal.abort()
+          else cancelled = true
+          await waiting
+        }
+      }
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'cancelled', exitCode: 130, restarts: 0 })
+      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+      expect(run.calls).not.toContain('record')
     }
   })
 

@@ -14,7 +14,7 @@ import { governedPrePushHook, TRACKED_HOOK_DIR } from '../integration/artifacts'
 import { detectVendoredVinaya } from '../tools/self-host'
 import { Database } from 'bun:sqlite'
 import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
-import { execFileSync, spawn as spawnProcess } from 'node:child_process'
+import { execFile, execFileSync, spawn as spawnProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -31,6 +31,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { promisify } from 'node:util'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
   type ControlStoreDeps,
@@ -83,6 +84,7 @@ import {
 import {
   DispatchUsageLimit,
   engineRateLimitPauseDetail,
+  isGitHubRateLimitError,
   isRateLimitPauseDetail,
   isUsageLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
@@ -213,6 +215,7 @@ import {
   type DetachedEngineSource,
   currentRunGeneration,
   ENGINE_REPLACE_EXIT,
+  ENGINE_STARTUP_RATE_LIMIT_EXIT,
   type EngineContinuation,
   type EngineReentry,
   liveResumeDeps,
@@ -3843,6 +3846,22 @@ export function livePlanRepairDeps(
   }
 }
 
+class StartupIssueRateLimit extends Error {}
+
+function startupIssueRead<Args extends unknown[], Result>(read: (...args: Args) => Result): (...args: Args) => Result {
+  return (...args) => {
+    try {
+      return read(...args)
+    } catch (error) {
+      // A failed gh process carries an exit status. Parsing and validation errors can quote Issue data.
+      const status = (error as { status?: unknown } | null)?.status
+      if (error instanceof Error && typeof status === 'number' && status !== 0 && isGitHubRateLimitError(error))
+        throw new StartupIssueRateLimit(error.message, { cause: error })
+      throw error
+    }
+  }
+}
+
 /** The per-task input the actions read: the branch, the Log events' loop and the verdict plumbing. */
 export async function liveTaskInput(
   args: EngineArgs,
@@ -3909,8 +3928,8 @@ export async function liveTaskInput(
   // the best-effort title read for a backlog task is not repeated after it.
   const branchLookups = branchLookupsAfterStart(
     read,
-    lookups.fetchTitle ?? fetchIssueTitle,
-    lookups.fetchLabels ?? fetchIssueLabels
+    startupIssueRead(lookups.fetchTitle ?? fetchIssueTitle),
+    startupIssueRead(lookups.fetchLabels ?? fetchIssueLabels)
   )
   const { branch, title: derivedTitle } = developerBranchAndTitleFor(
     args.task,
@@ -5311,6 +5330,7 @@ export async function checkpointCompleted(runtimeDir: string, task: number): Pro
 
 /** Set on the environment of an Engine child the supervisor started: the child runs the task itself, supervising nothing. */
 export const ENGINE_CHILD_ENV = 'VINAYA_ENGINE_SUPERVISED_CHILD'
+export const ENGINE_STARTUP_RATE_LIMIT_ENV = 'VINAYA_ENGINE_STARTUP_RATE_LIMIT_EXIT'
 /** Set on a child that continues a run from a ruling: its first Developer turn carries the rulings, as a resumed run's does. */
 export const ENGINE_RULINGS_OWED_ENV = 'VINAYA_ENGINE_RULINGS_OWED'
 const ENGINE_SOURCE_REVISION_ENV = 'VINAYA_ENGINE_SOURCE_REVISION'
@@ -5409,6 +5429,14 @@ export function childArgv(args: EngineArgs): string[] {
   ]
 }
 
+const execFileAsync = promisify(execFile)
+
+async function readStartupRateLimitReset(signal: AbortSignal): Promise<number | null> {
+  const { stdout } = await execFileAsync('gh', ['api', 'rate_limit'], { signal, timeout: 30_000 })
+  const read = (): string => stdout
+  return readRateLimitReset('GraphQL', read) ?? readRateLimitReset('REST', read)
+}
+
 /**
  * Supervises the Engine for one flow v2 task: the run executes in a child process, in a group of its own, and a
  * child that crashes is replaced by a fresh one that continues from the checkpoint the first left. The recovery
@@ -5434,8 +5462,10 @@ export async function superviseLive(
   }
   let signalled: 'SIGINT' | 'SIGTERM' | null = null
   let current: number | null = null
+  const shutdown = new AbortController()
   const stopSignals = onShutdownSignals((signal) => {
     signalled = signal
+    shutdown.abort()
     if (current !== null) {
       try {
         process.kill(-current, signal)
@@ -5445,6 +5475,7 @@ export async function superviseLive(
     }
   })
   let first = true
+  let by: EngineContinuation['by'] | undefined
   let revision: string | undefined
   let detached = null as DetachedEngineSource | null
   const source = opts.source
@@ -5508,8 +5539,9 @@ export async function superviseLive(
             }
           }
         : {}),
-      spawnChild: (): SupervisedChild => {
-        const by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
+      startupRateLimit: { readReset: readStartupRateLimitReset, signal: shutdown.signal },
+      spawnChild: (retryingStartup): SupervisedChild => {
+        if (!retryingStartup) by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
         first = false
         const script =
           detached && source ? join(detached.root, relative(source.root, resolve(initialScript))) : initialScript
@@ -5530,6 +5562,7 @@ export async function superviseLive(
             ...process.env,
             [RUNTIME_DIR_ENV_KEY]: runtimeDir,
             [ENGINE_CHILD_ENV]: '1',
+            [ENGINE_STARTUP_RATE_LIMIT_ENV]: String(ENGINE_STARTUP_RATE_LIMIT_EXIT),
             [ENGINE_RULINGS_OWED_ENV]: by === 'principal' ? '1' : '',
             [ENGINE_DRIVER_RESUME_ENV]: by === 'driver' ? '1' : '',
             [ENGINE_SOURCE_REVISION_ENV]: revision ?? '',
@@ -5720,6 +5753,14 @@ export async function main(argv: readonly string[]): Promise<number> {
   )
 }
 
+export function engineRejectionExitCode(error: unknown, env: NodeJS.ProcessEnv): number {
+  return error instanceof StartupIssueRateLimit &&
+    env[ENGINE_CHILD_ENV] === '1' &&
+    env[ENGINE_STARTUP_RATE_LIMIT_ENV] === String(ENGINE_STARTUP_RATE_LIMIT_EXIT)
+    ? ENGINE_STARTUP_RATE_LIMIT_EXIT
+    : 1
+}
+
 if (import.meta.main) {
   // The composition root: kernel code reads configuration through the provider this installs, before the run starts.
   installProcess(vinayaProcessIntegration, ['log', 'config', 'checks'])
@@ -5727,7 +5768,7 @@ if (import.meta.main) {
     (code) => process.exit(code),
     (error) => {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
-      process.exit(1)
+      process.exit(engineRejectionExitCode(error, process.env))
     }
   )
 }

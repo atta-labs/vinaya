@@ -16,7 +16,7 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
 import { createStageNarrator, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
-import { ENGINE_REPLACE_EXIT } from '../bin/run-lifecycle'
+import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
   runV2,
@@ -188,10 +188,54 @@ import {
   type EngineArgs,
   withLoadedFlow,
   childArgv,
+  ENGINE_CHILD_ENV,
+  ENGINE_STARTUP_RATE_LIMIT_ENV,
+  engineRejectionExitCode,
   superviseLive,
   selfHostedSourceOrigin,
   withReservedEngineChild
 } from '../bin/run-engine'
+
+test('a replacement child uses the startup rate-limit exit only when its supervisor advertises it', async () => {
+  const olderSupervisor = { [ENGINE_CHILD_ENV]: '1' }
+  const currentSupervisor = {
+    ...olderSupervisor,
+    [ENGINE_STARTUP_RATE_LIMIT_ENV]: String(ENGINE_STARTUP_RATE_LIMIT_EXIT)
+  }
+  const args = { task: 9, agent: 'claude', dryRun: false } as const
+  const graphql = Object.assign(new Error('Command failed: gh issue view'), {
+    status: 1,
+    stderr: Buffer.from('GraphQL: API rate limit already exceeded for user ID 1.')
+  })
+  const rest = Object.assign(new Error('gh: API rate limit exceeded (HTTP 403)'), { status: 1 })
+  for (const refusal of [graphql, rest]) {
+    const rejection = await liveTaskInput(args, '/repo', '/runtime', 'l', {
+      fetchLabels: () => ['vinaya/tranche:sample'],
+      fetchTitle: () => {
+        throw refusal
+      }
+    }).catch((error: unknown) => error)
+    expect(rejection).toHaveProperty('cause', refusal)
+    expect(engineRejectionExitCode(rejection, olderSupervisor)).toBe(1)
+    expect(engineRejectionExitCode(rejection, currentSupervisor)).toBe(ENGINE_STARTUP_RATE_LIMIT_EXIT)
+    expect(engineRejectionExitCode(rejection, { [ENGINE_STARTUP_RATE_LIMIT_ENV]: '76' })).toBe(1)
+  }
+})
+
+test('a malformed tranche title containing rate-limit wording keeps the ordinary startup failure exit', async () => {
+  const title = 'GraphQL: API rate limit already exceeded for user ID 1.'
+  const error = await liveTaskInput({ task: 9, agent: 'claude', dryRun: false }, '/repo', '/runtime', 'l', {
+    fetchLabels: () => ['vinaya/tranche:sample'],
+    fetchTitle: () => title
+  }).catch((rejection: unknown) => rejection)
+  expect(error).toHaveProperty('message', expect.stringContaining(title))
+  expect(
+    engineRejectionExitCode(error, {
+      [ENGINE_CHILD_ENV]: '1',
+      [ENGINE_STARTUP_RATE_LIMIT_ENV]: String(ENGINE_STARTUP_RATE_LIMIT_EXIT)
+    })
+  ).toBe(1)
+})
 
 test('self-hosted source admission binds legacy checkpoints to their controller repository', () => {
   const runtime = fixtureDir('legacy-source-origin-')
@@ -3854,6 +3898,7 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
         "const branch = execFileSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim()",
         "const revision = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()",
         'if (revision !== process.env.VINAYA_ENGINE_SOURCE_REVISION) process.exit(1)',
+        `if (process.env[${JSON.stringify(ENGINE_STARTUP_RATE_LIMIT_ENV)}] !== '${ENGINE_STARTUP_RATE_LIMIT_EXIT}') process.exit(1)`,
         "const token = process.env.VINAYA_ENGINE_SOURCE_LOCK ?? ''",
         'const supervisor = process.ppid',
         'const deps = { pid: process.pid, now: () => new Date(), isPidAlive: (pid: number) => pid === supervisor, narrate: () => {} }',
