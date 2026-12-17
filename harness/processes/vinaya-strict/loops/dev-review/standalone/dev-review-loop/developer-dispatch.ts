@@ -182,7 +182,7 @@ function restRowToMarkerComment(row: RestComment): MarkerComment {
 }
 
 /** A pull request's conversation comments, through the GraphQL budget or, when that refuses on a rate limit, the REST one. */
-function readPrComments(prNumber: number): MarkerComment[] {
+export function readPrComments(prNumber: number): MarkerComment[] {
   return readThroughEitherBudget(
     `PR #${prNumber}'s comments`,
     {
@@ -592,7 +592,7 @@ export function fetchNewestIssueRulingAuthor(issueNumber: number): string | null
   )
 }
 
-function fetchIssueComments(issueNumber: number, caller: string): MarkerComment[] {
+export function fetchIssueComments(issueNumber: number, caller: string): MarkerComment[] {
   try {
     return readThroughEitherBudget(
       `Issue #${issueNumber}'s comments`,

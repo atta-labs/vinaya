@@ -228,7 +228,6 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
     escalationPr === null
       ? `issue-${task}-${d.fetchNewestIssueRulingOrdinal(task)}`
       : `${escalationPr}-${d.fetchNewestRulingOrdinal(escalationPr)}`
-  if (bindsTo !== null) held = bindPauseToPullRequest(root, held, bindsTo)
   let resolved: ResolveEscalationResult
   try {
     resolved = (d.resolveEscalation ?? resolveEscalation)(
@@ -259,6 +258,9 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
     }
     throw err
   }
+  // The bind is the cancel's first write, so it follows the last forge read — `resolveEscalation`'s own ruling
+  // binding check included — and a refused cancel leaves the pause as it found it.
+  if (bindsTo !== null) held = bindPauseToPullRequest(root, held, bindsTo)
   const repo = await d.resolveRepo()
   d.terminateInFlightLaunchesOnShutdown(task, terminateAgent, repo)
   // O2: a cancel is terminal — the loop will not resume — so this task's

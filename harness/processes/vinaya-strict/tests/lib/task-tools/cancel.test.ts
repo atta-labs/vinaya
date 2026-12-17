@@ -868,6 +868,23 @@ describe('a cancel while a GitHub budget is spent', () => {
     expect(held?.boundAt).toBeUndefined()
   })
 
+  it('leaves the pause unbound when the resolution check itself finds both budgets spent', async () => {
+    unboundPause()
+    const refusal = cancelWith({
+      findOpenPrForBranch: (branch) => ({ number: PR, branch }),
+      fetchIssueRulings: () => ['Go ahead.'],
+      fetchNewestIssueRulingOrdinal: () => 1,
+      fetchNewestIssueRulingAuthor: () => 'principal-1',
+      resolveEscalation: () => {
+        throw BOTH_SPENT
+      }
+    })
+    await expect(refusal).rejects.toThrow(CodeHostBudgetsSpentError)
+    const held = readPauseState(outbox, ISSUE)
+    expect(held?.prNumber).toBeNull()
+    expect(held?.boundAt).toBeUndefined()
+  })
+
   it('task_cancel answers an infrastructure refusal naming the resets, and cancels nothing', async () => {
     writePause()
     writeEscalationFixture({ host: 'test-host' })

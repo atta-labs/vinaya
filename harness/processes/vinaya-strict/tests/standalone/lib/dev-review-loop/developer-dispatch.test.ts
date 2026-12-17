@@ -7,8 +7,10 @@ import {
   assembleDeveloperDoctrine,
   checkTaskDispatchReadiness,
   CodeHostBudgetsSpentError,
+  fetchIssueComments,
   fetchPrBody,
   findOpenPrForBranchStrict,
+  readPrComments,
   readRulingCommentRows,
   readThroughEitherBudget,
   CONFIG_LOCK_STALE_MS,
@@ -1054,6 +1056,21 @@ esac
     process.env.FAKE_GH_REST = REFUSE_REST
     expect(readRulingCommentRows(7, 'pr')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
     expect(readRulingCommentRows(7, 'issue')).toEqual([{ body: 'graphql comment', user: { login: 'principal-1' } }])
+  })
+
+  it('reads pull request comments through REST, as the same rows, when GraphQL refuses on the rate limit', () => {
+    expect(readPrComments(7)).toEqual([{ body: 'graphql comment', author: 'principal-1', url: 'u' }])
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    expect(readPrComments(7)).toEqual([{ body: 'rest comment', author: 'principal-1', url: 'u' }])
+    process.env.FAKE_GH_REST = REFUSE_REST
+    expect(() => readPrComments(7)).toThrow(CodeHostBudgetsSpentError)
+  })
+
+  it('reads Issue comments through REST when GraphQL refuses, and refuses when both do', () => {
+    process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
+    expect(fetchIssueComments(7, 'test')[0]?.body).toBe('rest comment')
+    process.env.FAKE_GH_REST = REFUSE_REST
+    expect(() => fetchIssueComments(7, 'test')).toThrow(CodeHostBudgetsSpentError)
   })
 
   it('reads the ruling comments through REST while that budget has calls left', () => {
