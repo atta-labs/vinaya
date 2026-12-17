@@ -1203,6 +1203,17 @@ function personKindFor(reason: string): 'authority' | 'strategy' | 'product' {
 }
 
 /**
+ * Whether a pause reason needs a person: false only for a reason whose
+ * profile names the driver itself as the authority, which the driver
+ * resolves without anyone. Decided from `requestedAuthority`, never from a
+ * list of reason names; a reason outside today's union still asks.
+ */
+export function pauseAsksPerson(reason: string): boolean {
+  const profile = (PAUSE_REASON_PROFILE as Record<string, { requestedAuthority: RequestedAuthority }>)[reason]
+  return profile?.requestedAuthority !== 'self'
+}
+
+/**
  * `escalationIdFor`'s leading segment — the task an escalation id belongs
  * to. Read by the task tools, which are handed only the id (a `release`
  * call has nothing else) but must still resolve the task folder the
@@ -1296,7 +1307,11 @@ export function writeEscalationRecord(
   // collided and claimed its own disambiguating suffix) is the one real
   // occurrence; an idempotent rerun of the identical instance, which keeps
   // the SAME canonical id, asks nothing a second time.
-  if (!facts.automaticRateLimit && (!existedBefore || record.escalationId !== escalationId)) {
+  if (
+    !facts.automaticRateLimit &&
+    pauseAsksPerson(facts.reason) &&
+    (!existedBefore || record.escalationId !== escalationId)
+  ) {
     writePersonAsked(
       {
         kind: personKindFor(facts.reason),
@@ -1557,7 +1572,7 @@ export function resolveEscalation(
   // already-consumed decision (`ReplayedResolutionError`, thrown before this
   // point), and the pre-check earlier in this function refuses one racing in
   // ahead of that.
-  if (decision === 'resume' && !automaticRateLimit) {
+  if (decision === 'resume' && !automaticRateLimit && pauseAsksPerson(escalation.value.reason)) {
     writePersonAnswered(
       {
         kind: personKindFor(escalation.value.reason),
