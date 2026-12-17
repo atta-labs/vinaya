@@ -10,7 +10,10 @@ import {
 } from './lib/dispatch/dispatch-fixtures'
 import { readDispatchUsage, recordUsage } from '../loops/dev-review/dispatch/dispatch'
 import { PAUSE_REASON_PROFILE } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { usageLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import {
+  rateLimitResetFromDetail,
+  usageLimitPauseDetail
+} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
 import { createStageNarrator, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
 import { ENGINE_REPLACE_EXIT } from '../bin/run-lifecycle'
@@ -54,6 +57,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '@attalabs/vinaya-engine'
+import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop'
 import { gitObjectReader, prepareSources } from '@harness/kernel/tools/source-provider'
 import {
@@ -114,12 +118,20 @@ import {
   MAX_AUTOMATIC_CONFLICT_REENTRIES,
   RemoteBranchAbsentError
 } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
-import { findOpenPrForBranch } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import {
+  findOpenPrForBranch,
+  rulingNamesEscalation
+} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import {
   pauseStatePath,
   readDriverLock,
   readPauseState,
+  readEscalationRecord,
+  readResolutionRecord,
+  renderPauseComment,
+  resolveEscalation,
   writeDriverLock,
+  writeEscalationRecord,
   writePauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
@@ -2880,6 +2892,239 @@ describe("version 2's stage-change lines", () => {
       const log = readFileSync(loopLogPathFor(null, V2_TASK, observed.world.runtimeDir), 'utf8').split('\n')
       expect(newestStage(log)).toMatchObject({ round: 1, stage: 'paused_principal', reason: 'max_rounds' })
     })
+  })
+})
+
+describe('the Engine runner waits out a rate-limited forge read', () => {
+  test.each([
+    { refusal: 'GraphQL: API rate limit already exceeded', budget: 'GraphQL', reset: 60, pauses: 3 },
+    { refusal: 'API rate limit exceeded', budget: 'REST', reset: 120, pauses: 1 },
+    { refusal: 'You have exceeded a secondary rate limit', budget: 'REST', reset: null, pauses: 1 }
+  ])('$budget refusal "$refusal" pauses and resumes without a ruling', async ({ refusal, budget, reset, pauses }) => {
+    const run = stubRun()
+    const store = defaultControlStoreDeps(() => run.runtimeDir)
+    run.options.taskInput = {
+      ...run.options.taskInput,
+      branch: 'task/issue-7',
+      inputVersions: () => {
+        throw new Error(refusal)
+      }
+    }
+    run.handoff.deps.writeEscalationRecord = (facts) => writeEscalationRecord(facts, store)
+    let reads = 0
+    let clock = 0
+    let resetReads = 0
+    const claims: string[] = []
+    const pauseIds: string[] = []
+    const waits: number[] = []
+    const forge = retryingForge(
+      testForge({
+        fetchNewestRulingOrdinal: () => {
+          if (++reads <= pauses) throw new Error(refusal)
+          return 0
+        }
+      }),
+      (ms) => waits.push(ms)
+    )
+    run.options.actions = {
+      ...run.options.actions,
+      'harness.run-gates': () => {
+        forge.fetchNewestRulingOrdinal(70)
+        return { exitCode: 0 }
+      }
+    }
+    run.options.rateLimitReader = () => {
+      resetReads += 1
+      return JSON.stringify({
+        resources: {
+          graphql: { remaining: 0, reset: clock / 1000 + 60 },
+          core: { remaining: 0, reset: clock / 1000 + 120 }
+        }
+      })
+    }
+    run.options.onRunHalted = () => {
+      if (reads > pauses) return
+      const held = readPauseState(run.runtimeDir, 7)
+      expect(held?.reason).toBe('infrastructure')
+      expect(held?.infrastructureRetries).toBe(0)
+      expect(held?.detail).toContain(`GitHub refused a ${budget} request`)
+      expect(held?.escalationId).toBeDefined()
+      const id = held!.escalationId!
+      expect(readEscalationRecord(7, id, store)?.requestedDecision).toBe('wait for the forge rate limit to reset')
+      pauseIds.push(id)
+      expect(rateLimitResetFromDetail(held?.detail)).toBe(reset === null ? null : clock / 1000 + reset)
+      expect(renderPauseComment(70, 'infrastructure', held?.detail)).toContain('No Principal ruling is needed')
+    }
+    run.options.lifecycle = {
+      watch: {
+        fetchPrForBranch: () => null,
+        deps: {
+          ...liveResumeDeps,
+          readResolution: (task, id) => readResolutionRecord(task, id, store),
+          resolveEscalation: (task, id, pr, decision, by, from) => {
+            const result = resolveEscalation(task, id, pr, decision, by, from, store)
+            claims.push(`${decision}:${by}:${from}`)
+            return result
+          },
+          fetchNewestIssueRulingOrdinal: () => {
+            throw new Error('unexpected ruling read')
+          }
+        },
+        pollMs: 1,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms
+        }
+      }
+    }
+    expect((await runEngine(run.options)).exitCode).toBe(0)
+    expect(reads).toBe(pauses + 1)
+    expect(waits).toEqual([])
+    expect(resetReads).toBe(reset === null ? 0 : pauses)
+    expect(claims).toEqual(Array(pauses).fill('resume:driver-self:issue-7-rate-limit-reset'))
+    expect(new Set(pauseIds).size).toBe(pauses)
+    for (const id of pauseIds) expect(readResolutionRecord(7, id, store)?.authenticatedBy).toBe('driver-self')
+  })
+
+  test.each([false, true])('binds rate-limit cancellation to the Issue with cached PR = %p', async (cached) => {
+    const run = stubRun()
+    const store = defaultControlStoreDeps(() => run.runtimeDir)
+    run.handoff.deps.writeEscalationRecord = (facts) => writeEscalationRecord(facts, store)
+    const headOnlyLookups: string[] = []
+    const branch = 'task/issue-7'
+    run.options.taskInput = {
+      ...run.options.taskInput,
+      branch,
+      bound: {
+        ...run.options.taskInput.bound,
+        findOpenPrForBranch: (head) => {
+          headOnlyLookups.push(head)
+          return { number: 81 } as never
+        }
+      } as typeof run.options.taskInput.bound
+    }
+    run.options.actions = {
+      ...run.options.actions,
+      'harness.run-gates': () => {
+        if (cached) expect(run.options.taskInput.bound?.findOpenPrForBranch?.(branch)?.number).toBe(81)
+        throw new Error('You have exceeded a secondary rate limit')
+      }
+    }
+    const discovered: string[] = []
+    run.options.lifecycle = {
+      watch: {
+        deps: {
+          ...liveResumeDeps,
+          readResolution: () => null,
+          resolveEscalation: () => {
+            throw new Error('a closed task PR must not be resumed')
+          }
+        },
+        fetchPrForBranch: (head) => {
+          discovered.push(head)
+          return { number: 82, state: 'CLOSED' }
+        },
+        pollMs: 1,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms
+        }
+      }
+    }
+    let clock = 0
+    await runEngine(run.options)
+    expect(headOnlyLookups).toEqual(cached ? [branch] : [])
+    expect(discovered).toEqual([branch])
+    const held = readPauseState(run.runtimeDir, 7)
+    expect(held?.prNumber).toBeNull()
+    expect(run.handoff.calls).toContain('comment:issue:infrastructure')
+    const id = held?.escalationId
+    if (!id) throw new Error('the pause has no escalation')
+    expect(readEscalationRecord(7, id, store)?.pr).toBeNull()
+    expect(() => resolveEscalation(7, id, 81, 'cancel', 'principal', '81-1', store)).toThrow('not PR 81')
+    const cancelled = resolveEscalation(
+      7,
+      id,
+      null,
+      'cancel',
+      'principal',
+      'issue-7-1',
+      store,
+      (ruling, author, task, pr, escalationId) =>
+        rulingNamesEscalation(
+          ruling,
+          author,
+          task,
+          pr,
+          escalationId,
+          () => [
+            {
+              body: `<!-- vinaya:principal:ruling:7-1 -->\nEscalation: ${id}`,
+              user: { login: 'principal' }
+            }
+          ],
+          () => ['principal']
+        )
+    )
+    expect(cancelled.resolution.authenticatedFrom).toBe('issue-7-1')
+    expect(cancelled.resolution.decision).toBe('cancel')
+    expect(readFileSync(loopLogPathFor(null, 7, run.runtimeDir), 'utf8')).toContain(
+      'the pull request was closed while the run was halted; ending'
+    )
+  })
+
+  test('same-round rate-limit pauses retain fresh resolution targets past the ordinary collision bound', () => {
+    const fixture = fixtureDir('rate-limit-escalations-')
+    const store = defaultControlStoreDeps(() => fixture)
+    const facts = {
+      task: 7,
+      round: 1,
+      head: 'abc',
+      branch: 'task/issue-7',
+      pr: null,
+      runId: 'rate-limit-run',
+      agent: 'claude',
+      reason: 'infrastructure',
+      automaticRateLimit: true,
+      briefHash: null,
+      objectivesVersion: null,
+      rulingOrdinal: 0,
+      policyDigest: 'unknown'
+    } as const
+    const ids = new Set<string>()
+    for (let occurrence = 0; occurrence < 40; occurrence++) {
+      const { escalationId: id } = writeEscalationRecord(facts, store)
+      ids.add(id)
+      resolveEscalation(7, id, null, 'resume', 'driver-self', 'issue-7-rate-limit-reset', store)
+    }
+    expect(ids.size).toBe(40)
+    const { escalationId: id } = writeEscalationRecord(facts, store)
+    const readRuling =
+      (namedId: string): typeof rulingNamesEscalation =>
+      (ruling, author, task, pr, escalationId) =>
+        rulingNamesEscalation(
+          ruling,
+          author,
+          task,
+          pr,
+          escalationId,
+          (number) => {
+            expect(number).toBe(7)
+            return [
+              {
+                body: `<!-- vinaya:principal:ruling:7-1 -->\nCancel it.\nEscalation: ${namedId}`,
+                user: { login: 'principal' }
+              }
+            ]
+          },
+          () => ['principal']
+        )
+    expect(() =>
+      resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-1', store, readRuling([...ids][0]!))
+    ).toThrow('the ruling does not name this rate-limit escalation')
+    expect(readResolutionRecord(7, id, store)).toBeNull()
+    const cancel = resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-1', store, readRuling(id))
+    expect(cancel.resolution.decision).toBe('cancel')
   })
 })
 

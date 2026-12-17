@@ -47,7 +47,11 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { runPath } from '@harness/kernel/run-paths'
-import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import {
+  engineRateLimitPauseDetail,
+  MAX_INFRASTRUCTURE_RETRIES,
+  RATE_LIMIT_FALLBACK_WAIT_MS
+} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { parseReviewResult } from '../executing/code-reviewer/review-result'
 import { manifestDigest } from '../executing/code-reviewer/review-result'
 import {
@@ -69,6 +73,7 @@ import {
   liveStartTime,
   readEngineRestarts,
   readEngineReentry,
+  readRateLimitBranchPr,
   writeEngineReentry,
   recordEngineRestart,
   superviseEngine,
@@ -1935,7 +1940,39 @@ describe('the ruling watch knows the resolution its own claim recorded', () => {
 
 // --- the usage-limit wait: any known reset, no resume count ----------------------------
 
-describe('the ruling watch waits out an agent usage limit', () => {
+describe('the ruling watch waits out usage limits and forge rate limits', () => {
+  test('rate-limit branch lookup selects the open pull request targeting the remote default branch', async () => {
+    const branch = 'task/issue-7'
+    const repository = 'bound-owner/bound-repo'
+    const open = { state: 'OPEN', headRefName: branch, isCrossRepository: false }
+    const calls: string[][] = []
+    const found = await readRateLimitBranchPr(branch, repository, new AbortController().signal, async (file, args) => {
+      calls.push([file, ...args])
+      if (args[0] === 'api') {
+        return { stdout: JSON.stringify({ default_branch: 'trunk' }) }
+      }
+      return {
+        stdout: JSON.stringify([
+          { ...open, number: 81, baseRefName: 'release' },
+          { ...open, number: 82, baseRefName: 'trunk' }
+        ])
+      }
+    })
+    expect(calls[0]).toEqual(['gh', 'api', '--hostname', 'github.com', `repos/${repository}`])
+    expect(calls[1]?.slice(0, 9)).toEqual([
+      'gh',
+      'pr',
+      'list',
+      '--repo',
+      `github.com/${repository}`,
+      '--head',
+      branch,
+      '--base',
+      'trunk'
+    ])
+    expect(found?.number).toBe(82)
+  })
+
   const WAIT_TASK = 43
   const WAIT_PR = 430
   const ESCALATION = 'esc-usage'
@@ -1962,15 +1999,18 @@ describe('the ruling watch waits out an agent usage limit', () => {
 
   interface Scene {
     resolution: ResolutionRecord | null
+    prNumber: number | null
+    fetchPrForBranch?: RulingWatch['fetchPrForBranch']
     prState: Array<'OPEN' | 'MERGED' | 'CLOSED' | Error>
     resolutionReadFails: number
     claimFailsAfterStoring: number
     onSleep: (scene: Scene, slept: number) => void
   }
 
-  async function watchUsage(detail: string, change: Partial<Scene> = {}, abortAfterPolls = 20) {
+  async function watchLimit(detail: string, change: Partial<Scene> = {}, abortAfterPolls = 20) {
     const scene: Scene = {
       resolution: null,
+      prNumber: WAIT_PR,
       prState: ['OPEN'],
       resolutionReadFails: 0,
       claimFailsAfterStoring: 0,
@@ -1985,7 +2025,8 @@ describe('the ruling watch waits out an agent usage limit', () => {
     let prReads = 0
     const deps: ResumeDeps = {
       ...liveResumeDeps,
-      readPauseState: () => heldWith(detail),
+      infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
+      readPauseState: () => ({ ...heldWith(detail), prNumber: scene.prNumber }),
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
       readResolution: () => {
         if (scene.resolutionReadFails > 0) {
@@ -2030,6 +2071,7 @@ describe('the ruling watch waits out an agent usage limit', () => {
     let polls = 0
     const watch: RulingWatch = {
       deps,
+      fetchPrForBranch: scene.fetchPrForBranch ?? (() => ({ number: WAIT_PR, state: deps.fetchPrState(WAIT_PR) })),
       pollMs: 1,
       now: () => clock,
       sleep: async (ms) => {
@@ -2045,10 +2087,84 @@ describe('the ruling watch waits out an agent usage limit', () => {
     return { result, claims, sleeps, narrated, rulingReads: () => rulingReads, scene }
   }
 
+  test.each([
+    { reset: (NOW + SEVEN_HOURS) / 1000, wait: SEVEN_HOURS + 5_000 },
+    { reset: NOW / 1000 - 1, wait: 4_000 },
+    { reset: NOW / 1000 - 10, wait: 0 },
+    { reset: null, wait: RATE_LIMIT_FALLBACK_WAIT_MS }
+  ])('a forge rate limit with reset $reset resumes at the end of its wait', async ({ reset, wait }) => {
+    const run = await watchLimit(engineRateLimitPauseDetail('GraphQL', reset))
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+    expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${WAIT_PR}-rate-limit-reset` }])
+    expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBe(wait)
+    expect(Math.max(0, ...run.sleeps)).toBeLessThanOrEqual(USAGE_LIMIT_WAIT_SLICE_MS)
+    expect(run.narrated).toEqual([
+      `GitHub rate limit: waiting until ${new Date(NOW + wait).toISOString()} before resuming`
+    ])
+    expect(run.rulingReads()).toBe(0)
+  })
+
+  test('a cancel during a forge rate-limit wait ends it within one slice', async () => {
+    const run = await watchLimit(engineRateLimitPauseDetail('REST', null), {
+      onSleep: (scene) => {
+        scene.resolution = { decision: 'cancel' } as ResolutionRecord
+      }
+    })
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.sleeps).toEqual([USAGE_LIMIT_WAIT_SLICE_MS])
+    expect(run.claims).toEqual([])
+  })
+
+  test.each([null, WAIT_PR])('a cancel interrupts a pending rate-limit PR read for %p', async (prNumber) => {
+    let pending: AbortSignal | undefined
+    const prRead = (_ref: string | number, signal: AbortSignal): Promise<never> =>
+      new Promise(() => {
+        pending = signal
+      })
+    const run = await watchLimit(engineRateLimitPauseDetail('REST', NOW / 1000 - 10), {
+      prNumber,
+      fetchPrForBranch: prRead,
+      onSleep: (scene) => {
+        if (pending) scene.resolution = { decision: 'cancel' } as ResolutionRecord
+      }
+    })
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.sleeps).toEqual([USAGE_LIMIT_WAIT_SLICE_MS])
+    expect(pending?.aborted).toBe(true)
+    expect(run.claims).toEqual([])
+  })
+
+  test.each(['MERGED', 'CLOSED'] as const)('a %s pull request ends a forge rate-limit wait', async (state) => {
+    const run = await watchLimit(engineRateLimitPauseDetail('REST', (NOW + SEVEN_HOURS) / 1000), {
+      prState: [state]
+    })
+    expect(run.result).toEqual({ kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr: WAIT_PR })
+    expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBeLessThan(SEVEN_HOURS)
+    expect(run.claims).toEqual([])
+  })
+
+  test.each(['MERGED', 'CLOSED'] as const)(
+    'discovers a %s pull request after initial discovery failed',
+    async (state) => {
+      let lookups = 0
+      const run = await watchLimit(engineRateLimitPauseDetail('REST', null), {
+        prNumber: null,
+        fetchPrForBranch: (branch) => {
+          expect(branch).toBe(`task/issue-${WAIT_TASK}`)
+          if (++lookups === 1) throw new Error('API rate limit exceeded')
+          return { number: WAIT_PR, state }
+        }
+      })
+      expect(lookups).toBe(2)
+      expect(run.result).toEqual({ kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr: WAIT_PR })
+      expect(run.claims).toEqual([])
+    }
+  )
+
   // The watch keeps no count; the repeat across one run is proved in the fault-injection suite.
   for (const agent of ['claude', 'codex'] as const)
     test(`${agent}: a reset seven hours out is waited out and resumed by the driver`, async () => {
-      const run = await watchUsage(await detailOf(agent, NOW + SEVEN_HOURS))
+      const run = await watchLimit(await detailOf(agent, NOW + SEVEN_HOURS))
       expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
       expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${WAIT_PR}-usage-limit-reset` }])
       // The wait ran to the reset plus its slack, in slices, and read no ruling.
@@ -2058,13 +2174,13 @@ describe('the ruling watch waits out an agent usage limit', () => {
     })
 
   test('a reset in the past resumes after the slack alone', async () => {
-    const run = await watchUsage(await detailOf('claude', NOW - 60_000))
+    const run = await watchLimit(await detailOf('claude', NOW - 60_000))
     expect(run.result.kind).toBe('recovered')
     expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBe(5_000)
   })
 
   test('a pause with no reset claims nothing and waits for a ruling or a cancel', async () => {
-    const run = await watchUsage(await detailOf('codex', null))
+    const run = await watchLimit(await detailOf('codex', null))
     expect(run.result).toEqual({ kind: 'stopped' })
     expect(run.claims).toEqual([])
     expect(run.narrated.some((line) => line.includes('no valid reset time'))).toBe(true)
@@ -2074,13 +2190,13 @@ describe('the ruling watch waits out an agent usage limit', () => {
 
   test('a reset the detail records as no date claims nothing', async () => {
     const detail = (await detailOf('claude', NOW + 1000)).replace(/, at \d{4}-[^;]+;/, ', at not-a-date;')
-    const run = await watchUsage(detail)
+    const run = await watchLimit(detail)
     expect(run.result).toEqual({ kind: 'stopped' })
     expect(run.claims).toEqual([])
   })
 
   test('a cancel written during the wait ends it within one slice and claims nothing', async () => {
-    const run = await watchUsage(await detailOf('claude', NOW + SEVEN_HOURS), {
+    const run = await watchLimit(await detailOf('claude', NOW + SEVEN_HOURS), {
       onSleep: (scene) => {
         scene.resolution = { decision: 'cancel' } as ResolutionRecord
       }
@@ -2091,20 +2207,20 @@ describe('the ruling watch waits out an agent usage limit', () => {
   })
 
   test('a merged pull request ends the wait with no claim', async () => {
-    const run = await watchUsage(await detailOf('claude', NOW + SEVEN_HOURS), { prState: ['OPEN', 'MERGED'] })
+    const run = await watchLimit(await detailOf('claude', NOW + SEVEN_HOURS), { prState: ['OPEN', 'MERGED'] })
     expect(run.result).toEqual({ kind: 'ended', state: 'merged', pr: WAIT_PR })
     expect(run.claims).toEqual([])
     expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBeLessThan(SEVEN_HOURS)
   })
 
   test('a pull request closed just before the claim is seen at the claim, which is then not taken', async () => {
-    const run = await watchUsage(await detailOf('claude', NOW + 1000), { prState: ['CLOSED'] })
+    const run = await watchLimit(await detailOf('claude', NOW + 1000), { prState: ['CLOSED'] })
     expect(run.result).toEqual({ kind: 'ended', state: 'closed', pr: WAIT_PR })
     expect(run.claims).toEqual([])
   })
 
   test('a pull request state that cannot be read never lets the claim through', async () => {
-    const run = await watchUsage(await detailOf('claude', NOW + 1000), {
+    const run = await watchLimit(await detailOf('claude', NOW + 1000), {
       prState: [new Error('the forge is down'), new Error('the forge is down'), 'OPEN']
     })
     expect(run.result.kind).toBe('recovered')
@@ -2113,7 +2229,7 @@ describe('the ruling watch waits out an agent usage limit', () => {
   })
 
   test('a resolution that cannot be read never lets the claim through', async () => {
-    const run = await watchUsage(await detailOf('claude', NOW + 1000), { resolutionReadFails: 5 })
+    const run = await watchLimit(await detailOf('claude', NOW + 1000), { resolutionReadFails: 5 })
     expect(run.result.kind).toBe('recovered')
     expect(run.claims).toHaveLength(1)
     // Every failed read came before the one claim.
@@ -2121,14 +2237,14 @@ describe('the ruling watch waits out an agent usage limit', () => {
   })
 
   test('a claim that stored its resolution and then failed is read back, not claimed again', async () => {
-    const run = await watchUsage(await detailOf('claude', NOW + 1000), { claimFailsAfterStoring: 1 })
+    const run = await watchLimit(await detailOf('claude', NOW + 1000), { claimFailsAfterStoring: 1 })
     expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
     expect(run.claims).toHaveLength(1)
     expect(run.narrated.some((line) => line.startsWith('claiming the resolution failed'))).toBe(true)
   })
 
   test('a resolution another claimant recorded before the claim ends the wait as consumed', async () => {
-    const run = await watchUsage(await detailOf('claude', NOW + 1000), {
+    const run = await watchLimit(await detailOf('claude', NOW + 1000), {
       onSleep: (scene) => {
         scene.resolution = {
           decision: 'resume',

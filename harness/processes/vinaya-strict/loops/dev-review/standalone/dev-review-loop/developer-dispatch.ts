@@ -75,6 +75,7 @@ import { sh } from './gate-reading.js'
 import { decideStop } from './stop-decision.js'
 import {
   type ForgeComment,
+  readRestCommentRows,
   isForgeReadOversize,
   readIssueComments
 } from '@harness/kernel/adapters/code-host/github/forge-read.js'
@@ -312,6 +313,43 @@ export function fetchRulingText(rulingId: string): string | null {
 export function fetchRulingKind(rulingId: string): ReturnType<typeof principalRulingKindById> {
   const comments = fetchRulingComments(rulingId, 'fetchRulingKind')
   return comments === null ? null : principalRulingKindById(comments, principalAllowlist(), rulingId)
+}
+
+/** Authenticates a ruling bound to one pause raised without an ordinal snapshot. */
+export function rulingNamesEscalation(
+  rulingId: string,
+  author: string,
+  task: number,
+  pr: number | null,
+  escalationId: string,
+  readComments = readRestCommentRows,
+  readAllowlist = principalAllowlist
+): boolean {
+  const identity = parseRulingIdentity(rulingId)
+  if (identity === null || identity.target !== (pr === null ? 'issue' : 'pr') || identity.ref !== (pr ?? task))
+    return false
+  const allowlist = readAllowlist()
+  // Issue and pull-request conversation comments use the same REST endpoint.
+  const comments = readComments(identity.ref)
+  const matches = comments.filter((comment) => {
+    const login = comment.user?.login
+    const marker = parseRulingMarker(comment.body?.split('\n')[0] ?? '')
+    return (
+      login !== undefined &&
+      isPrincipal(login, allowlist) &&
+      marker?.ref === identity.ref &&
+      marker.ordinal === identity.ordinal
+    )
+  })
+  const match = matches[0]
+  return (
+    matches.length === 1 &&
+    match?.user?.login === author &&
+    match.body
+      ?.split(/\r?\n/)
+      .slice(1)
+      .some((line) => line.trim() === `Escalation: ${escalationId}`) === true
+  )
 }
 
 function fetchRulingComments(rulingId: string, caller: string): MarkerComment[] | null {

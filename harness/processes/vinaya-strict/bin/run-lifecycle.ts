@@ -1,6 +1,7 @@
 import { nextRoundNumber, type ReconstructedJournal } from '../tools/dev-review-policy/journal-reconstruction'
 import type { LoopState } from '../tools/dev-review-policy/types'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { Database } from 'bun:sqlite'
 import {
   accessSync,
@@ -116,8 +117,11 @@ import {
 import {
   isUsageLimitPauseDetail,
   isGitHubRateLimitError,
+  isRateLimitPauseDetail,
   engineUsageLimitWaitMs,
+  engineRateLimitWaitMs,
   MAX_INFRASTRUCTURE_RETRIES,
+  rateLimitResetFromDetail,
   usageLimitResetFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { crossRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
@@ -647,6 +651,13 @@ export const abortableSleep = (ms: number, stop: AbortSignal): Promise<void> =>
 
 export interface RulingWatch {
   deps: ResumeDeps
+  /** The task's bound GitHub repository, in owner/name form. */
+  rateLimitRepository?: string
+  /** Finds the task's pull request across all states for a rate-limit pause. */
+  fetchPrForBranch?: (
+    branch: string,
+    signal: AbortSignal
+  ) => RateLimitPullRequest | null | Promise<RateLimitPullRequest | null>
   /** How long to wait between two reads of the forge. */
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
@@ -657,6 +668,52 @@ export interface RulingWatch {
    * policy) is continued by the watch as the driver's own, with no ruling, within the task's automatic recovery budget.
    */
   inputRecovery?: boolean
+}
+
+type RateLimitPullRequest = { number: number; state: PrOpenState }
+const execFileAsync = promisify(execFile)
+
+export async function readRateLimitBranchPr(
+  branch: string,
+  repository: string,
+  signal: AbortSignal,
+  run: (
+    file: string,
+    args: string[],
+    options: { signal: AbortSignal; timeout: number }
+  ) => Promise<{ stdout: string }> = execFileAsync
+): Promise<RateLimitPullRequest | null> {
+  const options = { signal, timeout: USAGE_LIMIT_WAIT_SLICE_MS }
+  const { stdout: metadata } = await run('gh', ['api', '--hostname', 'github.com', `repos/${repository}`], options)
+  const base = (JSON.parse(metadata) as { default_branch?: unknown }).default_branch
+  if (typeof base !== 'string' || base === '') throw new Error('the task repository reports no default branch')
+  const { stdout } = await run(
+    'gh',
+    [
+      'pr',
+      'list',
+      '--repo',
+      `github.com/${repository}`,
+      '--head',
+      branch,
+      '--base',
+      base,
+      '--state',
+      'all',
+      '--json',
+      'number,state,headRefName,baseRefName,isCrossRepository'
+    ],
+    options
+  )
+  const pulls = JSON.parse(stdout) as (RateLimitPullRequest & {
+    headRefName: string
+    baseRefName: string
+    isCrossRepository: boolean
+  })[]
+  const own = pulls.filter(
+    (pr) => pr.headRefName === branch && pr.baseRefName === base && pr.isCrossRepository === false
+  )
+  return own.find((pr) => pr.state === 'OPEN') ?? own[0] ?? null
 }
 
 export type WatchResult =
@@ -706,11 +763,9 @@ const authenticatedFromOrdinal = (held: PauseState, task: number, ordinal: numbe
  * on the next poll; it never ends the watch. A claim whose call failed after recording its resolution is still the
  * watch's own: a resume resolution holding the author and source the watch passed to it ends the watch as ruled.
  *
- * A pause for an agent's usage limit that records a reset is the one exception that needs no ruling: the watch
- * sleeps to the recorded reset however far away it is and however often the limit recurs, then claims the resolution
- * as the runner's own (`driver-self`, which advances no ruling ordinal) — unless a cancel or another resolution was
- * recorded, or the pull request was merged or closed, meanwhile. With no valid reset recorded it waits for a ruling
- * like any other pause.
+ * A pause for a forge rate limit or an agent's usage limit with a reset is waited out however often it recurs.
+ * The watch claims the resolution as the runner's own (`driver-self`) unless cancelled, consumed or the pull
+ * request ends. Without a usable reset, a forge rate limit takes the fallback wait and a usage limit waits for a ruling.
  */
 export async function watchForRuling(
   root: string,
@@ -722,6 +777,9 @@ export async function watchForRuling(
   const { deps } = watch
   const held = deps.readPauseState(root, task)
   if (held === null) return { kind: 'stopped' }
+  const isRateLimit = isRateLimitPauseDetail(held.detail)
+  if (isRateLimit && held.escalationId === undefined)
+    return { kind: 'refused', message: 'the forge rate-limit pause has no durable escalation to resolve' }
   const escalationId = escalationIdOf(held)
   const tolerate = <T>(read: () => T, fallback: T): T => {
     try {
@@ -732,17 +790,26 @@ export async function watchForRuling(
     }
   }
   const isUsageLimit = isUsageLimitPauseDetail(held.detail)
-  const waitMs = isUsageLimit
-    ? engineUsageLimitWaitMs(usageLimitResetFromDetail(held.detail), (watch.now ?? Date.now)())
-    : null
+  const now = watch.now ?? Date.now
+  let rateLimitDeadline: number | null = null
+  let waitMs: number | null = null
+  if (isRateLimit) {
+    const started = now()
+    waitMs = engineRateLimitWaitMs(rateLimitResetFromDetail(held.detail), started)
+    rateLimitDeadline = started + waitMs
+    narrate(`GitHub rate limit: waiting until ${new Date(rateLimitDeadline).toISOString()} before resuming`)
+  } else if (isUsageLimit) {
+    waitMs = engineUsageLimitWaitMs(usageLimitResetFromDetail(held.detail), (watch.now ?? Date.now)())
+  }
   if (isUsageLimit && waitMs === null)
     narrate('the usage limit pause records no valid reset time; it stays until a ruling or a cancel')
   if (waitMs !== null) {
-    narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
+    if (isUsageLimit) narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
     const escalationPr = escalationPrOf(held)
+    const resumeTag = isRateLimit ? 'rate-limit-reset' : 'usage-limit-reset'
     const authority = {
       authenticatedBy: 'driver-self',
-      authenticatedFrom: `${escalationPr ?? `issue-${task}`}-usage-limit-reset`
+      authenticatedFrom: `${escalationPr ?? `issue-${task}`}-${resumeTag}`
     }
     // A resolution read that fails is no evidence that none is held: it never lets the watch claim.
     const readResolutionNow = (): { read: true; record: ResolutionRecord | null } | { read: false } => {
@@ -755,28 +822,75 @@ export async function watchForRuling(
         return { read: false }
       }
     }
-    const pullRequestNow = (): number | null =>
-      tolerate(() => deps.readPauseState(root, task)?.prNumber ?? held.prNumber, held.prNumber)
+    let observedPr = held.prNumber
+    const rateLimitRepository = (): string => {
+      if (!watch.rateLimitRepository) throw new Error('the rate-limit watch has no bound repository')
+      return watch.rateLimitRepository
+    }
     // The pull request's state, or null when it could not be read: an unread state never lets the watch claim.
-    const prStateNow = (): PrOpenState | null => {
-      const pr = pullRequestNow()
-      if (pr === null) return 'OPEN'
+    const prStateNow = (signal: AbortSignal): PrOpenState | null | Promise<PrOpenState> => {
       try {
-        return deps.fetchPrState(pr)
+        if (!isRateLimit) {
+          const readPrNumber = () => deps.readPauseState(root, task)?.prNumber ?? held.prNumber
+          observedPr = tolerate(readPrNumber, held.prNumber) ?? observedPr
+          return observedPr === null ? 'OPEN' : deps.fetchPrState(observedPr)
+        }
+        // The recorded number binds the resolution. Only branch discovery verifies the PR that gates recovery.
+        const found = watch.fetchPrForBranch
+          ? watch.fetchPrForBranch(held.branch, signal)
+          : readRateLimitBranchPr(held.branch, rateLimitRepository(), signal)
+        const observe = (pr: RateLimitPullRequest | null): PrOpenState => {
+          observedPr = pr?.number ?? null
+          return pr?.state ?? 'OPEN'
+        }
+        return found instanceof Promise ? found.then(observe) : observe(found)
       } catch (error) {
         narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
         return null
       }
     }
+    const readPrWhileWatching = async (): Promise<PrOpenState | null | WatchResult> => {
+      const read = new AbortController()
+      try {
+        const state = prStateNow(read.signal)
+        if (!(state instanceof Promise)) return state
+        const result = state.catch((error) => {
+          if (!read.signal.aborted)
+            narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+          return null
+        })
+        while (!stop.aborted) {
+          const slice = new AbortController()
+          const woke = await Promise.race([
+            result,
+            watch.sleep(USAGE_LIMIT_WAIT_SLICE_MS, AbortSignal.any([stop, slice.signal])).then(() => undefined)
+          ])
+          slice.abort()
+          if (stop.aborted) break
+          const current = readResolutionNow()
+          if (current.read && current.record?.decision === 'cancel') return { kind: 'cancelled' }
+          if (current.read && current.record !== null) return { kind: 'consumed' }
+          if (woke !== undefined) return current.read ? woke : null
+        }
+        return { kind: 'stopped' }
+      } finally {
+        read.abort()
+      }
+    }
     const endedOf = (state: PrOpenState | null): WatchResult | null => {
       if (state !== 'MERGED' && state !== 'CLOSED') return null
-      const pr = pullRequestNow()
-      return pr === null ? null : { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr }
+      return observedPr === null
+        ? null
+        : { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr: observedPr }
     }
     // The wait is slept in slices, so a cancel written during it ends the wait within one slice, and the pull
     // request is read now and then so a merge or close ends it too.
     let sincePrRead = 0
-    for (let remaining = waitMs; remaining > 0; ) {
+    for (
+      let remaining = waitMs;
+      remaining > 0;
+      remaining = rateLimitDeadline === null ? remaining : rateLimitDeadline - now()
+    ) {
       const slice = Math.min(remaining, USAGE_LIMIT_WAIT_SLICE_MS)
       await watch.sleep(slice, stop)
       if (stop.aborted) return { kind: 'stopped' }
@@ -787,7 +901,9 @@ export async function watchForRuling(
       if (sliced.read && sliced.record !== null) return { kind: 'consumed' }
       if (sincePrRead >= RULING_FORGE_WAIT_CEILING_MS) {
         sincePrRead = 0
-        const ended = endedOf(prStateNow())
+        const state = await readPrWhileWatching()
+        if (state !== null && typeof state === 'object') return state
+        const ended = endedOf(state)
         if (ended !== null) return ended
       }
     }
@@ -805,7 +921,8 @@ export async function watchForRuling(
         )
           return { kind: 'recovered', escalationId }
         if (record !== null) return { kind: 'consumed' }
-        const state = prStateNow()
+        const state = await readPrWhileWatching()
+        if (state !== null && typeof state === 'object') return state
         const ended = endedOf(state)
         if (ended !== null) return ended
         if (state === 'OPEN') {
@@ -820,17 +937,19 @@ export async function watchForRuling(
             )
             return { kind: 'recovered', escalationId }
           } catch (error) {
-            if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
+            if (error instanceof ReplayedResolutionError)
+              return isRateLimit && error.existing?.decision === 'cancel' ? { kind: 'cancelled' } : { kind: 'consumed' }
             if (error instanceof WrongTargetResolutionError) return { kind: 'refused', message: error.message }
             // A resume that asks no Principal for anything has nothing to authenticate when the record is missing.
-            if (error instanceof StaleEscalationError) return { kind: 'recovered', escalationId }
+            if (error instanceof StaleEscalationError)
+              return isRateLimit ? { kind: 'refused', message: error.message } : { kind: 'recovered', escalationId }
             narrate(
               `claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; reading it again`
             )
           }
         }
       }
-      await watch.sleep(watch.pollMs, stop)
+      await watch.sleep(isRateLimit ? Math.min(watch.pollMs, USAGE_LIMIT_WAIT_SLICE_MS) : watch.pollMs, stop)
     }
     return { kind: 'stopped' }
   }

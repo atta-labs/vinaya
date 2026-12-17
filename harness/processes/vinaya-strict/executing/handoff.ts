@@ -13,6 +13,7 @@ import {
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
+  isRateLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   spendsInfrastructureRetry
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
@@ -63,7 +64,7 @@ export interface HandoffRun {
   /** The run's checkpoint generation, when it can be named; absent, the accepted result carries none. */
   generation?: () => number | null
   /** The pull request open for the branch, or null while none is. */
-  prNumber: () => number | null
+  prNumber: (detail: string) => number | null
   /** The input versions read when the pause is raised; may throw, in which case no escalation record is written. */
   versions: () => InputVersions
   /** Halts the run through its run control. */
@@ -173,7 +174,7 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       if (done !== null) return { ...done, repeated: true }
       const round = run.round()
       const head = run.head()
-      const pr = run.prNumber()
+      const pr = run.prNumber(request.detail)
       let generation: number | null = null
       try {
         generation = run.generation?.() ?? null
@@ -196,12 +197,15 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       const infrastructureRetries = spends ? prior + 1 : prior
       let escalation: EscalationRecord | null = null
       let rulingOrdinal: number | undefined
+      const automaticRateLimit = isRateLimitPauseDetail(request.detail)
       // The records come first, escalation then pause, before anything is posted. A ruling resolves only an
       // escalation that has its record, and the versions it binds are forge reads, so a failed attempt is retried
       // before the pause goes ahead without one, and the failure is reported rather than dropped.
       for (let attempt = 1; escalation === null && attempt <= ESCALATION_RECORD_ATTEMPTS; attempt++) {
         try {
-          const versions = run.versions()
+          const versions = automaticRateLimit
+            ? { briefHash: null, objectivesVersion: null, rulingOrdinal: 0, policyDigest: 'unknown' }
+            : run.versions()
           rulingOrdinal = versions.rulingOrdinal
           escalation = deps.writeEscalationRecord({
             task: run.task,
@@ -214,6 +218,7 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
             reason: request.reason,
             detail: request.detail,
             evidence: request.evidence,
+            automaticRateLimit,
             ...versions
           })
         } catch (error) {
@@ -264,6 +269,10 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
           runner: 'vinaya-engine' as const,
           resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, 'vinaya-engine', run.effort)
         }
+        const commentDetail =
+          automaticRateLimit && escalation !== null
+            ? `${request.detail}. To cancel by Principal ruling, include a line reading Escalation: ${escalation.escalationId}`
+            : request.detail
         const posted =
           pr === null
             ? deps.postIssuePauseComment(
@@ -271,11 +280,11 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
                 run.branch,
                 round,
                 request.reason,
-                request.detail,
+                commentDetail,
                 invocation,
                 escalation?.rulingOrdinal ?? rulingOrdinal
               )
-            : deps.postPauseComment(run.task, round, head, pr, request.reason, request.detail, invocation)
+            : deps.postPauseComment(run.task, round, head, pr, request.reason, commentDetail, invocation)
         commentPosted = posted.posted
         const retried = commentRetryEvent(loopId, round, posted)
         if (retried !== null) deps.log(retried)

@@ -54,6 +54,7 @@ import {
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 import { abortableSleep, liveResumeDeps, type ResumeDeps, type RulingWatch } from '../bin/run-lifecycle'
 import { cancelDevReviewLoop, taskFromPrBody } from '../loops/dev-review/standalone/dev-review-loop'
+import { rulingNamesEscalation } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import {
   drainLogSink,
   LOG_FOLDER_ONLY_ENV,
@@ -809,6 +810,7 @@ async function drive(
     const control = createRunControl()
     legControl = control
     const options: EngineRunOptions = {
+      rateLimitReader: () => '{}',
       args,
       process: PROCESS,
       repoRoot: repo,
@@ -1076,6 +1078,31 @@ async function drive(
       fetchNewestIssueRulingOrdinal: cancelRuling.ordinal,
       cancelDevReviewLoop: (input) =>
         cancelDevReviewLoop(input, {
+          resolveEscalation: (task, escalationId, pr, decision, author, from) =>
+            resolveEscalation(
+              task,
+              escalationId,
+              pr,
+              decision,
+              author,
+              from,
+              controlStore,
+              (ruling, login, task, pr, escalationId) =>
+                rulingNamesEscalation(
+                  ruling,
+                  login,
+                  task,
+                  pr,
+                  escalationId,
+                  () => [
+                    {
+                      body: `<!-- vinaya:principal:ruling:${pr ?? task}-1 -->\nCancel it.\nEscalation: ${escalationId}`,
+                      user: { login: 'principal' }
+                    }
+                  ],
+                  () => ['principal']
+                )
+            ),
           fetchPrBody: forge.prBody.bind(null, PR),
           taskFromPrBody,
           readPauseState,
