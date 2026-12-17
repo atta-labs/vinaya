@@ -35,6 +35,7 @@ import { resolveHead } from '../standalone/dev-review-loop/gate-reading.js'
 import type { LoopDeps } from '../standalone/dev-review-loop.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
 import { devToolError, type DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
+import { isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
 import { createDeveloperDevToolContext, type DeveloperDevToolDeps } from './developer-dev-tools-context.js'
 import { createFetchDocumentationTool } from '@harness/kernel/tools/fetch-documentation.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
@@ -541,15 +542,20 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     }
     if (!push.hook) throw new Error(`task branch push failed outside the pre-push hook: ${push.refusal}`)
     state.lastPushRefusal = push.refusal
+    // The hook's own text decides it: a refusal that carries the code host's rate-limit wording waits for the reset
+    // and is never counted against the Developer; any other refusal keeps its fix-and-retry disposition.
+    const rateLimited = isGithubRateLimitError(push.refusal)
     return {
       ok: false as const,
       error: devToolError(
         'policy_refusal',
-        'same_attempt',
+        rateLimited ? 'after_reset' : 'same_attempt',
         'not_committed',
         'pre-push-hook',
         push.refusal,
-        'Fix what the pre-push hook refused, then call publish_changes again.'
+        rateLimited
+          ? "The pre-push hook was refused by the code host's rate limit. The push waits for the rate limit to reset; report it as blocked with tooling_unavailable."
+          : 'Fix what the pre-push hook refused, then call publish_changes again.'
       )
     }
   }
