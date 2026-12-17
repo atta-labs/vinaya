@@ -1870,6 +1870,7 @@ export function prepareDetachedEngineSource(
 }
 
 export const ENGINE_REPLACE_EXIT = 75
+export const ENGINE_STARTUP_RATE_LIMIT_EXIT = 76
 
 /** The watch decision that belongs to one checkpoint, including a recovery with no escalation record. */
 export interface EngineContinuation {
@@ -2020,9 +2021,15 @@ export interface SuperviseResult {
 
 export interface SuperviseDeps {
   /** Launches one fresh child with the run's own arguments; may throw. */
-  spawnChild: () => SupervisedChild
+  spawnChild: (retryingStartup: boolean) => SupervisedChild
   /** Checks the trusted source and prepares a fresh child before a continuation can run. */
   prepareChild?: (replacing: boolean) => boolean | Promise<boolean>
+  startupRateLimit?: {
+    readReset: (signal: AbortSignal) => number | null | Promise<number | null>
+    signal: AbortSignal
+    sleep?: typeof abortableSleep
+    now?: () => number
+  }
   /** The retries the task has spent (pauses and restarts alike); `null` when unreadable. */
   readBudget: () => number | null
   /** Spends one restart durably and returns the new count; throws when it cannot. */
@@ -2051,6 +2058,31 @@ export interface SuperviseDeps {
 export const childCrashed = (exit: ChildExit): boolean =>
   exit.signal !== null || (exit.code !== 0 && exit.code !== 1 && exit.code !== 2)
 
+async function waitForStartupRateLimit(deps: SuperviseDeps): Promise<boolean> {
+  const wait = deps.startupRateLimit
+  const signal = wait?.signal ?? new AbortController().signal
+  const cancelled = (): boolean => signal.aborted || deps.cancelled()
+  if (cancelled()) return false
+  let reset: number | null = null
+  try {
+    reset = (await wait?.readReset(signal)) ?? null
+  } catch {
+    // No usable rate-limit read means the fixed fallback wait applies.
+  }
+  if (cancelled()) return false
+  const now = wait?.now ?? Date.now
+  const sleep = wait?.sleep ?? abortableSleep
+  const started = now()
+  const deadline = started + engineRateLimitWaitMs(reset, started)
+  deps.narrate(
+    `GitHub rate limit at Engine startup: waiting until ${new Date(deadline).toISOString()} before restarting`
+  )
+  // The signal wakes the timer and each slice also checks for a durable task cancel.
+  for (let remaining = deadline - now(); remaining > 0 && !cancelled(); remaining = deadline - now())
+    await sleep(Math.min(remaining, USAGE_LIMIT_WAIT_SLICE_MS), signal)
+  return !cancelled()
+}
+
 /**
  * Keeps one Engine child alive for the task. A child that ends on its own terms ends supervision; one that crashed
  * is fenced, its driver lock released, and one fresh child is started from the same checkpoint — each restart spent
@@ -2062,9 +2094,9 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
   let restarts = 0
   let cause = ''
   let replacing = false
-  const launch = (): SupervisedChild | null => {
+  const launch = (retryingStartup = false): SupervisedChild | null => {
     try {
-      return deps.spawnChild()
+      return deps.spawnChild(retryingStartup)
     } catch (error) {
       cause = `the launch failed: ${error instanceof Error ? error.message : String(error)}`
       deps.narrate(cause)
@@ -2094,6 +2126,12 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
       )
     }
   }
+  const checkForeignDriver = (deadPid: number | null): SuperviseResult | null => {
+    const foreign = deps.liveDriver(deadPid)
+    return foreign === null
+      ? null
+      : stop('foreign_driver', 1, `another driver (pid ${foreign.pid}) holds the task; the dead child is not restarted`)
+  }
   const initialRefusal = await prepare()
   if (initialRefusal !== null) return initialRefusal
   if (replacing && deps.cancelled()) return stop('cancelled', 130)
@@ -2114,13 +2152,22 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
         deps.narrate(message)
       }
       if (replacing && exit.launchError !== undefined) return stop('refresh_failed', 2, exit.launchError)
-      if (deps.prepareChild && exit.signal === null && exit.code === ENGINE_REPLACE_EXIT) {
+      const sourceReplacement =
+        deps.prepareChild !== undefined && exit.signal === null && exit.code === ENGINE_REPLACE_EXIT
+      const startupRateLimit = exit.signal === null && exit.code === ENGINE_STARTUP_RATE_LIMIT_EXIT
+      if (sourceReplacement || startupRateLimit) {
         if (deps.cancelled()) return stop('cancelled', 130)
-        replacing = true
+        if (startupRateLimit) {
+          if (!(await waitForStartupRateLimit(deps))) return stop('cancelled', 130)
+          const foreign = checkForeignDriver(deadPid)
+          if (foreign !== null) return foreign
+        }
+        replacing ||= sourceReplacement
         const refusal = await prepare()
         if (refusal !== null) return refusal
-        if (deps.cancelled()) return stop('cancelled', 130)
-        child = launch()
+        if (deps.cancelled() || (startupRateLimit && deps.startupRateLimit?.signal.aborted))
+          return stop('cancelled', 130)
+        child = launch(startupRateLimit)
         continue
       }
       replacing = false
@@ -2148,13 +2195,8 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
     if (deps.cancelled()) return stop('cancelled', 130)
     if (deps.completed !== undefined && (await deps.completed()))
       return stop('finished', 0, 'the task already completed; the lost child is not restarted')
-    const foreign = deps.liveDriver(deadPid)
-    if (foreign !== null)
-      return stop(
-        'foreign_driver',
-        1,
-        `another driver (pid ${foreign.pid}) holds the task; the dead child is not restarted`
-      )
+    const foreign = checkForeignDriver(deadPid)
+    if (foreign !== null) return foreign
     const spent = deps.readBudget()
     if (spent === null)
       return stop(

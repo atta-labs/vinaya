@@ -16,7 +16,7 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
 import { createStageNarrator, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
-import { ENGINE_REPLACE_EXIT } from '../bin/run-lifecycle'
+import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
   runV2,
@@ -188,10 +188,22 @@ import {
   type EngineArgs,
   withLoadedFlow,
   childArgv,
+  engineRejectionExitCode,
   superviseLive,
   selfHostedSourceOrigin,
   withReservedEngineChild
 } from '../bin/run-engine'
+
+test('only a supervised child rejected on a rate limit at startup gets the startup exit code', () => {
+  const graphql = Object.assign(new Error('Command failed: gh issue view'), {
+    stderr: Buffer.from('GraphQL: API rate limit already exceeded for user ID 1.')
+  })
+  const rest = new Error('gh: API rate limit exceeded (HTTP 403)')
+  expect(engineRejectionExitCode(graphql, true)).toBe(ENGINE_STARTUP_RATE_LIMIT_EXIT)
+  expect(engineRejectionExitCode(rest, true)).toBe(ENGINE_STARTUP_RATE_LIMIT_EXIT)
+  expect(engineRejectionExitCode(rest, false)).toBe(1)
+  expect(engineRejectionExitCode(new Error('gh: Not Found (HTTP 404)'), true)).toBe(1)
+})
 
 test('self-hosted source admission binds legacy checkpoints to their controller repository', () => {
   const runtime = fixtureDir('legacy-source-origin-')

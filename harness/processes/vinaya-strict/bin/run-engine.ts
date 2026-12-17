@@ -14,7 +14,7 @@ import { governedPrePushHook, TRACKED_HOOK_DIR } from '../integration/artifacts'
 import { detectVendoredVinaya } from '../tools/self-host'
 import { Database } from 'bun:sqlite'
 import type { RoleName } from '@harness/kernel/adapters/agents/manifest'
-import { execFileSync, spawn as spawnProcess } from 'node:child_process'
+import { execFile, execFileSync, spawn as spawnProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -31,6 +31,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { promisify } from 'node:util'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import {
   type ControlStoreDeps,
@@ -83,6 +84,7 @@ import {
 import {
   DispatchUsageLimit,
   engineRateLimitPauseDetail,
+  isGitHubRateLimitError,
   isRateLimitPauseDetail,
   isUsageLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
@@ -213,6 +215,7 @@ import {
   type DetachedEngineSource,
   currentRunGeneration,
   ENGINE_REPLACE_EXIT,
+  ENGINE_STARTUP_RATE_LIMIT_EXIT,
   type EngineContinuation,
   type EngineReentry,
   liveResumeDeps,
@@ -4825,6 +4828,7 @@ async function runLive(
     revision?: string
     source?: EngineLifecycleOptions['source']
     publicationOrigin?: string
+    onRunStarted?: () => void
   } = {}
 ): Promise<number> {
   if (loaded.flowKey === 'v2') {
@@ -5055,6 +5059,7 @@ async function runLive(
     policy: () => taskInput.reviewPolicy?.() ?? reviewPolicyForLoop(),
     lastPushRefusal: () => liveContext.state.lastPushRefusal
   })
+  opts.onRunStarted?.()
   const result = await runEngine({
     args,
     process: loaded,
@@ -5409,6 +5414,14 @@ export function childArgv(args: EngineArgs): string[] {
   ]
 }
 
+const execFileAsync = promisify(execFile)
+
+async function readStartupRateLimitReset(signal: AbortSignal): Promise<number | null> {
+  const { stdout } = await execFileAsync('gh', ['api', 'rate_limit'], { signal, timeout: 30_000 })
+  const read = (): string => stdout
+  return readRateLimitReset('GraphQL', read) ?? readRateLimitReset('REST', read)
+}
+
 /**
  * Supervises the Engine for one flow v2 task: the run executes in a child process, in a group of its own, and a
  * child that crashes is replaced by a fresh one that continues from the checkpoint the first left. The recovery
@@ -5434,8 +5447,10 @@ export async function superviseLive(
   }
   let signalled: 'SIGINT' | 'SIGTERM' | null = null
   let current: number | null = null
+  const shutdown = new AbortController()
   const stopSignals = onShutdownSignals((signal) => {
     signalled = signal
+    shutdown.abort()
     if (current !== null) {
       try {
         process.kill(-current, signal)
@@ -5445,6 +5460,7 @@ export async function superviseLive(
     }
   })
   let first = true
+  let by: EngineContinuation['by'] | undefined
   let revision: string | undefined
   let detached = null as DetachedEngineSource | null
   const source = opts.source
@@ -5508,8 +5524,9 @@ export async function superviseLive(
             }
           }
         : {}),
-      spawnChild: (): SupervisedChild => {
-        const by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
+      startupRateLimit: { readReset: readStartupRateLimitReset, signal: shutdown.signal },
+      spawnChild: (retryingStartup): SupervisedChild => {
+        if (!retryingStartup) by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
         first = false
         const script =
           detached && source ? join(detached.root, relative(source.root, resolve(initialScript))) : initialScript
@@ -5614,7 +5631,7 @@ export async function superviseLive(
   }
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+export async function main(argv: readonly string[], onChildRunStarted?: () => void): Promise<number> {
   // This process hosts the CLI's code without being the CLI: commands it runs as the CLI start the install's entry.
   // The install's entry: this checkout's source entry, or the package's `dist/index.js` when this runner is built.
   process.env[CLI_ENTRY_ENV] = cliEntryFor()
@@ -5648,7 +5665,10 @@ export async function main(argv: readonly string[]): Promise<number> {
               resumeBy: by,
               source: sourceFor(runtimeDir, continued.args.task)
             })
-          return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, { rulingsOwed: true })
+          return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, {
+            rulingsOwed: true,
+            ...(isChild && onChildRunStarted ? { onRunStarted: onChildRunStarted } : {})
+          })
         })(),
         tracePath: ''
       })
@@ -5702,6 +5722,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         revision,
         publicationOrigin: origin,
         rulingsOwed: by === 'principal',
+        ...(onChildRunStarted ? { onRunStarted: onChildRunStarted } : {}),
         source: {
           token,
           supervisor,
@@ -5716,18 +5737,30 @@ export async function main(argv: readonly string[]): Promise<number> {
     loaded,
     repoRoot,
     runtimeDir,
-    isChild && process.env[ENGINE_RULINGS_OWED_ENV] === '1' ? { rulingsOwed: true } : {}
+    isChild
+      ? {
+          rulingsOwed: process.env[ENGINE_RULINGS_OWED_ENV] === '1',
+          ...(onChildRunStarted ? { onRunStarted: onChildRunStarted } : {})
+        }
+      : {}
   )
+}
+
+export function engineRejectionExitCode(error: unknown, childStarting: boolean): number {
+  return childStarting && isGitHubRateLimitError(error) ? ENGINE_STARTUP_RATE_LIMIT_EXIT : 1
 }
 
 if (import.meta.main) {
   // The composition root: kernel code reads configuration through the provider this installs, before the run starts.
   installProcess(vinayaProcessIntegration, ['log', 'config', 'checks'])
-  main(process.argv.slice(2)).then(
+  let childStarting = process.env[ENGINE_CHILD_ENV] === '1'
+  main(process.argv.slice(2), () => {
+    childStarting = false
+  }).then(
     (code) => process.exit(code),
     (error) => {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
-      process.exit(1)
+      process.exit(engineRejectionExitCode(error, childStarting))
     }
   )
 }
