@@ -410,6 +410,22 @@ export type RefusalReceipt = {
   round?: number
 }
 
+/** The retry disposition of a refusal the code host's rate limit caused; it waits for the reset. */
+export const AFTER_RESET_DISPOSITION = 'after_reset'
+
+/** Whether the round's newest refusal is one the code host's rate limit caused. */
+export function newestRoundRefusalWaitsForReset(receipts: readonly RefusalReceipt[], round: number): boolean {
+  const refusals = receipts.filter((r) => r.round === round && r.kind !== 'tool_success')
+  // The hook's output can quote text the Developer wrote, so the waits in one round are bounded: past the cap the
+  // claim is no longer taken for the code host's limit and falls back to the refusal bound.
+  if (refusals.filter((r) => r.disposition === AFTER_RESET_DISPOSITION).length > MAX_RATE_LIMIT_WAITS_PER_ROUND)
+    return false
+  return refusals.at(-1)?.disposition === AFTER_RESET_DISPOSITION
+}
+
+/** The rate-limit refusals one review round takes before its blocker claim stops routing to the self-resuming wait. */
+export const MAX_RATE_LIMIT_WAITS_PER_ROUND = 20
+
 export const CONSECUTIVE_REFUSAL_LIMIT = 3
 export const TOTAL_REFUSAL_LIMIT = 20
 
@@ -423,6 +439,9 @@ export function tallyRefusals(receipts: readonly RefusalReceipt[]): RefusalTally
   for (const receipt of receipts) {
     if (seen.has(receipt.id)) continue
     seen.add(receipt.id)
+    // A refusal that waits for the code host's rate limit to reset is the host's, not the Developer's: it is neither
+    // a refusal nor a success, so it counts nothing and resets nothing.
+    if (receipt.disposition === AFTER_RESET_DISPOSITION) continue
     if (receipt.kind === 'tool_success') consecutive = 0
     else {
       consecutive += 1
@@ -446,7 +465,11 @@ export type BlockerObservation = 'confirmed' | 'unsupported' | 'unknown'
 /** The words that mark a blocker failure as an unsupported claim, not a malformed result. */
 export const UNSUPPORTED_BLOCKER_MARK = "is not supported by the controller's own observation"
 
-export type BlockerRoute = { route: 'pause' } | { route: 'recover' } | { route: 'refuse'; failure: string }
+export type BlockerRoute =
+  | { route: 'pause' }
+  | { route: 'recover' }
+  | { route: 'rate_limit' }
+  | { route: 'refuse'; failure: string }
 
 /**
  * Where a reported blocker goes. Dependency, conflict, preflight and test claims stand only on the controller's own
@@ -456,7 +479,7 @@ export type BlockerRoute = { route: 'pause' } | { route: 'recover' } | { route: 
 export function routeBlocker(
   kind: (typeof BLOCKER_KINDS)[number],
   observation: BlockerObservation,
-  facts: { capped: boolean; repairTried: boolean }
+  facts: { capped: boolean; repairTried: boolean; rateLimited?: boolean }
 ): BlockerRoute {
   const unsupported = (why: string): BlockerRoute => ({
     route: 'refuse',
@@ -466,6 +489,8 @@ export function routeBlocker(
     case 'destructive_unauthorized':
       return { route: 'pause' }
     case 'tooling_unavailable':
+      // The code host's rate limit is waited out by the driver, never a stop for the Principal.
+      if (!facts.capped && facts.rateLimited === true) return { route: 'rate_limit' }
       return facts.capped
         ? { route: 'pause' }
         : unsupported('retry the tool; the stop is for the Principal only once repeated refusals reach their cap')

@@ -1028,6 +1028,35 @@ describe('the controller generated-output control over a real repository', () =>
   })
 })
 
+describe('a refused push and the code host rate limit', () => {
+  const refusalOf = async (refusal: string) => {
+    const world = makeWorld()
+    world.pushResults.push({ ok: false, refusal, hook: true })
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const refused = await createLiveDeveloperContext(paramsFor(world, state)).publishChanges(HEADER)
+    expect(refused.ok).toBe(false)
+    return refused.ok ? null : refused.error
+  }
+
+  test('a hook output carrying the rate-limit wording waits for the reset', async () => {
+    const error = await refusalOf('(fail) check-coherence\nGraphQL: API rate limit exceeded for user ID 1234567.')
+    expect(error).toMatchObject({
+      errorClass: 'policy_refusal',
+      retryDisposition: 'after_reset',
+      effectState: 'not_committed',
+      check: 'pre-push-hook'
+    })
+    expect(error?.fix).toContain('rate limit to reset')
+  })
+
+  test('a hook output without it keeps its disposition and fix', async () => {
+    const error = await refusalOf('(fail) check-coherence: the plan names a file that does not exist')
+    expect(error).toMatchObject({ retryDisposition: 'same_attempt', effectState: 'not_committed' })
+    expect(error?.fix).toBe('Fix what the pre-push hook refused, then call publish_changes again.')
+  })
+})
+
 describe('a refused push', () => {
   test('leaves the work committed and unpushed, and the refusal is quoted in the next prompt', async () => {
     const world = makeWorld()
