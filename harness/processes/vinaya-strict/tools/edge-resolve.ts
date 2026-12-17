@@ -22,7 +22,7 @@ import { promisify } from 'node:util'
 import type { DispatchDependsOnFact } from './dispatch-gate'
 import { execErrorText } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
 import { deriveTrancheFromForge } from './task-contract/forge/derive-from-forge'
-import { buildBranchName, fetchForgeFacts } from './task-contract/forge/fetch-forge-facts'
+import { fetchForgeFacts } from './task-contract/forge/fetch-forge-facts'
 import { splitSlugQualifiedEdge } from './task-contract/forge/parse-rationale-deps'
 import { resolveTaskIssueRef } from './task-contract/forge/list-tasks'
 
@@ -95,7 +95,8 @@ type IssueStateJson = {
  */
 export function outsideTaskBranch(title: string | undefined, labelNames: readonly string[]): string | null {
   const ref = resolveTaskIssueRef(title ?? '', [...labelNames])
-  return ref ? buildBranchName(ref.trancheSlug, ref.taskId) : null
+  // The branch convention `task/<tranche>/<id>`, as the loop names a task's branch.
+  return ref ? `task/${ref.trancheSlug}/${ref.taskId}` : null
 }
 
 /** One pull request that names an Issue as closed by it. */
