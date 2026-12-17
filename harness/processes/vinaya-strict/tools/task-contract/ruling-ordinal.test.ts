@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { COMMENT_MARKER_PREFIX, PRINCIPAL_RULING_MARKER } from '../legacy-markers'
 import {
   isApprovalBindingRulingKind,
+  dismissedRegionsOf,
   isScopeRulingKind,
+  parseDismissedRegions,
   newestPrincipalRulingAuthor,
   newestPrincipalRulingOrdinal,
   newestScopeRulingOrdinal,
@@ -186,5 +188,49 @@ describe('typed rulings — kind in the marker, scope as the approval input', ()
     expect(principalRulingKindById(comments, ALLOWLIST, '501-2')).toBe('continue')
     expect(principalRulingKindById(comments, ALLOWLIST, 'issue-777-2')).toBe('waive')
     expect(principalRulingKindById([typed(501, 2, 'continue'), typed(501, 2, 'waive')], ALLOWLIST, '501-2')).toBeNull()
+  })
+})
+
+describe('dismissed regions named by a dismiss-finding ruling', () => {
+  const dismissal = (
+    body: string,
+    kind: 'dismiss-finding' | 'continue' = 'dismiss-finding',
+    author = 'daniboomerang'
+  ) => ({
+    body: `${principalRulingMarker(501, 4, kind)}\n${body}`,
+    author
+  })
+
+  it('reads a file and a folder region with their concerns, one per line', () => {
+    const text = [
+      'Dismissing the rest of this review.',
+      'Dismissed: `apps/cli/src/a.ts` — naming of the helper',
+      'Dismissed: `harness/kernel/` — import order',
+      '  Dismissed: `./docs` - wording'
+    ].join('\n')
+    expect(parseDismissedRegions(text)).toEqual([
+      { path: 'apps/cli/src/a.ts', concern: 'naming of the helper' },
+      { path: 'harness/kernel', concern: 'import order' },
+      { path: 'docs', concern: 'wording' }
+    ])
+  })
+
+  it('a line of another shape names no region', () => {
+    expect(parseDismissedRegions('Dismissed: apps/cli — no backticks\nDismissed: `x`\nnothing here')).toEqual([])
+  })
+
+  it('reads regions only from a principal dismiss-finding ruling, with the ruling identity', () => {
+    const line = 'Dismissed: `apps/cli` — style'
+    const comments = [
+      dismissal(line),
+      dismissal(line, 'continue'),
+      dismissal(line, 'dismiss-finding', 'someone-else'),
+      { body: `${principalRulingMarker(501, 5)}\n${line}`, author: 'daniboomerang' }
+    ]
+    expect(dismissedRegionsOf(comments, ALLOWLIST)).toEqual([{ path: 'apps/cli', concern: 'style', ruling: '501-4' }])
+  })
+
+  it('a dismissal with no region line names none', () => {
+    expect(dismissedRegionsOf([dismissal('This finding is wrong.')], ALLOWLIST)).toEqual([])
   })
 })

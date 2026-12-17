@@ -60,7 +60,11 @@ import {
   readRateLimitReset,
   type RateLimitReader
 } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
-import { DEFAULT_READY_PUSH_TIMEOUT_MINUTES, DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
+import {
+  DEFAULT_READY_PUSH_TIMEOUT_MINUTES,
+  DEFAULT_REVIEW_POLICY,
+  makeDismissedPredicate
+} from '../tools/task-contract/review-policy'
 import {
   createRunControl,
   readRunOutcome,
@@ -349,6 +353,7 @@ import {
   fetchFrozenBrief,
   fetchSourceRevision,
   fetchIssueRulingsAfterBrief,
+  fetchDismissedRegions,
   fetchNewestIssueRulingOrdinal,
   fetchRulings,
   fetchNewestRulingOrdinal,
@@ -3882,6 +3887,8 @@ export async function liveTaskInput(
     resolvePublicationHead?: EngineForge['resolveHead']
     /** Replaces the wait between retries of a forge connection failure, so a test never sleeps. */
     forgeRetrySleep?: (ms: number) => void
+    /** Replaces the read of the regions the task's dismiss-finding rulings name. */
+    fetchDismissedRegions?: typeof fetchDismissedRegions
     /** Replaces the role doctrine resolver the reviewer prompts take their doctrine from. */
     resolveReviewerDoctrine?: (role: 'reviewer' | 'security') => Promise<string | null>
     /** Replaces the functions the security scan, live check and deferred-findings Issue call, for a run that must not reach them. */
@@ -4044,8 +4051,21 @@ export async function liveTaskInput(
       objectivesText: resolved.text
     }
   }
-  const buildVerdict = (role: HeldVerdictRole, review: ReviewResult, inputs: ReviewRoundInputs, sessionId?: string) =>
-    buildVerdictFromReview(
+  // The regions the Principal's dismiss-finding rulings name, read fresh at each use so a ruling posted between rounds
+  // takes effect from the next verdict. A failed read dismisses nothing: every finding keeps its own classification.
+  const dismissedRegions = () => {
+    // The live read runs only against the live forge; a run given its own forge reads no dismissal unless it supplies one.
+    const read = lookups.fetchDismissedRegions ?? (lookups.forge === undefined ? fetchDismissedRegions : undefined)
+    if (read === undefined) return []
+    try {
+      return read(args.task, forge.findOpenPrForBranch(branch)?.number ?? null)
+    } catch {
+      return []
+    }
+  }
+  const buildVerdict = (role: HeldVerdictRole, review: ReviewResult, inputs: ReviewRoundInputs, sessionId?: string) => {
+    const regions = dismissedRegions()
+    return buildVerdictFromReview(
       role,
       review,
       args.agent === 'claude' ? 'claude' : 'codex',
@@ -4059,7 +4079,7 @@ export async function liveTaskInput(
       inputs.manifest,
       policyNow(),
       inputs.objectives,
-      {},
+      regions.length > 0 ? { dismissed: makeDismissedPredicate(regions) } : {},
       // A clean secrets claim that cites no scan result is decided from the scan on the judged head. Version 2 reviews
       // before any pull request exists, where the scan has not run by design.
       role === 'security'
@@ -4075,6 +4095,7 @@ export async function liveTaskInput(
           }
         : null
     )
+  }
   // One staged review input per round: a copy of the task head plus the brief, PR body, diff and prior findings.
   const reviewInput = createVinayaReviewInputStager({
     root: runtimeDir,
@@ -4130,6 +4151,7 @@ export async function liveTaskInput(
         fetchIssueRulingsAfterBrief: forge.fetchIssueRulingsAfterBrief,
         fetchRulings: forge.fetchRulings
       }),
+      dismissedRegions: dismissedRegions(),
       // Version 2 reviews locally before any pull request (and so any CI) exists: CI has not run, by design.
       ciConclusion:
         args.flow === 'v2' && forge.findOpenPrForBranch(branch) === null

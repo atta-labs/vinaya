@@ -233,6 +233,9 @@ export const DEFERRAL_REASON_TEXT: Record<DeferralReason, string> = {
   'outside-surface': 'outside the Surface'
 }
 
+/** A would-block finding set aside because a Principal ruling dismissed its region; carried on a classification, never on a recorded deferral. */
+export const DISMISSED_DEFERRAL = 'dismissed' as const
+
 /**
  * The single verdict `classifyFinding` returns:
  *   - `'blocking'` — at or above threshold, in the Surface, on a changed line
@@ -251,8 +254,13 @@ export type FindingPolicyOutcome = 'blocking' | 'deferred' | 'non_blocking'
 export type FindingClassification = {
   outcome: FindingPolicyOutcome
   /** Set iff `outcome === 'deferred'`; `null` otherwise. */
-  deferralReason: DeferralReason | null
+  deferralReason: DeferralReason | typeof DISMISSED_DEFERRAL | null
+  /** Set only for a `'dismissed'` deferral: the ruling and the concern it dismissed, worded for a reader. */
+  deferralNote?: string
 }
+
+/** The ruling and concern of the dismissed region a finding's file lies in. */
+export type DismissedHit = { ruling: string; concern: string }
 
 /**
  * The round-dependent facts the deferral rules need, supplied by the caller
@@ -285,6 +293,35 @@ export type FindingDeferralContext = {
   changedLine?: (location: string) => boolean
   inSurface?: (location: string) => boolean
   changedFile?: (location: string) => boolean
+  /**
+   * The dismiss-finding ruling region the finding's file lies in, or `null`. Matched on the file path alone, never on
+   * the finding's wording. A would-block finding in a dismissed region is deferred in any round, a security finding
+   * at or above HIGH included, because the Principal named that region.
+   */
+  dismissed?: (location: string) => DismissedHit | null
+}
+
+/** The file part of a finding location (`file:line`, `file:a-b`, or a bare path), without a leading `./`. */
+function locationFilePath(location: string): string {
+  return location
+    .trim()
+    .replace(/:\d+(?:-\d+)?$/, '')
+    .replace(/^(\.\/)+/, '')
+}
+
+/** A `FindingDeferralContext.dismissed` predicate over regions: a file, or a folder whose files lie under it. */
+export function makeDismissedPredicate(
+  regions: readonly { path: string; concern: string; ruling: string }[]
+): (location: string) => DismissedHit | null {
+  return (location) => {
+    const file = locationFilePath(location)
+    // A location that climbs out with `..` names no file a region can be trusted to cover.
+    if (file.split('/').includes('..')) return null
+    for (const r of regions) {
+      if (file === r.path || file.startsWith(`${r.path}/`)) return { ruling: r.ruling, concern: r.concern }
+    }
+    return null
+  }
 }
 
 /**
@@ -347,6 +384,18 @@ export function classifyFinding(
   // neither deferral rule applies to it — it is capped above, never set aside.
   const hasLocation = location !== undefined && location.length > 0 && !isBodyOrCommentLocation(location)
 
+  // A region the Principal dismissed by ruling: deferred in any round, before every other rule.
+  if (hasLocation && context.dismissed) {
+    const hit = context.dismissed(location as string)
+    if (hit !== null) {
+      return {
+        outcome: 'deferred',
+        deferralReason: DISMISSED_DEFERRAL,
+        deferralNote: `dismissed by ruling ${hit.ruling}: ${hit.concern}`
+      }
+    }
+  }
+
   // O3 first: a finding on a file outside the Surface that the branch did not
   // change never blocks, in ANY round, with no security exception — so it is
   // decided before the unchanged-line rule. A file the branch changed is
@@ -397,7 +446,9 @@ export function evaluateReviewFindings<F extends PolicyFinding>(
     // reduces to the plain prose-capped threshold check this function was.
     const c = classifyFinding(f, scale, threshold, context)
     if (c.outcome === 'blocking') blockingFindings.push(f)
-    else if (c.outcome === 'deferred') deferredFindings.push({ finding: f, reason: c.deferralReason as DeferralReason })
+    // A dismissed-region deferral is neither blocking nor listed: the Principal already recorded the dismissal.
+    else if (c.outcome === 'deferred' && c.deferralReason !== DISMISSED_DEFERRAL)
+      deferredFindings.push({ finding: f, reason: c.deferralReason as DeferralReason })
   }
   return { outcome: blockingFindings.length > 0 ? 'blocked' : 'clean', blockingFindings, deferredFindings }
 }
