@@ -885,7 +885,9 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       if (tip === running) return false
       const prepared = source.prepare(tip)
       if (!prepared) return false
-      log(`loop source changed from ${running} to ${tip}; handing the batch to a process on the new source`)
+      log(
+        `loop source changed from ${running} to ${prepared.revision}; handing the batch to a process on the new source`
+      )
       pendingHandover = prepared
       return true
     } catch (error) {

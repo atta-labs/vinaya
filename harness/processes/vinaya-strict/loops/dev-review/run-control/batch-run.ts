@@ -96,6 +96,48 @@ const SOURCE_INSTALL_TIMEOUT_MS = 180_000
 /** The checkout this process's code loads from. */
 const SOURCE_ROOT = resolve(import.meta.dir, '../../../../../..')
 
+/** The environment key that carries the remote's URL to a replacement process, whose checkout has no `origin` remote. */
+export const BATCH_SOURCE_ORIGIN_ENV = 'VINAYA_BATCH_SOURCE_ORIGIN'
+
+/** The remote the batch reads its source from: the one a hand-over passed in, else the checkout's `origin`. */
+export function batchSourceOrigin(root: string, env: NodeJS.ProcessEnv = process.env): string {
+  const passed = env[BATCH_SOURCE_ORIGIN_ENV]
+  if (passed) return passed
+  return execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim()
+}
+
+/** The command that starts the replacement batch from a private checkout, with the same inputs and the same remote. */
+export function replacementCommand(
+  checkout: string,
+  origin: string,
+  input: BatchRunInput,
+  record: Pick<BatchRecord, 'capacity' | 'model' | 'effort'>,
+  env: NodeJS.ProcessEnv = process.env
+): { argv: string[]; env: NodeJS.ProcessEnv } {
+  const config = [
+    ['--tsconfig-override', join(checkout, 'tsconfig.json')],
+    ['--config', join(checkout, 'bunfig.toml')]
+  ]
+    .filter(([, path]) => existsSync(path as string))
+    .map(([flag, path]) => `${flag}=${path}`)
+  return {
+    argv: [
+      ...config,
+      join(checkout, 'apps/cli/src/index.ts'),
+      'batch',
+      'run',
+      input.tranche,
+      '--agent',
+      input.agent,
+      ...(record.model ? ['--model', record.model] : []),
+      ...(record.effort ? ['--effort', record.effort] : []),
+      '--capacity',
+      String(record.capacity)
+    ],
+    env: { ...env, [BATCH_SOURCE_ORIGIN_ENV]: origin }
+  }
+}
+
 /**
  * How a batch moves onto new loop source: the remote default branch's tip is read as the task driver reads it, and a
  * new tip is fetched into a private checkout, installed, and run as a batch process with the same inputs. That
@@ -106,7 +148,7 @@ export function defaultBatchSource(
   record: Pick<BatchRecord, 'capacity' | 'model' | 'effort'>,
   root: string = SOURCE_ROOT
 ): BatchSourceDeps {
-  const origin = () => execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim()
+  const origin = () => batchSourceOrigin(root)
   return {
     runningRevision: () => cleanEngineRevision(root),
     currentTip: () => currentEngineSource(origin()),
@@ -135,31 +177,13 @@ export function defaultBatchSource(
         dispose()
         throw new Error(`could not install the dependencies of revision ${tip}`)
       }
-      const config = [
-        ['--tsconfig-override', join(detached.root, 'tsconfig.json')],
-        ['--config', join(detached.root, 'bunfig.toml')]
-      ]
-        .filter(([, path]) => existsSync(path as string))
-        .map(([flag, path]) => `${flag}=${path}`)
-      const argv = [
-        ...config,
-        join(detached.root, 'apps/cli/src/index.ts'),
-        'batch',
-        'run',
-        input.tranche,
-        '--agent',
-        input.agent,
-        ...(record.model ? ['--model', record.model] : []),
-        ...(record.effort ? ['--effort', record.effort] : []),
-        '--capacity',
-        String(record.capacity)
-      ]
+      const command = replacementCommand(detached.root, origin(), input, record)
       return {
         revision: detached.revision,
         dispose,
         start: () =>
           new Promise<number>((done) => {
-            const child = spawn(process.execPath, argv, { stdio: 'inherit' })
+            const child = spawn(process.execPath, command.argv, { stdio: 'inherit', env: command.env })
             const onInt = () => child.kill('SIGINT')
             const onTerm = () => child.kill('SIGTERM')
             process.on('SIGINT', onInt)

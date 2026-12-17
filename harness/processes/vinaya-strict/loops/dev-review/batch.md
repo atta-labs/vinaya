@@ -357,7 +357,7 @@ of a claimed task answers from its claim (see Dispatch).
 ## Moving onto new loop source
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:// The source is checked only here, where the loop waits for its next tick: never inside a tick or a dispatch. -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:log(`loop source changed from ${running} to ${tip}; handing the batch to a process on the new source`) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:log(`loop source changed from ${running} to ${prepared.revision}; handing the batch to a process on the new source`) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:currentTip: () => currentEngineSource(origin()), -->
 Between two ticks, never while a tick or a dispatch is in progress, the batch
 compares the default branch's tip on the remote, read as the task driver reads
@@ -368,7 +368,8 @@ same tranche, agent, model, effort and capacity. The new process finds the
 existing batch record and adopts the tasks already dispatched, so it starts no
 task a second time and merges no pull request a second time. The old process
 waits for it and exits with its exit code. The code host backoff and the
-exited-run grace restart from zero in the new process.
+exited-run grace restart from zero in the new process. The new process is
+passed the remote's address, so it moves onto newer source the same way.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:`loop source not moved: ${error instanceof Error ? error.message : String(error)}; the batch stays on revision ${running} and tries again after the next tick` -->
 When the new tip cannot be prepared (the read of the tip fails, the private

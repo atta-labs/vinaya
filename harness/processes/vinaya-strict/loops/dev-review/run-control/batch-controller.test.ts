@@ -16,6 +16,7 @@ import {
   readRunOnThisHost,
   runBatchProcess
 } from './batch-controller'
+import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
 import { NO_RUN } from './batch-eligibility'
 import type { BatchRunReading } from './batch-eligibility'
 import { type BatchRecord, dispatchClaimPath, recordBatch } from './batch-record'
@@ -920,6 +921,46 @@ describe('the default code host readers', () => {
       }
     })
     await expect(failing.readForge(batch, batch.tasks)).rejects.toThrow('rate limit')
+  })
+})
+
+describe('the replacement batch process', () => {
+  const input = { tranche: 'published-plan', agent: 'codex' as const }
+
+  test('starts with the same tranche, agent, model, effort and capacity, and carries the remote', () => {
+    const { argv, env } = replacementCommand(
+      '/nonexistent-checkout',
+      'https://example.test/acme/widgets.git',
+      input,
+      { capacity: 3, model: 'm-1', effort: 'high' },
+      {}
+    )
+    expect(argv).toEqual([
+      '/nonexistent-checkout/apps/cli/src/index.ts',
+      'batch',
+      'run',
+      'published-plan',
+      '--agent',
+      'codex',
+      '--model',
+      'm-1',
+      '--effort',
+      'high',
+      '--capacity',
+      '3'
+    ])
+    expect(env[BATCH_SOURCE_ORIGIN_ENV]).toBe('https://example.test/acme/widgets.git')
+  })
+
+  test('leaves out a model and an effort the batch never recorded', () => {
+    const { argv } = replacementCommand('/nonexistent-checkout', 'o', input, { capacity: 1 }, {})
+    expect(argv).not.toContain('--model')
+    expect(argv).not.toContain('--effort')
+  })
+
+  test('a replacement reads the remote it was passed, since its checkout has no origin remote', () => {
+    const passed = { [BATCH_SOURCE_ORIGIN_ENV]: 'https://example.test/acme/widgets.git' }
+    expect(batchSourceOrigin('/nonexistent-checkout', passed)).toBe('https://example.test/acme/widgets.git')
   })
 })
 
