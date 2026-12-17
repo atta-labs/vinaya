@@ -727,6 +727,32 @@ describe('task_resume handler — a pause recorded before its pull request exist
     expect(launches).toEqual([{ pr: null, agent: 'codex', issue: ISSUE, branch: 'task/x/1', model: 'gpt-5.6-terra' }])
   })
 
+  it('launches the switched agent with its own model when the pause record names an agent the escalation does not (O1)', async () => {
+    writePause({ prNumber: null, agent: 'claude', model: 'claude-sonnet-5-5' })
+    writeEscalationFixture({ host: 'test-host', pr: null, agent: 'codex' })
+    const { handler, launches } = harness({
+      issueRulings: ['Ruling: proceed as briefed.'],
+      newestIssueRulingOrdinal: 1
+    })
+    const result = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(result.ok).toBe(true)
+    expect(launches).toEqual([
+      { pr: null, agent: 'claude', issue: ISSUE, branch: 'task/x/1', model: 'claude-sonnet-5-5' }
+    ])
+  })
+
+  it('passes no model when the agent comes from the escalation record because the pause record names none (O2, O3)', async () => {
+    writePause({ prNumber: null, model: 'claude-sonnet-5-5' })
+    writeEscalationFixture({ host: 'test-host', pr: null, agent: 'codex' })
+    const { handler, launches } = harness({
+      issueRulings: ['Ruling: proceed as briefed.'],
+      newestIssueRulingOrdinal: 1
+    })
+    const result = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(result.ok).toBe(true)
+    expect(launches).toEqual([{ pr: null, agent: 'codex', issue: ISSUE, branch: 'task/x/1' }])
+  })
+
   it('consumes the Issue ruling as the resolution, then relaunches through `task run`', async () => {
     writePause({ prNumber: null })
     writeEscalationFixture({ pr: null })
