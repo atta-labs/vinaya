@@ -23,7 +23,7 @@
  * PR Decisions section.
  */
 
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1024,6 +1024,81 @@ describe('runTask — --widen-surface continues a pre-pull-request widen-surface
     await runTask(INPUT, widenDeps(calls))
     // `grade` is the read-only pre-check every refusal relies on; nothing is written before it.
     expect(calls).toEqual(['grade', 'supersede', 'record', 'gate', 'start'])
+  })
+
+  it('reads an entry naming a tracked file as its folder for the grade, the supersede and the printed line', async () => {
+    const calls: string[] = []
+    const graded: string[][] = []
+    const superseded: string[][] = []
+    const lines: string[] = []
+    const spy = spyOn(console, 'error').mockImplementation((line: unknown) => {
+      lines.push(String(line))
+    })
+    try {
+      await runTask(
+        {
+          ...INPUT,
+          widenSurface: {
+            globs: ['apps/cli/README.md', 'harness/processes/vinaya-strict/integration'],
+            reason: 'the command reference row'
+          }
+        },
+        widenDeps(calls, {
+          widen: {
+            trackedFiles: () => ['apps/cli/README.md', 'apps/cli/src/index.ts'],
+            gradeWidenedSurface: async (_issue, globs) => {
+              calls.push('grade')
+              graded.push(globs)
+            },
+            supersede: async (input) => {
+              calls.push('supersede')
+              superseded.push(input.supersede?.surfaceIn ?? [])
+              return { issue: 1245, brief: 'brief v2', commentUrl: 'https://example.test/c/2', version: 2 }
+            }
+          }
+        })
+      )
+    } finally {
+      spy.mockRestore()
+    }
+    const want = ['apps/cli', 'harness/processes/vinaya-strict/integration']
+    expect(graded).toEqual([want])
+    expect(superseded).toEqual([want])
+    expect(lines).toContain('vinaya task run: `apps/cli/README.md` is a file — read as its folder `apps/cli`.')
+  })
+
+  it('refuses an entry naming no tracked file before anything is superseded', async () => {
+    const calls: string[] = []
+    const run = runTask(
+      { ...INPUT, widenSurface: { globs: ['apps/cli/NOPE.md'], reason: 'r' } },
+      widenDeps(calls, {
+        widen: {
+          trackedFiles: () => ['apps/cli/README.md'],
+          gradeWidenedSurface: async (_issue, globs) => {
+            calls.push(`grade:${globs.join(',')}`)
+            throw new Error('not a folder holding a file')
+          }
+        }
+      })
+    )
+    await expect(run).rejects.toThrow('refused before anything was superseded')
+    expect(calls).toEqual(['grade:apps/cli/NOPE.md'])
+  })
+
+  it('names the folder of each tracked file a Developer named in its printed widen request', () => {
+    const records = [
+      {
+        ...needsRuling(['widen_surface']),
+        result: {
+          schemaVersion: 1 as const,
+          status: 'needs_ruling' as const,
+          summary: 'Needs `apps/cli/README.md` and `apps/cli/src/*`.',
+          rulingRequest: { question: 'May the Surface widen?', decisions: ['widen_surface'] },
+          sourceUses: null
+        }
+      }
+    ] as unknown as TurnResultRecord[]
+    expect(widenSurfaceRequestOf(records)).toEqual({ globs: ['apps/cli', 'apps/cli/src/*'] })
   })
 
   it('refuses a pause that is not a widen-surface escalation, before any write', async () => {

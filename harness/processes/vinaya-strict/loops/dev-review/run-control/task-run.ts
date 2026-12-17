@@ -10,8 +10,9 @@
  * resolution performed once here.
  */
 
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   defaultControlStoreDeps,
   readResolution,
@@ -366,6 +367,22 @@ export type WidenSurfaceDeps = {
   recordResolution: (issue: number, escalationId: string, authenticatedBy: string, authenticatedFrom: string) => void
   /** The write gate over the Issue's live body — the widened one, once the supersede has written it. */
   runIssueWriteGate: (issue: number, retryCommand: string) => Promise<void>
+  /** The paths the index of the checkout the widen runs from tracks as files; absent, `git ls-files` there. Throws when unreadable. */
+  trackedFiles?: () => readonly string[]
+}
+
+/** The tracked file list of the current checkout, one repository-relative path per entry. */
+function realTrackedFiles(): readonly string[] {
+  return execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    .split('\0')
+    .filter((f) => f !== '')
+}
+
+/** The folder a tracked file's path reads as; `null` for anything the index does not track as a file, and for a file at the repository root. */
+function folderOfTrackedFile(entry: string, tracked: ReadonlySet<string>): string | null {
+  if (!tracked.has(entry)) return null
+  const folder = dirname(entry)
+  return folder === '.' ? null : folder
 }
 
 /** The real production check — a dead or absent lock reads `false`, exactly like `devReviewLoop`'s own entry-gate takeover check (`dev-review-loop.ts`'s `existingDriverLock`/`isDriverPidAlive`), read here from the SAME on-disk shape rather than a second one. */
@@ -776,9 +793,21 @@ export type WidenSurfaceEvidence =
 /** The backticked repository paths a Developer's ruling request names — possibly none. */
 function requestedGlobsOf(question: string, summary: string): string[] {
   const text = `${question}\n${summary}`
-  const globs = [...text.matchAll(/`([^`\s]+)`/g)]
+  const named = [...text.matchAll(/`([^`\s]+)`/g)]
     .map((m) => m[1] as string)
     .filter((t) => t.includes('/') && !t.includes('..') && REQUESTED_GLOB.test(t))
+  let tracked: ReadonlySet<string> | null = null
+  const globs = named.map((t) => {
+    if (t.includes('*')) return t
+    if (tracked === null) {
+      try {
+        tracked = new Set(realTrackedFiles())
+      } catch {
+        tracked = new Set()
+      }
+    }
+    return folderOfTrackedFile(t, tracked) ?? t
+  })
   return [...new Set(globs)]
 }
 
@@ -969,7 +998,7 @@ export function widenSurfaceEscalationOf(
  */
 async function widenSurfaceBeforeRun(
   input: RunTaskInput,
-  request: WidenSurfaceRequest,
+  givenRequest: WidenSurfaceRequest,
   deps: Pick<
     RunTaskDeps,
     | 'assembleAndRenderBrief'
@@ -983,8 +1012,31 @@ async function widenSurfaceBeforeRun(
   >
 ): Promise<number> {
   const label = taskLabelFor(input)
-  const retryCommand = widenRetryCommand(input, request)
   const widen = deps.widen ?? defaultWidenSurfaceDeps
+
+  // An entry naming a tracked file widens that file's folder, read before the grade, the supersede and the retry command.
+  let tracked: ReadonlySet<string>
+  try {
+    tracked = new Set((widen.trackedFiles ?? realTrackedFiles)())
+  } catch (err) {
+    throw new RunTaskError(
+      `runTask: could not read the tracked file list of this checkout — nothing was superseded: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+  const request: WidenSurfaceRequest = {
+    ...givenRequest,
+    globs: [
+      ...new Set(
+        givenRequest.globs.map((entry) => {
+          const folder = folderOfTrackedFile(entry, tracked)
+          if (folder === null) return entry
+          console.error(`vinaya task run: \`${entry}\` is a file — read as its folder \`${folder}\`.`)
+          return folder
+        })
+      )
+    ]
+  }
+  const retryCommand = widenRetryCommand(input, request)
 
   const { authorized, login } = await widen.resolveAuthorization()
   if (!authorized || login === null) {
