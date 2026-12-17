@@ -2986,8 +2986,10 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     for (const id of pauseIds) expect(readResolutionRecord(7, id, store)?.authenticatedBy).toBe('driver-self')
   })
 
-  test.each([false, true])('checks the task PR after a rate limit with cached PR = %p', async (cached) => {
+  test.each([false, true])('binds rate-limit cancellation to the Issue with cached PR = %p', async (cached) => {
     const run = stubRun()
+    const store = defaultControlStoreDeps(() => run.runtimeDir)
+    run.handoff.deps.writeEscalationRecord = (facts) => writeEscalationRecord(facts, store)
     const headOnlyLookups: string[] = []
     const branch = 'task/issue-7'
     run.options.taskInput = {
@@ -3033,7 +3035,39 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     await runEngine(run.options)
     expect(headOnlyLookups).toEqual(cached ? [branch] : [])
     expect(discovered).toEqual([branch])
-    expect(readPauseState(run.runtimeDir, 7)?.prNumber).toBe(cached ? 81 : null)
+    const held = readPauseState(run.runtimeDir, 7)
+    expect(held?.prNumber).toBeNull()
+    expect(run.handoff.calls).toContain('comment:issue:infrastructure')
+    const id = held?.escalationId
+    if (!id) throw new Error('the pause has no escalation')
+    expect(readEscalationRecord(7, id, store)?.pr).toBeNull()
+    expect(() => resolveEscalation(7, id, 81, 'cancel', 'principal', '81-1', store)).toThrow('not PR 81')
+    const cancelled = resolveEscalation(
+      7,
+      id,
+      null,
+      'cancel',
+      'principal',
+      'issue-7-1',
+      store,
+      (ruling, author, task, pr, escalationId) =>
+        rulingNamesEscalation(
+          ruling,
+          author,
+          task,
+          pr,
+          escalationId,
+          () => [
+            {
+              body: `<!-- vinaya:principal:ruling:7-1 -->\nEscalation: ${id}`,
+              user: { login: 'principal' }
+            }
+          ],
+          () => ['principal']
+        )
+    )
+    expect(cancelled.resolution.authenticatedFrom).toBe('issue-7-1')
+    expect(cancelled.resolution.decision).toBe('cancel')
     expect(readFileSync(loopLogPathFor(null, 7, run.runtimeDir), 'utf8')).toContain(
       'the pull request was closed while the run was halted; ending'
     )

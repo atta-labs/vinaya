@@ -810,6 +810,7 @@ async function drive(
     const control = createRunControl()
     legControl = control
     const options: EngineRunOptions = {
+      rateLimitReader: () => '{}',
       args,
       process: PROCESS,
       repoRoot: repo,

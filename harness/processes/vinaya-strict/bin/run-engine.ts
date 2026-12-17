@@ -2225,8 +2225,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           }
         },
         generation: () => legGeneration(),
-        // The rate-limit watch verifies the PR independently of the number recorded for resolution.
-        prNumber: (detail) => (prNumber > 0 ? prNumber : isRateLimitPauseDetail(detail) ? null : openPullRequest()),
+        // A cached PR has not passed the default-base check. Bind rate-limit escalation to the task Issue.
+        prNumber: (detail) => (isRateLimitPauseDetail(detail) ? null : prNumber > 0 ? prNumber : openPullRequest()),
         versions: () => {
           if (!taskForHandoff?.inputVersions) throw new Error('no input versions are wired for this run')
           return taskForHandoff.inputVersions()
