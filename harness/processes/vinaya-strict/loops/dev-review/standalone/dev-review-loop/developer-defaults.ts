@@ -299,18 +299,50 @@ export const FAILING_TEST_LINE = /\(fail\)|✗|✘|\bnot ok\b/i
  * bounded in lines. Detail lines only fill what the names leave free.
  */
 export function boundedPushOutput(output: string, mode: 'failing' | 'tail'): string {
-  const lines = output
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-  const names = mode === 'failing' ? lines.filter((line) => FAILING_TEST_LINE.test(line)) : []
-  const details =
-    mode === 'failing' ? lines.filter((line) => !FAILING_TEST_LINE.test(line) && FAILING_LINE.test(line)) : []
-  const kept =
-    names.length + details.length > 0
-      ? [...names.slice(0, PUSH_REFUSAL_MAX_LINES), ...details].slice(0, PUSH_REFUSAL_MAX_LINES)
-      : lines.slice(-PUSH_REFUSAL_MAX_LINES)
-  return kept.map((line) => sanitizePublicPauseDetail(line)).join('\n')
+  const raw = output.split('\n').filter((line) => line.trim().length > 0)
+  const lines = raw.map((line) => line.trim())
+  const tail = () => lines.slice(-PUSH_REFUSAL_MAX_LINES).map((line) => sanitizePublicPauseDetail(line))
+  if (mode !== 'failing') return tail().join('\n')
+  // The hook prints a failing check as `✗ <name>: fail (…)` and its findings as
+  // indented lines right after it; a finding is kept whatever its words.
+  const findingsOf = new Map<number, number[]>()
+  const findingIndexes = new Set<number>()
+  let owner = -1
+  raw.forEach((line, i) => {
+    if (!/^\s/.test(line)) {
+      owner = /^[✗✘]\s/.test(line) ? i : -1
+    } else if (owner >= 0) {
+      findingsOf.set(owner, [...(findingsOf.get(owner) ?? []), i])
+      findingIndexes.add(i)
+    }
+  })
+  const indexes = lines.map((_, i) => i).filter((i) => !findingIndexes.has(i))
+  const names = indexes.filter((i) => FAILING_TEST_LINE.test(lines[i] ?? '')).slice(0, PUSH_REFUSAL_MAX_LINES)
+  const details = indexes.filter((i) => !FAILING_TEST_LINE.test(lines[i] ?? '') && FAILING_LINE.test(lines[i] ?? ''))
+  const allNames = indexes.filter((i) => FAILING_TEST_LINE.test(lines[i] ?? ''))
+  if (allNames.length + details.length === 0) return tail().join('\n')
+  const out: Array<{ index: number; finding: boolean }> = []
+  let free = PUSH_REFUSAL_MAX_LINES - names.length
+  const grouped: Array<{ index: number; finding: boolean }[]> = names.map((n) => [{ index: n, finding: false }])
+  for (const group of grouped) {
+    for (const finding of findingsOf.get(group[0]?.index ?? -1) ?? []) {
+      if (free <= 0) break
+      group.push({ index: finding, finding: true })
+      free--
+    }
+    out.push(...group)
+  }
+  for (const detail of details) {
+    if (free <= 0) break
+    out.push({ index: detail, finding: false })
+    free--
+  }
+  return out
+    .map(({ index, finding }) => {
+      const text = sanitizePublicPauseDetail(lines[index] ?? '')
+      return finding ? `    ${text}` : text
+    })
+    .join('\n')
 }
 
 /**
