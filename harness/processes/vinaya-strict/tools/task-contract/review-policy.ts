@@ -315,6 +315,8 @@ export function makeDismissedPredicate(
 ): (location: string) => DismissedHit | null {
   return (location) => {
     const file = locationFilePath(location)
+    // A location that climbs out with `..` names no file a region can be trusted to cover.
+    if (file.split('/').includes('..')) return null
     for (const r of regions) {
       if (file === r.path || file.startsWith(`${r.path}/`)) return { ruling: r.ruling, concern: r.concern }
     }

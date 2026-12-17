@@ -3887,9 +3887,9 @@ export async function liveTaskInput(
     resolvePublicationHead?: EngineForge['resolveHead']
     /** Replaces the wait between retries of a forge connection failure, so a test never sleeps. */
     forgeRetrySleep?: (ms: number) => void
-    /** Replaces the role doctrine resolver the reviewer prompts take their doctrine from. */
     /** Replaces the read of the regions the task's dismiss-finding rulings name. */
     fetchDismissedRegions?: typeof fetchDismissedRegions
+    /** Replaces the role doctrine resolver the reviewer prompts take their doctrine from. */
     resolveReviewerDoctrine?: (role: 'reviewer' | 'security') => Promise<string | null>
     /** Replaces the functions the security scan, live check and deferred-findings Issue call, for a run that must not reach them. */
     completion?: Partial<BoundFunctions>

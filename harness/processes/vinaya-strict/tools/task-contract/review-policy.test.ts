@@ -338,7 +338,7 @@ describe('classifyFinding — the one blocking decision (O1, O2, O3, O5)', () =>
     const ctx: FindingDeferralContext = {
       dismissed: makeDismissedPredicate([{ path: 'apps/cli', concern: 'x', ruling: '501-4' }])
     }
-    for (const location of ['apps/cli-extra/a.ts:1', 'apps/clix.ts:1', 'other/a.ts:1']) {
+    for (const location of ['apps/cli/../other/a.ts:1', 'apps/cli-extra/a.ts:1', 'apps/clix.ts:1', 'other/a.ts:1']) {
       expect(classifyFinding({ severity: 'MAJOR', location }, CODE, 'MAJOR', ctx)).toEqual({
         outcome: 'blocking',
         deferralReason: null
