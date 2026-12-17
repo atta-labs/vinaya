@@ -618,7 +618,15 @@ export function createTaskResumeHandler(
     const authenticatedFrom =
       escalationPr === null ? `issue-${issue}-${newestRulingOrdinal}` : `${escalationPr}-${newestRulingOrdinal}`
 
-    const agent: AgentVendor = escalation.agent && isAgentVendor(escalation.agent) ? escalation.agent : 'claude'
+    // Agent and model are one pair, read from one record. A switch rewrites the
+    // held pause record's agent and model together and leaves the escalation
+    // record alone, so the pause record is authoritative when it names a known
+    // agent. Otherwise the agent comes from the escalation record, and the
+    // pause record's model (recorded for some other agent) is not passed.
+    const heldAgent = held.agent && isAgentVendor(held.agent) ? held.agent : null
+    const agent: AgentVendor =
+      heldAgent ?? (escalation.agent && isAgentVendor(escalation.agent) ? escalation.agent : 'claude')
+    const model = heldAgent !== null ? held.model : undefined
 
     const buildRecord = (): ResumeRecord => ({ escalationId, caller: caller.id, pr, startedAt: deps.now() })
     let claim = deps.store.claim(buildRecord())
@@ -702,7 +710,7 @@ export function createTaskResumeHandler(
           agent,
           issue,
           branch: held.branch,
-          ...(held.model ? { model: held.model } : {}),
+          ...(model ? { model } : {}),
           ...(held.effort ? { effort: held.effort } : {})
         },
         { escalationId, caller: caller.id }
