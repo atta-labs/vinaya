@@ -629,6 +629,8 @@ export const liveResumeDeps: ResumeDeps = {
 export const RULING_POLL_MS_ENV = 'VINAYA_DEV_REVIEW_LOOP_WATCH_POLL_MS'
 export const DEFAULT_RULING_POLL_MS = 30_000
 export const RULING_FORGE_WAIT_CEILING_MS = 300_000
+/** The longest the ruling watch goes without writing a line saying it is still watching. */
+export const RULING_WATCH_HEARTBEAT_MS = 600_000
 
 /** How often the post-halt watch reads the forge: the standalone watcher's interval. */
 export function rulingPollMs(env: NodeJS.ProcessEnv = process.env): number {
@@ -1056,7 +1058,26 @@ export async function watchForRuling(
     record?.decision === 'resume' &&
     record.authenticatedBy === claimed.authenticatedBy &&
     record.authenticatedFrom === claimed.authenticatedFrom
+  // A line at least every ten minutes on the watch's own clock, so a stalled watch shows in the driver log.
+  const watchStartedAt = now()
+  let lastHeartbeatAt = watchStartedAt
+  let lastForgeAnswerAt: number | null = null
+  const rulingSource = ((): string => {
+    const escalationPr = escalationPrOf(held)
+    return escalationPr === null
+      ? `the comments of task Issue #${task}`
+      : `the comments of pull request #${escalationPr}`
+  })()
   while (!stop.aborted) {
+    // The next tick is one poll away, so the line is due once waiting for it would pass the interval.
+    if (now() - lastHeartbeatAt + watch.pollMs >= RULING_WATCH_HEARTBEAT_MS) {
+      lastHeartbeatAt = now()
+      narrate(
+        `still watching for a ruling in ${rulingSource}; the last forge read that answered: ${
+          lastForgeAnswerAt === null ? 'none yet' : new Date(lastForgeAnswerAt).toISOString()
+        }`
+      )
+    }
     const resolution = tolerate(() => deps.readResolution(task, escalationId), null)
     if (resolution?.decision === 'cancel') return { kind: 'cancelled' }
     if (isOwnResume(resolution)) return { kind: 'ruled', escalationId }
@@ -1074,7 +1095,9 @@ export async function watchForRuling(
     let rateLimited = false
     const forgeRead = <T>(read: () => T, fallback: T): T => {
       try {
-        return read()
+        const answer = read()
+        lastForgeAnswerAt = now()
+        return answer
       } catch (error) {
         rateLimited ||= isGitHubRateLimitError(error)
         narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)

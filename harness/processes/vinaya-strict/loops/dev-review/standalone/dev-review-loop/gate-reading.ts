@@ -59,6 +59,9 @@ function sleepSyncMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
+/** The time one `gh` attempt may take before it is stopped: well above a slow read, well below the ruling watch's forge wait ceiling. */
+export const GH_ATTEMPT_TIMEOUT_MS = 60_000
+
 /** `attempts` replaces the retry count for a `gh` read that is best-effort, so a failure costs one call and no backoff. */
 function sh(cmd: string, args: string[], options: { attempts?: number } = {}): string {
   if (cmd !== 'gh') {
@@ -79,16 +82,25 @@ function sh(cmd: string, args: string[], options: { attempts?: number } = {}): s
   // fixture can override it without needing a fresh module instance.
   const attempts = options.attempts ?? shEnvOverride('VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS', 3)
   const backoffMs = shEnvOverride('VINAYA_DEV_REVIEW_LOOP_GH_RETRY_BACKOFF_MS', 500)
+  // Per attempt, so every attempt ends in bounded time; an unset or zero value takes the default.
+  const timeoutMs =
+    shEnvOverride('VINAYA_DEV_REVIEW_LOOP_GH_ATTEMPT_TIMEOUT_MS', GH_ATTEMPT_TIMEOUT_MS) || GH_ATTEMPT_TIMEOUT_MS
   let lastErr: unknown
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
       return execFileSync(cmd, args, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
-        maxBuffer: MAX_GH_OUTPUT_BYTES
+        maxBuffer: MAX_GH_OUTPUT_BYTES,
+        timeout: timeoutMs,
+        killSignal: 'SIGKILL'
       }).trim()
     } catch (err) {
-      lastErr = err
+      // A stopped attempt is a plain failed read: no connection failure, no rate limit.
+      lastErr =
+        (err as { code?: unknown } | null)?.code === 'ETIMEDOUT'
+          ? new Error(`gh ${args.slice(0, 2).join(' ')} gave no answer within ${timeoutMs} ms and was stopped`)
+          : err
       if (attempt < attempts) sleepSyncMs(backoffMs * attempt)
     }
   }
