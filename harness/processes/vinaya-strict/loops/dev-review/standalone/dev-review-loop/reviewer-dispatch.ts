@@ -18,6 +18,7 @@ import {
   CODE_REVIEW_SEVERITY_ORDER,
   classifyFinding,
   type DeferralReason,
+  DISMISSED_DEFERRAL,
   type FindingDeferralContext,
   isProseOnlyEvidence,
   SECURITY_SEVERITY_ORDER,
@@ -72,6 +73,11 @@ export type ReviewerPromptFacts = {
   /** The `objectives` text, parsed — `[]` exactly when `objectives` is empty. Threaded into `buildVerdictFromReview`'s own `checkObjectiveIdCoverage` call, the same coverage rule `review post` already applies. */
   resolvedObjectives: readonly Objective[]
   rulings: string[]
+  /**
+   * The regions the Principal's dismiss-finding rulings name. Listed under their own heading when there is one,
+   * and rendered nowhere otherwise.
+   */
+  dismissedRegions?: readonly { path: string; concern: string; ruling: string }[]
   /** `not_run`: review locally, push once — no pull request and so no CI yet; CI runs once after both approve. */
   ciConclusion: 'green' | 'red' | 'pending' | 'not_run'
   /** The frozen brief's own `**Revision:**` fact — `fetchSourceRevision`. */
@@ -404,11 +410,24 @@ export function buildReviewerPromptPieces(facts: ReviewerPromptFacts): readonly 
     for (const [i, ruling] of facts.rulings.entries()) {
       rulings.push(driverPiece(`${i > 0 ? '\n' : ''}${i + 1}. `), factPiece(ruling))
     }
+  const dismissed: ReviewerPromptPiece[] = []
+  const regions = facts.dismissedRegions ?? []
+  if (regions.length > 0) {
+    dismissed.push(
+      driverPiece(
+        '\n\nDISMISSED REGIONS (the Principal dismissed these concerns by ruling; a finding in a file or folder below is recorded, not blocking):'
+      )
+    )
+    for (const region of regions) {
+      dismissed.push(driverPiece('\n- '), factPiece(region.path), driverPiece(' — '), factPiece(region.concern))
+    }
+  }
   return [
     driverPiece('OBJECTIVES:\n'),
     objectives ? factPiece(objectives) : driverPiece('(none found on the Issue)'),
     driverPiece('\n\nRULINGS ON THIS PR:\n'),
     ...rulings,
+    ...dismissed,
     driverPiece('\n\nHEAD: '),
     factPiece(facts.manifest.headSha),
     driverPiece('\nCI: '),
@@ -904,9 +923,16 @@ function policyTreatmentFor(
   scale: readonly string[],
   threshold: string,
   context: FindingDeferralContext
-): { treatment: 'blocking' | 'non_blocking'; deferred: DeferralReason | null } {
+): { treatment: 'blocking' | 'non_blocking'; deferred: DeferralReason | null; dismissed: boolean } {
   const c = classifyFinding(finding, scale, threshold, context)
-  return { treatment: c.outcome === 'blocking' ? 'blocking' : 'non_blocking', deferred: c.deferralReason }
+  // A finding in a region a ruling dismissed is non-blocking and left out of the comment, but it is no recorded
+  // deferral: the Log's deferral reasons name the two round rules only.
+  const reason = c.deferralReason
+  return {
+    treatment: c.outcome === 'blocking' ? 'blocking' : 'non_blocking',
+    deferred: reason === DISMISSED_DEFERRAL ? null : reason,
+    dismissed: reason === DISMISSED_DEFERRAL
+  }
 }
 
 /**
@@ -1194,6 +1220,7 @@ export function buildVerdictFromReview(
       id: `F${i + 1}`,
       treatment: t.treatment,
       deferred: t.deferred,
+      dismissed: t.dismissed,
       continues: claimed.length > 0 ? claimed : null
     }
   })
@@ -1225,7 +1252,7 @@ export function buildVerdictFromReview(
   // rather than re-blocking on a finding this round already set aside. The
   // deferred findings travel to the round summary (O4), never into the
   // verdict comment's finding list.
-  const blockingEligibleFindings = classified.filter((c) => c.deferred === null).map((c) => c.finding)
+  const blockingEligibleFindings = classified.filter((c) => c.deferred === null && !c.dismissed).map((c) => c.finding)
 
   if (role === 'reviewer') {
     const verdict = deriveCodeReviewVerdict(blockingEligibleFindings, policy)

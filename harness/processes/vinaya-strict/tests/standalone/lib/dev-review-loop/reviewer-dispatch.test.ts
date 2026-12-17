@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   consequentialFindings,
   DEFAULT_REVIEW_POLICY,
-  evaluateCodeReview
+  evaluateCodeReview,
+  makeDismissedPredicate
 } from '@harness/workflow/tools/task-contract/review-policy'
 import { extractCodeReviewVerdict } from '@harness/workflow/tools/task-contract/verdict-extraction'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
@@ -363,6 +364,26 @@ describe('renderReviewerPrompt — the banned-framing lint checks only the text 
     expect(driverText).not.toContain('clearly')
     expect(driverText).not.toContain(RULING_WITH_EVERY_BANNED_PHRASE)
     expect(driverText).not.toContain(MANIFEST.headSha)
+  })
+
+  it('lists dismissed regions under their own heading, only when one exists', () => {
+    const withRegion = joinReviewerPromptPieces(
+      buildReviewerPromptPieces({
+        ...FACTS,
+        dismissedRegions: [{ path: 'apps/cli', concern: 'naming of the helper', ruling: '9-1' }]
+      })
+    )
+    expect(withRegion).toContain('DISMISSED REGIONS')
+    expect(withRegion).toContain('recorded, not blocking')
+    expect(withRegion).toContain('- apps/cli — naming of the helper')
+    const none = joinReviewerPromptPieces(buildReviewerPromptPieces({ ...FACTS, dismissedRegions: [] }))
+    expect(none).toBe(joinReviewerPromptPieces(buildReviewerPromptPieces(FACTS)))
+    expect(none).not.toContain('DISMISSED REGIONS')
+    const pieces = buildReviewerPromptPieces({
+      ...FACTS,
+      dismissedRegions: [{ path: 'apps/cli', concern: 'clearly fine', ruling: '9-1' }]
+    })
+    expect(lintReviewerPrompt(driverAuthoredPromptText(pieces))).toEqual([])
   })
 
   it("still refuses a banned word in the renderer's own fixed text", () => {
@@ -940,6 +961,24 @@ describe('buildVerdictFromReview — deferral context (O2/O3/O4)', () => {
     expect(result.observation.verdict).toBe('REQUEST CHANGES')
     expect(result.observation.findings[0]).toMatchObject({ policyTreatment: 'blocking' })
     expect(result.observation.findings[0]?.deferred).toBeUndefined()
+    expect(result.rendered).toContain('x.ts:99')
+  })
+
+  it('a finding in a dismissed region is non-blocking: verdict APPROVE, no recorded deferral, absent from the comment', () => {
+    const result = buildVerdictFromReview('reviewer', REVIEW, 'claude', 853, HANDLE, MANIFEST, MAJOR_POLICY, [], {
+      dismissed: makeDismissedPredicate([{ path: 'packages/core', concern: 'perf', ruling: '9-1' }])
+    })
+    expect(result.observation.verdict).toBe('APPROVE')
+    expect(result.observation.findings[0]).toMatchObject({ policyTreatment: 'non_blocking' })
+    expect(result.observation.findings[0]?.deferred).toBeUndefined()
+    expect(result.rendered).not.toContain('x.ts:99')
+  })
+
+  it('a finding outside the dismissed regions still blocks', () => {
+    const result = buildVerdictFromReview('reviewer', REVIEW, 'claude', 853, HANDLE, MANIFEST, MAJOR_POLICY, [], {
+      dismissed: makeDismissedPredicate([{ path: 'packages/other', concern: 'perf', ruling: '9-1' }])
+    })
+    expect(result.observation.verdict).toBe('REQUEST CHANGES')
     expect(result.rendered).toContain('x.ts:99')
   })
 

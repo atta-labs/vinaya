@@ -15,6 +15,7 @@ import {
   isKnownSeverity,
   isProseLocation,
   isProseOnlyEvidence,
+  makeDismissedPredicate,
   type ReviewPolicy,
   SECURITY_SEVERITY_ORDER,
   securityBlockingSeverities
@@ -306,6 +307,50 @@ describe('classifyFinding — the one blocking decision (O1, O2, O3, O5)', () =>
       outcome: 'non_blocking',
       deferralReason: null
     })
+  })
+
+  test('a would-block finding in a dismissed file or under a dismissed folder is deferred with the ruling and concern', () => {
+    const ctx: FindingDeferralContext = {
+      dismissed: makeDismissedPredicate([
+        { path: 'apps/cli/a.ts', concern: 'naming', ruling: '501-4' },
+        { path: 'harness/kernel', concern: 'import order', ruling: '501-5' }
+      ])
+    }
+    expect(classifyFinding({ severity: 'MAJOR', location: 'apps/cli/a.ts:12' }, CODE, 'MAJOR', ctx)).toEqual({
+      outcome: 'deferred',
+      deferralReason: 'dismissed',
+      deferralNote: 'dismissed by ruling 501-4: naming'
+    })
+    expect(classifyFinding({ severity: 'BLOCKER', location: 'harness/kernel/x/y.ts:3-9' }, CODE, 'MAJOR', ctx)).toEqual(
+      {
+        outcome: 'deferred',
+        deferralReason: 'dismissed',
+        deferralNote: 'dismissed by ruling 501-5: import order'
+      }
+    )
+    // a security finding at HIGH is deferred too, because the Principal named the region
+    expect(classifyFinding({ severity: 'CRITICAL', location: 'harness/kernel/x.ts:1' }, SEC, 'HIGH', ctx).outcome).toBe(
+      'deferred'
+    )
+  })
+
+  test('a finding outside every dismissed region keeps its classification, and an empty context classifies as before', () => {
+    const ctx: FindingDeferralContext = {
+      dismissed: makeDismissedPredicate([{ path: 'apps/cli', concern: 'x', ruling: '501-4' }])
+    }
+    for (const location of ['apps/cli-extra/a.ts:1', 'apps/clix.ts:1', 'other/a.ts:1']) {
+      expect(classifyFinding({ severity: 'MAJOR', location }, CODE, 'MAJOR', ctx)).toEqual({
+        outcome: 'blocking',
+        deferralReason: null
+      })
+    }
+    expect(classifyFinding({ severity: 'MAJOR', location: 'apps/cli/a.ts:1' }, CODE, 'MAJOR', {}).outcome).toBe(
+      'blocking'
+    )
+    // below the threshold stays non_blocking, never reported as deferred
+    expect(classifyFinding({ severity: 'MINOR', location: 'apps/cli/a.ts:1' }, CODE, 'MAJOR', ctx).outcome).toBe(
+      'non_blocking'
+    )
   })
 
   test('O5: a prose-located finding is capped to MINOR and never blocks, even at BLOCKER', () => {

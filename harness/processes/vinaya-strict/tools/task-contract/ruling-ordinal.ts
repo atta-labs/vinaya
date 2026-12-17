@@ -259,3 +259,57 @@ export function principalRulingTextById(
   const idx = body.indexOf('\n')
   return idx === -1 ? '' : body.slice(idx + 1).trim()
 }
+
+/** A region a `dismiss-finding` ruling names: a file or a folder of the repository, and the concern the Principal dismissed there. */
+export type DismissedRegion = { path: string; concern: string }
+
+/** A dismissed region with the identity (`<ref>-<ordinal>`) of the ruling that names it. */
+export type RulingDismissedRegion = DismissedRegion & { ruling: string }
+
+const DISMISSED_REGION_LINE = /^\s*Dismissed:\s*`([^`]+)`\s*[—–-]\s*(\S.*?)\s*$/
+
+/** A region path as it is matched: no leading `./`, no trailing slash. */
+export function normalizeRegionPath(path: string): string {
+  return path
+    .trim()
+    .replace(/^(\.\/)+/, '')
+    .replace(/\/+$/, '')
+}
+
+/**
+ * The regions a ruling's text names — one per line shaped ``Dismissed: `<path>` — <concern>``. The one parser every
+ * reader of a dismissal's regions uses. A line of any other shape names nothing, so a ruling with no such line names
+ * no region.
+ */
+export function parseDismissedRegions(text: string): DismissedRegion[] {
+  const regions: DismissedRegion[] = []
+  for (const line of text.split('\n')) {
+    const m = DISMISSED_REGION_LINE.exec(line)
+    if (!m) continue
+    const path = normalizeRegionPath(m[1] as string)
+    if (path.length === 0) continue
+    regions.push({ path, concern: m[2] as string })
+  }
+  return regions
+}
+
+/**
+ * Every region named by a principal-authored `dismiss-finding` ruling among `comments` (the comments of one pull
+ * request or Issue), in comment order. Only a marker of exactly that kind counts, and only from an author the
+ * allowlist accepts; the region lines are read from the text after the marker line.
+ */
+export function dismissedRegionsOf(
+  comments: readonly RulingComment[],
+  allowlist: readonly string[]
+): RulingDismissedRegion[] {
+  const out: RulingDismissedRegion[] = []
+  for (const c of comments) {
+    if (c.author === null || !isPrincipal(c.author, allowlist as string[])) continue
+    const marker = parseRulingMarker(c.body.split('\n')[0] ?? '')
+    if (marker === null || marker.kind !== 'dismiss-finding') continue
+    const idx = c.body.indexOf('\n')
+    const text = idx === -1 ? '' : c.body.slice(idx + 1)
+    for (const region of parseDismissedRegions(text)) out.push({ ...region, ruling: `${marker.ref}-${marker.ordinal}` })
+  }
+  return out
+}

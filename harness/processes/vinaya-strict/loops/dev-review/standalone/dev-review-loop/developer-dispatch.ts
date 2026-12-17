@@ -22,6 +22,8 @@ import { COMMENT_MARKER_PREFIX_PATTERN } from '@harness/workflow/tools/legacy-ma
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { issueBranchName, parseTaskBranchIdentity } from '@harness/workflow/tools/task-contract/task-branch-identity'
 import {
+  dismissedRegionsOf,
+  type RulingDismissedRegion,
   newestPrincipalRulingAuthor,
   newestPrincipalRulingOrdinal,
   newestScopeRulingOrdinal,
@@ -459,6 +461,31 @@ export function rulingsAfterNewestBrief(comments: readonly MarkerComment[], allo
   const brief = resolveNewestFrozenBrief(comments, allowlist)
   const briefIndex = brief === null ? -1 : comments.findIndex((c) => c.body === brief.body && c.author === brief.author)
   return filterPrincipalRulings(comments.slice(briefIndex + 1), allowlist)
+}
+
+/**
+ * The regions the task's `dismiss-finding` rulings name: those on the Issue posted after its newest frozen brief —
+ * the rulings `fetchIssueRulingsAfterBrief` hands a reviewer — then those on pull request `prNumber` when one is
+ * open. Read through the same allowlist and marker parser as every other ruling reader; a ruling of another kind
+ * or from a non-principal author names none.
+ */
+export function fetchDismissedRegions(issueNumber: number, prNumber: number | null): RulingDismissedRegion[] {
+  const allowlist = principalAllowlist()
+  const issueComments = fetchIssueComments(issueNumber, 'fetchDismissedRegions')
+  const brief = resolveNewestFrozenBrief(issueComments, allowlist)
+  const briefIndex =
+    brief === null ? -1 : issueComments.findIndex((c) => c.body === brief.body && c.author === brief.author)
+  const regions = dismissedRegionsOf(issueComments.slice(briefIndex + 1), allowlist)
+  if (prNumber === null) return regions
+  let out: string
+  try {
+    out = sh('gh', ['pr', 'view', String(prNumber), '--json', 'comments'])
+  } catch (err) {
+    throw new Error(
+      `fetchDismissedRegions: could not fetch PR #${prNumber}'s comments: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+  return [...regions, ...dismissedRegionsOf(markerComments(out), allowlist)]
 }
 
 /** The newest principal ruling ordinal on Issue `issueNumber` — `0` when none. `fetchNewestRulingOrdinal`'s Issue-target counterpart; see `fetchIssueRulings`. */
