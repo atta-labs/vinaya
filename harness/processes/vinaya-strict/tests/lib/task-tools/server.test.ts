@@ -340,6 +340,97 @@ describe('the seat a launch serves', () => {
   })
 })
 
+describe('task-tools MCP server — a call after the checkout source moved', () => {
+  const base: TaskToolHandlers = {
+    ...noopHandlers(),
+    task_status: () => ({ ok: true, result: { from: 'in-process' } })
+  }
+  const request = (method: string, params: unknown) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+  const callStatus = async (server: ReturnType<typeof createTaskToolsMcpServer>, args: unknown = {}) =>
+    JSON.parse((await server.handleLine(request('tools/call', { name: 'task_status', arguments: args }))) as string)
+
+  it('answers in process, starting no process, while the revision is unchanged', async () => {
+    const runs: unknown[] = []
+    const server = createTaskToolsMcpServer({
+      serverVersion: '0.0.0-test',
+      handlers: base,
+      sourceMoveGuard: {
+        startRevision: 'aaa',
+        readRevision: () => 'aaa',
+        runFresh: async (call) => {
+          runs.push(call)
+          return null
+        }
+      }
+    })
+    const res = await callStatus(server)
+    expect(res.result.structuredContent).toEqual({ from: 'in-process' })
+    expect(runs).toEqual([])
+  })
+
+  it('answers through the fresh-process runner, unchanged, once the revision differs', async () => {
+    const runs: { name: string; arguments: unknown }[] = []
+    const server = createTaskToolsMcpServer({
+      serverVersion: '0.0.0-test',
+      handlers: base,
+      sourceMoveGuard: {
+        startRevision: 'aaa',
+        readRevision: () => 'bbb',
+        runFresh: async (call) => {
+          runs.push(call)
+          return { ok: false, error: { kind: 'capability', message: 'from fresh' } }
+        }
+      }
+    })
+    const res = await callStatus(server, { limit: 3 })
+    expect(runs).toEqual([{ name: 'task_status', arguments: { limit: 3 } }])
+    expect(res.result.isError).toBe(true)
+    expect(res.result.structuredContent).toEqual({ error: { kind: 'capability', message: 'from fresh' } })
+  })
+
+  it('never forwards initialize or tools/list', async () => {
+    const runs: unknown[] = []
+    const server = createTaskToolsMcpServer({
+      serverVersion: '0.0.0-test',
+      handlers: base,
+      sourceMoveGuard: {
+        startRevision: 'aaa',
+        readRevision: () => 'bbb',
+        runFresh: async (call) => {
+          runs.push(call)
+          return null
+        }
+      }
+    })
+    await server.handleLine(request('initialize', {}))
+    const list = JSON.parse((await server.handleLine(request('tools/list', {}))) as string)
+    expect(list.result.tools.length).toBeGreaterThan(0)
+    expect(runs).toEqual([])
+  })
+
+  it.each([
+    ['gives no answer', async () => null],
+    [
+      'rejects',
+      async () => {
+        throw new Error('spawn failed')
+      }
+    ]
+  ])('a runner that %s returns an error naming both revisions and the restart', async (_label, runFresh) => {
+    const server = createTaskToolsMcpServer({
+      serverVersion: '0.0.0-test',
+      handlers: base,
+      sourceMoveGuard: { startRevision: 'aaa111', readRevision: () => 'bbb222', runFresh }
+    })
+    const res = await callStatus(server)
+    expect(res.result.isError).toBe(true)
+    const message = res.result.structuredContent.error.message as string
+    expect(message).toContain('aaa111')
+    expect(message).toContain('bbb222')
+    expect(message).toContain('Restart the tool server')
+  })
+})
+
 function noopHandlers(): TaskToolHandlers {
   const stub = () => ({ ok: false as const, error: { kind: 'capability' as const, message: 'stub' } })
   return {
