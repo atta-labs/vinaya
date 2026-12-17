@@ -118,6 +118,25 @@ export type BatchControllerDeps = {
   batchLog?: LogHandle['batch'] | undefined
   batchLogDelivery?: BatchLogDelivery | undefined
   readBatchStartClaims?: () => ReturnType<typeof readStartClaims>
+  /** How this process moves onto new loop source between ticks. Absent: it runs on its source until it ends. */
+  source?: BatchSourceDeps
+}
+
+/** A batch process prepared on a newer source revision, ready to take over the batch. */
+export type PreparedHandover = {
+  revision: string
+  /** Runs the replacement batch process to its end and returns its exit code. */
+  start: () => Promise<number>
+  dispose: () => void
+}
+
+export type BatchSourceDeps = {
+  /** The source revision this process runs on. A throw (a source checkout that is not clean) keeps the batch on its source. */
+  runningRevision: () => string
+  /** The default branch's current tip, read from the remote. A throw keeps the batch on its source. */
+  currentTip: () => string
+  /** A private checkout of the tip with its dependencies installed, or null when the tip is the running revision. A throw keeps the batch on its source. */
+  prepare: (tip: string) => PreparedHandover | null
 }
 
 export type BatchLogDelivery = {
@@ -476,6 +495,8 @@ export type BatchController = {
     readFailed?: string
   }>
   run: (stop?: AbortSignal) => Promise<number>
+  /** The prepared replacement a finished `run` asks for, or null when the batch ended on its own. */
+  handover: () => PreparedHandover | null
 }
 
 export function createBatchController(batch: BatchRecord, deps: BatchControllerDeps): BatchController {
@@ -848,6 +869,33 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     return JSON.stringify(batch.tasks.map((task) => [task.id, deps.readRun(task, batch)]))
   }
 
+  let pendingHandover: PreparedHandover | null = null
+
+  /**
+   * Between two ticks: compare the default branch's tip with the revision this process runs on. A difference
+   * prepares the replacement and asks the loop to end. Any failure is one line and the batch keeps its source.
+   */
+  function prepareHandover(): boolean {
+    const source = deps.source
+    if (!source) return false
+    let running = 'unknown'
+    try {
+      running = source.runningRevision()
+      const tip = source.currentTip()
+      if (tip === running) return false
+      const prepared = source.prepare(tip)
+      if (!prepared) return false
+      log(`loop source changed from ${running} to ${tip}; handing the batch to a process on the new source`)
+      pendingHandover = prepared
+      return true
+    } catch (error) {
+      log(
+        `loop source not moved: ${error instanceof Error ? error.message : String(error)}; the batch stays on revision ${running} and tries again after the next tick`
+      )
+      return false
+    }
+  }
+
   async function run(stop?: AbortSignal): Promise<number> {
     const interval = deps.intervalMs ?? DEFAULT_TICK_INTERVAL_MS
     const ceiling = Math.max(interval, CODE_HOST_WAIT_CEILING_MS)
@@ -866,7 +914,13 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       await sleep(ms)
       waited += ms
     }
+    let tickedSinceSourceCheck = false
     while (!stop?.aborted) {
+      // The source is checked only here, where the loop waits for its next tick: never inside a tick or a dispatch.
+      if (tickedSinceSourceCheck) {
+        tickedSinceSourceCheck = false
+        if (prepareHandover()) return BATCH_EXIT.failed
+      }
       const graceDue = [...exitedTasks.values()].some(({ until, settled }) => !settled && nowMs() >= until)
       if (local !== null && waited < codeHostWait && !graceDue) {
         const reading = localReading()
@@ -879,6 +933,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       }
       waited = 0
       const { decisions, dispatched, merges, completed, reconciled, readFailed } = await tick()
+      tickedSinceSourceCheck = true
       if (readFailed !== undefined) {
         // Nothing was decided on this tick; the restart report waits for the first tick that reads successfully.
         codeHostWait = interval
@@ -989,7 +1044,22 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     return BATCH_EXIT.failed
   }
 
-  return { dispatch, tick, run }
+  return { dispatch, tick, run, handover: () => pendingHandover }
+}
+
+/**
+ * Run the batch controller to its end. When it ended by asking for a hand-over, the prepared replacement runs the
+ * batch from here on and its exit code is this process's exit code. The replacement's checkout is always disposed.
+ */
+export async function runBatchProcess(controller: BatchController, stop?: AbortSignal): Promise<number> {
+  const exitCode = await controller.run(stop)
+  const next = controller.handover()
+  if (!next) return exitCode
+  try {
+    return await next.start()
+  } finally {
+    next.dispose()
+  }
 }
 
 // --- this host's run records and the code host --------------------------------
@@ -1304,7 +1374,8 @@ export function createDefaultBatchController(
   batch: BatchRecord,
   base: { runtimeDir: string; repo: BatchScope['repo'] },
   log: (line: string) => void,
-  batchLogDelivery?: BatchLogDelivery
+  batchLogDelivery?: BatchLogDelivery,
+  source?: BatchSourceDeps
 ): BatchController {
   const mergeDeps = defaultMergeStepDeps(base.repo)
   return createBatchController(batch, {
@@ -1315,6 +1386,7 @@ export function createDefaultBatchController(
     readRateLimitReset: readGraphqlRateLimitReset,
     log,
     batchLogDelivery,
-    readBatchStartClaims: () => readStartClaims(base.runtimeDir)
+    readBatchStartClaims: () => readStartClaims(base.runtimeDir),
+    ...(source ? { source } : {})
   })
 }
