@@ -364,7 +364,9 @@ describe('Engine publication transport reconciliation', () => {
               attempted = true
               if (kind === 'hook' || kind === 'lease') {
                 world.remote = input.sha
-                throw kind === 'hook' ? new PushHookRefusal('failed hook') : new LeasePushRejected('stale lease')
+                throw kind === 'hook'
+                  ? new PushHookRefusal('✗ alpha: fail (1ms)\n    error: a finding')
+                  : new LeasePushRejected('stale lease')
               }
               if (kind === 'missing-hook') {
                 world.remote = input.sha
@@ -385,7 +387,7 @@ describe('Engine publication transport reconciliation', () => {
             different: 'holds unrelated',
             absent: 'is absent',
             unreadable: 'could not read',
-            hook: 'failed hook',
+            hook: 'error: a finding',
             lease: 'stale lease',
             'missing-hook': 'has no successful hook proof'
           }[kind]
@@ -397,6 +399,14 @@ describe('Engine publication transport reconciliation', () => {
       })
     })
   }
+})
+
+describe('a refused hook push message', () => {
+  test('names the first failing check and its first finding', () => {
+    const refusal = new PushHookRefusal('✗ alpha: fail (1ms)\n    error: a finding\n    error: another')
+    expect(refusal.message).toBe('✗ alpha: fail (1ms) — error: a finding')
+    expect(new PushHookRefusal('(fail) a test').message).toBe('(fail) a test')
+  })
 })
 
 describe('controller authentication for the publication push', () => {

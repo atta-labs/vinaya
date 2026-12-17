@@ -1391,9 +1391,18 @@ export class LeasePushRejected extends Error {
   }
 }
 
+/** A refused hook's message: its first failing check's line and, when the bounded output keeps one beneath it (indented), that check's first finding. */
+function refusalMessage(output: string): string {
+  const lines = output.split('\n').filter((line) => line.trim().length > 0)
+  const first = lines[0]?.trim()
+  if (!first) return 'pre-push hook refused with no captured output'
+  const second = lines[1]
+  return second !== undefined && /^\s/.test(second) && /^[✗✘]\s/.test(first) ? `${first} — ${second.trim()}` : first
+}
+
 export class PushHookRefusal extends Error {
   constructor(readonly output: string) {
-    super(firstErrorLine(output, 'pre-push hook refused with no captured output'))
+    super(refusalMessage(output))
     this.name = 'PushHookRefusal'
   }
 }
