@@ -23,7 +23,11 @@ import { isSafeRepoSegment, runtimeDirForRepoAsync } from '@harness/kernel/run-p
 import { loadConfigChecked } from '@harness/workflow/integration/config/compose'
 import { createForgeSource } from '@harness/workflow/tools/sources/forge-adapter'
 import { DISPATCH_EFFORT_LEVELS, DISPATCH_EFFORT_REFUSAL } from '../dispatch/dispatch'
-import { cleanEngineRevision, currentEngineSource, prepareDetachedEngineSource } from '../../../bin/run-lifecycle'
+import {
+  cleanEngineRevision,
+  currentEngineSource,
+  prepareDetachedEngineSource
+} from '@harness/workflow/bin/run-lifecycle.js'
 import {
   type BatchLogDelivery,
   type BatchSourceDeps,
