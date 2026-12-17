@@ -46,7 +46,8 @@ import { resolveNewestFrozenBrief } from '@harness/workflow/tools/task-contract/
 import { taskPhaseLabel } from '@harness/workflow/tools/task-phase-history'
 import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
 import { resolveTrustedPrincipals, type TaskRunner } from '@harness/workflow/integration/config/compose.js'
-import { readEngineRun, readTaskRunner, type EngineRunReading } from './task-run-engine.js'
+import { readAdviceTaskRunner, readEngineRun, readTaskRunner, type EngineRunReading } from './task-run-engine.js'
+import { noPushResumeCommandFor } from '../standalone/dev-review-loop/pause-resume.js'
 import { findOpenPrForBranch, runtimeDir } from '../standalone/dev-review-loop.js'
 import { DRIVER_LOCK_FILENAME, runPath, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { loopLogPathFor, loopsRoot, type LoopLogRepo } from '@harness/kernel/log/client/loop-log.js'
@@ -818,6 +819,21 @@ function claimPostdatesLock(claimStartedAt: string, lockStartedAt: string): bool
 /** `vinaya dev-review-loop --resume <pr>` — the exact string `renderPauseComment`/`task run` already print, rendered fresh from the pr number rather than duplicated as a literal in each caller. */
 export function resumeCommandFor(prNumber: number, agent?: string, model?: string, effort?: string): string {
   return `vinaya-dev-review-loop --resume ${prNumber}${agent ? ` --agent ${agent}` : ''}${model ? ` --model ${model}` : ''}${effort ? ` --effort ${effort}` : ''}`
+}
+
+/**
+ * The command that continues a paused task with a pull request, chosen by the runner the task runs on: an Engine run
+ * continues through `vinaya task run … --runner vinaya-engine`, which the standalone `--resume` would not reach;
+ * a standalone run through `resumeCommandFor`.
+ */
+export function continueCommandFor(
+  runner: TaskRunner,
+  task: { issue: number; branch: string; prNumber: number },
+  pause?: { agent?: string; model?: string; effort?: string } | null
+): string {
+  return runner === 'vinaya-engine'
+    ? noPushResumeCommandFor(task.issue, task.branch, pause?.agent, pause?.model, 'vinaya-engine', pause?.effort)
+    : resumeCommandFor(task.prNumber, pause?.agent, pause?.model, pause?.effort)
 }
 
 // --- O2: last round's verdict lines ---------------------------------------
@@ -1946,9 +1962,20 @@ export function gatherSingleTaskStatus(tranche: string, id: string): SingleTaskS
   const root = runtimeDir()
   const verdictLines = lastRoundVerdictLines(root, ref.issue)
   const pause = readPauseState(root, ref.issue)
+  // The continue command names the runner the task runs on: an Engine run continues through `vinaya task run`, which
+  // the standalone loop's `--resume` refuses.
   const resumeCommand =
     row.state.kind === 'paused' && row.pr
-      ? resumeCommandFor(row.pr.number, pause?.agent, pause?.model, pause?.effort)
+      ? continueCommandFor(
+          readAdviceTaskRunner(ref.issue, root),
+          {
+            issue: ref.issue,
+            branch:
+              pause?.branch ?? (ref.kind === 'tranche' ? `task/${ref.tranche}/${ref.id}` : `task/issue-${ref.issue}`),
+            prNumber: row.pr.number
+          },
+          pause
+        )
       : null
   return { kind: 'ok', row, table: renderTaskStatusTable([row]), verdictLines, resumeCommand }
 }

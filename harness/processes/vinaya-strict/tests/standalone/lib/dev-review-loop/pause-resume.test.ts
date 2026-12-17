@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { recordTaskRunner } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
 import {
   acquireOwnership,
   type ControlStoreDeps,
@@ -112,9 +113,39 @@ describe('automatic-recovery missing-escalation guidance', () => {
 
   it('offers task run for a stale driver within its retry budget', () => {
     expect(pauseGrantsBareResume(staleDriverPause)).toBe(true)
-    expect(missingEscalationNextStep(staleDriverPause)).toContain(
-      'Continue it with `vinaya task run x 1 --runner standalone`'
-    )
+    const root = mkdtempSync(join(tmpdir(), 'pause-resume-advice-'))
+    try {
+      // No runner recorded: the Engine runner, the loop's default.
+      expect(missingEscalationNextStep(staleDriverPause, undefined, root)).toContain(
+        'Continue it with `vinaya task run x 1 --runner vinaya-engine`'
+      )
+      recordTaskRunner(TASK, 'standalone', root)
+      expect(missingEscalationNextStep(staleDriverPause, undefined, root)).toContain(
+        'Continue it with `vinaya task run x 1 --runner standalone`'
+      )
+      recordTaskRunner(TASK, 'vinaya-engine', root)
+      expect(missingEscalationNextStep(staleDriverPause, undefined, root)).toContain(
+        'Continue it with `vinaya task run x 1 --runner vinaya-engine`'
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('names the runner read for the task in the host-repair line', () => {
+    const root = mkdtempSync(join(tmpdir(), 'pause-resume-advice-'))
+    try {
+      const held = {
+        ...staleDriverPause,
+        prNumber: null,
+        reason: 'sandbox_refused' as const
+      }
+      expect(missingEscalationNextStep(held, undefined, root)).toContain('--runner vinaya-engine`')
+      recordTaskRunner(TASK, 'standalone', root)
+      expect(missingEscalationNextStep(held, undefined, root)).toContain('--runner standalone`')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('requires a Principal decision for a stale driver past its retry budget', () => {

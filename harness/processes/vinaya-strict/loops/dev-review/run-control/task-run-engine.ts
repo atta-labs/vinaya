@@ -30,6 +30,19 @@ export function readTaskRunner(task: number, root: string = runtimeDirForThisRep
   }
 }
 
+/**
+ * The runner a printed continue command names: the one the task's run recorded, read as the launch reads it, and the
+ * Engine runner — the runner the loop uses by default — when no record can be read.
+ */
+export function readAdviceTaskRunner(task: number, root: string = runtimeDirForThisRepo()): TaskRunner {
+  try {
+    readFileSync(taskRunnerRecordPath(task, root), 'utf8')
+  } catch {
+    return 'vinaya-engine'
+  }
+  return readTaskRunner(task, root)
+}
+
 export function recordTaskRunner(
   task: number,
   runner: TaskRunner,

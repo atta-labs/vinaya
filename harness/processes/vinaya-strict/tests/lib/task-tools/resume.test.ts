@@ -35,6 +35,7 @@ import { programFile } from '@harness/workflow/tools/programs.js'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log'
 import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/local-copy-fixture'
 import { runRecorder } from '@harness/kernel/log/run-recorder'
+import { recordTaskRunner } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
 
 /**
  * `task_resume` (task-operator-v1 4, O1) driven in-process with injected
@@ -336,7 +337,8 @@ describe('task_resume handler', () => {
       expect(result.error.kind).toBe('precondition')
       expect(result.error.message).toContain('no durable record')
       expect(result.error.message).toContain('no ruling is needed')
-      expect(result.error.message).toContain('Continue it with `vinaya task run x 1 --runner standalone`')
+      expect(result.error.message).toContain('Continue it with `vinaya task run x 1 --runner vinaya-engine`')
+      expect(result.error.message).not.toContain('--runner standalone')
     }
     expect(launches).toHaveLength(0)
   })
@@ -885,8 +887,21 @@ describe('task_resume handler — a pause recorded before its pull request exist
       expect(second.error.message).toContain('no later ruling reopens it')
       expect(second.error.message).not.toContain('A new Principal ruling')
       expect(second.error.message).toContain('vinaya task run x 1')
+      expect(second.error.message).toContain('--runner vinaya-engine')
+      expect(second.error.message).not.toContain('--runner standalone')
     }
     expect(launches).toHaveLength(1)
+  })
+
+  it('names the standalone runner in a replay refusal for a task recorded on it', async () => {
+    recordTaskRunner(ISSUE, 'standalone', outbox)
+    writePause({ prNumber: null })
+    writeEscalationFixture({ pr: null })
+    const { handler } = harness({ issueRulings: ['Ruling: proceed as briefed.'], newestIssueRulingOrdinal: 1 })
+    expect((await handler({ task: { issue: ISSUE } }, CALLER)).ok).toBe(true)
+    const second = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(second.ok).toBe(false)
+    if (!second.ok) expect(second.error.message).toContain('vinaya task run x 1 --runner standalone')
   })
 
   it('refuses when the escalation records a real pull request the pause does not — never resolving the wrong target', async () => {
