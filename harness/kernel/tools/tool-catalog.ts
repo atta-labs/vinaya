@@ -242,7 +242,7 @@ export const AGENT_TOOL_CATALOG: readonly AgentToolCatalogEntry[] = [
     },
     inputSchema: stringInput('header'),
     successOutputSchema: objectSchema(
-      { pushedHead: str, beyondSurface: { type: 'array', items: str }, explicitCommands: str },
+      { pushedHead: str, beyondSurface: { type: 'array', items: str }, explicitCommands: str, note: str },
       ['pushedHead']
     ),
     requiredAuthority: 'Controller-held task-branch publication authority.',

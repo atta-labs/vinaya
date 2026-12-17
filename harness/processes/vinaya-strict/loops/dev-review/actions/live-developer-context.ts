@@ -44,7 +44,9 @@ import {
   gitGeneratorContext,
   mergeBaseOf,
   produceGeneratedCommit,
+  restoreGeneratedOutputs,
   trustedGeneratedOutputs,
+  type RestoreGeneratedOutputsOutcome,
   verifyBranchGeneratedOutputs,
   type GeneratedCommitOutcome,
   type GeneratedOutputEvidence,
@@ -165,6 +167,10 @@ export const generatedOutputObservationsPath = (runtimeRoot: string, task: strin
 export type GeneratedOutputControl = {
   produce: (head: string) => GeneratedCommitOutcome
   verify: (head: string) => ReadonlySet<string>
+  /** Every path the default branch's configuration declares as a generated output: the loop owns these paths. */
+  outputPaths?: () => ReadonlySet<string>
+  /** Puts a Developer's own edit to a declared output back (a new commit, never a rewrite) before `produce` runs. */
+  restore?: (head: string) => RestoreGeneratedOutputsOutcome
 }
 
 /** The control for one task's worktree: trusted config from the default branch, evidence under the runtime root. */
@@ -206,7 +212,17 @@ export function createGeneratedOutputControl(options: {
     }
     return out
   }
+  const declaredPaths = (): Set<string> => new Set(Object.values(trustedConfig() ?? {}).flat())
   return {
+    outputPaths: declaredPaths,
+    restore: (head) => {
+      const paths = declaredPaths()
+      const ref = trustedRef()
+      if (paths.size === 0 || ref === null) return { ok: true, restored: [] }
+      const base = mergeBaseOf(options.worktree, ref, head)
+      if (base === null) return { ok: true, restored: [] }
+      return restoreGeneratedOutputs({ worktree: options.worktree, base, head, paths: [...paths], history })
+    },
     produce: (head) => {
       const config = trustedConfig()
       if (config === null || Object.keys(config).length === 0) return { ok: true, committed: null }
@@ -409,8 +425,14 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       )
       if (classified !== null) exempt = new Set([...classified.sameAsTip, ...classified.mainDrift])
     }
+    // A path the default branch declares as a generated output is the loop's own: a Developer edit there is put back
+    // and regenerated before the push, so it is never compared with the Surface.
+    const declared = params.generatedOutputs?.outputPaths?.() ?? new Set<string>()
     const outside = worktreeChangedPaths(rangeHead).filter(
-      (path) => !exempt.has(path) && !surface.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path)))
+      (path) =>
+        !exempt.has(path) &&
+        !declared.has(path) &&
+        !surface.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path)))
     )
     if (outside.length === 0) return null
     let mode: 'refuse' | 'record' = 'refuse'
@@ -735,6 +757,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       if (settling && developerHead !== headBefore)
         throw new Error('the local head moved during publication reconciliation')
       let intendedHead = developerHead
+      let putBack: string[] = []
       if (developerHead !== null && (developerHead !== remoteHeadBefore || settling)) {
         // A commit made by this tool remains valid work if the push hook
         // refuses. Remember it so the next call can retry that same head.
@@ -747,7 +770,34 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         // own commit after the Developer's work. A stop here keeps that work
         // committed and publishes nothing; a rerun makes no second commit.
         if (!settling && params.generatedOutputs) {
-          const made = params.generatedOutputs.produce(developerHead)
+          // A Developer's own edit to a declared output, committed or not, is put back first, so the generator
+          // writes the path from the content its lineage starts at and the edit never reaches the Surface check.
+          let generatorInput: string = developerHead
+          const restore = params.generatedOutputs.restore?.(developerHead)
+          if (restore && !restore.ok) {
+            return {
+              ok: false,
+              error: devToolError(
+                'policy_refusal',
+                'same_attempt',
+                'not_started',
+                'generated-output',
+                restore.reason,
+                'Your committed work is preserved and nothing was published. Report the stop; do not hand-edit the generated output.'
+              )
+            }
+          }
+          if (restore?.ok && restore.restored.length > 0) {
+            putBack = restore.restored
+            const restoredHead = d.readWorktreeHead(worktree)
+            if (restoredHead !== null && restoredHead !== developerHead) {
+              generatorInput = restoredHead
+              intendedHead = restoredHead
+              state.turnPreHead = restoredHead
+              driverUnpushedCommit = { sha: restoredHead, parent: remoteHeadBefore }
+            }
+          }
+          const made = params.generatedOutputs.produce(generatorInput)
           if (!made.ok) {
             return {
               ok: false,
@@ -762,7 +812,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             }
           }
           const generatedHead = d.readWorktreeHead(worktree)
-          if (generatedHead !== null && generatedHead !== developerHead) {
+          if (generatedHead !== null && generatedHead !== generatorInput) {
             intendedHead = generatedHead
             state.turnPreHead = generatedHead
             driverUnpushedCommit = { sha: generatedHead, parent: remoteHeadBefore }
@@ -900,7 +950,17 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       // the default branch) becomes the one later checks expect.
       if (pushedHead) await resolvePublicationBase(scope, pushedHead)
       await syncBeyondSurfaceRecord(scope, prNumberNow())
-      return { ok: true, result: { pushedHead } }
+      return {
+        ok: true,
+        result: {
+          pushedHead,
+          ...(putBack.length > 0
+            ? {
+                note: `Your edit to generated output ${putBack.join(', ')} was dropped: the path is put back to its base content and the controller regenerates it.`
+              }
+            : {})
+        }
+      }
     },
     validatePrBody: async (body, title) => {
       const bodyCredentials = findCredentialPatterns(body, 'the proposed PR body')

@@ -1086,6 +1086,96 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
   return { ok: true, committed }
 }
 
+/** The header of the commit that puts a Developer's edit to generated output back; it carries no generated-output trailer. */
+export const RESTORE_OUTPUTS_HEADER = 'Chore(engine): Put back edited controller-generated outputs'
+
+export type RestoreGeneratedOutputsInput = {
+  worktree: string
+  /** The task branch's base: the merge base with the default branch's tip. */
+  base: string
+  /** The branch head the generators will run over. */
+  head: string
+  /** Every path the default branch's configuration declares as a generated output. */
+  paths: readonly string[]
+  history?: GeneratedOutputHistory
+  git?: (args: string[]) => string
+}
+
+export type RestoreGeneratedOutputsOutcome = { ok: true; restored: string[] } | { ok: false; reason: string }
+
+/**
+ * Drops a Developer's own edit to a declared generated output, committed or not, so the generator writes the path
+ * from the content the generated commit's lineage starts at: the path's content at the base, or the content the
+ * branch's last generated commit left there (a path the controller already regenerated is not a Developer edit).
+ * The put-back is a new ordinary commit on the branch, never a history rewrite, and carries no generated-output
+ * trailer, so it earns no exemption itself and the generated commit's verification is unchanged.
+ */
+export function restoreGeneratedOutputs(input: RestoreGeneratedOutputsInput): RestoreGeneratedOutputsOutcome {
+  const history = input.history ?? createGitHistory(input.worktree)
+  const git =
+    input.git ??
+    ((args: string[]) =>
+      execFileSync('git', args, { cwd: input.worktree, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+  const paths = [...new Set(input.paths)].sort()
+  if (paths.length === 0) return { ok: true, restored: [] }
+  const commits = history.listCommits(input.base, input.head)
+  if (commits === null)
+    return { ok: false, reason: `the commits between ${input.base} and ${input.head} could not be read` }
+  const sourceOf = (path: string): string => {
+    for (const commit of [...commits].reverse()) {
+      const parent = commit.parents[0]
+      if (generatedCommitTrailer(commit.message) === null || parent === undefined) continue
+      if ((history.entry(commit.sha, path)?.oid ?? null) !== (history.entry(parent, path)?.oid ?? null))
+        return commit.sha
+    }
+    return input.base
+  }
+  const listed = (out: string): boolean => out.split('\0').some((entry) => entry !== '')
+  const restored: string[] = []
+  try {
+    for (const path of paths) {
+      const source = sourceOf(path)
+      const differs =
+        listed(git(['diff', '--name-only', '-z', source, '--', path])) ||
+        listed(git(['ls-files', '--others', '--exclude-standard', '-z', '--', path]))
+      if (!differs) continue
+      if (history.entry(source, path) !== null) {
+        git(['restore', `--source=${source}`, '--staged', '--worktree', '--', path])
+      } else {
+        git(['rm', '-q', '-f', '--cached', '--ignore-unmatch', '--', path])
+        rmSync(join(input.worktree, path), { force: true })
+      }
+      restored.push(path)
+    }
+    if (restored.length === 0) return { ok: true, restored }
+    if (git(['status', '--porcelain', '-z', '--', ...restored]).trim() !== '') {
+      // The controller's own identity and no repository hook, as for the generated commit itself.
+      git([
+        '-c',
+        'core.hooksPath=/dev/null',
+        '-c',
+        'user.name=Vinaya Engine',
+        '-c',
+        'user.email=engine@vinaya.invalid',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '--only',
+        '-m',
+        RESTORE_OUTPUTS_HEADER,
+        '--',
+        ...restored
+      ])
+    }
+    return { ok: true, restored }
+  } catch (err) {
+    return {
+      ok: false,
+      reason: `a Developer edit at a generated output could not be put back: ${err instanceof Error ? err.message : String(err)}`
+    }
+  }
+}
+
 /** True when the first of `refs` that holds a `vinaya.config.json` lists `path` as an output of a built-in generator. */
 export function trustedlyGenerated(cwd: string, refs: readonly string[], path: string): boolean {
   const history = createGitHistory(cwd)

@@ -43,7 +43,7 @@ export type DeveloperDevToolDeps = {
   /** The publication-precondition inputs (branch/head/base/changed paths/surface), read FRESH each time `publish_changes` runs. Async-tolerant: the loop resolves the merge base here. */
   readPublicationCheckInput: () => PublicationCheckInput | Promise<PublicationCheckInput>
   /** Commit the worktree under the already-validated header and push; the protected-path and pre-push gates live inside this closure (the loop's real commit/push). */
-  commitAndPush: (header: string) => Promise<DevToolResult<{ pushedHead: string }>>
+  commitAndPush: (header: string) => Promise<DevToolResult<{ pushedHead: string; note?: string }>>
   /** The driver's PR-body gate — validates a body before it is written to the forge. Async-tolerant: the loop's real gate runs `vinaya pr create`'s body checks. */
   validatePrBody: (body: string, title?: string) => BodyValidation | Promise<BodyValidation>
   /** Open the task's PR with an already-validated title/body. */
