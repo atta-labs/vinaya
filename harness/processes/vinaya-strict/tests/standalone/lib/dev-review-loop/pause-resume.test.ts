@@ -1035,6 +1035,35 @@ process.exit(0)`
     expect(seen.earlier()).toEqual([])
   })
 
+  it.each(ALL_PAUSE_REASONS)(
+    'a %s pause asks one person when its authority is not the driver’s own, and none otherwise',
+    async (reason) => {
+      const world = makeWorld()
+      const facts = escalationFacts(world, { reason })
+
+      await withWorldEnv(world, async () => {
+        writeEscalationRecord(facts)
+      })
+
+      const driverOwn = PAUSE_REASON_PROFILE[reason].requestedAuthority === 'self'
+      expect(copyOf(world).asked()).toHaveLength(driverOwn ? 0 : 1)
+    }
+  )
+
+  it('a usage-limit pause still asks one person, and an automatic rate limit asks none', async () => {
+    const usage = makeWorld()
+    await withWorldEnv(usage, async () => {
+      writeEscalationRecord(escalationFacts(usage, { reason: 'infrastructure', detail: 'usage limit reached' }))
+    })
+    expect(copyOf(usage).asked()).toHaveLength(1)
+
+    const rate = makeWorld()
+    await withWorldEnv(rate, async () => {
+      writeEscalationRecord(escalationFacts(rate, { automaticRateLimit: true }))
+    })
+    expect(copyOf(rate).asked()).toHaveLength(0)
+  })
+
   it('gives the pause reason’s first next action as how to answer when the run has no pull request', async () => {
     const world = makeWorld()
     const facts = escalationFacts(world, { pr: null })
