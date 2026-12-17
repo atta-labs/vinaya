@@ -1,6 +1,18 @@
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, fsyncSync, openSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  fsyncSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { readOtlpDocument } from '@attalabs/vinaya-log-sdk/reader'
 import { connect, defaultRuntimeDir, type LogHandle, repoSegment } from '@attalabs/vinaya-log-sdk/writer'
 import { resolveOriginRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
@@ -11,7 +23,17 @@ import { isSafeRepoSegment, runtimeDirForRepoAsync } from '@harness/kernel/run-p
 import { loadConfigChecked } from '@harness/workflow/integration/config/compose'
 import { createForgeSource } from '@harness/workflow/tools/sources/forge-adapter'
 import { DISPATCH_EFFORT_LEVELS, DISPATCH_EFFORT_REFUSAL } from '../dispatch/dispatch'
-import { type BatchLogDelivery, createDefaultBatchController } from './batch-controller'
+import {
+  cleanEngineRevision,
+  currentEngineSource,
+  prepareDetachedEngineSource
+} from '@harness/workflow/bin/run-lifecycle.js'
+import {
+  type BatchLogDelivery,
+  type BatchSourceDeps,
+  createDefaultBatchController,
+  runBatchProcess
+} from './batch-controller'
 import type { BatchRecord } from './batch-record'
 import { startBatch } from './batch-start'
 
@@ -73,8 +95,121 @@ export function batchLogRecordExists(
   }
 }
 
+const SOURCE_INSTALL_TIMEOUT_MS = 180_000
+
+/** The checkout this process's code loads from. */
+const SOURCE_ROOT = resolve(import.meta.dir, '../../../../../..')
+
+/** The environment key that carries the remote's URL to a replacement process, whose checkout has no `origin` remote. */
+export const BATCH_SOURCE_ORIGIN_ENV = 'VINAYA_BATCH_SOURCE_ORIGIN'
+
+/** The remote the batch reads its source from: the one a hand-over passed in, else the checkout's `origin`. */
+export function batchSourceOrigin(root: string, env: NodeJS.ProcessEnv = process.env): string {
+  const passed = env[BATCH_SOURCE_ORIGIN_ENV]
+  if (passed) return passed
+  return execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim()
+}
+
+/** The command that starts the replacement batch from a private checkout, with the same inputs and the same remote. */
+export function replacementCommand(
+  checkout: string,
+  origin: string,
+  input: BatchRunInput,
+  record: Pick<BatchRecord, 'capacity' | 'model' | 'effort'>,
+  env: NodeJS.ProcessEnv = process.env
+): { argv: string[]; env: NodeJS.ProcessEnv } {
+  const config = [
+    ['--tsconfig-override', join(checkout, 'tsconfig.json')],
+    ['--config', join(checkout, 'bunfig.toml')]
+  ]
+    .filter(([, path]) => existsSync(path as string))
+    .map(([flag, path]) => `${flag}=${path}`)
+  return {
+    argv: [
+      ...config,
+      join(checkout, 'apps/cli/src/index.ts'),
+      'batch',
+      'run',
+      input.tranche,
+      '--agent',
+      input.agent,
+      ...(record.model ? ['--model', record.model] : []),
+      ...(record.effort ? ['--effort', record.effort] : []),
+      '--capacity',
+      String(record.capacity)
+    ],
+    env: { ...env, [BATCH_SOURCE_ORIGIN_ENV]: origin }
+  }
+}
+
+/**
+ * How a batch moves onto new loop source: the remote default branch's tip is read as the task driver reads it, and a
+ * new tip is fetched into a private checkout, installed, and run as a batch process with the same inputs. That
+ * process finds the existing batch record through `startBatch`, so it adopts the tasks already dispatched.
+ */
+export function defaultBatchSource(
+  input: BatchRunInput,
+  record: Pick<BatchRecord, 'capacity' | 'model' | 'effort'>,
+  root: string = SOURCE_ROOT
+): BatchSourceDeps {
+  const origin = () => batchSourceOrigin(root)
+  return {
+    runningRevision: () => cleanEngineRevision(root),
+    currentTip: () => currentEngineSource(origin()),
+    prepare: (tip) => {
+      const control = mkdtempSync(join(tmpdir(), 'vinaya-batch-source-'))
+      const dispose = () => rmSync(control, { recursive: true, force: true })
+      let detached: ReturnType<typeof prepareDetachedEngineSource>
+      try {
+        detached = prepareDetachedEngineSource(control, origin(), cleanEngineRevision(root))
+      } catch (error) {
+        dispose()
+        throw error
+      }
+      if (!detached) {
+        dispose()
+        return null
+      }
+      try {
+        if (existsSync(join(detached.root, 'bun.lock')))
+          execFileSync(process.execPath, ['install', '--frozen-lockfile', '--ignore-scripts'], {
+            cwd: detached.root,
+            stdio: 'pipe',
+            timeout: SOURCE_INSTALL_TIMEOUT_MS
+          })
+      } catch {
+        dispose()
+        throw new Error(`could not install the dependencies of revision ${tip}`)
+      }
+      const command = replacementCommand(detached.root, origin(), input, record)
+      return {
+        revision: detached.revision,
+        dispose,
+        start: () =>
+          new Promise<number>((done) => {
+            const child = spawn(process.execPath, command.argv, { stdio: 'inherit', env: command.env })
+            const onInt = () => child.kill('SIGINT')
+            const onTerm = () => child.kill('SIGTERM')
+            process.on('SIGINT', onInt)
+            process.on('SIGTERM', onTerm)
+            const end = (code: number) => {
+              process.off('SIGINT', onInt)
+              process.off('SIGTERM', onTerm)
+              done(code)
+            }
+            child.once('error', () => end(1))
+            child.once('exit', (code) => end(code ?? 1))
+          })
+      }
+    }
+  }
+}
+
 /** Start or continue the checkout's batch. The Log handle follows the batch's stored identity. */
-export async function runBatch(input: BatchRunInput, hooks: { onRecord?: (record: BatchRecord) => void } = {}) {
+export async function runBatch(
+  input: BatchRunInput,
+  hooks: { onRecord?: (record: BatchRecord) => void; source?: BatchSourceDeps } = {}
+) {
   let log: LogHandle | undefined
   let repo: Awaited<ReturnType<typeof resolveBatchRepo>> | undefined
   let runtimeDir: string | undefined
@@ -165,9 +300,10 @@ export async function runBatch(input: BatchRunInput, hooks: { onRecord?: (record
       record,
       { runtimeDir, repo },
       (line) => console.error(line),
-      log?.enabled ? deliveryFor(record.id) : undefined
+      log?.enabled ? deliveryFor(record.id) : undefined,
+      hooks.source ?? defaultBatchSource(input, record)
     )
-    return { record, exitCode: await controller.run() }
+    return { record, exitCode: await runBatchProcess(controller) }
   } finally {
     await log?.shutdown()
   }

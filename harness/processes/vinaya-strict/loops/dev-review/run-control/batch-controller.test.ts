@@ -11,9 +11,12 @@ import {
   type ForgeCommands,
   type ForgeTaskReading,
   OUTSIDE_RUN_DETAIL,
+  type PreparedHandover,
   pullRequestStateOf,
-  readRunOnThisHost
+  readRunOnThisHost,
+  runBatchProcess
 } from './batch-controller'
+import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
 import { NO_RUN } from './batch-eligibility'
 import type { BatchRunReading } from './batch-eligibility'
 import { type BatchRecord, dispatchClaimPath, recordBatch } from './batch-record'
@@ -918,5 +921,169 @@ describe('the default code host readers', () => {
       }
     })
     await expect(failing.readForge(batch, batch.tasks)).rejects.toThrow('rate limit')
+  })
+})
+
+describe('the replacement batch process', () => {
+  const input = { tranche: 'published-plan', agent: 'codex' as const }
+
+  test('starts with the same tranche, agent, model, effort and capacity, and carries the remote', () => {
+    const { argv, env } = replacementCommand(
+      '/nonexistent-checkout',
+      'https://example.test/acme/widgets.git',
+      input,
+      { capacity: 3, model: 'm-1', effort: 'high' },
+      {}
+    )
+    expect(argv).toEqual([
+      '/nonexistent-checkout/apps/cli/src/index.ts',
+      'batch',
+      'run',
+      'published-plan',
+      '--agent',
+      'codex',
+      '--model',
+      'm-1',
+      '--effort',
+      'high',
+      '--capacity',
+      '3'
+    ])
+    expect(env[BATCH_SOURCE_ORIGIN_ENV]).toBe('https://example.test/acme/widgets.git')
+  })
+
+  test('leaves out a model and an effort the batch never recorded', () => {
+    const { argv } = replacementCommand('/nonexistent-checkout', 'o', input, { capacity: 1 }, {})
+    expect(argv).not.toContain('--model')
+    expect(argv).not.toContain('--effort')
+  })
+
+  test('a replacement reads the remote it was passed, since its checkout has no origin remote', () => {
+    const passed = { [BATCH_SOURCE_ORIGIN_ENV]: 'https://example.test/acme/widgets.git' }
+    expect(batchSourceOrigin('/nonexistent-checkout', passed)).toBe('https://example.test/acme/widgets.git')
+  })
+})
+
+describe('moving onto new loop source between ticks', () => {
+  const OLD = 'a'.repeat(40)
+  const NEW = 'b'.repeat(40)
+  const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
+  const none = (tasks: readonly { id: string }[], pullRequest: 'none' | 'merged' = 'none') =>
+    new Map(tasks.map((task) => [task.id, { pullRequest, remoteBranch: false }])) as Map<string, ForgeTaskReading>
+
+  function prepared(events: string[], code = 3): PreparedHandover {
+    return {
+      revision: NEW,
+      start: async () => {
+        events.push('start')
+        return code
+      },
+      dispose: () => events.push('dispose')
+    }
+  }
+
+  test('a tip that changes after the first tick ends the loop between ticks and names both revisions', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    const lines: string[] = []
+    const events: string[] = []
+    let reads = 0
+    const controller = controllerFor(batch, fixture(), {
+      intervalMs: 10,
+      log: (line) => lines.push(line),
+      readForge: async (_, tasks) => {
+        reads++
+        return none(tasks)
+      },
+      source: {
+        runningRevision: () => OLD,
+        currentTip: () => (reads >= 1 ? NEW : OLD),
+        prepare: () => prepared(events)
+      }
+    })
+    expect(await runBatchProcess(controller)).toBe(3)
+    expect(reads).toBe(1)
+    expect(events).toEqual(['start', 'dispose'])
+    const changed = lines.filter((line) => line.includes('loop source changed'))
+    expect(changed).toHaveLength(1)
+    expect(changed[0]).toContain(OLD)
+    expect(changed[0]).toContain(NEW)
+  })
+
+  test('a batch that ends on its own starts no replacement and keeps its exit code', async () => {
+    const events: string[] = []
+    const controller = controllerFor(makeBatch([{ id: '1' }]), fixture(), {
+      intervalMs: 10,
+      readForge: async (_, tasks) => none(tasks, 'merged'),
+      source: { runningRevision: () => OLD, currentTip: () => NEW, prepare: () => prepared(events) }
+    })
+    expect(await runBatchProcess(controller)).toBe(BATCH_EXIT.merged)
+    expect(events).toEqual([])
+  })
+
+  test('a replacement adopting the same record starts no task a second time', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    const first = controllerFor(batch, fx, {
+      intervalMs: 10,
+      readRun: () => (fx.launches.length > 0 ? running : NO_RUN),
+      source: { runningRevision: () => OLD, currentTip: () => NEW, prepare: () => prepared([]) }
+    })
+    await first.run()
+    expect(fx.launches).toHaveLength(1)
+    const stop = new AbortController()
+    let reads = 0
+    const second = controllerFor(batch, fx, {
+      intervalMs: 10,
+      readRun: () => (fx.launches.length > 0 ? running : NO_RUN),
+      readForge: async (_, tasks) => {
+        if (++reads >= 3) stop.abort()
+        return none(tasks)
+      }
+    })
+    await second.run(stop.signal)
+    expect(reads).toBeGreaterThanOrEqual(3)
+    expect(fx.launches).toHaveLength(1)
+  })
+
+  test('a failed tip read, checkout read or preparation writes one line each and the loop keeps ticking', async () => {
+    const lines: string[] = []
+    const events: string[] = []
+    const stop = new AbortController()
+    let reads = 0
+    let sleeps = 0
+    const controller = controllerFor(makeBatch([{ id: '1' }]), fixture(), {
+      intervalMs: 10,
+      log: (line) => lines.push(line),
+      readRun: () => running,
+      sleep: async () => {
+        if (++sleeps > 200) stop.abort()
+      },
+      readForge: async (_, tasks) => {
+        reads++
+        return none(tasks)
+      },
+      source: {
+        runningRevision: () => {
+          if (reads === 2) throw new Error('the Engine source checkout is dirty: a.ts')
+          return OLD
+        },
+        currentTip: () => {
+          if (reads === 1) throw new Error('ls-remote failed')
+          return NEW
+        },
+        prepare: () => {
+          if (reads === 3) throw new Error('could not install the dependencies')
+          return prepared(events)
+        }
+      }
+    })
+    expect(await runBatchProcess(controller, stop.signal)).toBe(3)
+    const failed = lines.filter((line) => line.startsWith('loop source not moved'))
+    expect(failed).toHaveLength(3)
+    expect(failed[0]).toContain('ls-remote failed')
+    expect(failed[1]).toContain('dirty')
+    expect(failed[2]).toContain('install')
+    expect(reads).toBe(4)
+    expect(events).toEqual(['start', 'dispose'])
   })
 })
