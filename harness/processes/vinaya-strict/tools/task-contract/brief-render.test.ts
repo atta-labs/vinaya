@@ -670,7 +670,7 @@ describe('renderBrief', () => {
         testPlan: {
           kind: 'commands',
           lines: ['bun test src/brief-render.test.ts → 0 fail'],
-          principal: ['Verify in a real browser.'],
+          principal: ['After merge: verify in a real browser.'],
           live: [live, 'echo `codex` live']
         }
       }),
@@ -686,7 +686,7 @@ describe('renderBrief', () => {
     expect(reparsed.ok).toBe(true)
     if (!reparsed.ok || reparsed.value.kind !== 'commands') return
     expect(reparsed.value.live).toEqual([live, 'echo `codex` live'])
-    expect(reparsed.value.principal).toEqual(['Verify in a real browser.'])
+    expect(reparsed.value.principal).toEqual(['After merge: verify in a real browser.'])
   })
 
   it('§9 renders a plan with no `[live]` item exactly as before — no live line at all', () => {

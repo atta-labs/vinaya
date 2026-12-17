@@ -2785,7 +2785,7 @@ describe('parseIssueTestPlan', () => {
       'bun test apps/cli/tests/lib/dev-review-loop.test.ts → 0 fail',
       '```',
       '',
-      '- [ ] **[principal]** Verify in a real browser.',
+      '- [ ] **[principal]** After merge: verify in a real browser.',
       ''
     ].join('\n')
     const r = parseIssueTestPlan(body)
@@ -2794,9 +2794,41 @@ describe('parseIssueTestPlan', () => {
     expect(r.value).toEqual({
       kind: 'commands',
       lines: ['bun test apps/cli/tests/lib/dev-review-loop.test.ts → 0 fail'],
-      principal: ['Verify in a real browser.'],
+      principal: ['After merge: verify in a real browser.'],
       live: []
     })
+  })
+
+  it('refuses a `[principal]` item that does not begin `After merge:`, naming the item', () => {
+    const body = [
+      '## Test plan',
+      '',
+      '```',
+      'bun test apps/cli/tests/lib/dev-review-loop.test.ts → 0 fail',
+      '```',
+      '',
+      '- [ ] **[principal]** Verify in a real browser.',
+      ''
+    ].join('\n')
+    const r = parseIssueTestPlan(body)
+    expect(r.ok).toBe(false)
+    if (r.ok) return
+    expect(r.errors).toHaveLength(1)
+    expect(r.errors[0]).toContain('Verify in a real browser.')
+    expect(r.errors[0]).toContain('After merge:')
+    expect(r.errors[0]).toContain('agent-runnable')
+  })
+
+  it('reads the `After merge:` mark in any letter case, as the merge-side gate does', () => {
+    const r = parseIssueTestPlan('## Test plan\n\n- [ ] **[principal]** after merge: look at it\n')
+    expect(r.ok).toBe(true)
+  })
+
+  it('does not refuse `[live]` items or fenced lines for the missing mark', () => {
+    const r = parseIssueTestPlan(
+      '## Test plan\n\n```\nbun test apps/cli/tests/x.test.ts → 0 fail\n```\n- **[live]** echo codex\n'
+    )
+    expect(r.ok).toBe(true)
   })
 
   it('parses `[live]` items beside the command list and `[principal]` items, one code span removed', () => {
@@ -2807,7 +2839,7 @@ describe('parseIssueTestPlan', () => {
       'bun test apps/cli/tests/lib/dev-review-loop.test.ts → 0 fail',
       '```',
       '',
-      '- [ ] **[principal]** Verify in a real browser.',
+      '- [ ] **[principal]** After merge: verify in a real browser.',
       '- **[live]** `VINAYA_LIVE_CONFORMANCE=1 bun test harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/claude.test.ts`',
       '- **[live]** echo codex',
       ''
@@ -2819,7 +2851,7 @@ describe('parseIssueTestPlan', () => {
       'VINAYA_LIVE_CONFORMANCE=1 bun test harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/claude.test.ts',
       'echo codex'
     ])
-    expect(r.value.principal).toEqual(['Verify in a real browser.'])
+    expect(r.value.principal).toEqual(['After merge: verify in a real browser.'])
   })
 
   it('accepts a plan whose only item is a `[live]` line', () => {
@@ -4302,6 +4334,7 @@ describe('checkTestPlanDeveloperRunnable — a Test plan line is one the dispatc
     expect(result.errors).toHaveLength(1)
     expect(result.errors[0]).toContain(`\`${line}\``)
     expect(result.errors[0]).toContain('the dispatched Developer cannot run')
+    expect(result.errors[0]).toContain('begins `After merge:`')
   })
 
   it('names the need the Developer lacks', () => {

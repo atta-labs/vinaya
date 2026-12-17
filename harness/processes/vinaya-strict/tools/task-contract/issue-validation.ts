@@ -667,6 +667,8 @@ export function checkPartsCiteDefinedObjectives(body: string): IssueSectionResul
 }
 
 const ISSUE_PRINCIPAL_LINE_RE = /^-\s*\[[ xX]\]\s*\*{2}\[principal\]\*{2}(.*)$/gim
+/** The item text after the tag; reads the mark as the merge-side Test plan gate does (any letter case, right after the tag). */
+const ISSUE_AFTER_MERGE_ITEM_RE = /^After merge:/i
 /** `- **[live]** <command>` — never a checkbox: a machine judges it, so there is no box for anyone to tick. */
 const ISSUE_LIVE_LINE_RE = /^-\s*\*{2}\[live\]\*{2}(.*)$/gim
 const UNIT_TESTS_ONLY_SENTINEL_RE = /(?:\*\*)?Test plan(?:\*\*)?\s*:\s*(?:\*\*)?\s*unit-tests-only/i
@@ -816,6 +818,16 @@ export function parseIssueTestPlan(body: string): ParsedIssueSection<IssueTestPl
   }
 
   const principal = [...region.matchAll(ISSUE_PRINCIPAL_LINE_RE)].map((m) => (m[1] ?? '').trim()).filter(Boolean)
+  const unmarked = principal.filter((item) => !ISSUE_AFTER_MERGE_ITEM_RE.test(item))
+  if (unmarked.length > 0) {
+    return {
+      ok: false,
+      errors: unmarked.map(
+        (item) =>
+          `\`## Test plan\` \`**[principal]**\` item \`${item}\` does not begin \`After merge:\` — an unmarked person's item holds the merge until someone ticks it. Make it an agent-runnable fenced line, or begin the item with \`After merge:\` so it is checked once the change has merged.`
+      )
+    }
+  }
   const live = liveItemsIn(region)
   if (lines.length === 0 && principal.length === 0 && live.length === 0) {
     return {
@@ -933,7 +945,7 @@ export function checkTestPlanDeveloperRunnable(body: string, reference: CommandR
           ? 'it holds no forge credential and no shell outside its sandbox'
           : `the command reference declares it needs ${hit.lacks}, which the Developer does not hold`
       errors.push(
-        `issue-validation Test plan/developer-runnable: \`${line}\` runs \`${hit.name}\`, which the dispatched Developer cannot run — ${why}. Put it under \`**[principal]**\`; a line the Developer cannot run can only block the task.`
+        `issue-validation Test plan/developer-runnable: \`${line}\` runs \`${hit.name}\`, which the dispatched Developer cannot run — ${why}. Put it under a \`**[principal]**\` item that begins \`After merge:\`; a line the Developer cannot run can only block the task.`
       )
     }
   }
