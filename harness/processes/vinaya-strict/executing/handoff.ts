@@ -13,6 +13,7 @@ import {
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
+  isRateLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   spendsInfrastructureRetry
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
@@ -196,12 +197,15 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       const infrastructureRetries = spends ? prior + 1 : prior
       let escalation: EscalationRecord | null = null
       let rulingOrdinal: number | undefined
+      const automaticRateLimit = isRateLimitPauseDetail(request.detail)
       // The records come first, escalation then pause, before anything is posted. A ruling resolves only an
       // escalation that has its record, and the versions it binds are forge reads, so a failed attempt is retried
       // before the pause goes ahead without one, and the failure is reported rather than dropped.
       for (let attempt = 1; escalation === null && attempt <= ESCALATION_RECORD_ATTEMPTS; attempt++) {
         try {
-          const versions = run.versions()
+          const versions = automaticRateLimit
+            ? { briefHash: null, objectivesVersion: null, rulingOrdinal: 0, policyDigest: 'unknown' }
+            : run.versions()
           rulingOrdinal = versions.rulingOrdinal
           escalation = deps.writeEscalationRecord({
             task: run.task,
@@ -214,6 +218,7 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
             reason: request.reason,
             detail: request.detail,
             evidence: request.evidence,
+            automaticRateLimit,
             ...versions
           })
         } catch (error) {

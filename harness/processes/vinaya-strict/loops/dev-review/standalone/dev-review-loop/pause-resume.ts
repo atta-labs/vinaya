@@ -10,6 +10,7 @@ import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/type
 import { COMMENT_MARKER_PREFIX_CURRENT } from '@harness/workflow/tools/legacy-markers'
 import { DEFAULT_DISPATCH_EFFORT, type DispatchEffort, isDispatchEffort } from '../../dispatch/dispatch.js'
 import { unlinkSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { dirname } from 'node:path'
 import {
@@ -54,6 +55,7 @@ import {
   MAX_INFRASTRUCTURE_RETRIES
 } from './round-assess.js'
 import { readIfExists } from './reviewer-dispatch.js'
+import { rulingPostedAfter } from './developer-dispatch.js'
 import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
 import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '@harness/kernel/isolation/confinement.js'
 
@@ -1223,7 +1225,11 @@ export type EscalationFacts = {
   objectivesVersion: string | null
   rulingOrdinal: number
   policyDigest: string
+  /** The Engine waits without taking a forge-backed ruling snapshot. */
+  automaticRateLimit?: boolean
 }
+
+const RATE_LIMIT_DECISION = 'wait for the forge rate limit to reset'
 
 /**
  * Persists O1's escalation record and its `paused` transition, together,
@@ -1236,9 +1242,12 @@ export type EscalationFacts = {
  * writes as best-effort) — this function itself still throws on a genuine
  * failure, the caller decides whether to swallow it.
  */
-export function writeEscalationRecord(facts: EscalationFacts): EscalationRecord {
-  const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
-  const deps = defaultControlStoreDeps(controlStoreRoot)
+export function writeEscalationRecord(
+  facts: EscalationFacts,
+  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
+): EscalationRecord {
+  const canonicalId = escalationIdFor(facts.task, facts.round, facts.head)
+  const escalationId = facts.automaticRateLimit ? `${canonicalId}-${randomUUID()}` : canonicalId
   // O1/O3: read BEFORE the write below, so a rerun of the identical pause
   // instance — which `writeEscalation` (`@attalabs/process-vinaya`) answers with
   // this SAME canonical id — is told apart from a genuinely first write.
@@ -1266,7 +1275,7 @@ export function writeEscalationRecord(facts: EscalationFacts): EscalationRecord 
     detail: facts.detail,
     evidence: facts.evidence,
     attemptedRecovery: profile.attemptedRecovery,
-    requestedDecision: profile.nextActions[0] ?? 'resume or cancel',
+    requestedDecision: facts.automaticRateLimit ? RATE_LIMIT_DECISION : (profile.nextActions[0] ?? 'resume or cancel'),
     recipient: profile.requestedAuthority,
     briefHash: facts.briefHash,
     objectivesVersion: facts.objectivesVersion,
@@ -1282,7 +1291,7 @@ export function writeEscalationRecord(facts: EscalationFacts): EscalationRecord 
   // collided and claimed its own disambiguating suffix) is the one real
   // occurrence; an idempotent rerun of the identical instance, which keeps
   // the SAME canonical id, asks nothing a second time.
-  if (!existedBefore || record.escalationId !== escalationId) {
+  if (!facts.automaticRateLimit && (!existedBefore || record.escalationId !== escalationId)) {
     writePersonAsked(
       {
         kind: personKindFor(facts.reason),
@@ -1465,7 +1474,8 @@ export function resolveEscalation(
   decision: 'resume' | 'cancel',
   authenticatedBy: string,
   authenticatedFrom: string,
-  storeDeps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
+  storeDeps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot),
+  readFreshRuling: typeof rulingPostedAfter = rulingPostedAfter
 ): ResolveEscalationResult {
   const deps = storeDeps
   const escalation = readEscalation(deps, task, escalationId)
@@ -1491,6 +1501,16 @@ export function resolveEscalation(
   const alreadyResolved = readResolution(deps, task, escalationId)
   if (alreadyResolved.status === 'ok') {
     throw new ReplayedResolutionError(task, escalationId, alreadyResolved.value)
+  }
+  // This pause has no ordinal snapshot. Verify freshness at the authenticated
+  // decision boundary, where an older ruling must never authorize a new pause.
+  const automaticRateLimit = escalation.value.requestedDecision === RATE_LIMIT_DECISION
+  if (
+    automaticRateLimit &&
+    authenticatedBy !== 'driver-self' &&
+    !readFreshRuling(authenticatedFrom, authenticatedBy, task, expectedPr, escalation.value.recordedAt)
+  ) {
+    throw new StaleEscalationError(task, escalationId, 'the ruling does not postdate this rate-limit pause')
   }
   const acquired = acquireOwnership(deps, task, `dev-review-loop:${task}:resolution:${escalationId}`)
   if (!acquired.acquired) {
@@ -1532,7 +1552,7 @@ export function resolveEscalation(
   // already-consumed decision (`ReplayedResolutionError`, thrown before this
   // point), and the pre-check earlier in this function refuses one racing in
   // ahead of that.
-  if (decision === 'resume') {
+  if (decision === 'resume' && !automaticRateLimit) {
     writePersonAnswered(
       {
         kind: personKindFor(escalation.value.reason),
@@ -1579,8 +1599,11 @@ export function consumeHostRepairPauseOnStart(
 }
 
 /** The durable resolution record for `(task, escalationId)`, or `null` — never thrown. */
-export function readResolutionRecord(task: number, escalationId: string): ResolutionRecord | null {
-  const deps = defaultControlStoreDeps(controlStoreRoot)
+export function readResolutionRecord(
+  task: number,
+  escalationId: string,
+  deps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
+): ResolutionRecord | null {
   const parsed = readResolution(deps, task, escalationId)
   return parsed.status === 'ok' ? parsed.value : null
 }

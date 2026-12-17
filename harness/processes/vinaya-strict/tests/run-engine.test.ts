@@ -57,6 +57,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '@attalabs/vinaya-engine'
+import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop'
 import { gitObjectReader, prepareSources } from '@harness/kernel/tools/source-provider'
 import {
@@ -122,8 +123,12 @@ import {
   pauseStatePath,
   readDriverLock,
   readPauseState,
+  readEscalationRecord,
+  readResolutionRecord,
   renderPauseComment,
+  resolveEscalation,
   writeDriverLock,
+  writeEscalationRecord,
   writePauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
@@ -2894,9 +2899,20 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     { refusal: 'You have exceeded a secondary rate limit', budget: 'REST', reset: null, pauses: 1 }
   ])('$budget refusal "$refusal" pauses and resumes without a ruling', async ({ refusal, budget, reset, pauses }) => {
     const run = stubRun()
+    const store = defaultControlStoreDeps(() => run.runtimeDir)
+    run.options.taskInput = {
+      ...run.options.taskInput,
+      branch: 'task/issue-7',
+      inputVersions: () => {
+        throw new Error(refusal)
+      }
+    }
+    run.handoff.deps.writeEscalationRecord = (facts) => writeEscalationRecord(facts, store)
     let reads = 0
     let clock = 0
+    let resetReads = 0
     const claims: string[] = []
+    const pauseIds: string[] = []
     const waits: number[] = []
     const forge = retryingForge(
       testForge({
@@ -2914,30 +2930,38 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
         return { exitCode: 0 }
       }
     }
-    run.options.rateLimitReader = () =>
-      JSON.stringify({
+    run.options.rateLimitReader = () => {
+      resetReads += 1
+      return JSON.stringify({
         resources: {
           graphql: { remaining: 0, reset: clock / 1000 + 60 },
-          core: { remaining: reset === null ? 10 : 0, reset: clock / 1000 + 120 }
+          core: { remaining: 0, reset: clock / 1000 + 120 }
         }
       })
+    }
     run.options.onRunHalted = () => {
       if (reads > pauses) return
       const held = readPauseState(run.runtimeDir, 7)
       expect(held?.reason).toBe('infrastructure')
       expect(held?.infrastructureRetries).toBe(0)
       expect(held?.detail).toContain(`GitHub refused a ${budget} request`)
+      expect(held?.escalationId).toBeDefined()
+      const id = held!.escalationId!
+      expect(readEscalationRecord(7, id, store)?.requestedDecision).toBe('wait for the forge rate limit to reset')
+      pauseIds.push(id)
       expect(rateLimitResetFromDetail(held?.detail)).toBe(reset === null ? null : clock / 1000 + reset)
       expect(renderPauseComment(70, 'infrastructure', held?.detail)).toContain('No Principal ruling is needed')
     }
     run.options.lifecycle = {
       watch: {
+        fetchPrForBranch: () => null,
         deps: {
           ...liveResumeDeps,
-          readResolution: () => null,
-          resolveEscalation: (_task, _id, _pr, decision, by, from) => {
+          readResolution: (task, id) => readResolutionRecord(task, id, store),
+          resolveEscalation: (task, id, pr, decision, by, from) => {
+            const result = resolveEscalation(task, id, pr, decision, by, from, store)
             claims.push(`${decision}:${by}:${from}`)
-            return {} as never
+            return result
           },
           fetchNewestIssueRulingOrdinal: () => {
             throw new Error('unexpected ruling read')
@@ -2953,7 +2977,44 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     expect((await runEngine(run.options)).exitCode).toBe(0)
     expect(reads).toBe(pauses + 1)
     expect(waits).toEqual([])
+    expect(resetReads).toBe(reset === null ? 0 : pauses)
     expect(claims).toEqual(Array(pauses).fill('resume:driver-self:issue-7-rate-limit-reset'))
+    expect(new Set(pauseIds).size).toBe(pauses)
+    for (const id of pauseIds) expect(readResolutionRecord(7, id, store)?.authenticatedBy).toBe('driver-self')
+  })
+
+  test('same-round rate-limit pauses retain fresh resolution targets past the ordinary collision bound', () => {
+    const fixture = fixtureDir('rate-limit-escalations-')
+    const store = defaultControlStoreDeps(() => fixture)
+    const facts = {
+      task: 7,
+      round: 1,
+      head: 'abc',
+      branch: 'task/issue-7',
+      pr: null,
+      runId: 'rate-limit-run',
+      agent: 'claude',
+      reason: 'infrastructure',
+      automaticRateLimit: true,
+      briefHash: null,
+      objectivesVersion: null,
+      rulingOrdinal: 0,
+      policyDigest: 'unknown'
+    } as const
+    const ids = new Set<string>()
+    for (let occurrence = 0; occurrence < 40; occurrence++) {
+      const { escalationId: id } = writeEscalationRecord(facts, store)
+      ids.add(id)
+      resolveEscalation(7, id, null, 'resume', 'driver-self', 'issue-7-rate-limit-reset', store)
+    }
+    expect(ids.size).toBe(40)
+    const { escalationId: id } = writeEscalationRecord(facts, store)
+    expect(() => resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-1', store, () => false)).toThrow(
+      'the ruling does not postdate this rate-limit pause'
+    )
+    expect(readResolutionRecord(7, id, store)).toBeNull()
+    const cancel = resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-2', store, () => true)
+    expect(cancel.resolution.decision).toBe('cancel')
   })
 })
 

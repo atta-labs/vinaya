@@ -124,6 +124,7 @@ import {
   usageLimitResetFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { crossRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
+import { fetchPrForBranch } from '../loops/dev-review/run-control/task-sweep'
 import type { HeldCleanVerdict } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import type { ParsedLaunch } from '../loops/dev-review/dispatch/dispatch'
 import type { LegExit } from '../executing/log-events'
@@ -650,6 +651,8 @@ export const abortableSleep = (ms: number, stop: AbortSignal): Promise<void> =>
 
 export interface RulingWatch {
   deps: ResumeDeps
+  /** Lists pull requests of every state when a rate-limit pause did not record a number. */
+  fetchPrForBranch?: typeof fetchPrForBranch
   /** How long to wait between two reads of the forge. */
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
@@ -723,6 +726,9 @@ export async function watchForRuling(
   const { deps } = watch
   const held = deps.readPauseState(root, task)
   if (held === null) return { kind: 'stopped' }
+  const isRateLimit = isRateLimitPauseDetail(held.detail)
+  if (isRateLimit && held.escalationId === undefined)
+    return { kind: 'refused', message: 'the forge rate-limit pause has no durable escalation to resolve' }
   const escalationId = escalationIdOf(held)
   const tolerate = <T>(read: () => T, fallback: T): T => {
     try {
@@ -733,7 +739,6 @@ export async function watchForRuling(
     }
   }
   const isUsageLimit = isUsageLimitPauseDetail(held.detail)
-  const isRateLimit = isRateLimitPauseDetail(held.detail)
   let waitMs: number | null = null
   if (isRateLimit) {
     const now = (watch.now ?? Date.now)()
@@ -763,14 +768,17 @@ export async function watchForRuling(
         return { read: false }
       }
     }
-    const pullRequestNow = (): number | null =>
-      tolerate(() => deps.readPauseState(root, task)?.prNumber ?? held.prNumber, held.prNumber)
+    let observedPr = held.prNumber
     // The pull request's state, or null when it could not be read: an unread state never lets the watch claim.
     const prStateNow = (): PrOpenState | null => {
-      const pr = pullRequestNow()
-      if (pr === null) return 'OPEN'
       try {
-        return deps.fetchPrState(pr)
+        const readPrNumber = () => deps.readPauseState(root, task)?.prNumber ?? held.prNumber
+        observedPr = (isRateLimit ? readPrNumber() : tolerate(readPrNumber, held.prNumber)) ?? observedPr
+        if (observedPr !== null) return deps.fetchPrState(observedPr)
+        if (!isRateLimit) return 'OPEN'
+        const found = (watch.fetchPrForBranch ?? fetchPrForBranch)(held.branch)
+        observedPr = found?.number ?? null
+        return found?.state ?? 'OPEN'
       } catch (error) {
         narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
         return null
@@ -778,8 +786,9 @@ export async function watchForRuling(
     }
     const endedOf = (state: PrOpenState | null): WatchResult | null => {
       if (state !== 'MERGED' && state !== 'CLOSED') return null
-      const pr = pullRequestNow()
-      return pr === null ? null : { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr }
+      return observedPr === null
+        ? null
+        : { kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr: observedPr }
     }
     // The wait is slept in slices, so a cancel written during it ends the wait within one slice, and the pull
     // request is read now and then so a merge or close ends it too.
@@ -831,7 +840,8 @@ export async function watchForRuling(
             if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
             if (error instanceof WrongTargetResolutionError) return { kind: 'refused', message: error.message }
             // A resume that asks no Principal for anything has nothing to authenticate when the record is missing.
-            if (error instanceof StaleEscalationError) return { kind: 'recovered', escalationId }
+            if (error instanceof StaleEscalationError)
+              return isRateLimit ? { kind: 'refused', message: error.message } : { kind: 'recovered', escalationId }
             narrate(
               `claiming the resolution failed: ${error instanceof Error ? error.message : String(error)}; reading it again`
             )

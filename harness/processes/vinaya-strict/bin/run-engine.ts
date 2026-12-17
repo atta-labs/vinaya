@@ -2265,7 +2265,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       // The retry wrapper and GitHub CLI command errors can put their own context before the forge's text.
       const graphql = /(?:^|\n|: )\s*(GraphQL:.*)/.exec(message)?.[1]
       const budget = rateLimitBudget(graphql ?? message)
-      narration = engineRateLimitPauseDetail(budget, readRateLimitReset(budget, options.rateLimitReader))
+      const reset = /secondary rate limit/i.test(message) ? null : readRateLimitReset(budget, options.rateLimitReader)
+      narration = engineRateLimitPauseDetail(budget, reset)
     }
     // The decision function names the pause. A forge connection failure was already retried where the forge was
     // read (`retryingForge`), so its bound is spent by the time an error reaches here.

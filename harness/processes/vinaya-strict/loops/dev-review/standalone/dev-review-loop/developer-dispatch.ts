@@ -314,6 +314,40 @@ export function fetchRulingKind(rulingId: string): ReturnType<typeof principalRu
   return comments === null ? null : principalRulingKindById(comments, principalAllowlist(), rulingId)
 }
 
+/** Authenticates a ruling for a pause raised without an ordinal snapshot. */
+export function rulingPostedAfter(
+  rulingId: string,
+  author: string,
+  task: number,
+  pr: number | null,
+  recordedAt: string
+): boolean {
+  const identity = parseRulingIdentity(rulingId)
+  if (identity === null || identity.target !== (pr === null ? 'issue' : 'pr') || identity.ref !== (pr ?? task))
+    return false
+  const allowlist = principalAllowlist()
+  const raw = sh('gh', [identity.target, 'view', String(identity.ref), '--json', 'comments'])
+  const { comments } = JSON.parse(raw) as {
+    comments: { body: string; author?: { login?: string }; createdAt?: string }[]
+  }
+  const matches = comments.filter((comment) => {
+    const login = comment.author?.login
+    const marker = parseRulingMarker(comment.body.split('\n')[0] ?? '')
+    return (
+      login !== undefined &&
+      isPrincipal(login, allowlist) &&
+      marker?.ref === identity.ref &&
+      marker.ordinal === identity.ordinal
+    )
+  })
+  const match = matches[0]
+  return (
+    matches.length === 1 &&
+    match?.author?.login === author &&
+    Date.parse(match.createdAt ?? '') > Date.parse(recordedAt)
+  )
+}
+
 function fetchRulingComments(rulingId: string, caller: string): MarkerComment[] | null {
   const identity = parseRulingIdentity(rulingId)
   if (identity === null) return null

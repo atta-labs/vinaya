@@ -1966,6 +1966,8 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
 
   interface Scene {
     resolution: ResolutionRecord | null
+    prNumber: number | null
+    fetchPrForBranch?: RulingWatch['fetchPrForBranch']
     prState: Array<'OPEN' | 'MERGED' | 'CLOSED' | Error>
     resolutionReadFails: number
     claimFailsAfterStoring: number
@@ -1975,6 +1977,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
   async function watchLimit(detail: string, change: Partial<Scene> = {}, abortAfterPolls = 20) {
     const scene: Scene = {
       resolution: null,
+      prNumber: WAIT_PR,
       prState: ['OPEN'],
       resolutionReadFails: 0,
       claimFailsAfterStoring: 0,
@@ -1990,7 +1993,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     const deps: ResumeDeps = {
       ...liveResumeDeps,
       infrastructureRetries: () => MAX_INFRASTRUCTURE_RETRIES,
-      readPauseState: () => heldWith(detail),
+      readPauseState: () => ({ ...heldWith(detail), prNumber: scene.prNumber }),
       readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
       readResolution: () => {
         if (scene.resolutionReadFails > 0) {
@@ -2035,6 +2038,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     let polls = 0
     const watch: RulingWatch = {
       deps,
+      fetchPrForBranch: scene.fetchPrForBranch,
       pollMs: 1,
       now: () => clock,
       sleep: async (ms) => {
@@ -2084,6 +2088,24 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBeLessThan(SEVEN_HOURS)
     expect(run.claims).toEqual([])
   })
+
+  test.each(['MERGED', 'CLOSED'] as const)(
+    'discovers a %s pull request after initial discovery failed',
+    async (state) => {
+      let lookups = 0
+      const run = await watchLimit(engineRateLimitPauseDetail('REST', null), {
+        prNumber: null,
+        fetchPrForBranch: (branch) => {
+          expect(branch).toBe(`task/issue-${WAIT_TASK}`)
+          if (++lookups === 1) throw new Error('API rate limit exceeded')
+          return { number: WAIT_PR, state }
+        }
+      })
+      expect(lookups).toBe(2)
+      expect(run.result).toEqual({ kind: 'ended', state: state === 'MERGED' ? 'merged' : 'closed', pr: WAIT_PR })
+      expect(run.claims).toEqual([])
+    }
+  )
 
   // The watch keeps no count; the repeat across one run is proved in the fault-injection suite.
   for (const agent of ['claude', 'codex'] as const)
