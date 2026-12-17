@@ -672,14 +672,43 @@ export interface RulingWatch {
 type RateLimitPullRequest = { number: number; state: PrOpenState }
 const execFileAsync = promisify(execFile)
 
-async function readRateLimitBranchPr(branch: string, signal: AbortSignal): Promise<RateLimitPullRequest | null> {
-  const { stdout } = await execFileAsync(
+export async function readRateLimitBranchPr(
+  branch: string,
+  signal: AbortSignal,
+  run: (
+    file: string,
+    args: string[],
+    options: { signal: AbortSignal; timeout: number }
+  ) => Promise<{ stdout: string }> = execFileAsync
+): Promise<RateLimitPullRequest | null> {
+  const options = { signal, timeout: USAGE_LIMIT_WAIT_SLICE_MS }
+  const { stdout: remoteHead } = await run('git', ['ls-remote', '--symref', 'origin', 'HEAD'], options)
+  const base = /^ref:\s+refs\/heads\/(\S+)\s+HEAD$/m.exec(remoteHead)?.[1]
+  if (base === undefined) throw new Error('origin reports no default branch for HEAD')
+  const { stdout } = await run(
     'gh',
-    ['pr', 'list', '--head', branch, '--state', 'all', '--json', 'number,state,headRefName,isCrossRepository'],
-    { signal, timeout: USAGE_LIMIT_WAIT_SLICE_MS }
+    [
+      'pr',
+      'list',
+      '--head',
+      branch,
+      '--base',
+      base,
+      '--state',
+      'all',
+      '--json',
+      'number,state,headRefName,baseRefName,isCrossRepository'
+    ],
+    options
   )
-  const pulls = JSON.parse(stdout) as (RateLimitPullRequest & { headRefName: string; isCrossRepository: boolean })[]
-  const own = pulls.filter((pr) => pr.headRefName === branch && pr.isCrossRepository === false)
+  const pulls = JSON.parse(stdout) as (RateLimitPullRequest & {
+    headRefName: string
+    baseRefName: string
+    isCrossRepository: boolean
+  })[]
+  const own = pulls.filter(
+    (pr) => pr.headRefName === branch && pr.baseRefName === base && pr.isCrossRepository === false
+  )
   return own.find((pr) => pr.state === 'OPEN') ?? own[0] ?? null
 }
 

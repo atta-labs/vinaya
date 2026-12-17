@@ -73,6 +73,7 @@ import {
   liveStartTime,
   readEngineRestarts,
   readEngineReentry,
+  readRateLimitBranchPr,
   writeEngineReentry,
   recordEngineRestart,
   superviseEngine,
@@ -1940,6 +1941,25 @@ describe('the ruling watch knows the resolution its own claim recorded', () => {
 // --- the usage-limit wait: any known reset, no resume count ----------------------------
 
 describe('the ruling watch waits out usage limits and forge rate limits', () => {
+  test('rate-limit branch lookup selects the open pull request targeting the remote default branch', async () => {
+    const branch = 'task/issue-7'
+    const open = { state: 'OPEN', headRefName: branch, isCrossRepository: false }
+    const found = await readRateLimitBranchPr(branch, new AbortController().signal, async (file, args) => {
+      if (file === 'git') {
+        expect(args).toEqual(['ls-remote', '--symref', 'origin', 'HEAD'])
+        return { stdout: 'ref: refs/heads/trunk\tHEAD\n' }
+      }
+      expect(args.slice(args.indexOf('--base'), args.indexOf('--base') + 2)).toEqual(['--base', 'trunk'])
+      return {
+        stdout: JSON.stringify([
+          { ...open, number: 81, baseRefName: 'release' },
+          { ...open, number: 82, baseRefName: 'trunk' }
+        ])
+      }
+    })
+    expect(found?.number).toBe(82)
+  })
+
   const WAIT_TASK = 43
   const WAIT_PR = 430
   const ESCALATION = 'esc-usage'
