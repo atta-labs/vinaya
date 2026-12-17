@@ -122,6 +122,7 @@ import {
   engineRateLimitWaitMs,
   MAX_INFRASTRUCTURE_RETRIES,
   rateLimitResetFromDetail,
+  usageLimitAgentFromDetail,
   usageLimitResetFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { crossRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
@@ -801,12 +802,20 @@ export async function watchForRuling(
     rateLimitDeadline = started + waitMs
     narrate(`GitHub rate limit: waiting until ${new Date(rateLimitDeadline).toISOString()} before resuming`)
   } else if (isUsageLimit) {
-    waitMs = engineUsageLimitWaitMs(usageLimitResetFromDetail(held.detail), (watch.now ?? Date.now)())
+    const limitedAgent = usageLimitAgentFromDetail(held.detail)
+    if (limitedAgent !== null && held.agent !== undefined && limitedAgent !== held.agent) {
+      // The task was switched to another agent: the limit belongs to the old one, so nothing is waited out.
+      narrate(`the usage limit is ${limitedAgent}'s and the task now runs on ${held.agent}; resuming without waiting`)
+      waitMs = 0
+    } else {
+      waitMs = engineUsageLimitWaitMs(usageLimitResetFromDetail(held.detail), (watch.now ?? Date.now)())
+    }
   }
   if (isUsageLimit && waitMs === null)
     narrate('the usage limit pause records no valid reset time; it stays until a ruling or a cancel')
   if (waitMs !== null) {
-    if (isUsageLimit) narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
+    if (isUsageLimit && waitMs > 0)
+      narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
     const escalationPr = escalationPrOf(held)
     const resumeTag = isRateLimit ? 'rate-limit-reset' : 'usage-limit-reset'
     const authority = {

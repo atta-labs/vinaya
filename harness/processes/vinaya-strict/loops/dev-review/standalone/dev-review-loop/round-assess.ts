@@ -1028,6 +1028,12 @@ export function usageLimitResetFromDetail(detail: string | undefined): number | 
   return Number.isNaN(t) ? null : t
 }
 
+/** The agent whose usage limit a usage-limit pause detail names, or `null` when it is no such detail or names none. */
+export function usageLimitAgentFromDetail(detail: string | undefined): string | null {
+  if (!isUsageLimitPauseDetail(detail)) return null
+  return /^Usage limit: (\S+?)'s usage limit/.exec(detail ?? '')?.[1] ?? null
+}
+
 /**
  * How long the watching driver waits before resuming a usage-limit pause:
  * until the reset plus the same slack a GitHub rate limit gets. `null` when
