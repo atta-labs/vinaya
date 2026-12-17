@@ -1183,7 +1183,7 @@ A review role's dispatch is retried once, as a genuinely fresh dispatch (its own
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:pr.baseRefName === base && pr.isCrossRepository === false -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/handoff.ts contains:const automaticRateLimit = isRateLimitPauseDetail(request.detail) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts contains:const escalationId = facts.automaticRateLimit ? `${canonicalId}-${randomUUID()}` : canonicalId -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts contains:if (!facts.automaticRateLimit && (!existedBefore || record.escalationId !== escalationId)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts contains:(!existedBefore || record.escalationId !== escalationId) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-dispatch.ts contains:const comments = readComments(identity.ref) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:readRateLimitBranchPr(held.branch, rateLimitRepository(), signal) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-lifecycle.ts contains:waitMs = engineRateLimitWaitMs(rateLimitResetFromDetail(held.detail), started) -->
