@@ -415,9 +415,16 @@ export const AFTER_RESET_DISPOSITION = 'after_reset'
 
 /** Whether the round's newest refusal is one the code host's rate limit caused. */
 export function newestRoundRefusalWaitsForReset(receipts: readonly RefusalReceipt[], round: number): boolean {
-  const newest = receipts.filter((r) => r.round === round && r.kind !== 'tool_success').at(-1)
-  return newest?.disposition === AFTER_RESET_DISPOSITION
+  const refusals = receipts.filter((r) => r.round === round && r.kind !== 'tool_success')
+  // The hook's output can quote text the Developer wrote, so the waits in one round are bounded: past the cap the
+  // claim is no longer taken for the code host's limit and falls back to the refusal bound.
+  if (refusals.filter((r) => r.disposition === AFTER_RESET_DISPOSITION).length > MAX_RATE_LIMIT_WAITS_PER_ROUND)
+    return false
+  return refusals.at(-1)?.disposition === AFTER_RESET_DISPOSITION
 }
+
+/** The rate-limit refusals one review round takes before its blocker claim stops routing to the self-resuming wait. */
+export const MAX_RATE_LIMIT_WAITS_PER_ROUND = 20
 
 export const CONSECUTIVE_REFUSAL_LIMIT = 3
 export const TOTAL_REFUSAL_LIMIT = 20

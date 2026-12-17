@@ -1218,6 +1218,10 @@ describe('a refusal that waits for the code host rate limit', () => {
     expect(newestRoundRefusalWaitsForReset([limited('a')], 1)).toBe(true)
     expect(newestRoundRefusalWaitsForReset([limited('a'), refused('b', { round: 1 })], 1)).toBe(false)
     expect(newestRoundRefusalWaitsForReset([limited('a', 1)], 2)).toBe(false)
+    // A round that keeps meeting the wait is bounded, so quoted text cannot loop the task without end.
+    const many = Array.from({ length: 21 }, (_, i) => limited(`m${i}`))
+    expect(newestRoundRefusalWaitsForReset(many, 1)).toBe(false)
+    expect(newestRoundRefusalWaitsForReset(many.slice(1), 1)).toBe(true)
     const facts = { capped: false, repairTried: false, rateLimited: true }
     expect(routeBlocker('tooling_unavailable', 'unknown', facts).route).toBe('rate_limit')
     expect(routeBlocker('tooling_unavailable', 'unknown', { ...facts, rateLimited: false }).route).toBe('refuse')
