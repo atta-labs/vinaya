@@ -3846,6 +3846,22 @@ export function livePlanRepairDeps(
   }
 }
 
+class StartupIssueRateLimit extends Error {}
+
+function startupIssueRead<Args extends unknown[], Result>(read: (...args: Args) => Result): (...args: Args) => Result {
+  return (...args) => {
+    try {
+      return read(...args)
+    } catch (error) {
+      // A failed gh process carries an exit status. Parsing and validation errors can quote Issue data.
+      const status = (error as { status?: unknown } | null)?.status
+      if (error instanceof Error && typeof status === 'number' && status !== 0 && isGitHubRateLimitError(error))
+        throw new StartupIssueRateLimit(error.message, { cause: error })
+      throw error
+    }
+  }
+}
+
 /** The per-task input the actions read: the branch, the Log events' loop and the verdict plumbing. */
 export async function liveTaskInput(
   args: EngineArgs,
@@ -3912,8 +3928,8 @@ export async function liveTaskInput(
   // the best-effort title read for a backlog task is not repeated after it.
   const branchLookups = branchLookupsAfterStart(
     read,
-    lookups.fetchTitle ?? fetchIssueTitle,
-    lookups.fetchLabels ?? fetchIssueLabels
+    startupIssueRead(lookups.fetchTitle ?? fetchIssueTitle),
+    startupIssueRead(lookups.fetchLabels ?? fetchIssueLabels)
   )
   const { branch, title: derivedTitle } = developerBranchAndTitleFor(
     args.task,
@@ -4828,7 +4844,6 @@ async function runLive(
     revision?: string
     source?: EngineLifecycleOptions['source']
     publicationOrigin?: string
-    onRunStarted?: () => void
   } = {}
 ): Promise<number> {
   if (loaded.flowKey === 'v2') {
@@ -5059,7 +5074,6 @@ async function runLive(
     policy: () => taskInput.reviewPolicy?.() ?? reviewPolicyForLoop(),
     lastPushRefusal: () => liveContext.state.lastPushRefusal
   })
-  opts.onRunStarted?.()
   const result = await runEngine({
     args,
     process: loaded,
@@ -5316,6 +5330,7 @@ export async function checkpointCompleted(runtimeDir: string, task: number): Pro
 
 /** Set on the environment of an Engine child the supervisor started: the child runs the task itself, supervising nothing. */
 export const ENGINE_CHILD_ENV = 'VINAYA_ENGINE_SUPERVISED_CHILD'
+export const ENGINE_STARTUP_RATE_LIMIT_ENV = 'VINAYA_ENGINE_STARTUP_RATE_LIMIT_EXIT'
 /** Set on a child that continues a run from a ruling: its first Developer turn carries the rulings, as a resumed run's does. */
 export const ENGINE_RULINGS_OWED_ENV = 'VINAYA_ENGINE_RULINGS_OWED'
 const ENGINE_SOURCE_REVISION_ENV = 'VINAYA_ENGINE_SOURCE_REVISION'
@@ -5547,6 +5562,7 @@ export async function superviseLive(
             ...process.env,
             [RUNTIME_DIR_ENV_KEY]: runtimeDir,
             [ENGINE_CHILD_ENV]: '1',
+            [ENGINE_STARTUP_RATE_LIMIT_ENV]: String(ENGINE_STARTUP_RATE_LIMIT_EXIT),
             [ENGINE_RULINGS_OWED_ENV]: by === 'principal' ? '1' : '',
             [ENGINE_DRIVER_RESUME_ENV]: by === 'driver' ? '1' : '',
             [ENGINE_SOURCE_REVISION_ENV]: revision ?? '',
@@ -5631,7 +5647,7 @@ export async function superviseLive(
   }
 }
 
-export async function main(argv: readonly string[], onChildRunStarted?: () => void): Promise<number> {
+export async function main(argv: readonly string[]): Promise<number> {
   // This process hosts the CLI's code without being the CLI: commands it runs as the CLI start the install's entry.
   // The install's entry: this checkout's source entry, or the package's `dist/index.js` when this runner is built.
   process.env[CLI_ENTRY_ENV] = cliEntryFor()
@@ -5665,10 +5681,7 @@ export async function main(argv: readonly string[], onChildRunStarted?: () => vo
               resumeBy: by,
               source: sourceFor(runtimeDir, continued.args.task)
             })
-          return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, {
-            rulingsOwed: true,
-            ...(isChild && onChildRunStarted ? { onRunStarted: onChildRunStarted } : {})
-          })
+          return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, { rulingsOwed: true })
         })(),
         tracePath: ''
       })
@@ -5722,7 +5735,6 @@ export async function main(argv: readonly string[], onChildRunStarted?: () => vo
         revision,
         publicationOrigin: origin,
         rulingsOwed: by === 'principal',
-        ...(onChildRunStarted ? { onRunStarted: onChildRunStarted } : {}),
         source: {
           token,
           supervisor,
@@ -5737,30 +5749,26 @@ export async function main(argv: readonly string[], onChildRunStarted?: () => vo
     loaded,
     repoRoot,
     runtimeDir,
-    isChild
-      ? {
-          rulingsOwed: process.env[ENGINE_RULINGS_OWED_ENV] === '1',
-          ...(onChildRunStarted ? { onRunStarted: onChildRunStarted } : {})
-        }
-      : {}
+    isChild && process.env[ENGINE_RULINGS_OWED_ENV] === '1' ? { rulingsOwed: true } : {}
   )
 }
 
-export function engineRejectionExitCode(error: unknown, childStarting: boolean): number {
-  return childStarting && isGitHubRateLimitError(error) ? ENGINE_STARTUP_RATE_LIMIT_EXIT : 1
+export function engineRejectionExitCode(error: unknown, env: NodeJS.ProcessEnv): number {
+  return error instanceof StartupIssueRateLimit &&
+    env[ENGINE_CHILD_ENV] === '1' &&
+    env[ENGINE_STARTUP_RATE_LIMIT_ENV] === String(ENGINE_STARTUP_RATE_LIMIT_EXIT)
+    ? ENGINE_STARTUP_RATE_LIMIT_EXIT
+    : 1
 }
 
 if (import.meta.main) {
   // The composition root: kernel code reads configuration through the provider this installs, before the run starts.
   installProcess(vinayaProcessIntegration, ['log', 'config', 'checks'])
-  let childStarting = process.env[ENGINE_CHILD_ENV] === '1'
-  main(process.argv.slice(2), () => {
-    childStarting = false
-  }).then(
+  main(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (error) => {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
-      process.exit(engineRejectionExitCode(error, childStarting))
+      process.exit(engineRejectionExitCode(error, process.env))
     }
   )
 }
