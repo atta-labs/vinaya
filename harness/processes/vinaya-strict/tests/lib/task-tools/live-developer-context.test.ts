@@ -943,6 +943,99 @@ describe('controller-generated output at publication', () => {
     expect(world.remote).toBe('head-0')
   })
 
+  describe('a Developer edit to a declared generated output after a non-scope ruling', () => {
+    const continued = { rulingId: '7-2', kind: 'continue' }
+    const publishWith = async (changed: string[], generatedOutputs: GeneratedOutputControl) => {
+      const world = makeWorld({ changed })
+      const state = createLivePublicationState(BASE)
+      state.turnPreHead = world.head
+      const result = await createLiveDeveloperContext({
+        ...paramsFor(world, state),
+        readContinuation: () => continued,
+        generatedOutputs
+      }).publishChanges(HEADER)
+      return { world, result }
+    }
+    const declaring = (
+      paths: string[],
+      restore: NonNullable<GeneratedOutputControl['restore']>,
+      produce: GeneratedOutputControl['produce'] = () => ({ ok: true, committed: null })
+    ): GeneratedOutputControl => ({
+      produce: mock(produce),
+      verify: () => new Set(),
+      outputPaths: () => new Set(paths),
+      restore: mock(restore)
+    })
+
+    test('is put back before the generator runs, publishes, and the result names the path', async () => {
+      const order: string[] = []
+      const control = declaring(
+        [OUTSIDE],
+        () => {
+          order.push('restore')
+          return { ok: true, restored: [OUTSIDE] }
+        },
+        () => {
+          order.push('produce')
+          return { ok: true, committed: null }
+        }
+      )
+      const { world, result } = await publishWith([OWN, OUTSIDE], control)
+      expect(order).toEqual(['restore', 'produce'])
+      expect(result.ok).toBe(true)
+      if (result.ok) {
+        expect(result.result.pushedHead).toBe('commit-1')
+        expect(result.result.note).toContain(OUTSIDE)
+        expect(result.result.note).not.toContain('\n')
+      }
+      expect(world.pushes).toHaveLength(1)
+    })
+
+    test('an ordinary path outside the Surface is still refused, though a declared output sits beside it', async () => {
+      const control = declaring([WORKFLOW], () => ({ ok: true, restored: [] }))
+      const { world, result } = await publishWith([OWN, OUTSIDE, WORKFLOW], control)
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        expect(result.error.check).toBe('scope-boundary')
+        expect(result.error.output).toContain(OUTSIDE)
+        expect(result.error.output).not.toContain(WORKFLOW)
+      }
+      expect(world.pushes).toEqual([])
+      expect(control.produce).not.toHaveBeenCalled()
+    })
+
+    test('a path no configuration declares is refused even with a control present', async () => {
+      const control = declaring([], () => ({ ok: true, restored: [] }))
+      const { result } = await publishWith([OWN, OUTSIDE], control)
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.check).toBe('scope-boundary')
+    })
+
+    test('a generator that fails still refuses after the put-back', async () => {
+      const control = declaring(
+        [OUTSIDE],
+        () => ({ ok: true, restored: [OUTSIDE] }),
+        () => ({ ok: false, reason: 'generator crashed' })
+      )
+      const { world, result } = await publishWith([OWN, OUTSIDE], control)
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        expect(result.error.check).toBe('generated-output')
+        expect(result.error.output).toContain('generator crashed')
+      }
+      expect(world.pushes).toEqual([])
+    })
+
+    test('a put-back that fails refuses and publishes nothing', async () => {
+      const control = declaring([OUTSIDE], () => ({ ok: false, reason: 'could not be put back' }))
+      const { world, result } = await publishWith([OWN, OUTSIDE], control)
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.error.check).toBe('generated-output')
+      expect(world.pushes).toEqual([])
+      expect(control.produce).not.toHaveBeenCalled()
+    })
+  })
+
   test('after a stop the retry generates once more and pushes without a second Developer commit', async () => {
     const world = makeWorld()
     const state = createLivePublicationState(BASE)
@@ -1009,6 +1102,55 @@ describe('the controller generated-output control over a real repository', () =>
       expect(again).toMatchObject({ ok: true, committed: { parent: head } })
       expect(repo.git('rev-list', '--count', `${head}..HEAD`).trim()).toBe('1')
       expect(repo.git('status', '--porcelain').trim()).toBe('')
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('a committed Developer edit to the output is put back by a new commit, then regenerated and verified', () => {
+    const { repo, control } = open()
+    try {
+      repo.write(CORPUS_REL, `${repo.git('show', `HEAD:${CORPUS_REL}`)} `)
+      const edited = repo.commit('Fix(engine): hand edit the baseline')
+      const restored = control.restore?.(edited)
+      expect(restored).toEqual({ ok: true, restored: [CORPUS_REL] })
+      const afterRestore = repo.git('rev-parse', 'HEAD').trim()
+      expect(repo.git('rev-parse', `${afterRestore}~1`).trim()).toBe(edited)
+      expect(repo.git('show', `HEAD:${CORPUS_REL}`)).toBe(repo.git('show', `origin/main:${CORPUS_REL}`))
+      expect(repo.git('status', '--porcelain').trim()).toBe('')
+      expect(control.produce(afterRestore)).toMatchObject({ ok: true, committed: { parent: afterRestore } })
+      const generated = repo.git('rev-parse', 'HEAD').trim()
+      expect([...control.verify(generated)]).toEqual([CORPUS_REL])
+      // A second publication finds nothing to put back and makes no further commit.
+      expect(control.restore?.(generated)).toEqual({ ok: true, restored: [] })
+      expect(repo.git('rev-parse', 'HEAD').trim()).toBe(generated)
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('an uncommitted Developer edit to the output is put back, then regenerated and verified', () => {
+    const { repo, control } = open()
+    try {
+      const head = repo.git('rev-parse', 'HEAD').trim()
+      repo.write(CORPUS_REL, `${repo.git('show', `HEAD:${CORPUS_REL}`)} `)
+      expect(control.restore?.(head)).toEqual({ ok: true, restored: [CORPUS_REL] })
+      expect(repo.git('rev-parse', 'HEAD').trim()).toBe(head)
+      expect(repo.git('status', '--porcelain').trim()).toBe('')
+      expect(control.produce(head)).toMatchObject({ ok: true, committed: { parent: head } })
+      expect([...control.verify(repo.git('rev-parse', 'HEAD').trim())]).toEqual([CORPUS_REL])
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  test('a path the configuration does not declare is left alone', () => {
+    const { repo, control } = open()
+    try {
+      const head = repo.git('rev-parse', 'HEAD').trim()
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 3\n')
+      expect(control.restore?.(head)).toEqual({ ok: true, restored: [] })
+      expect(repo.git('status', '--porcelain')).toContain(FIXTURE_LOOP_FILE)
     } finally {
       repo.cleanup()
     }
