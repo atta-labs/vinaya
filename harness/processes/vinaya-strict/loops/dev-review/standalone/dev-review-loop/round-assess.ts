@@ -493,6 +493,12 @@ export function rateLimitWaitMs(resetEpochSeconds: number | null, nowMs: number)
   return untilReset > 0 ? untilReset + RATE_LIMIT_RESET_SLACK_MS : RATE_LIMIT_FALLBACK_WAIT_MS
 }
 
+/** The Engine honours a recorded deadline even when the watch starts after the reset. */
+export function engineRateLimitWaitMs(resetEpochSeconds: number | null, nowMs: number): number {
+  if (resetEpochSeconds === null) return RATE_LIMIT_FALLBACK_WAIT_MS
+  return Math.max(0, resetEpochSeconds * 1000 + RATE_LIMIT_RESET_SLACK_MS - nowMs)
+}
+
 /**
  * Ruling 986-1: the developer dispatch-success history one `devReviewLoop` run
  * keeps so a resume failure can be classified correctly. Two independent

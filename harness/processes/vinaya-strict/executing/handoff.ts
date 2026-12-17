@@ -269,6 +269,10 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
           runner: 'vinaya-engine' as const,
           resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, 'vinaya-engine', run.effort)
         }
+        const commentDetail =
+          automaticRateLimit && escalation !== null
+            ? `${request.detail}. To cancel by Principal ruling, include a line reading Escalation: ${escalation.escalationId}`
+            : request.detail
         const posted =
           pr === null
             ? deps.postIssuePauseComment(
@@ -276,11 +280,11 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
                 run.branch,
                 round,
                 request.reason,
-                request.detail,
+                commentDetail,
                 invocation,
                 escalation?.rulingOrdinal ?? rulingOrdinal
               )
-            : deps.postPauseComment(run.task, round, head, pr, request.reason, request.detail, invocation)
+            : deps.postPauseComment(run.task, round, head, pr, request.reason, commentDetail, invocation)
         commentPosted = posted.posted
         const retried = commentRetryEvent(loopId, round, posted)
         if (retried !== null) deps.log(retried)

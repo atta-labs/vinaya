@@ -75,6 +75,7 @@ import { sh } from './gate-reading.js'
 import { decideStop } from './stop-decision.js'
 import {
   type ForgeComment,
+  readRestCommentRows,
   isForgeReadOversize,
   readIssueComments
 } from '@harness/kernel/adapters/code-host/github/forge-read.js'
@@ -314,25 +315,25 @@ export function fetchRulingKind(rulingId: string): ReturnType<typeof principalRu
   return comments === null ? null : principalRulingKindById(comments, principalAllowlist(), rulingId)
 }
 
-/** Authenticates a ruling for a pause raised without an ordinal snapshot. */
-export function rulingPostedAfter(
+/** Authenticates a ruling bound to one pause raised without an ordinal snapshot. */
+export function rulingNamesEscalation(
   rulingId: string,
   author: string,
   task: number,
   pr: number | null,
-  recordedAt: string
+  escalationId: string,
+  readComments = readRestCommentRows,
+  readAllowlist = principalAllowlist
 ): boolean {
   const identity = parseRulingIdentity(rulingId)
   if (identity === null || identity.target !== (pr === null ? 'issue' : 'pr') || identity.ref !== (pr ?? task))
     return false
-  const allowlist = principalAllowlist()
-  const raw = sh('gh', [identity.target, 'view', String(identity.ref), '--json', 'comments'])
-  const { comments } = JSON.parse(raw) as {
-    comments: { body: string; author?: { login?: string }; createdAt?: string }[]
-  }
+  const allowlist = readAllowlist()
+  // Issue and pull-request conversation comments use the same REST endpoint.
+  const comments = readComments(identity.ref)
   const matches = comments.filter((comment) => {
-    const login = comment.author?.login
-    const marker = parseRulingMarker(comment.body.split('\n')[0] ?? '')
+    const login = comment.user?.login
+    const marker = parseRulingMarker(comment.body?.split('\n')[0] ?? '')
     return (
       login !== undefined &&
       isPrincipal(login, allowlist) &&
@@ -343,8 +344,11 @@ export function rulingPostedAfter(
   const match = matches[0]
   return (
     matches.length === 1 &&
-    match?.author?.login === author &&
-    Date.parse(match.createdAt ?? '') > Date.parse(recordedAt)
+    match?.user?.login === author &&
+    match.body
+      ?.split(/\r?\n/)
+      .slice(1)
+      .some((line) => line.trim() === `Escalation: ${escalationId}`) === true
   )
 }
 

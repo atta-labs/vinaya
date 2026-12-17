@@ -118,7 +118,10 @@ import {
   MAX_AUTOMATIC_CONFLICT_REENTRIES,
   RemoteBranchAbsentError
 } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
-import { findOpenPrForBranch } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import {
+  findOpenPrForBranch,
+  rulingNamesEscalation
+} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import {
   pauseStatePath,
   readDriverLock,
@@ -3009,11 +3012,31 @@ describe('the Engine runner waits out a rate-limited forge read', () => {
     }
     expect(ids.size).toBe(40)
     const { escalationId: id } = writeEscalationRecord(facts, store)
-    expect(() => resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-1', store, () => false)).toThrow(
-      'the ruling does not postdate this rate-limit pause'
-    )
+    const readRuling =
+      (namedId: string): typeof rulingNamesEscalation =>
+      (ruling, author, task, pr, escalationId) =>
+        rulingNamesEscalation(
+          ruling,
+          author,
+          task,
+          pr,
+          escalationId,
+          (number) => {
+            expect(number).toBe(7)
+            return [
+              {
+                body: `<!-- vinaya:principal:ruling:7-1 -->\nCancel it.\nEscalation: ${namedId}`,
+                user: { login: 'principal' }
+              }
+            ]
+          },
+          () => ['principal']
+        )
+    expect(() =>
+      resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-1', store, readRuling([...ids][0]!))
+    ).toThrow('the ruling does not name this rate-limit escalation')
     expect(readResolutionRecord(7, id, store)).toBeNull()
-    const cancel = resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-2', store, () => true)
+    const cancel = resolveEscalation(7, id, null, 'cancel', 'principal', 'issue-7-1', store, readRuling(id))
     expect(cancel.resolution.decision).toBe('cancel')
   })
 })

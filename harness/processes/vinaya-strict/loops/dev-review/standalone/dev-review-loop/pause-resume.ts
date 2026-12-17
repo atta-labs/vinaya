@@ -55,7 +55,7 @@ import {
   MAX_INFRASTRUCTURE_RETRIES
 } from './round-assess.js'
 import { readIfExists } from './reviewer-dispatch.js'
-import { rulingPostedAfter } from './developer-dispatch.js'
+import { rulingNamesEscalation } from './developer-dispatch.js'
 import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
 import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '@harness/kernel/isolation/confinement.js'
 
@@ -1475,7 +1475,7 @@ export function resolveEscalation(
   authenticatedBy: string,
   authenticatedFrom: string,
   storeDeps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot),
-  readFreshRuling: typeof rulingPostedAfter = rulingPostedAfter
+  readBoundRuling: typeof rulingNamesEscalation = rulingNamesEscalation
 ): ResolveEscalationResult {
   const deps = storeDeps
   const escalation = readEscalation(deps, task, escalationId)
@@ -1502,15 +1502,15 @@ export function resolveEscalation(
   if (alreadyResolved.status === 'ok') {
     throw new ReplayedResolutionError(task, escalationId, alreadyResolved.value)
   }
-  // This pause has no ordinal snapshot. Verify freshness at the authenticated
-  // decision boundary, where an older ruling must never authorize a new pause.
+  // The fresh escalation identity binds the ruling without comparing clocks
+  // or allowing a ruling on a previous pause to authorize this decision.
   const automaticRateLimit = escalation.value.requestedDecision === RATE_LIMIT_DECISION
   if (
     automaticRateLimit &&
     authenticatedBy !== 'driver-self' &&
-    !readFreshRuling(authenticatedFrom, authenticatedBy, task, expectedPr, escalation.value.recordedAt)
+    !readBoundRuling(authenticatedFrom, authenticatedBy, task, expectedPr, escalationId)
   ) {
-    throw new StaleEscalationError(task, escalationId, 'the ruling does not postdate this rate-limit pause')
+    throw new StaleEscalationError(task, escalationId, 'the ruling does not name this rate-limit escalation')
   }
   const acquired = acquireOwnership(deps, task, `dev-review-loop:${task}:resolution:${escalationId}`)
   if (!acquired.acquired) {

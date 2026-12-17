@@ -52,6 +52,7 @@ export type CancelInput = { agent: AgentVendor } & ({ cancelPr: number } | { can
 export type CancelResult = { task: number; escalationId: string; fencedEffectKeys: string[] }
 
 export type CancelDeps = {
+  resolveEscalation?: typeof resolveEscalation
   fetchPrBody: typeof fetchPrBody
   taskFromPrBody: typeof taskFromPrBody
   readPauseState: typeof readPauseState
@@ -217,7 +218,14 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
       : `${escalationPr}-${d.fetchNewestRulingOrdinal(escalationPr)}`
   let resolved: ResolveEscalationResult
   try {
-    resolved = resolveEscalation(task, escalationId, escalationPr, 'cancel', authenticatedBy, authenticatedFrom)
+    resolved = (d.resolveEscalation ?? resolveEscalation)(
+      task,
+      escalationId,
+      escalationPr,
+      'cancel',
+      authenticatedBy,
+      authenticatedFrom
+    )
   } catch (err) {
     if (
       err instanceof WrongTargetResolutionError ||

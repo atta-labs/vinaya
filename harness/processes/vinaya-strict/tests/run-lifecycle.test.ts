@@ -1968,6 +1968,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     resolution: ResolutionRecord | null
     prNumber: number | null
     fetchPrForBranch?: RulingWatch['fetchPrForBranch']
+    fetchRateLimitPrState?: RulingWatch['fetchRateLimitPrState']
     prState: Array<'OPEN' | 'MERGED' | 'CLOSED' | Error>
     resolutionReadFails: number
     claimFailsAfterStoring: number
@@ -2039,6 +2040,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     const watch: RulingWatch = {
       deps,
       fetchPrForBranch: scene.fetchPrForBranch,
+      fetchRateLimitPrState: scene.fetchRateLimitPrState ?? deps.fetchPrState,
       pollMs: 1,
       now: () => clock,
       sleep: async (ms) => {
@@ -2056,13 +2058,15 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
 
   test.each([
     { reset: (NOW + SEVEN_HOURS) / 1000, wait: SEVEN_HOURS + 5_000 },
+    { reset: NOW / 1000 - 1, wait: 4_000 },
+    { reset: NOW / 1000 - 10, wait: 0 },
     { reset: null, wait: RATE_LIMIT_FALLBACK_WAIT_MS }
   ])('a forge rate limit with reset $reset resumes at the end of its wait', async ({ reset, wait }) => {
     const run = await watchLimit(engineRateLimitPauseDetail('GraphQL', reset))
     expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
     expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${WAIT_PR}-rate-limit-reset` }])
     expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBe(wait)
-    expect(Math.max(...run.sleeps)).toBeLessThanOrEqual(USAGE_LIMIT_WAIT_SLICE_MS)
+    expect(Math.max(0, ...run.sleeps)).toBeLessThanOrEqual(USAGE_LIMIT_WAIT_SLICE_MS)
     expect(run.narrated).toEqual([
       `GitHub rate limit: waiting until ${new Date(NOW + wait).toISOString()} before resuming`
     ])
@@ -2077,6 +2081,26 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     })
     expect(run.result).toEqual({ kind: 'cancelled' })
     expect(run.sleeps).toEqual([USAGE_LIMIT_WAIT_SLICE_MS])
+    expect(run.claims).toEqual([])
+  })
+
+  test.each([null, WAIT_PR])('a cancel interrupts a pending rate-limit PR read for %p', async (prNumber) => {
+    let pending: AbortSignal | undefined
+    const prRead = (_ref: string | number, signal: AbortSignal): Promise<never> =>
+      new Promise(() => {
+        pending = signal
+      })
+    const run = await watchLimit(engineRateLimitPauseDetail('REST', NOW / 1000 - 10), {
+      prNumber,
+      fetchRateLimitPrState: prRead,
+      fetchPrForBranch: prRead,
+      onSleep: (scene) => {
+        if (pending) scene.resolution = { decision: 'cancel' } as ResolutionRecord
+      }
+    })
+    expect(run.result).toEqual({ kind: 'cancelled' })
+    expect(run.sleeps).toEqual([USAGE_LIMIT_WAIT_SLICE_MS])
+    expect(pending?.aborted).toBe(true)
     expect(run.claims).toEqual([])
   })
 

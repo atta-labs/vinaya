@@ -1,6 +1,7 @@
 import { nextRoundNumber, type ReconstructedJournal } from '../tools/dev-review-policy/journal-reconstruction'
 import type { LoopState } from '../tools/dev-review-policy/types'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
+import { promisify } from 'node:util'
 import { Database } from 'bun:sqlite'
 import {
   accessSync,
@@ -118,13 +119,12 @@ import {
   isGitHubRateLimitError,
   isRateLimitPauseDetail,
   engineUsageLimitWaitMs,
+  engineRateLimitWaitMs,
   MAX_INFRASTRUCTURE_RETRIES,
   rateLimitResetFromDetail,
-  rateLimitWaitMs,
   usageLimitResetFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { crossRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
-import { fetchPrForBranch } from '../loops/dev-review/run-control/task-sweep'
 import type { HeldCleanVerdict } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import type { ParsedLaunch } from '../loops/dev-review/dispatch/dispatch'
 import type { LegExit } from '../executing/log-events'
@@ -652,7 +652,11 @@ export const abortableSleep = (ms: number, stop: AbortSignal): Promise<void> =>
 export interface RulingWatch {
   deps: ResumeDeps
   /** Lists pull requests of every state when a rate-limit pause did not record a number. */
-  fetchPrForBranch?: typeof fetchPrForBranch
+  fetchPrForBranch?: (
+    branch: string,
+    signal: AbortSignal
+  ) => RateLimitPullRequest | null | Promise<RateLimitPullRequest | null>
+  fetchRateLimitPrState?: (pr: number, signal: AbortSignal) => PrOpenState | Promise<PrOpenState>
   /** How long to wait between two reads of the forge. */
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
@@ -663,6 +667,28 @@ export interface RulingWatch {
    * policy) is continued by the watch as the driver's own, with no ruling, within the task's automatic recovery budget.
    */
   inputRecovery?: boolean
+}
+
+type RateLimitPullRequest = { number: number; state: PrOpenState }
+const execFileAsync = promisify(execFile)
+
+async function readRateLimitBranchPr(branch: string, signal: AbortSignal): Promise<RateLimitPullRequest | null> {
+  const { stdout } = await execFileAsync(
+    'gh',
+    ['pr', 'list', '--head', branch, '--state', 'all', '--json', 'number,state,headRefName,isCrossRepository'],
+    { signal, timeout: USAGE_LIMIT_WAIT_SLICE_MS }
+  )
+  const pulls = JSON.parse(stdout) as (RateLimitPullRequest & { headRefName: string; isCrossRepository: boolean })[]
+  const own = pulls.filter((pr) => pr.headRefName === branch && pr.isCrossRepository === false)
+  return own.find((pr) => pr.state === 'OPEN') ?? own[0] ?? null
+}
+
+async function readRateLimitPrState(pr: number, signal: AbortSignal): Promise<PrOpenState> {
+  const { stdout } = await execFileAsync('gh', ['pr', 'view', String(pr), '--json', 'state'], {
+    signal,
+    timeout: USAGE_LIMIT_WAIT_SLICE_MS
+  })
+  return (JSON.parse(stdout) as { state: PrOpenState }).state
 }
 
 export type WatchResult =
@@ -739,11 +765,14 @@ export async function watchForRuling(
     }
   }
   const isUsageLimit = isUsageLimitPauseDetail(held.detail)
+  const now = watch.now ?? Date.now
+  let rateLimitDeadline: number | null = null
   let waitMs: number | null = null
   if (isRateLimit) {
-    const now = (watch.now ?? Date.now)()
-    waitMs = rateLimitWaitMs(rateLimitResetFromDetail(held.detail), now)
-    narrate(`GitHub rate limit: waiting until ${new Date(now + waitMs).toISOString()} before resuming`)
+    const started = now()
+    waitMs = engineRateLimitWaitMs(rateLimitResetFromDetail(held.detail), started)
+    rateLimitDeadline = started + waitMs
+    narrate(`GitHub rate limit: waiting until ${new Date(rateLimitDeadline).toISOString()} before resuming`)
   } else if (isUsageLimit) {
     waitMs = engineUsageLimitWaitMs(usageLimitResetFromDetail(held.detail), (watch.now ?? Date.now)())
   }
@@ -770,18 +799,52 @@ export async function watchForRuling(
     }
     let observedPr = held.prNumber
     // The pull request's state, or null when it could not be read: an unread state never lets the watch claim.
-    const prStateNow = (): PrOpenState | null => {
+    const prStateNow = (signal: AbortSignal): PrOpenState | null | Promise<PrOpenState> => {
       try {
         const readPrNumber = () => deps.readPauseState(root, task)?.prNumber ?? held.prNumber
         observedPr = (isRateLimit ? readPrNumber() : tolerate(readPrNumber, held.prNumber)) ?? observedPr
-        if (observedPr !== null) return deps.fetchPrState(observedPr)
+        if (observedPr !== null)
+          return isRateLimit
+            ? (watch.fetchRateLimitPrState ?? readRateLimitPrState)(observedPr, signal)
+            : deps.fetchPrState(observedPr)
         if (!isRateLimit) return 'OPEN'
-        const found = (watch.fetchPrForBranch ?? fetchPrForBranch)(held.branch)
-        observedPr = found?.number ?? null
-        return found?.state ?? 'OPEN'
+        const found = (watch.fetchPrForBranch ?? readRateLimitBranchPr)(held.branch, signal)
+        const observe = (pr: RateLimitPullRequest | null): PrOpenState => {
+          observedPr = pr?.number ?? null
+          return pr?.state ?? 'OPEN'
+        }
+        return found instanceof Promise ? found.then(observe) : observe(found)
       } catch (error) {
         narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
         return null
+      }
+    }
+    const readPrWhileWatching = async (): Promise<PrOpenState | null | WatchResult> => {
+      const read = new AbortController()
+      try {
+        const state = prStateNow(read.signal)
+        if (!(state instanceof Promise)) return state
+        const result = state.catch((error) => {
+          if (!read.signal.aborted)
+            narrate(`a forge read failed: ${error instanceof Error ? error.message : String(error)}; trying again`)
+          return null
+        })
+        while (!stop.aborted) {
+          const slice = new AbortController()
+          const woke = await Promise.race([
+            result,
+            watch.sleep(USAGE_LIMIT_WAIT_SLICE_MS, AbortSignal.any([stop, slice.signal])).then(() => undefined)
+          ])
+          slice.abort()
+          if (stop.aborted) break
+          const current = readResolutionNow()
+          if (current.read && current.record?.decision === 'cancel') return { kind: 'cancelled' }
+          if (current.read && current.record !== null) return { kind: 'consumed' }
+          if (woke !== undefined) return current.read ? woke : null
+        }
+        return { kind: 'stopped' }
+      } finally {
+        read.abort()
       }
     }
     const endedOf = (state: PrOpenState | null): WatchResult | null => {
@@ -793,7 +856,11 @@ export async function watchForRuling(
     // The wait is slept in slices, so a cancel written during it ends the wait within one slice, and the pull
     // request is read now and then so a merge or close ends it too.
     let sincePrRead = 0
-    for (let remaining = waitMs; remaining > 0; ) {
+    for (
+      let remaining = waitMs;
+      remaining > 0;
+      remaining = rateLimitDeadline === null ? remaining : rateLimitDeadline - now()
+    ) {
       const slice = Math.min(remaining, USAGE_LIMIT_WAIT_SLICE_MS)
       await watch.sleep(slice, stop)
       if (stop.aborted) return { kind: 'stopped' }
@@ -804,7 +871,9 @@ export async function watchForRuling(
       if (sliced.read && sliced.record !== null) return { kind: 'consumed' }
       if (sincePrRead >= RULING_FORGE_WAIT_CEILING_MS) {
         sincePrRead = 0
-        const ended = endedOf(prStateNow())
+        const state = await readPrWhileWatching()
+        if (state !== null && typeof state === 'object') return state
+        const ended = endedOf(state)
         if (ended !== null) return ended
       }
     }
@@ -822,7 +891,8 @@ export async function watchForRuling(
         )
           return { kind: 'recovered', escalationId }
         if (record !== null) return { kind: 'consumed' }
-        const state = prStateNow()
+        const state = await readPrWhileWatching()
+        if (state !== null && typeof state === 'object') return state
         const ended = endedOf(state)
         if (ended !== null) return ended
         if (state === 'OPEN') {
@@ -837,7 +907,8 @@ export async function watchForRuling(
             )
             return { kind: 'recovered', escalationId }
           } catch (error) {
-            if (error instanceof ReplayedResolutionError) return { kind: 'consumed' }
+            if (error instanceof ReplayedResolutionError)
+              return isRateLimit && error.existing?.decision === 'cancel' ? { kind: 'cancelled' } : { kind: 'consumed' }
             if (error instanceof WrongTargetResolutionError) return { kind: 'refused', message: error.message }
             // A resume that asks no Principal for anything has nothing to authenticate when the record is missing.
             if (error instanceof StaleEscalationError)
@@ -848,7 +919,7 @@ export async function watchForRuling(
           }
         }
       }
-      await watch.sleep(watch.pollMs, stop)
+      await watch.sleep(isRateLimit ? Math.min(watch.pollMs, USAGE_LIMIT_WAIT_SLICE_MS) : watch.pollMs, stop)
     }
     return { kind: 'stopped' }
   }
