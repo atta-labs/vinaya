@@ -70,7 +70,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-assess.ts",
-        "sha256": "14ed87b586304127c25051610be97fab23aa2a1b826c082cc4bfb196763d049a"
+        "sha256": "43c358dc013611582cad5c1be12a65c556a98409fc6b5682e0c8b050d2d702b4"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-loop.ts",
