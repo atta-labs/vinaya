@@ -739,3 +739,143 @@ describe('an idle viewer costs nothing', () => {
     expect(liveEvents(viewer).map((message) => message.seq)).toEqual([1])
   })
 })
+
+const NOTICE_ADDRESS = 'https://notify.example.com/topic'
+
+/** One OTLP logs export holding a single record named `eventName` with string attributes. */
+function otlpLogs(repo: string, eventName: string, attributes: Record<string, string>): string {
+  return JSON.stringify({
+    resourceLogs: [
+      {
+        resource: { attributes: [{ key: 'vinaya.repository', value: { stringValue: repo } }] },
+        scopeLogs: [
+          {
+            scope: { name: 'test' },
+            logRecords: [
+              {
+                timeUnixNano: '1795744520250000000',
+                eventName,
+                body: {},
+                attributes: Object.entries(attributes).map(([key, value]) => ({ key, value: { stringValue: value } }))
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  })
+}
+
+const QUESTION = {
+  'vinaya.work.ref': 'task 12',
+  'vinaya.work.title': 'Send each question once',
+  'vinaya.person.why': 'review_round_cap',
+  'vinaya.person.how_to_answer': 'Post a ruling on the pull request.',
+  'vinaya.event.id': 'q-1'
+}
+
+async function postOtlpLogs(repo: string, body: string): Promise<Response> {
+  return await SELF.fetch(`${BASE}/v1/repos/${repo}/otlp/v1/logs`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${INGEST}`, 'content-type': 'application/json' },
+    body
+  })
+}
+
+type Sent = { url: string; body: string; type: string | null }
+
+/** Point a repository's object at `address` (or none) and record every POST sent to the notice address, until `finish`. */
+async function withNotifyAddress(
+  repo: string,
+  address: string | undefined,
+  send: (request: Sent) => Promise<Response> | Response
+): Promise<{ sent: Sent[]; finish: () => void }> {
+  const namespace = repoLogs()
+  await runInDurableObject(namespace.get(namespace.idFromName(repo)), (instance) => {
+    const holder = instance as unknown as { env: Env }
+    holder.env = { ...holder.env, NOTIFY_URL: address }
+  })
+  const sent: Sent[] = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = input instanceof Request ? input.url : String(input)
+    if (!target.startsWith(NOTICE_ADDRESS)) return await original(input, init)
+    const entry = { url: target, body: String(init?.body ?? ''), type: new Headers(init?.headers).get('content-type') }
+    sent.push(entry)
+    return await send(entry)
+  }) as typeof fetch
+  return {
+    sent,
+    finish: () => {
+      globalThis.fetch = original
+    }
+  }
+}
+
+describe('each stored question to a person is sent once to the notification address', () => {
+  it('sends one plain-text notice for a new question, none for a resend or another event', async () => {
+    const repo = freshRepo()
+    const notice = await withNotifyAddress(repo, NOTICE_ADDRESS, () => new Response('ok'))
+    try {
+      const question = otlpLogs(repo, 'vinaya.person.asked', QUESTION)
+      expect((await postOtlpLogs(repo, question)).status).toBe(200)
+      const resent = await postOtlpLogs(repo, question)
+      expect(resent.headers.get('vinaya-log-duplicates')).toBe('1')
+      await postOtlpLogs(repo, otlpLogs(repo, 'vinaya.run.alive', { 'vinaya.event.id': 'other-1' }))
+      await settle()
+
+      expect(notice.sent).toHaveLength(1)
+      expect(notice.sent[0]?.type).toContain('text/plain')
+      expect(notice.sent[0]?.body).toBe(
+        [
+          `Repository: ${repo}`,
+          'Task: task 12 - Send each question once',
+          'Why you are asked: review_round_cap',
+          'How to answer: Post a ruling on the pull request.'
+        ].join('\n')
+      )
+    } finally {
+      notice.finish()
+    }
+  })
+
+  it('sends nothing for an events ingest, and nothing when no address is set', async () => {
+    const repo = freshRepo()
+    const unset = await withNotifyAddress(repo, undefined, () => new Response('ok'))
+    try {
+      await postOtlpLogs(repo, otlpLogs(repo, 'vinaya.person.asked', QUESTION))
+      await post(repo, batchOf(repo, 2))
+      await settle()
+      expect(unset.sent).toEqual([])
+    } finally {
+      unset.finish()
+    }
+  })
+
+  it('answers and stores the same when the send throws or is refused', async () => {
+    for (const failing of [
+      () => {
+        throw new Error('unreachable')
+      },
+      () => new Response('no', { status: 500 })
+    ]) {
+      const repo = freshRepo()
+      const notice = await withNotifyAddress(repo, NOTICE_ADDRESS, failing)
+      try {
+        const response = await postOtlpLogs(repo, otlpLogs(repo, 'vinaya.person.asked', QUESTION))
+        await settle()
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({})
+        expect(response.headers.get('vinaya-log-stored')).toBe('1')
+        expect(response.headers.get('vinaya-log-duplicates')).toBe('0')
+        expect(notice.sent).toHaveLength(1)
+        const records = await SELF.fetch(`${BASE}/v1/repos/${repo}/otlp/records`, {
+          headers: { authorization: `Bearer ${READ}` }
+        })
+        expect((await records.text()).trim().split('\n')).toHaveLength(1)
+      } finally {
+        notice.finish()
+      }
+    }
+  })
+})

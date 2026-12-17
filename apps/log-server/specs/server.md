@@ -264,6 +264,12 @@ Returns `application/x-ndjson`, one stored record per line, in arrival order, st
 
 `record` is the record as a one-record OTLP JSON document — its resource and its scope with that one record under them — so a reader can hand it to any OTLP JSON consumer unchanged. `after`, `limit` and the `vinaya-log-next-after` header follow the events read route's rules exactly. `run`, when present, keeps only that run's records: those on the trace whose id the Log SDK derives from the run id (`traceIdFor`), read through the `trace_id` index. Every response, including an empty page and a `run`-filtered one, also carries the header `vinaya-log-last-seq`: the `seq` of the newest stored record, or `0` when none is stored. It is the newest position of the whole store, not of the page or the run, and it is read as `MAX(rowid)` rather than counted, so a reader can open at a recent stretch by passing a smaller number than it as `after`, without paging from the start. An empty `run` is `400`, as a malformed `after` or `limit` is. The ingest token, a wrong token and no token are all `401`.
 
+#### Notice
+
+A person who is not watching the live feed is told of a question to them. When an OpenTelemetry logs request stores a new record named `vinaya.person.asked` (the Log SDK's question-to-a-person event), the server sends one notice for it to the address held in the `NOTIFY_URL` Worker secret: a `POST` whose body is plain text (`text/plain; charset=utf-8`) of four lines — `Repository:`, `Task:`, `Why you are asked:` and `How to answer:` — read from the stored, already redacted record (its `vinaya.repository`, `vinaya.work.ref` and `vinaya.work.title`, `vinaya.person.decision` and `vinaya.person.why`, and `vinaya.person.how_to_answer` attributes; a field the record lacks reads `not named` or `not stated`, and the repository falls back to the one in the route). Each field is one line of at most 500 characters, and nothing else of the record is sent.
+
+The notice is sent after the request's transaction commits, never inside it, and only for records that request inserted: a resent record is a duplicate and sends none, and a record of any other name sends none, as does the events ingest route, whose events never carry this name. The send runs under the runtime's background wait, so the answer never waits for it; one attempt is made per stored record, a failure or a refusal is dropped without a retry, and neither changes the answer, the counts or what is stored. The address is read only from the `NOTIFY_URL` secret, set as the tokens are (`bunx wrangler secret put NOTIFY_URL`), never from the repository or a request; with it unset the server sends nothing and behaves as it did.
+
 ## 6. Deploying a copy
 
 This repository's own instance runs at `https://vinaya-log-server.estevez-dani.workers.dev`, one Worker deployed from this package to the account that also holds `atta-labs/vinaya`'s repository secrets. The default branch's `vinaya.config.json` points `logs.url` at that Worker's ingest route for `atta-labs/vinaya` (§ 5); the ingest credential is never in that file — it is read from the `VINAYA_LOG_TOKEN` environment variable, set as a repository secret for CI and exported in the shell for local runs.
@@ -274,6 +280,7 @@ An adopter points their own repository at their own copy the same way, from `app
 bunx wrangler deploy
 bunx wrangler secret put INGEST_TOKEN
 bunx wrangler secret put READ_TOKEN
+bunx wrangler secret put NOTIFY_URL   # optional: where each question to a person is sent (§ 5, "Notice")
 ```
 
 The Durable Object class is declared with `new_sqlite_classes` in its migration: SQLite-backed objects are the only kind the free plan offers, and a paid plan offers them too. Then point `logs.url` at the ingest route (§ 5) for their own `<owner>/<repo>` on the default branch, set `VINAYA_LOG_TOKEN` to the ingest token as a repository secret for CI and in the shell environment for local runs.
