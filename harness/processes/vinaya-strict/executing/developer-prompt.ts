@@ -37,6 +37,11 @@ import {
 /** What the prompt is made of, read when the Developer's step starts. */
 export interface DeveloperPromptFacts {
   brief: string
+  /**
+   * The hash of the brief the Developer's session was last handed, when the run kept a record of it; absent or null
+   * when none was kept. A resumed turn whose current brief hashes differently carries the new brief text.
+   */
+  deliveredBriefHash?: string | null
   objectives: {
     objectives: readonly { id: string; text: string }[]
     version: string | null
@@ -552,12 +557,24 @@ export function developerPrompt(
       renderContextPacket(retained),
       facts.brief
     ])
+  // The brief the session was last handed differs from the one read now: the brief was superseded, so this packet
+  // carries the new text once. No record of a delivered brief (none was kept) means nothing to compare.
+  const superseded = facts.deliveredBriefHash != null && facts.deliveredBriefHash !== briefHash(facts.brief)
   const packet = buildDeveloperDeltaPacket({
     retainedPacket: retained,
     previousSessionId: context.resumeSessionId ?? null,
-    changedFacts: [{ ref: 'head', version: `sha:${facts.headSha}` }],
+    changedFacts: [
+      ...(superseded ? [{ ref: 'brief', version: `hash:${briefHash(facts.brief)}` }] : []),
+      { ref: 'head', version: `sha:${facts.headSha}` }
+    ],
     ...revisionFacts(results),
-    constraints: ['Continue the same frozen brief on the same task branch.', publishingInstructionLine()]
+    ...(superseded ? { supersedingBrief: facts.brief } : {}),
+    constraints: [
+      superseded
+        ? 'The frozen brief was superseded: the frozen brief in this packet replaces the earlier one, which no longer applies. Continue on the same task branch under the new brief only.'
+        : 'Continue the same frozen brief on the same task branch.',
+      publishingInstructionLine()
+    ]
   })
   return join([
     facts.sources.block,
