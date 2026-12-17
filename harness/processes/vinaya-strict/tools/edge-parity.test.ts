@@ -25,6 +25,7 @@ import {
   edgeFromIssueJson,
   hasOpenClosingPullRequest,
   outsideTaskBranch,
+  readOutsideInFlight,
   resolveEdge
 } from './edge-resolve'
 
@@ -288,6 +289,67 @@ describe('edge resolution — a conflict with an outside Issue in flight is open
       })
     )
     expect(e.open).toBe(true)
+  })
+})
+
+describe('edge resolution — the default flight reader', () => {
+  /** A fake `gh` answering every call with `ghOut`, and a fake `git` printing `remote`, on `PATH`. */
+  async function withFakes<T>(ghOut: string, remote: string, fn: () => Promise<T>): Promise<T> {
+    const dir = mkdtempSync(join(tmpdir(), 'edge-flight-default-'))
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\nprintf '%s' '${ghOut}'\n`)
+    writeFileSync(join(dir, 'git'), `#!/bin/sh\nprintf '%s' '${remote}'\n`)
+    chmodSync(join(dir, 'gh'), 0o755)
+    chmodSync(join(dir, 'git'), 0o755)
+    const saved = process.env.PATH
+    process.env.PATH = `${dir}:${saved}`
+    try {
+      return await fn()
+    } finally {
+      process.env.PATH = saved
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const json = { title: '[other] 3 — Thing', labels: [{ name: 'vinaya/tranche:other' }] }
+  const answer = (nodes: object[]) =>
+    JSON.stringify({
+      data: { repository: { defaultBranchRef: { name: 'main' }, issue: { closedByPullRequestsReferences: { nodes } } } }
+    })
+
+  it('is in flight with an open pull request on the default branch', async () => {
+    const r = await withFakes(answer([{ state: 'OPEN', baseRefName: 'main' }]), '', () =>
+      readOutsideInFlight(1, REPO, json)
+    )
+    expect(r).toBe(true)
+  })
+
+  it('is in flight when the task branch exists, and not when it does not', async () => {
+    const yes = await withFakes(answer([]), 'abc\trefs/heads/task/other/3\n', () => readOutsideInFlight(1, REPO, json))
+    const no = await withFakes(answer([]), '', () => readOutsideInFlight(1, REPO, json))
+    expect(yes).toBe(true)
+    expect(no).toBe(false)
+  })
+
+  it('resolveEdge reads flight only when handed the reader, so a dependency edge makes no flight read', async () => {
+    clearEdgeCache()
+    const issue = JSON.stringify({ state: 'OPEN', ...json })
+    const dir = mkdtempSync(join(tmpdir(), 'edge-flight-gate-'))
+    const open = answer([{ state: 'OPEN', baseRefName: 'main' }])
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh\ncase "$1" in issue) printf '%s' '${issue}' ;; *) printf '%s' '${open}' ;; esac\n`
+    )
+    chmodSync(join(dir, 'gh'), 0o755)
+    const saved = process.env.PATH
+    process.env.PATH = `${dir}:${saved}`
+    try {
+      const plain = await resolveEdge('#4242', NO_TASKS, NO_FACTS, REPO)
+      const conflict = await resolveEdge('#4242', NO_TASKS, NO_FACTS, REPO, undefined, readOutsideInFlight)
+      expect(plain.open).toBe(false)
+      expect(conflict.open).toBe(true)
+    } finally {
+      process.env.PATH = saved
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

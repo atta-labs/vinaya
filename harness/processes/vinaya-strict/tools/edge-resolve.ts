@@ -118,9 +118,11 @@ const IN_FLIGHT_QUERY =
 /**
  * An open Issue is in flight when an open pull request on the default branch
  * closes it, or its task branch exists on the code host. A merely open Issue
- * is not. Any failed read throws, and the caller holds the conflict.
+ * is not. Any failed read throws, and the caller holds the conflict. A caller
+ * resolving a conflict edge hands this reader to `resolveEdge`; a dependency
+ * edge never does, so it makes no flight read.
  */
-const defaultReadInFlight: OutsideInFlightReader = async (num, repo, json) => {
+export const readOutsideInFlight: OutsideInFlightReader = async (num, repo, json) => {
   const { stdout } = await execFileAsync(
     'gh',
     [
@@ -331,7 +333,7 @@ export async function resolveEdge(
   factsByTaskId: Map<string, EdgeFactsSubset>,
   repo: EdgeRepo,
   resolveSibling: SiblingTrancheResolver = defaultResolveSiblingTranche,
-  readInFlight: OutsideInFlightReader = defaultReadInFlight
+  readInFlight?: OutsideInFlightReader
 ): Promise<ResolvedEdge> {
   const target = taskById.get(id)
   if (target) {
@@ -351,7 +353,7 @@ export async function resolveEdge(
     const num = Number(direct[1])
     const read = await fetchIssueState(num, repo)
     const edge = edgeFromIssueJson(num, read.json, read.readFailed)
-    if (read.json === null || edge.issueState !== 'open') return edge
+    if (!readInFlight || read.json === null || edge.issueState !== 'open') return edge
     // An open outside Issue holds a conflict only while in flight; a read that fails holds it too.
     const inFlight = await readInFlight(num, repo, read.json).then(
       (value) => value,

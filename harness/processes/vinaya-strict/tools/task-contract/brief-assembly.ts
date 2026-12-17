@@ -75,6 +75,7 @@ import {
   dependsOnFactFromEdge,
   type EdgeFactsSubset,
   type EdgeTaskRef,
+  readOutsideInFlight,
   resolveDraftEdge,
   resolveEdge
 } from '../edge-resolve.js'
@@ -1175,7 +1176,7 @@ export async function assembleAndRenderBrief(
   )
   const conflictsWith: DispatchConflictsWithFact[] = await Promise.all(
     task.conflictsWith.map(async (c) => {
-      const r = await resolveEdge(c, taskById, taskFacts, repo)
+      const r = await resolveEdge(c, taskById, taskFacts, repo, undefined, readOutsideInFlight)
       return { id: c, issue: r.issue, openOrInFlight: r.open }
     })
   )
