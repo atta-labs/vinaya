@@ -1053,7 +1053,12 @@ process.exit(0)`
   it('a usage-limit pause still asks one person, and an automatic rate limit asks none', async () => {
     const usage = makeWorld()
     await withWorldEnv(usage, async () => {
-      writeEscalationRecord(escalationFacts(usage, { reason: 'infrastructure', detail: 'usage limit reached' }))
+      writeEscalationRecord(
+        escalationFacts(usage, {
+          reason: 'infrastructure',
+          detail: "Usage limit: claude's usage limit was reached; resets later; a person may switch the agent."
+        })
+      )
     })
     expect(copyOf(usage).asked()).toHaveLength(1)
 
@@ -1062,6 +1067,21 @@ process.exit(0)`
       writeEscalationRecord(escalationFacts(rate, { automaticRateLimit: true }))
     })
     expect(copyOf(rate).asked()).toHaveLength(0)
+  })
+
+  it('a resumed driver-own pause writes no person span and no question', async () => {
+    const world = makeWorld()
+    const facts = escalationFacts(world, { reason: 'ruling_posted' })
+    const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
+
+    await withWorldEnv(world, async () => {
+      writeEscalationRecord(facts)
+      resolveEscalation(facts.task, escalationId, facts.pr, 'resume', 'daniboomerang', `${facts.pr}-1`)
+    })
+
+    const seen = copyOf(world)
+    expect(seen.asked()).toEqual([])
+    expect(seen.spans()).toEqual([])
   })
 
   it('gives the pause reason’s first next action as how to answer when the run has no pull request', async () => {
