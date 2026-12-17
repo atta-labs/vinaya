@@ -34,10 +34,22 @@ import {
   type RunTrace
 } from '../bin/run-engine'
 import { claimResume, liveResumeDeps, type ResumeDeps } from '../bin/run-lifecycle'
-import { createActions, readinessCauseOf, repairFindingRecorded } from '../executing/actions'
+import {
+  appendRefusalReceipt,
+  createActions,
+  readinessCauseOf,
+  refusalLedgerPath,
+  repairFindingRecorded,
+  type TaskInput
+} from '../executing/actions'
+import { initialLoopState } from '../tools/dev-review-policy/types'
+import { engineRateLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import {
   isInBriefQuestionRejection,
+  newestRoundRefusalWaitsForReset,
   routeBlocker,
+  tallyRefusals,
+  type RefusalReceipt,
   UNSUPPORTED_BLOCKER_MARK,
   validateDeveloperTurnResult
 } from '../executing/developer/developer-turn-result'
@@ -1177,3 +1189,102 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+describe('a refusal that waits for the code host rate limit', () => {
+  const refused = (id: string, extra: Partial<RefusalReceipt> = {}): RefusalReceipt => ({
+    id,
+    kind: 'tool_refusal',
+    tool: 'publish_changes',
+    ...extra
+  })
+  const limited = (id: string, round = 1): RefusalReceipt =>
+    refused(id, { disposition: 'after_reset', round, check: 'pre-push-hook' })
+
+  test('is never counted, and resets nothing', () => {
+    expect(tallyRefusals([limited('a'), limited('b'), limited('c')])).toMatchObject({ consecutive: 0, capped: false })
+    // Earlier real refusals keep their count behind it: a run of them cannot hide behind a rate limit.
+    expect(tallyRefusals([refused('r1'), refused('r2'), limited('a'), limited('b')]).consecutive).toBe(2)
+    expect(tallyRefusals([refused('r1'), refused('r2'), limited('a'), refused('r3')])).toMatchObject({
+      consecutive: 3,
+      capped: true
+    })
+    // Every other refusal still counts, and a success still resets.
+    expect(tallyRefusals([refused('a'), refused('b'), refused('c')]).capped).toBe(true)
+    expect(tallyRefusals([refused('a'), refused('b'), { id: 's', kind: 'tool_success' }]).consecutive).toBe(0)
+    expect(tallyRefusals(Array.from({ length: 20 }, (_, i) => limited(`l${i}`))).total).toBe(0)
+  })
+
+  test('routes a tooling_unavailable claim to the rate-limit pause only when it is the round newest refusal', () => {
+    expect(newestRoundRefusalWaitsForReset([limited('a')], 1)).toBe(true)
+    expect(newestRoundRefusalWaitsForReset([limited('a'), refused('b', { round: 1 })], 1)).toBe(false)
+    expect(newestRoundRefusalWaitsForReset([limited('a', 1)], 2)).toBe(false)
+    const facts = { capped: false, repairTried: false, rateLimited: true }
+    expect(routeBlocker('tooling_unavailable', 'unknown', facts).route).toBe('rate_limit')
+    expect(routeBlocker('tooling_unavailable', 'unknown', { ...facts, rateLimited: false }).route).toBe('refuse')
+    expect(routeBlocker('tooling_unavailable', 'unknown', { ...facts, capped: true }).route).toBe('pause')
+    expect(routeBlocker('destructive_unauthorized', 'unknown', facts).route).toBe('pause')
+  })
+
+  const blocked = {
+    turnResult: {
+      schemaVersion: 1,
+      status: 'blocked',
+      summary: 's',
+      blocker: { kind: 'tooling_unavailable', detail: 'GitHub rate limit' },
+      sourceUses: null
+    }
+  }
+  async function validate(receipts: RefusalReceipt[], reader: () => string) {
+    const runtimeDir = fixtureDir('after-reset-')
+    const paused: Array<{ reason: string; detail: string }> = []
+    const task = {
+      runtimeDir,
+      issueNumber: 2911,
+      branch: 'task/x/4',
+      worktreePath: '/missing',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      loopState: initialLoopState({
+        loopId: 'loop-1',
+        task: 2911,
+        reviewers: ['reviewer', 'security'],
+        models: {},
+        maxRounds: 5,
+        maxTaskMinutes: 0
+      }),
+      reviewRound: () => 1,
+      remoteHead: () => 'h0',
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      handoff: { pause: (request: { reason: string; detail: string }) => paused.push(request) },
+      bound: { findOpenPrForBranch: () => ({ number: 70, branch: 'task/x/4' }), readWorktreeHead: () => 'h1' },
+      rateLimitReader: reader
+    } as unknown as TaskInput
+    for (const receipt of receipts) appendRefusalReceipt(refusalLedgerPath(runtimeDir, 2911), receipt)
+    await (createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>)({
+      nodeId: 'validate-developer-output',
+      action: 'vinaya.validate-developer-output',
+      results: { develop: { kind: 'agent-spawn', exitCode: 0, events: [blocked] } } as never
+    })
+    return paused
+  }
+
+  test('pauses a tooling_unavailable turn for the infrastructure with the reset the endpoint reports', async () => {
+    const reply = JSON.stringify({ resources: { graphql: { remaining: 0, reset: 1_800_000_000 } } })
+    const paused = await validate([limited('a'), limited('b'), limited('c')], () => reply)
+    expect(paused).toHaveLength(1)
+    expect(paused[0]).toMatchObject({ reason: 'infrastructure' })
+    expect(paused[0]?.detail).toBe(engineRateLimitPauseDetail('GraphQL', 1_800_000_000))
+  })
+
+  test('takes the no-reset wording when the endpoint read fails', async () => {
+    const paused = await validate([limited('a')], () => {
+      throw new Error('offline')
+    })
+    expect(paused[0]).toMatchObject({ reason: 'infrastructure' })
+    expect(paused[0]?.detail).toBe(engineRateLimitPauseDetail('GraphQL', null))
+  })
+
+  test('a tooling_unavailable turn after an ordinary refusal is still refused, not paused', async () => {
+    const paused = await validate([refused('a', { round: 1 })], () => '{}')
+    expect(paused).toEqual([])
+  })
+})

@@ -11,6 +11,7 @@ import type {
   VerdictObservation
 } from '../tools/dev-review-policy/types'
 import { execFileSync } from 'node:child_process'
+import { readRateLimitReset, type RateLimitReader } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -57,6 +58,7 @@ import {
   developerRoundMarker,
   DispatchSandboxRefused,
   driverDecidedPauseEvents,
+  engineRateLimitPauseDetail,
   MAX_GATE_STALLED_TURNS,
   pollUntil,
   renderDeveloperRoundComment
@@ -178,6 +180,7 @@ import {
 } from '../tools/task-contract/forge/forge-write'
 import {
   isInBriefQuestionRejection,
+  newestRoundRefusalWaitsForReset,
   routeBlocker,
   tallyRefusals,
   UNSUPPORTED_BLOCKER_MARK,
@@ -295,6 +298,8 @@ export interface TaskInput {
    * a contest's cited code, never the Developer's word. Absent, no contest can be verified and none is accepted.
    */
   readCandidateFile?: (head: string, file: string) => string | null
+  /** Reads the code host's free rate-limit endpoint, for the reset a rate-limit pause records; the real read when absent. */
+  rateLimitReader?: RateLimitReader
   /** The refusal the Developer's last publication in this turn met, or null when none is pending. */
   publicationRefusal?: () => string | null
   /** Replacements for the forge and filesystem functions the actions call, for a run that must not reach them. */
@@ -1008,7 +1013,9 @@ const loopIdOf = (state: LoopState): string => state.config.loopId
 
 // --- the Developer's turn result ----------------------------------------------
 
-type Judged = { ok: true; result: DeveloperTurnResult; recover?: boolean } | { ok: false; failures: string[] }
+type Judged =
+  | { ok: true; result: DeveloperTurnResult; recover?: boolean; rateLimit?: boolean }
+  | { ok: false; failures: string[] }
 
 /**
  * The controller's acceptance of the newest Developer turn result: the schema and the semantic rules against this
@@ -1034,6 +1041,7 @@ function judgeTurn(
   const result = validation.result
   const failures: string[] = []
   let recover = false
+  let rateLimit = false
   if (result.status === 'blocked') {
     const receipts = safeReceipts(task)
     const route = routeBlocker(
@@ -1041,11 +1049,13 @@ function judgeTurn(
       observeBlocker(task, results, result.blocker.kind, result.blocker.detail),
       {
         capped: tallyRefusals(receipts).capped,
-        repairTried: repairFindingRecorded(receipts, round)
+        repairTried: repairFindingRecorded(receipts, round),
+        rateLimited: newestRoundRefusalWaitsForReset(receipts, round)
       }
     )
     if (route.route === 'refuse') failures.push(route.failure)
     recover = route.route === 'recover'
+    rateLimit = route.route === 'rate_limit'
   }
   if (result.status === 'completed') {
     if (round === 1 && result.addressedFindingIds.length > 0)
@@ -1072,7 +1082,9 @@ function judgeTurn(
           `sourceUses: ${use.source} has no delivery receipt the controller recorded — a page counts once read with the fetch_documentation tool; a citation of a source never delivered is not accepted`
         )
   }
-  return failures.length > 0 ? { ok: false, failures } : { ok: true, result, ...(recover ? { recover } : {}) }
+  return failures.length > 0
+    ? { ok: false, failures }
+    : { ok: true, result, ...(recover ? { recover } : {}), ...(rateLimit ? { rateLimit } : {}) }
 }
 
 /**
@@ -2202,6 +2214,17 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
   }
   // A finished Developer attempt: the same failure read again after it is a second attempt's.
   state = recordDeveloperAttempt(state)
+  if (judged.rateLimit === true && judged.result.status === 'blocked') {
+    // The code host's rate limit refused the Developer's push: the pause names the budget and reset the way a refused
+    // forge read does, so the watching driver waits for the reset and dispatches the Developer again, with no ruling.
+    const graphql = readRateLimitReset('GraphQL', task.rateLimitReader)
+    const rest = graphql === null ? readRateLimitReset('REST', task.rateLimitReader) : null
+    return pause(
+      'infrastructure',
+      'developer_rate_limited',
+      engineRateLimitPauseDetail(graphql === null && rest !== null ? 'REST' : 'GraphQL', graphql ?? rest)
+    )
+  }
   if (judged.recover === true && judged.result.status === 'blocked')
     return pause(
       'infrastructure',
