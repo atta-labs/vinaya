@@ -22,6 +22,9 @@ sidebar_title: "Template: Issue rationale"
 
 Every other section — the header block, `## Objectives`, `## Documentation`, `## Premises`, `## Surface`, `## Parts`, `## Test plan`, `## Stop conditions`, `## Check decisions` — is the same in both forms, under the same grammar. A single-fix Issue's title takes the commit-type form `Type(scope): Description`, which the brief render reuses as the pull request's title. Facts about the code go in `## Premises`, where the gate checks them, never in prose.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts contains:if (agents.length > 1) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts contains:if (models.length > 1) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts contains:requires an `**Agent:**` line. -->
 The `**Agent:**` and `**Model:**` header lines are optional and each may appear once. A model requires an agent.
 
 ---

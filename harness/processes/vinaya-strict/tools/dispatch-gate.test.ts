@@ -37,6 +37,16 @@ describe('readIssueAgentAndModel', () => {
     })
   })
 
+  it('reads the selection after a comment opener quoted in the title', () => {
+    const body = 'Handle the literal `` `<!--` `` marker\n\n**Agent:** codex\n**Model:** custom-model'
+    expect(readIssueAgentAndModel(body)).toEqual({ agent: 'codex', model: 'custom-model' })
+  })
+
+  it('ends a real comment at its closing marker even between backticks', () => {
+    const body = '<!--\n**Agent:** claude\n`-->`\n\n**Agent:** codex\n**Model:** custom-model'
+    expect(readIssueAgentAndModel(body)).toEqual({ agent: 'codex', model: 'custom-model' })
+  })
+
   it.each(['**Agent:** claude\n**Agent:** codex', '**Agent:** codex\n**Model:** first-model\n**Model:** second-model'])(
     'returns none for duplicate declarations (%s)',
     (body) => {

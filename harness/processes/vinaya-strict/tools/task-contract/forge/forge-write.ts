@@ -23,6 +23,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { stripCode } from '@harness/kernel/gates/checks/anchored-region'
+import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import {
   identifyVendorFromModelShape,
   isAgentVendor,
@@ -1906,9 +1907,21 @@ export function readCheckoutFile(path: string, root: string = repoRoot()): strin
 const CHECK_ISSUE_CONTENT = 'issue-content'
 
 function issueAgentAndModelFields(body: string): { agents: string[]; models: string[] } {
-  const visible = stripCode(body, { inlineSpans: 'keep' }).replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) =>
-    comment.replace(/[^\n]/g, ' ')
-  )
+  // Locate openers outside Markdown code. Inside a comment, its closing
+  // marker is literal HTML syntax, including when preceded by a backtick.
+  const normalizedBody = body.replace(/\r\n?/g, '\n')
+  const codeMasked = maskCode(normalizedBody)
+  let uncommented = ''
+  let cursor = 0
+  for (const opener of codeMasked.matchAll(/<!--/g)) {
+    const start = opener.index
+    if (start < cursor) continue
+    const close = normalizedBody.indexOf('-->', start + opener[0].length)
+    const end = close === -1 ? normalizedBody.length : close + 3
+    uncommented += normalizedBody.slice(cursor, start) + normalizedBody.slice(start, end).replace(/[^\n]/g, ' ')
+    cursor = end
+  }
+  const visible = stripCode(uncommented + normalizedBody.slice(cursor), { inlineSpans: 'keep' })
   const [header = ''] = visible.split(/^#{2,6}[ \t]+/m, 1)
   return {
     agents: Array.from(header.matchAll(/^\*\*Agent:\*\*([^\n]*)/gm), ([, value]) => value!.trim()),
