@@ -1036,6 +1036,40 @@ describe('every brief-schema/issue-content recovery prompt names its own fix (O2
     for (const e of errors) expect(recoveryNamesItsFix(e)).toBe(true)
   })
 
+  it('a labeled edge span written after prose is refused, naming the span and its fix', () => {
+    const base = {
+      labels: [] as string[],
+      sharedPackages: [] as string[],
+      projectPaths: [],
+      retryCommand: 'vinaya issue create --validate-only …',
+      issueNumber: null,
+      briefSectionsSinceIssue: null,
+      resolvesToFile: () => true,
+      readFile: () => null,
+      docOwnersContent: null,
+      subjectRef: '',
+      collisionPeers: null,
+      subjectFiles: [] as string[],
+      collisionThreshold: DEFAULT_COLLISION_THRESHOLD,
+      commandReference: DORMANT_COMMAND_REFERENCE,
+      configReference: DORMANT_CONFIG_REFERENCE,
+      pinnedFileImporters: [],
+      existsInTree: () => false
+    }
+    const late =
+      '**Dependency rationale** — No Depends-on of its own; the sibling declares `Depends-on: 2` for it.\n\n**Traps to avoid** — none.'
+    const opening =
+      '**Dependency rationale** — `Depends-on: 2`. No other edge; the sibling mentions it as Depends-on: 2.\n\n**Traps to avoid** — none.'
+    const refused = validateIssueContent({ ...base, body: late }).filter((e) => e.message.includes('edge declaration'))
+    expect(refused).toHaveLength(1)
+    expect(refused[0]?.message).toContain('`Depends-on: 2`')
+    expect(refused[0]?.agent_recovery_prompt).toMatch(/Move the named/)
+    expect(recoveryNamesItsFix(refused[0] as CheckError)).toBe(true)
+    expect(
+      validateIssueContent({ ...base, body: opening }).filter((e) => e.message.includes('edge declaration'))
+    ).toEqual([])
+  })
+
   it('a finding whose recovery prompt only restates the rule fails this same audit', () => {
     const ruleOnly: CheckError = {
       schema: CHECK_SCHEMA_VERSION,

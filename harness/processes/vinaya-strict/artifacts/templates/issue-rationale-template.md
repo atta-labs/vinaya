@@ -56,7 +56,7 @@ O2. [SECOND OBJECTIVE — numbered contiguously from O1, one line per objective,
 
 **Project(s) + blast radius** — [BLAST RADIUS — every project touched, each registered in `.vinaya/projects.md`; for a shared-package change, which consumers are in the blast radius and whether each needs re-verification only or actual edits.]
 
-**Dependency rationale** — [DEPENDENCY RATIONALE — why each `Depends-on: #<n>` / `Conflicts-with: #<n>` edge exists, naming the overlap on both sides; or "No Depends-on; no Conflicts-with", with the check that established it.]
+**Dependency rationale** — [DEPENDENCY RATIONALE — open with the edge declaration, each edge field in its own backtick span: `Depends-on: #<n>`; `Conflicts-with: #<n>` (`—` after the label when it has none); then, after the declaration, why each edge exists, naming the overlap on both sides, or the check that established there is none. Edges are read only from that opening declaration — a labeled span later in the prose declares nothing and the Issue gate refuses it.]
 
 **Traps to avoid** — [TRAPS — concrete pitfalls the dig surfaced that would otherwise bite the executing agent, phrased as "do NOT do X; do Y instead".]
 

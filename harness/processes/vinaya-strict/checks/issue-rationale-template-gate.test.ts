@@ -48,7 +48,7 @@ const FILL: Record<string, string> = {
   SIZING:
     'Passes all four tests: one verification story (the greeting unit test), one function, one file, one failure mode.',
   'BLAST RADIUS': 'demo only; no shared package changes.',
-  'DEPENDENCY RATIONALE': 'No Depends-on; no Conflicts-with — no other open task touches the demo greeting.',
+  'DEPENDENCY RATIONALE': '`Depends-on: —`; `Conflicts-with: —`. No other open task touches the demo greeting.',
   TRAPS: 'do NOT trim the caller name inside the greeting; the caller trims it.',
   'AGENT CLASS': 'fast — one pure function and its test.',
   'STOP-AND-ESCALATE': 'if the greeting needs a locale, escalate severity:strategy.',

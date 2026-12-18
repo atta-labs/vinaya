@@ -20,6 +20,7 @@ import type { GeneratedArtifactSources } from './generated-artifacts'
 
 import {
   classifyEdge,
+  findLabeledSpansAfterOpening,
   findLetteredEdgeIds,
   findPlainTextEdgeLabels,
   parseRationaleDeps,
@@ -208,6 +209,27 @@ export function checkEdgesInBackticks(body: string): IssueSectionResult {
     errors: plain.map(
       (label) =>
         `issue-validation edge backticks: \`${label}\` is written outside backticks — an edge is read only inside backticks, as \`Depends-on: #5\`, so this one is silently dropped and the task would start without it. Wrap it in a backtick span.`
+    )
+  }
+}
+
+/**
+ * **A `Depends-on`/`Conflicts-with` edge is declared in the opening declaration
+ * of the Dependency rationale.** The edge reader takes edges only from the
+ * labeled backtick spans that open the field, before any other text, so a
+ * labeled span written later in the prose declares no edge. A sentence that
+ * quotes another task's edge that way would be read as a live edge under a
+ * looser reader; here it is named and refused instead of being dropped
+ * silently. One error line per span.
+ */
+export function checkEdgeSpansOpenTheField(body: string): IssueSectionResult {
+  const late = findLabeledSpansAfterOpening(body)
+  if (late.length === 0) return { status: 'pass', errors: [] }
+  return {
+    status: 'fail',
+    errors: late.map(
+      (span) =>
+        `issue-validation edge declaration: \`${span}\` is a labeled span written after prose in the Dependency rationale — an edge is read only from the labeled spans that open the field, so this one declares nothing. Move it to the opening declaration (\`**Dependency rationale** — \`Depends-on: 1\`; \`Conflicts-with: —\`. Why: …\`), or write it without backticks.`
     )
   }
 }

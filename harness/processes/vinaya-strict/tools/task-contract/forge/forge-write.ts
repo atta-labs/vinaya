@@ -46,6 +46,7 @@ import {
   checkBoundaryClaimsNeedPremise,
   checkDocsWithinSurface,
   checkEdgeIdsWholeNumbers,
+  checkEdgeSpansOpenTheField,
   checkEdgesInBackticks,
   checkFileCollisions,
   checkIssueBriefSections,
@@ -1967,6 +1968,8 @@ const ISSUE_CONTENT_RECOVERY = {
     'Rewrite the named `Depends-on`/`Conflicts-with` edge to a whole-number task id (`1`, `2`), a `#<NNN>` Issue ref, or a `<slug> <n>` cross-tranche reference — task ids are never lettered — then re-run `{cmd}`.',
   edgesInBackticks:
     'Wrap the named `Depends-on`/`Conflicts-with` label and its ids in one backtick span (`Depends-on: #5`) — an edge written outside backticks is not read — then re-run `{cmd}`.',
+  edgeSpansOpenTheField:
+    'Move the named `Depends-on`/`Conflicts-with` span into the declaration that opens the `**Dependency rationale**` field (`**Dependency rationale** — `Depends-on: 1`; `Conflicts-with: —`. Why: …`), or write it without backticks if it only describes another task. Then re-run `{cmd}`.',
   docsWithinSurface:
     'Move the named doc pointer to a path `## Surface`\'s `in:` globs actually cover (never widen the surface just to fit the pointer — that renders an unusable brief), or drop it from "Docs to keep coherent" if this task does not really keep it coherent, then re-run `{cmd}`.',
   surfaceExcludesBoundDoc:
@@ -2104,6 +2107,7 @@ const LIGHT_ISSUE_CONTENT_KINDS: ReadonlySet<keyof typeof ISSUE_CONTENT_RECOVERY
   'surfaceGlobsResolve',
   'edgeIdsWholeNumbers',
   'edgesInBackticks',
+  'edgeSpansOpenTheField',
   'rationaleSurfaceCoverage',
   'objectivesRespectBoundary',
   'noForeignTaskOwnership',
@@ -2152,6 +2156,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     [checkPartsCiteDefinedObjectives(input.body).errors, 'partsCiteObjectives'],
     [checkEdgeIdsWholeNumbers(input.body).errors, 'edgeIdsWholeNumbers'],
     [checkEdgesInBackticks(input.body).errors, 'edgesInBackticks'],
+    [checkEdgeSpansOpenTheField(input.body).errors, 'edgeSpansOpenTheField'],
     [
       checkDocsWithinSurface(input.body, input.issueNumber, input.briefSectionsSinceIssue, input.trackedFiles).errors,
       'docsWithinSurface'

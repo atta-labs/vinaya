@@ -1,6 +1,6 @@
 import {
-  FIELD_LABEL,
   NEXT_HEADER,
+  readOpeningDeclaration,
   SECTION_HEADER
 } from '@harness/workflow/tools/task-contract/forge/parse-rationale-deps'
 
@@ -35,85 +35,36 @@ function canonicalValue(ids: string[]): string {
   return ids.length > 0 ? ids.join(', ') : '—'
 }
 
-type SpanHit = { start: number; end: number; inner: string; field: FieldKey }
-
 /**
- * Scans the section's backtick spans left-to-right, carrying forward whichever
- * field was last labeled, and returns in order every span so attributed to
- * `field` — its labeled span first, then any bare continuation spans.
- *
- * This carry-forward is DELIBERATELY WIDER than the reader's: `parseRationaleDeps`
- * reads edges from the labeled span only and ignores every
- * other span; the writer keeps scanning so `rewriteField` can unwrap the bare
- * continuation spans a body written in the old multi-span form still contains.
- * Narrowing this to match the reader would leave those spans backticked in the
- * rewritten body — harmless to the parse, but leaving stale ids beside a freshly
- * amended field for a human to misread.
- *
- * It is wider than that job strictly needs, and not precise: EVERY span after a
- * field's label is attributed to that field, so an unrelated prose span in the
- * same paragraph is unwrapped too. A real body lost the backticks
- * around its `` `vinaya check` `` command-name mention when its Depends-on was
- * amended. That is cosmetic — the id set round-trips either way, and it predates
- * the reader's own narrowing — but it is a wart, not a guarantee, and this
- * comment should not be
- * read as promising continuation spans are the only thing touched. Shares the
- * parser's own `FIELD_LABEL` grammar either way; it does not re-implement it.
+ * Rewrites the section's opening declaration — the labeled spans the reader
+ * (`readOpeningDeclaration`, shared, never a second copy of the grammar) takes
+ * the edges from — so each amended field carries `amended` ids and every other
+ * declared field keeps its value as written. A field with no span yet is added
+ * to the declaration, after the existing spans. When the section opens with
+ * prose, the declaration is inserted in front of that prose, which stays
+ * byte-for-byte as it was. A short `(amended <date> — see Amendment below)`
+ * note follows the declaration so a reader of the field alone is pointed at
+ * the amendment paragraph. A labeled span later in the prose is left untouched:
+ * it declares nothing, and the write gate names it.
  */
-function collectFieldSpans(section: string, field: FieldKey): SpanHit[] {
-  const hits: SpanHit[] = []
-  let current: FieldKey | null = null
-  const spanPattern = /`([^`]*)`/g
-  let match: RegExpExecArray | null = spanPattern.exec(section)
-  while (match !== null) {
-    const inner = match[1] ?? ''
-    const labelMatch = inner.trim().match(FIELD_LABEL)
-    if (labelMatch) {
-      current = labelMatch[1]?.toLowerCase() === 'conflicts-with' ? 'conflictsWith' : 'dependsOn'
-    }
-    if (current === field) {
-      hits.push({ start: match.index, end: match.index + match[0].length, inner, field })
-    }
-    match = spanPattern.exec(section)
+function rewriteDeclaration(section: string, amended: Partial<Record<FieldKey, string[]>>, date: string): string {
+  const { spans, end, contentStart } = readOpeningDeclaration(section)
+  const values = new Map<FieldKey, string>()
+  for (const span of spans) {
+    if (!values.has(span.field)) values.set(span.field, span.value.trim())
   }
-  return hits
-}
-
-/**
- * Rewrites one field's spans in the section to a single canonical comma-joined
- * span carrying `ids`, dropping (unwrapping) that field's superseded bare
- * continuation spans while leaving their surrounding prose intact. If the field
- * has no span in the section yet, a fresh canonical span is appended. A short
- * `(amended <date> — see Amendment below)` parenthetical is added beside the
- * field's canonical span so a human reading the field alone is pointed at the
- * amendment paragraph.
- */
-function rewriteField(section: string, field: FieldKey, ids: string[], date: string): string {
-  const { label } = FIELD_META[field]
-  const value = canonicalValue(ids)
-  const canonicalSpan = `\`${label}: ${value}\` (amended ${date} — see Amendment below)`
-  const hits = collectFieldSpans(section, field)
-
-  if (hits.length === 0) {
-    // Field not present in the section — append a fresh canonical span before
-    // any trailing whitespace so it lands inside the section, not after its
-    // terminating blank line.
-    const trailing = section.match(/\s*$/)?.[0] ?? ''
-    const core = section.slice(0, section.length - trailing.length)
-    return `${core} ${canonicalSpan}.${trailing}`
+  for (const field of Object.keys(FIELD_META) as FieldKey[]) {
+    const ids = amended[field]
+    if (ids !== undefined) values.set(field, canonicalValue(ids))
   }
-
-  // Apply replacements from LAST to FIRST so earlier offsets stay valid.
-  // First hit (always the labeled span) becomes the canonical span; every
-  // later hit (bare continuation) is unwrapped to its inner text — no longer a
-  // backtick span, so `parseRationaleDeps` no longer reads it.
-  let out = section
-  for (let i = hits.length - 1; i >= 0; i--) {
-    const hit = hits[i] as SpanHit
-    const replacement = i === 0 ? canonicalSpan : hit.inner
-    out = out.slice(0, hit.start) + replacement + out.slice(hit.end)
-  }
-  return out
+  const declaration = [...values.entries()]
+    .map(([field, value]) => `\`${FIELD_META[field].label}: ${value}\``)
+    .join('; ')
+  const note = ` (amended ${date} — see Amendment below)`
+  const lead = section.slice(0, contentStart)
+  const rest = section.slice(spans.length > 0 ? end : contentStart)
+  const joiner = spans.length > 0 || rest.trim() === '' ? '' : '. '
+  return `${lead}${declaration}${note}${joiner}${rest}`
 }
 
 /**
@@ -154,9 +105,7 @@ export function amendRationaleDeps(body: string, input: AmendDepsInput): string 
   let section = rest.slice(0, sectionEnd)
   const after = rest.slice(sectionEnd)
 
-  if (input.dependsOn !== undefined) section = rewriteField(section, 'dependsOn', input.dependsOn, input.date)
-  if (input.conflictsWith !== undefined)
-    section = rewriteField(section, 'conflictsWith', input.conflictsWith, input.date)
+  section = rewriteDeclaration(section, { dependsOn: input.dependsOn, conflictsWith: input.conflictsWith }, input.date)
 
   const actor = input.actor ?? 'Planner'
   const clauses: string[] = []
