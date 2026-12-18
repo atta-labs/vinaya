@@ -34,7 +34,7 @@ The `**Agent:**` and `**Model:**` header lines are optional and each may appear 
 **Tier:** [TIER — 0, 1 or 3]
 **Project:** [PROJECT — the registered project names this task touches, comma-separated, matching the blast radius stated in the "Project(s) + blast radius" field below]
 **Type:** [TYPE — the commit-type word this task belongs to: build, chore, docs, feat, fix, perf, refactor, revert, style or test]
-**Agent:** [AGENT — claude or codex]
+**Agent:** [AGENT — the approved coding agent's identifier]
 **Model:** [MODEL — a model name for the chosen agent]
 
 ## Objectives
