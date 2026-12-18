@@ -22,11 +22,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
-import {
-  identifyVendorFromModelShape,
-  isAgentVendor,
-  type AgentVendor
-} from '../../../loops/dev-review/dispatch/dispatch'
+import { identifyVendorFromModelShape, isAgentVendor, type AgentVendor } from '../agent-model'
 import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
 import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
 import { normalizeSourceIdentity } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result'
