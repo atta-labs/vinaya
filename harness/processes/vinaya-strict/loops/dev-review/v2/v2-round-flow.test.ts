@@ -1281,24 +1281,25 @@ describe('CI red after the pull request opened', () => {
 })
 
 describe('CI red answered by a turn that leaves the head unchanged', () => {
-  test('pauses as infrastructure before any review, push or CI read, naming the head and the red checks', async () => {
-    const observed = await runV2('claude', {
-      ci: ['red', 'green'],
-      failingRuns: [{ name: 'test-shard-1', id: 501 }],
-      // The second Developer turn commits and publishes nothing.
-      developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined)
+  for (const agent of AGENTS) {
+    test(`mechanical CI still red pauses as infrastructure with the head and checks (${agent})`, async () => {
+      const observed = await runV2(agent, {
+        ci: ['red'],
+        failingRuns: [{ name: 'test-shard-1', id: 501 }],
+        developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined)
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.world.ciReads).toBe(2)
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.published).toHaveLength(1)
+      expect(records(observed, 'read-ci-once')).toHaveLength(1)
+      const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+      expect(paused?.decision?.reason).toBe('infrastructure')
+      expect(paused?.decision?.detail).toContain(observed.world.remote)
+      expect(paused?.decision?.detail).toContain('test-shard-1 (run 501)')
     })
-    expect(observed.outcome).toBe('pause:infrastructure')
-    expect(observed.spawns.developer).toBe(2)
-    // Only the first round was reviewed; the unchanged head is neither reviewed, pushed nor read again.
-    expect(observed.spawns['code-reviewer']).toBe(1)
-    expect(observed.published).toHaveLength(1)
-    expect(records(observed, 'read-ci-once')).toHaveLength(1)
-    const [paused] = records(observed, 'prove-conflict-repair').filter((r) => r.decision?.type === 'pause')
-    expect(paused?.decision?.reason).toBe('infrastructure')
-    expect(paused?.decision?.detail).toContain(observed.world.remote)
-    expect(paused?.decision?.detail).toContain('test-shard-1 (run 501)')
-  })
+  }
 })
 
 describe('CI red with failed jobs on the head', () => {
@@ -2801,6 +2802,64 @@ const codeRed = {
   failures: [{ job: 'Test (apps/cli, shard 2)', jobId: 11, url: null, step: 'Test shard 2', kind: 'code' as const }]
 }
 
+for (const agent of AGENTS) {
+  describe(`required CI after an unchanged Developer turn (${agent})`, () => {
+    const unchangedTurn: Scenario = {
+      readyTests: READY_CI,
+      developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined)
+    }
+    const green = (head: string) => ({
+      state: 'green' as const,
+      identity: { ...READY_CI, head, runId: 1, runAttempt: 2, checkRunId: 99, url: null }
+    })
+
+    test('a pending recheck polls the same head and green takes the approval-carry path', async () => {
+      const observed = await runV2(agent, { ...unchangedTurn, requiredCi: [codeRed, pendingRead, green] })
+      const head = observed.world.remote
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.world.requiredCiReads).toEqual([head, head, head, head])
+      expect(carries(observed)).toEqual(['carry'])
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+      expect(observed.world.readyRuns).toHaveLength(2)
+      expect(records(observed, 'read-ci-once').map((r) => r.conclusion)).toEqual(['red', 'green'])
+      expect(observed.world.reruns).toEqual([])
+    })
+
+    test('required CI still pending at the poll bound pauses before review or publication', async () => {
+      const observed = await runV2(agent, { ...unchangedTurn, requiredCi: [codeRed, pendingRead], ciPolls: 3 })
+      const head = observed.world.remote
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.requiredCiReads).toEqual([head, head, head, head])
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.world.readyRuns).toHaveLength(1)
+      const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+      expect(paused?.decision?.detail).toContain('did not complete within the poll budget')
+    })
+
+    test('required CI still red names the latest failing job without requesting a rerun', async () => {
+      const latestRed = {
+        ...codeRed,
+        runAttempt: 2,
+        failures: [{ job: 'Runner setup', jobId: 12, url: null, step: 'Setup', kind: 'infrastructure' as const }]
+      }
+      const observed = await runV2(agent, { ...unchangedTurn, requiredCi: [codeRed, latestRed] })
+      const head = observed.world.remote
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.requiredCiReads).toEqual([head, head])
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.world.readyRuns).toHaveLength(1)
+      expect(observed.world.reruns).toEqual([])
+      const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+      expect(paused?.decision?.detail).toContain(`The Developer turn answering a red CI left the head at ${head}`)
+      expect(paused?.failingChecks).toEqual(['Runner setup (job 12, step "Setup")'])
+    })
+  })
+}
+
 describe('ready tests deferred to required CI', () => {
   test('the hook defers, the driver runs the explicit commands once on the head, the plan names the required check, and only green CI completes', async () => {
     const observed = await runV2('claude', { readyTests: READY_CI, stagedBody: PLAN_BODY })
@@ -4027,32 +4086,36 @@ for (const agent of AGENTS) {
       expect(observed.spawns['security-reviewer']).toBe(2)
     })
 
-    test('red CI on an unchanged head keeps the approved pair: no new review, no push', async () => {
+    test('mechanical CI green on recheck keeps the approved pair and continues publication', async () => {
       const observed = await runV2(agent, {
         ci: ['red', 'green'],
         failingRuns: [{ name: 'test-shard-1', id: 501 }],
         developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined)
       })
-      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.outcome).toBe('completed')
+      expect(carries(observed)).toEqual(['carry'])
+      expect(observed.world.ciReads).toBe(3)
       expect(observed.spawns['code-reviewer']).toBe(1)
       expect(observed.spawns['security-reviewer']).toBe(1)
     })
   })
 
   describe(`watch re-entry on a published head (${agent})`, () => {
-    test('red CI re-entered with the approvals on the head, answered by an unchanged head: no review, no push', async () => {
+    test('red CI on re-entry still red after an unchanged turn pauses before review or push', async () => {
       const observed = await runV2(
         agent,
         attachedWithApprovals(
           {},
           {
             settledCi: 'red',
+            ci: ['red'],
             failingRuns: [{ name: 'test-shard-1', id: 501 }],
             developer: () => ({ output: confident(90) })
           }
         )
       )
       expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.ciReads).toBe(1)
       expect(observed.spawns['code-reviewer']).toBe(0)
       expect(observed.spawns['security-reviewer']).toBe(0)
       expect(observed.published).toEqual([])
