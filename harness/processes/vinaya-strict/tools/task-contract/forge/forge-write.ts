@@ -22,6 +22,12 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { stripCode } from '@harness/kernel/gates/checks/anchored-region'
+import {
+  identifyVendorFromModelShape,
+  isAgentVendor,
+  type AgentVendor
+} from '../../../loops/dev-review/dispatch/dispatch'
 import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
 import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
 import { normalizeSourceIdentity } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result'
@@ -1899,7 +1905,37 @@ export function readCheckoutFile(path: string, root: string = repoRoot()): strin
 
 const CHECK_ISSUE_CONTENT = 'issue-content'
 
+function issueAgentAndModelFields(body: string): { agent?: string; model?: string } {
+  const [header = ''] = stripCode(body, { inlineSpans: 'keep' }).split(/^#{2,6}[ \t]+/m, 1)
+  return {
+    agent: /^\*\*Agent:\*\*([^\r\n]*)/m.exec(header)?.[1]?.trim(),
+    model: /^\*\*Model:\*\*([^\r\n]*)/m.exec(header)?.[1]?.trim()
+  }
+}
+
+/** The task's dispatch preference, read from the Issue header. */
+export function readIssueAgentAndModel(body: string): { agent: AgentVendor; model?: string } | null {
+  const { agent, model } = issueAgentAndModelFields(body)
+  if (agent === undefined || !isAgentVendor(agent)) return null
+  return model ? { agent, model } : { agent }
+}
+
+function checkIssueAgentAndModel(body: string): string[] {
+  const { agent, model } = issueAgentAndModelFields(body)
+  if (agent !== undefined && !isAgentVendor(agent)) {
+    return ['issue-validation `**Agent:**` must name `claude` or `codex`.']
+  }
+  if (model === undefined) return []
+  if (agent === undefined) return ['issue-validation `**Model:**` requires an `**Agent:**` line.']
+  const vendor = identifyVendorFromModelShape(model)
+  if (vendor !== null && vendor !== agent) {
+    return [`issue-validation \`**Model:**\` names a ${vendor} model for the \`${agent}\` agent.`]
+  }
+  return []
+}
+
 const ISSUE_CONTENT_RECOVERY = {
+  agentAndModel: 'Correct the named header line or omit the optional selection, then re-run `{cmd}`.',
   knownIssueSections:
     'Delete the section named above from the Issue body, or rename it to a known section — content the Developer needs belongs in a rationale field, or in an in-repository source listed under `## Documentation`. Then re-run `{cmd}`.',
   generatedArtifacts:
@@ -2051,6 +2087,7 @@ export type IssueContentInput = {
  */
 const LIGHT_ISSUE_CONTENT_KINDS: ReadonlySet<keyof typeof ISSUE_CONTENT_RECOVERY> = new Set([
   'projectsRegistered',
+  'agentAndModel',
   'noBriefContent',
   'knownIssueSections',
   'surfaceGlobsResolve',
@@ -2096,6 +2133,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
       ).errors,
       'projectsRegistered'
     ],
+    [checkIssueAgentAndModel(input.body), 'agentAndModel'],
     [checkNoBriefContent(input.body).errors, 'noBriefContent'],
     [checkKnownIssueSections(input.body).errors, 'knownIssueSections'],
     [checkRationaleNamesDocs(input.body, input.trackedFiles).errors, 'rationaleNamesDocs'],

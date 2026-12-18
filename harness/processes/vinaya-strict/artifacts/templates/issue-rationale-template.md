@@ -22,6 +22,8 @@ sidebar_title: "Template: Issue rationale"
 
 Every other section — the header block, `## Objectives`, `## Documentation`, `## Premises`, `## Surface`, `## Parts`, `## Test plan`, `## Stop conditions`, `## Check decisions` — is the same in both forms, under the same grammar. A single-fix Issue's title takes the commit-type form `Type(scope): Description`, which the brief render reuses as the pull request's title. Facts about the code go in `## Premises`, where the gate checks them, never in prose.
 
+The `**Agent:**` and `**Model:**` header lines are optional. A model requires an agent.
+
 ---
 
 [TITLE — the Issue title, repeated: tranche slug, task number, an em dash, then the outcome title]
@@ -29,6 +31,8 @@ Every other section — the header block, `## Objectives`, `## Documentation`, `
 **Tier:** [TIER — 0, 1 or 3]
 **Project:** [PROJECT — the registered project names this task touches, comma-separated, matching the blast radius stated in the "Project(s) + blast radius" field below]
 **Type:** [TYPE — the commit-type word this task belongs to: build, chore, docs, feat, fix, perf, refactor, revert, style or test]
+**Agent:** [AGENT — claude or codex]
+**Model:** [MODEL — a model name for the chosen agent]
 
 ## Objectives
 

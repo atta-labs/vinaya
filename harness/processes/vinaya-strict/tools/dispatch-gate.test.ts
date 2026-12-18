@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { readIssueAgentAndModel } from './task-contract/dispatch-task'
 import { parseRationaleDeps } from './task-contract/forge/parse-rationale-deps'
 import {
   checkDispatchReadiness,
@@ -8,6 +9,38 @@ import {
 } from './dispatch-gate'
 import { edgesNameEachOther } from './task-contract/issue-validation'
 import type { Task } from './task-contract/types'
+
+describe('readIssueAgentAndModel', () => {
+  it('returns none when the header names no agent', () => {
+    expect(readIssueAgentAndModel('**Project:** demo')).toBeNull()
+    expect(readIssueAgentAndModel('**Model:** custom-model')).toBeNull()
+    expect(readIssueAgentAndModel('**Agent:** other')).toBeNull()
+  })
+
+  it('reads an agent without a model', () => {
+    expect(readIssueAgentAndModel('**Agent:** claude\n**Project:** demo')).toEqual({ agent: 'claude' })
+  })
+
+  it('reads the declared model as written', () => {
+    expect(readIssueAgentAndModel('**Agent:** codex\r\n**Model:**   Custom-Model  \r\n')).toEqual({
+      agent: 'codex',
+      model: 'Custom-Model'
+    })
+  })
+
+  it('ignores inline mentions, fenced examples and fields under rationale headings', () => {
+    const body = [
+      'The title mentions **Agent:** claude',
+      '```md',
+      '**Agent:** claude',
+      '```',
+      "## Planner's rationale",
+      '**Agent:** codex',
+      '**Model:** custom-model'
+    ].join('\n')
+    expect(readIssueAgentAndModel(body)).toBeNull()
+  })
+})
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
