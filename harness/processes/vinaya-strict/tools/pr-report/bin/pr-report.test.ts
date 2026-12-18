@@ -20,10 +20,10 @@ import {
   agentCommandText,
   anyGateFailed,
   bodiesAgreeOutsideRegions,
-  buildReport,
+  buildReport as buildLiveReport,
   bunTestFileArgs,
   computeGroupA,
-  computeGroupC,
+  computeGroupC as computeLiveGroupC,
   DEFAULT_COMMAND_TIMEOUT_MS,
   defaultTestRunCache,
   extractAgentCommandLines,
@@ -76,6 +76,18 @@ function runCli(args: string[], cwd: string): CliResult {
 // that let `--write` shell out to the real `check --all --diff-only` would
 // couple a unit test of this command's formatting logic to the CLI's own
 // build/network-dependent checks.
+// These cases exercise ordinary reports, including in a checkout where a
+// ready or repair push recorded a live CI deferral for its current head.
+const noDeferredRecord = { readRecord: () => null }
+
+function buildReport(options: NonNullable<Parameters<typeof buildLiveReport>[0]>) {
+  return buildLiveReport({ testRunCache: memoryTestRunCache(), deferral: noDeferredRecord, ...options })
+}
+
+function computeGroupC(body: string, cwd: string | undefined, extraEnv: Record<string, string>, cache: TestRunCache) {
+  return computeLiveGroupC(body, cwd, extraEnv, cache, noDeferredRecord)
+}
+
 const FIXED_GROUP_A = {
   head: 'a'.repeat(40),
   base: 'b'.repeat(40),

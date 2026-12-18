@@ -53,6 +53,7 @@
  */
 
 import { parseIssueDocumentation, type IssueDocumentationSource } from '@harness/kernel/issue-documentation.js'
+import { identifyVendorFromModelShape, type AgentVendor } from '@harness/workflow/tools/task-contract/agent-model.js'
 import { randomUUID } from 'node:crypto'
 import {
   accessSync,
@@ -315,12 +316,12 @@ export function colourLoopLine(line: string, stream: { isTTY?: boolean }): strin
   return colourEnabled(stream) ? `${LOOP_ANSI}${line}${ANSI_RESET}` : line
 }
 
-export const AGENT_VENDOR_NAMES = ['claude', 'codex'] as const
-export type AgentVendor = (typeof AGENT_VENDOR_NAMES)[number]
-
-export function isAgentVendor(value: string): value is AgentVendor {
-  return (AGENT_VENDOR_NAMES as readonly string[]).includes(value)
-}
+export {
+  AGENT_VENDOR_NAMES,
+  identifyVendorFromModelShape,
+  isAgentVendor,
+  type AgentVendor
+} from '@harness/workflow/tools/task-contract/agent-model.js'
 
 /**
  * The three-value vocabulary `harness/processes/vinaya-strict/thinking/planner/doctrine.md` names for a task's
@@ -3973,24 +3974,6 @@ export function developerWrittenTextFromVendorOutput(raw: string, agent: AgentVe
     }
   }
   return out.join('\n')
-}
-
-/**
- * Confirmed live, not assumed: `claude --model`'s own help text names
- * `fable`/`opus`/`sonnet` as aliases (haiku is the same family's fourth
- * tier), and its "full name" example (`claude-fable-5`) establishes the
- * `claude-` prefix every full Claude model name carries.
- * Codex publishes no equivalent naming convention to check against — a real
- * run's own configured model (`codex doctor`: `gpt-5.6-sol`) is one instance,
- * not a rule, so Codex is never treated as a shape to detect, only as the
- * vendor a wrongly-shaped Claude model can be refused FROM.
- */
-const CLAUDE_MODEL_ALIASES = new Set(['fable', 'opus', 'sonnet', 'haiku'])
-
-export function identifyVendorFromModelShape(model: string): AgentVendor | null {
-  const lower = model.toLowerCase()
-  if (CLAUDE_MODEL_ALIASES.has(lower) || lower.startsWith('claude-')) return 'claude'
-  return null
 }
 
 /**

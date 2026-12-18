@@ -34,6 +34,8 @@ const FILL: Record<string, string> = {
   TIER: '1',
   PROJECT: 'demo',
   TYPE: 'feat',
+  AGENT: 'claude',
+  MODEL: 'sonnet',
   OBJECTIVE: 'The greeting names the caller it was asked to greet.',
   'SECOND OBJECTIVE': 'An empty caller name is answered with the generic greeting.',
   SOURCE: DOC_SOURCE,

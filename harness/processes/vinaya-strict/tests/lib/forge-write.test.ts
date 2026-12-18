@@ -1158,6 +1158,28 @@ describe('validateIssueContent refuses an unregistered project, an unrunnable Te
     })
   }
 
+  it.each([
+    ['**Agent:** other', '`**Agent:**` must name `claude` or `codex`'],
+    [
+      'Handle the literal `<!--` marker\n\nAgent: codex\n**Model:** sonnet',
+      '`**Model:**` names a claude model for the `codex` agent'
+    ],
+    ['**Model:** custom-model', '`**Model:**` requires an `**Agent:**` line'],
+    ['**Agent:** codex\n**Agent:** other', '`**Agent:**` must appear at most once in the header'],
+    [
+      '**Agent:** codex\n**Model:** custom-model\n**Model:** sonnet',
+      '`**Model:**` must appear at most once in the header'
+    ],
+    ['**Agent:** codex\n**Model:** sonnet', '`**Model:**` names a claude model for the `codex` agent']
+  ])('refuses an invalid agent or model header (%s)', (header, message) => {
+    expect(gate(`${header}\n\n${issueBody({})}`).map((e) => e.message)).toContain(`issue-validation ${message}.`)
+  })
+
+  it.each(['claude', 'codex'])('accepts an unclassified model for %s', (agent) => {
+    const findings = gate(`**Agent:** ${agent}\n**Model:** custom-model\n\n${issueBody({})}`)
+    expect(findings.filter((e) => /\*\*(?:Agent|Model):\*\*/.test(e.message))).toEqual([])
+  })
+
   describe('the schema and its use', () => {
     const SPLIT_BODY = issueBody({}).replace(
       '## Documentation',

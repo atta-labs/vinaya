@@ -22,6 +22,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { identifyVendorFromModelShape, isAgentVendor, type AgentVendor } from '../agent-model'
 import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
 import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
 import { normalizeSourceIdentity } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result'
@@ -113,6 +114,7 @@ import {
   checkTierField,
   checkWorktreeStep0,
   type FrozenBriefCandidate,
+  headerRegion,
   isBriefShaped,
   isTaskBranch,
   resolveNewestFrozenBrief
@@ -1899,7 +1901,52 @@ export function readCheckoutFile(path: string, root: string = repoRoot()): strin
 
 const CHECK_ISSUE_CONTENT = 'issue-content'
 
+function issueAgentAndModelFields(body: string): { agents: string[]; models: string[] } {
+  const header = headerRegion(body)
+  function values(label: 'Agent' | 'Model'): string[] {
+    const pattern = new RegExp(
+      `^(?:\\*\\*)?[ \\t]*${label}[ \\t]*(?:\\*\\*)?[ \\t]*:[ \\t]*(?:\\*\\*)?[ \\t]*([^\\r\\n·]*)`,
+      'gim'
+    )
+    return Array.from(header.matchAll(pattern), ([, value]) => value!.trim())
+  }
+  return { agents: values('Agent'), models: values('Model') }
+}
+
+/**
+ * The task's dispatch preference from the Issue header, using the plain and
+ * bold line forms of `headerField`. Markdown context for field-shaped lines
+ * inside HTML comments or code spans is outside this reader's scope.
+ */
+export function readIssueAgentAndModel(body: string): { agent: AgentVendor; model?: string } | null {
+  const { agents, models } = issueAgentAndModelFields(body)
+  if (agents.length !== 1 || models.length > 1) return null
+  const [agent] = agents
+  const [model] = models
+  if (agent === undefined || !isAgentVendor(agent)) return null
+  return model ? { agent, model } : { agent }
+}
+
+function checkIssueAgentAndModel(body: string): string[] {
+  const { agents, models } = issueAgentAndModelFields(body)
+  if (agents.length > 1) return ['issue-validation `**Agent:**` must appear at most once in the header.']
+  if (models.length > 1) return ['issue-validation `**Model:**` must appear at most once in the header.']
+  const [agent] = agents
+  const [model] = models
+  if (agent !== undefined && !isAgentVendor(agent)) {
+    return ['issue-validation `**Agent:**` must name `claude` or `codex`.']
+  }
+  if (model === undefined) return []
+  if (agent === undefined) return ['issue-validation `**Model:**` requires an `**Agent:**` line.']
+  const vendor = identifyVendorFromModelShape(model)
+  if (vendor !== null && vendor !== agent) {
+    return [`issue-validation \`**Model:**\` names a ${vendor} model for the \`${agent}\` agent.`]
+  }
+  return []
+}
+
 const ISSUE_CONTENT_RECOVERY = {
+  agentAndModel: 'Correct the named header line or omit the optional selection, then re-run `{cmd}`.',
   knownIssueSections:
     'Delete the section named above from the Issue body, or rename it to a known section — content the Developer needs belongs in a rationale field, or in an in-repository source listed under `## Documentation`. Then re-run `{cmd}`.',
   generatedArtifacts:
@@ -2051,6 +2098,7 @@ export type IssueContentInput = {
  */
 const LIGHT_ISSUE_CONTENT_KINDS: ReadonlySet<keyof typeof ISSUE_CONTENT_RECOVERY> = new Set([
   'projectsRegistered',
+  'agentAndModel',
   'noBriefContent',
   'knownIssueSections',
   'surfaceGlobsResolve',
@@ -2096,6 +2144,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
       ).errors,
       'projectsRegistered'
     ],
+    [checkIssueAgentAndModel(input.body), 'agentAndModel'],
     [checkNoBriefContent(input.body).errors, 'noBriefContent'],
     [checkKnownIssueSections(input.body).errors, 'knownIssueSections'],
     [checkRationaleNamesDocs(input.body, input.trackedFiles).errors, 'rationaleNamesDocs'],

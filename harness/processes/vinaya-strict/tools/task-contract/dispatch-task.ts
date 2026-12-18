@@ -82,6 +82,7 @@ import { emitCheckError } from '@harness/kernel/gates/checks/contract'
 
 export { FROZEN_BRIEF_V1_MARKER, contentAfterTwoLines } from './brief-validation'
 export { briefHash } from './review-input-manifest'
+export { readIssueAgentAndModel } from './forge/forge-write'
 
 /**
  * The coding-agent vendor `--agent` names — distinct from `agent-vendors.ts`'s

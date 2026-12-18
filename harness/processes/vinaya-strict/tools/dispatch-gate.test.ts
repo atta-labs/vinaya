@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { readIssueAgentAndModel } from './task-contract/dispatch-task'
 import { parseRationaleDeps } from './task-contract/forge/parse-rationale-deps'
 import {
   checkDispatchReadiness,
@@ -8,6 +9,45 @@ import {
 } from './dispatch-gate'
 import { edgesNameEachOther } from './task-contract/issue-validation'
 import type { Task } from './task-contract/types'
+
+describe('readIssueAgentAndModel', () => {
+  it('returns none when the header names no agent', () => {
+    expect(readIssueAgentAndModel('**Project:** demo')).toBeNull()
+    expect(readIssueAgentAndModel('**Model:** custom-model')).toBeNull()
+    expect(readIssueAgentAndModel('**Agent:** other')).toBeNull()
+  })
+
+  it('reads an agent without a model', () => {
+    expect(readIssueAgentAndModel('**Agent:** claude\n**Project:** demo')).toEqual({ agent: 'claude' })
+  })
+
+  it('reads the declared model as written', () => {
+    expect(readIssueAgentAndModel('**Agent:** codex\r\n**Model:**   Custom-Model  \r\n')).toEqual({
+      agent: 'codex',
+      model: 'Custom-Model'
+    })
+  })
+
+  it.each(['**Agent:** claude\n**Agent:** codex', '**Agent:** codex\n**Model:** first-model\n**Model:** second-model'])(
+    'returns none for duplicate declarations (%s)',
+    (body) => {
+      expect(readIssueAgentAndModel(body)).toBeNull()
+    }
+  )
+
+  it('reads plain and bold fields on their own header lines before the first section', () => {
+    const body = [
+      'The title mentions Agent: claude and the literal `<!--` marker',
+      'Agent: codex',
+      '**Model:** custom-model · metadata',
+      'Header prose on a separate line',
+      "## Planner's rationale",
+      '**Agent:** claude',
+      'Model: other-model'
+    ].join('\n')
+    expect(readIssueAgentAndModel(body)).toEqual({ agent: 'codex', model: 'custom-model' })
+  })
+})
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
