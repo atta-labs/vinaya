@@ -2,6 +2,7 @@ import { nextRoundNumber, type ReconstructedJournal } from '../tools/dev-review-
 import type { LoopState } from '../tools/dev-review-policy/types'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
+import { execErrorText, isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
 import { Database } from 'bun:sqlite'
 import {
   accessSync,
@@ -690,29 +691,61 @@ export async function readRateLimitBranchPr(
   const { stdout: metadata } = await run('gh', ['api', '--hostname', 'github.com', `repos/${repository}`], options)
   const base = (JSON.parse(metadata) as { default_branch?: unknown }).default_branch
   if (typeof base !== 'string' || base === '') throw new Error('the task repository reports no default branch')
-  const { stdout } = await run(
-    'gh',
-    [
-      'pr',
-      'list',
-      '--repo',
-      `github.com/${repository}`,
-      '--head',
-      branch,
-      '--base',
-      base,
-      '--state',
-      'all',
-      '--json',
-      'number,state,headRefName,baseRefName,isCrossRepository'
-    ],
-    options
-  )
-  const pulls = JSON.parse(stdout) as (RateLimitPullRequest & {
+  type ListedPullRequest = RateLimitPullRequest & {
     headRefName: string
     baseRefName: string
     isCrossRepository: boolean
-  })[]
+  }
+  let pulls: ListedPullRequest[]
+  try {
+    const { stdout } = await run(
+      'gh',
+      [
+        'pr',
+        'list',
+        '--repo',
+        `github.com/${repository}`,
+        '--head',
+        branch,
+        '--base',
+        base,
+        '--state',
+        'all',
+        '--json',
+        'number,state,headRefName,baseRefName,isCrossRepository'
+      ],
+      options
+    )
+    pulls = JSON.parse(stdout) as ListedPullRequest[]
+  } catch (error) {
+    // The GraphQL budget is spent: the REST list of the same pull requests has its own budget.
+    if (!isGithubRateLimitError(execErrorText(error))) throw error
+    const head = encodeURIComponent(`${repository.split('/')[0]}:${branch}`)
+    const { stdout } = await run(
+      'gh',
+      [
+        'api',
+        '--hostname',
+        'github.com',
+        `repos/${repository}/pulls?state=all&per_page=100&head=${head}&base=${encodeURIComponent(base)}`
+      ],
+      options
+    )
+    const rest = JSON.parse(stdout) as {
+      number: number
+      state: string
+      merged_at?: string | null
+      head: { ref: string; repo?: { full_name?: string } | null }
+      base: { ref: string }
+    }[]
+    pulls = rest.map((pr) => ({
+      number: pr.number,
+      state: pr.merged_at ? 'MERGED' : pr.state === 'open' ? 'OPEN' : 'CLOSED',
+      headRefName: pr.head.ref,
+      baseRefName: pr.base.ref,
+      isCrossRepository: pr.head.repo?.full_name?.toLowerCase() !== repository.toLowerCase()
+    }))
+  }
   const own = pulls.filter(
     (pr) => pr.headRefName === branch && pr.baseRefName === base && pr.isCrossRepository === false
   )
