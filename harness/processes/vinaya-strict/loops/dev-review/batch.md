@@ -8,7 +8,8 @@ Run `vinaya batch run <tranche> --agent <claude|codex>` to validate a published
 tranche and record a batch on this host. The command prints the record as JSON,
 then keeps running: it dispatches the tranche's tasks until the batch ends (see
 Dispatch). Pass `--model` and `--effort` to record those choices; they reach
-every task run the batch starts.
+every task run the batch starts, except that a task whose Issue names an agent
+runs as described under Agent and model per task.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const DEFAULT_BATCH_CAPACITY = 1 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:maxCapacity: loaded.config?.batch?.maxCapacity -->
@@ -169,14 +170,38 @@ first tick that reads successfully, so it is written once, and a task already
 dispatched is not started a second time.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return createTaskStartHandler({ -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:agent: () => batch.agent, -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:launch: launchFor({ model: batch.model, effort: batch.effort }), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:agent: () => choice.agent, -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:launch: launchFor(choice.launch), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:[...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)], -->
 The controller launches nothing itself. It starts a task through the task start
-handler, built with the batch's agent and a launch that also passes the batch's
-model and effort to the task run, so claims, readiness, pause dispositions and
-liveness checks stay the one implementation every start shares. The batch never
-continues a paused task: the loop resumes a task itself after a ruling.
+handler, built with the agent and the launch chosen for that task (see Agent and
+model per task), so claims, readiness, pause dispositions and liveness checks
+stay the one implementation every start shares. The batch never continues a
+paused task: the loop resumes a task itself after a ruling.
+
+### Agent and model per task
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const choice = await deps.chooseLaunch?.(task) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const model = header.model ?? (header.agent === batch.agent ? batch.model : classModel(header.agent)) -->
+A task Issue may name an agent and a model in its header. The batch reads the
+Issue once, when it first starts the task, and chooses:
+
+- A task whose Issue names no agent starts exactly as the batch was recorded: the
+  batch's agent, model and effort.
+- A task whose Issue names an agent starts on that agent, with the model the
+  Issue names.
+- When the Issue names an agent but no model, the task runs on the batch's model
+  if that agent is the batch's agent. On the other agent it runs on the model
+  the Issue's suggested agent class maps to for that agent, or, when the class
+  maps to none, on that agent's own configured default. The batch's model never
+  reaches the other agent.
+- Effort is always the batch's.
+
+A restarted batch adopts a task that has already run without reading its Issue
+again. The chosen agent and model are written into the task's dispatch claim, and
+the driver log's dispatch line names them (`dispatch 3: started on codex (model
+default)`). A claim written before this choice existed names neither, and its
+task reads as the batch's own.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return { caller: { id: `batch:${tranche}` } } -->
@@ -387,10 +412,12 @@ tries again after the next tick.
 
 <!-- VINAYA:CLAIM: apps/cli/src/commands/batch.ts contains:Usage: vinaya batch status <tranche> [--json] -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const gathered = await gatherBatchSnapshot(batch, deps, true) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:claim = readDispatchClaim(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, id, true) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const done = readBatchCompletion(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, true) -->
 Run `vinaya batch status <tranche>` from the checkout on the host that holds
-the batch record. The table shows each task and Issue, its disposition, its
-reason when known, and the Principal or Operator when a pause needs someone
+the batch record. The table shows each task and Issue, the agent and model it
+runs on (the batch's own until the task starts; `default` when the agent's own
+configured default applies), its disposition, its reason when known, and the Principal or Operator when a pause needs someone
 to act. Use `--json` to read the same rows as an array. A live batch uses the
 controller's snapshot of local runs and the code host. A completed batch
 uses the saved outcomes.

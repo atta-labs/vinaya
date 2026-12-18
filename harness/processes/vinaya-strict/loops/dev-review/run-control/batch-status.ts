@@ -8,7 +8,13 @@ import {
 } from './batch-controller'
 import { compareTaskIds, decideBatch, type PauseAddressee, type TaskDisposition } from './batch-eligibility'
 import { defaultMergeStepDeps, inspectMerge, type MergeDecision } from './batch-merge'
-import { type BatchRecord, type BatchTask, readBatchCompletion, readBatchRecord } from './batch-record'
+import {
+  type BatchRecord,
+  type BatchTask,
+  readBatchCompletion,
+  readBatchRecord,
+  readDispatchClaim
+} from './batch-record'
 import { resolveBatchRepo } from './batch-run'
 
 export type BatchStatusRow = {
@@ -20,6 +26,22 @@ export type BatchStatusRow = {
     | ReturnType<typeof describePublished>['kind']
   reason?: string
   addressee?: PauseAddressee
+  /** The agent the task runs on: the one its start recorded, else the batch's own. */
+  agent: string
+  /** The model the task runs on, or `default` when the agent's own configured default applies. */
+  model: string
+}
+
+/** The agent and model a task started with, from its dispatch claim; a task not yet started shows the batch's own. */
+function taskChoice(batch: BatchRecord, deps: { runtimeDir: string; repo: BatchRecord['repo'] }, id: string) {
+  let claim: ReturnType<typeof readDispatchClaim> = null
+  try {
+    claim = readDispatchClaim(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, id, true)
+  } catch {
+    // An unreadable claim shows the batch's own choice.
+  }
+  if (claim?.agent === undefined) return { agent: batch.agent, model: batch.model ?? 'default' }
+  return { agent: claim.agent, model: claim.model ?? 'default' }
 }
 
 export async function readBatchRows(
@@ -34,6 +56,7 @@ export async function readBatchRows(
       .map(({ id, issue, outcome }) => ({
         task: id,
         issue,
+        ...taskChoice(batch, deps, id),
         disposition: outcome.kind,
         ...(outcome.kind === 'cancelled' ? { reason: cancelReason(outcome.cause) } : {})
       }))
@@ -44,7 +67,11 @@ export async function readBatchRows(
   return decideBatch(gathered.snapshot).flatMap(({ id, disposition }): BatchStatusRow[] => {
     const task = byId.get(id)
     if (!task) return []
-    const row = { task: id, issue: task.issue }
+    const row = {
+      task: id,
+      issue: task.issue,
+      ...taskChoice(batch, deps, id)
+    }
     switch (disposition.kind) {
       case 'published': {
         const pr = publishedPullRequest(gathered, id)
@@ -108,11 +135,17 @@ const labels: Record<BatchStatusRow['disposition'], string> = {
 export function renderBatchStatus(rows: readonly BatchStatusRow[], json: boolean): string {
   if (json) return JSON.stringify(rows, null, 2)
   const cells = [
-    ['Task', 'Issue', 'Disposition', 'Who must act', 'Reason'],
+    ['Task', 'Issue', 'Agent', 'Model', 'Disposition', 'Who must act', 'Reason'],
     ...rows.map((row) =>
-      [row.task, `#${row.issue}`, labels[row.disposition], row.addressee ?? '', row.reason ?? ''].map((cell) =>
-        cell.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
-      )
+      [
+        row.task,
+        `#${row.issue}`,
+        row.agent,
+        row.model,
+        labels[row.disposition],
+        row.addressee ?? '',
+        row.reason ?? ''
+      ].map((cell) => cell.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '))
     )
   ]
   const widths = (cells[0] ?? []).map((_, i) => Math.max(...cells.map((row) => row[i]?.length ?? 0)))

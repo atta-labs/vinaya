@@ -12,6 +12,10 @@ import {
   outsideTaskBranch,
   type ClosingPullRequest
 } from '@harness/workflow/tools/edge-resolve'
+import { readIssueBody } from '@harness/kernel/adapters/code-host/github/forge-read.js'
+import { parseRationaleFields } from '@harness/workflow/tools/task-contract/brief-render'
+import { resolveModelFromRationale } from '@harness/workflow/tools/task-contract/dispatch-task'
+import { readIssueAgentAndModel } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
 import { isGitHubRateLimitError, rateLimitWaitMs } from '../standalone/dev-review-loop/round-assess.js'
 import type { CallerContext } from '@harness/workflow/integration/server'
@@ -40,7 +44,7 @@ import {
   recordBatchLogTransition,
   recordDispatchClaim
 } from './batch-record'
-import { getProcessSnapshot } from '../dispatch/dispatch'
+import { type AgentVendor, getProcessSnapshot } from '../dispatch/dispatch'
 import { isDriverPidAlive, readPauseState } from '../standalone/dev-review-loop/pause-resume.js'
 import { engineRunInFlight } from './task-run-engine'
 import {
@@ -113,6 +117,8 @@ export type BatchControllerDeps = {
   readRun: (task: BatchTask, batch: BatchRecord) => BatchRunReading
   /** The merge step for a published task's open pull request. Absent: the batch merges nothing. */
   merge?: (task: BatchTask, pullRequest: number) => Promise<MergeStepOutcome>
+  /** The agent and model each task starts with. Absent: every task starts with the batch's own. */
+  chooseLaunch?: LaunchChooser
   /** The task start handler built for this batch. */
   startHandler: (input: unknown, ctx: CallerContext) => Promise<TaskToolCallResult<TaskStartResult>>
   sleep?: (ms: number) => Promise<void>
@@ -183,26 +189,117 @@ export function developerBranchForTask(tranche: string, task: BatchTask): string
 
 // --- the start handler ------------------------------------------------------
 
+/** What a task Issue says about the agent and model it runs on, and its suggested agent class. */
+export type TaskIssueSelection = {
+  /** The agent and model its header names, or null when it names no agent. */
+  header: { agent: AgentVendor; model?: string | undefined } | null
+  /** The Issue's own "Suggested agent-class" rationale field, when it has one. */
+  agentClassField?: string | undefined
+}
+
+/** How a batch starts one task: the agent, the options its launch passes, and the model it runs on. */
+export type TaskLaunchChoice = {
+  agent: AgentVendor
+  launch: LaunchOptions
+  /** The model the task runs on. Undefined: the agent's own configured default. */
+  model: string | undefined
+}
+
+export type LaunchChooser = (task: Pick<BatchTask, 'id' | 'issue'>) => Promise<TaskLaunchChoice>
+
 /**
- * The start handler a batch dispatches through: the shared handler over the shared deps, with the batch's
- * own agent and a launch that also passes the batch's model and effort to the task run. A continuation is
- * never taken: the loop resumes a paused task itself after a ruling.
+ * The choice for one task, from its Issue. A task that names no agent runs on the batch's own agent, model and
+ * effort. A task that names an agent runs on it, with the model it names; naming none, on the batch's model when
+ * that agent is the batch's, and otherwise on the model its suggested agent class maps to for that agent, or none,
+ * so the agent's own configured default applies. The batch's model never reaches the other agent.
+ */
+export function chooseTaskLaunch(
+  batch: Pick<BatchRecord, 'agent' | 'model' | 'effort'>,
+  selection: TaskIssueSelection
+): TaskLaunchChoice {
+  const classModel = (agent: AgentVendor) => resolveModelFromRationale(agent, selection.agentClassField, undefined)
+  const { header } = selection
+  if (header === null) {
+    return {
+      agent: batch.agent,
+      launch: { model: batch.model, effort: batch.effort },
+      model: batch.model ?? classModel(batch.agent)
+    }
+  }
+  const model = header.model ?? (header.agent === batch.agent ? batch.model : classModel(header.agent))
+  return {
+    agent: header.agent,
+    launch: { model, effort: batch.effort },
+    model: model ?? classModel(header.agent)
+  }
+}
+
+/** The Issue's agent, model and suggested agent class, read from its body on the code host. */
+export function readTaskIssueSelection(issue: number): TaskIssueSelection {
+  const body = readIssueBody(issue)
+  return {
+    header: readIssueAgentAndModel(body),
+    agentClassField: parseRationaleFields(body).suggestedAgentClass
+  }
+}
+
+/**
+ * A chooser that reads each task's Issue once, however many times it is asked: the start handler and the
+ * controller's own record of the choice share the answer. A read that fails is not kept, so a later ask reads again.
+ */
+export function createLaunchChooser(
+  batch: Pick<BatchRecord, 'agent' | 'model' | 'effort'>,
+  read: (issue: number) => TaskIssueSelection | Promise<TaskIssueSelection> = readTaskIssueSelection
+): LaunchChooser {
+  const chosen = new Map<string, Promise<TaskLaunchChoice>>()
+  return (task) => {
+    const kept = chosen.get(task.id)
+    if (kept) return kept
+    const choice = (async () => chooseTaskLaunch(batch, await read(task.issue)))()
+    chosen.set(task.id, choice)
+    choice.catch(() => chosen.delete(task.id))
+    return choice
+  }
+}
+
+/**
+ * The start handler a batch dispatches through: the shared handler over the shared deps, with the agent and the
+ * launch the chooser picks for each task, or the batch's own agent and a launch that passes the batch's model and
+ * effort when it has no chooser. A continuation is never taken: the loop resumes a paused task itself after a ruling.
  */
 export function createBatchStartHandler(
-  batch: Pick<BatchRecord, 'agent' | 'model' | 'effort'>,
+  batch: Pick<BatchRecord, 'agent' | 'model' | 'effort'> & Partial<Pick<BatchRecord, 'tranche' | 'tasks'>>,
   base: TaskStartDeps = defaultTaskStartDeps,
   launchFor: (options: LaunchOptions) => TaskStartDeps['launch'] = (options) => (target, meta) =>
-    defaultLaunch(target, meta, undefined, undefined, options)
+    defaultLaunch(target, meta, undefined, undefined, options),
+  choose?: LaunchChooser
 ) {
-  return createTaskStartHandler({
-    ...base,
-    agent: () => batch.agent,
-    launch: launchFor({ model: batch.model, effort: batch.effort }),
-    resume: async () => ({
-      ok: false as const,
-      error: taskToolError('precondition', 'a batch never continues a paused task; the loop resumes it after a ruling')
+  const handlerFor = (choice: Pick<TaskLaunchChoice, 'agent' | 'launch'>) =>
+    createTaskStartHandler({
+      ...base,
+      agent: () => choice.agent,
+      launch: launchFor(choice.launch),
+      resume: async () => ({
+        ok: false as const,
+        error: taskToolError(
+          'precondition',
+          'a batch never continues a paused task; the loop resumes it after a ruling'
+        )
+      })
     })
+  const own = handlerFor({
+    agent: batch.agent,
+    launch: { model: batch.model, effort: batch.effort }
   })
+  if (!choose) return own
+  const taskOf = (input: unknown) => {
+    const ref = input as { tranche?: unknown; id?: unknown } | null
+    return batch.tasks?.find((task) => task.id === ref?.id && ref?.tranche === batch.tranche)
+  }
+  return (async (input, ctx) => {
+    const task = taskOf(input)
+    return task ? handlerFor(await choose(task))(input, ctx) : own(input, ctx)
+  }) as typeof own
 }
 
 // --- the snapshot ------------------------------------------------------------
@@ -494,11 +591,22 @@ export function describeCompletedTask(task: CompletedTask): string {
 // --- dispatch ----------------------------------------------------------------
 
 export type DispatchOutcome =
-  | { task: string; outcome: 'started' }
+  | { task: string; outcome: 'started'; choice?: TaskLaunchChoice }
   | { task: string; outcome: 'already_claimed' }
   | { task: string; outcome: 'held_elsewhere' }
   | { task: string; outcome: 'has_run' }
   | { task: string; outcome: 'refused'; message: string }
+
+/** The driver log line for a dispatch: a started task names the agent and model it runs on. */
+export function describeDispatch(outcome: DispatchOutcome): string {
+  const detail =
+    'message' in outcome
+      ? ` — ${outcome.message}`
+      : 'choice' in outcome && outcome.choice
+        ? ` on ${outcome.choice.agent} (model ${outcome.choice.model ?? 'default'})`
+        : ''
+  return `dispatch ${outcome.task}: ${outcome.outcome}${detail}`
+}
 
 export type BatchController = {
   dispatch: (task: BatchTask) => Promise<DispatchOutcome>
@@ -707,12 +815,17 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
           return { task: task.id, outcome: 'has_run' }
         }
       }
-      recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task)
+      const choice = await deps.chooseLaunch?.(task)
+      recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
       if (!result.ok) return refuseDispatch(task, result.error.kind, result.error.message)
       if (!result.result.started) return { task: task.id, outcome: 'already_claimed' }
       recordDispatch(task, result.result.startedAt, result.result.requestId)
-      return { task: task.id, outcome: 'started' }
+      return {
+        task: task.id,
+        outcome: 'started',
+        ...(choice ? { choice } : {})
+      }
     } catch (error) {
       return refuseDispatch(task, 'infrastructure', error instanceof Error ? error.message : String(error))
     } finally {
@@ -962,7 +1075,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         local = localReading()
         for (const { task, outcome } of merges) log(`merge ${task}: ${describeMergeOutcome(outcome)}`)
         for (const outcome of dispatched) {
-          log(`dispatch ${outcome.task}: ${outcome.outcome}${'message' in outcome ? ` — ${outcome.message}` : ''}`)
+          log(describeDispatch(outcome))
         }
         if (isGitHubRateLimitError(new Error(readFailed))) {
           // A batch has no Principal to hand a rate limit to: wait out the reset, read again, never exit or pause.
@@ -1006,7 +1119,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       if (changed) {
         log(summary)
         for (const outcome of dispatched) {
-          log(`dispatch ${outcome.task}: ${outcome.outcome}${'message' in outcome ? ` — ${outcome.message}` : ''}`)
+          log(describeDispatch(outcome))
         }
         previous = summary
       }
@@ -1454,11 +1567,13 @@ export function createDefaultBatchController(
   source?: BatchSourceDeps
 ): BatchController {
   const mergeDeps = defaultMergeStepDeps(base.repo)
+  const chooseLaunch = createLaunchChooser(batch)
   return createBatchController(batch, {
     ...defaultBatchReadDeps(base),
     readRulings: defaultReadRulings(base.repo),
     merge: (task, pullRequest) => stepMerge(mergeDeps, batch.tranche, task, pullRequest),
-    startHandler: createBatchStartHandler(batch),
+    chooseLaunch,
+    startHandler: createBatchStartHandler(batch, undefined, undefined, chooseLaunch),
     readRateLimitReset: readGraphqlRateLimitReset,
     log,
     batchLogDelivery,

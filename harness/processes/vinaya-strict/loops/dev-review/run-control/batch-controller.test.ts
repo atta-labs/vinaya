@@ -6,10 +6,14 @@ import {
   BATCH_EXIT,
   type BatchControllerDeps,
   createBatchController,
+  chooseTaskLaunch,
   createBatchStartHandler,
+  createLaunchChooser,
+  describeDispatch,
   createForgeReaders,
   type ForgeCommands,
   type ForgeTaskReading,
+  type TaskIssueSelection,
   OUTSIDE_RUN_DETAIL,
   type PreparedHandover,
   pullRequestStateOf,
@@ -19,7 +23,7 @@ import {
 import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
 import { NO_RUN } from './batch-eligibility'
 import type { BatchRunReading } from './batch-eligibility'
-import { type BatchRecord, dispatchClaimPath, recordBatch } from './batch-record'
+import { type BatchRecord, dispatchClaimPath, readDispatchClaim, recordBatch } from './batch-record'
 import type { LaunchOptions, StartRecord, TaskStartDeps } from './start'
 
 const repo = { owner: 'acme', repo: 'widgets' }
@@ -1174,5 +1178,111 @@ describe('moving onto new loop source between ticks', () => {
     expect(failed[2]).toContain('install')
     expect(reads).toBe(4)
     expect(events).toEqual(['start', 'dispose'])
+  })
+})
+
+describe('batch per-task agent and model', () => {
+  const selections: Record<number, TaskIssueSelection> = {
+    101: { header: null },
+    102: { header: { agent: 'claude', model: 'opus' } },
+    103: { header: { agent: 'codex' } },
+    9000009: { header: { agent: 'codex', model: 'gpt-test' } }
+  }
+
+  test('starts each task with the agent and model its Issue names, and records them', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2' }, { id: '3' }, { id: '9' }], 4, {
+      model: 'test-model',
+      effort: 'high'
+    })
+    const reads: number[] = []
+    const chooseLaunch = createLaunchChooser(batch, (issue) => {
+      reads.push(issue)
+      return selections[issue] as TaskIssueSelection
+    })
+    const startDeps = fx.startDeps()
+    const controller = createBatchController(batch, {
+      runtimeDir,
+      repo,
+      readForge: async (_, tasks) =>
+        new Map<string, ForgeTaskReading>(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])),
+      readOutsideMerged: async () => false,
+      readRun: () => NO_RUN,
+      launchedProcessAlive: () => false,
+      engineRunInFlight: () => false,
+      chooseLaunch,
+      startHandler: createBatchStartHandler(
+        batch,
+        startDeps,
+        (options) => async (target, meta) => {
+          fx.launchOptions.push(options)
+          return startDeps.launch(target, meta)
+        },
+        chooseLaunch
+      ),
+      sleep: async () => {}
+    })
+
+    const { dispatched } = await controller.tick()
+    expect(dispatched.map((outcome) => outcome.outcome)).toEqual(['started', 'started', 'started', 'started'])
+    // Launches run in parallel, so each is matched to its options through the order the launch recorded them in.
+    const launched = new Map(fx.launches.map((launch, i) => [launch.issue, [launch.agent, fx.launchOptions[i]]]))
+    expect(launched.get(101)).toEqual(['claude', { model: 'test-model', effort: 'high' }])
+    expect(launched.get(102)).toEqual(['claude', { model: 'opus', effort: 'high' }])
+    expect(launched.get(103)).toEqual(['codex', { model: undefined, effort: 'high' }])
+    expect(launched.get(9_000_009)).toEqual(['codex', { model: 'gpt-test', effort: 'high' }])
+
+    // The driver log line and the dispatch claim name each task's agent and model.
+    expect(dispatched.map((outcome) => describeDispatch(outcome))).toEqual([
+      'dispatch 1: started on claude (model test-model)',
+      'dispatch 2: started on claude (model opus)',
+      'dispatch 3: started on codex (model default)',
+      'dispatch 9: started on codex (model gpt-test)'
+    ])
+    const scope = { batch: tranche, repo }
+    const recorded = ['1', '2', '3', '9'].map((id) => {
+      const claim = readDispatchClaim(runtimeDir, scope, id)
+      return [claim?.agent, claim?.model]
+    })
+    expect(recorded).toEqual([
+      ['claude', 'test-model'],
+      ['claude', 'opus'],
+      ['codex', undefined],
+      ['codex', 'gpt-test']
+    ])
+
+    // A second tick starts nothing and reads no Issue again.
+    await controller.tick()
+    expect(fx.launches).toHaveLength(4)
+    expect([...reads].sort()).toEqual([101, 102, 103, 9_000_009])
+  })
+
+  test('never passes the batch model to the other agent, and maps a suggested class for it', () => {
+    const batch = {
+      agent: 'codex',
+      model: 'gpt-batch',
+      effort: 'high'
+    } as const
+    expect(
+      chooseTaskLaunch(batch, {
+        header: { agent: 'claude' },
+        agentClassField: 'Suggested agent-class — mid'
+      })
+    ).toEqual({
+      agent: 'claude',
+      launch: { model: 'sonnet', effort: 'high' },
+      model: 'sonnet'
+    })
+    expect(chooseTaskLaunch(batch, { header: { agent: 'claude' } })).toEqual({
+      agent: 'claude',
+      launch: { model: undefined, effort: 'high' },
+      model: undefined
+    })
+    expect(chooseTaskLaunch(batch, { header: { agent: 'codex' } }).launch.model).toBe('gpt-batch')
+    expect(chooseTaskLaunch(batch, { header: null })).toEqual({
+      agent: 'codex',
+      launch: { model: 'gpt-batch', effort: 'high' },
+      model: 'gpt-batch'
+    })
   })
 })
