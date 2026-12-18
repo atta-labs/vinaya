@@ -1161,6 +1161,12 @@ describe('validateIssueContent refuses an unregistered project, an unrunnable Te
   it.each([
     ['**Agent:** other', '`**Agent:**` must name `claude` or `codex`'],
     ['**Model:** custom-model', '`**Model:**` requires an `**Agent:**` line'],
+    ['<!--\n**Agent:** claude\n-->\n**Model:** sonnet', '`**Model:**` requires an `**Agent:**` line'],
+    ['**Agent:** codex\n**Agent:** other', '`**Agent:**` must appear at most once in the header'],
+    [
+      '**Agent:** codex\n**Model:** custom-model\n**Model:** sonnet',
+      '`**Model:**` must appear at most once in the header'
+    ],
     ['**Agent:** codex\n**Model:** sonnet', '`**Model:**` names a claude model for the `codex` agent']
   ])('refuses an invalid agent or model header (%s)', (header, message) => {
     expect(gate(`${header}\n\n${issueBody({})}`).map((e) => e.message)).toContain(`issue-validation ${message}.`)

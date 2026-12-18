@@ -28,6 +28,22 @@ describe('readIssueAgentAndModel', () => {
     })
   })
 
+  it('ignores commented-out declarations and section headings', () => {
+    const comment = '<!--\n**Agent:** claude\n**Model:** sonnet\n## Objectives\n-->'
+    expect(readIssueAgentAndModel(`${comment}\n**Model:** custom-model`)).toBeNull()
+    expect(readIssueAgentAndModel(`${comment}\n**Agent:** codex\n**Model:** custom-model`)).toEqual({
+      agent: 'codex',
+      model: 'custom-model'
+    })
+  })
+
+  it.each(['**Agent:** claude\n**Agent:** codex', '**Agent:** codex\n**Model:** first-model\n**Model:** second-model'])(
+    'returns none for duplicate declarations (%s)',
+    (body) => {
+      expect(readIssueAgentAndModel(body)).toBeNull()
+    }
+  )
+
   it('ignores inline mentions, fenced examples and fields under rationale headings', () => {
     const body = [
       'The title mentions **Agent:** claude',

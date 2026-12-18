@@ -1905,23 +1905,33 @@ export function readCheckoutFile(path: string, root: string = repoRoot()): strin
 
 const CHECK_ISSUE_CONTENT = 'issue-content'
 
-function issueAgentAndModelFields(body: string): { agent?: string; model?: string } {
-  const [header = ''] = stripCode(body, { inlineSpans: 'keep' }).split(/^#{2,6}[ \t]+/m, 1)
+function issueAgentAndModelFields(body: string): { agents: string[]; models: string[] } {
+  const visible = stripCode(body, { inlineSpans: 'keep' }).replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) =>
+    comment.replace(/[^\n]/g, ' ')
+  )
+  const [header = ''] = visible.split(/^#{2,6}[ \t]+/m, 1)
   return {
-    agent: /^\*\*Agent:\*\*([^\r\n]*)/m.exec(header)?.[1]?.trim(),
-    model: /^\*\*Model:\*\*([^\r\n]*)/m.exec(header)?.[1]?.trim()
+    agents: Array.from(header.matchAll(/^\*\*Agent:\*\*([^\n]*)/gm), ([, value]) => value!.trim()),
+    models: Array.from(header.matchAll(/^\*\*Model:\*\*([^\n]*)/gm), ([, value]) => value!.trim())
   }
 }
 
 /** The task's dispatch preference, read from the Issue header. */
 export function readIssueAgentAndModel(body: string): { agent: AgentVendor; model?: string } | null {
-  const { agent, model } = issueAgentAndModelFields(body)
+  const { agents, models } = issueAgentAndModelFields(body)
+  if (agents.length !== 1 || models.length > 1) return null
+  const [agent] = agents
+  const [model] = models
   if (agent === undefined || !isAgentVendor(agent)) return null
   return model ? { agent, model } : { agent }
 }
 
 function checkIssueAgentAndModel(body: string): string[] {
-  const { agent, model } = issueAgentAndModelFields(body)
+  const { agents, models } = issueAgentAndModelFields(body)
+  if (agents.length > 1) return ['issue-validation `**Agent:**` must appear at most once in the header.']
+  if (models.length > 1) return ['issue-validation `**Model:**` must appear at most once in the header.']
+  const [agent] = agents
+  const [model] = models
   if (agent !== undefined && !isAgentVendor(agent)) {
     return ['issue-validation `**Agent:**` must name `claude` or `codex`.']
   }
