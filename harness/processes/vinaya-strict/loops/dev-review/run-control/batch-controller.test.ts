@@ -1279,6 +1279,13 @@ describe('batch per-task agent and model', () => {
       model: undefined
     })
     expect(chooseTaskLaunch(batch, { header: { agent: 'codex' } }).launch.model).toBe('gpt-batch')
+    // A class that maps to no model for the other agent leaves the agent's own default.
+    const claudeBatch = { agent: 'claude', model: 'opus', effort: 'high' } as const
+    expect(
+      chooseTaskLaunch(claudeBatch, { header: { agent: 'codex' }, agentClassField: 'Suggested agent-class — mid' })
+    ).toEqual({ agent: 'codex', launch: { model: undefined, effort: 'high' }, model: undefined })
+    // A model that could be read as a flag is refused.
+    expect(() => chooseTaskLaunch(batch, { header: { agent: 'codex', model: '--yolo' } })).toThrow('not a plain model')
     expect(chooseTaskLaunch(batch, { header: null })).toEqual({
       agent: 'codex',
       launch: { model: 'gpt-batch', effort: 'high' },

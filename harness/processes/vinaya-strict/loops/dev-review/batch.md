@@ -416,9 +416,10 @@ tries again after the next tick.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const done = readBatchCompletion(deps.runtimeDir, { batch: batch.tranche, repo: deps.repo }, true) -->
 Run `vinaya batch status <tranche>` from the checkout on the host that holds
 the batch record. The table shows each task and Issue, the agent and model it
-runs on (the batch's own until the task starts; `default` when the agent's own
-configured default applies), its disposition, its reason when known, and the Principal or Operator when a pause needs someone
-to act. Use `--json` to read the same rows as an array. A live batch uses the
+runs on (the batch's own until the task starts, so a task whose Issue names
+another agent shows the batch's until it starts; `default` when the agent's own
+configured default applies), its disposition, its reason when known, and the
+Principal or Operator when a pause needs someone to act. Use `--json` to read the same rows as an array. A live batch uses the
 controller's snapshot of local runs and the code host. A completed batch
 uses the saved outcomes.
 

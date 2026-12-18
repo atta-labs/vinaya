@@ -189,6 +189,9 @@ export function developerBranchForTask(tranche: string, task: BatchTask): string
 
 // --- the start handler ------------------------------------------------------
 
+/** A model name an Issue may carry to a launch: it never starts with a dash, so the task run cannot read it as a flag. */
+const SAFE_MODEL = /^[A-Za-z0-9][\w.:/-]*$/
+
 /** What a task Issue says about the agent and model it runs on, and its suggested agent class. */
 export type TaskIssueSelection = {
   /** The agent and model its header names, or null when it names no agent. */
@@ -219,6 +222,9 @@ export function chooseTaskLaunch(
 ): TaskLaunchChoice {
   const classModel = (agent: AgentVendor) => resolveModelFromRationale(agent, selection.agentClassField, undefined)
   const { header } = selection
+  if (header?.model !== undefined && !SAFE_MODEL.test(header.model)) {
+    throw new Error(`the Issue names a model that is not a plain model name: ${JSON.stringify(header.model)}`)
+  }
   if (header === null) {
     return {
       agent: batch.agent,
