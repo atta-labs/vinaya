@@ -2839,6 +2839,30 @@ for (const agent of AGENTS) {
       expect(paused?.decision?.detail).toContain('did not complete within the poll budget')
     })
 
+    test('a remote advance after validation still rechecks the send-back commit', async () => {
+      let sendBackHead = ''
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        requiredCi: [codeRed, pendingRead, codeRed],
+        after: {
+          'validate-developer-output': (world) => {
+            if (world.requiredCiReads.length !== 1) return
+            sendBackHead = world.remote
+            world.remote = world.git('commit-tree', 'HEAD^{tree}', '-p', sendBackHead, '-m', 'Remote advance')
+          }
+        }
+      })
+      expect(observed.world.remote).not.toBe(sendBackHead)
+      expect(observed.world.git('rev-parse', 'HEAD')).toBe(sendBackHead)
+      expect(observed.world.requiredCiReads).toEqual([sendBackHead, sendBackHead, sendBackHead])
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.world.readyRuns).toHaveLength(1)
+      const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+      expect(paused?.decision?.detail).toContain(sendBackHead)
+      expect(paused?.failingChecks).toEqual(['Test (apps/cli, shard 2) (job 11, step "Test shard 2")'])
+    })
+
     test('required CI still red names the latest failing job even after the base makes the head conflicting', async () => {
       const latestRed = {
         ...codeRed,

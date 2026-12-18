@@ -1613,8 +1613,6 @@ async function readRequiredCiStep(
   const loop = loopOf(task, results)
   const now = nowOf(fns)
   const started = now()
-  const head = worktreeHeadOf(task)
-  const remote = requiredRead(task.remoteHead)
   // The head's rerun requests, shared with the generic CI read and checkpointed with every record this step writes.
   let ledger: RerunLedger = recordedRerunLedger(results)
   // The intents this execution has asked for, so a checkpointed one is the only kind asked again.
@@ -1624,14 +1622,19 @@ async function readRequiredCiStep(
     requiredCi: owed,
     rerunLedger: ledger
   }
-  if (head !== owed.head || remote !== owed.head)
-    return sendBackAfterApproval(
-      task,
-      results,
-      'unpushed',
-      `The head ${owed.head}, which owes the required check, is not the published head (worktree ${head ?? 'unreadable'}, remote ${remote ?? 'nothing'}), so its required CI cannot complete the run. Publish your work with publish_changes on this SAME branch.`,
-      { ...base, conclusion: 'unpushed', failingChecks: [] }
-    )
+  // The recheck observes a previously published commit. Publication still requires both refs to match.
+  if (!recheck) {
+    const head = worktreeHeadOf(task)
+    const remote = requiredRead(task.remoteHead)
+    if (head !== owed.head || remote !== owed.head)
+      return sendBackAfterApproval(
+        task,
+        results,
+        'unpushed',
+        `The head ${owed.head}, which owes the required check, is not the published head (worktree ${head ?? 'unreadable'}, remote ${remote ?? 'nothing'}), so its required CI cannot complete the run. Publish your work with publish_changes on this SAME branch.`,
+        { ...base, conclusion: 'unpushed', failingChecks: [] }
+      )
+  }
   const pause = (
     detail: string,
     extra: Record<string, unknown>,
