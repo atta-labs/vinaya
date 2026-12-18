@@ -44,7 +44,7 @@ import { vinayaToolGrantPolicy } from '@harness/workflow/integration/policies/vi
 import { driverDevBridgeInvocation } from '@harness/kernel/tools/dev-tools-registration.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { fetchFailingCheckRuns } from './gate-reading.js'
-import { readJobLogTail } from '../../run-control/pr-facts.js'
+import { readFailedCheckExcerpt, type GhRead } from '../../run-control/pr-facts.js'
 import type { FailedCheckLog } from '@harness/kernel/tools/failed-check-log.js'
 import { readFailedCheckLogs } from '../../run-control/pr-facts.js'
 import type { DevPullRequestView } from '@harness/kernel/tools/dev-tools-server.js'
@@ -585,21 +585,25 @@ export async function defaultUpdatePrBody(
 }
 
 /**
- * Every failed mechanical check run on `head` with its own job-log tail — the
- * same failing set the red-CI retry names (`fetchFailingCheckRuns`, newest run
- * per name, never the review gate's own) read through the Operator's own log
- * reader, so a log is read only for a check that failed on this head. The
- * reads are injectable so the shape is testable with no `gh` on `PATH`.
+ * Every failed mechanical check run on `head` with the failure excerpt of its
+ * full job log — the same failing set the red-CI retry names
+ * (`fetchFailingCheckRuns`, newest run per name, never the review gate's own)
+ * read through the excerpt reader the red-CI send-back uses
+ * (`readFailedCheckExcerpt`), so a log is read only for a check that failed on
+ * this head. The reads are injectable so the shape is testable with no `gh`
+ * on `PATH`: `read` replaces the `gh` call under the default excerpt reader.
  */
 export function failedCheckLogsOnHead(
   head: string,
   fetchRuns: (head: string) => { name: string; id: number; detail?: string }[] = fetchFailingCheckRuns,
-  readTail: (jobId: number) => string | null = readJobLogTail
+  readTail?: (jobId: number) => string | null,
+  read?: GhRead
 ): FailedCheckLog[] {
+  const readLog = readTail ?? ((jobId: number) => readFailedCheckExcerpt(jobId, undefined, read))
   // A failed workflow run is no job (`detail` is set): it has no job log to tail.
   return readFailedCheckLogs(
     fetchRuns(head).filter((run) => run.detail === undefined),
-    readTail
+    readLog
   )
 }
 
