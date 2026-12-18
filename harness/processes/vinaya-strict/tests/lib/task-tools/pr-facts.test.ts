@@ -5,6 +5,7 @@ import {
   readFailedCheckExcerpt,
   renderFailureExcerpt
 } from '@harness/workflow/loops/dev-review/run-control/pr-facts'
+import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
 
 const stamp = (line: string) => `2026-10-28T03:14:15.1234567Z ${line}`
 const ESC = String.fromCharCode(27)
@@ -286,5 +287,47 @@ describe('extractFailureExcerpt keeps what a failed assertion printed as differi
     expect(excerpt.length).toBeLessThanOrEqual(420)
     expect(excerpt).toContain('(fail) a > differs')
     expect(excerpt).toContain('-  "first differing line",')
+  })
+})
+
+describe('an unhandled error between tests', () => {
+  const group = 'tests/lib/broken-import.test.ts'
+  const betweenTestsLog = (): string => {
+    const pass = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, i) => stamp(`(pass) suite > case ${from + i} [0.12ms]`))
+    return [
+      ...pass(0, 1500),
+      stamp(`##[group]${group}:`),
+      stamp('# Unhandled error between tests'),
+      stamp('-------------------------------'),
+      stamp("SyntaxError: Export named 'gone' not found in module '/work/src/thing.ts'."),
+      stamp('      at loadModule (native)'),
+      ...pass(1500, 3000),
+      stamp(' 2999 pass'),
+      stamp(' 1 fail'),
+      stamp('Quota: 12 of 100 used')
+    ].join('\n')
+  }
+
+  test('the excerpt names the file and carries the error block', () => {
+    const excerpt = extractFailureExcerpt(betweenTestsLog())
+    expect(excerpt).toContain(`##[group]${group}:`)
+    expect(excerpt).toContain('# Unhandled error between tests')
+    expect(excerpt).toContain("SyntaxError: Export named 'gone' not found in module")
+    expect(excerpt.length).toBeLessThanOrEqual(MAX_FAILURE_EXCERPT_CHARS)
+  })
+
+  test('the Developer pull request read returns that excerpt for each failed run, not the log tail', () => {
+    const logs = failedCheckLogsOnHead(
+      'a'.repeat(40),
+      () => [{ name: 'Test (shard 1)', id: 55 }],
+      undefined,
+      () => betweenTestsLog()
+    )
+    expect(logs).toHaveLength(1)
+    expect(logs[0]?.runId).toBe(55)
+    expect(logs[0]?.logTail).toContain(`##[group]${group}:`)
+    expect(logs[0]?.logTail).toContain("SyntaxError: Export named 'gone' not found in module")
+    expect(logs[0]?.logTail).not.toContain('Quota: 12 of 100 used')
   })
 })

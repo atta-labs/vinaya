@@ -251,9 +251,18 @@ function isSchedulerFailure(line: string): boolean {
 }
 /** The line that opens a test file's log group, `##[group]<path>:`. */
 const GROUP_LINE = /^##\[group\].+:/
+/** The line Bun prints when an error is thrown between tests, outside any test: its dashed line and the error follow. */
+const UNHANDLED_ERROR_HEADER = /^\s*#\s*Unhandled error between tests/i
+/** An error line that begins with an error class name, such as `SyntaxError: Export named …`. */
+const ERROR_CLASS_LINE = /^\s*[A-Za-z_$][\w$]*Error:\s/
+/** A line that names a failure to the test file whose group line opens above it. */
+function namesFailingFile(line: string): boolean {
+  return line.includes('(fail)') || UNHANDLED_ERROR_HEADER.test(line) || ERROR_CLASS_LINE.test(line)
+}
 /** The lines of a job log that name a failure; each is kept with its neighbours. */
 function namesFailure(line: string): boolean {
   if (line.includes('(fail)')) return true
+  if (UNHANDLED_ERROR_HEADER.test(line) || ERROR_CLASS_LINE.test(line)) return true
   if (isSchedulerFailure(line)) return true
   if (/(?:^|[\s:])error:/i.test(line)) return true
   if (/^\s*(?:Expected|Received)\b/.test(line)) return true
@@ -314,8 +323,8 @@ export function extractFailureExcerpt(raw: string, max: number = MAX_FAILURE_EXC
     const from = Math.max(0, index - EXCERPT_LINES_BEFORE)
     const to = Math.min(lines.length - 1, index + EXCERPT_LINES_AFTER)
     for (let at = from; at <= to; at += 1) keep.add(at)
-    if (line.includes('(fail)')) {
-      // The nearest group line above names the test file even for `(fail) (unnamed)`.
+    if (namesFailingFile(line)) {
+      // The nearest group line above names the test file even for `(fail) (unnamed)` and for an error between tests.
       for (let at = index - 1; at >= 0; at -= 1) {
         if (GROUP_LINE.test(lines[at] ?? '')) {
           keep.add(at)
@@ -425,7 +434,7 @@ export function renderFailureExcerpt(check: string, runId: number, excerpt: stri
 }
 
 /**
- * Each failed check run's log tail, one `readJobLogTail` per run handed in —
+ * Each failed check run's failure excerpt of its full log, one `readTail` per run handed in —
  * never a read for a check that did not fail, so the forge cost is bounded by
  * the failures on the head the caller read them from. The check name is forge
  * text with no author, so it leaves through `sanitizeForgeText` like every
