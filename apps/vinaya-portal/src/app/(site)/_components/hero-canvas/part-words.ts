@@ -26,8 +26,8 @@ export const PART_WORDS: Record<
     tag: 'Harness',
     title: 'Vinaya Harness',
     icon: 'Vinaya Harness',
-    line: 'From product decision to merge. Agents build the change, Vinaya runs the checks and independent review. You merge.',
-    short: 'Runs your coding agents from product decision to merge. Vinaya runs the checks; you merge.'
+    line: 'From the plan you approve to merged code. Agents build every task, Vinaya checks and reviews it, and merges it when it is green.',
+    short: 'Runs your coding agents from plan to merged code.'
   },
   log: {
     id: 'part-log',
@@ -42,9 +42,8 @@ export const PART_WORDS: Record<
     tag: 'Brain',
     title: 'Vinaya Brain',
     icon: 'Vinaya Brain',
-    line: 'Reads the Log: Mission Control shows work in progress and Statistics measure it across runs. Findings and proposals for your team to approve are planned.',
-    short:
-      'Reads the Log: Mission Control for work in progress, Statistics across runs. Findings and proposals are planned.'
+    line: 'Reads every run in the Log, finds what keeps failing, and proposes the fix. Mission Control shows work in progress and Statistics measure it across runs.',
+    short: 'Reads every run, finds what keeps failing, and proposes the fix.'
   },
   engine: {
     id: 'part-engine',

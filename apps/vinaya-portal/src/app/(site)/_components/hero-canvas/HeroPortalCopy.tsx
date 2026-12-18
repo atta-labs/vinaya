@@ -27,7 +27,7 @@ const NAME_SUB = TITLE.join(' ')
 /* the install command, on a timeline that shows it on the first screen (`firstScreen`) */
 const INSTALL = 'npx @attalabs/vinaya quickstart'
 /* what Vinaya does, in one line, shown with the install command */
-const PITCH = 'Agents build. Vinaya runs the checks and independent review. You merge.'
+const PITCH = 'Agents build, review and merge. You approve the plan.'
 /* where the words sit: the title centred over the mark, the name at the bottom left; on one screen the title is at
    the bottom left and the name centred under the top bar, over the mark */
 const NAME_OVER_MARK = 'absolute inset-x-0 top-[clamp(4.5rem,11vh,7rem)] flex flex-col items-center px-4 text-center'

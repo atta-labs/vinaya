@@ -497,8 +497,32 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
    like smoke. A few points sparkle; one in a hundred is a warm spark in the loop's colours. All placed and moved on the
    graphics card. */
 
+/* each page draws the same flow in its own figure, six streams each (the shader holds six):
+   `streams`, the landing's loose rings at every height; `halo`, the harness's crown, tight rings orbiting the mark at its own
+   height, close and quick, turning against each other, and a little far off, floating just above the horizon; `synapse`, the brain's, loose rings like the landing's at every
+   height, slower and set at their own angles. Columns: radius, height, wave amplitude, wave count · speed, width, squash, phase */
+const PATTERNS = {
+  halo: [
+    [2.2, 0.9, 0.12, 2, 0.04, 0.12, 1, 0.0],
+    [2.7, 1.4, 0.16, 3, -0.034, 0.14, 1, 1.6],
+    [3.3, 0.5, 0.2, 3, 0.028, 0.16, 1, 3.1],
+    [4.0, 1.1, 0.24, 4, -0.022, 0.2, 1, 4.7],
+    [26.0, 3.2, 0.8, 5, 0.003, 1.4, 0.6, 2.0],
+    [30.0, 4.6, 1.0, 7, -0.002, 1.8, 0.55, 5.0]
+  ],
+  synapse: [
+    [5.4, 1.6, 1.0, 3, 0.006, 0.45, 0.75, 0.6],
+    [7.2, 3.0, 1.2, 2, -0.004, 0.6, 0.8, 2.1],
+    [9.6, 1.2, 1.5, 3, 0.003, 0.75, 0.68, 3.5],
+    [6.2, 4.0, 0.8, 4, -0.005, 0.4, 0.88, 4.8],
+    [12.0, 2.4, 2.0, 2, 0.0025, 0.95, 0.7, 0.2],
+    [8.2, 0.9, 0.7, 5, 0.0045, 0.42, 0.78, 5.9]
+  ],
+  streams: null
+}
+/* the share of each figure's points shown (the rest fade out one by one, as setFull does): the halo is sparser */
+const KEEP = { halo: 0.5 }
 const STREAMS = [
-  // radius, height, wave amplitude, wave count · speed, width, squash, phase
   [5.0, 1.8, 0.9, 2, 0.012, 0.42, 0.72, 0.0],
   [6.8, 3.2, 1.3, 3, -0.009, 0.6, 0.8, 1.7],
   [9.0, 1.6, 1.6, 2, 0.007, 0.75, 0.66, 3.1],
@@ -506,7 +530,7 @@ const STREAMS = [
   [11.5, 2.8, 2.2, 3, 0.005, 0.95, 0.7, 5.6],
   [7.6, 1.2, 0.6, 5, 0.01, 0.4, 0.78, 2.4]
 ]
-const PER_STREAM = 900
+const PER_STREAM = 630
 
 const FLOW_VS = `
   uniform float uTime; uniform float uDpr; uniform float uKeep;
@@ -533,9 +557,10 @@ const FLOW_VS = `
     vT = aT;
   }`
 
-export function buildEnergyFlow(THREE, { seed = 31 } = {}) {
+export function buildEnergyFlow(THREE, { seed = 31, pattern = 'streams' } = {}) {
   const rnd = mulberry32(seed)
-  const N = STREAMS.length * PER_STREAM
+  const streams = PATTERNS[pattern] ?? STREAMS
+  const N = streams.length * PER_STREAM
   const geo = new THREE.BufferGeometry()
   const f = (n) => new Float32Array(n)
   const aI = f(N)
@@ -562,9 +587,9 @@ export function buildEnergyFlow(THREE, { seed = 31 } = {}) {
       ...rampUniforms(THREE),
       uTime: { value: 0 },
       uDpr: { value: 1 },
-      uKeep: { value: 1.08 },
-      uA: { value: STREAMS.map((s) => new THREE.Vector4(s[0], s[1], s[2], s[3])) },
-      uB: { value: STREAMS.map((s) => new THREE.Vector4(s[4], s[5], s[6], s[7])) }
+      uKeep: { value: (KEEP[pattern] ?? 1) * 1.08 },
+      uA: { value: streams.map((s) => new THREE.Vector4(s[0], s[1], s[2], s[3])) },
+      uB: { value: streams.map((s) => new THREE.Vector4(s[4], s[5], s[6], s[7])) }
     },
     vertexShader: FLOW_VS,
     fragmentShader: DOT_FS,

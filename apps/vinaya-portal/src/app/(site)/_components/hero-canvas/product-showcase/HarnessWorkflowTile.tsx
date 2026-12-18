@@ -4,7 +4,7 @@ import { ChromeFrame, cn } from '@vinaya/ui'
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { StationTile } from './HarnessShot'
-import { AGENTS, SHIPPING_FRAMES } from './ShippingDetail'
+import { AGENTS, ASK, SHIPPING_FRAMES as RUN } from './ShippingDetail'
 
 /* The harness's tile on the landing: one task through the harness, in a window. The seven agents stand on one line, wider than the tile, the line following the agent working, and the run plays through them on its own (the same run as Shipping opened on the harness page): the plan
    sent back once, the code sent back once, then merged and archived. The bar names the agent working and what it is on. */
@@ -12,6 +12,9 @@ import { AGENTS, SHIPPING_FRAMES } from './ShippingDetail'
 /** How long each frame of the run shows, and how long the finished run holds before it starts again. */
 const FRAME_MS = 1400
 const HOLD_FRAMES = 3
+
+/** The run without its pause: the landing shows the outcome; the question on your phone is the harness page's. */
+const SHIPPING_FRAMES = RUN.filter((frame) => frame.tone !== ASK)
 
 export function HarnessWorkflowTile() {
   const still = useReducedMotion()

@@ -32,7 +32,7 @@ export const STATIONS: readonly Station[] = [
     does: 'code and security',
     icons: [iconForName('Reviewer'), iconForName('Security reviewer')]
   },
-  { key: 'pr', name: 'Pull request', does: 'ready to merge', icons: [] }
+  { key: 'pr', name: 'Pull request', does: 'merged when green', icons: [] }
 ]
 
 /** Why each station is built the way it is, in the words the harness pages use. */
@@ -59,8 +59,8 @@ export const WHY: readonly { title: string; line: string }[] = [
     line: 'One for code, one for security. Each reads a clean, read-only copy and cannot change the code.'
   },
   {
-    title: 'Ready for you to merge.',
-    line: 'Required checks block the pull request until they pass. You approve the plan, and you merge.'
+    title: 'Merged when green.',
+    line: 'Required checks and both reviews pass, then it merges and the next task starts.'
   }
 ]
 

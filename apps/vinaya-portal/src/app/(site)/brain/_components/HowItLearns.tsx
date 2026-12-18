@@ -1,7 +1,8 @@
 'use client'
 
 import '../../_components/hero-canvas/hero-core.css'
-import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useRef } from 'react'
+import type { CMSTheme } from '@vinaya/cms'
+import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, Code, Lightbulb, ListChecks, type LucideIcon, NotebookPen, ShieldCheck, Zap } from 'lucide-react'
 import { BrandIcon, type Brand } from '@/process/components/BrandIcon'
 import {
@@ -27,15 +28,19 @@ import { ProposalShot } from '../proposals/_components/shots'
 import { StatisticsPeek as StatisticsShot } from '../statistics/_components/StatisticsShowcase'
 import { usePinnedFrames } from '../../vinaya-process/_components/use-pinned-progress'
 import css from './how-it-learns.module.css'
+import { BrainSky } from './BrainSky'
+import { Browser, Laptop, PlaceThemes, Rack } from './places'
 
-/* "How it learns", under the Brain page's hero: three full screens on one pinned track, built the way the harness
-   page's Life cycle is (on usePinnedFrames). Any workflow (the Vinaya loop, Superpowers, or a loop of your own tools),
-   the Log it writes, and the Brain that reads it. One line runs through all three, and the scroll draws it: each wire
-   has its own stretch of the scroll, over which its light fills it and one packet runs its length, so scrolling back
-   runs it back. Across a wide screen the track runs sideways and each screen is a 1440 × 810 design the stage zooms to
-   the window; below 900 px wide the same three screens slide across a narrower track. Each title and
-   line stand still on their screen; only the screen fades as the camera leaves it. Under reduced motion nothing is pinned: the three screens
-   stand one under the other, every line drawn. */
+/* "How it learns", under the Brain page's hero. Its first three screens are one pinned track, built the way the
+   harness page's Life cycle is (on usePinnedFrames): Any workflow (the Vinaya loop, Superpowers, or a loop of your own
+   tools), the Log it writes, and the Brain that reads it. One line runs through the three, and the scroll draws it:
+   each wire has its own stretch of the scroll, over which its light fills it and one packet runs its length, so
+   scrolling back runs it back; the camera slides across with the line's tip. Across a wide screen each screen is a
+   1440 × 810 design the stage zooms to the window; below 900 px wide the same three screens slide across a narrower
+   track. Where the Brain runs follows as two plain sections in the page's own scroll: Local Brain, a laptop, and
+   Team Brain, a team's server and the browser its people open, the particle Brain in the sky behind it. Their words
+   and pictures rise into place as they come into view. Under reduced motion nothing is pinned or rises: the
+   screens stand one under the other, every line drawn. */
 
 /** One step of a loop: the role it plays, and who plays it, by an agent's drawn icon, a tool's brand (in the tool's
  * own colour, through a theme variable) or, for a step no brand names, a generic icon. */
@@ -118,24 +123,27 @@ const TONE = { warn: css.warn, bad: css.bad, good: css.good, '': undefined } as 
 const SCREENS = [
   { title: 'Any workflow', line: 'Plan, code, review: the Vinaya Harness, or your own tools.' },
   { title: 'Vinaya Log', line: 'Every plan, review, check and stop, written as it happens.' },
-  { title: 'Vinaya Brain', line: 'Keeps the Log. Every answer says how much data it used and what is unknown.' }
+  { title: 'Vinaya Brain', line: 'Keeps the Log. Every answer says how much data it used and what is unknown.' },
+  { title: 'Local Brain', line: 'Your runs, on your laptop.' },
+  { title: 'Team Brain', line: "Your team's runs, on your server." }
 ] as const
 
 /* Where each wire draws, as a stretch of the pin's progress: the three lanes one after the other, then the line out of
-   the loops, into and out of the Log, into the Brain, and out of the middle of the Brain's foot straight down to the
-   bottom of the screen. The camera's slides (SLIDES) sit inside the
+   the loops, into and out of the Log, into the Brain, and down out of it. The camera's slides (SLIDES) sit inside the
    stretches between screens, so the camera travels with the line's tip. */
 const LANE_DRAW = [
-  [0.02, 0.14],
-  [0.05, 0.17],
-  [0.08, 0.2]
+  [0.025, 0.175],
+  [0.062, 0.212],
+  [0.1, 0.25]
 ] as const
 const DRAW = {
-  loopsOut: [0.17, 0.3],
-  logIn: [0.3, 0.4],
-  logOut: [0.46, 0.66],
-  brainIn: [0.66, 0.76],
-  brainDown: [0.8, 0.96]
+  loopsOut: [0.212, 0.375],
+  logIn: [0.375, 0.5],
+  logOut: [0.575, 0.825],
+  brainIn: [0.825, 0.95],
+  // out of the foot of the Brain's card, down to the bottom of the screen: not on the pin's clock but on the page's
+  // own scroll once the pin lets go, so the camera goes down with it (useDownWires)
+  brainDown: [1, 1]
 } as const
 
 /** The three stages every loop runs through, left to right: each is a column the loops' steps sit in. */
@@ -259,7 +267,7 @@ function Wire({ className, draw, down }: { className?: string; draw: readonly [n
       className={cn(css.wire, down && css.down, className)}
     >
       <b />
-      <i />
+      <i className={down ? 'hidden' : undefined} />
     </span>
   )
 }
@@ -328,7 +336,9 @@ function PartPeek({ id }: { id: string }) {
 /** The Brain: its four parts as a grid of tiles, each opening that part, a faded corner of its screen behind. */
 function BrainCard({ className }: { className?: string }) {
   return (
-    // the four parts: tiles on one frame's band, with no border until pointed at
+    // the four parts: tiles on one frame's band, with no border until pointed at. The two that are built, Mission
+    // Control and Statistics, are the product: they take the large tiles; the two still planned sit in a short row
+    // under them
     <Frame className={cn('flex flex-col', className)}>
       <ul className='m-0 grid list-none grid-cols-2 gap-2 p-0'>
         {BRAIN_PARTS.map((part) => (
@@ -336,7 +346,11 @@ function BrainCard({ className }: { className?: string }) {
             <NextLink
               href={brainPartHref(part)}
               variant='unstyled'
-              className={cn(css.part, 'border-transparent! bg-card')}
+              className={cn(
+                css.part,
+                'border-transparent! bg-card',
+                part.built ? 'min-h-64 gap-5! p-6!' : 'gap-2! py-3!'
+              )}
             >
               <span className={css.partTop}>
                 <span className={css.verb}>{part.verb}</span>
@@ -344,11 +358,11 @@ function BrainCard({ className }: { className?: string }) {
                   {part.built ? 'Built' : 'Defined'}
                 </Badge>
               </span>
-              <span className={css.partIcon}>
+              <span className={cn(css.partIcon, part.built ? 'size-16!' : 'hidden!')}>
                 <NamedIcon name={part.id} size='fill' />
               </span>
               <PartPeek id={part.id} />
-              <span className={css.partName}>
+              <span className={cn(css.partName, part.built && 'mt-auto')}>
                 {part.name}
                 <Button asChild variant='outline' size='sm' className={css.partCta}>
                   <span>
@@ -365,12 +379,15 @@ function BrainCard({ className }: { className?: string }) {
   )
 }
 
-/** One pinned screen across: its glow, its title and line, and its body on the line. */
+/** Where each screen sits on the track: side by side. */
+const PLACE_ON_TRACK = ['col-start-1', 'col-start-2', 'col-start-3'] as const
+
+/** One pinned screen: its glow, its title and line, and its body on the line. */
 function Screen({ index }: { index: number }) {
   const screen = SCREENS[index]
   if (!screen) return null
   return (
-    <div data-screen={index} className={cn(css.screen, 'w-1/3')}>
+    <div data-screen={index} className={cn(css.screen, PLACE_ON_TRACK[index])}>
       <span aria-hidden='true' className={cn(css.glow, [css.glow0, css.glow1, css.glow2][index])} />
       <div className={css.head}>
         <h3 className={css.title}>{screen.title}</h3>
@@ -394,7 +411,7 @@ function Screen({ index }: { index: number }) {
         <div className={cn(css.body, css.flow)}>
           <Wire draw={DRAW.brainIn} />
           <div className={css.brainHold}>
-            <BrainCard className={css.brainPinned} />
+            <BrainCard className={cn(css.brainPinned, 'w-215!')} />
             <Wire draw={DRAW.brainDown} down />
           </div>
           <span className={css.end} />
@@ -413,18 +430,20 @@ function SideScreen({ index }: { index: number }) {
   const into = [undefined, DRAW.logIn, DRAW.brainIn][index]
   const out = [DRAW.loopsOut, DRAW.logOut][index]
   return (
-    <div data-screen={index} className={cn(css.sideScreen, 'w-1/3')}>
+    <div data-screen={index} className={cn(css.sideScreen, 'justify-center', PLACE_ON_TRACK[index])}>
       <span aria-hidden='true' className={cn(css.glow, [css.glow0, css.glow1, css.glow2][index])} />
       <div className={css.sideHead}>
         <h3 className={css.sideTitle}>{screen.title}</h3>
         <p className={css.sideLine}>{screen.line}</p>
       </div>
-      <div className={css.sideBody}>
+      {/* the card stays close under its title: the two sit together in the middle of the screen, never a gap between */}
+      <div className={cn(css.sideBody, 'max-h-136')}>
         {into ? <Wire draw={into} className={css.sideWire} /> : <span className={css.sideWire} />}
-        <div data-side-card className={css.sideCard}>
+        <div data-side-card className={cn(css.sideCard, 'relative w-[min(32rem,calc(100%-40px))]!')}>
           {index === 0 && <LoopCards />}
           {index === 1 && <LogCard />}
           {index === 2 && <BrainCard />}
+          {index === 2 && <Wire draw={DRAW.brainDown} down />}
         </div>
         {out ? <Wire draw={out} className={css.sideWire} /> : <span className={css.sideWire} />}
       </div>
@@ -475,20 +494,261 @@ function useSideFit(track: RefObject<HTMLElement | null>, enabled: boolean) {
   }, [track, enabled])
 }
 
-/* The camera's path through the pin's progress: a hold on each screen, and a slide between two holds. */
+/* The camera's path through the pin's progress: a hold on each screen, and a slide between two holds; after the
+   last slide it holds on the Brain until the pin lets go. */
 const SLIDES = [
-  [0.24, 0.4],
-  [0.6, 0.76]
+  [0.3, 0.5],
+  [0.75, 0.95]
 ] as const
+
+/** How far each wire's light was drawn on the last frame. */
+const drawn = new WeakMap<HTMLElement, number>()
 
 /** The section's id on the Brain page. */
 const HOW_IT_LEARNS_ID = 'how-it-learns'
 
-/** The three screens one under the other, every line drawn: reduced motion. */
+/* The split's stretch of the scroll: it starts as the section's top comes up past this share of the window and
+   ends, the arms landing, once it has risen to the second. The stem takes the first part, the arms the rest. */
+/* how far above the places the arms leave the stem, and the bend's radius, in px */
+const SPLIT_DROP = 40
+const SPLIT_RADIUS = 16
+/** How far below the top of the screen the Brain in this section's sky is when the light lands on the machines. */
+const BRAIN_TOP_PAD = 100
+/** Where the top of the Brain in this section's sky sits, as a share of the section's height from its top. */
+const BRAIN_IN_SKY = 0.05
+
+/** One way the Brain runs: the place it runs on, its arm of the line landing on top of it, then its name and line. */
+function Way({ index, children }: { index: number; children: ReactNode }) {
+  const screen = SCREENS[index]
+  if (!screen) return null
+  return (
+    <div className='flex flex-col items-center gap-8 px-4 md:px-8'>
+      <div
+        id={index === 3 ? 'where-it-runs' : undefined}
+        className='flex h-60 w-full scroll-mt-40 justify-center md:h-80'
+      >
+        {children}
+      </div>
+      <div className='flex flex-col items-center gap-2 text-center'>
+        <Heading level={3} weight='normal' variant='title'>
+          {screen.title}
+        </Heading>
+        <Text variant='lead' tone='muted'>
+          {screen.line}
+        </Text>
+      </div>
+    </div>
+  )
+}
+
+/** Where the Brain runs: one Brain, two ways to run it. The line out of the Brain splits in two; each
+ * arm runs down onto its place, Local Brain's laptop and Team Brain's server with the browser its people open, and as
+ * the two land both places switch on: the screens light and Mission Control starts, the rack's lights come up. Until
+ * then they stand dark. Where the two stack, on a phone, the line runs straight down and both come on together. */
+function WhereItRuns({ still }: { still: boolean }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [on, setOn] = useState(still)
+  // the Brain in the sky stays dark until the places are on: it lights after them, with a strike
+  const lit = useRef(still)
+  lit.current = on
+  const brain = useCallback(() => lit.current, [])
+  // the scroll draws the line on, as it draws the one above: the stem down out of the Brain, then both arms at once;
+  // the places switch on the moment the arms land, and off again if the scroll takes the line back
+  useEffect(() => {
+    const element = box.current
+    if (!element) return
+    // the line is drawn as the wires above are: a faint track, the light filling it, and one packet riding the light's
+    // tip. The first path is the stem and the left arm, the second only the right arm, from the split: so the stem is
+    // drawn once, one packet runs down it, and at the split a second packet sets off along the other arm.
+    const paths = [...element.querySelectorAll<SVGPathElement>('[data-split=path]')]
+    const fills = [...element.querySelectorAll<SVGPathElement>('[data-split=fill]')]
+    const packets = [...element.querySelectorAll<SVGGElement>('[data-split=packet]')]
+    const zone = element.querySelector<HTMLElement>('[data-split=zone]')
+    let lengths: number[] = []
+    let stem = 0
+    let last = 0
+    // The line out of the Brain card above and this one are one line with one particle: the card's wire draws the
+    // track down to the bottom of its screen, and this path starts at that wire's top, `up` px above this zone, at its
+    // x. Its own track is shown only from the zone down, so the two tracks meet without overlapping, and the particle
+    // rides this path from the card all the way down, splitting only at the fork. `up` is read once the pinned screens
+    // let go, when the card's screen is the one shown.
+    const source = () =>
+      [...(element.parentElement?.querySelectorAll<HTMLElement>('[data-pin] [data-down]') ?? [])].find(
+        (candidate) => candidate.offsetParent !== null
+      )
+    let up = 0
+    let x = -1
+    let width = -1
+    const shape = (settled = false) => {
+      if (!zone) return
+      const w = zone.clientWidth
+      const h = zone.clientHeight
+      const zoneBox = zone.getBoundingClientRect()
+      const wire = settled ? source()?.getBoundingClientRect() : undefined
+      const nextUp = wire ? Math.max(zoneBox.top - wire.top, 0) : 0
+      // both lines run down the middle of the page; the card's wire may still be sliding in when the screens let go,
+      // so its x is not read
+      const nextX = w / 2
+      if (Math.abs(nextUp - up) < 0.5 && Math.abs(nextX - x) < 0.5 && w === width) return
+      up = nextUp
+      x = nextX
+      width = w
+      const c = x
+      // across, each arm leaves the stem SPLIT_DROP above the places and turns down onto its place; down a phone, one
+      // stem straight down
+      const across = window.matchMedia('(min-width: 48rem)').matches
+      const turn = h - SPLIT_DROP
+      const arm = (to: number) => {
+        const r = Math.sign(to - c) * SPLIT_RADIUS
+        return `H${to - r}Q${to} ${turn} ${to} ${turn + SPLIT_RADIUS}V${h}`
+      }
+      const shapes = across
+        ? [`M${c} ${-up}V${turn}${arm(w / 4)}`, `M${c} ${turn}${arm((w * 3) / 4)}`]
+        : [`M${c} ${-up}V${h}`, '']
+      for (const [k, d] of shapes.entries()) {
+        paths[k]?.setAttribute('d', d)
+        fills[k]?.setAttribute('d', d)
+      }
+      // the track above the zone is the card's own wire
+      const track = paths[0]
+      if (track) {
+        const length = track.getTotalLength()
+        track.style.strokeDasharray = `0 ${up} ${length} ${length}`
+      }
+      stem = up + (across ? turn : h)
+      lengths = fills.map((fill) => (fill.getAttribute('d') ? fill.getTotalLength() : 0))
+    }
+    // no lit line here: one particle rides the faint wire down out of the Brain and, at the split, becomes two, one
+    // on each arm, each running on into its machine. `drawn` is how far the particle has come, in px along the first
+    // path; the fill path is only measured, never painted
+    const paint = (drawn: number) => {
+      last = drawn
+      // the right arm runs its own length in the time the left arm runs the rest of the first path, so both particles
+      // land together and neither is left short of its machine
+      const first = lengths[0] ?? 0
+      const armShare = (drawn - stem) / Math.max(first - stem, 1)
+      const along = [drawn, armShare * (lengths[1] ?? 0)]
+      for (const [k, fill] of fills.entries()) {
+        const length = lengths[k] ?? 0
+        const at = Math.min(Math.max(along[k] ?? 0, 0), length)
+        const packet = packets[k]
+        if (!packet) continue
+        if (length) {
+          const point = fill.getPointAtLength(at)
+          packet.setAttribute('transform', `translate(${point.x} ${point.y})`)
+        }
+        packet.style.opacity = length && at > 0 && at < length - 0.5 ? '1' : '0'
+      }
+      setOn(drawn >= (lengths[0] ?? 0) && drawn > 0)
+    }
+    shape()
+    const resized = new ResizeObserver(() => {
+      width = -1
+      if (still) {
+        shape()
+        paint(last)
+      } else schedule()
+    })
+    if (zone) resized.observe(zone)
+    if (still) {
+      paint(Number.POSITIVE_INFINITY)
+      return () => resized.disconnect()
+    }
+    let frame = 0
+    const measure = () => {
+      frame = 0
+      const wire = source()
+      const pin = wire?.closest<HTMLElement>('[data-pin]')
+      if (!zone || !wire || !pin) {
+        paint(0)
+        return
+      }
+      // the particle leaves the Brain card the moment the pinned screens let go, and holds one spot on screen while
+      // the page moves on behind it, down to this zone
+      const past = window.innerHeight - pin.getBoundingClientRect().bottom
+      shape(past > 0)
+      if (past <= 0) {
+        paint(0)
+        return
+      }
+      const zoneTop = zone.getBoundingClientRect().top
+      const at = wire.getBoundingClientRect().top + past
+      const travelled = at - zoneTop
+      if (travelled <= 0) {
+        paint(Math.min(past, up))
+        return
+      }
+      // from the zone on, it reaches both machines just before the Brain in this section's sky reaches the top of the
+      // screen (BRAIN_TOP_PAD under it), however tall the screen is
+      const box = element.getBoundingClientRect()
+      const left = Math.max(box.top + box.height * BRAIN_IN_SKY - BRAIN_TOP_PAD, 0)
+      const share = Math.min(travelled / Math.max(travelled + left, 1), 1)
+      paint(up + share * ((lengths[0] ?? 0) - up))
+    }
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure)
+    }
+    measure()
+    window.addEventListener('scroll', schedule, { capture: true, passive: true })
+    window.addEventListener('resize', schedule)
+    return () => {
+      resized.disconnect()
+      cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', schedule, { capture: true })
+      window.removeEventListener('resize', schedule)
+    }
+  }, [still])
+  useEffect(() => {
+    for (const rack of box.current?.querySelectorAll<HTMLElement>('[data-rack]') ?? [])
+      rack.toggleAttribute('data-on', on)
+  }, [on])
+  return (
+    <div
+      ref={box}
+      className='relative isolate flex min-h-screen flex-col items-center overflow-x-clip px-6 pb-24 sm:px-10'
+    >
+      <div aria-hidden='true' className='pointer-events-none absolute inset-0 -z-10'>
+        <BrainSky brain={brain} bareOnPhone />
+      </div>
+      <div className='relative flex w-full max-w-7xl flex-1 flex-col'>
+        {/* the line: the stem down from the Brain, then, side by side, an arm out to each place and down onto it */}
+        <div aria-hidden='true' data-split='zone' className='relative min-h-56 flex-1'>
+          <svg className='absolute inset-0 size-full overflow-visible' fill='none'>
+            {[0, 1].map((k) => (
+              <Fragment key={k}>
+                <path data-split='path' className='stroke-border/55' strokeWidth={2} />
+                <path data-split='fill' className='stroke-transparent' strokeWidth={2} />
+              </Fragment>
+            ))}
+            {[0, 1].map((k) => (
+              <g key={k} data-split='packet' className='opacity-0 transition-opacity duration-200'>
+                <circle r={4} className='origin-center animate-ping fill-ring/50 [transform-box:fill-box]' />
+                <circle r={4} className='fill-ring stroke-ring/35 drop-shadow-[0_0_6px_var(--ring)]' strokeWidth={2} />
+              </g>
+            ))}
+          </svg>
+        </div>
+        <div className='grid gap-20 md:grid-cols-2 md:gap-0'>
+          <Way index={3}>
+            <Laptop still={still} off={!on} note='none' className='h-full w-full max-w-125' />
+          </Way>
+          <Way index={4}>
+            <div className='flex h-full w-full max-w-125 gap-3'>
+              <Browser still={still} off={!on} opens='stats' className='h-full min-w-0 flex-1' />
+              <Rack still={still} className='h-full w-20 flex-none sm:w-28' />
+            </div>
+          </Way>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** The first three screens one under the other, every line drawn: reduced motion. */
 function Stacked() {
   return (
     <div className='flex flex-col items-center gap-16 px-6 py-14 sm:px-10'>
-      {SCREENS.map((screen, i) => (
+      {SCREENS.slice(0, 3).map((screen, i) => (
         <div key={screen.title} className='flex w-full flex-col items-center gap-8'>
           <div className='flex max-w-3xl flex-col items-center gap-3 text-center'>
             <Heading level={3} weight='normal' variant='page'>
@@ -507,7 +767,48 @@ function Stacked() {
   )
 }
 
-export function HowItLearns({ shade }: { shade: boolean | number }) {
+/* The line down out of the Brain draws as the page scrolls on past the pin, as fast as the page moves, so its tip holds
+   still on screen while the camera goes down with it: when the scroll has carried the screen up by the line's length,
+   the line is whole and the section below carries it on. */
+function useDownWires(section: RefObject<HTMLElement | null>, enabled: boolean) {
+  useEffect(() => {
+    const element = section.current
+    if (!enabled || !element) return
+    let frame = 0
+    const measure = () => {
+      frame = 0
+      for (const wire of element.querySelectorAll<HTMLElement>('[data-wire][data-down]')) {
+        const pin = wire.closest<HTMLElement>('[data-pin]')
+        if (!pin) continue
+        // how far the page has scrolled on since the pin let go
+        const past = window.innerHeight - pin.getBoundingClientRect().bottom
+        const [fill, packet] = wire.children as unknown as [HTMLElement?, HTMLElement?]
+        // the wire runs to the bottom of its screen, which clips it; screen and wire scroll together, so this holds
+        const screen = wire.closest<HTMLElement>('[data-screen]') ?? element
+        const length = Math.max(1, screen.getBoundingClientRect().bottom - wire.getBoundingClientRect().top)
+        const draw = Math.min(Math.max(past / length, 0), 1)
+        // no lit line down: only the particle travels it
+        if (fill) fill.style.transform = 'scaleY(0)'
+        if (packet) packet.style.top = `${(draw * length - 4).toFixed(1)}px`
+        wire.toggleAttribute('data-live', draw > 0 && draw < 1)
+        wire.toggleAttribute('data-on', draw > 0)
+      }
+    }
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure)
+    }
+    measure()
+    window.addEventListener('scroll', schedule, { capture: true, passive: true })
+    window.addEventListener('resize', schedule)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', schedule, { capture: true })
+      window.removeEventListener('resize', schedule)
+    }
+  }, [section, enabled])
+}
+
+export function HowItLearns({ shade, themes }: { shade: boolean | number; themes?: CMSTheme[] }) {
   const ref = useRef<HTMLElement>(null)
   const track = useRef<HTMLDivElement>(null)
   const sideTrack = useRef<HTMLDivElement>(null)
@@ -515,6 +816,7 @@ export function HowItLearns({ shade }: { shade: boolean | number }) {
   const reduced = useReducedMotion()
   useStageZoom(stage, !reduced)
   useSideFit(sideTrack, !reduced)
+  useDownWires(ref, !reduced)
 
   // Every frame of scroll, without a React render: the camera (wide or narrow track; only one of the two is on screen),
   // every wire's light, and each screen's fade.
@@ -525,9 +827,12 @@ export function HowItLearns({ shade }: { shade: boolean | number }) {
     for (const strip of [track.current, sideTrack.current]) {
       if (strip) strip.style.transform = `translate3d(${(-at * 100) / 3}%, 0, 0)`
     }
-    for (const wire of section.querySelectorAll<HTMLElement>('[data-wire]')) {
+    for (const wire of section.querySelectorAll<HTMLElement>('[data-wire]:not([data-down])')) {
       const [from = 0, to = 1] = (wire.dataset.wire ?? '').split(' ').map(Number)
       const draw = easeInOutQuad(progressBetween(p, from, to))
+      // a wire whose light has not moved since the last frame is left alone: only the one being drawn changes
+      if (drawn.get(wire) === draw) continue
+      drawn.set(wire, draw)
       const [fill, packet] = wire.children as unknown as [HTMLElement?, HTMLElement?]
       const down = wire.hasAttribute('data-down')
       if (fill) fill.style.transform = `${down ? 'scaleY' : 'scaleX'}(${draw.toFixed(4)})`
@@ -537,47 +842,51 @@ export function HowItLearns({ shade }: { shade: boolean | number }) {
     }
     for (const element of section.querySelectorAll<HTMLElement>('[data-screen]')) {
       const distance = Math.abs(at - Number(element.dataset.screen))
-      element.style.opacity = String(1 - Math.min(distance, 1) * 0.6)
+      const opacity = String(1 - Math.min(distance, 1) * 0.6)
+      if (element.style.opacity !== opacity) element.style.opacity = opacity
     }
   }, [])
   usePinnedFrames(ref, frame, !reduced)
 
   return (
-    <section
-      ref={ref}
-      id={HOW_IT_LEARNS_ID}
-      aria-labelledby='how-it-learns-title'
-      className={cn('relative scroll-mt-14', surface(shade))}
-    >
-      <Heading id='how-it-learns-title' level={2} className='sr-only'>
-        How it learns
-      </Heading>
-      {reduced ? (
-        <Stacked />
-      ) : (
-        <>
-          <div className='relative hidden h-[400vh] min-[900px]:block'>
-            <div className='sticky top-0 isolate h-[calc(100dvh-3.5rem)] overflow-hidden bg-background'>
-              <div ref={stage} className='relative size-full'>
-                <div ref={track} className='flex h-full w-[300%] will-change-transform'>
-                  <Screen index={0} />
-                  <Screen index={1} />
-                  <Screen index={2} />
+    <PlaceThemes.Provider value={themes}>
+      <section
+        id={HOW_IT_LEARNS_ID}
+        aria-labelledby='how-it-learns-title'
+        // the page's own colour throughout, so Team Brain's sky meets the screens above it with no seam
+        className={cn('relative scroll-mt-14', surface(shade), 'bg-background')}
+      >
+        <Heading id='how-it-learns-title' level={2} className='sr-only'>
+          How it learns
+        </Heading>
+        {reduced ? (
+          <Stacked />
+        ) : (
+          <div ref={ref as RefObject<HTMLDivElement>} className='relative'>
+            <div data-pin='' className='relative hidden h-[332vh] min-[900px]:block'>
+              <div className='sticky top-0 isolate h-[calc(100dvh-3.5rem)] overflow-hidden bg-background'>
+                <div ref={stage} className='relative size-full'>
+                  <div ref={track} className='relative grid h-full w-[300%] grid-cols-3 will-change-transform'>
+                    {SCREENS.slice(0, 3).map((screen, i) => (
+                      <Screen key={screen.title} index={i} />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div data-pin='' className='relative h-[332vh] min-[900px]:hidden'>
+              <div className='sticky top-0 isolate h-[calc(100dvh-3.5rem)] overflow-hidden bg-background'>
+                <div ref={sideTrack} className='relative grid h-full w-[300%] grid-cols-3 will-change-transform'>
+                  {SCREENS.slice(0, 3).map((screen, i) => (
+                    <SideScreen key={screen.title} index={i} />
+                  ))}
                 </div>
               </div>
             </div>
           </div>
-          <div className='relative h-[400vh] min-[900px]:hidden'>
-            <div className='sticky top-0 isolate h-[calc(100dvh-3.5rem)] overflow-hidden bg-background'>
-              <div ref={sideTrack} className='flex h-full w-[300%] will-change-transform'>
-                <SideScreen index={0} />
-                <SideScreen index={1} />
-                <SideScreen index={2} />
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-    </section>
+        )}
+        <WhereItRuns still={reduced} />
+      </section>
+    </PlaceThemes.Provider>
   )
 }

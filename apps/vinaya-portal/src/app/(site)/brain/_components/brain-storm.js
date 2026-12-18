@@ -116,7 +116,9 @@ function pointMaterial(THREE, uniforms) {
   })
 }
 
-export function buildBrainStorm(THREE, { ink, ring }) {
+/* `cap`: how bright the brain is between strikes; the hero keeps it all but invisible, a page that turns its view to
+   it keeps it plain to see, so it comes round with the sky */
+export function buildBrainStorm(THREE, { ink, ring, cap = BRAIN.cap, size: sizeShare = SIZE, high = HIGH }) {
   const rnd = mulberry32(31)
   const map = brainMap()
   const jitter = () => (rnd() - 0.5) * map.cell * 0.9
@@ -210,11 +212,13 @@ export function buildBrainStorm(THREE, { ink, ring }) {
 
   /* hangs the brain big in the middle of the view, behind the words; every frame, so it keeps its place as the view
      is resized */
-  function hangBrain(camera) {
+  /* `away` turns the brain round the view, in radians: 0 straight ahead, Math.PI behind the viewer, out of sight */
+  function hangBrain(camera, away) {
     const half = FAR * Math.tan((camera.fov * Math.PI) / 360)
-    const size = Math.min(half * SIZE, half * camera.aspect * WIDE)
+    const size = Math.min(half * sizeShare, half * camera.aspect * WIDE)
     brain.scale.setScalar(size)
-    brain.position.set(0, half * HIGH, -FAR)
+    brain.position.set(-FAR * Math.sin(away), half * high, -FAR * Math.cos(away))
+    brain.rotation.y = away
   }
 
   /* for this strike: the next side, the top of the view the bolt falls from, and where it meets the sheet */
@@ -265,18 +269,21 @@ export function buildBrainStorm(THREE, { ink, ring }) {
   let start = -1
   let struck = false
 
-  /** Plays the storm; returns where the bolt lands on the sheet, on the frame it lands, and null otherwise. */
-  function update(t, camera) {
+  /** Plays the storm; returns where the bolt lands on the sheet, on the frame it lands, and null otherwise. `away`
+   * turns the brain round the view (see hangBrain); a viewer facing away sees no brain and no bolt. */
+  function update(t, camera, away = 0) {
     uniforms.uTime.value = t
     sky.position.copy(camera.position)
     sky.quaternion.copy(camera.quaternion)
-    hangBrain(camera)
-    uniforms.uCap.value = BRAIN.cap
+    hangBrain(camera, away)
+    uniforms.uCap.value = cap
     /* the neuron's light fades on its own after the flash that lit it */
     const dt = Math.min(0.1, Math.max(0, t - before))
     before = t
     uniforms.uFire.value *= Math.exp(-FIRE_FADE * dt)
-    if (start < 0 && t >= next) {
+    /* no strike while the viewer is turned from the brain; it waits until they face it */
+    if (start < 0 && t >= next && Math.cos(away) < 0.98) next = t
+    else if (start < 0 && t >= next) {
       start = t
       struck = false
       camera.updateMatrixWorld()
@@ -314,6 +321,10 @@ export function buildBrainStorm(THREE, { ink, ring }) {
   return {
     sky,
     update,
+    /** Strikes on the next frame, unless a strike is playing. */
+    strikeNow() {
+      if (start < 0) next = 0
+    },
     setPixelRatio(dpr) {
       uniforms.uPx.value = dpr
     },

@@ -49,6 +49,9 @@ export function buildField(THREE_ = THREE, opts = {}) {
      once here instead of ~400k transcendental calls per frame in update() */
   const AC = active.length
   const acIdx = new Int32Array(active)
+  /* the moving vertices lie in one run of the buffer, the first active one to the last */
+  const activeLo = AC > 0 ? acIdx[0] : 0
+  const activeSpan = AC > 0 ? acIdx[AC - 1] - activeLo + 1 : 0
   const acX = new Float32Array(AC)
   const acZ = new Float32Array(AC)
   const acD = new Float32Array(AC)
@@ -366,9 +369,16 @@ export function buildField(THREE_ = THREE, opts = {}) {
       pos[i * 3 + 1] = y
       pos[i * 3 + 2] = z + acNz[n] * radial
     }
-    geo.attributes.position.needsUpdate = true
-    geo.attributes.aCrest.needsUpdate = true
-    surfGeo.attributes.position.needsUpdate = true
+    /* only the band of rows that moves goes up to the graphics card: the rest of the sheet never changes after its
+       first upload, and sending all of it again every frame is most of a frame's cost on a fine sheet */
+    const posAttr = geo.attributes.position
+    posAttr.clearUpdateRanges()
+    posAttr.addUpdateRange(activeLo * 3, activeSpan * 3)
+    posAttr.needsUpdate = true
+    const crestAttr = geo.attributes.aCrest
+    crestAttr.clearUpdateRanges()
+    crestAttr.addUpdateRange(activeLo, activeSpan)
+    crestAttr.needsUpdate = true
   }
 
   /* the pointer, in world space on the sheet */
@@ -394,10 +404,12 @@ export function buildField(THREE_ = THREE, opts = {}) {
   }
 
   /* the alpha mask is static: the outward fade is handled by depth in the shader, so
-     this is only the small hole at the centre where main sits */
+     this is only the small hole at the centre where main sits; `hole: false` keeps the
+     sheet whole for a scene with nothing standing at its centre */
+  const hole = opts.hole ?? true
   for (let i = 0; i < vertexCount; i++) {
     const d = Math.hypot(base[i * 2], base[i * 2 + 1])
-    alphas[i] = clamp01((d - 0.35) / 0.5)
+    alphas[i] = hole ? clamp01((d - 0.35) / 0.5) : 1
     surfAlphas[i] = 1
   }
   geo.attributes.aAlpha.needsUpdate = true
@@ -432,6 +444,10 @@ export function buildField(THREE_ = THREE, opts = {}) {
 
   update(0, { mass: 1, time: 0 })
   /* theme switch: repaint the two colour uniforms in place — never rebuild (see hero-scene.js) */
+  /* the hairlines' strength alone, every frame if need be (retheme also repaints the colours) */
+  function setOpacity(opacity) {
+    mat.uniforms.uOpacity.value = opacity
+  }
   function retheme({ ink, surface, opacity }) {
     mat.uniforms.uColor.value.setHex(ink, THREE_.LinearSRGBColorSpace)
     surfMat.uniforms.uColor.value.setHex(surface, THREE_.LinearSRGBColorSpace)
@@ -440,6 +456,7 @@ export function buildField(THREE_ = THREE, opts = {}) {
   return {
     mesh,
     surface,
+    setOpacity,
     update,
     pulse,
     hide,

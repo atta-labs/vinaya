@@ -35,8 +35,7 @@ export function HarnessHero() {
               </div>
             }
           >
-            Vinaya plans the work, builds each task, and has it checked and reviewed until the pull request is ready.
-            You merge.
+            Vinaya plans the work, builds and reviews every task, and merges it when it is green. You approve the plan.
           </ShowcaseHead>
         </div>
       }

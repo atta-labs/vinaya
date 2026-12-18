@@ -27,7 +27,7 @@ const panel = {
 // moves across, too short for the surface to show empty.
 const VIEWPORT_HOLD_MS = 60
 // How long the surface, its content and the bar's colour take to fade out together when the last menu closes.
-const SURFACE_FADE_S = 0.12
+const SURFACE_FADE_S = 0.08
 
 // An attached panel draws no surface of its own: `NavigationMenuViewport` is the one surface every attached panel
 // shows on, so moving from one menu to the next only cross-fades the content while the surface glides to its new
@@ -38,7 +38,7 @@ const attachedPanel = {
   closed: { opacity: 0, transition: { duration: SURFACE_FADE_S, delay: VIEWPORT_HOLD_MS / 1000, ease: 'easeIn' } },
   open: {
     opacity: 1,
-    transition: { duration: 0.16, ease: 'easeOut', delay: 0.02, delayChildren: 0.03, staggerChildren: 0.01 }
+    transition: { duration: 0.1, ease: 'easeOut', staggerChildren: 0.006 }
   }
 } satisfies Variants
 
@@ -159,7 +159,10 @@ function NavigationMenuViewport({ className }: { className?: string }) {
             data-slot='navigation-menu-viewport'
             data-navigation-menu-zone=''
             // it takes the pointer, so resting on the band around the panel counts as being on the menu (the zone)
-            className={cn('fixed top-0 left-0 z-45 rounded-b-3xl bg-secondary', className)}
+            className={cn(
+              'fixed top-0 left-0 z-45 rounded-b-3xl bg-secondary [[data-navigation-menu-gone]_&]:invisible',
+              className
+            )}
             initial={{ x: shown.x, y: shown.y, width: shown.width, height: 0, opacity: 1 }}
             animate={{ x: shown.x, y: shown.y, width: shown.width, height: shown.height, opacity: 1 }}
             exit={{ opacity: 0, transition: { duration: SURFACE_FADE_S, ease: 'easeOut' } }}
@@ -173,7 +176,7 @@ function NavigationMenuViewport({ className }: { className?: string }) {
 
 const link = {
   closed: { opacity: 0, y: -4 },
-  open: { opacity: 1, y: 0, transition: { duration: 0.2, ease: 'easeOut' } }
+  open: { opacity: 1, y: 0, transition: { duration: 0.12, ease: 'easeOut' } }
 } satisfies Variants
 
 // Every open top-bar menu, so opening one closes the others: hovering from one trigger to the next never leaves
@@ -201,26 +204,52 @@ function useAnyNavigationMenuOpen() {
 }
 
 /** Closes every open top-bar menu (a click on the blurred page). */
+/* Closing for a link: the page is about to change, and building the next page can hold the screen for a moment. A menu
+   fading out then would freeze half faded, its surface showing empty, so it goes at once: the root carries
+   `data-navigation-menu-gone` until the fade would have ended, which hides the surface and every panel. */
+const GONE = 'data-navigation-menu-gone'
+let goneTimer = 0
+function hideMenusAtOnce() {
+  document.documentElement.setAttribute(GONE, '')
+  window.clearTimeout(goneTimer)
+  goneTimer = window.setTimeout(() => document.documentElement.removeAttribute(GONE), 600)
+}
 function closeNavigationMenus() {
+  hideMenusAtOnce()
   for (const store of openMenus) store.hide()
 }
 
 // The pointer leaving both the trigger and the panel closes the menu after a short grace, however it was opened
 // (Ariakit's own rule only covers a menu opened by hover). Re-entering either within the grace keeps it open.
-const LEAVE_GRACE_MS = 220
+const LEAVE_GRACE_MS = 40
 
 /**
- * The menu's hover zone: the surface under the open menu (`NavigationMenuViewport`) and whatever the app marks
- * `data-navigation-menu-zone` (the whole top bar). While the pointer is on it the open menu stays open, so a pointer
- * resting anywhere on the bar, or on its way down to the panel, never closes it; once it leaves both (below the bar,
- * or out of the surface) the menu closes.
+ * The menu's hover zone: the surface under the open menu (`NavigationMenuViewport`), the open panel, and the part of
+ * whatever the app marks `data-navigation-menu-zone` (the top bar) that lies between its first menu trigger and its
+ * last. While the pointer is on it the open menu stays open, so a pointer resting on the bar between two triggers, or
+ * on its way down to the panel, never closes it; once it leaves (below the bar, out of the surface, or along the bar
+ * past the first or last trigger) the menu closes.
  */
 const ZONE = '[data-navigation-menu-zone]'
+const SURFACE = '[data-slot=navigation-menu-viewport], [data-slot=navigation-menu-content]'
 function inZone(target: EventTarget | null) {
   return target instanceof Element && target.closest(ZONE) !== null
 }
+/** The pointer's last position, so a check later in time reads where it is now. */
+let pointer: { x: number; target: EventTarget | null } = { x: 0, target: null }
+function onMenu(target: EventTarget | null, x: number) {
+  if (!(target instanceof Element)) return false
+  if (target.closest(SURFACE)) return true
+  const bar = target.closest(ZONE)
+  if (!bar) return false
+  const triggers = bar.querySelectorAll('[data-slot=navigation-menu-trigger]')
+  if (triggers.length === 0) return true
+  const first = (triggers[0] as Element).getBoundingClientRect()
+  const last = (triggers[triggers.length - 1] as Element).getBoundingClientRect()
+  return x >= first.left && x <= last.right
+}
 function zoneHovered() {
-  return typeof document !== 'undefined' && document.querySelector(`${ZONE}:hover`) !== null
+  return onMenu(pointer.target, pointer.x)
 }
 
 const HoverIntent = React.createContext<{ enter: () => void; leave: (event: React.PointerEvent) => void } | null>(null)
@@ -238,7 +267,7 @@ function useHoverIntentProps() {
 const FIRST_OPEN_MS = 80
 
 function NavigationMenu({ children }: { children?: React.ReactNode }) {
-  const store = Ariakit.useMenuStore({ placement: 'bottom', showTimeout: FIRST_OPEN_MS })
+  const store = Ariakit.useMenuStore({ placement: 'bottom', showTimeout: FIRST_OPEN_MS, hideTimeout: LEAVE_GRACE_MS })
   const open = Ariakit.useStoreState(store, 'open')
   React.useEffect(() => {
     if (!open) return
@@ -253,7 +282,10 @@ function NavigationMenu({ children }: { children?: React.ReactNode }) {
   const timer = React.useRef<number | undefined>(undefined)
   const intent = React.useMemo(
     () => ({
-      enter: () => window.clearTimeout(timer.current),
+      enter: () => {
+        window.clearTimeout(timer.current)
+        timer.current = undefined
+      },
       leave: (event: React.PointerEvent) => {
         if (event.pointerType !== 'mouse') return
         window.clearTimeout(timer.current)
@@ -267,6 +299,36 @@ function NavigationMenu({ children }: { children?: React.ReactNode }) {
     [store]
   )
   React.useEffect(() => () => window.clearTimeout(timer.current), [])
+  // While open, the pointer anywhere off the menu — off the bar, the surface and the panel — closes it after the short
+  // grace, wherever it left from (the surface has no leave event of its own).
+  React.useEffect(() => {
+    if (!open) return
+    const move = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return
+      pointer = { x: event.clientX, target: event.target }
+      if (onMenu(event.target, event.clientX)) {
+        window.clearTimeout(timer.current)
+        timer.current = undefined
+        return
+      }
+      if (timer.current !== undefined) return
+      timer.current = window.setTimeout(() => {
+        timer.current = undefined
+        store.hide()
+      }, LEAVE_GRACE_MS)
+    }
+    const out = (event: PointerEvent) => {
+      if (event.relatedTarget === null) store.hide()
+    }
+    document.addEventListener('pointermove', move, { passive: true })
+    document.addEventListener('pointerout', out)
+    return () => {
+      document.removeEventListener('pointermove', move)
+      document.removeEventListener('pointerout', out)
+      window.clearTimeout(timer.current)
+      timer.current = undefined
+    }
+  }, [open, store])
   return (
     <MotionConfig reducedMotion='user'>
       <HoverIntent.Provider value={intent}>
@@ -346,7 +408,7 @@ function NavigationMenuContent({
           data-variant={variant}
           gutter={attached ? 0 : 6}
           className={cn(
-            'z-50 text-popover-foreground outline-none',
+            'z-50 text-popover-foreground outline-none [[data-navigation-menu-gone]_&]:invisible',
             !attached && 'bg-popover',
             attached
               ? 'bg-transparent'
@@ -380,9 +442,14 @@ type NavigationMenuLinkProps = Omit<Ariakit.MenuItemProps, 'store'> & {
 const MotionMenuItem = motion.create(Ariakit.MenuItem)
 
 /** A link in the panel. Pass the link element through `render` (`render={<NextLink href=… />}`). */
-function NavigationMenuLink({ active, ...props }: NavigationMenuLinkProps) {
+function NavigationMenuLink({ active, onClick, ...props }: NavigationMenuLinkProps) {
   return (
     <MotionMenuItem
+      // following a link changes the page: the menu goes at once rather than fading over the page being built
+      onClick={(event: React.MouseEvent<HTMLDivElement>) => {
+        hideMenusAtOnce()
+        ;(onClick as ((e: React.MouseEvent<HTMLDivElement>) => void) | undefined)?.(event)
+      }}
       data-slot='navigation-menu-link'
       data-active={active ? '' : undefined}
       aria-current={active ? 'page' : undefined}

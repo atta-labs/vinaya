@@ -1,7 +1,14 @@
 import 'server-only'
 import { unstable_cache } from 'next/cache'
 import { cache } from 'react'
-import { createProductClient, getProductCms, getThemeById, type ProductCms } from '@vinaya/cms'
+import {
+  type CMSTheme,
+  createProductClient,
+  getProductCms,
+  getThemeById,
+  getThemes,
+  type ProductCms
+} from '@vinaya/cms'
 
 const REVALIDATE_SECONDS = 60
 
@@ -35,7 +42,7 @@ async function fetchPortalCms(): Promise<ProductCms> {
 
 /**
  * This app's own look, without touching the CMS config the live portal reads:
- * `PORTAL_THEME_ID` names any `uiTheme` in the Atta Labs project (`theme-factory`,
+ * `PORTAL_THEME_ID` names any `uiTheme` in the Atta Labs project (`theme-factory-soft`,
  * say) and `PORTAL_COLOR_SCHEME` picks `light` or `dark`. Unset, the CMS config wins.
  */
 async function withThemeOverride(cms: ProductCms): Promise<ProductCms> {
@@ -70,3 +77,19 @@ const getCachedPortalCms = unstable_cache(fetchPortalCms, ['vinaya-portal-cms'],
  * round-trips.
  */
 export const getPortalCms = cache(getCachedPortalCms)
+
+/**
+ * Every theme in the Atta Labs project, for the top bar's theme switch. Read through the same
+ * CDN-free client and revalidate window as the config, so a theme added in the CMS shows up within a minute.
+ */
+async function fetchPortalThemes(): Promise<CMSTheme[]> {
+  try {
+    return await getThemes(createProductClient('attalabs', { useCdn: false }))
+  } catch {
+    return []
+  }
+}
+
+export const getPortalThemes = cache(
+  unstable_cache(fetchPortalThemes, ['vinaya-portal-themes'], { revalidate: REVALIDATE_SECONDS })
+)

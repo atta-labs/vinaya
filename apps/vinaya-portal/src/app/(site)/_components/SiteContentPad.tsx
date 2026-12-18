@@ -1,7 +1,7 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import type { ReactNode } from 'react'
+import { type ReactNode, useLayoutEffect, useRef } from 'react'
 import { usesDocsShell } from './docs-shell-route'
 import { isLandingRoute } from './landing-route'
 
@@ -29,13 +29,24 @@ import { isLandingRoute } from './landing-route'
  *
  * A docs-shell route (`usesDocsShell`) gets no `pt-14` either: `TopBarChromeHost` renders
  * no fixed bar there, and `DocsShell` draws its own bar in flow at the top of its body.
+ *
+ * A new page opens at the top. This box outlives navigation, and Next brings a new page into view with
+ * `scrollIntoView` on its first element, which lands that element at the box's edge, under the `pt-14`: the page
+ * opened 3.5rem down, its top behind the bar. So on every new path, unless the address names a place on the page, the
+ * box goes back to the top after Next has scrolled.
  */
 export function SiteContentPad({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? ''
   const overlayHeader = isLandingRoute(pathname)
   const noBarPad = overlayHeader || usesDocsShell(pathname)
+  const box = useRef<HTMLDivElement>(null)
+  // on each new path
+  useLayoutEffect(() => {
+    if (box.current && !window.location.hash) box.current.scrollTop = 0
+  }, [pathname])
   return (
     <div
+      ref={box}
       data-site-scroll=''
       data-overlay-header={overlayHeader ? '' : undefined}
       className={`group/site-scroll h-dvh overflow-y-auto${noBarPad ? '' : ' pt-14'}`}

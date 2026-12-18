@@ -94,9 +94,10 @@ const HARNESS_MAP: TopBarGroupSection[] = [
     mapRow('Vibe issue', '/harness#ways-of-work')
   ]),
   mapBlock('Life cycle', [
-    mapRow('Thinking', '/harness#three-stages'),
-    mapRow('Executing', '/harness#three-stages'),
-    mapRow('Retrospecting', '/harness#three-stages'),
+    mapRow('Think', '/harness#three-stages', 'Thinking'),
+    mapRow('Build', '/harness#three-stages', 'Executing'),
+    mapRow('Merge', '/harness#three-stages', 'Gates'),
+    mapRow('Learn', '/harness#three-stages', 'Vinaya Brain'),
     mapRow('How planning works', PLAN_REVIEW_HREF, 'planner-and-reviewer'),
     mapRow('How the loop works', LOOP_HREF, 'developer-and-reviewers'),
     mapRow('Vinaya Engine', ENGINE_HREF)
@@ -238,7 +239,7 @@ const BRAIN: SiteMenu = {
         ...row('Overview', BRAIN_HREF, 'How it learns from the Log, and its four parts', 'Vinaya Brain'),
         exact: true,
         preview: {
-          title: 'Your harness, learning from every run',
+          title: 'See every run. Learn from the record.',
           line: 'Any workflow writes the Log. The Brain learns from it.',
           art: <BrainLearnsScene />
         }

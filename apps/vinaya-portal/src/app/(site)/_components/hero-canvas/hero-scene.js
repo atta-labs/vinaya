@@ -257,7 +257,8 @@ function startHeroScene(
     logoLift,
     holds,
     loop = true,
-    still = false
+    still = false,
+    particles = 'streams'
   } = timeline
   const scope = root ?? document
   const track = scope.querySelector('[data-hero-track]')
@@ -832,7 +833,7 @@ function startHeroScene(
         harness.group.updateMatrixWorld(true)
         /* each bolt's slot lights once */
         const charges = bolts.map((b) => boltCharge(b))
-        const flow = buildEnergyFlow(THREE)
+        const flow = buildEnergyFlow(THREE, { pattern: particles })
         scene.add(flow.points)
         const mind = buildIntelligence(THREE)
         scene.add(mind.ring, mind.energy)

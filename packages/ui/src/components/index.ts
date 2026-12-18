@@ -197,3 +197,4 @@ export {
 export { Text } from './typography/text'
 export { toneClasses } from './typography/type-classes'
 export { ShowcaseTint } from './showcase-tint'
+export { ThemeSwitch, ThemeSwitchRow, type ThemeSwitchProps, type ThemeSwitchRowProps } from './theme-switch'

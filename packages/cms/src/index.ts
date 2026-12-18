@@ -6,7 +6,7 @@ export { getProductBranding } from './queries/branding'
 export { getProductCms, type ProductCms } from './queries/product-cms'
 // Queries
 export { getProductConfig } from './queries/product-ui-config'
-export { getThemeById } from './queries/theme'
+export { getThemeById, getThemes } from './queries/theme'
 // Types
 export type { CMSBranding, CMSTheme, PortalUiConfig } from './types'
 

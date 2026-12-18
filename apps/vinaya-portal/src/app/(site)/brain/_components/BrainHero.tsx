@@ -1,4 +1,4 @@
-import { Button, NextLink, ShowcaseHead, cn } from '@vinaya/ui'
+import { Button, NextLink, ShowcaseHead, Text, cn } from '@vinaya/ui'
 import { band } from '../../_components/section-fill'
 import { BRAIN_PARTS, brainPartHref } from '../../_components/site-pages'
 import { BrainSky } from './BrainSky'
@@ -16,7 +16,8 @@ export function BrainHero({ shade }: { shade: boolean | number }) {
           center
           eyebrow='Vinaya Brain'
           titleId='brain-hero-title'
-          title='Your harness, learning from every run'
+          title='See every run.'
+          line='Learn from the record.'
           actions={
             <>
               <Button asChild size='lg'>
@@ -32,8 +33,11 @@ export function BrainHero({ shade }: { shade: boolean | number }) {
             </>
           }
         >
-          Connect your workflow's Log to Vinaya Brain. Mission Control shows every run live and Statistics measure what
-          the work costs across runs. Findings, proposals and your approval of them are planned.
+          Monitor your agents as they work. Measure outcomes, costs and bottlenecks across your development workflows.
+          <br />
+          <Text as='span' size='sm' tone='muted'>
+            Planned: findings, proposals and your approval of them.
+          </Text>
         </ShowcaseHead>
       </div>
     </section>

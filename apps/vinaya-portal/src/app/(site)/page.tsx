@@ -24,13 +24,15 @@ export default async function HomePage() {
         {/* the hero is not pinned (the page does not scroll until its intro is up at the mark): it scrolls
             away natively, scene and words together, and the statement follows it */}
         <VinayaIntro logoUrl={logoUrl} />
-        {/* one task's story: the harness runs it, as its Life cycle (the harness page's own scene, the high-level one;
-            the harness page opens Shipping up in detail), the Log records it and the Brain reads the record */}
+        {/* one task's story: the harness runs it, as its Life cycle in a few big words (the harness page owns the
+            detail), the Log records it and the Brain reads the record */}
         <TwoWorlds
           id={PART_WORDS.harness.id}
           stages={3}
           fadeToSky
-          words={{ title: PART_WORDS.harness.title, line: PART_WORDS.harness.line }}
+          docs='/harness'
+          docsLabel='See how it works'
+          words={{ title: PART_WORDS.harness.title, line: PART_WORDS.harness.short }}
         />
         <ProductStory />
         <ProductPortals sky />
