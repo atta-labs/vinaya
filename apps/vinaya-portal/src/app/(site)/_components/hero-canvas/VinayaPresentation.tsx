@@ -80,7 +80,7 @@ const SECTIONS: Section[] = [
     id: 'dispatch',
     product: 'Vinaya Harness',
     title: 'Run independent tasks in parallel',
-    line: 'Tasks run side by side, each in its own loop: build, check and review, round after round, until its pull request is ready for you to merge.',
+    line: 'Tasks run side by side, each in its own loop: build, check and review, round after round, until it is green and merges.',
     points: [
       {
         title: 'Side by side',
@@ -91,9 +91,9 @@ const SECTIONS: Section[] = [
         line: 'One agent builds, the checks run, two others review. Then again, until it is clean.'
       },
       {
-        title: 'Ready for you to merge',
-        tab: 'Ready',
-        line: 'The pull request comes to you once its reviews and checks pass. You merge.'
+        title: 'Merged when green',
+        tab: 'Merged',
+        line: 'Required checks and both reviews pass, then it merges and the next task starts.'
       }
     ],
     more: { label: 'How the loop works', href: DEV_REVIEW_LOOP_HREF }
@@ -114,11 +114,11 @@ const SECTIONS: Section[] = [
     id: 'learn',
     product: 'Vinaya Brain',
     title: 'Learn from every run',
-    line: 'Vinaya Brain reads the Log: Mission Control shows your work in progress, Statistics measure it across runs. Findings and proposals are planned.',
+    line: 'Vinaya Brain reads every run, finds what keeps failing, and proposes the fix. Mission Control shows your work in progress, Statistics measure it across runs.',
     points: [
       { title: 'See and measure', line: 'Your agents live, and what each run cost: rounds, time, bottlenecks.' },
-      { title: 'Learn (planned)', line: 'What keeps costing you, found across your runs.' },
-      { title: 'Improve (planned)', line: 'Each finding becomes a proposal you approve before it ships.' }
+      { title: 'Learn', line: 'What keeps costing you, found across your runs.' },
+      { title: 'Improve', line: 'Each finding becomes a proposal you approve before it ships.' }
     ],
     more: { label: 'Mission Control', href: brainPartHref(BRAIN_PARTS[0]) }
   },

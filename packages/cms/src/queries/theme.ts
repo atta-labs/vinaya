@@ -20,3 +20,8 @@ const THEME_PROJECTION = `{
 export async function getThemeById(client: SanityClient, themeId: string): Promise<CMSTheme | null> {
   return client.fetch(`*[_type == "uiTheme" && _id == $themeId][0] ${THEME_PROJECTION}`, { themeId })
 }
+
+/** Every theme, by name: the choices a theme switch offers. */
+export async function getThemes(client: SanityClient): Promise<CMSTheme[]> {
+  return client.fetch(`*[_type == "uiTheme"] | order(name asc) ${THEME_PROJECTION}`)
+}

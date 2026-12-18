@@ -14,7 +14,7 @@ import { PART_WORDS, type PartKey } from './part-words'
    follow it on the page: the harness, as its Life cycle (TwoWorlds in ProcessLanding.tsx), the Log and the Brain
    (ProductStory, ProductFamily.tsx). then the Engine and the Log SDK. */
 
-const STATEMENT = 'Vinaya sees how your agents work, and makes them better'
+const STATEMENT = 'Approve the plan. Get merged code. Every run makes the next one better.'
 
 /** The five parts in brief, each a tile linking down to its own section (or, for a part with none, its own page), in the bento grid Mission Control's
  * "Nothing hidden, nothing guessed" uses, in the order of one task's story: the harness runs it, the Log records it,
@@ -61,7 +61,7 @@ export function VinayaIntro({ logoUrl }: { logoUrl: string | null }) {
       <ShowcaseHeading
         id='vinaya-title'
         title={STATEMENT}
-        line='Vinaya Brain reads the Log: Mission Control shows work in progress, Statistics measure it across runs. Findings and proposals are planned.'
+        line='Harness runs the agents to merge. Log records every step. Brain learns from it.'
         className='w-full max-w-6xl'
       >
         {/* the band washed in the tiles' own colours, the ones their borders light in under the pointer */}

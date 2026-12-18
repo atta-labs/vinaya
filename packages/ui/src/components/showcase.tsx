@@ -772,7 +772,7 @@ export function ShowcaseHead({
         {line && (
           <>
             <br />
-            <span className='text-foreground/42'>{line}</span>
+            <span className='text-foreground/58'>{line}</span>
           </>
         )}
       </Heading>

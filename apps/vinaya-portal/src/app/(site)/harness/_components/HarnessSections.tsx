@@ -112,7 +112,7 @@ export function Gates() {
 /** Who does what, by the stage they work in, in the order work meets them. */
 const TEAM = [
   {
-    stage: 'Thinking',
+    stage: 'Think',
     roles: [
       ['Architect', 'Turns a product goal into a milestone and its batches of tasks.'],
       ['Planner', 'Reads the code first, then writes each task as a GitHub issue with its brief.'],
@@ -120,18 +120,18 @@ const TEAM = [
     ]
   },
   {
-    stage: 'Executing',
+    stage: 'Build and merge',
     roles: [
-      ['Operator', 'Starts, watches, resumes and stops tasks. Never plans, never decides for you.'],
+      ['Operator', 'The batch runs tasks end to end. The Operator answers only what no rule can decide.'],
       ['Developer', 'Builds one task in its own sandbox, with only the tools it is given.'],
       ['Code reviewer', 'Reviews the change with fresh eyes every round.'],
       ['Security reviewer', 'Reviews it for security risks, independently of the code reviewer.']
     ]
   },
   {
-    stage: 'Retrospecting',
+    stage: 'Learn',
     roles: [
-      ['Archivist', 'Checks the task is closed and archives it after you merge.'],
+      ['Archivist', 'Closes each task once it merges and keeps it in the Log.'],
       ['Tranche archivist', 'Writes up a batch of tasks once its last one merges.']
     ]
   }
@@ -142,10 +142,9 @@ const ICON_OF: Record<string, string> = { 'Plan reviewer': 'Reviewer', 'Code rev
 
 /** The decisions that stay with a person. */
 const DECISIONS = [
-  ['Approve the plan', 'Before any task starts.'],
-  ['Decide at a pause', 'When a task cannot continue safely, it waits for you.'],
-  ['Merge', 'Only you, once every required check is green.'],
-  ['Adopt an improvement', 'Planned: Vinaya Brain proposes from the run history. Nothing changes until you approve.']
+  ['Approve the plan', 'The last thing you sign off before code.'],
+  ['Answer a real question', 'When no rule can decide, it asks you, on your phone.'],
+  ['Adopt an improvement', 'Vinaya Brain proposes from the run history. Nothing changes until you approve.']
 ] as const
 
 export function Team() {
@@ -153,7 +152,7 @@ export function Team() {
     <ShowcaseHeading
       id='agents'
       title='Agents do the work. You decide'
-      line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: four decisions stay with you.'
+      line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: three decisions stay with you.'
     >
       <ShowcaseSection colors={['green', 'orange']}>
         {/* the three stages and the decisions are tiles on one frame's band, as far apart as the band is thick */}

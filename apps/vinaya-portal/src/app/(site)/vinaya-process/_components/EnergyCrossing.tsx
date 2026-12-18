@@ -33,6 +33,31 @@ const STRANDS = [
   [74, 0.16]
 ] as const
 
+// Each strand's own timing, so the dots on the loose strands never move in a line: how late into the strands' stretch
+// a strand's dot sets off (a share of it) and how it moves once going (an exponent on its own progress: above 1 it
+// starts slow and speeds up, below 1 it starts fast and eases in). Every strand still reaches 1 when the stretch ends,
+// so all the dots arrive at the fabric together on the way in, and reach the far edge together on the way out.
+const STRAND_TIMING = [
+  [0, 1.5],
+  [0.18, 0.7],
+  [0.06, 1.2],
+  [0.3, 0.85],
+  [0.12, 1.35],
+  [0.24, 0.75],
+  [0.04, 1.1],
+  [0.2, 0.9],
+  [0.1, 1.6],
+  [0.28, 0.8]
+] as const
+
+/** A strand's own progress, 0…1, at the stretch's shared progress `p`: it waits its delay, then runs on its curve. */
+function strandProgress(i: number, p: number): number {
+  const [delay, shape] = STRAND_TIMING[i] ?? [0, 1]
+  if (p <= delay) return 0
+  if (p >= 1) return 1
+  return ((p - delay) / (1 - delay)) ** shape
+}
+
 /** A point on a cubic Bézier at t. */
 type Curve = readonly [number, number, number, number, number, number, number, number]
 
@@ -144,58 +169,73 @@ function Pipe({
       ctx.fillRect(0, 0, el.width, el.height)
       ctx.restore()
 
-      // The energy: one packet travelling along the pipe. Only a short stretch behind the tip is lit, brightest at the
-      // tip and fading out behind it, so the line goes quiet again once the packet has passed; on arrival it is gone.
+      // Where each strand's own dot is, along x. The strands' stretch is outside the wall: before it on the way in, after
+      // it on the way out. Each strand runs its own timing over that stretch (`strandProgress`), all ending together.
+      const [s0, s1] = into ? [0, wall] : [wall, w]
+      const shared = Math.min(1, Math.max(0, (tip - s0) / (s1 - s0)))
+      const strandTips = STRANDS.map((_, i) => s0 + strandProgress(i, shared) * (s1 - s0))
+      const onStrands = tip > s0 && tip < s1
+
+      // The energy: one packet travelling along the pipe. Only a short stretch behind its head is lit, brightest at the
+      // head and fading out behind it, so the line goes quiet again once the packet has passed; on arrival it is gone.
+      // On the beam the head is the scroll's tip; on each strand it is that strand's own dot.
       if (drawRef.current > 0 && drawRef.current < 1) {
         const length = w * 0.22
         const SLICES = 10
-        for (let k = 0; k < SLICES; k++) {
-          const from = tip - (length * (k + 1)) / SLICES
-          const to = tip - (length * k) / SLICES
-          if (to <= 0) break
-          const fade = (1 - k / SLICES) ** 1.6
+        const lit = (head: number, floor: number, draw: () => void, k: number) => {
+          const from = Math.max(floor, head - (length * (k + 1)) / SLICES)
+          const to = head - (length * k) / SLICES
+          if (to <= floor) return
           ctx.save()
           ctx.beginPath()
-          ctx.rect(Math.max(0, from), 0, to - Math.max(0, from), h)
+          ctx.rect(from, 0, to - from, h)
           ctx.clip()
+          draw()
+          ctx.restore()
+        }
+        for (let k = 0; k < SLICES; k++) {
+          const fade = (1 - k / SLICES) ** 1.6
           // ink along the whole packet, the ring at its head
           ctx.strokeStyle = k < 3 ? ring : ink
-          ctx.lineWidth = 1.25
-          for (const [dy, strength] of STRANDS) {
-            ctx.globalAlpha = Math.min(1, strength * 2) * fade
-            strand(curve(dy))
-          }
+          if (onStrands || (into ? tip >= s1 : false))
+            STRANDS.forEach(([dy, strength], i) => {
+              ctx.lineWidth = 1.25
+              ctx.globalAlpha = Math.min(1, strength * 2) * fade
+              lit(strandTips[i] ?? s0, s0, () => strand(curve(dy)), k)
+            })
           ctx.lineWidth = 2
           ctx.globalAlpha = fade
-          beam()
-          ctx.restore()
+          lit(tip, 0, beam, k)
         }
       }
 
-      // The front of the energy: a glowing point in the ring on every line the tip is crossing.
+      // The front of the energy: a glowing point in the ring on the beam at the tip, or on each strand at its own dot.
       if (tip > 0 && tip < w) {
         const fronts: [number, number][] = []
         if (tip >= x0 && tip <= x1) fronts.push([tip, mid])
-        else
-          for (const [dy] of STRANDS) {
+        else if (onStrands)
+          STRANDS.forEach(([dy], i) => {
+            const at = strandTips[i] ?? s0
+            // a dot still waiting at its strand's start shows nothing yet
+            if (at <= s0 + 0.5 || at >= s1 - 0.5) return
             const c = curve(dy)
-            // the curve's x only grows along it: find the point at the tip by halving
+            // the curve's x only grows along it: find the point at the dot by halving
             let lo = 0
             let hi = 1
             for (let k = 0; k < 14; k++) {
               const t = (lo + hi) / 2
-              if (bezier(c, t)[0] < tip) lo = t
+              if (bezier(c, t)[0] < at) lo = t
               else hi = t
             }
             fronts.push(bezier(c, lo))
-          }
+          })
         ctx.fillStyle = ring
         ctx.shadowColor = ring
         ctx.shadowBlur = 12
         ctx.globalAlpha = 1
         for (const [x, y] of fronts) {
           ctx.beginPath()
-          ctx.arc(x, y, fronts.length === 1 ? 3.5 : 2, 0, Math.PI * 2)
+          ctx.arc(x, y, fronts.length === 1 && tip >= x0 && tip <= x1 ? 3.5 : 2, 0, Math.PI * 2)
           ctx.fill()
         }
         ctx.shadowBlur = 0

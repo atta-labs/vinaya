@@ -8,38 +8,59 @@ import { type At, BACK, OK, STATIONS, type Station, StationTile, WHY } from './H
 /* The Harness Life cycle diagram shows one station per scroll step. The dashed review paths are reference
    marks, and the active station's detail is always visible. */
 
-/** The agents of Shipping, in order: the harness's stations after the product definition, then the Archivist. */
+/** The agents of Shipping, in order: the harness's stations after the product definition, the pull request that
+ * merges itself once it is green, the Archivist, then Vinaya Brain, which reads every run. */
 export const AGENTS: readonly Station[] = [
-  ...STATIONS.slice(1),
-  { key: 'archivist', name: 'Archivist', does: 'closes and archives', icons: [iconForName('Archivist')] }
+  ...STATIONS.slice(1).map((station) => (station.key === 'pr' ? { ...station, does: 'merged when green' } : station)),
+  { key: 'archivist', name: 'Archivist', does: 'closes and keeps it', icons: [iconForName('Archivist')] },
+  { key: 'brain', name: 'Vinaya Brain', does: 'proposes improvements', icons: [iconForName('Vinaya Brain')] }
 ]
 
-/** Why each agent is built the way it is: the harness's own words, then the Archivist's from the life cycle. */
+/** Why each agent is built the way it is: the harness's own words, then the Archivist's and the Brain's. */
 const REASONS = [
   ...WHY.slice(1),
   {
-    title: 'Closed and archived after every merge.',
-    line: 'The task is closed and kept in the Log, then its batch of tasks once the last one merges.'
+    title: 'Closed and kept in the Log.',
+    line: 'Every task is closed and kept in the Log, and its batch once the last one merges. The Log feeds the Brain.'
+  },
+  {
+    title: 'Every run makes the next one better.',
+    line: 'The Brain reads every run and proposes improvements. Nothing changes until you approve.'
   }
 ]
 
-/** The three stages and the agents each holds, by their place in AGENTS. */
+/** The four stages and the agents each holds, by their place in AGENTS. */
 const STAGES = [
-  { n: 1, name: 'Thinking', line: 'The plan is drafted, reviewed and approved.', from: 0, to: 1 },
+  { n: 1, name: 'Think', line: 'You approve the plan. The last thing you sign off before code.', from: 0, to: 1 },
   {
     n: 2,
-    name: 'Executing',
-    line: 'Each task is built, checked and reviewed until it is ready for you to merge.',
+    name: 'Build',
+    line: 'Every task is built, checked and reviewed in parallel, and recovers from failures on its own.',
     from: 2,
+    to: 4
+  },
+  {
+    n: 3,
+    name: 'Merge',
+    line: 'Green tasks merge themselves. It stops only for a decision that is yours.',
+    from: 5,
     to: 5
   },
-  { n: 3, name: 'Retrospecting', line: 'After you merge, the task is closed and archived.', from: 6, to: 6 }
+  {
+    n: 4,
+    name: 'Learn',
+    line: 'The Brain reads every run and proposes improvements. You approve; the next plan is better.',
+    from: 6,
+    to: 7
+  }
 ] as const
 
-/** The two ways back, each from the agent that sends it to the one it goes back to. */
+/** The ways back, each from the agent that sends it to the one it goes back to; the last closes the cycle, from what
+ * the Brain learns back to the next plan, drawn higher over the rest. */
 const LOOPS = [
   { from: 1, to: 0, words: 'plan revised' },
-  { from: 4, to: 2, words: 'changes requested' }
+  { from: 4, to: 2, words: 'changes requested' },
+  { from: 7, to: 0, words: 'the next plan', high: true }
 ] as const
 
 type Frame = { at: readonly At[]; loop?: 0 | 1; card: number; name: string; note: string; tone?: string }
@@ -49,23 +70,29 @@ const W: At = 'working'
 const D: At = 'done'
 const B: At = 'back'
 
-/** One run through Shipping: the plan sent back once, the code once, then merged and archived. */
+/** A pause: the run stops for a decision only a person can make. */
+export const ASK = 'text-warning'
+
+/** One run through Shipping: the plan sent back once, the code once, a question for you, merged when green, then
+ * closed and learned from. */
 export const SHIPPING_FRAMES: readonly Frame[] = [
-  { at: [W, I, I, I, I, I, I], card: 0, name: 'plan.md', note: 'drafting from product.md' },
-  { at: [D, W, I, I, I, I, I], card: 1, name: 'plan.md', note: 'version 1, in review' },
-  { at: [D, B, I, I, I, I, I], loop: 0, card: 1, name: 'plan.md', note: 'sent back', tone: BACK },
-  { at: [W, I, I, I, I, I, I], card: 0, name: 'plan.md', note: 'revising' },
-  { at: [D, W, I, I, I, I, I], card: 1, name: 'plan.md', note: 'version 2, clean; approved by you' },
-  { at: [D, D, W, I, I, I, I], card: 2, name: 'round 1', note: 'writing the code' },
-  { at: [D, D, D, W, I, I, I], card: 3, name: 'round 1', note: 'checks running' },
-  { at: [D, D, D, D, W, I, I], card: 4, name: 'round 1', note: 'in review' },
-  { at: [D, D, D, D, B, I, I], loop: 1, card: 4, name: 'round 1', note: 'changes requested', tone: BACK },
-  { at: [D, D, W, I, I, I, I], card: 2, name: 'round 2', note: 'fixing what was found' },
-  { at: [D, D, D, W, I, I, I], card: 3, name: 'round 2', note: 'checks running' },
-  { at: [D, D, D, D, W, I, I], card: 4, name: 'round 2', note: 'in review' },
-  { at: [D, D, D, D, D, W, I], card: 5, name: 'pull request', note: 'ready for you to merge' },
-  { at: [D, D, D, D, D, D, W], card: 6, name: 'task', note: 'merged; closing', tone: OK },
-  { at: [D, D, D, D, D, D, D], card: 6, name: 'task', note: 'closed and archived', tone: OK }
+  { at: [W, I, I, I, I, I, I, I], card: 0, name: 'plan.md', note: 'drafting from product.md' },
+  { at: [D, W, I, I, I, I, I, I], card: 1, name: 'plan.md', note: 'version 1, in review' },
+  { at: [D, B, I, I, I, I, I, I], loop: 0, card: 1, name: 'plan.md', note: 'sent back', tone: BACK },
+  { at: [W, I, I, I, I, I, I, I], card: 0, name: 'plan.md', note: 'revising' },
+  { at: [D, W, I, I, I, I, I, I], card: 1, name: 'plan.md', note: 'version 2, clean; approved by you' },
+  { at: [D, D, W, I, I, I, I, I], card: 2, name: 'round 1', note: 'writing the code' },
+  { at: [D, D, D, W, I, I, I, I], card: 3, name: 'round 1', note: 'checks running' },
+  { at: [D, D, D, D, W, I, I, I], card: 4, name: 'round 1', note: 'in review' },
+  { at: [D, D, D, D, B, I, I, I], loop: 1, card: 4, name: 'round 1', note: 'changes requested', tone: BACK },
+  { at: [D, D, W, I, I, I, I, I], card: 2, name: 'round 2', note: 'fixing what was found' },
+  { at: [D, D, D, W, I, I, I, I], card: 3, name: 'round 2', note: 'checks running' },
+  { at: [D, D, D, D, W, I, I, I], card: 4, name: 'round 2', note: 'in review' },
+  { at: [D, D, D, D, D, W, I, I], card: 5, name: 'paused', note: 'a question for you, on your phone', tone: ASK },
+  { at: [D, D, D, D, D, D, I, I], card: 5, name: 'pull request', note: 'merged when green', tone: OK },
+  { at: [D, D, D, D, D, D, W, I], card: 6, name: 'task', note: 'closed; kept in the Log', tone: OK },
+  { at: [D, D, D, D, D, D, D, W], card: 7, name: 'brain', note: 'reading the run' },
+  { at: [D, D, D, D, D, D, D, D], card: 7, name: 'brain', note: 'a proposal for the next plan', tone: OK }
 ]
 
 /** Keep the first visit to each station for the scroll diagram. */
@@ -79,7 +106,7 @@ function LoopArc({ loop }: { loop: (typeof LOOPS)[number] }) {
   return (
     <div
       aria-hidden
-      className='absolute -top-16 h-16 max-sm:hidden'
+      className={cn('absolute max-sm:hidden', 'high' in loop ? '-top-28 h-28' : '-top-16 h-16')}
       style={{ left: centre(loop.to), width: `${((loop.from - loop.to) / AGENTS.length) * 100}%` }}
     >
       <div className='absolute inset-0 rounded-t-2xl border-x border-t border-dashed border-input' />
@@ -112,7 +139,7 @@ export function ShippingDetail({ progress = 0 }: { progress?: number }) {
       <ShowcaseTint value={{}}>
         <div className='relative flex flex-col items-center rounded-xl bg-card px-6 pt-6 pb-5 max-sm:px-4 max-sm:pt-4'>
           {/* Every stage measures the same header slot, including on narrow screens. */}
-          <div className='mb-24 grid w-full max-sm:mb-6'>
+          <div className='mb-36 grid w-full max-sm:mb-6'>
             {STAGES.map((entry) => (
               <div
                 key={entry.n}
@@ -156,7 +183,7 @@ export function ShippingDetail({ progress = 0 }: { progress?: number }) {
             {LOOPS.map((loop) => (
               <LoopArc key={loop.words} loop={loop} />
             ))}
-            <ol className='relative m-0 grid list-none grid-cols-7 p-0'>
+            <ol className='relative m-0 grid list-none grid-cols-8 p-0'>
               {AGENTS.map((agent, i) => {
                 const at = frame.at[i] ?? 'idle'
                 const inStage = i >= stage.from && i <= stage.to
@@ -167,12 +194,13 @@ export function ShippingDetail({ progress = 0 }: { progress?: number }) {
                     aria-label={agent.name}
                     className='relative flex justify-center px-1 text-center'
                   >
-                    <span className='flex max-sm:scale-[0.6]'>
+                    {/* the tile a step smaller, scaled about its slot's middle, which is the wire, so a tall tile keeps its foot */}
+                    <span className='flex scale-80 max-sm:scale-[0.6]'>
                       <StationTile station={agent} at={at} size='lg' dim={!inStage} />
                     </span>
                     <span
                       className={cn(
-                        'absolute inset-x-0 top-full mt-2.5 flex flex-col items-center gap-1 transition-opacity duration-500 max-sm:hidden',
+                        'absolute inset-x-0 top-full mt-1 flex flex-col items-center gap-1 transition-opacity duration-500 max-sm:hidden',
                         !inStage && 'opacity-45'
                       )}
                     >

@@ -171,7 +171,7 @@ export function PreviewMenuPanel({ entry }: { entry: PreviewMenuEntry }) {
 }
 
 // How long the panel's content takes to cross-fade from one row's to the next.
-const CROSS_FADE_MS = 300
+const CROSS_FADE_MS = 150
 
 /** One row's content in the panel: fading in while it is the pointed-at row's, fading out once it is not. */
 function PreviewMenuContent({ entry, leaving }: { entry: PreviewMenuEntry; leaving: boolean }) {
@@ -179,7 +179,7 @@ function PreviewMenuContent({ entry, leaving }: { entry: PreviewMenuEntry; leavi
   return (
     <span
       className={cn(
-        'col-start-1 row-start-1 flex min-h-0 flex-col justify-between gap-2 duration-300 ease-out motion-reduce:animate-none motion-reduce:transition-none',
+        'col-start-1 row-start-1 flex min-h-0 flex-col justify-between gap-2 duration-150 ease-out motion-reduce:animate-none motion-reduce:transition-none',
         leaving ? 'pointer-events-none opacity-0 transition-opacity' : 'animate-in fade-in'
       )}
     >

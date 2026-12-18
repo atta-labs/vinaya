@@ -1,28 +1,22 @@
 'use client'
 
-import { cn, Frame, Text } from '@vinaya/ui'
-import { BrandIcon } from '@/process/components/BrandIcon'
-import { toneBg } from '@/process/tone'
-import { Check, ChevronDown, FileText, GitMerge, GitPullRequest, Undo2 } from 'lucide-react'
+import { cn, Frame, Heading, Text } from '@vinaya/ui'
 import type { ReactNode } from 'react'
-import { iconForName } from '../../_components/icons/registry'
+import { toneBg } from '@/process/tone'
+import { Check, ChevronDown, GitMerge, Redo2, Undo2 } from 'lucide-react'
 import { type At, type Station, StationTile } from '../../_components/hero-canvas/product-showcase/HarnessShot'
-import { AGENTS, SHIPPING_FRAMES } from '../../_components/hero-canvas/product-showcase/ShippingDetail'
+import { AGENTS, ASK, SHIPPING_FRAMES } from '../../_components/hero-canvas/product-showcase/ShippingDetail'
 
 /* Shipping on the landing, as two cards, one over the other. Behind, on the left, the three stages, lighting as the
-   scroll runs. In front, on the right, the stage under way: its agents as a flow, the run of the harness page's
-   Shipping playing across them, a way back lit while it is taken. `progress` (0 to 1, the stages' own) picks the stage and the moment in
-   it; undefined shows the run finished. */
+   scroll runs, the last joined back to the first. In front, on the right, the stage under way in a few big words, its
+   agents as a flow, the run playing across them, and the one outcome it ends on. `progress` (0 to 1, the stages' own)
+   picks the stage and the moment in it; undefined shows the run finished. The detail (the checks, the reviews, the
+   pause, the Brain's findings) is the harness page's. */
 
-/** Where each stage starts on `progress`: the stages' steps light at these points (ProcessSteps.tsx). */
+/** Where each stage starts on `progress`: the stages' steps light at these points (ProcessSteps.tsx fills its line
+ * from 0.06 over 0.8, lighting each of the three steps as the fill reaches it). */
 const STARTS = [0, 0.46, 0.86] as const
-
-const TRANCHE_ARCHIVIST: Station = {
-  key: 'tranche-archivist',
-  name: 'Tranche archivist',
-  does: 'archives the release',
-  icons: [iconForName('Archivist')]
-}
+const LAST = STARTS.length - 1
 
 type Moment = { at: readonly At[]; back: boolean }
 
@@ -38,15 +32,15 @@ const STAGES: readonly {
     run: SHIPPING_FRAMES.slice(0, 5).map((f) => ({ at: f.at.slice(0, 2), back: f.loop === 0 }))
   },
   {
+    // built, reviewed and merged: the pause for a question is the harness page's, not the landing's
     agents: AGENTS.slice(2, 6),
     loop: { from: 2, to: 0, words: 'dev review loop' },
-    run: SHIPPING_FRAMES.slice(5, 13).map((f) => ({
-      at: f.at.slice(2, 6),
-      back: f.loop === 1
-    }))
+    run: SHIPPING_FRAMES.slice(5, 14)
+      .filter((f) => f.tone !== ASK)
+      .map((f) => ({ at: f.at.slice(2, 6), back: f.loop === 1 }))
   },
   {
-    agents: [AGENTS[6] as Station, TRANCHE_ARCHIVIST],
+    agents: AGENTS.slice(6, 8),
     run: [
       { at: ['working', 'idle'], back: false },
       { at: ['done', 'working'], back: false },
@@ -57,10 +51,13 @@ const STAGES: readonly {
 
 /** The stage under way and how far into it, from the stages' `progress`. */
 function place(progress: number | undefined) {
-  if (progress === undefined) return { stage: 2, t: 1 }
-  const stage = progress >= STARTS[2] ? 2 : progress >= STARTS[1] ? 1 : 0
+  if (progress === undefined) return { stage: LAST, t: 1 }
+  const stage = Math.max(
+    0,
+    STARTS.findLastIndex((start) => progress >= start)
+  )
   const from = STARTS[stage] ?? 0
-  const to = stage === 2 ? 1 : (STARTS[stage + 1] ?? 1)
+  const to = stage === LAST ? 1 : (STARTS[stage + 1] ?? 1)
   return { stage, t: Math.min(Math.max((progress - from) / (to - from), 0), 1) }
 }
 
@@ -129,198 +126,47 @@ function Flow({ stage, t }: { stage: number; t: number }) {
   )
 }
 
-/** Each stage in a few words, over its agents. */
-const SAYS = ['Plan and create the tasks', 'Get the job done', 'Close and learn'] as const
-
-/** A few lines of the run's log for each stage, shown as far as the stage has gone. */
-const LOG = [
-  ['plan drafted · {n} tasks', 'plan review · sent back', 'plan approved', '{n} issues created'],
-  ['round 1 · checks passed', 'review · changes requested', 'round 2 · approved', 'pull request opened'],
-  ['merged', '{n} issues closed', 'retrospective written']
+/** The one outcome each stage ends on, lit once it is reached; the last one closes the cycle. */
+const OUTCOME = [
+  { icon: Check, words: 'Approved by you' },
+  { icon: GitMerge, words: 'Merged' },
+  { icon: Redo2, words: 'every run improves the next' }
 ] as const
 
-/** The task the plan makes from each spec doc of the release the product card hands over, by the doc's name. */
-const TASK_FOR: Record<string, string> = {
-  Ledger: 'A ledger entry per charge',
-  Refunds: 'Full refunds',
-  'Mobile pay': 'Apple and Google Pay',
-  'Charge once': 'No double charges',
-  'Fraud checks': 'Hold risky payments',
-  'Web checkout': 'One-page checkout'
-}
-
 export type Release = { release: string; specs: readonly string[] }
-
-function Box({
-  name,
-  icon,
-  wide = false,
-  className,
-  children
-}: {
-  name: string
-  icon?: ReactNode
-  wide?: boolean
-  className?: string
-  children: ReactNode
-}) {
-  return (
-    <div
-      className={cn(
-        wide ? 'flex-[3]' : 'flex-[2]',
-        'flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-background/60',
-        className
-      )}
-    >
-      <div className='flex items-center gap-2 border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground'>
-        {icon}
-        {name}
-      </div>
-      <div className='flex flex-col gap-0.5 p-3 font-mono text-xs leading-4 sm:gap-1 sm:leading-normal'>{children}</div>
-    </div>
-  )
-}
-
-/** The release's tasks as a table of GitHub Issues, one to a spec doc: `shown` of them listed, the first `closed` of
- * them closed; `retro` adds the retrospective once written. */
-function Tasks({
-  release,
-  shown,
-  closed,
-  retro = false
-}: {
-  release: Release
-  shown: number
-  closed: number
-  retro?: boolean
-}) {
-  return (
-    <Box wide name={`${release.release} · tasks`} icon={<BrandIcon brand='github' className='size-3.5' />}>
-      {release.specs.map((spec, i) => (
-        <span
-          key={spec}
-          className={cn(
-            'flex items-center gap-2 transition-opacity duration-300',
-            i < shown ? 'opacity-100' : 'opacity-0'
-          )}
-        >
-          <span
-            className={cn(
-              'flex size-3.5 shrink-0 items-center justify-center rounded-full border',
-              i < closed ? 'border-success bg-success text-background' : 'border-muted-foreground'
-            )}
-          >
-            {i < closed && <Check className='size-2.5' strokeWidth={3} />}
-          </span>
-          <span className='w-4 shrink-0 text-muted-foreground'>{i + 1}</span>
-          <span
-            className={cn(
-              'min-w-0 flex-1 truncate',
-              i < closed ? 'text-muted-foreground line-through' : 'text-foreground'
-            )}
-          >
-            {TASK_FOR[spec] ?? spec}
-          </span>
-          <span className='shrink-0 text-muted-foreground max-sm:hidden'>{spec}</span>
-        </span>
-      ))}
-      {retro && (
-        <span className='flex items-center gap-2 text-success'>
-          <FileText aria-hidden className='size-3.5' />
-          retrospective.md
-        </span>
-      )}
-    </Box>
-  )
-}
-
-/** The first task's pull request on GitHub, as far as the run has gone (`t`): its checks, then its two reviews, then
- * merged, by you. */
-function PullRequest({ title, t }: { title: string; t: number }) {
-  // round 1 sent back, round 2 through: as many rows as the task list, so the box is full in every stage
-  const rows = [
-    { text: 'round 1 · changes requested', at: 0.3, back: true },
-    { text: 'round 2 · checks passed', at: 0.6, back: false },
-    { text: 'code review approved', at: 0.7, back: false },
-    { text: 'security review approved', at: 0.75, back: false }
-  ]
-  const merged = t >= 0.85
-  const Icon = merged ? GitMerge : GitPullRequest
-  return (
-    <Box wide name='pull request' icon={<BrandIcon brand='github' className='size-3.5' />}>
-      <span className='flex items-center gap-2 text-foreground'>
-        <Icon aria-hidden className={cn('size-3.5 shrink-0', merged ? 'text-success' : 'text-muted-foreground')} />
-        <span className='min-w-0 flex-1 truncate'>{title}</span>
-        <span
-          className={cn(
-            'shrink-0 rounded-full border px-2 transition-colors duration-300',
-            merged ? 'border-success text-success' : 'border-border text-muted-foreground'
-          )}
-        >
-          {merged ? 'Merged' : 'Open'}
-        </span>
-      </span>
-      {rows.map((row) => (
-        <span
-          key={row.text}
-          className={cn(
-            'flex items-center gap-2 transition-opacity duration-300',
-            t >= row.at ? 'opacity-100' : 'opacity-30'
-          )}
-        >
-          {row.back ? (
-            <Undo2 aria-hidden className='size-3.5 shrink-0 text-destructive' />
-          ) : (
-            <Check aria-hidden className='size-3.5 shrink-0 text-success' />
-          )}
-          <span className='text-muted-foreground'>{row.text}</span>
-        </span>
-      ))}
-      <span className={cn('text-success transition-opacity duration-300', merged ? 'opacity-100' : 'opacity-0')}>
-        merged by you
-      </span>
-    </Box>
-  )
-}
-
-function Terminal({ lines }: { lines: readonly string[] }) {
-  return (
-    // a phone has room for one box under the agents: the log gives way to what the stage leaves
-    <Box name='terminal' className='max-sm:hidden'>
-      {lines.map((line) => (
-        <span key={line} className='text-muted-foreground'>
-          <span className='text-success'>›</span> {line}
-        </span>
-      ))}
-    </Box>
-  )
-}
 
 export function ShippingStages({
   steps,
   names,
-  progress,
-  release
+  progress
 }: {
   steps: ReactNode
-  /** the stages' names and lines: on a phone the card behind shows only the one under way */
-  names: readonly { title: string; line: string }[]
+  /** the stages' names: on a phone the card behind shows only the one under way */
+  names: readonly { title: string }[]
   progress?: number
-  /** the release the product card hands over: its spec docs become the tasks */
-  release: Release
 }) {
   const { stage, t } = place(progress)
-  const n = release.specs.length
-  const log = (LOG[stage] ?? LOG[0]).map((line) => line.replace('{n}', String(n)))
-  const lines = log.slice(0, Math.max(1, Math.ceil(t * log.length)))
+  const outcome = OUTCOME[stage] ?? OUTCOME[0]
+  const reached = t >= 0.8
+  const Icon = outcome.icon
   return (
-    <div className='relative flex flex-1 flex-col gap-4 sm:block'>
+    <div className='relative flex flex-1 flex-col gap-4 sm:flex-row sm:items-center'>
       {/* behind: the stages, centred on the height, in a frame's band (`Frame`), its card borderless */}
       <Frame className='sm:absolute sm:top-1/2 sm:left-0 sm:w-80 sm:-translate-y-1/2'>
-        <div className='rounded-xl bg-card p-4 sm:p-5'>
-          <div className='max-sm:hidden'>{steps}</div>
-          {/* a phone has room for one: the stage under way, its number, name and line */}
-          <div className='flex items-start gap-3 sm:hidden'>
+        <div className='rounded-xl bg-card p-4 sm:p-5 sm:pl-8'>
+          {/* the steps, and on their left the way back from the last one to the first */}
+          <div className='relative max-sm:hidden'>
+            <span
+              aria-hidden
+              className={cn(
+                'absolute top-4.5 -left-4 h-48 w-4 rounded-l-xl border-y border-l border-dashed transition-colors duration-500',
+                stage === LAST && reached ? 'border-success' : 'border-input'
+              )}
+            />
+            {steps}
+          </div>
+          {/* a phone has room for one: the stage under way, its number and name */}
+          <div className='flex items-center justify-center gap-3 sm:hidden'>
             <span
               className={cn(
                 'flex size-8 shrink-0 items-center justify-center rounded-full font-mono text-sm text-background',
@@ -329,35 +175,29 @@ export function ShippingStages({
             >
               {stage + 1}
             </span>
-            <div className='flex min-w-0 flex-col gap-0.5'>
-              <Text size='md' weight='medium'>
-                {names[stage]?.title}
-              </Text>
-              {/* always two lines tall, so the card keeps one height from stage to stage */}
-              <Text size='sm' tone='muted' className='line-clamp-2 min-h-10'>
-                {names[stage]?.line}
-              </Text>
-            </div>
+            <Text size='md' weight='medium'>
+              {names[stage]?.title}
+            </Text>
           </div>
         </div>
       </Frame>
-      {/* in front: the stage under way, the full height, in the same band, which cuts it off from the card behind: its
-          words, its agents, then what it leaves and its log */}
-      <Frame className='relative z-10 sm:ml-64 sm:h-full'>
-        <div className='flex h-full flex-col justify-center gap-5 rounded-xl bg-card p-5'>
-          <Text size='lg' weight='medium' className='text-center'>
-            {SAYS[stage]}
-          </Text>
+      {/* in front: the stage under way, as tall as what it holds, centred on the height, in the same band, which cuts
+          it off from the card behind: its words, its agents, then the one outcome it ends on */}
+      <Frame className='relative z-10 sm:ml-72 sm:flex-1'>
+        <div className='flex flex-col items-center justify-center gap-5 rounded-xl bg-card px-5 py-6'>
+          <Heading level={3} variant='subtitle' size='xl' className='m-0 text-center'>
+            {names[stage]?.title}
+          </Heading>
           <Flow stage={stage} t={t} />
-          <div className='flex h-[11.25rem] gap-3 max-sm:flex-col sm:h-48'>
-            {/* the run's log first, then what it leaves */}
-            <Terminal lines={lines} />
-            {stage === 0 && <Tasks release={release} shown={Math.round(t * n)} closed={0} />}
-            {stage === 1 && <PullRequest title={TASK_FOR[release.specs[0] ?? ''] ?? 'the first task'} t={t} />}
-            {stage === 2 && (
-              <Tasks release={release} shown={n} closed={Math.round(Math.min(t * 1.5, 1) * n)} retro={t > 0.75} />
+          <span
+            className={cn(
+              'inline-flex items-center gap-2 rounded-full border px-3 py-1 text-sm transition-colors duration-500',
+              reached ? 'border-success bg-success/10 text-success' : 'border-border text-muted-foreground'
             )}
-          </div>
+          >
+            <Icon aria-hidden className='size-3.5' />
+            {outcome.words}
+          </span>
         </div>
       </Frame>
     </div>

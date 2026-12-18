@@ -20,9 +20,6 @@
     "apps/vinaya-portal/src/app/(site)/_components/menu-previews.tsx": {
       "arbitrary font size": 1
     },
-    "apps/vinaya-portal/src/app/(site)/brain/_components/SyncScene.tsx": {
-      "arbitrary font size": 8
-    },
     "apps/vinaya-portal/src/app/(site)/docs/(guide)/process/checks/ChecksCatalog.tsx": {
       "arbitrary font size": 1
     },

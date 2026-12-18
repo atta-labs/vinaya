@@ -28,6 +28,7 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
   const rootRef = useRef<HTMLDivElement>(null)
   const heroViewportRef = useRef<HTMLDivElement>(null)
   const veilRef = useRef<HTMLDivElement>(null)
+  const fadeRef = useRef<HTMLDivElement>(null)
   const getLockupNodes = useHeroLockupNodes()
   /* set by the lockup's layout effect, called by the scene's first frame (whichever comes second runs it) */
   const revealLockup = useRef<(() => void) | null>(null)
@@ -42,6 +43,7 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
     let scene: { dispose: () => void } | undefined
     const shown = () => {
       sceneShown.current = true
+      if (fadeRef.current) fadeRef.current.dataset.on = 'on'
       if (veilRef.current) veilRef.current.dataset.on = 'on'
       revealLockup.current?.()
     }
@@ -160,7 +162,14 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
         >
           {/* Covers the whole viewport box from y = 0, so the fabric runs under the transparent top bar to the very
               top edge. The image's downward nudge is the timeline's `frameShiftRem`, applied inside the render. */}
-          <canvas ref={canvasRef} className='absolute inset-0 z-0 block h-full w-full' />
+          {/* the whole scene fades in once its first frame is painted, never popping in */}
+          <div
+            ref={fadeRef}
+            data-on='off'
+            className='absolute inset-0 z-0 opacity-0 transition-opacity duration-1600 ease-out data-[on=on]:opacity-100 motion-reduce:opacity-100'
+          >
+            <canvas ref={canvasRef} className='absolute inset-0 block h-full w-full' />
+          </div>
 
           {/* a timeline whose harness stands built from the first frame brings it in with one fade: a veil of the
               page's own background over the middle of the scene, lifted once the scene has painted, so the stars

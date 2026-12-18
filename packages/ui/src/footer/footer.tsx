@@ -36,6 +36,11 @@ export interface FooterProps {
    * its foot on each side.
    */
   variant?: 'bands' | 'card'
+  /**
+   * A small extra, such as a theme switch: in a `card` footer it sits on the middle of the frame's top band, in a
+   * `bands` footer beside the attribution.
+   */
+  aside?: React.ReactNode
 }
 
 const PRODUCT_NAMES: Record<ProductId, string> = {
@@ -55,7 +60,7 @@ const MARKS: Record<ProductId, MarkComponent> = {
   vinaya: VinayaMark
 }
 
-export function Footer({ product, tagline, links = [], logo, map, variant = 'bands' }: FooterProps) {
+export function Footer({ product, tagline, links = [], logo, map, variant = 'bands', aside }: FooterProps) {
   const Mark = MARKS[product]
   const currentYear = new Date().getFullYear()
   const card = variant === 'card'
@@ -71,10 +76,10 @@ export function Footer({ product, tagline, links = [], logo, map, variant = 'ban
           <div className='mx-auto max-w-5xl'>{map}</div>
         </div>
       )}
-      <div className={cn(card && 'relative bg-background px-8 pt-16 pb-3 sm:pb-4 lg:px-12 lg:pt-20')}>
+      <div className={cn(card && 'relative bg-background px-8 pt-16 pb-2 lg:px-12 lg:pt-20')}>
         {/* the frame's foot: a strip of its colour along the page's bottom edge, from side to side */}
-        {card && <div aria-hidden className='absolute inset-x-0 bottom-0 h-3 bg-secondary sm:h-4' />}
-        <FrameOrNot card={card}>
+        {card && <div aria-hidden className='absolute inset-x-0 bottom-0 h-2 bg-secondary' />}
+        <FrameOrNot card={card} notch={aside}>
           {map && card && (
             <div className='relative overflow-hidden rounded-xl bg-background px-6 py-12 text-foreground lg:py-16'>
               <ShowcaseLight light='top-left' />
@@ -131,9 +136,12 @@ export function Footer({ product, tagline, links = [], logo, map, variant = 'ban
 
               {/* Row 3 — Attribution + copyright */}
               <div className='flex items-end justify-between'>
-                <Text italic as='span' size='xs' className='text-current/50'>
-                  An AttaLabs product
-                </Text>
+                <div className='flex items-center gap-3'>
+                  <Text italic as='span' size='xs' className='text-current/50'>
+                    An AttaLabs product
+                  </Text>
+                  {!card && aside}
+                </div>
                 <Text as='div' size='xs' leading='tight' className='flex flex-col items-end gap-1'>
                   <Text as='span' size='xs' className='text-current/50'>
                     © {currentYear} AttaLabs ·{' '}
@@ -168,11 +176,15 @@ export function Footer({ product, tagline, links = [], logo, map, variant = 'ban
 }
 
 /** A `card` footer's grounded frame round its two cards; a `bands` footer's rows stand on the page as they are. */
-function FrameOrNot({ card, children }: { card: boolean; children: React.ReactNode }) {
+function FrameOrNot({ card, notch, children }: { card: boolean; notch?: React.ReactNode; children: React.ReactNode }) {
   if (!card) return <>{children}</>
   return (
-    <Frame grounded className='flex flex-col'>
-      {children}
-    </Frame>
+    <div className='relative'>
+      <Frame grounded className='flex flex-col'>
+        {children}
+      </Frame>
+      {/* the notch: centred on the frame's top band, in its middle */}
+      {notch && <div className='absolute top-1 left-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2'>{notch}</div>}
+    </div>
   )
 }

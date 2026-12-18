@@ -1,5 +1,6 @@
+import type { CMSTheme } from '@vinaya/cms'
 import type * as React from 'react'
-import { Logo } from '../components'
+import { Logo, ThemeSwitch } from '../components'
 import { NextLink } from '../lib/next-link'
 import { Footer } from './footer'
 
@@ -22,19 +23,30 @@ export interface VinayaFooterProps {
   map?: React.ReactNode
   /** `card`: the footer bar as a card in a rounded frame (`Footer`'s `card` variant). Defaults to `bands`. */
   variant?: 'bands' | 'card'
+  /** The themes a visitor may switch the page to: a single nameless hexagon, unfolding into a row. */
+  themes?: CMSTheme[]
 }
 
 /**
  * The one Vinaya footer: the CMS logo lockup with "Development Intelligence", and the top bar's menus in its order
  * (the harness, the Brain, the docs) then npm. Every Vinaya web app renders this, so they show the same footer.
  */
-export function VinayaFooter({ logoUrl, logoMarkup, siteUrl = '', brainHref, map, variant }: VinayaFooterProps) {
+export function VinayaFooter({
+  logoUrl,
+  logoMarkup,
+  siteUrl = '',
+  brainHref,
+  map,
+  variant,
+  themes
+}: VinayaFooterProps) {
   const external = siteUrl !== ''
   return (
     <Footer
       product='vinaya'
       variant={variant}
       map={map}
+      aside={themes && themes.length > 1 ? <ThemeSwitch themes={themes} /> : undefined}
       logo={
         <NextLink href={siteUrl || '/'} variant='unstyled' className='flex items-center gap-2'>
           <Logo

@@ -3,6 +3,8 @@
    the scroll-driven default the hero's components fall back to. Class strings live here, in a .ts file, so Tailwind's
    scan generates them. */
 export type HeroTimeline = {
+  /** the figure the floating energy draws: the landing's loose streams, or the harness's halo of circles */
+  particles?: 'streams' | 'halo'
   /* the track's height (the hero is sticky inside it) */
   trackClass: string
   /* where the line of what Vinaya does sits on the track */
@@ -119,6 +121,7 @@ export const SELF_PLAYING_TIMELINE: HeroTimeline = {
    words. It paints its own background and scrolls away with the page. */
 export const HARNESS_TIMELINE: HeroTimeline = {
   ...SELF_PLAYING_TIMELINE,
+  particles: 'halo',
   riseSeconds: 0,
   riseAt: 0,
   autoSeconds: 6,

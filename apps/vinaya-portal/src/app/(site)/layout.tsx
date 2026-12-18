@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { getLogoMarkup } from '@vinaya/cms/logo'
-import { getPortalCms } from '@/lib/portal-cms'
+import { getPortalCms, getPortalThemes } from '@/lib/portal-cms'
 import { Logo, NextLink, VinayaFooter } from '@vinaya/ui'
 import { TopBar } from '@/ui/topbar'
 import { DocsChromeProvider } from './_components/DocsChrome'
@@ -32,7 +32,7 @@ const TOPBAR_CHROME_CLASS =
   'transform-gpu border-transparent bg-background/90 backdrop-blur-md [[data-bare=true]_&]:bg-transparent [[data-bare=true]_&]:shadow-none [[data-bare=true]_&]:backdrop-blur-none'
 
 export default async function SiteLayout({ children }: { children: ReactNode }) {
-  const { branding } = await getPortalCms()
+  const [{ branding }, themes] = await Promise.all([getPortalCms(), getPortalThemes()])
   const logoUrl = branding?.logoSolidDark?.url ?? branding?.logoSolidLight?.url ?? null
   const logoMarkup = await getLogoMarkup(branding)
 
@@ -57,7 +57,14 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
 
   const renderFooter = (map?: ReactNode) => (
     <div className='[&>footer]:border-t-0'>
-      <VinayaFooter variant='card' logoUrl={logoUrl} logoMarkup={logoMarkup} brainHref={STUDIO_HREF} map={map} />
+      <VinayaFooter
+        variant='card'
+        logoUrl={logoUrl}
+        logoMarkup={logoMarkup}
+        brainHref={STUDIO_HREF}
+        map={map}
+        themes={themes}
+      />
     </div>
   )
 

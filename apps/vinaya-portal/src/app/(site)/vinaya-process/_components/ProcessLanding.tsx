@@ -5,7 +5,17 @@ import { ArrowDown, ArrowUpRight, FileText } from 'lucide-react'
 import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import type { Tone } from '@/process/types'
-import { easeInOutQuad, progressBetween, cn, Frame, Heading, NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
+import {
+  easeInOutQuad,
+  progressBetween,
+  cn,
+  FadeSwap,
+  Frame,
+  Heading,
+  NextLink,
+  ShowcaseHeading,
+  Text
+} from '@vinaya/ui'
 import { useInView } from 'motion/react'
 import { useReducedMotion } from '../../_components/landing/LandingInteractions'
 import { AuraGlow } from '../../_components/AuraGlow'
@@ -34,7 +44,7 @@ const RELEASES = {
     specs: ['Ledger', 'Refunds', 'Mobile pay', 'Charge once', 'Fraud checks', 'Web checkout']
   },
   next: {
-    chip: 'Planned example: Brain proposal accepted',
+    chip: 'Brain proposal accepted',
     release: 'Checkout v2.1',
     specs: ['Partial refunds', 'Ledger exports', 'Mobile pay retries', 'Refund webhooks', 'Fraud rules']
   }
@@ -64,7 +74,7 @@ function SpecSheet({ name, written = true }: { name: SpecName; written?: boolean
   return (
     <li
       className={cn(
-        'relative flex min-w-0 flex-col gap-1.5 rounded-xl bg-background p-3 [clip-path:polygon(0_0,calc(100%-1rem)_0,100%_1rem,100%_100%,0_100%)]',
+        'relative flex min-w-0 flex-col gap-1 rounded-lg bg-background p-2.5 [clip-path:polygon(0_0,calc(100%-1rem)_0,100%_1rem,100%_100%,0_100%)]',
         // written in: it drops into place as the next page of the definition, its body lines drawn after it
         'transition-[opacity,translate] duration-200 ease-out motion-reduce:transition-none',
         written ? 'translate-y-0 opacity-100' : '-translate-y-1 opacity-0'
@@ -73,7 +83,7 @@ function SpecSheet({ name, written = true }: { name: SpecName; written?: boolean
       {/* the page's folded corner */}
       <span aria-hidden className='absolute top-0 right-0 size-4 rounded-bl-sm bg-muted' />
       {/* three to a row: the icon above the name, so a long name wraps instead of being cut */}
-      <FileText aria-hidden className='size-4 shrink-0 text-ring' strokeWidth={1.5} />
+      <FileText aria-hidden className='size-3.5 shrink-0 text-ring' strokeWidth={1.5} />
       <Text as='span' size='sm' weight='semibold' tone='foreground' leading='tight'>
         {name}
       </Text>
@@ -81,7 +91,7 @@ function SpecSheet({ name, written = true }: { name: SpecName; written?: boolean
         {SPEC_SUMMARIES[name]}
       </Text>
       {/* the rest of the page: lines of text too small to read */}
-      <span aria-hidden className='mt-auto flex flex-col gap-1.5 pt-1'>
+      <span aria-hidden className='mt-auto flex flex-col gap-1 pt-1'>
         {['w-full delay-100', 'w-4/5 delay-150', 'w-3/5 delay-200'].map((line) => (
           // each line typed out after the title, left to right
           <span
@@ -99,22 +109,9 @@ function SpecSheet({ name, written = true }: { name: SpecName; written?: boolean
 }
 
 const VINAYA_STAGES = [
-  {
-    tone: TONE.think,
-    title: 'Thinking',
-    line: 'The plan is drafted, reviewed and approved.'
-  },
-  {
-    tone: TONE.exec,
-    title: 'Executing',
-    line: 'Each task is built, checked and reviewed until it is ready for you to merge.'
-  },
-  { tone: TONE.retro, title: 'Retrospecting', line: 'After you merge, the task is closed and archived.' },
-  {
-    tone: TONE.hot,
-    title: 'Self-improving',
-    line: 'Planned: Vinaya Brain learns and proposes changes.'
-  }
+  { tone: TONE.think, title: 'You approve a plan' },
+  { tone: TONE.exec, title: 'Built, reviewed, merged' },
+  { tone: TONE.hot, title: 'The Brain learns' }
 ] as const
 
 // The two panels' own titles, large enough to read from across the room.
@@ -123,7 +120,7 @@ const VINAYA_STAGES = [
 const PANEL_W = 'w-72 shrink-0 sm:w-96 lg:w-112'
 const GAP_W = 'w-44 shrink-0 lg:w-56'
 // Shipping with its agents' flow beside its stages: wider, for the two side by side
-const WIDE_PANEL_W = 'w-72 shrink-0 sm:w-[40rem] lg:w-[58rem]'
+const WIDE_PANEL_W = 'w-72 shrink-0 sm:w-[40rem] lg:w-[50rem]'
 
 export function ProductPanel({ release, progress }: { release: keyof typeof RELEASES; progress?: number }) {
   const definition = RELEASES[release]
@@ -151,14 +148,14 @@ export function ProductPanel({ release, progress }: { release: keyof typeof RELE
   return (
     // in a frame's band, as the stage cards beside it are; the card needs no border of its own
     <Frame className='flex flex-1 flex-col'>
-      <div className='flex flex-1 flex-col gap-4 rounded-xl bg-card p-4 sm:p-5'>
+      <div className='flex flex-1 flex-col gap-3 rounded-xl bg-card p-4'>
         <div className='flex items-center justify-between gap-4'>
           <Heading level={3} weight='medium' variant='subtitle'>
             Product
           </Heading>
-          <span role='img' aria-label='Linear and Jira' className='flex items-center gap-2.5 text-ring'>
-            <BrandIcon brand='linear' className='size-5' />
-            <BrandIcon brand='jira' className='size-5' />
+          <span role='img' aria-label='Linear and Jira' className='flex items-center gap-2 text-ring'>
+            <BrandIcon brand='linear' className='size-4' />
+            <BrandIcon brand='jira' className='size-4' />
           </span>
         </div>
         <div className='flex flex-col gap-1'>
@@ -168,7 +165,7 @@ export function ProductPanel({ release, progress }: { release: keyof typeof RELE
           <Heading level={4} variant='subtitle' weight='semibold'>
             {definition.release}
           </Heading>
-          <Text as='p' size='xs' tone={release === 'next' ? 'muted' : 'success'} className='m-0 mt-1'>
+          <Text as='p' size='xs' tone='success' className='m-0 mt-1'>
             {definition.chip}
           </Text>
         </div>
@@ -177,7 +174,7 @@ export function ProductPanel({ release, progress }: { release: keyof typeof RELE
           <ul
             ref={place}
             aria-label='Specification documents'
-            className='m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-3'
+            className='m-0 grid list-none grid-cols-2 gap-1.5 p-0 sm:grid-cols-3'
           >
             {definition.specs.map((spec, i) => (
               <SpecSheet key={spec} name={spec} written={i < written} />
@@ -194,7 +191,6 @@ function LandingWorkflow({ progress, stages }: { progress?: number; stages: numb
   return (
     <ShippingStages
       progress={progress}
-      release={RELEASES.first}
       names={names}
       steps={
         <ProcessSteps
@@ -286,12 +282,17 @@ export function TwoWorlds({
   stages = VINAYA_STAGES.length,
   id,
   docs,
+  docsLabel = 'Read the docs',
   shade = false,
   fadeToSky = false,
   renderMiddle,
-  words
+  words,
+  captions
 }: {
   stages?: number
+  /** One plain sentence for each part of the animation (the first panel, Vinaya, the next panel), shown under the
+   * title in place of the fixed line while that part is on screen. */
+  captions?: readonly [string, string, string]
   id?: string
   /** Renders the middle panel with normalized scroll progress, or undefined for the static layout. */
   renderMiddle?: (progress?: number) => ReactNode
@@ -303,6 +304,8 @@ export function TwoWorlds({
   fadeToSky?: boolean
   /** The docs page its head links to, at the end of its line. */
   docs?: string
+  /** The words of that link, when it is not the docs. */
+  docsLabel?: string
 }) {
   const ref = useRef<HTMLElement>(null)
   const reduced = useReducedMotion()
@@ -318,6 +321,9 @@ export function TwoWorlds({
   // The panels' own steps re-render, but only while a panel is alone on screen: their values never change while the
   // camera moves between panels.
   const [panels, setPanels] = useState({ first: 0, vinaya: 0, next: 0 })
+  // Which part of the animation is on screen, for its caption: each part owns the scroll up to halfway along the line
+  // that leaves it.
+  const [part, setPart] = useState(0)
 
   // Every frame of scroll, without a React render: the camera (the track's position), the two lines' energy and labels.
   const frame = useCallback(
@@ -342,6 +348,7 @@ export function TwoWorlds({
         vinaya: progressBetween(p, 0.3, 0.58),
         next: progressBetween(p, 0.8, 0.95)
       }
+      setPart(p < 0.21 ? 0 : p < 0.71 ? 1 : 2)
       setPanels((previous) =>
         previous.first === next.first && previous.vinaya === next.vinaya && previous.next === next.next
           ? previous
@@ -357,18 +364,25 @@ export function TwoWorlds({
   // heading, with the docs link, when there is one, under the line.
   const line =
     words?.line ??
-    `Your team decides what to build, and Vinaya takes it to merge in ${stages === 3 ? 'three' : 'four'} stages, each one written to the Log.`
+    `Your team decides what to build. Vinaya takes it to merged code in ${stages === 3 ? 'three' : 'four'} stages, each one written to the Log.`
+  const caption = captions && !reduced && (
+    <FadeSwap swapKey={part} className='mt-4 text-center lg:mt-6'>
+      <Heading level={3} weight='normal' variant='title' tone='muted' className='m-0'>
+        {captions[part]}
+      </Heading>
+    </FadeSwap>
+  )
   const intro = (
     <div className={cn(WRAP, 'pt-6')}>
       <ShowcaseHeading
         id={`${id ?? 'life-cycle'}-title`}
         title={words?.title ?? 'Life cycle'}
         line={
-          docs ? (
+          caption ? undefined : docs ? (
             <>
               {line}{' '}
               <NextLink href={docs} variant='nav' className='inline-flex min-h-11 items-center gap-1.5'>
-                Read the docs <ArrowUpRight aria-hidden className='size-3.5' />
+                {docsLabel} <ArrowUpRight aria-hidden className='size-3.5' />
               </NextLink>
             </>
           ) : (
@@ -376,6 +390,7 @@ export function TwoWorlds({
           )
         }
       />
+      {caption}
     </div>
   )
 
