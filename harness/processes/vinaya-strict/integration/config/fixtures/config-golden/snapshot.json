@@ -829,6 +829,7 @@
           "agent": "claude"
         },
         "factoryMode": true,
+        "scopeBoundary": "record",
         "reviewPolicy": {
           "codeReviewThreshold": "MAJOR",
           "securityThreshold": "HIGH",
@@ -1803,6 +1804,7 @@
                 "agent": "claude"
               },
               "factoryMode": true,
+              "scopeBoundary": "record",
               "reviewPolicy": {
                 "codeReviewThreshold": "MAJOR",
                 "securityThreshold": "HIGH",
