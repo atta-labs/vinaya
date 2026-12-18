@@ -119,6 +119,7 @@ import {
   requiredRead,
   type SendBack,
   startReviewRound,
+  STATE_STEPS,
   type TaskInput,
   withDeveloperContext,
   worktreeHeadOf,
@@ -275,6 +276,12 @@ export interface V2Functions {
     signal?: AbortSignal
     deadlineAt: number
   }) => Promise<ReadyFailureRuling> | ReadyFailureRuling
+  /**
+   * The non-scope ruling that continued the halted run, read from the controller's own pause and resolution records
+   * (never from anything the Developer wrote): `null` when no such ruling continued it; throws when it cannot be read.
+   * The red-CI recheck reads its kind. Absent: no ruling continued the run.
+   */
+  readContinuation?: () => { rulingId: string; kind: string } | null
   /** Fresh read of the controller repository's task ref after the approved gates finish. */
   verifyReadyHead?: () => string | null
   /** Runs the repository's selected tests on `head` as a supervised job, one at a time on a host; never throws. */
@@ -1699,6 +1706,56 @@ async function readRequiredCiStep(
   const poll = gatePollOf(task)
   const wallNow = fns.wallNow ?? (() => Date.now())
   let last = 'no read completed'
+  // A `rerun` ruling that continued the run asks the code host for one rerun of the red head's failed jobs, once per
+  // ruling: a replayed or resumed execution finds the recorded ask, reads CI again and never asks twice. The kind
+  // comes from the controller's own continuation record, never from ruling text.
+  let continuation: { rulingId: string; kind: string } | null | undefined
+  const askedByRuling = (
+    unchanged: UnchangedCiHead,
+    runId: number,
+    redAttempt: number
+  ): 'none' | 'waiting' | 'asked-now' => {
+    if (continuation === undefined) {
+      try {
+        continuation = fns.readContinuation?.() ?? null
+      } catch (err) {
+        continuation = null
+        fns.log?.(
+          `the ruling that continued the run could not be read, so no rerun is asked: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`
+        )
+      }
+    }
+    if (continuation === null || continuation.kind !== 'rerun') return 'none'
+    unchanged.rulingRerun ??= recordedRulingRerun(results, continuation.rulingId) ?? undefined
+    const known = unchanged.rulingRerun
+    if (known !== undefined)
+      return known.refused === undefined &&
+        known.head === owed.head &&
+        known.runId === runId &&
+        redAttempt <= known.attemptBefore
+        ? 'waiting'
+        : 'none'
+    const rulingRerun: RulingRerun = {
+      rulingId: continuation.rulingId,
+      head: owed.head,
+      runId,
+      attemptBefore: redAttempt
+    }
+    unchanged.rulingRerun = rulingRerun
+    try {
+      ;(task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs)(runId)
+    } catch (err) {
+      rulingRerun.refused = err instanceof Error ? err.message.split('\n')[0] : String(err)
+      fns.log?.(
+        `the code host refused to rerun run ${runId} of ${owed.check} on ${owed.head} for ruling ${continuation.rulingId}: ${rulingRerun.refused}; the pause stays`
+      )
+      return 'none'
+    }
+    fns.log?.(
+      `ruling ${continuation.rulingId} asked the code host to rerun run ${runId} of ${owed.check} on ${owed.head}`
+    )
+    return 'asked-now'
+  }
   for (let attempt = 1; attempt <= poll.gatePollMaxAttempts; attempt++) {
     const strict = fns.readRequiredCi!({ ...owed, now: wallNow() }, progress?.observe)
     progress?.result(strict)
@@ -1737,7 +1794,27 @@ async function readRequiredCiStep(
       continue
     }
     if (strict.state === 'red') {
-      if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, strict.failures.map(describeFailure))
+      if (recheck) {
+        const asked = askedByRuling(recheck, strict.runId, redAttempt)
+        if (asked !== 'none') {
+          last =
+            asked === 'waiting'
+              ? `the rerun of run ${strict.runId} the ruling asked from attempt ${redAttempt} is not visible yet; attempt ${redAttempt}'s failure is not its result`
+              : `the ruling's rerun was asked for run ${strict.runId} from attempt ${redAttempt}`
+          if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
+          continue
+        }
+        const refusal = recheck.rulingRerun?.refused
+        return pauseOnUnchangedCiHead(
+          task,
+          results,
+          recheck,
+          strict.failures.map(describeFailure),
+          refusal === undefined
+            ? undefined
+            : `The Developer turn answering a red CI left the head at ${recheck.head}, and the code host refused the rerun the ruling asked for run ${strict.runId} of ${owed.check}: ${refusal}. Failing: ${strict.failures.map(describeFailure).join('; ')}. Rerun the check yourself or fix the runner, then resume.`
+        )
+      }
       const code = strict.failures.filter((failure) => failure.kind === 'code')
       const external = code.length === 0 && strict.failures.every((failure) => failure.kind === 'infrastructure')
       if (external) {
@@ -2201,7 +2278,37 @@ export function conflictRepairFailure(input: {
 }
 
 /** A CI send-back whose Developer turn left the head where it was. */
-type UnchangedCiHead = { sendBack: SendBack; head: string }
+type UnchangedCiHead = {
+  sendBack: SendBack
+  head: string
+  /** The rerun a `rerun` ruling asked for on this head, kept on every record the recheck writes so it is asked once. */
+  rulingRerun?: RulingRerun
+}
+
+/** The one rerun a `rerun` ruling asked of the code host for a red head: asked once per ruling, never again on replay. */
+type RulingRerun = {
+  rulingId: string
+  head: string
+  runId: number
+  /** The run attempt that was red when it was asked; the rerun shows as a later attempt. */
+  attemptBefore: number
+  /** The code host's refusal, when it refused the request. */
+  refused?: string
+}
+
+/** The rerun the ruling `rulingId` already asked for, from the records this run checkpointed; null when none. */
+function recordedRulingRerun(results: Results, rulingId: string): RulingRerun | null {
+  for (const step of STATE_STEPS) {
+    const result = results[step]
+    try {
+      const record = JSON.parse(result && 'stdout' in result ? String(result.stdout) : '') as {
+        rulingRerun?: RulingRerun
+      } | null
+      if (record?.rulingRerun?.rulingId === rulingId) return record.rulingRerun
+    } catch {}
+  }
+  return null
+}
 
 /**
  * The red-CI send-back the Developer turn just validated answered, when that turn left the published head exactly
@@ -2230,7 +2337,7 @@ function unchangedHeadAfterCiSendBack(task: TaskInput, results: Results): Unchan
 function pauseOnUnchangedCiHead(
   task: TaskInput,
   results: Results,
-  { head, sendBack }: UnchangedCiHead,
+  { head, sendBack, rulingRerun }: UnchangedCiHead,
   failingChecks: string[],
   detail = `The Developer turn answering a red CI left the head at ${head}, so reviewing, pushing and reading CI again would judge the same commit. The checks that were red: ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`
 ): { exitCode: number; stdout: string } {
@@ -2243,6 +2350,7 @@ function pauseOnUnchangedCiHead(
       sendBack,
       decision: { type: 'pause', reason: 'infrastructure', detail },
       head,
+      ...(rulingRerun ? { rulingRerun } : {}),
       failingChecks,
       answered: previous?.answered ?? null
     })
