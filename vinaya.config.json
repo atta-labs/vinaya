@@ -5,6 +5,7 @@
   },
   "runner": "vinaya-engine",
   "factoryMode": true,
+  "scopeBoundary": "record",
   "prePush": {
     "alwaysRun": [
       "apps/cli/tests/ci-shards.test.ts",
