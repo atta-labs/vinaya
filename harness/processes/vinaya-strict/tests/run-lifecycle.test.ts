@@ -2063,6 +2063,83 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     expect(found?.number).toBe(82)
   })
 
+  const graphqlRefusal = Object.assign(new Error('gh failed'), {
+    stderr: 'GraphQL: API rate limit already exceeded for user ID 1.'
+  })
+  const restPull = (over: Record<string, unknown>) => ({
+    number: 90,
+    state: 'closed',
+    merged_at: '2026-12-18T00:00:00Z',
+    head: { ref: 'task/issue-7', repo: { full_name: 'bound-owner/bound-repo' } },
+    base: { ref: 'trunk' },
+    ...over
+  })
+
+  test('a GraphQL list refused on the rate limit falls back to the REST list and reads a merged pull request as merged', async () => {
+    const branch = 'task/issue-7'
+    const repository = 'bound-owner/bound-repo'
+    const calls: string[][] = []
+    const found = await readRateLimitBranchPr(branch, repository, new AbortController().signal, async (file, args) => {
+      calls.push([file, ...args])
+      if (args[0] === 'api' && args[3] === `repos/${repository}`) {
+        return { stdout: JSON.stringify({ default_branch: 'trunk' }) }
+      }
+      if (args[0] === 'pr') throw graphqlRefusal
+      return {
+        stdout: JSON.stringify([
+          restPull({ number: 91, base: { ref: 'release' } }),
+          restPull({ number: 92, head: { ref: 'task/issue-7', repo: { full_name: 'fork-owner/bound-repo' } } }),
+          restPull({ number: 93 })
+        ])
+      }
+    })
+    expect(calls[2]?.[4]).toBe(
+      `repos/${repository}/pulls?state=all&per_page=100&head=bound-owner%3Atask%2Fissue-7&base=trunk`
+    )
+    expect(found?.number).toBe(93)
+    expect(found?.state).toBe('MERGED')
+  })
+
+  test('a REST list reads an open pull request as open and an unmerged closed one as closed', async () => {
+    const read = async (pull: Record<string, unknown>) =>
+      readRateLimitBranchPr(
+        'task/issue-7',
+        'bound-owner/bound-repo',
+        new AbortController().signal,
+        async (_f, args) => {
+          if (args[0] === 'api' && args[3] === 'repos/bound-owner/bound-repo') {
+            return { stdout: JSON.stringify({ default_branch: 'trunk' }) }
+          }
+          if (args[0] === 'pr') throw graphqlRefusal
+          return { stdout: JSON.stringify([restPull(pull)]) }
+        }
+      )
+    expect((await read({ state: 'open', merged_at: null }))?.state).toBe('OPEN')
+    expect((await read({ merged_at: null }))?.state).toBe('CLOSED')
+  })
+
+  test('a GraphQL failure that is not a rate limit is not read through REST, and both reads failing throws', async () => {
+    let restReads = 0
+    const failing = (graphql: Error, rest: Error) =>
+      readRateLimitBranchPr(
+        'task/issue-7',
+        'bound-owner/bound-repo',
+        new AbortController().signal,
+        async (_f, args) => {
+          if (args[0] === 'api' && args[3] === 'repos/bound-owner/bound-repo') {
+            return { stdout: JSON.stringify({ default_branch: 'trunk' }) }
+          }
+          if (args[0] === 'pr') throw graphql
+          restReads += 1
+          throw rest
+        }
+      )
+    await expect(failing(new Error('network down'), new Error('unused'))).rejects.toThrow('network down')
+    expect(restReads).toBe(0)
+    await expect(failing(graphqlRefusal, new Error('rest down'))).rejects.toThrow('rest down')
+    expect(restReads).toBe(1)
+  })
+
   const WAIT_TASK = 43
   const WAIT_PR = 430
   const ESCALATION = 'esc-usage'
