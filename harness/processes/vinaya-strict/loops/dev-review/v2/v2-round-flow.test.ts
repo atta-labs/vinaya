@@ -510,6 +510,45 @@ const reporting =
   })
 
 for (const agent of AGENTS) {
+  describe(`a widen-only request (${agent})`, () => {
+    const widening = (question: string) => ({
+      turnResult: {
+        schemaVersion: 1,
+        status: 'needs_ruling',
+        summary: 's',
+        rulingRequest: { question, decisions: ['widen_surface'] },
+        sourceUses: null
+      }
+    })
+
+    test('for an ordinary path is corrected, never paused, and the run goes on to completion', async () => {
+      const observed = await runV2(agent, {
+        // The work is already published when the request is made; the correction turn changes no head.
+        developer: (attempt, world) =>
+          reporting(
+            (n) => (n === 1 ? widening('May I edit `packages/log/src/a.ts`?') : confident(90)),
+            (n) => n === 1
+          )(attempt, world)
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      const correction = records(observed, 'validate-developer-output').find(
+        (record) => record.sendBack?.kind === 'correction'
+      )
+      expect(correction?.sendBack.failures.join(' ')).toContain('Edit and publish it')
+    })
+
+    test('for a protected path the Surface does not cover pauses as an escalation', async () => {
+      const observed = await runV2(agent, {
+        developer: (attempt) => (attempt === 1 ? { output: widening('Need `vinaya.config.json` changed') } : undefined)
+      })
+      expect(observed.outcome).toBe('pause:escalation')
+      expect(observed.spawns.developer).toBe(1)
+    })
+  })
+}
+
+for (const agent of AGENTS) {
   describe(`the Developer's assumptions reach both reviewers (${agent})`, () => {
     test('every launch schema requires a bounded assumptions list, and an empty list is explicit', async () => {
       const observed = await runV2(agent)

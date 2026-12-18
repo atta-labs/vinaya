@@ -77,6 +77,7 @@ import {
 import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
 import { checkTaskDispatchReadiness as realCheckTaskDispatchReadiness } from '../standalone/dev-review-loop/developer-dispatch.js'
 import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
+import { rulingRequestPaths } from '@harness/workflow/executing/developer/developer-turn-result.js'
 import { readTurnResultRecords, type TurnResultRecord } from '../standalone/dev-review-loop/turn-result.js'
 import { markProcessUnattended, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
@@ -767,9 +768,6 @@ function shellWord(token: string): string {
   return SHELL_SAFE_WORD.test(token) ? token : `'${token.replaceAll("'", `'\\''`)}'`
 }
 
-/** A backticked token in the Developer's own words that reads as a repository path or glob — relative, no `..`. */
-const REQUESTED_GLOB = /^[A-Za-z0-9._@*-][A-Za-z0-9._@*/-]*$/
-
 /**
  * The Developer's widen-surface request, when the paused round's newest
  * accepted turn result is a `needs_ruling` whose decisions include
@@ -795,10 +793,7 @@ export type WidenSurfaceEvidence =
 
 /** The backticked repository paths a Developer's ruling request names — possibly none. */
 function requestedGlobsOf(question: string, summary: string): string[] {
-  const text = `${question}\n${summary}`
-  const named = [...text.matchAll(/`([^`\s]+)`/g)]
-    .map((m) => m[1] as string)
-    .filter((t) => t.includes('/') && !t.includes('..') && REQUESTED_GLOB.test(t))
+  const named = rulingRequestPaths(question, summary)
   let tracked: ReadonlySet<string> | null = null
   const globs = named.map((t) => {
     if (t.includes('*')) return t

@@ -15,7 +15,9 @@ import { readRateLimitReset, type RateLimitReader } from '@harness/kernel/adapte
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { parseLiveTestPlanItems } from '../tools/task-contract/issue-validation'
+import { globCoversPath, parseLiveTestPlanItems } from '../tools/task-contract/issue-validation'
+import { isProtectedAdminPath } from '../tools/task-contract/protected-paths'
+import { normalizeTouchedPath } from '@attalabs/harness/tools/host/touched-path'
 import { readLiveRecord, withLiveRecord } from '../tools/task-contract/live-record'
 import type { ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import type { PostedVerdictBodies } from '../tools/review-gate'
@@ -180,7 +182,11 @@ import {
 } from '../tools/task-contract/forge/forge-write'
 import {
   isInBriefQuestionRejection,
+  isWidenNotNeededRejection,
+  isWidenOnlyRequest,
   newestRoundRefusalWaitsForReset,
+  rulingRequestPaths,
+  WIDEN_NOT_NEEDED_FAILURE,
   routeBlocker,
   tallyRefusals,
   UNSUPPORTED_BLOCKER_MARK,
@@ -1017,6 +1023,32 @@ type Judged =
   | { ok: true; result: DeveloperTurnResult; recover?: boolean; rateLimit?: boolean }
   | { ok: false; failures: string[] }
 
+/** The `in:` globs of the task's frozen brief Surface; none when the brief cannot be read, which covers no path. */
+function surfaceInOf(task: TaskInput): string[] {
+  let brief = ''
+  try {
+    brief = task.frozenBrief?.() ?? ''
+  } catch {
+    return []
+  }
+  const line = /^\*\*Surface in:\*\*(.+)$/m.exec(brief)?.[1] ?? ''
+  return [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1] as string)
+}
+
+/**
+ * Whether a ruling request names a protected administrative path no `in:` glob of the Surface covers — the pair
+ * the push refusal judges with (`isProtectedAdminPath` and the Surface), so the two never differ on a path.
+ */
+function namesUncoveredProtectedPath(task: TaskInput, question: string, summary: string): boolean {
+  const surfaceIn = surfaceInOf(task)
+  // A root-level protected file (`vinaya.config.json`) has no `/`, so the shared path reader leaves it out.
+  const bare = [...`${question}\n${summary}`.matchAll(/`([^`\s/]+)`/g)].map((m) => m[1] as string)
+  return [...rulingRequestPaths(question, summary), ...bare].some((path) => {
+    const normalized = normalizeTouchedPath(path)
+    return isProtectedAdminPath(normalized) && !surfaceIn.some((glob) => globCoversPath(glob, normalized))
+  })
+}
+
 /**
  * The controller's acceptance of the newest Developer turn result: the schema and the semantic rules against this
  * turn's own context, the round-1 and handoff rules, and a citation only behind a delivery receipt the controller
@@ -1042,6 +1074,12 @@ function judgeTurn(
   const failures: string[] = []
   let recover = false
   let rateLimit = false
+  if (
+    result.status === 'needs_ruling' &&
+    isWidenOnlyRequest(result.rulingRequest.decisions) &&
+    !namesUncoveredProtectedPath(task, result.rulingRequest.question, result.summary)
+  )
+    failures.push(WIDEN_NOT_NEEDED_FAILURE)
   if (result.status === 'blocked') {
     const receipts = safeReceipts(task)
     const route = routeBlocker(
@@ -2172,6 +2210,8 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       .slice(0, 16)}`
     if (isInBriefQuestionRejection(judged.failures))
       appendRefusalReceipt(ledger, { id: refusedId, kind: 'question_refusal', check: 'in-brief-question' })
+    else if (isWidenNotNeededRejection(judged.failures))
+      appendRefusalReceipt(ledger, { id: refusedId, kind: 'question_refusal', check: 'widen-not-needed' })
     else if (judged.failures.some((f) => f.startsWith('blocker.kind:') && f.includes(UNSUPPORTED_BLOCKER_MARK)))
       appendRefusalReceipt(ledger, { id: refusedId, kind: 'tool_refusal', check: 'controller-unsupported-blocker' })
     const capped = refusalCap()

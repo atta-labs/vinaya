@@ -46,6 +46,10 @@ import { initialLoopState } from '../tools/dev-review-policy/types'
 import { engineRateLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import {
   isInBriefQuestionRejection,
+  isWidenNotNeededRejection,
+  isWidenOnlyRequest,
+  rulingRequestPaths,
+  WIDEN_NOT_NEEDED_FAILURE,
   newestRoundRefusalWaitsForReset,
   routeBlocker,
   tallyRefusals,
@@ -704,6 +708,27 @@ for (const agent of AGENTS) {
       expect(validateDeveloperTurnResult(ruling(['proceed_as_briefed', 'widen_surface']), context).ok).toBe(true)
     })
 
+    test('the paths a ruling request names are its backticked repository paths, once each, in order', () => {
+      expect(
+        rulingRequestPaths('Edit `src/a.ts` and `src/b.ts`?', 'also `src/a.ts`, `..//x/y`, `plain`, `a/../b`')
+      ).toEqual(['src/a.ts', 'src/b.ts'])
+      expect(rulingRequestPaths('no path here', 's')).toEqual([])
+    })
+
+    test('a widen-only request is told apart from one that also asks amend_brief or supersede_task', () => {
+      expect(isWidenOnlyRequest(['widen_surface'])).toBe(true)
+      expect(isWidenOnlyRequest(['proceed_as_briefed', 'widen_surface'])).toBe(true)
+      expect(isWidenOnlyRequest(['widen_surface', 'amend_brief'])).toBe(false)
+      expect(isWidenOnlyRequest(['widen_surface', 'supersede_task'])).toBe(false)
+      expect(isWidenOnlyRequest(['amend_brief'])).toBe(false)
+    })
+
+    test('the widen-not-needed correction tells the Developer to edit and publish, and names the beyond-Surface record', () => {
+      expect(isWidenNotNeededRejection([WIDEN_NOT_NEEDED_FAILURE])).toBe(true)
+      expect(WIDEN_NOT_NEEDED_FAILURE).toContain('Edit and publish it')
+      expect(WIDEN_NOT_NEEDED_FAILURE).toContain('beyond-Surface block')
+    })
+
     test('a not-ready readiness report supports only the kind it shows', () => {
       expect(readinessCauseOf('dispatch-readiness: NOT READY\nconflicts-with: #12 open')).toBe('conflict_open')
       expect(readinessCauseOf('dispatch-readiness: NOT READY\nnote: no conflict found, worktree dirty')).toBe(
@@ -1290,5 +1315,82 @@ describe('a refusal that waits for the code host rate limit', () => {
   test('a tooling_unavailable turn after an ordinary refusal is still refused, not paused', async () => {
     const paused = await validate([refused('a', { round: 1 })], () => '{}')
     expect(paused).toEqual([])
+  })
+})
+
+describe('a widen-only request through the controller acceptance', () => {
+  const surfaceBrief = '**Surface in:** `harness/processes/vinaya-strict/executing`, `.github/workflows`\n'
+  const ask = (question: string, decisions: string[]) => ({
+    turnResult: {
+      schemaVersion: 1,
+      status: 'needs_ruling',
+      summary: 's',
+      rulingRequest: { question, decisions },
+      sourceUses: null
+    }
+  })
+  async function judge(turn: unknown) {
+    const paused: Array<{ reason: string; detail: string }> = []
+    const task = {
+      runtimeDir: fixtureDir('widen-only-'),
+      issueNumber: 2963,
+      branch: 'task/x/1',
+      worktreePath: '/missing',
+      developerContext: { knownFindingIds: [], requiredSources: [] },
+      loopState: initialLoopState({
+        loopId: 'loop-1',
+        task: 2963,
+        reviewers: ['reviewer', 'security'],
+        models: {},
+        maxRounds: 5,
+        maxTaskMinutes: 0
+      }),
+      reviewRound: () => 1,
+      remoteHead: () => 'h0',
+      readUnpushedWork: () => ({ dirtyFiles: [], aheadCount: 0 }),
+      frozenBrief: () => surfaceBrief,
+      handoff: { pause: (request: { reason: string; detail: string }) => paused.push(request) },
+      bound: { findOpenPrForBranch: () => ({ number: 70, branch: 'task/x/1' }), readWorktreeHead: () => 'h1' }
+    } as unknown as TaskInput
+    const result = await (
+      createActions(task)['vinaya.validate-developer-output'] as NonNullable<ActionRegistry[string]>
+    )({
+      nodeId: 'validate-developer-output',
+      action: 'vinaya.validate-developer-output',
+      results: { develop: { kind: 'agent-spawn', exitCode: 0, events: [turn] } } as never
+    })
+    const parsed = JSON.parse(result.stdout ?? '{}') as {
+      decision?: { type?: string }
+      sendBack?: { failures?: string[] }
+    }
+    return { decision: parsed.decision?.type, failures: parsed.sendBack?.failures ?? [], paused }
+  }
+
+  test('ordinary paths, or none, are a correction with the edit-and-publish instruction', async () => {
+    for (const question of ['May I edit `packages/log/src/a.ts`?', 'May I widen?']) {
+      const judged = await judge(ask(question, ['widen_surface']))
+      expect(judged.decision).toBe('correction')
+      expect(isWidenNotNeededRejection(judged.failures)).toBe(true)
+      expect(judged.paused).toEqual([])
+    }
+  })
+
+  test('a protected path the Surface does not cover is an escalation', async () => {
+    const judged = await judge(ask('Need `vinaya.config.json` changed', ['widen_surface']))
+    expect(judged.decision).not.toBe('correction')
+    expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+  })
+
+  test('a protected path the Surface covers is judged as the push refusal judges it: a correction', async () => {
+    const judged = await judge(ask('Need `.github/workflows/ci.yml` changed', ['widen_surface']))
+    expect(judged.decision).toBe('correction')
+  })
+
+  test('a request that also asks amend_brief or supersede_task is an escalation', async () => {
+    for (const second of ['amend_brief', 'supersede_task']) {
+      const judged = await judge(ask('Need `packages/log/src/a.ts`', ['widen_surface', second]))
+      expect(judged.decision).not.toBe('correction')
+      expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+    }
   })
 })
