@@ -1966,6 +1966,8 @@ const ISSUE_CONTENT_RECOVERY = {
     'Fix the named Part to cite an objective id the `## Objectives` section actually defines, or add the missing objective, then re-run `{cmd}`.',
   edgeIdsWholeNumbers:
     'Rewrite the named `Depends-on`/`Conflicts-with` edge to a whole-number task id (`1`, `2`), a `#<NNN>` Issue ref, or a `<slug> <n>` cross-tranche reference — task ids are never lettered — then re-run `{cmd}`.',
+  selfEdge:
+    'Remove the named `Depends-on`/`Conflicts-with` edge: a task never depends on or conflicts with itself. Write the task or Issue it really waits on or collides with instead, then re-run `{cmd}`.',
   edgesInBackticks:
     'Wrap the named `Depends-on`/`Conflicts-with` label and its ids in one backtick span (`Depends-on: #5`) — an edge written outside backticks is not read — then re-run `{cmd}`.',
   edgeSpansOpenTheField:
@@ -2106,6 +2108,7 @@ const LIGHT_ISSUE_CONTENT_KINDS: ReadonlySet<keyof typeof ISSUE_CONTENT_RECOVERY
   'knownIssueSections',
   'surfaceGlobsResolve',
   'edgeIdsWholeNumbers',
+  'selfEdge',
   'edgesInBackticks',
   'edgeSpansOpenTheField',
   'rationaleSurfaceCoverage',
@@ -2125,6 +2128,28 @@ const LIGHT_ISSUE_CONTENT_KINDS: ReadonlySet<keyof typeof ISSUE_CONTENT_RECOVERY
  * `brief-assembly.ts`'s render path already uses, so the gate and the
  * renderer can never disagree about whether a glob resolves.
  */
+/** Each edge naming the Issue itself, by its `#<n>` or by its task number from its title. */
+function selfEdgeFindings(input: IssueContentInput): string[] {
+  const own = findTrancheSlug(input.labels)
+  const ownTask = input.subjectTaskId === undefined ? null : Number.parseInt(input.subjectTaskId, 10)
+  const { dependsOn, conflictsWith } = parseRationaleDeps(input.body)
+  const out: string[] = []
+  for (const [field, edges] of [
+    ['Depends-on', dependsOn],
+    ['Conflicts-with', conflictsWith]
+  ] as const) {
+    for (const edge of edges) {
+      const ref = classifyEdge(edge, own)
+      if (ref === null) continue
+      const self =
+        (ref.kind === 'issue' && input.issueNumber !== null && ref.number === input.issueNumber) ||
+        (ref.kind === 'task' && ownTask !== null && Number.isFinite(ownTask) && ref.number === ownTask)
+      if (self) out.push(`issue-validation edges: \`${field}\` names \`${edge.trim()}\`, which is this task itself.`)
+    }
+  }
+  return out
+}
+
 export function validateIssueContent(input: IssueContentInput): CheckError[] {
   const subjectDeps = parseRationaleDeps(input.body)
 
@@ -2155,6 +2180,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     [checkSurfaceGlobsResolve(input.body, input.resolvesToFile).errors, 'surfaceGlobsResolve'],
     [checkPartsCiteDefinedObjectives(input.body).errors, 'partsCiteObjectives'],
     [checkEdgeIdsWholeNumbers(input.body).errors, 'edgeIdsWholeNumbers'],
+    [selfEdgeFindings(input), 'selfEdge'],
     [checkEdgesInBackticks(input.body).errors, 'edgesInBackticks'],
     [checkEdgeSpansOpenTheField(input.body).errors, 'edgeSpansOpenTheField'],
     [
@@ -3335,7 +3361,9 @@ export async function collectTaskIssueErrors(
   // Read only when a collision check can follow: a body pinning no file never
   // needs the subject's task number.
   let liveTitle: string | null = null
-  if (subjectFiles.length > 0 && title === null && milestoneSource?.kind === 'edit') {
+  const edgeFields = parseRationaleDeps(body)
+  const namesEdges = edgeFields.dependsOn.length + edgeFields.conflictsWith.length > 0
+  if ((subjectFiles.length > 0 || namesEdges) && title === null && milestoneSource?.kind === 'edit') {
     liveTitle = deps.readTitle
       ? deps.readTitle(milestoneSource.issueRef)
       : fetchForgeTitleBestEffort(milestoneSource.issueRef) || null

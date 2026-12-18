@@ -99,6 +99,16 @@ function edgeFindings(edges: readonly DraftEdges[]): CheckError[] {
       ['Conflicts-with', e.conflictsWithTasks]
     ] as const) {
       for (const n of new Set(named)) {
+        if (n === e.task) {
+          out.push(
+            makeCheckError(
+              CHECK_DRAFT_EDGES,
+              `${label(e.task)} names its own task number in \`${field}\`.`,
+              `Remove ${label(e.task)} from \`${field}\`, or name the task it really ${field === 'Depends-on' ? 'waits on' : 'collides with'}; then submit the draft again.`
+            )
+          )
+          continue
+        }
         if (!e.unknownTasks.includes(n)) continue
         out.push(
           makeCheckError(

@@ -275,6 +275,17 @@ describe('the draft check', () => {
     })
   })
 
+  it('reports a task naming its own number in either edge field, and not one naming only others', async () => {
+    const own = await checkDraft(draftOf(revision, [{ depends: '1' }, { conflicts: '2, 1' }]), OFFLINE)
+    const found = own.cross.filter((e) => e.check === 'plan-draft-edges')
+    expect(own.blocking).toBe(true)
+    expect(found.some((e) => e.message.includes('task 1') && e.message.includes('Depends-on'))).toBe(true)
+    expect(found.some((e) => e.message.includes('task 2') && e.message.includes('Conflicts-with'))).toBe(true)
+    expect(found).toHaveLength(2)
+    const others = await checkDraft(draftOf(revision, [{ depends: '2' }, { conflicts: '1' }]), OFFLINE)
+    expect(others.cross.filter((e) => e.check === 'plan-draft-edges')).toEqual([])
+  })
+
   it('accepts a declared conflict, a resolvable edge and a produced deferred fact', async () => {
     const draft = draftOf(revision, [
       { conflicts: '2' },
