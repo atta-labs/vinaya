@@ -216,7 +216,10 @@ const dispatchClaimSchema = z.object({
   task: z.string(),
   issue: z.number().int().positive(),
   claimedAt: z.string().datetime(),
-  pid: z.number().int().positive()
+  pid: z.number().int().positive(),
+  /** The agent and model the task was started with. Absent on a claim an earlier batch wrote. */
+  agent: z.enum(DISPATCH_AGENTS).optional(),
+  model: z.string().min(1).optional()
 })
 
 /** The durable note that a batch is about to launch a task, written before the launch. */
@@ -267,7 +270,8 @@ export function recordDispatchClaim(
   repo: BatchScope['repo'],
   batch: Pick<BatchRecord, 'id' | 'tranche'>,
   task: Pick<BatchTask, 'id' | 'issue'>,
-  now: () => Date = () => new Date()
+  now: () => Date = () => new Date(),
+  choice?: { agent: DispatchClaim['agent']; model?: string | undefined }
 ): { created: boolean; claim: DispatchClaim } {
   const scope = { batch: batch.tranche, repo }
   const claim = dispatchClaimSchema.parse({
@@ -276,7 +280,9 @@ export function recordDispatchClaim(
     task: task.id,
     issue: task.issue,
     claimedAt: now().toISOString(),
-    pid: process.pid
+    pid: process.pid,
+    ...(choice?.agent === undefined ? {} : { agent: choice.agent }),
+    ...(choice?.model === undefined ? {} : { model: choice.model })
   })
   const path = dispatchClaimPath(runtimeDir, scope, task.id)
   const written = exclusiveCreateFile(path, `${JSON.stringify(claim, null, 2)}\n`, runtimeDir)

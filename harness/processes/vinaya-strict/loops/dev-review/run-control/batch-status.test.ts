@@ -106,37 +106,95 @@ test('table and JSON describe each batch task using the same snapshot and PR che
     return { kind: 'ready_to_merge', head }
   })
   expect(JSON.parse(renderBatchStatus(rows, true))).toEqual([
-    { task: '1', issue: 101, disposition: 'running' },
-    { task: '2', issue: 102, disposition: 'waiting_dependency', reason: 'waiting on 1' },
-    { task: '3', issue: 103, disposition: 'waiting_conflict', reason: 'waiting on conflicting 1' },
-    { task: '4', issue: 104, disposition: 'ready_to_dispatch' },
-    { task: '5', issue: 105, disposition: 'waiting_capacity', reason: 'waiting for capacity (2/2)' },
-    { task: '6', issue: 106, disposition: 'paused', reason: 'escalation — a ruling is due', addressee: 'principal' },
-    { task: '7', issue: 107, disposition: 'waiting_on_ci', reason: 'checks on the head are pending' },
-    { task: '8', issue: 108, disposition: 'ready_to_merge' },
-    { task: '9', issue: 109, disposition: 'merged' },
-    { task: '10', issue: 110, disposition: 'cancelled', reason: 'Issue closed as not planned' },
-    { task: '11', issue: 111, disposition: 'waiting_to_merge', reason: 'the code host reports CONFLICTING' },
-    { task: '12', issue: 112, disposition: 'paused', reason: 'stale_driver', addressee: 'operator' }
+    { task: '1', issue: 101, agent: 'codex', model: 'default', disposition: 'running' },
+    {
+      task: '2',
+      issue: 102,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'waiting_dependency',
+      reason: 'waiting on 1'
+    },
+    {
+      task: '3',
+      issue: 103,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'waiting_conflict',
+      reason: 'waiting on conflicting 1'
+    },
+    { task: '4', issue: 104, agent: 'codex', model: 'default', disposition: 'ready_to_dispatch' },
+    {
+      task: '5',
+      issue: 105,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'waiting_capacity',
+      reason: 'waiting for capacity (2/2)'
+    },
+    {
+      task: '6',
+      issue: 106,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'paused',
+      reason: 'escalation — a ruling is due',
+      addressee: 'principal'
+    },
+    {
+      task: '7',
+      issue: 107,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'waiting_on_ci',
+      reason: 'checks on the head are pending'
+    },
+    { task: '8', issue: 108, agent: 'codex', model: 'default', disposition: 'ready_to_merge' },
+    { task: '9', issue: 109, agent: 'codex', model: 'default', disposition: 'merged' },
+    {
+      task: '10',
+      issue: 110,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'cancelled',
+      reason: 'Issue closed as not planned'
+    },
+    {
+      task: '11',
+      issue: 111,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'waiting_to_merge',
+      reason: 'the code host reports CONFLICTING'
+    },
+    {
+      task: '12',
+      issue: 112,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'paused',
+      reason: 'stale_driver',
+      addressee: 'operator'
+    }
   ])
   expect(
     renderBatchStatus(rows, false)
       .split('\n')
       .map((line) => line.split(/\s{2,}/))
   ).toEqual([
-    ['Task', 'Issue', 'Disposition', 'Who must act', 'Reason'],
-    ['1', '#101', 'running'],
-    ['2', '#102', 'waiting on dependency', 'waiting on 1'],
-    ['3', '#103', 'waiting on conflict', 'waiting on conflicting 1'],
-    ['4', '#104', 'ready to dispatch'],
-    ['5', '#105', 'waiting on capacity', 'waiting for capacity (2/2)'],
-    ['6', '#106', 'paused', 'principal', 'escalation — a ruling is due'],
-    ['7', '#107', 'waiting on CI', 'checks on the head are pending'],
-    ['8', '#108', 'ready to merge'],
-    ['9', '#109', 'merged'],
-    ['10', '#110', 'cancelled', 'Issue closed as not planned'],
-    ['11', '#111', 'waiting to merge', 'the code host reports CONFLICTING'],
-    ['12', '#112', 'paused', 'operator', 'stale_driver']
+    ['Task', 'Issue', 'Agent', 'Model', 'Disposition', 'Who must act', 'Reason'],
+    ['1', '#101', 'codex', 'default', 'running'],
+    ['2', '#102', 'codex', 'default', 'waiting on dependency', 'waiting on 1'],
+    ['3', '#103', 'codex', 'default', 'waiting on conflict', 'waiting on conflicting 1'],
+    ['4', '#104', 'codex', 'default', 'ready to dispatch'],
+    ['5', '#105', 'codex', 'default', 'waiting on capacity', 'waiting for capacity (2/2)'],
+    ['6', '#106', 'codex', 'default', 'paused', 'principal', 'escalation — a ruling is due'],
+    ['7', '#107', 'codex', 'default', 'waiting on CI', 'checks on the head are pending'],
+    ['8', '#108', 'codex', 'default', 'ready to merge'],
+    ['9', '#109', 'codex', 'default', 'merged'],
+    ['10', '#110', 'codex', 'default', 'cancelled', 'Issue closed as not planned'],
+    ['11', '#111', 'codex', 'default', 'waiting to merge', 'the code host reports CONFLICTING'],
+    ['12', '#112', 'codex', 'default', 'paused', 'operator', 'stale_driver']
   ])
   expect(w.actions).toEqual([])
 })
@@ -298,10 +356,12 @@ test('a merge-condition read failure leaves the other rows available', async () 
     {
       task: '1',
       issue: 101,
+      agent: 'codex',
+      model: 'default',
       disposition: 'waiting_on_ci',
       reason: 'Could not read merge conditions: principals could not be read'
     },
-    { task: '2', issue: 102, disposition: 'merged' }
+    { task: '2', issue: 102, agent: 'codex', model: 'default', disposition: 'merged' }
   ])
 })
 
