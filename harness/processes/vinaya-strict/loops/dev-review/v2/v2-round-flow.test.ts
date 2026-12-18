@@ -2906,6 +2906,19 @@ for (const agent of AGENTS) {
       expect(observed.world.evidenceLogs.join('\n')).toContain('ruling 2969-3 asked the code host to rerun run 1')
     })
 
+    test('a restart after the rerun ruling was asked never asks for the same ruling again', async () => {
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        continuation: rerunRuling,
+        ciPolls: 6,
+        requiredCi: [codeRed, codeRed, codeRed, pendingRead, rerunGreen],
+        restartAfter: { step: 'prove-conflict-repair', beforeResume: () => {} }
+      })
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.reruns).toEqual([1])
+    })
+
     test('a rerun ruling whose rerun fails again pauses after the one request, with the new failure', async () => {
       const observed = await runV2(agent, {
         ...unchangedTurn,
