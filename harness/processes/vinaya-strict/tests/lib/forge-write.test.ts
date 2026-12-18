@@ -2249,6 +2249,48 @@ describe('the write gate decides a collision by shared pinned files alone, in on
   }
 })
 
+describe('collectTaskIssueErrors — an edge naming the task itself', () => {
+  const LABELS = ['vinaya/tranche:shared-v1', 'vinaya/type:fix']
+  const bodyOf = (depends: string, conflicts: string) =>
+    [
+      "## Task Issue — Planner's rationale",
+      '',
+      `**Dependency rationale** — \`Depends-on: ${depends}\`; \`Conflicts-with: ${conflicts}\`.`
+    ].join('\n')
+  const selfFindings = async (body: string, issueNumber: number | null) => {
+    const deps: TaskIssueValidationDeps = {
+      computeRenderedBriefErrors: async () => ({ errors: [], skipped: null }),
+      runIssueChecks: async () => [],
+      readIssueMilestone: () => ({ ok: false }),
+      readMilestoneTranches: async () => ({ ok: true, tranches: ['shared-v1'] })
+    }
+    const { errors } = await collectTaskIssueErrors(
+      body,
+      '[shared-v1] 2 — Fix(cli): the subject',
+      LABELS,
+      'retry',
+      issueNumber,
+      undefined,
+      deps
+    )
+    return errors.filter((e) => e.message.includes('which is this task itself'))
+  }
+
+  it('refuses the Issue own number and the own task number, naming the edge and its field', async () => {
+    const byIssue = await selfFindings(bodyOf('—', '#77'), 77)
+    expect(byIssue).toHaveLength(1)
+    expect(byIssue[0]?.message).toContain('Conflicts-with')
+    expect(byIssue[0]?.message).toContain('#77')
+    const byTask = await selfFindings(bodyOf('2', '—'), null)
+    expect(byTask).toHaveLength(1)
+    expect(byTask[0]?.message).toContain('Depends-on')
+  })
+
+  it('accepts edges naming only other tasks and Issues', async () => {
+    expect(await selfFindings(bodyOf('1, #76', '3, other-v1 2'), 77)).toEqual([])
+  })
+})
+
 describe('collectTaskIssueErrors — Milestone attach on edit', () => {
   const TASK_LABELS = ['vinaya/tranche:adopted-v1', 'vinaya/type:fix']
   const TARGET = 'Adopted tranche'
