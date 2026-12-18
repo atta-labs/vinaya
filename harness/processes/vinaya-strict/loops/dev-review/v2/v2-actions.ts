@@ -1593,9 +1593,10 @@ const describeFailure = (failure: ClassifiedFailure): string =>
  * recognized setup or provider failures, unclassified failures and a stalled queue or run pause for the Operator with
  * the head, job, URL and diagnostic unless the first-red recovery can rerun the job. After an unchanged Developer
  * turn, a fresh red pauses and the recheck requests no reruns. Green only on both; pending
- * past the budget pauses, and never reads green. A pull request whose mergeability reads CONFLICTING — read once
+ * past the budget pauses, and never reads green. During publication, a CONFLICTING pull request — read once
  * before the wait and once on each pending poll — goes back to the Developer as a conflict, since no CI ever starts
- * on it. The time bounds read the provider's own timestamps, and the
+ * on it. An unchanged-head recheck leaves mergeability to publication so it can read CI even if the base moved.
+ * The time bounds read the provider's own timestamps, and the
  * obligation itself sits in the ready push's checkpointed record, so a restarted run resumes the same read.
  */
 async function readRequiredCiStep(
@@ -1687,8 +1688,10 @@ async function readRequiredCiStep(
       })
     }
   }
-  const conflictBefore = conflictSendBack()
-  if (conflictBefore !== null) return conflictBefore
+  if (!recheck) {
+    const conflictBefore = conflictSendBack()
+    if (conflictBefore !== null) return conflictBefore
+  }
   const readGeneric = task.bound?.fetchCiConclusion ?? fetchCiConclusion
   const poll = gatePollOf(task)
   const wallNow = fns.wallNow ?? (() => Date.now())
@@ -1874,7 +1877,7 @@ async function readRequiredCiStep(
         : matches
           ? `${owed.check} passed; other checks are ${generic}`
           : `a green read names ${strict.identity.check} (${strict.identity.workflow}) on ${strict.identity.head}, not the owed check on this head`
-    if (strict.state === 'pending') {
+    if (!recheck && strict.state === 'pending') {
       const conflict = conflictSendBack()
       if (conflict !== null) return conflict
     }
@@ -2252,8 +2255,24 @@ async function recheckUnchangedCiHead(
   const { results } = context
   const { head } = unchanged
   const fns = v2Of(task)
-  const owed = requiredCiOwed(results)
-  if (owed?.head === head) {
+  const recorded = requiredCiOwed(results)
+  let owed = recorded?.head === head ? recorded : null
+  if (owed === null) {
+    // An attached run can receive the red send-back before running its first ready push.
+    try {
+      const policy = fns.requiredCiPolicy ? fns.requiredCiPolicy() : fns.readyTestsPolicy?.()
+      if (policy && 'workflow' in policy) owed = { workflow: policy.workflow, check: policy.check, head }
+    } catch (error) {
+      return pauseOnUnchangedCiHead(
+        task,
+        results,
+        unchanged,
+        [],
+        `The default branch's required-CI policy could not be read while rechecking ${head}: ${error instanceof Error ? error.message : String(error)}. Resume once the trusted read works.`
+      )
+    }
+  }
+  if (owed !== null) {
     if (!fns.readRequiredCi)
       return pauseOnUnchangedCiHead(
         task,
@@ -2271,8 +2290,9 @@ async function recheckUnchangedCiHead(
         [],
         `The open pull request for ${task.branch} could not be found while rechecking required CI on ${head}.`
       )
+    const required = owed
     const read = await withCiProgress(fns, (progress) =>
-      readRequiredCiStep(task, context, open.number, owed, progress, unchanged)
+      readRequiredCiStep(task, context, open.number, required, progress, unchanged)
     )
     return read.exitCode === FORWARD ? null : read
   }

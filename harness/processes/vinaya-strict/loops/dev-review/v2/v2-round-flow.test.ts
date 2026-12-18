@@ -2839,13 +2839,18 @@ for (const agent of AGENTS) {
       expect(paused?.decision?.detail).toContain('did not complete within the poll budget')
     })
 
-    test('required CI still red names the latest failing job without requesting a rerun', async () => {
+    test('required CI still red names the latest failing job even after the base makes the head conflicting', async () => {
       const latestRed = {
         ...codeRed,
         runAttempt: 2,
         failures: [{ job: 'Runner setup', jobId: 12, url: null, step: 'Setup', kind: 'infrastructure' as const }]
       }
-      const observed = await runV2(agent, { ...unchangedTurn, requiredCi: [codeRed, latestRed] })
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        requiredCi: [codeRed, latestRed],
+        developer: (attempt, world) =>
+          attempt === 2 ? { output: confident(90), act: () => void world.moveMain() } : undefined
+      })
       const head = observed.world.remote
       expect(observed.outcome).toBe('pause:infrastructure')
       expect(observed.world.requiredCiReads).toEqual([head, head])
@@ -4101,6 +4106,43 @@ for (const agent of AGENTS) {
   })
 
   describe(`watch re-entry on a published head (${agent})`, () => {
+    test('an unchanged attached head owes its configured required check even when mechanical CI is green', async () => {
+      const observed = await runV2(
+        agent,
+        ciRedReentry({
+          readyTests: { mode: 'local' },
+          requiredCiPolicy: { workflow: READY_CI.workflow, check: READY_CI.check },
+          ci: ['green'],
+          requiredCi: [
+            {
+              ...codeRed,
+              failures: [
+                {
+                  job: READY_CI.check,
+                  jobId: 12,
+                  url: null,
+                  step: null,
+                  kind: 'unknown',
+                  diagnostic: 'the required check completed skipped'
+                }
+              ]
+            }
+          ],
+          developer: () => ({ output: confident(90) })
+        })
+      )
+      const head = observed.world.remote
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.spawns.developer).toBe(1)
+      expect(observed.world.requiredCiReads).toEqual([head])
+      expect(observed.world.ciReads).toBe(1)
+      expect(observed.spawns['code-reviewer']).toBe(0)
+      expect(observed.spawns['security-reviewer']).toBe(0)
+      expect(observed.world.readyRuns).toEqual([])
+      const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+      expect(paused?.failingChecks).toEqual(['Vinaya CI (job 12: the required check completed skipped)'])
+    })
+
     test('red CI on re-entry still red after an unchanged turn pauses before review or push', async () => {
       const observed = await runV2(
         agent,
