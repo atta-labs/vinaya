@@ -164,6 +164,8 @@ export interface Scenario {
   requiredCi?: Array<RequiredCiRead | ((head: string) => RequiredCiRead)>
   /** What a rerun request of failed jobs does, given its run id and request number; default it is accepted. */
   rerun?: (runId: number, request: number) => void
+  /** The non-scope ruling that continued the run, as the controller's own continuation read answers it; default none. */
+  continuation?: { rulingId: string; kind: string } | null
   /** The required-CI poll budget; default 2. */
   ciPolls?: number
   /** The read-only loop-baseline guard; default it holds. */
@@ -772,6 +774,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
             }
           }
         : {}),
+      readContinuation: () => scenario.continuation ?? null,
       takeRulingResume: () => {
         const owed = rulingResumeOwed
         rulingResumeOwed = false

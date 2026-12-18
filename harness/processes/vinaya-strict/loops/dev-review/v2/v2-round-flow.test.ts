@@ -2886,6 +2886,70 @@ for (const agent of AGENTS) {
       expect(paused?.decision?.detail).toContain(`The Developer turn answering a red CI left the head at ${head}`)
       expect(paused?.failingChecks).toEqual(['Runner setup (job 12, step "Setup")'])
     })
+
+    const rerunRuling = { rulingId: '2969-3', kind: 'rerun' }
+    const rerunGreen = (head: string) => ({ ...green(head), identity: { ...green(head).identity, runAttempt: 2 } })
+
+    test('a rerun ruling asks the code host for one rerun, never reads the old attempt as its result, and green continues', async () => {
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        continuation: rerunRuling,
+        ciPolls: 6,
+        requiredCi: [codeRed, codeRed, codeRed, pendingRead, rerunGreen]
+      })
+      const head = observed.world.remote
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.world.reruns).toEqual([1])
+      expect(observed.world.requiredCiReads).toEqual([head, head, head, head, head, head])
+      expect(carries(observed)).toEqual(['carry'])
+      expect(observed.world.evidenceLogs.join('\n')).toContain('ruling 2969-3 asked the code host to rerun run 1')
+    })
+
+    test('a rerun ruling whose rerun fails again pauses after the one request, with the new failure', async () => {
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        continuation: rerunRuling,
+        ciPolls: 4,
+        requiredCi: [codeRed, codeRed, { ...codeRed, runAttempt: 2 }]
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toEqual([1])
+      expect(observed.spawns.developer).toBe(2)
+    })
+
+    test('a ruling of another kind asks for no rerun and the pause stays', async () => {
+      for (const kind of ['continue', 'answer', 'send-back'])
+        expect(
+          (
+            await runV2(agent, {
+              ...unchangedTurn,
+              continuation: { rulingId: '2969-4', kind },
+              requiredCi: [codeRed, codeRed]
+            })
+          ).world.reruns
+        ).toEqual([])
+      const observed = await runV2(agent, { ...unchangedTurn, continuation: null, requiredCi: [codeRed, codeRed] })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toEqual([])
+    })
+
+    test('a refused rerun request is named in the driver log and the pause stays', async () => {
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        continuation: rerunRuling,
+        requiredCi: [codeRed, codeRed, codeRed, codeRed],
+        rerun: () => {
+          throw new Error('Cannot rerun a workflow run that is still in progress')
+        }
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toEqual([1])
+      expect(observed.world.evidenceLogs.join('\n')).toContain('the code host refused to rerun run 1 of Vinaya CI')
+      const paused = records(observed, 'prove-conflict-repair').filter((r) => r.decision?.type === 'pause')
+      expect(paused.length).toBeGreaterThan(0)
+      expect(paused[0]?.decision?.detail).toContain('Cannot rerun a workflow run that is still in progress')
+    })
   })
 }
 

@@ -5040,6 +5040,9 @@ async function runLive(
         log: (line) => process.stderr.write(`${new Date().toISOString()}  ${line}\n`),
         onExplicitCommandsStart: () => focusedChecks()
       }),
+      // The red-CI recheck reads the kind of the ruling that continued the run from the same controller records the
+      // Developer's scope guard reads, never from ruling text.
+      readContinuation: () => readNonScopeContinuation(runtimeDir, args.task),
       takeRulingResume: () => {
         const owed = roundTestsRerun.owed
         roundTestsRerun.owed = false
