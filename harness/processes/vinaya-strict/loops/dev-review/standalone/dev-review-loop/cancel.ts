@@ -8,7 +8,8 @@ import { fetchNewestRulingAuthor } from './developer-dispatch.js'
 import { fetchIssueRulings } from './developer-dispatch.js'
 import { fetchNewestIssueRulingOrdinal } from './developer-dispatch.js'
 import { fetchNewestIssueRulingAuthor } from './developer-dispatch.js'
-import { findOpenPrForBranch } from './developer-dispatch.js'
+import type { findOpenPrForBranch } from './developer-dispatch.js'
+import { findOpenDefaultBranchPrForBranch } from './developer-dispatch.js'
 import { runtimeDir } from './reviewer-dispatch.js'
 import type { LogSinkDeps } from '@harness/kernel/log/log-sink.js'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
@@ -63,7 +64,7 @@ export type CancelDeps = {
   fetchIssueRulings: typeof fetchIssueRulings
   fetchNewestIssueRulingOrdinal: typeof fetchNewestIssueRulingOrdinal
   fetchNewestIssueRulingAuthor: typeof fetchNewestIssueRulingAuthor
-  /** The open pull request on a branch — what a `--cancel <pr>` against a pause recorded before any pull request existed checks before binding the pause to it. */
+  /** The open pull request on a branch — what a `--cancel <pr>` against a pause recorded before any pull request existed checks before binding the pause to it. The default reads only a pull request from this repository based on the default branch, and throws on a failed read. */
   findOpenPrForBranch: typeof findOpenPrForBranch
   runtimeDir: () => string
   resolveLogAppendPath: (repo: { owner: string; repo: string } | null, issue: number) => string | Promise<string>
@@ -89,7 +90,7 @@ export function defaultCancelDeps(): CancelDeps {
     fetchIssueRulings,
     fetchNewestIssueRulingOrdinal,
     fetchNewestIssueRulingAuthor,
-    findOpenPrForBranch,
+    findOpenPrForBranch: findOpenDefaultBranchPrForBranch,
     runtimeDir,
     resolveLogAppendPath: resolveVinayaLogAppendPath,
     resolveRepo: () => resolveRepo().catch(() => null),
@@ -153,13 +154,24 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
   // pull request opened since — the same binding `--resume` makes, under the
   // same proof: the open pull request on the pause's own branch, whose body
   // closes this task.
-  const openPrOnBranch = cancelPr !== null && held.prNumber === null ? d.findOpenPrForBranch(held.branch) : null
-  if (cancelPr !== null && openPrOnBranch?.number === cancelPr) {
-    held = bindPauseToPullRequest(root, held, cancelPr)
+  // A failed lookup refuses the cancel: it never reads as "no pull request is open".
+  let openPrOnBranch: ReturnType<typeof findOpenPrForBranch> = null
+  if (cancelPr !== null && held.prNumber === null) {
+    try {
+      openPrOnBranch = d.findOpenPrForBranch(held.branch)
+    } catch (err) {
+      throw new Error(
+        `devReviewLoop --cancel: could not read the open pull request on branch \`${held.branch}\`: ${err instanceof Error ? err.message : String(err)} — nothing was changed; retry the cancel.`,
+        { cause: err }
+      )
+    }
   }
+  // The bind is a write, so it waits until every forge read below has answered: a cancel refused for a spent
+  // budget leaves the pause exactly as it found it.
+  const bindsTo = cancelPr !== null && openPrOnBranch?.number === cancelPr ? cancelPr : null
   // A bound pause still answers to its task directly, as it did before it was
   // bound — its escalation names no pull request.
-  const targetsHeld = held.prNumber === cancelPr || (cancelPr === null && escalationPrOf(held) === null)
+  const targetsHeld = (bindsTo ?? held.prNumber) === cancelPr || (cancelPr === null && escalationPrOf(held) === null)
   if (!targetsHeld) {
     throw new Error(
       `devReviewLoop --cancel: task ${task}'s held pause state names PR #${held.prNumber ?? '(none)'}, not ${targetLabel}. ${
@@ -246,6 +258,9 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
     }
     throw err
   }
+  // The bind is the cancel's first write, so it follows the last forge read — `resolveEscalation`'s own ruling
+  // binding check included — and a refused cancel leaves the pause as it found it.
+  if (bindsTo !== null) held = bindPauseToPullRequest(root, held, bindsTo)
   const repo = await d.resolveRepo()
   d.terminateInFlightLaunchesOnShutdown(task, terminateAgent, repo)
   // O2: a cancel is terminal — the loop will not resume — so this task's

@@ -35,6 +35,7 @@ import { type AgentVendor, isAgentVendor } from '../dispatch/dispatch.js'
 import { cancelDevReviewLoop, type CancelInput, type CancelResult, runtimeDir } from '../standalone/dev-review-loop.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
+  CodeHostBudgetsSpentError,
   fetchIssueRulings,
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingOrdinal,
@@ -218,9 +219,18 @@ export function createTaskCancelHandler(
     // the plain any-ruling check — `cancelDevReviewLoop`'s own
     // `resolveEscalation` call below refuses that case on its own terms
     // (`StaleEscalationError`) regardless of what this gate decides.
-    const rulings = escalationPr === null ? deps.fetchIssueRulings(issue) : deps.fetchRulings(escalationPr)
-    const newestRulingOrdinal =
-      escalationPr === null ? deps.fetchNewestIssueRulingOrdinal(issue) : deps.fetchNewestRulingOrdinal(escalationPr)
+    let rulings: string[]
+    let newestRulingOrdinal: number
+    try {
+      rulings = escalationPr === null ? deps.fetchIssueRulings(issue) : deps.fetchRulings(escalationPr)
+      newestRulingOrdinal =
+        escalationPr === null ? deps.fetchNewestIssueRulingOrdinal(issue) : deps.fetchNewestRulingOrdinal(escalationPr)
+    } catch (err) {
+      // Both GitHub budgets refuse: the cancel says when to try again and writes nothing — it never waits for the reset.
+      if (!(err instanceof CodeHostBudgetsSpentError)) throw err
+      emitOperationEvent(deps.record, issue, target, 'refused', 'infrastructure')
+      return fail(taskToolError('infrastructure', err.message))
+    }
     if (rulings.length === 0 || (peekedEscalation !== null && newestRulingOrdinal <= peekedEscalation.rulingOrdinal)) {
       emitOperationEvent(deps.record, issue, target, 'refused', 'authority')
       return fail(
