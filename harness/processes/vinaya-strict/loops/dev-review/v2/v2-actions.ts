@@ -1591,10 +1591,12 @@ const describeFailure = (failure: ClassifiedFailure): string =>
  * conclusion, so another required check's failure is never hidden behind a green test check. A completed failing job
  * is reacted to at once. Code failures (assertion, lint, typecheck, policy, security) go back to the Developer;
  * recognized setup or provider failures, unclassified failures and a stalled queue or run pause for the Operator with
- * the head, job, URL and diagnostic — nothing is rerun and no Developer turn is spent. Green only on both; pending
- * past the budget pauses, and never reads green. A pull request whose mergeability reads CONFLICTING — read once
+ * the head, job, URL and diagnostic unless the first-red recovery can rerun the job. After an unchanged Developer
+ * turn, a fresh red pauses and the recheck requests no reruns. Green only on both; pending
+ * past the budget pauses, and never reads green. During publication, a CONFLICTING pull request — read once
  * before the wait and once on each pending poll — goes back to the Developer as a conflict, since no CI ever starts
- * on it. The time bounds read the provider's own timestamps, and the
+ * on it. An unchanged-head recheck leaves mergeability to publication so it can read CI even if the base moved.
+ * The time bounds read the provider's own timestamps, and the
  * obligation itself sits in the ready push's checkpointed record, so a restarted run resumes the same read.
  */
 async function readRequiredCiStep(
@@ -1603,15 +1605,14 @@ async function readRequiredCiStep(
   pr: number,
   owed: { workflow: string; check: string; head: string },
   /** The wait's progress lines, from what each read already saw: no read of their own, no say in any decision. */
-  progress: CiProgress | null = null
+  progress: CiProgress | null = null,
+  recheck?: UnchangedCiHead
 ): Promise<{ exitCode: number; stdout: string }> {
   const { results } = context
   const fns = v2Of(task)
   const loop = loopOf(task, results)
   const now = nowOf(fns)
   const started = now()
-  const head = worktreeHeadOf(task)
-  const remote = requiredRead(task.remoteHead)
   // The head's rerun requests, shared with the generic CI read and checkpointed with every record this step writes.
   let ledger: RerunLedger = recordedRerunLedger(results)
   // The intents this execution has asked for, so a checkpointed one is the only kind asked again.
@@ -1621,14 +1622,19 @@ async function readRequiredCiStep(
     requiredCi: owed,
     rerunLedger: ledger
   }
-  if (head !== owed.head || remote !== owed.head)
-    return sendBackAfterApproval(
-      task,
-      results,
-      'unpushed',
-      `The head ${owed.head}, which owes the required check, is not the published head (worktree ${head ?? 'unreadable'}, remote ${remote ?? 'nothing'}), so its required CI cannot complete the run. Publish your work with publish_changes on this SAME branch.`,
-      { ...base, conclusion: 'unpushed', failingChecks: [] }
-    )
+  // The recheck observes a previously published commit. Publication still requires both refs to match.
+  if (!recheck) {
+    const head = worktreeHeadOf(task)
+    const remote = requiredRead(task.remoteHead)
+    if (head !== owed.head || remote !== owed.head)
+      return sendBackAfterApproval(
+        task,
+        results,
+        'unpushed',
+        `The head ${owed.head}, which owes the required check, is not the published head (worktree ${head ?? 'unreadable'}, remote ${remote ?? 'nothing'}), so its required CI cannot complete the run. Publish your work with publish_changes on this SAME branch.`,
+        { ...base, conclusion: 'unpushed', failingChecks: [] }
+      )
+  }
   const pause = (
     detail: string,
     extra: Record<string, unknown>,
@@ -1636,6 +1642,7 @@ async function readRequiredCiStep(
   ) => {
     // A stalled job already has its own queue or ceiling line.
     if (extra.stalled === undefined) progress?.paused(detail, why)
+    if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, [], detail)
     pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail })
     return {
       exitCode: BACK,
@@ -1684,8 +1691,10 @@ async function readRequiredCiStep(
       })
     }
   }
-  const conflictBefore = conflictSendBack()
-  if (conflictBefore !== null) return conflictBefore
+  if (!recheck) {
+    const conflictBefore = conflictSendBack()
+    if (conflictBefore !== null) return conflictBefore
+  }
   const readGeneric = task.bound?.fetchCiConclusion ?? fetchCiConclusion
   const poll = gatePollOf(task)
   const wallNow = fns.wallNow ?? (() => Date.now())
@@ -1715,7 +1724,7 @@ async function readRequiredCiStep(
       // An intent this execution did not make came from the checkpoint: the forge never showed its rerun, so the
       // acknowledgement (or the request) was lost, and the same intent is asked once more in this execution.
       const key = `${awaiting.head}#${awaiting.runId}#${awaiting.attemptBefore}`
-      if (!askedHere.has(key)) {
+      if (!recheck && !askedHere.has(key)) {
         askedHere.add(key)
         try {
           ;(task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs)(awaiting.runId)
@@ -1728,6 +1737,7 @@ async function readRequiredCiStep(
       continue
     }
     if (strict.state === 'red') {
+      if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, strict.failures.map(describeFailure))
       const code = strict.failures.filter((failure) => failure.kind === 'code')
       const external = code.length === 0 && strict.failures.every((failure) => failure.kind === 'infrastructure')
       if (external) {
@@ -1810,6 +1820,7 @@ async function readRequiredCiStep(
       const failingRuns =
         requiredRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(owed.head)) ?? []
       const failingChecks = failingRuns.map(describeFailingCheckRun)
+      if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, failingChecks)
       const failingCheckNames = failingRuns.map((run) => run.name)
       return sendBackAfterApproval(
         task,
@@ -1869,7 +1880,7 @@ async function readRequiredCiStep(
         : matches
           ? `${owed.check} passed; other checks are ${generic}`
           : `a green read names ${strict.identity.check} (${strict.identity.workflow}) on ${strict.identity.head}, not the owed check on this head`
-    if (strict.state === 'pending') {
+    if (!recheck && strict.state === 'pending') {
       const conflict = conflictSendBack()
       if (conflict !== null) return conflict
     }
@@ -2189,18 +2200,17 @@ export function conflictRepairFailure(input: {
   return null
 }
 
-/** A CI send-back whose Developer turn left the head where it was: the send-back and the checks it named. */
-type UnchangedCiHead = { sendBack: SendBack; head: string; failingChecks: string[] }
+/** A CI send-back whose Developer turn left the head where it was. */
+type UnchangedCiHead = { sendBack: SendBack; head: string }
 
 /**
  * The red-CI send-back the Developer turn just validated answered, when that turn left the published head exactly
- * where the send-back recorded it (`headBefore`): reviewing, pushing and reading CI again would judge the same commit
- * and read the same red. Null when the turn answered anything else or the head moved.
+ * where the send-back recorded it (`headBefore`). Null when the turn answered anything else or the head moved.
  */
 function unchangedHeadAfterCiSendBack(task: TaskInput, results: Results): UnchangedCiHead | null {
   if (latestRecord(results)?.answered !== 'ci-red') return null
   // The newest red-CI send-back: the CI read's own, or the one a re-entry recorded for a published red head.
-  type Candidate = { seq?: number; sendBack?: SendBack | null; failingChecks?: unknown }
+  type Candidate = { seq?: number; sendBack?: SendBack | null }
   const found: Candidate[] = []
   for (const step of ['read-ci-once', 'reconcile-external-state'] as const) {
     const result = results[step]
@@ -2209,23 +2219,21 @@ function unchangedHeadAfterCiSendBack(task: TaskInput, results: Results): Unchan
       if (candidate?.sendBack?.kind === 'ci-red' && typeof candidate.seq === 'number') found.push(candidate)
     } catch {}
   }
-  const newest = found.sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0))[0]
-  const sendBack = newest?.sendBack
+  const sendBack = found.sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0))[0]?.sendBack
   if (sendBack?.kind !== 'ci-red' || typeof sendBack.headBefore !== 'string') return null
   const head = worktreeHeadOf(task)
   if (head === null || head !== sendBack.headBefore) return null
-  const failingChecks = Array.isArray(newest?.failingChecks) ? newest.failingChecks.map(String) : []
-  return { sendBack, head, failingChecks }
+  return { sendBack, head }
 }
 
-/** Pauses the run as infrastructure: no reviewer is dispatched and nothing is pushed or read again for the same head. */
+/** The live recheck could not clear the unchanged head, so hold the original send-back for recovery. */
 function pauseOnUnchangedCiHead(
   task: TaskInput,
   results: Results,
-  unchanged: UnchangedCiHead
+  { head, sendBack }: UnchangedCiHead,
+  failingChecks: string[],
+  detail = `The Developer turn answering a red CI left the head at ${head}, so reviewing, pushing and reading CI again would judge the same commit. The checks that were red: ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`
 ): { exitCode: number; stdout: string } {
-  const { head, failingChecks, sendBack } = unchanged
-  const detail = `The Developer turn answering a red CI left the head at ${head}, so reviewing, pushing and reading CI again would judge the same commit. The checks that were red: ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`
   pauseThrough(task, 'prove-conflict-repair', { reason: 'infrastructure', detail })
   const previous = latestRecord(results)
   return {
@@ -2241,12 +2249,83 @@ function pauseOnUnchangedCiHead(
   }
 }
 
+/** Read the unchanged head through the publication CI readers, without requesting a rerun. */
+async function recheckUnchangedCiHead(
+  task: TaskInput,
+  context: ActionContext,
+  unchanged: UnchangedCiHead
+): Promise<{ exitCode: number; stdout: string } | null> {
+  const { results } = context
+  const { head } = unchanged
+  const fns = v2Of(task)
+  const recorded = requiredCiOwed(results)
+  let owed = recorded?.head === head ? recorded : null
+  if (owed === null) {
+    // An attached run can receive the red send-back before running its first ready push.
+    try {
+      const policy = fns.requiredCiPolicy ? fns.requiredCiPolicy() : fns.readyTestsPolicy?.()
+      if (policy && 'workflow' in policy) owed = { workflow: policy.workflow, check: policy.check, head }
+    } catch (error) {
+      return pauseOnUnchangedCiHead(
+        task,
+        results,
+        unchanged,
+        [],
+        `The default branch's required-CI policy could not be read while rechecking ${head}: ${error instanceof Error ? error.message : String(error)}. Resume once the trusted read works.`
+      )
+    }
+  }
+  if (owed !== null) {
+    if (!fns.readRequiredCi)
+      return pauseOnUnchangedCiHead(
+        task,
+        results,
+        unchanged,
+        [],
+        `The head ${head} owes the required check ${owed.check} (${owed.workflow}), and this driver has no strict required-CI reader. Resume under a driver that reads required CI.`
+      )
+    const open = requiredRead(fns.findOpenPullRequest)
+    if (open === null)
+      return pauseOnUnchangedCiHead(
+        task,
+        results,
+        unchanged,
+        [],
+        `The open pull request for ${task.branch} could not be found while rechecking required CI on ${head}.`
+      )
+    const required = owed
+    const read = await withCiProgress(fns, (progress) =>
+      readRequiredCiStep(task, context, open.number, required, progress, unchanged)
+    )
+    return read.exitCode === FORWARD ? null : read
+  }
+
+  // Use the ordinary mechanical reader directly, before the first-red policy that can request reruns.
+  const readGeneric = task.bound?.fetchCiConclusion ?? fetchCiConclusion
+  const poll = gatePollOf(task)
+  for (let attempt = 1; attempt <= poll.gatePollMaxAttempts; attempt++) {
+    const conclusion = requiredRead(() => readGeneric(head))
+    if (conclusion === 'green') return null
+    if (conclusion === 'red') {
+      const runs = requiredRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head)) ?? []
+      return pauseOnUnchangedCiHead(task, results, unchanged, runs.map(describeFailingCheckRun))
+    }
+    if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
+  }
+  return pauseOnUnchangedCiHead(
+    task,
+    results,
+    unchanged,
+    [],
+    `CI on ${head} did not complete within the poll budget. Resume once it completes.`
+  )
+}
+
 /**
  * Proves a conflict's repair before any reviewer is dispatched (version 2): the local proof
- * (`conflictRepairFailure`), then the open pull request's forge mergeability, which must read MERGEABLE. A step with
- * no conflict owed passes and records nothing. An unproven repair goes back to the Developer as a conflict with what
- * failed, never to the local checks or the reviewers; the same failure twice in a row pauses `repeat_failure`, as an
- * unresolved conflict does.
+ * (`conflictRepairFailure`), then the open pull request's forge mergeability, which must read MERGEABLE. With no
+ * conflict owed, recheck an unchanged red head before deciding whether approvals carry. An unproven repair goes back
+ * to the Developer as a conflict with what failed, and the same failure twice in a row pauses `repeat_failure`.
  */
 export async function proveConflictRepair(
   task: TaskInput,
@@ -2256,7 +2335,10 @@ export async function proveConflictRepair(
   const owed = owedConflictRepair(results)
   if (owed === null) {
     const unchanged = unchangedHeadAfterCiSendBack(task, results)
-    if (unchanged !== null) return pauseOnUnchangedCiHead(task, results, unchanged)
+    if (unchanged !== null) {
+      const recheck = await recheckUnchangedCiHead(task, context, unchanged)
+      if (recheck !== null) return recheck
+    }
     return reenterWithApprovals(task, results)
   }
   const fns = v2Of(task)
@@ -2522,7 +2604,7 @@ export const V2_ACTION_BINDINGS: Readonly<Record<string, V2Binding>> = {
     build: (task) => (context) => reconcileExternalState(task, context)
   },
   'vinaya.v2-prove-conflict-repair': {
-    adapts: [pollMergeableState, fetchConflictingFiles, assessRound],
+    adapts: [pollMergeableState, fetchConflictingFiles, assessRound, fetchCiConclusion, fetchFailingCheckRuns],
     build: (task) => (context) => proveConflictRepair(task, context)
   },
   'vinaya.v2-classify-conflict-repair': { adapts: [], build: () => classifyConflictRepair },
