@@ -391,6 +391,32 @@ const NON_SCOPE_DECISIONS: readonly string[] = ['proceed_as_briefed', 'stop_task
 export const IN_BRIEF_QUESTION_FAILURE =
   'rulingRequest.decisions: in-brief question — the brief already settles it. Decide it yourself, record the choice as an assumption, and finish the work; ask only to amend_brief, widen_surface or supersede_task'
 
+/** A backticked token in a Developer's own words that reads as a repository path or glob: relative, no `..`. */
+const NAMED_REPOSITORY_PATH = /^[A-Za-z0-9._@*-][A-Za-z0-9._@*/-]*$/
+
+/**
+ * The backticked repository paths a Developer's ruling request names in its question and summary, in order and
+ * without repeats — possibly none. Pure: a tracked file's folder mapping is the widen continuation's own concern.
+ */
+export function rulingRequestPaths(question: string, summary: string): string[] {
+  const named = [...`${question}\n${summary}`.matchAll(/`([^`\s]+)`/g)]
+    .map((m) => m[1] as string)
+    .filter((t) => t.includes('/') && !t.includes('..') && NAMED_REPOSITORY_PATH.test(t))
+  return [...new Set(named)]
+}
+
+/** Whether a ruling request's only scope decision is `widen_surface`. */
+export const isWidenOnlyRequest = (decisions: readonly string[]): boolean =>
+  decisions.includes('widen_surface') && !decisions.includes('amend_brief') && !decisions.includes('supersede_task')
+
+/** The correction a widen-only request for paths that need no ruling gets, as the instruction the Developer reads. */
+export const WIDEN_NOT_NEEDED_FAILURE =
+  "rulingRequest.decisions: widen_surface needs no ruling — a path outside the Surface that is not protected is edited with no question. Edit and publish it; the driver records it in the pull request body's beyond-Surface block for the reviewers. Ask only when a protected administrative path the Surface does not cover is needed, and name that path in backticks"
+
+/** Whether a rejection's failures are the widen-not-needed correction. */
+export const isWidenNotNeededRejection = (failures: readonly string[]): boolean =>
+  failures.includes(WIDEN_NOT_NEEDED_FAILURE)
+
 /** Whether a rejection's failures are the in-brief question refusal. */
 export const isInBriefQuestionRejection = (failures: readonly string[]): boolean =>
   failures.includes(IN_BRIEF_QUESTION_FAILURE)
