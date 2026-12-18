@@ -261,9 +261,12 @@ export function createLaunchChooser(
   return (task) => {
     const kept = chosen.get(task.id)
     if (kept) return kept
-    const choice = (async () => chooseTaskLaunch(batch, await read(task.issue)))()
+    // Only a failed read is retried; an Issue whose model is refused stays refused without another read.
+    const selection = (async () => read(task.issue))()
+    const choice = selection.then((issueSelection) => chooseTaskLaunch(batch, issueSelection))
     chosen.set(task.id, choice)
-    choice.catch(() => chosen.delete(task.id))
+    selection.catch(() => chosen.delete(task.id))
+    choice.catch(() => {})
     return choice
   }
 }
