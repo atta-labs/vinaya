@@ -68,6 +68,10 @@ You run no command: you read and search with your file-reading tools only. Evide
 
 A finding names the task (none, for question 6), the question, the evidence, and what would resolve it. It is **blocking** when the task cannot be dispatched, or the plan cannot be approved, until it is resolved; otherwise it is a **note**. A finding about anything outside the six questions is rejected.
 
+### Judging Inputs against Data sources
+
+A task's rationale may carry a Data sources field: per objective, the files where its input data is read today and where it is written. Under the Inputs question, each entry must match the code at the captured revision: the named files hold or produce what the entry says. An objective whose input has no durable home today names the file that will hold it, and the Boundary pins that file. An entry the code contradicts is a blocking Inputs finding, naming the task and the entry. The gate has already checked that each named file lies in the Surface and exists or is pinned; you judge whether the entry is true.
+
 ### Judging a vibe Issue
 
 A vibe Issue carries the `vinaya/vibe` label: it was written from a finished diff, as a short record of the finished change. The whole-draft check and the pull request's own checks and code review gate it, and no plan review is required of it, so a vibe Issue is not held for a round. When you are given one anyway, you are given that diff with it, in your prompt, as the change from the draft's revision to the head the draft names. Your copy of the code stays at the revision, without the change. The six questions stay as they are; you answer them against the diff the Issue was written from, not against a plan that came first. Three cases are blocking findings under the question each belongs to:

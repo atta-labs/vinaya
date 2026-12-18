@@ -39,6 +39,7 @@ import { classifyEdge, parseRationaleDeps } from '@harness/workflow/tools/task-c
 import {
   checkFileCollisions,
   checkPremisesHold,
+  objectivesWithoutDataSources,
   parseIssuePremises
 } from '@harness/workflow/tools/task-contract/issue-validation'
 import { loadConfig, resolveCollisionThreshold } from '@harness/workflow/integration/config/compose'
@@ -57,6 +58,7 @@ export const CHECK_DRAFT_COLLISION = 'plan-draft-collision'
 export const CHECK_DRAFT_CYCLE = 'plan-draft-cycle'
 export const CHECK_DRAFT_DEFERRED = 'plan-draft-deferred-fact'
 export const CHECK_DRAFT_SCOPE = 'plan-draft-scope'
+export const CHECK_DRAFT_DATA_SOURCES = 'plan-draft-data-sources'
 
 const RETRY = 'plan_draft_check'
 
@@ -251,6 +253,34 @@ function deferredFindings(draft: PlanDraft, edges: readonly DraftEdges[]): Check
   return out
 }
 
+// --- data sources ------------------------------------------------------------------
+
+/**
+ * A draft task with no Issue number is a new task: its Data sources field must
+ * be written, with an entry for every objective. A task that already has an
+ * Issue number is published work and is not asked for it.
+ */
+function dataSourcesFindings(task: DraftTask): CheckError[] {
+  if (task.issue !== null) return []
+  const { fieldPresent, missing } = objectivesWithoutDataSources(task.body)
+  if (!fieldPresent) {
+    return [
+      makeCheckError(
+        CHECK_DRAFT_DATA_SOURCES,
+        `${label(task.number)} has no Data sources field; a new task names, for each objective, where its input data is read and written.`,
+        'Add a `**Data sources** — O1: reads `<file>`; writes `<file>`.` field with one entry per objective, then submit the draft again.'
+      )
+    ]
+  }
+  return missing.map((id) =>
+    makeCheckError(
+      CHECK_DRAFT_DATA_SOURCES,
+      `${label(task.number)}'s Data sources field has no entry for objective ${id}.`,
+      `Add an \`${id}:\` entry naming, in backticks, each file where ${id}'s input is read and written, then submit the draft again.`
+    )
+  )
+}
+
 // --- collisions between the draft's own tasks --------------------------------------
 
 /** A key for a task of this draft that no published Issue number can equal. */
@@ -438,7 +468,10 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
           )
         )
         const found = collected.ok ? collected.value.errors : collected.errors
-        tasks.push({ task: task.number, findings: found.filter((e) => !isDeferredToTask(e)) })
+        tasks.push({
+          task: task.number,
+          findings: [...found.filter((e) => !isDeferredToTask(e)), ...dataSourcesFindings(task)]
+        })
       }
       const cross = [
         ...edgeFindings(edges),

@@ -68,6 +68,7 @@ import {
   checkPinnedFileChecksDecided,
   checkPinnedFileImportersCovered,
   type PinnedFileChecks,
+  checkDataSources,
   checkNewTestFilesCoverShards,
   checkGeneratedArtifactsCovered,
   checkNewLoopFilesCoverInvariantMap,
@@ -1958,6 +1959,8 @@ const ISSUE_CONTENT_RECOVERY = {
     'Fix the `**Project:**` field so it names a project the registry lists (the registered names are quoted above), or register the project with `vinaya init product <name> --path <folder>` first. Then re-run `{cmd}`.',
   noBriefContent:
     "Move the brief-shaped section named above out of the Issue body and into the brief — the Issue carries the Planner's durable rationale, not the brief's just-in-time surface — then re-run `{cmd}`.",
+  dataSources:
+    'Fix the named Data sources entry: cite only objectives `## Objectives` defines, name each file in backticks, keep every file under a `## Surface` `in:` glob, and name only files that exist at the checked revision or that the Boundary pins. Then re-run `{cmd}`.',
   rationaleNamesDocs:
     'Name a concrete doc/skill path (e.g. `harness/processes/vinaya-strict/…`, `.claude/skills/…/SKILL.md`) in "Docs to keep coherent" or "Traps", or write the `no-doc-surface` sentinel if the surface genuinely has none, then re-run `{cmd}`.',
   surfaceGlobsResolve:
@@ -2177,6 +2180,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     [checkNoBriefContent(input.body).errors, 'noBriefContent'],
     [checkKnownIssueSections(input.body).errors, 'knownIssueSections'],
     [checkRationaleNamesDocs(input.body, input.trackedFiles).errors, 'rationaleNamesDocs'],
+    [checkDataSources(input.body, input.trackedFiles ?? []).errors, 'dataSources'],
     [checkSurfaceGlobsResolve(input.body, input.resolvesToFile).errors, 'surfaceGlobsResolve'],
     [checkPartsCiteDefinedObjectives(input.body).errors, 'partsCiteObjectives'],
     [checkEdgeIdsWholeNumbers(input.body).errors, 'edgeIdsWholeNumbers'],
