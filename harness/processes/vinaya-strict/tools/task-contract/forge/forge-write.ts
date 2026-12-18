@@ -22,8 +22,6 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { stripCode } from '@harness/kernel/gates/checks/anchored-region'
-import { maskCode } from '@harness/kernel/adapters/code-host/github/strip-code'
 import {
   identifyVendorFromModelShape,
   isAgentVendor,
@@ -120,6 +118,7 @@ import {
   checkTierField,
   checkWorktreeStep0,
   type FrozenBriefCandidate,
+  headerRegion,
   isBriefShaped,
   isTaskBranch,
   resolveNewestFrozenBrief
@@ -1907,29 +1906,22 @@ export function readCheckoutFile(path: string, root: string = repoRoot()): strin
 const CHECK_ISSUE_CONTENT = 'issue-content'
 
 function issueAgentAndModelFields(body: string): { agents: string[]; models: string[] } {
-  // Locate openers outside Markdown code. Inside a comment, its closing
-  // marker is literal HTML syntax, including when preceded by a backtick.
-  const normalizedBody = body.replace(/\r\n?/g, '\n')
-  const codeMasked = maskCode(normalizedBody)
-  let uncommented = ''
-  let cursor = 0
-  for (const opener of codeMasked.matchAll(/<!--/g)) {
-    const start = opener.index
-    if (start < cursor) continue
-    const close = normalizedBody.indexOf('-->', start + opener[0].length)
-    const end = close === -1 ? normalizedBody.length : close + 3
-    uncommented += normalizedBody.slice(cursor, start) + normalizedBody.slice(start, end).replace(/[^\n]/g, ' ')
-    cursor = end
+  const header = headerRegion(body)
+  function values(label: 'Agent' | 'Model'): string[] {
+    const pattern = new RegExp(
+      `^(?:\\*\\*)?[ \\t]*${label}[ \\t]*(?:\\*\\*)?[ \\t]*:[ \\t]*(?:\\*\\*)?[ \\t]*([^\\r\\n·]*)`,
+      'gim'
+    )
+    return Array.from(header.matchAll(pattern), ([, value]) => value!.trim())
   }
-  const visible = stripCode(uncommented + normalizedBody.slice(cursor), { inlineSpans: 'keep' })
-  const [header = ''] = visible.split(/^#{2,6}[ \t]+/m, 1)
-  return {
-    agents: Array.from(header.matchAll(/^\*\*Agent:\*\*([^\n]*)/gm), ([, value]) => value!.trim()),
-    models: Array.from(header.matchAll(/^\*\*Model:\*\*([^\n]*)/gm), ([, value]) => value!.trim())
-  }
+  return { agents: values('Agent'), models: values('Model') }
 }
 
-/** The task's dispatch preference, read from the Issue header. */
+/**
+ * The task's dispatch preference from the Issue header, using the plain and
+ * bold line forms of `headerField`. Markdown context for field-shaped lines
+ * inside HTML comments or code spans is outside this reader's scope.
+ */
 export function readIssueAgentAndModel(body: string): { agent: AgentVendor; model?: string } | null {
   const { agents, models } = issueAgentAndModelFields(body)
   if (agents.length !== 1 || models.length > 1) return null

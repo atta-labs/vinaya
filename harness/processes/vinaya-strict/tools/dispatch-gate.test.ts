@@ -28,25 +28,6 @@ describe('readIssueAgentAndModel', () => {
     })
   })
 
-  it('ignores commented-out declarations and section headings', () => {
-    const comment = '<!--\n**Agent:** claude\n**Model:** sonnet\n## Objectives\n-->'
-    expect(readIssueAgentAndModel(`${comment}\n**Model:** custom-model`)).toBeNull()
-    expect(readIssueAgentAndModel(`${comment}\n**Agent:** codex\n**Model:** custom-model`)).toEqual({
-      agent: 'codex',
-      model: 'custom-model'
-    })
-  })
-
-  it('reads the selection after a comment opener quoted in the title', () => {
-    const body = 'Handle the literal `` `<!--` `` marker\n\n**Agent:** codex\n**Model:** custom-model'
-    expect(readIssueAgentAndModel(body)).toEqual({ agent: 'codex', model: 'custom-model' })
-  })
-
-  it('ends a real comment at its closing marker even between backticks', () => {
-    const body = '<!--\n**Agent:** claude\n`-->`\n\n**Agent:** codex\n**Model:** custom-model'
-    expect(readIssueAgentAndModel(body)).toEqual({ agent: 'codex', model: 'custom-model' })
-  })
-
   it.each(['**Agent:** claude\n**Agent:** codex', '**Agent:** codex\n**Model:** first-model\n**Model:** second-model'])(
     'returns none for duplicate declarations (%s)',
     (body) => {
@@ -54,17 +35,17 @@ describe('readIssueAgentAndModel', () => {
     }
   )
 
-  it('ignores inline mentions, fenced examples and fields under rationale headings', () => {
+  it('reads plain and bold fields on their own header lines before the first section', () => {
     const body = [
-      'The title mentions **Agent:** claude',
-      '```md',
-      '**Agent:** claude',
-      '```',
+      'The title mentions Agent: claude and the literal `<!--` marker',
+      'Agent: codex',
+      '**Model:** custom-model · metadata',
+      'Header prose on a separate line',
       "## Planner's rationale",
-      '**Agent:** codex',
-      '**Model:** custom-model'
+      '**Agent:** claude',
+      'Model: other-model'
     ].join('\n')
-    expect(readIssueAgentAndModel(body)).toBeNull()
+    expect(readIssueAgentAndModel(body)).toEqual({ agent: 'codex', model: 'custom-model' })
   })
 })
 

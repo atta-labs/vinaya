@@ -1161,11 +1161,10 @@ describe('validateIssueContent refuses an unregistered project, an unrunnable Te
   it.each([
     ['**Agent:** other', '`**Agent:**` must name `claude` or `codex`'],
     [
-      'Handle the literal `<!--` marker\n\n**Agent:** codex\n**Model:** sonnet',
+      'Handle the literal `<!--` marker\n\nAgent: codex\n**Model:** sonnet',
       '`**Model:**` names a claude model for the `codex` agent'
     ],
     ['**Model:** custom-model', '`**Model:**` requires an `**Agent:**` line'],
-    ['<!--\n**Agent:** claude\n-->\n**Model:** sonnet', '`**Model:**` requires an `**Agent:**` line'],
     ['**Agent:** codex\n**Agent:** other', '`**Agent:**` must appear at most once in the header'],
     [
       '**Agent:** codex\n**Model:** custom-model\n**Model:** sonnet',
