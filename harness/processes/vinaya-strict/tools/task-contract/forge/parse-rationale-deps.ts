@@ -172,7 +172,7 @@ function resolveIds(raw: string): string[] {
  * to (not including) the next `**Bold Header**` marker, or end of body. Every
  * Vinaya Issue template section is a bold header at the start of its own
  * paragraph, never inline mid-sentence emphasis, so this boundary is safe. */
-function extractSection(body: string): string {
+export function extractSection(body: string): string {
   const start = body.match(SECTION_HEADER)
   if (!start || start.index === undefined) return ''
   const rest = body.slice(start.index + start[0].length)
@@ -181,72 +181,132 @@ function extractSection(body: string): string {
   return rest.slice(0, end)
 }
 
+type EdgeField = 'dependsOn' | 'conflictsWith'
+
+/** One labeled backtick span of the Dependency rationale. `start`/`end` are
+ * offsets into the section text; `value` is what follows the label. */
+export type LabeledSpan = { field: EdgeField; label: string; value: string; start: number; end: number }
+
+/** What may stand before the first span of the opening declaration: spaces and
+ * the one dash or colon that joins the field header to its text. */
+const OPENING_LEAD = /^\s*(?:[—–:-]\s*)?/
+/** What may stand between two spans of the opening declaration: whitespace, the
+ * separators `;`, `,` and `.`, and the word `and`. */
+const OPENING_SEPARATOR = /^(?:\s+|[;,.]|and(?![\w-]))+/i
+/** The short note the amender writes beside a span it changed. */
+const OPENING_AMENDED_NOTE = /^\s*\(amended [^)]*\)/
+
+function fieldOf(label: string): EdgeField {
+  return label.toLowerCase() === 'conflicts-with' ? 'conflictsWith' : 'dependsOn'
+}
+
+function labeledSpanAt(section: string, pos: number): LabeledSpan | null {
+  const m = section.slice(pos).match(/^`([^`]*)`/)
+  if (!m) return null
+  const label = (m[1] ?? '').trim().match(FIELD_LABEL)
+  if (!label) return null
+  return {
+    field: fieldOf(label[1] ?? ''),
+    label: label[1] ?? '',
+    value: label[2] ?? '',
+    start: pos,
+    end: pos + m[0].length
+  }
+}
+
+/**
+ * The edge declaration that OPENS a Dependency rationale section: the labeled
+ * backtick spans that come first, before any other text, with only whitespace,
+ * `;`, `,`, `.` or the word `and` between them (and the amender's own
+ * `(amended <date> …)` note after a span). The declaration ends at the first
+ * character that is none of those. `end` is the offset just after the last
+ * span (or its amended note); `contentStart` is where the first span may begin
+ * — the insertion point for a section that opens with prose. Shared by the
+ * reader, the gates and the amender, so there is one grammar.
+ */
+export function readOpeningDeclaration(section: string): { spans: LabeledSpan[]; end: number; contentStart: number } {
+  const contentStart = section.match(OPENING_LEAD)?.[0].length ?? 0
+  const spans: LabeledSpan[] = []
+  let end = contentStart
+  let pos = contentStart
+  for (;;) {
+    const span = labeledSpanAt(section, pos)
+    if (!span) break
+    spans.push(span)
+    pos = span.end
+    const note = section.slice(pos).match(OPENING_AMENDED_NOTE)
+    if (note) pos += note[0].length
+    end = pos
+    const sep = section.slice(pos).match(OPENING_SEPARATOR)
+    pos += sep?.[0].length ?? 0
+  }
+  return { spans, end, contentStart }
+}
+
+/** The opening declaration's spans, the first per field — a repeat of a field
+ * in the same declaration is no new declaration. */
+function declaredSpans(section: string): LabeledSpan[] {
+  const seen = new Set<EdgeField>()
+  const out: LabeledSpan[] = []
+  for (const span of readOpeningDeclaration(section).spans) {
+    if (seen.has(span.field)) continue
+    seen.add(span.field)
+    out.push(span)
+  }
+  return out
+}
+
 /**
  * Parses `Depends-on`/`Conflicts-with` edges out of an Issue body's
- * "Dependency rationale" section. Edges come from a LABELED span only — a
- * single comma-joined backtick span carrying the field name, the topology
- * file's own cell convention and the form `amendRationaleDeps` writes:
+ * "Dependency rationale" section. Edges come from the opening declaration only
+ * — the labeled backtick spans that open the field, before any other text:
  *
- *     `Depends-on: 1, 2`   `Conflicts-with: sample-hardening 25`
+ *     **Dependency rationale** — `Depends-on: 1, 2`; `Conflicts-with: sample-hardening 25`. Why: …
  *
- * Every other backtick span in the section is prose and contributes nothing.
- *
- * Narrowed after real usage exposed a gap. The reader previously scanned
- * spans left-to-right carrying forward whichever field was last labeled, so
- * a bare span was attributed to that field however far back the label sat.
- * That tolerated a multi-span writing convention — a labeled first span,
- * then bare continuation spans holding further values, with prose between
- * them (found in real bodies more than once; one of them added a slug
- * qualifier the bare span had to inherit). It also meant any id-shaped span
- * in the paragraph became a declared edge: one real body, whose fields both
- * read `—`, parsed as conflicting with the three task ids its prose merely
- * named. The multi-span convention is no longer read; those bodies declare
- * only their labeled span's ids, and a body needing more edges states them
- * in that span, comma-separated — which is what the one sanctioned writer
- * emits, so an `amend-deps` rewrite of such a body round-trips unchanged.
- *
- * Each field is still assigned by its FIRST labeled span only. A later labeled
- * span for an already-assigned field is a prose re-mention — e.g. an Amendment
- * citing a removed historical value in backticks for readability
- * (`` `Depends-on: 2` `` describing a dropped edge) — not a fresh
- * re-declaration, and is ignored rather than resetting or extending that
- * field. Fixed after a real case where, without this, the reader treated the
- * historical citation as a live edge, producing a self-referencing dependency
- * once the Issue was renumbered to that same task id.
+ * A labeled span written later in the field's prose declares no edge: a
+ * sentence that describes another task's edge in backticks, or cites a removed
+ * historical value, must never become this task's own edge. The Issue write gate
+ * refuses such a span (`findLabeledSpansAfterOpening`) instead of dropping it
+ * silently. Every other backtick span is prose and contributes nothing. Each
+ * field is assigned by its first labeled span; ids come from one comma-joined
+ * list, which is what `amendRationaleDeps` writes.
  */
 export function parseRationaleDeps(body: string): ParsedRationaleDeps {
   const section = extractSection(body)
   const dependsOn: string[] = []
   const conflictsWith: string[] = []
-  const assignedFields = new Set<'dependsOn' | 'conflictsWith'>()
+  for (const span of declaredSpans(section)) {
+    pushUnique(span.field === 'dependsOn' ? dependsOn : conflictsWith, resolveIds(span.value))
+  }
+  return { dependsOn, conflictsWith }
+}
 
+/**
+ * Every `Depends-on`/`Conflicts-with` labeled backtick span written AFTER the
+ * opening declaration of a body's "Dependency rationale" section, as written
+ * (`Depends-on: 2`). `parseRationaleDeps` reads no edge from such a span, so
+ * the write gate names each one. Empty when every labeled span opens the field.
+ */
+export function findLabeledSpansAfterOpening(body: string): string[] {
+  const section = extractSection(body)
+  const { end } = readOpeningDeclaration(section)
+  const found: string[] = []
   const spanPattern = /`([^`]*)`/g
   let match: RegExpExecArray | null = spanPattern.exec(section)
   while (match !== null) {
     const content = (match[1] ?? '').trim()
-    const labelMatch = content.match(FIELD_LABEL)
-    if (labelMatch) {
-      const field = labelMatch[1]?.toLowerCase() === 'conflicts-with' ? 'conflictsWith' : 'dependsOn'
-      if (!assignedFields.has(field)) {
-        assignedFields.add(field)
-        const ids = resolveIds(labelMatch[2] ?? '')
-        pushUnique(field === 'dependsOn' ? dependsOn : conflictsWith, ids)
-      }
-    }
+    if (match.index >= end && FIELD_LABEL.test(content)) found.push(content)
     match = spanPattern.exec(section)
   }
-
-  return { dependsOn, conflictsWith }
+  return found
 }
 
 /**
  * Every lettered-id token (`7a`) declared in a `Depends-on`/`Conflicts-with`
  * comma list of a body's "Dependency rationale" section — the ids the tightened
- * `ID_TOKEN`/`SLUG_QUALIFIED_ID` grammar refuses. Reads the FIRST labeled span
- * per field, the same span `parseRationaleDeps` reads as the declared edges, so
- * a later prose re-mention (an Amendment citing a dropped `Depends-on: 2b` in
- * backticks) is not flagged. Empty when every declared edge id is a whole
- * number.
+ * `ID_TOKEN`/`SLUG_QUALIFIED_ID` grammar refuses. Reads the same opening
+ * declaration `parseRationaleDeps` reads as the declared edges. Empty when every
+ * declared edge id is a whole number.
  *
  * This is the refusal's eyes: `parseRationaleDeps` stays tolerant and simply
  * omits a lettered id, so a plan-authoring gate (`checkEdgeIdsWholeNumbers`,
@@ -255,28 +315,14 @@ export function parseRationaleDeps(body: string): ParsedRationaleDeps {
  * a body, so a repeated `7a` is reported once.
  */
 export function findLetteredEdgeIds(body: string): string[] {
-  const section = extractSection(body)
   const found: string[] = []
-  const assignedFields = new Set<'dependsOn' | 'conflictsWith'>()
-
-  const spanPattern = /`([^`]*)`/g
-  let match: RegExpExecArray | null = spanPattern.exec(section)
-  while (match !== null) {
-    const content = (match[1] ?? '').trim()
-    const labelMatch = content.match(FIELD_LABEL)
-    if (labelMatch) {
-      const field = labelMatch[1]?.toLowerCase() === 'conflicts-with' ? 'conflictsWith' : 'dependsOn'
-      if (!assignedFields.has(field)) {
-        assignedFields.add(field)
-        for (const raw of (labelMatch[2] ?? '').split(',')) {
-          const token = raw.trim()
-          if (token.length > 0 && !isEmptyMarker(token) && LETTERED_EDGE_ID.test(token) && !found.includes(token)) {
-            found.push(token)
-          }
-        }
+  for (const span of declaredSpans(extractSection(body))) {
+    for (const raw of span.value.split(',')) {
+      const token = raw.trim()
+      if (token.length > 0 && !isEmptyMarker(token) && LETTERED_EDGE_ID.test(token) && !found.includes(token)) {
+        found.push(token)
       }
     }
-    match = spanPattern.exec(section)
   }
   return found
 }

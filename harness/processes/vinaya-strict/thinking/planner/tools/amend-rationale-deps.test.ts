@@ -39,9 +39,11 @@ describe('amendRationaleDeps — round-trip against real drifted bodies', () => 
 
   it('#382: preserves slug-qualified ids through a round-trip', () => {
     const body = readBody(382)
+    // The recorded body writes its Conflicts-with span after prose, so under
+    // the opening-declaration reading it declares no edge.
     expect(parseRationaleDeps(body)).toEqual({
       dependsOn: [`${RECORDED_SLUG} #372`],
-      conflictsWith: [`${RECORDED_SLUG} 25`]
+      conflictsWith: []
     })
     const out = amendRationaleDeps(body, {
       dependsOn: [`${RECORDED_SLUG} #372`],
@@ -50,7 +52,7 @@ describe('amendRationaleDeps — round-trip against real drifted bodies', () => 
     })
     expect(parseRationaleDeps(out)).toEqual({
       dependsOn: [`${RECORDED_SLUG} #372`],
-      conflictsWith: [`${RECORDED_SLUG} 25`]
+      conflictsWith: []
     })
   })
 
@@ -124,6 +126,38 @@ describe('amendRationaleDeps — invariants', () => {
     expect(() =>
       amendRationaleDeps('**Boundary** — no rationale here.', { dependsOn: ['1'], note: 'x', date: DATE })
     ).toThrow(/no "\*\*Dependency rationale\*\*" section/)
+  })
+})
+
+describe('amendRationaleDeps — writes into the opening declaration', () => {
+  it('a field that opens with prose gets its declaration in front, the prose untouched', () => {
+    const body = '**Dependency rationale** — No Depends-on; no Conflicts-with of its own.\n\n**Next** — x'
+    const out = amendRationaleDeps(body, { dependsOn: ['1'], conflictsWith: ['2'], note: 'Added.', date: DATE })
+    expect(parseRationaleDeps(out)).toEqual({ dependsOn: ['1'], conflictsWith: ['2'] })
+    expect(out).toContain(
+      '— `Depends-on: 1`; `Conflicts-with: 2` (amended 2026-07-13 — see Amendment below). No Depends-on;'
+    )
+    expect(out).toContain('No Depends-on; no Conflicts-with of its own.')
+  })
+
+  it('amending one field keeps the other opening span and adds a missing one beside it', () => {
+    const body = '**Dependency rationale** — `Depends-on: 1`. Why: shared file.\n\n**Next** — x'
+    const out = amendRationaleDeps(body, { conflictsWith: ['3'], note: 'Added.', date: DATE })
+    expect(parseRationaleDeps(out)).toEqual({ dependsOn: ['1'], conflictsWith: ['3'] })
+    expect(out).toContain('. Why: shared file.')
+  })
+
+  it('a labeled span later in the prose stays prose and never changes the amended edges', () => {
+    const body = '**Dependency rationale** — `Depends-on: 1`. The old `Depends-on: 9` is gone.\n\n**Next** — x'
+    const out = amendRationaleDeps(body, { dependsOn: ['2'], note: 'x', date: DATE })
+    expect(parseRationaleDeps(out)).toEqual({ dependsOn: ['2'], conflictsWith: [] })
+  })
+
+  it('an amended body amends again and reads back exactly', () => {
+    const body = '**Dependency rationale** — `Depends-on: 1`; `Conflicts-with: —`. Why.\n\n**Next** — x'
+    const once = amendRationaleDeps(body, { dependsOn: ['2'], note: 'a', date: DATE })
+    const twice = amendRationaleDeps(once, { conflictsWith: ['4'], note: 'b', date: DATE })
+    expect(parseRationaleDeps(twice)).toEqual({ dependsOn: ['2'], conflictsWith: ['4'] })
   })
 })
 

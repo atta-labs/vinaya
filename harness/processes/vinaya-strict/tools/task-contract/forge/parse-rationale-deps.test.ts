@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AmbiguousBareEdgeError,
   classifyEdge,
+  findLabeledSpansAfterOpening,
   findLetteredEdgeIds,
   findPlainTextEdgeLabels,
   parseRationaleDeps,
@@ -94,6 +95,32 @@ describe('parseRationaleDeps', () => {
     // task id "2" in the same amendment, edge "2" self-referenced #509.
     const body = readIssueBodyFixture(509)
     expect(parseRationaleDeps(body)).toEqual({ dependsOn: ['1'], conflictsWith: [] })
+  })
+
+  it('reads both spans of an opening declaration joined by `;`, `,`, `.` or `and`', () => {
+    for (const joiner of ['; ', ', ', '. ', ' and ', ' ']) {
+      const body = `**Dependency rationale** — \`Depends-on: 1\`${joiner}\`Conflicts-with: 2\`. Why: shared file.\n\n**Traps to avoid** — none.`
+      expect(parseRationaleDeps(body)).toEqual({ dependsOn: ['1'], conflictsWith: ['2'] })
+    }
+  })
+
+  it('reads no edge from a labeled span written after prose, and names it', () => {
+    const body =
+      '**Dependency rationale** — No edge of its own; the sibling declares `Depends-on: 2` and `Conflicts-with: 3`.\n\n**Traps to avoid** — none.'
+    expect(parseRationaleDeps(body)).toEqual({ dependsOn: [], conflictsWith: [] })
+    expect(findLabeledSpansAfterOpening(body)).toEqual(['Depends-on: 2', 'Conflicts-with: 3'])
+  })
+
+  it('reads the opening span and ignores a labeled span for the other field written later', () => {
+    const body =
+      '**Dependency rationale** — `Depends-on: 1`. Sibling 4 has `Conflicts-with: 5`.\n\n**Traps to avoid** — none.'
+    expect(parseRationaleDeps(body)).toEqual({ dependsOn: ['1'], conflictsWith: [] })
+    expect(findLabeledSpansAfterOpening(body)).toEqual(['Conflicts-with: 5'])
+  })
+
+  it('reports no late span for an opening declaration followed by plain prose', () => {
+    const body = '**Dependency rationale** — `Depends-on: 1`; `Conflicts-with: —`. Why.\n\n**Traps to avoid** — none.'
+    expect(findLabeledSpansAfterOpening(body)).toEqual([])
   })
 
   it('does NOT duplicate an id repeated inside one labeled span (Issue #569 regression)', () => {
