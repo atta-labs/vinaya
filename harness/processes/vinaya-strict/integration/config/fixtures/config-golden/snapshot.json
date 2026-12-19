@@ -828,6 +828,9 @@
         "dispatch": {
           "agent": "claude"
         },
+        "batch": {
+          "maxCapacity": 3
+        },
         "factoryMode": true,
         "scopeBoundary": "record",
         "reviewPolicy": {
@@ -1802,6 +1805,9 @@
               },
               "dispatch": {
                 "agent": "claude"
+              },
+              "batch": {
+                "maxCapacity": 3
               },
               "factoryMode": true,
               "scopeBoundary": "record",

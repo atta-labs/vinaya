@@ -6,6 +6,9 @@
   "runner": "vinaya-engine",
   "factoryMode": true,
   "scopeBoundary": "record",
+  "batch": {
+    "maxCapacity": 3
+  },
   "prePush": {
     "alwaysRun": [
       "apps/cli/tests/ci-shards.test.ts",
