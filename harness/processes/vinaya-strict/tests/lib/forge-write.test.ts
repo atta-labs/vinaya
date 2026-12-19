@@ -2563,3 +2563,79 @@ describe('the Data sources field at Issue write', () => {
     expect(refused[1]).toContain('O2 entry names no file')
   })
 })
+
+describe('the importer rule reads the live Issue text for an edit only', () => {
+  const LABELS = ['vinaya/tranche:demo']
+  const TITLE = '[demo] 2 — Fix(checks): the second task'
+  const RETRY = 'vinaya issue edit --validate-only …'
+  let cwd: string
+  let originalCwd: string
+
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), 'vinaya-live-importer-'))
+    execFileSync('git', ['init', '-q'], { cwd })
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd })
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd })
+    mkdirSync(join(cwd, 'src'), { recursive: true })
+    mkdirSync(join(cwd, 'lib'), { recursive: true })
+    writeFileSync(join(cwd, 'src/mod.ts'), 'export const mod = 1\n')
+    writeFileSync(join(cwd, 'lib/user.ts'), "import { mod } from '../src/mod'\n\nexport const used = mod\n")
+    execFileSync('git', ['add', '.'], { cwd })
+    execFileSync('git', ['commit', '-q', '-m', 'seed'], { cwd })
+    originalCwd = process.cwd()
+    process.chdir(cwd)
+  }, 30000)
+
+  afterEach(() => {
+    process.chdir(originalCwd)
+    rmSync(cwd, { recursive: true, force: true })
+  })
+
+  const body = [
+    '## Surface',
+    '',
+    'in: src',
+    'out: —',
+    '',
+    '**Boundary** — In: the module. Pinned files: `src/mod.ts`. Out: nothing.',
+    ''
+  ].join('\n')
+
+  const gateDeps = (reads: string[], live: string | null): TaskIssueValidationDeps => ({
+    computeRenderedBriefErrors: async () => ({ errors: [], skipped: null }),
+    runIssueChecks: async () => [],
+    readIssueMilestone: () => ({ ok: false }),
+    fetchPeers: () => ({ ok: true, value: { peers: [], capHit: false } }),
+    readTitle: () => TITLE,
+    readLiveBody: (ref) => {
+      reads.push(ref)
+      return live
+    }
+  })
+
+  const importerFindings = (errors: CheckError[]) => errors.filter((e) => e.message.includes('Surface/importers'))
+  const editSource: MilestoneSource = { kind: 'edit', issueRef: '5' }
+
+  it('on edit, an importer the live text also leaves uncovered is a warning; unreadable live text excuses nothing; a create reads nothing', async () => {
+    const reads: string[] = []
+    const edit = await collectTaskIssueErrors(body, TITLE, LABELS, RETRY, 5, editSource, gateDeps(reads, body))
+    expect(importerFindings(edit.errors).map((e) => e.severity)).toEqual(['warning'])
+    expect(reads).toEqual(['5'])
+
+    const unreadable = await collectTaskIssueErrors(body, TITLE, LABELS, RETRY, 5, editSource, gateDeps([], null))
+    expect(importerFindings(unreadable.errors).map((e) => e.severity)).toEqual(['error'])
+
+    const created: string[] = []
+    const create = await collectTaskIssueErrors(
+      body,
+      TITLE,
+      LABELS,
+      RETRY,
+      null,
+      { kind: 'create', ghArgs: [] },
+      gateDeps(created, body)
+    )
+    expect(importerFindings(create.errors).map((e) => e.severity)).toEqual(['error'])
+    expect(created).toEqual([])
+  }, 60000)
+})
