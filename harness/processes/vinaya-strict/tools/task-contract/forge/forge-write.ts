@@ -2088,6 +2088,8 @@ export type IssueContentInput = {
   configReference: ConfigReferenceFacts
   /** Each Boundary-pinned file's tracked importers (`readPinnedFileImporters`) — empty ⇒ dormant. */
   pinnedFileImporters: PinnedFileImporters[]
+  /** The text of the Issue as it stands, for an edit: an importer it also leaves uncovered under a file it already pins is a warning, not a refusal. Absent ⇒ judged as a create. */
+  liveBody?: string | null
   /** Each Boundary-pinned file's covering checks (`readPinnedFileChecks`) — absent or empty ⇒ dormant. */
   pinnedFileChecks?: PinnedFileChecks[]
   /** Does the tracked tree already carry this literal token? (`tokenExistsInTree`) — separates a token this Issue introduces from one it merely quotes. */
@@ -2155,6 +2157,7 @@ function selfEdgeFindings(input: IssueContentInput): string[] {
 
 export function validateIssueContent(input: IssueContentInput): CheckError[] {
   const subjectDeps = parseRationaleDeps(input.body)
+  const importerRule = checkPinnedFileImportersCovered(input.body, input.pinnedFileImporters, input.liveBody)
 
   const findings: Array<[string[], keyof typeof ISSUE_CONTENT_RECOVERY]> = [
     [
@@ -2209,7 +2212,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
       'introducedConfigKeys'
     ],
     [checkSchemaAndConfigSplit(input.body, CONFIG_SCHEMA_SOURCE_FILES).errors, 'schemaAndItsUse'],
-    [checkPinnedFileImportersCovered(input.body, input.pinnedFileImporters).errors, 'pinnedFileImporters'],
+    [importerRule.errors, 'pinnedFileImporters'],
     [checkGeneratedArtifactsCovered(input.body, input.generatedArtifacts ?? []).errors, 'generatedArtifacts'],
     [checkPinnedFileChecksDecided(input.body, input.pinnedFileChecks ?? []).errors, 'pinnedFileChecks'],
     [checkNewTestFilesCoverShards(input.body, input.trackedFiles ?? []).errors, 'newTestFilesCoverShards'],
@@ -2236,6 +2239,17 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
     for (const message of messages) {
       errors.push(makeCheckError(CHECK_ISSUE_CONTENT, message, nameTheFix(message, instruction)))
     }
+  }
+
+  for (const message of importerRule.warnings ?? []) {
+    errors.push(
+      makeCheckError(
+        CHECK_ISSUE_CONTENT,
+        message,
+        "No action required for this edit — name the importer in the Boundary's `Out:` clause or add its directory glob to `in:` through the Planner when the plan is next revised.",
+        'warning'
+      )
+    )
   }
 
   if (input.probeDocumentation !== undefined && input.light !== true) {
@@ -3207,6 +3221,13 @@ export type TaskIssueValidationDeps = {
   readMilestoneTranches?: (milestoneTitle: string) => Promise<MilestoneTranchesRead>
   /** The subject's live title, `null` when it cannot be read; omitted, it is read from the forge. */
   readTitle?: (issueRef: string) => string | null
+  /**
+   * The text of the Issue as it stands, for the importer rule: given, it is used as is (`null` ⇒ none);
+   * omitted, an edit reads it through `readLiveBody` and a create has none.
+   */
+  liveBody?: string | null
+  /** An edited Issue's live text, `null` when it cannot be read — no exemption then; defaults to the forge read. */
+  readLiveBody?: (issueRef: string) => string | null
   /** The tasks of a plan not yet all published: a peer recorded here as a published Issue is named by its task number. */
   draftTasks?: DraftRenderContext['tasks']
   /** The open task Issues and pull requests the pinned-file collision gate compares against; omitted, they are read from the forge. */
@@ -3279,6 +3300,15 @@ async function bareEdgeFindings(
         'Write each named task as `<slug> <n>` — the tranche slug, a space, the task number — in the Dependency rationale, then re-run the same command.'
       )
     ]
+  }
+}
+
+/** An edited Issue's live body, or `null` when the forge cannot give it — an unread Issue excuses nothing. */
+function readLiveIssueBody(issueRef: string): string | null {
+  try {
+    return readIssueBody(issueRef)
+  } catch {
+    return null
   }
 }
 
@@ -3402,10 +3432,19 @@ export async function collectTaskIssueErrors(
     } else errors.push(peersResult.error)
   }
 
+  // The importer rule's live text: read once, for an edit only, and never for a create.
+  const liveBody: string | null =
+    light || (!('liveBody' in deps) && milestoneSource?.kind !== 'edit')
+      ? null
+      : 'liveBody' in deps
+        ? (deps.liveBody ?? null)
+        : (deps.readLiveBody ?? readLiveIssueBody)(milestoneSource?.kind === 'edit' ? milestoneSource.issueRef : '')
+
   errors.push(
     ...validateIssueContent({
       body,
       labels,
+      liveBody,
       sharedPackages: readSharedPackages(),
       projectPaths: readProjectPaths(),
       retryCommand,

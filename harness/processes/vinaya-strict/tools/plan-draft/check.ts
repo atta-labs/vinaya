@@ -410,6 +410,10 @@ function gateDepsFor(draft: PlanDraft, task: DraftTask, deps: DraftCheckDeps): T
   const tasks = renderTaskList(draft)
   return {
     runIssueChecks,
+    // A task that is already a published Issue is graded as an edit: its text in the draft is the
+    // text the draft was built from, so an importer merged after publication is a warning. No
+    // forge read is made for it. A task without an Issue is judged as a create.
+    ...(task.issue === null ? {} : { liveBody: task.body }),
     computeRenderedBriefErrors: (input) => validateRenderedBriefForIssue({ ...input, draft: { tasks } }),
     fetchPeers: (scope, _subject, tracked, retry) => {
       const read = (deps.readPeers ?? ((t, r) => fetchCollisionPeers(scope, null, t, r)))(tracked, retry)
