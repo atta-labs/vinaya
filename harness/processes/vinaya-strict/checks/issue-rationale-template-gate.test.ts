@@ -53,6 +53,7 @@ const FILL: Record<string, string> = {
   'AGENT CLASS': 'fast — one pure function and its test.',
   'STOP-AND-ESCALATE': 'if the greeting needs a locale, escalate severity:strategy.',
   DOCS: 'no-doc-surface — the greeting carries no documentation of its own.',
+  'DATA SOURCES': `O1: reads \`${PINNED_FILE}\`; writes \`${PINNED_FILE}\`. O2: reads \`${PINNED_FILE}\`; writes \`${PINNED_FILE}\`.`,
   'SURFACE IN': 'apps/demo/src, apps/demo/tests',
   'SURFACE OUT': 'apps/demo/cli',
   'PART OUTCOME': 'The greeting returns a sentence naming the caller.',

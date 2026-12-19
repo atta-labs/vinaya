@@ -3678,6 +3678,88 @@ export function checkNewLoopFilesCoverInvariantMap(body: string, tracked: string
   }
 }
 
+/** One `O<n>` entry of a Data sources field: the files it names, each in backticks. */
+export type DataSourcesEntry = { id: string; files: string[] }
+
+const DATA_SOURCES_LABEL = 'Data sources'
+const DATA_SOURCES_ENTRY_RE_GLOBAL = /(?<![\w`/.-])O(\d+)\s*(?::|—|–)/g
+
+/**
+ * The Data sources field of a task Issue body: `present` when the field is
+ * written at all, and one entry per `O<n>:` (or `O<n> —`) marker in it, with
+ * each file the entry names in backticks. A backticked token with no file
+ * extension (a command, a symbol) is not a file and is not read.
+ */
+export function parseDataSources(body: string): { present: boolean; entries: DataSourcesEntry[] } {
+  const text = PATH_TEXT(body)
+  if (!hasRationaleField(text, DATA_SOURCES_LABEL)) return { present: false, entries: [] }
+  const field = rationaleFieldText(text, DATA_SOURCES_LABEL)
+  const markers = [...field.matchAll(DATA_SOURCES_ENTRY_RE_GLOBAL)]
+  const entries = markers.map((m, i) => {
+    const end = markers[i + 1]?.index ?? field.length
+    const chunk = field.slice((m.index ?? 0) + m[0].length, end)
+    const files = [...new Set([...chunk.matchAll(/`([^`\n]+)`/g)].map((t) => (t[1] as string).trim()))].filter(
+      (t) => !/\s/.test(t) && !/^https?:\/\//i.test(t) && looksLikeFilePath(t)
+    )
+    return { id: `O${m[1]}`, files }
+  })
+  return { present: true, entries }
+}
+
+/**
+ * **A Data sources entry names real, in-Surface files for an objective this
+ * Issue defines.** The field is optional here (the whole-draft check requires
+ * it for a new task). When written, each entry must cite an objective the
+ * `## Objectives` section defines and name at least one file; every named file
+ * lies under a `## Surface` `in:` glob and either is in the tracked tree or is
+ * pinned by the Boundary (a file the task creates). The text and the tree are
+ * all it reads — whether an entry is true stays the Plan reviewer's judgment.
+ * The existence rule is dormant when the tracked tree could not be listed.
+ */
+export function checkDataSources(body: string, tracked: readonly string[] = []): IssueSectionResult {
+  const { present, entries } = parseDataSources(body)
+  if (!present) return { status: 'pass', errors: [] }
+  const errors: string[] = []
+  const objectives = objectivesOf(body)
+  const defined = objectives.ok ? new Set(objectives.objectives.map((o) => o.id)) : null
+  const surface = parseIssueSurface(body)
+  const trackedSet = new Set(tracked)
+  const pinned = new Set(boundaryPinnedFiles(body))
+  for (const entry of entries) {
+    if (defined !== null && !defined.has(entry.id)) {
+      errors.push(
+        `issue-validation Data sources: the field has an entry for ${entry.id}, which \`## Objectives\` does not define.`
+      )
+      continue
+    }
+    if (entry.files.length === 0) {
+      errors.push(`issue-validation Data sources: the ${entry.id} entry names no file in backticks.`)
+    }
+    for (const file of entry.files) {
+      if (surface.ok && !surface.value.in.some((g) => globCoversPath(g, file))) {
+        errors.push(
+          `issue-validation Data sources: ${entry.id} names \`${file}\`, which no \`## Surface\` \`in:\` glob covers.`
+        )
+      }
+      if (trackedSet.size > 0 && !trackedSet.has(file) && !pinned.has(file)) {
+        errors.push(
+          `issue-validation Data sources: ${entry.id} names \`${file}\`, which is not in the tracked tree at the checked revision and is not a file the Boundary pins.`
+        )
+      }
+    }
+  }
+  return { status: errors.length > 0 ? 'fail' : 'pass', errors }
+}
+
+/** The objectives a body defines that its Data sources field has no entry for, and whether the field is written at all. */
+export function objectivesWithoutDataSources(body: string): { fieldPresent: boolean; missing: string[] } {
+  const { present, entries } = parseDataSources(body)
+  const objectives = objectivesOf(body)
+  const ids = objectives.ok ? objectives.objectives.map((o) => o.id) : []
+  const named = new Set(entries.map((e) => e.id))
+  return { fieldPresent: present, missing: ids.filter((id) => !named.has(id)) }
+}
+
 /** A forced companion file and whether an `in:` glob already reaches it. */
 export type ForcedCompanion = { path: string; reached: boolean }
 

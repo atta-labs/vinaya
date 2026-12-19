@@ -2484,3 +2484,82 @@ describe('the forge write gate records through the Log (O3)', () => {
     }
   })
 })
+
+// ---------------------------------------------------------------------------
+// The Data sources field: per objective, the files its input is read from and
+// written to. Optional at the write gate; each entry is checked against the
+// objectives, the Surface and the tree.
+// ---------------------------------------------------------------------------
+
+describe('the Data sources field at Issue write', () => {
+  const READ_FILE = 'apps/demo/src/read.ts'
+  const NEW_FILE = 'apps/demo/src/created.ts'
+
+  const issueBody = (dataSources: string | null): string =>
+    [
+      '## Objectives',
+      '',
+      'O1. The demo reads its input.',
+      'O2. The demo writes its output.',
+      '',
+      '## Surface',
+      '',
+      'in: apps/demo/src',
+      'out: —',
+      '',
+      `**Boundary** — The demo. Pinned files: \`${NEW_FILE}\`. Out: nothing.`,
+      '',
+      '**Docs to keep coherent** — no-doc-surface.',
+      ...(dataSources === null ? [] : ['', `**Data sources** — ${dataSources}`])
+    ].join('\n')
+
+  const findings = (body: string): string[] =>
+    validateIssueContent({
+      body,
+      labels: [],
+      sharedPackages: [],
+      projectPaths: [],
+      retryCommand: 'vinaya issue create --validate-only …',
+      issueNumber: null,
+      briefSectionsSinceIssue: null,
+      resolvesToFile: () => true,
+      readFile: () => null,
+      docOwnersContent: null,
+      subjectRef: '',
+      collisionPeers: null,
+      subjectFiles: [],
+      collisionThreshold: DEFAULT_COLLISION_THRESHOLD,
+      commandReference: DORMANT_COMMAND_REFERENCE,
+      configReference: DORMANT_CONFIG_REFERENCE,
+      pinnedFileImporters: [],
+      existsInTree: () => false,
+      trackedFiles: [READ_FILE, 'apps/other/src/elsewhere.ts']
+    })
+      .filter((e) => e.message.includes('Data sources'))
+      .map((e) => e.message)
+
+  it('passes a complete field, a pinned new file, and a body with no field', () => {
+    expect(findings(issueBody(`O1: reads \`${READ_FILE}\`. O2: writes \`${NEW_FILE}\`.`))).toEqual([])
+    expect(findings(issueBody(null))).toEqual([])
+  })
+
+  it('refuses an entry for an objective the Issue does not define', () => {
+    const refused = findings(issueBody(`O1: reads \`${READ_FILE}\`. O3: writes \`${NEW_FILE}\`.`))
+    expect(refused).toHaveLength(1)
+    expect(refused[0]).toContain('O3')
+  })
+
+  it('refuses a file no Surface in: glob covers', () => {
+    const refused = findings(issueBody('O1: reads `apps/other/src/elsewhere.ts`.'))
+    expect(refused).toHaveLength(1)
+    expect(refused[0]).toContain('apps/other/src/elsewhere.ts')
+    expect(refused[0]).toContain('no `## Surface`')
+  })
+
+  it('refuses a file that neither exists nor is pinned, and an entry that names no file', () => {
+    const refused = findings(issueBody('O1: reads `apps/demo/src/missing.ts`. O2: writes nothing.'))
+    expect(refused).toHaveLength(2)
+    expect(refused[0]).toContain('apps/demo/src/missing.ts')
+    expect(refused[1]).toContain('O2 entry names no file')
+  })
+})

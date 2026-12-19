@@ -66,6 +66,8 @@ O2. [SECOND OBJECTIVE — numbered contiguously from O1, one line per objective,
 
 **Docs to keep coherent** — [DOCS — each spec, skill or doc this task will make incoherent, by its repository path, derived from reading them; for a surface no doc covers, the `no-doc-surface` sentinel followed by the reason.]
 
+**Data sources** — [DATA SOURCES — one entry per objective, written `O1: reads <files>; writes <files>.`, each file in backticks and under a `## Surface` `in:` glob: where that objective's input data is read today and where it is written. A file that does not exist yet is one the Boundary pins; an input with no durable home today names the file that will hold it. Optional for the Issue write gate, required of a new task by the whole-draft check.]
+
 ## Surface
 
 in: [SURFACE IN — directory-level globs this task touches, comma-separated, e.g. `harness/processes/vinaya-strict/tools`, `apps/cli/src/commands`; no file path]

@@ -84,14 +84,18 @@ describe('every built dist/checks/bin script loads under node and bun', () => {
   it('carries no __require.main and raises no load-time ReferenceError', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'vinaya-built-checks-'))
     try {
+      // Mirror the workspace layout so the built Surface check can link the
+      // repository's dependencies when it replays a generated commit.
+      const cli = join(scratch, 'apps/cli')
+      symlinkSync(join(REPO_ROOT, 'node_modules'), join(scratch, 'node_modules'), 'dir')
       const build = spawnSyncBudgeted(
         'bun',
-        ['scripts/build.ts', '--out', scratch],
+        ['scripts/build.ts', '--out', cli],
         { cwd: join(REPO_ROOT, 'apps/cli'), encoding: 'utf8', env: stripVinayaEnv() },
         100_000
       )
       expect(build.status, `${build.stdout}\n${build.stderr}`).toBe(0)
-      const binDir = join(scratch, 'dist/checks/bin')
+      const binDir = join(cli, 'dist/checks/bin')
       const files = readdirSync(binDir).filter((f) => f.endsWith('.js'))
       expect(files).toContain('verify-dispatch.js')
       for (const file of files) {

@@ -175,7 +175,9 @@ function taskBody(o: { file: string; depends?: string }): string {
     '',
     '**Stop-and-escalate** — n/a.',
     '',
-    '**Docs to keep coherent** — no-doc-surface.'
+    '**Docs to keep coherent** — no-doc-surface.',
+    '',
+    `**Data sources** — O1: reads \`src/${o.file}/index.ts\`; writes \`src/${o.file}/index.ts\`.`
   ].join('\n')
 }
 

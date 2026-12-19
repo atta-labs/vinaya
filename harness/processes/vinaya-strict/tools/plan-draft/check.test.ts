@@ -42,7 +42,9 @@ function servePrincipalsConfig(): () => void {
 
 const PINNED = ['src/a.ts', 'src/b.ts', 'src/c.ts']
 
-function taskBody(o: { depends?: string; conflicts?: string; premise?: string; pins?: string[] } = {}): string {
+function taskBody(
+  o: { depends?: string; conflicts?: string; premise?: string; pins?: string[]; dataSources?: string | null } = {}
+): string {
   const pins = (o.pins ?? PINNED).map((p) => `\`${p}\``).join(', ')
   return [
     '**Project:** cli',
@@ -91,7 +93,10 @@ function taskBody(o: { depends?: string; conflicts?: string; premise?: string; p
     '',
     '**Stop-and-escalate** — n/a.',
     '',
-    '**Docs to keep coherent** — no-doc-surface.'
+    '**Docs to keep coherent** — no-doc-surface.',
+    ...(o.dataSources === null
+      ? []
+      : ['', `**Data sources** — ${o.dataSources ?? 'O1: reads `src/a.ts`; writes `src/a.ts`.'}`])
   ].join('\n')
 }
 
@@ -190,6 +195,30 @@ describe('the draft check', () => {
     expect(cross.every((e) => e.agent_recovery_prompt.length > 0)).toBe(true)
     // The write gate ran for every task.
     expect(report.tasks.map((t) => t.task)).toEqual([1, 2, 3])
+  })
+
+  it('reports a new task with no Data sources field, and one with no entry for an objective, naming it', async () => {
+    const draft = draftOf(revision, [
+      { dataSources: null, pins: ['src/a.ts'] },
+      { dataSources: 'O2: reads `src/b.ts`; writes `src/b.ts`.', pins: ['src/b.ts'] },
+      { pins: ['src/c.ts'] }
+    ])
+    const report = await checkDraft(draft, OFFLINE)
+    const dataSources = (n: number) =>
+      (report.tasks.find((t) => t.task === n)?.findings ?? []).filter((e) => e.check === 'plan-draft-data-sources')
+    expect(dataSources(1).map((e) => e.message)).toEqual([expect.stringContaining('task 1 has no Data sources field')])
+    expect(dataSources(2).map((e) => e.message)).toEqual([expect.stringContaining('no entry for objective O1')])
+    expect(dataSources(3)).toEqual([])
+    expect(report.blocking).toBe(true)
+  })
+
+  it('does not ask a task that already has an Issue number for a Data sources field', async () => {
+    const draft = draftOf(revision, [{ dataSources: null }])
+    const [task] = draft.tasks
+    if (task === undefined) throw new Error('the draft holds a task')
+    draft.tasks = [{ ...task, issue: 4242 }]
+    const report = await checkDraft(draft, OFFLINE)
+    expect(report.tasks.flatMap((t) => t.findings).some((e) => e.check === 'plan-draft-data-sources')).toBe(false)
   })
 
   it('names a deferral to a task the draft does not hold', async () => {
