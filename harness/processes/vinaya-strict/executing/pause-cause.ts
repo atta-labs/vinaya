@@ -17,6 +17,21 @@ export interface PauseCauseFacts {
   defaultBranchRed?: boolean
 }
 
+const handoffCauses = new Map<string, PauseCause>()
+
+/** Notes the cause a handoff named for the infrastructure pause that halts the run `loopId`, until its `paused` is written. */
+export function noteHandoffCause(loopId: string, cause: PauseCause | undefined): void {
+  if (cause === undefined) handoffCauses.delete(loopId)
+  else handoffCauses.set(loopId, cause)
+}
+
+/** The cause noted for the run `loopId`, read once: the next infrastructure pause without a noted cause reads none. */
+export function takeHandoffCause(loopId: string): PauseCause | undefined {
+  const cause = handoffCauses.get(loopId)
+  handoffCauses.delete(loopId)
+  return cause
+}
+
 /**
  * Names the reported cause of an infrastructure pause from typed values alone: the error classes and predicates
  * `spendsInfrastructureRetry` reads, a red default branch, and a launch-continuity loss. Anything else is `unknown`.

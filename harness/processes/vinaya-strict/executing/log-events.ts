@@ -1,3 +1,5 @@
+import type { PauseCause } from '@harness/kernel/log/schema'
+import { takeHandoffCause } from './pause-cause'
 import { type DevReviewLoopEventInput, type LoopConfig, taskStartFields } from '../tools/dev-review-policy/types'
 import type { LogEventInput, LogProducers, RecordedSteps, RunEndContext } from '@harness/kernel/log/client/translate'
 import { decodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
@@ -163,6 +165,7 @@ export function createVinayaLogProducers(
   }
 ): LogProducers & { exit: (context: RunEndContext) => LegExit } {
   let round = 1
+  let notedCause: PauseCause | undefined
   let restarting = false
   let lastDecision: string | null = null
   let finalHead: string | null = null
@@ -198,14 +201,14 @@ export function createVinayaLogProducers(
     ({ kind: 'dev_review_loop', payload: {}, loop_id: config.loopId, ...fields }) as unknown as LogEventInput
 
   // An infrastructure pause carries its reported cause; the Engine names it from typed values where it decides the
-  // pause, so a `paused` written here, from a halt or a crash that carried no typed fact, reads `unknown`.
+  // pause, so a `paused` written here reads the cause the handoff named for its halt, and `unknown` for a crash.
   const paused = (reasonCode: string): LogEventInput =>
     loop({
       event: 'paused',
       round,
       reason: 'principal_item',
       reason_code: reasonCode,
-      ...(reasonCode === 'infrastructure' ? { cause: 'unknown' } : {})
+      ...(reasonCode === 'infrastructure' ? { cause: notedCause ?? 'unknown' } : {})
     })
 
   /**
@@ -374,6 +377,8 @@ export function createVinayaLogProducers(
       ...timed(nodeId, steps)
     ],
     runEnded: ({ outcome, cancelled, steps }) => {
+      // Read once per leg end, so a cause a decided pause noted never reaches a later crash.
+      notedCause = takeHandoffCause(config.loopId)
       noteRecordedRounds(steps ?? {})
       if (cancelled) return [loop({ event: 'cancelled', round, by: 'principal' })]
       switch (outcome.reason) {

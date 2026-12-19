@@ -1,5 +1,6 @@
 import type { DevReviewLoopEventInput, PauseReason } from '../tools/dev-review-policy/types'
 import type { PauseCause } from '@harness/kernel/log/schema'
+import { noteHandoffCause, pauseCauseOf } from './pause-cause'
 import type { EscalationRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   bindPauseToPullRequest,
@@ -177,6 +178,11 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       if (done !== null) return { ...done, repeated: true }
       const round = run.round()
       const head = run.head()
+      // The run-ended `paused` reads the cause noted here, so a pause the handoff halts names the cause its site holds.
+      noteHandoffCause(
+        loopId,
+        request.reason === 'infrastructure' ? (request.cause ?? pauseCauseOf({ error: request.error })) : undefined
+      )
       const pr = run.prNumber(request.detail)
       let generation: number | null = null
       try {

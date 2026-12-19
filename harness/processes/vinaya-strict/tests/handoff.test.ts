@@ -23,7 +23,7 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { createActions, type TaskInput } from '../executing/actions'
 import { createHandoff, type Handoff, type HandoffRun } from '../executing/handoff'
-import { handoffHaltReason } from '../executing/log-events'
+import { createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
 import { heldReviews } from './round-fakes'
 import { recordedHandoff } from './handoff-fakes'
 
@@ -172,6 +172,33 @@ function assessing(handoff: Handoff, rounds: VerdictObservation[][]) {
 
 for (const agent of ['claude', 'codex'] as const) {
   describe(`a pause on the Engine path (${agent})`, () => {
+    test('an infrastructure pause the handoff halts writes the cause its typed error names; any other writes none', () => {
+      const endOf = (reason: string, error?: Error) => {
+        const { handoff, control } = setup({ agent, pr: null })
+        handoff.pause({
+          reason: reason as never,
+          detail: 'detail text that names nothing',
+          ...(error === undefined ? {} : { error })
+        })
+        const producers = createVinayaLogProducers({ loopId: 'loop-1', task: TASK })
+        const ended = producers.runEnded?.({
+          outcome: { reason: 'paused', haltReason: control.haltReason },
+          cancelled: false,
+          steps: {}
+        })
+        return ended?.find((event) => event.event === 'paused') as Record<string, unknown>
+      }
+      expect(endOf('infrastructure', new Error('API rate limit already exceeded for user ID 1')).cause).toBe(
+        'forge-rate-limit'
+      )
+      expect(endOf('infrastructure', new DispatchSignInRefused('claude', 'the developer')).cause).toBe(
+        'sign-in-refused'
+      )
+      expect(endOf('infrastructure').cause).toBe('unknown')
+      expect(endOf('escalation')).not.toHaveProperty('cause')
+      expect(endOf('refusal_cap')).not.toHaveProperty('cause')
+    })
+
     test('an escalation writes the escalation record, then the pause record, then one comment, and halts the run', async () => {
       const { handoff, control, recorded, runtimeDir, onDisk } = setup({ agent, pr: null })
       const assess = assessing(handoff, [
