@@ -1069,6 +1069,188 @@
       "reason": "The runner-default test reads the repository configuration from disk."
     }
   ],
+  "settledInputs": [
+    {
+      "id": "process-definition-version",
+      "path": "harness/processes/vinaya-strict/process.yaml",
+      "format": "yaml",
+      "domain": { "keys": ["version"] },
+      "readers": [
+        {
+          "reads": "digest",
+          "tests": [
+            "apps/cli/scripts/bundle-doctrine.test.ts",
+            "apps/cli/tests/engine-runner-install.test.ts",
+            "harness/kernel/dev-process-socket/loader/load-process.test.ts",
+            "harness/processes/vinaya-strict/checks/surface-scope.test.ts",
+            "harness/processes/vinaya-strict/evals/structure-proof/pre-move-checkpoint.test.ts",
+            "harness/processes/vinaya-strict/integration/pre-push-scanner-triggers.test.ts",
+            "harness/processes/vinaya-strict/integration/test-selector-graph.test.ts",
+            "harness/processes/vinaya-strict/integration/test-selector-oracle.test.ts",
+            "harness/processes/vinaya-strict/integration/test-selector-repository-policy.test.ts",
+            "harness/processes/vinaya-strict/tests/engine-log-identity.test.ts",
+            "harness/processes/vinaya-strict/tests/run-engine.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
+            "scripts/package-compat/package-compat.test.ts",
+            "scripts/test-suites/inventory-check.test.ts",
+            "scripts/vinaya-checks/process-version-bump.test.ts"
+          ]
+        }
+      ],
+      "reason": "A change confined to the version line reaches the tests that observe the process version or the digest the loader pins over every declared file: they print, log, bundle or compare it. Every other test that loads the process folder reads its flows, roles and provided modules, which a version line does not change."
+    },
+    {
+      "id": "developer-reference-prose",
+      "path": "harness/processes/vinaya-strict/executing/developer/reference.md",
+      "domain": "prose",
+      "readers": [
+        {
+          "reads": "digest",
+          "tests": [
+            "apps/cli/scripts/bundle-doctrine.test.ts",
+            "apps/cli/tests/engine-runner-install.test.ts",
+            "harness/kernel/dev-process-socket/loader/load-process.test.ts",
+            "harness/processes/vinaya-strict/checks/surface-scope.test.ts",
+            "harness/processes/vinaya-strict/evals/structure-proof/pre-move-checkpoint.test.ts",
+            "harness/processes/vinaya-strict/integration/pre-push-scanner-triggers.test.ts",
+            "harness/processes/vinaya-strict/integration/test-selector-graph.test.ts",
+            "harness/processes/vinaya-strict/integration/test-selector-oracle.test.ts",
+            "harness/processes/vinaya-strict/integration/test-selector-repository-policy.test.ts",
+            "harness/processes/vinaya-strict/tests/engine-log-identity.test.ts",
+            "harness/processes/vinaya-strict/tests/run-engine.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
+            "scripts/package-compat/package-compat.test.ts",
+            "scripts/test-suites/inventory-check.test.ts",
+            "scripts/vinaya-checks/process-version-bump.test.ts"
+          ]
+        },
+        {
+          "reads": "content",
+          "tests": [
+            "apps/cli/tests/demo.test.ts",
+            "apps/cli/tests/doctrine.test.ts",
+            "apps/cli/tests/quickstart.test.ts",
+            "harness/processes/vinaya-strict/checks/bin-permissions.test.ts",
+            "harness/processes/vinaya-strict/checks/check-flip.test.ts",
+            "harness/processes/vinaya-strict/checks/prose-gates-doctrine-root.test.ts",
+            "harness/processes/vinaya-strict/checks/registry-gates.test.ts",
+            "harness/processes/vinaya-strict/checks/retired-vocabulary.test.ts",
+            "harness/processes/vinaya-strict/evals/suites/exit-check.test.ts",
+            "harness/processes/vinaya-strict/evals/suites/failure-taxonomy.test.ts",
+            "harness/processes/vinaya-strict/evals/suites/registry-contract-kinds.test.ts",
+            "harness/processes/vinaya-strict/evals/suites/registry-typed-sources.test.ts",
+            "harness/processes/vinaya-strict/evals/suites/step-one.test.ts",
+            "harness/processes/vinaya-strict/executing/developer/developer-doctrine-shape.test.ts",
+            "harness/processes/vinaya-strict/integration/adapters/code-host/github/ci-graphql-calls.test.ts",
+            "harness/processes/vinaya-strict/integration/config/config.test.ts",
+            "harness/processes/vinaya-strict/integration/conformance/unit/adapter-contract.test.ts",
+            "harness/processes/vinaya-strict/integration/gates/checks/repo-root-resolution.test.ts",
+            "harness/processes/vinaya-strict/integration/isolation/sandbox-conformance/sandbox-conformance.test.ts",
+            "harness/processes/vinaya-strict/integration/log/client/loop-log.test.ts",
+            "harness/processes/vinaya-strict/integration/tools/fetch-documentation-tool.test.ts",
+            "harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-shadow.test.ts",
+            "harness/processes/vinaya-strict/loops/dev-review/developer-ci-failure-detail.test.ts",
+            "harness/processes/vinaya-strict/loops/dev-review/run-control/operator-state-actions.test.ts",
+            "harness/processes/vinaya-strict/loops/dev-review/standalone/after-turn-attribution.test.ts",
+            "harness/processes/vinaya-strict/tests/agents-skills-emitter.test.ts",
+            "harness/processes/vinaya-strict/tests/completion.test.ts",
+            "harness/processes/vinaya-strict/tests/developer-prompt.test.ts",
+            "harness/processes/vinaya-strict/tests/fault-injection.test.ts",
+            "harness/processes/vinaya-strict/tests/forge-gates.test.ts",
+            "harness/processes/vinaya-strict/tests/lib/dev-review-loop/developer-turn-result.test.ts",
+            "harness/processes/vinaya-strict/tests/lib/dispatch-task.test.ts",
+            "harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-helpers.test.ts",
+            "harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-vinaya-policy.test.ts",
+            "harness/processes/vinaya-strict/tests/lib/forge-write.test.ts",
+            "harness/processes/vinaya-strict/tests/log-events.test.ts",
+            "harness/processes/vinaya-strict/tests/recovery/ci-and-tool-hosts.test.ts",
+            "harness/processes/vinaya-strict/tests/replay.test.ts",
+            "harness/processes/vinaya-strict/tests/round-decisions.test.ts",
+            "harness/processes/vinaya-strict/tests/run-lifecycle.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-dispatch.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-publication.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-3.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-4.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-6.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/pause-resume.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/readiness-gate-adopter.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-dispatch.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-isolation.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-redispatch.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/task-worktree-install.test.ts",
+            "harness/processes/vinaya-strict/tools/doctrine/doctrine-map-readers.test.ts",
+            "harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.test.ts",
+            "harness/processes/vinaya-strict/tools/pr-report/bin/pr-verify-evidence-cwd.test.ts",
+            "harness/processes/vinaya-strict/tools/quoted-command.test.ts",
+            "harness/processes/vinaya-strict/tools/task-contract/issue-validation.test.ts"
+          ]
+        }
+      ],
+      "reason": "A prose-only edit reaches the tests that assert the document's text, resolve it into a prompt or a bundle, or scan the documents, and the tests that observe the process digest it feeds. The tests that only load the process folder, which pins the document in its digest, are not readers of its words."
+    },
+    {
+      "id": "review-loop-spec-prose",
+      "path": "harness/processes/vinaya-strict/loops/dev-review/loop.md",
+      "domain": "prose",
+      "readers": [
+        {
+          "reads": "digest",
+          "tests": [
+            "apps/cli/scripts/bundle-doctrine.test.ts",
+            "apps/cli/tests/engine-runner-install.test.ts",
+            "harness/kernel/dev-process-socket/loader/load-process.test.ts",
+            "harness/processes/vinaya-strict/checks/surface-scope.test.ts",
+            "harness/processes/vinaya-strict/evals/structure-proof/pre-move-checkpoint.test.ts",
+            "harness/processes/vinaya-strict/integration/pre-push-scanner-triggers.test.ts",
+            "harness/processes/vinaya-strict/integration/test-selector-graph.test.ts",
+            "harness/processes/vinaya-strict/integration/test-selector-oracle.test.ts",
+            "harness/processes/vinaya-strict/integration/test-selector-repository-policy.test.ts",
+            "harness/processes/vinaya-strict/tests/engine-log-identity.test.ts",
+            "harness/processes/vinaya-strict/tests/run-engine.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
+            "scripts/package-compat/package-compat.test.ts",
+            "scripts/test-suites/inventory-check.test.ts",
+            "scripts/vinaya-checks/process-version-bump.test.ts"
+          ]
+        },
+        {
+          "reads": "content",
+          "tests": [
+            "harness/processes/vinaya-strict/checks/bin-permissions.test.ts",
+            "harness/processes/vinaya-strict/checks/registry-gates.test.ts",
+            "harness/processes/vinaya-strict/checks/retired-vocabulary.test.ts",
+            "harness/processes/vinaya-strict/checks/standalone/verify-coherence.test.ts",
+            "harness/processes/vinaya-strict/evals/suites/exit-check.test.ts",
+            "harness/processes/vinaya-strict/evals/suites/failure-taxonomy.test.ts",
+            "harness/processes/vinaya-strict/evals/suites/registry-contract-kinds.test.ts",
+            "harness/processes/vinaya-strict/evals/suites/registry-typed-sources.test.ts",
+            "harness/processes/vinaya-strict/integration/adapters/code-host/github/ci-graphql-calls.test.ts",
+            "harness/processes/vinaya-strict/integration/config/config.test.ts",
+            "harness/processes/vinaya-strict/loops/dev-review/run-control/operator-state-actions.test.ts",
+            "harness/processes/vinaya-strict/tests/agents-skills-emitter.test.ts",
+            "harness/processes/vinaya-strict/tests/developer-prompt.test.ts",
+            "harness/processes/vinaya-strict/tests/lib/dispatch-task.test.ts",
+            "harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-helpers.test.ts",
+            "harness/processes/vinaya-strict/tests/lib/forge-write.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-dispatch.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/readiness-gate-adopter.test.ts",
+            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-isolation.test.ts",
+            "harness/processes/vinaya-strict/tools/doc-owners.test.ts",
+            "harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.test.ts",
+            "harness/processes/vinaya-strict/tools/pr-report/bin/pr-verify-evidence-cwd.test.ts",
+            "harness/processes/vinaya-strict/tools/task-contract/issue-validation.test.ts"
+          ]
+        }
+      ],
+      "reason": "A prose-only edit reaches the tests that assert the document's text or the claims bound to it, scan the documents, and the tests that observe the process digest it feeds. The tests that only load the process folder, which pins the document in its digest, are not readers of its words."
+    }
+  ],
   "providers": [
     {
       "id": "sandbox-suite-inputs",

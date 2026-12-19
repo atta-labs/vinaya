@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto'
 import { inputCovers } from './path-pattern.js'
+import { classifyProseChange } from './prose-change.js'
 import type {
   FormatParsers,
   InputChange,
@@ -221,7 +222,7 @@ function parseByFormat(
   format: InputFormat | undefined,
   parsers: FormatParsers
 ): { ok: true; value: unknown } | { ok: false } {
-  if (format === 'json' || format === 'toml' || format === 'bun-lock') {
+  if (format === 'json' || format === 'yaml' || format === 'toml' || format === 'bun-lock') {
     const parse = parsers[format] ?? (format === 'json' ? (t: string) => JSON.parse(t) as unknown : null)
     if (!parse) return { ok: false }
     try {
@@ -240,6 +241,56 @@ function changedKeyPaths(a: unknown, b: unknown, prefix = ''): string[] {
     return [...keys].flatMap((k) => changedKeyPaths(a[k], b[k], prefix ? `${prefix}.${k}` : k))
   }
   return stableJson(a) === stableJson(b) ? [] : [prefix]
+}
+
+/** Whether a changed key path lies inside a declared domain: the domain itself or a key beneath it, never a parent or the whole value. */
+function keyWithin(changed: string, domain: string): boolean {
+  return changed !== '' && (changed === domain || changed.startsWith(`${domain}.`))
+}
+
+/** The readers a declaration settles for a change, and why the rest of an input's recorded readers are left out. */
+export type SettledChange = {
+  rule: 'declared-keys' | 'prose-only'
+  readers: ReadonlySet<string>
+  detail: string
+}
+
+/**
+ * Whether `change` to one input is settled by the head view's declaration of it: a modified input whose change is
+ * confined to the declared key domains (both sides parse; a changed key outside every domain, or one that is a
+ * parent of a domain, is not confined; formatting alone changes no key), or a document whose change is prose-only.
+ * Returns the declared readers when it is, and `null` when the input has no declaration, was added, deleted or
+ * renamed, does not parse on a side, or the change leaves its domain — each of which keeps the change as it is.
+ */
+export function settledChange(
+  head: InventoryView,
+  change: InputChange,
+  parsers: FormatParsers = {}
+): SettledChange | null {
+  const settled = head.settled?.find((entry) => entry.input === change.path)
+  if (!settled || change.from !== undefined || change.before === null || change.after === null) return null
+  if (change.before === change.after) return null
+  const readers = new Set(settled.readers)
+  if (settled.domain === 'prose') {
+    const result = classifyProseChange(change.before, change.after)
+    if (!result.prose) return null
+    return {
+      rule: 'prose-only',
+      readers,
+      detail: `only paragraph and list text changed in ${change.path}, and ${settled.id} names the tests that read it`
+    }
+  }
+  const before = parseByFormat(change.before, settled.format, parsers)
+  const after = parseByFormat(change.after, settled.format, parsers)
+  if (!before.ok || !after.ok) return null
+  const domain = settled.domain.keys
+  const keys = changedKeyPaths(before.value, after.value)
+  if (keys.some((key) => !domain.some((entry) => keyWithin(key, entry)))) return null
+  return {
+    rule: 'declared-keys',
+    readers,
+    detail: `only ${keys.length === 0 ? 'formatting' : keys.join(', ')} changed in ${change.path}, and ${settled.id} names the tests that read ${domain.join(', ')}`
+  }
 }
 
 function keyCovered(changed: string, domain: string): boolean {

@@ -79,6 +79,7 @@ import {
   type PolicyDeclaration,
   type ReaderKind,
   type ResolvedEdge,
+  type SettledInput,
   type SuiteFacts,
   stableHash,
   stableJson,
@@ -165,6 +166,32 @@ export type InputDeclaration = {
   reason: string
 }
 
+/** Tests that read one thing a settled input holds, and why they do. */
+export type SettledReaderDeclaration = {
+  /** What the tests read: `version`, `digest` or `content`. */
+  reads: 'version' | 'digest' | 'content'
+  /** Test paths or globs. */
+  tests?: string[]
+  /** Suite ids: every test of the suite reads it. */
+  suites?: string[]
+}
+
+/**
+ * An input whose recorded readers a declaration settles: a change confined to its `domain` selects only the tests
+ * declared here (and the readers of any other edge over the input), and leaves out every other test that merely
+ * opens it. `domain` is the dotted key paths a parsed input's declared readers read, or `prose` for a document whose
+ * readers read its paragraph and list text.
+ */
+export type SettledInputDeclaration = {
+  id: string
+  /** Repository-relative file. */
+  path: string
+  format?: InputFormat
+  domain: { keys: string[] } | 'prose'
+  readers: SettledReaderDeclaration[]
+  reason: string
+}
+
 export type ProviderDeclaration = {
   id: string
   kind: EdgeKind
@@ -195,6 +222,8 @@ export type InventoryDeclarations = {
   typeInputs: { path: string; role: string }[]
   exclusions: { path: string; reason: string }[]
   inputs: InputDeclaration[]
+  /** Inputs whose recorded readers a declaration settles; absent when none is declared. */
+  settledInputs?: SettledInputDeclaration[]
   providers: ProviderDeclaration[]
   policies: PolicyDeclaration[]
   unknowns: { scope: string; reason: string }[]
@@ -973,6 +1002,52 @@ export function buildInventoryView(tree: TreeReader, options: ViewOptions = {}):
     }
   }
 
+  // Settled inputs: the tests a change confined to a declared domain still reaches.
+  const settled: SettledInput[] = []
+  const settledList = Array.isArray(declarations.settledInputs) ? declarations.settledInputs : []
+  duplicatesIn(
+    'settledInputs',
+    settledList.map((s) => s.id)
+  )
+  duplicatesIn(
+    'settledInputs paths',
+    settledList.map((s) => s.path)
+  )
+  for (const entry of settledList) {
+    if (!exists(entry.path) || entry.path.endsWith('/'))
+      problem('missing', entry.path, `settled input ${entry.id} names a file that is not in the tree`)
+    if (entry.domain === 'prose') {
+      if (entry.format !== undefined && entry.format !== 'text')
+        problem('schema', entry.id, 'a prose domain reads a document, so its format is text or absent')
+    } else {
+      const keys = (entry.domain as { keys?: unknown } | undefined)?.keys
+      if (!Array.isArray(keys) || keys.length === 0 || keys.some((key) => typeof key !== 'string' || key === ''))
+        problem('schema', entry.id, 'a key domain names at least one dotted key path')
+      if (entry.format !== 'json' && entry.format !== 'yaml' && entry.format !== 'toml')
+        problem('schema', entry.id, 'a key domain reads a parsed input: its format is json, yaml or toml')
+    }
+    if (!Array.isArray(entry.readers) || entry.readers.length === 0)
+      problem('schema', entry.id, 'a settled input names the tests that read what its domain holds')
+    const resolved = resolveReaders(
+      (entry.readers ?? []).map((reader) => ({
+        kind: 'raw-bytes' as const,
+        ...(reader.tests ? { tests: reader.tests } : {}),
+        ...(reader.suites ? { suites: reader.suites } : {})
+      })),
+      entry.id
+    )
+    for (const reader of entry.readers ?? [])
+      if (!['version', 'digest', 'content'].includes(reader.reads))
+        problem('schema', entry.id, `a reader reads ${String(reader.reads)}, which is not version, digest or content`)
+    settled.push({
+      id: entry.id,
+      input: entry.path,
+      ...(entry.format ? { format: entry.format } : {}),
+      domain: entry.domain === 'prose' ? 'prose' : { keys: [...(entry.domain?.keys ?? [])] },
+      readers: [...new Set([...resolved.values()].flat())].sort()
+    })
+  }
+
   const scannerDuties: { test: string; roots: string[] }[] = []
   for (const provider of declarations.providers) {
     const text = tree.read(provider.file)
@@ -1145,7 +1220,14 @@ export function buildInventoryView(tree: TreeReader, options: ViewOptions = {}):
       exclude
     }))
   })
-  const graphIdentity = stableHash({ contextIdentity, tests, edges: finalEdges, unknowns, exclusions })
+  const graphIdentity = stableHash({
+    contextIdentity,
+    tests,
+    edges: finalEdges,
+    unknowns,
+    exclusions,
+    ...(settled.length > 0 ? { settled } : {})
+  })
   return {
     revision: tree.revision,
     modeled: true,
@@ -1162,6 +1244,7 @@ export function buildInventoryView(tree: TreeReader, options: ViewOptions = {}):
     edges: finalEdges,
     unknowns,
     policies: declarations.policies,
+    ...(settled.length > 0 ? { settled } : {}),
     problems
   }
 }

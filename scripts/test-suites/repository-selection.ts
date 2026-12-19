@@ -34,6 +34,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
+import { parse as parseYaml } from 'yaml'
 import {
   type BranchSideInput,
   gitRepository,
@@ -274,7 +275,7 @@ export function repositoryPolicy(repoRoot: string, head: string, view: Inventory
     obligations: obligationsOf(repoRoot, head, view),
     wholeSuites: wholeSuitesOf(view),
     fileLevel: fileLevelLists(repoRoot, head),
-    parsers: { toml: (text) => Bun.TOML.parse(text), 'bun-lock': bunLockParser }
+    parsers: { toml: (text) => Bun.TOML.parse(text), yaml: (text) => parseYaml(text), 'bun-lock': bunLockParser }
   }
 }
 
