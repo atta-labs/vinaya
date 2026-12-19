@@ -1429,6 +1429,8 @@ export interface RecordedRoundTestFailure {
   names?: string[]
   /** Whether the task's change adds or modifies this file: such a failure always blocks. */
   changed?: boolean
+  /** The reported failing cases whose own error is the process fixture's budget kill; absent when none was read. */
+  budgetKilled?: string[]
   atHead?: RoundTestHeadRuns
   atBase?: RoundTestBaseRun
 }
@@ -1452,8 +1454,25 @@ export interface RecordedRoundTests {
   }
 }
 
-/** How a failing file of a red round is classified: it never blocks when `flaky` or `pre-existing`. */
-export type RoundTestClassification = 'blocking' | 'flaky' | 'pre-existing'
+/**
+ * How a failing file of a red round is classified: it never blocks when `flaky`, `pre-existing` or `environment`.
+ * `environment` is a file the change did not touch whose every failing case only outran a subprocess budget.
+ */
+export type RoundTestClassification = 'blocking' | 'flaky' | 'pre-existing' | 'environment'
+
+/**
+ * The error line the process fixture's two budget helpers throw when a subprocess outlives its budget:
+ * `<label> subprocess killed by <signal> after exceeding its <n>ms budget`. A test runner's own per-test timeout
+ * words it differently and never matches.
+ */
+export const BUDGET_KILL_ERROR = /^(?:error: )?.*\bsubprocess killed by [A-Z]+ after exceeding its \d+ms budget\b/m
+
+/** Whether every reported failing case is read as a budget kill in the record: at least one, every one named. */
+const everyCaseBudgetKilled = (failure: RecordedRoundTestFailure): boolean => {
+  const names = failure.names ?? []
+  const killed = new Set(failure.budgetKilled ?? [])
+  return names.length > 0 && names.every((name) => killed.has(name))
+}
 
 /**
  * Whether the base run's failing cases cover every case the round reported failing in the file. A record with no
@@ -1469,13 +1488,16 @@ const baseMatchesHead = (failure: RecordedRoundTestFailure, base: RoundTestBaseR
 
 /**
  * Classifies one failing file from what was observed. In order: a file the task changed or added blocks; a verified
- * red run at the base commit whose failing cases match is pre-existing; five green isolated attempts at the head with
+ * red run at the base commit whose failing cases match is pre-existing; when the caller asks for it
+ * (`options.environment`: the round and the ready push do, the required CI run does not), an unchanged file whose
+ * every failing case is a budget kill is environment; five green isolated attempts at the head with
  * a green run at the base commit is flaky; every other record (a failed attempt, an unknown result, an incomplete
  * run, no recorded base commit) blocks.
  */
 export function classifyRoundTestFailure(
   failure: RecordedRoundTestFailure,
-  baseCommit: string | undefined
+  baseCommit: string | undefined,
+  options: { environment?: boolean } = {}
 ): { classification: RoundTestClassification; reason: string } {
   const blocking = (reason: string) => ({ classification: 'blocking' as const, reason })
   if (baseCommit === undefined) return blocking('no base commit was recorded')
@@ -1483,6 +1505,11 @@ export function classifyRoundTestFailure(
   const base = failure.atBase
   if (base?.outcome === 'failed' && baseMatchesHead(failure, base))
     return { classification: 'pre-existing', reason: 'it fails at the base commit with the same failing cases' }
+  if (options.environment === true && everyCaseBudgetKilled(failure))
+    return {
+      classification: 'environment',
+      reason: 'every failing case only outran a subprocess budget, in a file the task did not change'
+    }
   const attempts = failure.atHead?.attempts ?? []
   if (attempts.some((attempt) => attempt.outcome === 'failed')) return blocking('it failed again at the head')
   if (
@@ -1501,7 +1528,7 @@ export function classifyRoundTestFailure(
 }
 
 const roundTestClassOf = (failure: RecordedRoundTestFailure, baseCommit: string | undefined): RoundTestClassification =>
-  classifyRoundTestFailure(failure, baseCommit).classification
+  classifyRoundTestFailure(failure, baseCommit, { environment: true }).classification
 
 /** Whether a failing file fails at the round's base commit too, with the same failing cases. */
 const isPreExisting = (failure: RecordedRoundTestFailure, baseCommit: string | undefined): boolean =>
@@ -1510,6 +1537,10 @@ const isPreExisting = (failure: RecordedRoundTestFailure, baseCommit: string | u
 /** Whether a failing file passed five isolated head attempts and the base run: it never blocks. */
 const isFlaky = (failure: RecordedRoundTestFailure, baseCommit: string | undefined): boolean =>
   roundTestClassOf(failure, baseCommit) === 'flaky'
+
+/** Whether a failing file only outran a subprocess budget, in a file the task did not change: it never blocks. */
+const isEnvironment = (failure: RecordedRoundTestFailure, baseCommit: string | undefined): boolean =>
+  roundTestClassOf(failure, baseCommit) === 'environment'
 
 /** The named failing files of a recorded round, first one first. */
 const namedRoundTestFailures = (result: RecordedRoundTests['result']): RecordedRoundTestFailure[] =>
@@ -1529,7 +1560,14 @@ export function flakyRoundTests(result: RecordedRoundTests['result']): string[] 
     .map((failure) => failure.test)
 }
 
-/** The failing files that block a recorded round: every named one that is neither pre-existing nor flaky. */
+/** The unchanged failing files of a recorded round whose every failing case only outran a subprocess budget. */
+export function environmentRoundTests(result: RecordedRoundTests['result']): string[] {
+  return namedRoundTestFailures(result)
+    .filter((failure) => isEnvironment(failure, result.baseCommit))
+    .map((failure) => failure.test)
+}
+
+/** The failing files that block a recorded round: every named one that is not pre-existing, flaky or environment. */
 export function blockingRoundTests(result: RecordedRoundTests['result']): string[] {
   return namedRoundTestFailures(result)
     .filter((failure) => roundTestClassOf(failure, result.baseCommit) === 'blocking')
@@ -1589,6 +1627,8 @@ export function failedRoundTest(results: Results): {
   preExisting: Array<{ test: string; location: string }>
   /** The failing files that passed five head attempts and the base run, each with its location: named, never blocking. */
   flaky: Array<{ test: string; location: string }>
+  /** The unchanged failing files whose every failing case only outran a subprocess budget, each with its location: named, never blocking. */
+  environment: Array<{ test: string; location: string }>
   /** The base commit the pre-existing files were checked at, when any were. */
   baseCommit?: string
 } | null {
@@ -1604,16 +1644,18 @@ export function failedRoundTest(results: Results): {
   const blocking = named.filter((failure) => roundTestClassOf(failure, result.baseCommit) === 'blocking')
   const shared = named.filter((failure) => isPreExisting(failure, result.baseCommit))
   const unstable = named.filter((failure) => isFlaky(failure, result.baseCommit))
+  const slow = named.filter((failure) => isEnvironment(failure, result.baseCommit))
   // Every named file pre-existing, with files past the list never checked: the round keeps its failure as recorded.
   const [first, ...others] = blocking.length > 0 || omitted === 0 ? blocking : named
   if (first === undefined) return null
-  const { names: _names, ...firstFields } = first
+  const { names: _names, budgetKilled: _killed, ...firstFields } = first
   return {
     ...firstFields,
-    otherFailures: others.map(({ names: _other, ...fields }) => fields),
+    otherFailures: others.map(({ names: _other, budgetKilled: _otherKilled, ...fields }) => fields),
     otherFailuresOmitted: omitted,
     preExisting: blocking.length > 0 ? shared.map(({ test, location }) => ({ test, location })) : [],
     flaky: blocking.length > 0 ? unstable.map(({ test, location }) => ({ test, location })) : [],
+    environment: blocking.length > 0 ? slow.map(({ test, location }) => ({ test, location })) : [],
     ...(blocking.length > 0 && (shared.length > 0 || unstable.length > 0) && result.baseCommit !== undefined
       ? { baseCommit: result.baseCommit }
       : {})
@@ -1651,7 +1693,7 @@ export function renderRoundTestsSection(recorded: RecordedRoundTests): string {
   if (failures.length > 0) {
     lines.push('', 'Failing test files the loop ran again:')
     for (const failure of failures) {
-      const { classification, reason } = classifyRoundTestFailure(failure, result.baseCommit)
+      const { classification, reason } = classifyRoundTestFailure(failure, result.baseCommit, { environment: true })
       const base = failure.atBase === undefined ? 'not run' : failure.atBase.outcome
       lines.push(
         `- ${oneLine(failure.test, 200)} at ${oneLine(failure.location, 200)}`,
