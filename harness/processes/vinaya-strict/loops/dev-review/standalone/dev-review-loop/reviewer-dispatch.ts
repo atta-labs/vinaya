@@ -1217,6 +1217,7 @@ export function buildVerdictFromReview(
     const claimed = (review.findings[i]?.continues ?? '').trim()
     return {
       finding: f,
+      category: review.findings[i]?.category,
       id: `F${i + 1}`,
       treatment: t.treatment,
       deferred: t.deferred,
@@ -1243,7 +1244,8 @@ export function buildVerdictFromReview(
     severityScale: role === 'reviewer' ? ('code-review' as const) : ('security' as const),
     policyTreatment: c.treatment,
     ...(c.deferred !== null ? { deferred: c.deferred } : {}),
-    ...(c.continues !== null ? { continues: c.continues } : {})
+    ...(c.continues !== null ? { continues: c.continues } : {}),
+    ...(c.category !== undefined ? { category: c.category } : {})
   }))
   // A deferred finding does not block this round (O2/O3), so the derived
   // verdict AND the rendered comment's own FINDINGS block are built from only

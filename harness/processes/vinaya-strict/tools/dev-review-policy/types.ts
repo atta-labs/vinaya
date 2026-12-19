@@ -63,6 +63,11 @@ export type FindingObservation = {
    * matched by the line window like an unclaimed one.
    */
   continues?: string
+  /**
+   * What the finding is about, from the reviewer's closed category list; an older result without one reads as
+   * `unknown`. Absent on a finding the Engine itself raises, which keeps no category.
+   */
+  category?: string
   state: FindingState
   severityScale?: string
   policyTreatment?: 'blocking' | 'non_blocking' | 'unavailable'
