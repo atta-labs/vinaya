@@ -49,6 +49,7 @@ const expected: Record<string, (event: LogEvent) => string> = {
   'dev_review_loop.ci_result_read': () => spanName(S.checks, 'ci'),
   'dev_review_loop.phase_time': (e) => spanName(S.phase, fieldOf(e, 'phase')),
   'dev_review_loop.driver_exited': () => E.exited,
+  'dev_review_loop.tool_judged': () => E.toolJudged,
   'dev_review_loop.round_ended': (e) => spanName(S.round, fieldOf(e, 'round')),
   'dev_review_loop.journal_finalized': (e) => spanName(S.run, processOf(e)),
   'dispatch.dispatched': () => E.agentStarted,
@@ -234,4 +235,73 @@ test('a verdicts_read event with finding seats converts with finding_seats, and 
     ])
   ).toEqual(listOfStrings(['security', '']))
   expect(seatsOf([{ id: 'F1', severity: 'MAJOR' }])).toBeUndefined()
+})
+
+const attributeValue = (attributes: { key: string; value: unknown }[] | undefined, key: string) =>
+  attributes?.find((attribute) => attribute.key === key)?.value
+const listOf = (values: string[]) => ({ arrayValue: { values: values.map((stringValue) => ({ stringValue })) } })
+
+test('a paused event with a cause converts with the cause, and one without converts as before', () => {
+  const pause = fixtures.find((e) => e.event === 'paused')!
+  const resume = fixtures.find((e) => e.event === 'resumed')!
+  const withCause = LogEventSchema.parse({ ...pause, cause: 'forge-timeout' })
+  const spanOf = (event: LogEvent) => records([event, resume]).spans[0]
+  expect(attributeValue(spanOf(withCause)?.attributes, A.pauseCause)).toEqual({ stringValue: 'forge-timeout' })
+  expect(attributeValue(spanOf(withCause)?.attributes, A.pauseWhy)).toEqual({ stringValue: 'escalation' })
+  expect(attributeValue(spanOf(withCause)?.events?.[0]?.attributes, A.pauseCause)).toEqual({
+    stringValue: 'forge-timeout'
+  })
+  expect(spanOf(pause)?.attributes.some((a) => a.key === A.pauseCause)).toBe(false)
+  expect(spanOf(pause)?.events?.[0]?.attributes.some((a) => a.key === A.pauseCause)).toBe(false)
+  expect(() => LogEventSchema.parse({ ...pause, cause: 'invented' })).toThrow()
+})
+
+test('a resumed event with a ruling kind converts with the kind, and one without converts as before', () => {
+  const pause = fixtures.find((e) => e.event === 'paused')!
+  const resume = fixtures.find((e) => e.event === 'resumed')!
+  const withKind = LogEventSchema.parse({ ...resume, ruling_kind: 'rerun' })
+  const spanOf = (event: LogEvent) => records([pause, event]).spans[0]
+  expect(attributeValue(spanOf(withKind)?.attributes, A.rulingKind)).toEqual({ stringValue: 'rerun' })
+  expect(spanOf(resume)?.attributes.some((a) => a.key === A.rulingKind)).toBe(false)
+})
+
+test('a verdicts_read event with finding categories converts with them in order, and one without converts as before', () => {
+  const verdict = fixtures.find((event) => event.event === 'verdicts_read')!
+  const categoriesOf = (findings: Record<string, unknown>[]) => {
+    const { logs } = records([LogEventSchema.parse({ ...verdict, findings })])
+    return attributeValue(logs[0]?.attributes, A.findingCategories)
+  }
+  expect(
+    categoriesOf([
+      { id: 'F1', severity: 'MAJOR', category: 'scope' },
+      { id: 'F2', severity: 'MINOR' },
+      { id: 'F3', severity: 'MINOR', category: 'other' }
+    ])
+  ).toEqual(listOf(['scope', 'unknown', 'other']))
+  expect(categoriesOf([{ id: 'F1', severity: 'MAJOR' }])).toBeUndefined()
+  expect(categoriesOf([])).toBeUndefined()
+  expect(() => categoriesOf([{ id: 'F1', severity: 'MAJOR', category: 'invented' }])).toThrow()
+})
+
+test('a tool_judged event converts to one vinaya.tool.judged record, with the refusal only when it was refused', () => {
+  const judged = fixtures.find((event) => event.event === 'tool_judged')!
+  const { logs, spans } = records([judged])
+  expect(spans).toEqual([])
+  expect(logs.map((log) => log.eventName)).toEqual([E.toolJudged])
+  const attributes = logs[0]?.attributes
+  expect(attributeValue(attributes, A.roundNumber)).toEqual({ intValue: '1' })
+  expect(attributeValue(attributes, A.toolName)).toEqual({ stringValue: 'publish_changes' })
+  expect(attributeValue(attributes, A.toolJudgedBy)).toEqual(listOf(['commit-header']))
+  expect(attributeValue(attributes, A.toolRefusedBy)).toBeUndefined()
+  expect(attributeValue(attributes, A.toolRefusalReason)).toBeUndefined()
+  const refused = LogEventSchema.parse({
+    ...judged,
+    judged_by: ['commit-header', 'pr-body'],
+    refused_by: 'commit-header',
+    refusal_reason: 'multi-line'
+  })
+  const refusedAttributes = records([refused]).logs[0]?.attributes
+  expect(attributeValue(refusedAttributes, A.toolJudgedBy)).toEqual(listOf(['commit-header', 'pr-body']))
+  expect(attributeValue(refusedAttributes, A.toolRefusedBy)).toEqual({ stringValue: 'commit-header' })
+  expect(attributeValue(refusedAttributes, A.toolRefusalReason)).toEqual({ stringValue: 'multi-line' })
 })

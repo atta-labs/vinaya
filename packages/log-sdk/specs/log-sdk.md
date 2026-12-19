@@ -135,6 +135,39 @@ An open run that has written nothing for two minutes writes `vinaya.run.alive` b
 
 When another process already wrote the run's started record to the run's local copy, `log.run.started` writes no second start: the handle carries that run on, nesting under the same run span. A pause the earlier process left open is taken up with it: when the carried-on handle moves to work again (`log.run.stageChanged` to a stage that is not a pause) or opens a pause of its own (`log.run.paused`), that pause ends at the moment the run was carried on, by `run`, and a later `log.run.resumed` naming it ends nothing twice. `log.run.ended` then closes whatever is still open: each pause and round open in the handle, and each one open in the run's local copy that an earlier process began, ended at the run's end time.
 
+### Closed evidence lists
+
+The vocabulary module `src/contract/vocabulary.ts` holds four closed lists: `PAUSE_CAUSES`, `LOG_RULING_KINDS`, `FINDING_CATEGORIES` and `REFUSAL_REASONS`, the last keyed by the refusing check (`commit-header`, `pr-body` and `pr-body-gate`). `refusalReasonsFor(check)` returns a check's list: its own when `REFUSAL_REASONS` has one, and `other` and `unknown` alone for any other check. Every list ends in `other` (evidence, no category yet) and `unknown` (no evidence). The module imports nothing, and the schema module re-exports it, so the root entry and the contract entry export it.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export const PAUSE_CAUSES = [ -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export const LOG_RULING_KINDS = [ -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export const FINDING_CATEGORIES = [ -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export const REFUSAL_REASONS = { -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export function refusalReasonsFor(check: string): readonly string[] { -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/schema.ts contains:export * from './vocabulary.js' -->
+
+The catalogue names the event `vinaya.pause.verified` with the attributes `vinaya.pause.cause`, `vinaya.pause.verifier` and `vinaya.pause.evidence`; the attribute `vinaya.ruling.kind`; the attribute `vinaya.review.finding_categories`; the event `vinaya.tool.judged` with the attributes `vinaya.tool.judged_by`, `vinaya.tool.refused_by` and `vinaya.tool.refusal_reason`; and the attribute `vinaya.checks.ran_names`. No handle function writes the verified pause or the names of the checks a check run ran yet.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:pauseVerified: 'vinaya.pause.verified', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:pauseCause: 'vinaya.pause.cause', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:pauseVerifier: 'vinaya.pause.verifier', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:pauseEvidence: 'vinaya.pause.evidence', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:rulingKind: 'vinaya.ruling.kind', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:findingCategories: 'vinaya.review.finding_categories', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:toolJudged: 'vinaya.tool.judged', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:toolJudgedBy: 'vinaya.tool.judged_by', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:toolRefusedBy: 'vinaya.tool.refused_by', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:toolRefusalReason: 'vinaya.tool.refusal_reason', -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:checksRanNames: 'vinaya.checks.ran_names', -->
+
+The converter turns an earlier-format loop event into these records as recorded, and infers nothing: a field absent on the event is an absent attribute, which readers count as `unknown`. A `paused` event may carry a `cause` from `PAUSE_CAUSES`, written to the pause start record and the pause span as `vinaya.pause.cause`. A `resumed` event may carry a `ruling_kind` from `LOG_RULING_KINDS`, written to the pause span's end as `vinaya.ruling.kind`. A finding of a `verdicts_read` event may carry a `category` from `FINDING_CATEGORIES`; when any finding carries one, the verdicts record writes `vinaya.review.finding_categories` in the order of the finding ids, a finding without one as `unknown`. A `tool_judged` event names its round, the tool, the checks that judged the call in the order they ran (`judged_by`) and, for a refused call, `refused_by` and `refusal_reason`; it converts to one `vinaya.tool.judged` record.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/convert-map.ts contains:[A.pauseCause]: event.cause -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/convert-map.ts contains:[A.rulingKind]: event.ruling_kind -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/convert-map.ts contains:? event.findings.map((finding) => finding.category ?? 'unknown') -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/convert-map.ts contains:case 'tool_judged': -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/convert-map.ts contains:[A.toolRefusalReason]: event.refusal_reason -->
+
 ## 3. The local copy
 
 Recording writes under `<base folder>/<owner>-<repo>`, with `unresolved` for the repository segment when no safe name is known. The base folder is `logs.folder` when set to an absolute path outside the repository, and `<runtimeDir>/logs` otherwise.

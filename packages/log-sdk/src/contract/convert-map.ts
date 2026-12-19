@@ -152,9 +152,15 @@ export function mapEarlierEvent(event: LogEvent): Mapping {
             runKey
           )
         case 'paused':
-          return pause(`${roundKey}:pause`, true, { [A.pauseWhy]: event.reason_code ?? event.reason })
+          return pause(`${roundKey}:pause`, true, {
+            [A.pauseWhy]: event.reason_code ?? event.reason,
+            [A.pauseCause]: event.cause
+          })
         case 'resumed':
-          return pause(`${roundKey}:pause`, false, { [A.pauseBy]: event.by === 'principal' ? 'person' : 'run' })
+          return pause(`${roundKey}:pause`, false, {
+            [A.pauseBy]: event.by === 'principal' ? 'person' : 'run',
+            [A.rulingKind]: event.ruling_kind
+          })
         case 'cancelled':
           return point(E.cancelled, { [A.roundNumber]: round, [A.actor]: 'person' })
         case 'gate_result_read':
@@ -169,6 +175,9 @@ export function mapEarlierEvent(event: LogEvent): Mapping {
               [A.findingSeverities]: event.findings?.map((finding) => finding.severity),
               [A.findingSeats]: event.findings?.some((finding) => finding.seat !== undefined)
                 ? event.findings.map((finding) => finding.seat ?? '')
+                : undefined,
+              [A.findingCategories]: event.findings?.some((finding) => finding.category !== undefined)
+                ? event.findings.map((finding) => finding.category ?? 'unknown')
                 : undefined
             },
             roundKey
@@ -247,6 +256,18 @@ export function mapEarlierEvent(event: LogEvent): Mapping {
             spanName(S.phase, event.phase),
             { [A.phaseName]: event.phase, [A.phaseStep]: event.step },
             event.wall_ms
+          )
+        case 'tool_judged':
+          return point(
+            E.toolJudged,
+            {
+              [A.roundNumber]: round,
+              [A.toolName]: event.tool,
+              [A.toolJudgedBy]: event.judged_by,
+              [A.toolRefusedBy]: event.refused_by,
+              [A.toolRefusalReason]: event.refusal_reason
+            },
+            roundKey
           )
         case 'driver_exited':
           return point(E.exited, {
