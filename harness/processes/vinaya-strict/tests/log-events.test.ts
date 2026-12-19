@@ -1196,6 +1196,38 @@ describe('version 1 Log compatibility', () => {
   })
 })
 
+describe('a resumed event carries the ruling kind', () => {
+  const producer = () => createVinayaLogProducers({ loopId: 'kind', task: 7, flow: 'v2' })
+
+  test('a leg begun with a ruling kind writes it on the resumed event', () => {
+    const events = producer().legStarted!({
+      resumed: true,
+      resumedBy: 'principal',
+      resumedRound: 2,
+      resumedRulingKind: 'send-back',
+      steps: {}
+    })
+    expect(events).toEqual([
+      {
+        kind: 'dev_review_loop',
+        payload: {},
+        loop_id: 'kind',
+        event: 'resumed',
+        round: 2,
+        by: 'principal',
+        ruling_kind: 'send-back'
+      }
+    ] as never)
+  })
+
+  test('a leg begun without one writes the event unchanged', () => {
+    const events = producer().legStarted!({ resumed: true, resumedBy: 'driver', resumedRound: 2, steps: {} })
+    expect(JSON.stringify(events)).toBe(
+      '[{"kind":"dev_review_loop","payload":{},"loop_id":"kind","event":"resumed","round":2,"by":"driver"}]'
+    )
+  })
+})
+
 describe('loop_started names the task title', () => {
   const title = '[studio-v1] 3 — A loop records its task title'
   const gate: Observations = { kind: 'gate', round: 1, green: true, stats: stats(1) }

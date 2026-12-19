@@ -49,6 +49,9 @@ one whose `authenticatedFrom` names no ruling marker, produces `null`.
 Every verdict binding compares this slot, and an unknown manifest protocol
 version is stale input rather than a shape to guess through.
 
+A leg that a ruling resumes records that ruling's kind on its `resumed` loop event, read the same way from the pause record, the consumed resolution and the ruling comment it authenticates from: a ruling posted before kinds existed records `unknown`, a marker that cannot be parsed records `other`, and a comment that cannot be read records `unknown` while the resume proceeds. A resume the driver performs by itself records no kind.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:export function readResumeRulingKind( -->
+
 The review gate never takes the expected slot from the verdicts it judges.
 Before any reviewer runs, the round marker comment the driver posts records
 the frozen manifest's slot on a `Pause-bound ruling:` line. The gate's input

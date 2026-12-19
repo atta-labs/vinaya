@@ -80,6 +80,19 @@ describe('the log translator', () => {
     ])
   })
 
+  test('tells legStarted the ruling kind only when one was given', () => {
+    const seen: unknown[] = []
+    const { translator } = recorder({
+      legStarted: ({ resumedRulingKind }) => {
+        seen.push(resumedRulingKind)
+        return []
+      }
+    })
+    translator.beginLeg({ resumed: true, resumedBy: 'principal', resumedRulingKind: 'send-back' })
+    translator.beginLeg({ resumed: true, resumedBy: 'driver' })
+    expect(seen).toEqual(['send-back', undefined])
+  })
+
   test('a producer reads the result a step recorded before it completed', async () => {
     const { translator, emitted } = recorder({
       nodeCompleted: ({ nodeId, steps }) => [{ kind: 'test', event: 'done', output: steps[nodeId]?.stdout }]
