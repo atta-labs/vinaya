@@ -5,7 +5,7 @@
  * no prompt anywhere in this directory.
  */
 
-import type { DevReviewLoopEvent } from '@attalabs/harness/log/schema'
+import type { DevReviewLoopEvent, PauseCause } from '@attalabs/harness/log/schema'
 import type { DeferralReason } from '../task-contract/review-policy'
 
 type Envelope = { meta: unknown; subject: unknown }
@@ -309,6 +309,8 @@ export type Decision =
        * itself from facts it already holds (`deriveVerdictPauseDetail`).
        */
       detail?: string
+      /** The reported cause, set only on an `'infrastructure'` pause, named from typed values (`pauseCauseOf`). */
+      cause?: PauseCause
     }
 
 /**

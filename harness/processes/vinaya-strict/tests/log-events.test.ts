@@ -39,6 +39,8 @@ import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/chec
 import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
+import { pauseCauseOf } from '../executing/pause-cause'
+import { driverDecidedPauseEvents } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { recordedHandoff } from './handoff-fakes'
 import { writeRunLifecycleEvent } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'
@@ -525,7 +527,46 @@ describe('the producers cover every end a run can come to', () => {
     const ends = run.runEnded?.(context)
     expect(names(ends)).toEqual(['paused'])
     expect(ends?.[0]?.reason_code).toBe('infrastructure')
+    expect(ends?.[0]?.cause).toBe('unknown')
     expect(run.exit(context)).toEqual({ reason: 'error', lastDecision: 'error', failedStep: true })
+  })
+
+  test('a pause that is not infrastructure writes no cause', () => {
+    const run = producers()
+    const exhausted = run.runEnded?.({ outcome: { reason: 'exhausted' }, cancelled: false, steps: {} })
+    expect(exhausted?.find((event) => event.event === 'paused')).not.toHaveProperty('cause')
+    const refused = run.runEnded?.({
+      outcome: { reason: 'paused', haltReason: handoffHaltReason('refusal_cap') },
+      cancelled: false,
+      steps: {}
+    })
+    expect(refused?.find((event) => event.event === 'paused')).not.toHaveProperty('cause')
+  })
+
+  test('an infrastructure pause a handoff halted carries the cause unknown', () => {
+    const run = producers()
+    const ended = run.runEnded?.({
+      outcome: { reason: 'paused', haltReason: handoffHaltReason('infrastructure') },
+      cancelled: false,
+      steps: {}
+    })
+    const event = ended?.find((entry) => entry.event === 'paused')
+    expect(event?.cause).toBe('unknown')
+  })
+
+  test('a decided infrastructure pause from a rate-limited forge read writes the cause the Engine named', () => {
+    const stats = { baseHead: 'a', head: 'b', filesChanged: 0, insertions: 0, deletions: 0, wallMs: 0 }
+    const state = initialLoopState(config)
+    const rateLimited = new Error('API rate limit already exceeded for user ID 1')
+    const cause = pauseCauseOf({ error: rateLimited })
+    expect(cause).toBe('forge-rate-limit')
+    const events = driverDecidedPauseEvents('loop-test', state, 1, stats, 'infrastructure', cause)
+    const paused = events.find((event) => event.event === 'paused')
+    expect(paused).toMatchObject({ reason_code: 'infrastructure', cause: 'forge-rate-limit' })
+    const other = driverDecidedPauseEvents('loop-test', state, 1, stats, 'max_rounds').find(
+      (event) => event.event === 'paused'
+    )
+    expect(other).not.toHaveProperty('cause')
   })
 
   test('a crash after a real round end closes the journal from that round and writes no second round_ended', () => {

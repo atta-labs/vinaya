@@ -16,7 +16,7 @@ import type {
   RoundStats
 } from '@harness/workflow/tools/dev-review-policy/types'
 import { readFileSync } from 'node:fs'
-import { CODE_TOKEN_PATTERN } from '@harness/kernel/log/schema'
+import { CODE_TOKEN_PATTERN, type PauseCause } from '@harness/kernel/log/schema'
 import {
   defaultControlStoreDeps,
   readLoopState,
@@ -878,7 +878,8 @@ export function driverDecidedPauseEvents(
   state: LoopState,
   round: number,
   stats: RoundStats,
-  reasonCode: string
+  reasonCode: string,
+  cause?: PauseCause
 ): DevReviewLoopEventInput[] {
   const envelope = { kind: 'dev_review_loop' as const, payload: {} }
   return [
@@ -889,7 +890,8 @@ export function driverDecidedPauseEvents(
       event: 'paused',
       round,
       reason: 'principal_item',
-      reason_code: CODE_TOKEN_PATTERN.test(reasonCode) ? reasonCode : 'unknown'
+      reason_code: CODE_TOKEN_PATTERN.test(reasonCode) ? reasonCode : 'unknown',
+      ...(cause === undefined ? {} : { cause })
     },
     {
       ...envelope,
