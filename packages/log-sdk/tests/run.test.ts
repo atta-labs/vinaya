@@ -129,6 +129,35 @@ test('a pause and its resume are one vinaya.pause span under the run', () => {
   expect(pauses[0]?.duration).toEqual([4, 0])
 })
 
+test('a verified pause cause is its own record beside the reported pause', () => {
+  const { handle, logs, spans, errors } = harness()
+  handle.run.started()
+  const pause = handle.run.paused({ why: 'escalation', startTime: new Date(1_000) })
+  handle.run.pauseVerified({ cause: 'flaky-test', verifier: 'operator', evidence: 'passed on rerun' })
+  handle.run.resumed({ by: 'person', endTime: new Date(5_000) })
+  expect(errors).toEqual([])
+  const verified = logs.getFinishedLogRecords().filter((r) => r.eventName === 'vinaya.pause.verified')
+  expect(verified).toHaveLength(1)
+  expect(verified[0]?.attributes).toMatchObject({
+    'vinaya.pause.cause': 'flaky-test',
+    'vinaya.pause.verifier': 'operator',
+    'vinaya.pause.evidence': 'passed on rerun'
+  })
+  expect(verified[0]?.spanContext?.spanId).toBe(pause.spanId)
+  const started = logs.getFinishedLogRecords().filter((r) => r.eventName === 'vinaya.pause.started')
+  expect(started).toHaveLength(1)
+  expect(started[0]?.attributes['vinaya.pause.cause']).toBeUndefined()
+  expect(spanNamed(spans, 'vinaya.pause')[0]?.attributes['vinaya.pause.why']).toBe('escalation')
+})
+
+test('a verified pause cause outside the list is refused, naming the list', () => {
+  const { handle, logs, errors } = harness()
+  handle.run.started()
+  handle.run.pauseVerified({ cause: 'bogus' as never, verifier: 'operator' })
+  expect(String((errors[0] as Error).message)).toContain('forge-timeout')
+  expect(logs.getFinishedLogRecords().some((r) => r.eventName === 'vinaya.pause.verified')).toBe(false)
+})
+
 test('a pause resumed by a second handle is still one span, with the round and why', () => {
   const first = harness()
   const second = harness()

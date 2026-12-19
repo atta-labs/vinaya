@@ -211,6 +211,7 @@ function logChecksRan(params: {
 }): void {
   const skipped = params.results.filter((r) => r.status === 'skipped').length
   const passed = params.results.filter((r) => r.status === 'pass').length
+  const ranNames = params.results.filter((r) => r.status !== 'skipped').map((r) => r.name)
   const failedNames = params.results.filter((r) => r.status !== 'pass' && r.status !== 'skipped').map((r) => r.name)
   writeToLog(params.sink, (log) =>
     log.checks.ran({
@@ -220,6 +221,7 @@ function logChecksRan(params: {
       failed: failedNames.length,
       skipped,
       failedNames,
+      ranNames,
       startTime: params.startTime,
       endTime: Date.now()
     })

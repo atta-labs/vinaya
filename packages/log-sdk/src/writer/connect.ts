@@ -139,6 +139,7 @@ export type LogHandle = {
     stageChanged(change: { from?: run.Stage; to: run.Stage; round?: number }): void
     paused(options?: run.Pause): SpanParent
     resumed(options: run.Resume): void
+    pauseVerified(d: run.PauseVerified): void
     cancelled(detail?: { round?: number; by?: string }): void
     retried(detail?: { failed?: string; tries?: number; recovered?: boolean }): void
     stopRuleMet(detail: { rule: run.StopRule }): void
@@ -484,6 +485,7 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
         return run.paused(core, o)
       }),
       resumed: g((o: run.Resume) => run.resumed(core, o)),
+      pauseVerified: g((d: run.PauseVerified) => run.pauseVerified(core, d)),
       cancelled: g((d?: { round?: number; by?: string }) => run.cancelled(core, d)),
       retried: g((d?: { failed?: string; tries?: number; recovered?: boolean }) => run.retried(core, d)),
       stopRuleMet: g((d: { rule: run.StopRule }) => run.stopRuleMet(core, d)),

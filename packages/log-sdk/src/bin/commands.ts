@@ -23,6 +23,7 @@ export const subjects = {
     stageChanged: true,
     paused: true,
     resumed: true,
+    pauseVerified: true,
     cancelled: true,
     retried: true,
     stopRuleMet: true,
