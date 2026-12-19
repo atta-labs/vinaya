@@ -154,7 +154,7 @@ a caller parser, changes to `bun.lockb`, `package-lock.json`,
 `pnpm-lock.yaml` or `yarn.lock` also select every recorded package reader.
 
 On the record path a test whose reads include a changed file is left out, with
-a reason in the plan, in three independent ways. All three require a modified
+a reason in the plan, in five independent ways. All five require a modified
 file that the test read directly. The test file itself always runs when changed.
 
 - *Unreached names* — only the exported names the test's imports never reach
@@ -194,9 +194,35 @@ file that the test read directly. The test file itself always runs when changed.
   keeps tests that branch on the platform. A missing fact keeps the test, and
   any independent reason can still select it. The same decision applies when
   comparing the record commit to the base for drift.
+- *Declared keys* (`declared-keys`) and *prose only* (`prose-only`) — the two
+  rules a declaration decides. A view may carry `settled` inputs: a file, the
+  domain a change to it is confined to, and the tests that read what the domain
+  holds, or the digest or hash the whole file feeds (`SettledInput`; the
+  repository's inventory declares them as `settledInputs`, each reader labelled
+  `version`, `digest` or `content`). A domain is either `{ keys }`, dotted key
+  paths of an input parsed in its `format` (`json`, `yaml`, `toml` or `bun-lock`,
+  each parsed by the caller's `SelectionPolicy.parsers` entry; JSON needs none),
+  or `prose`, for a document. A modified settled file whose change is confined to
+  its domain selects, through that file, only the declared readers and every
+  test that a declared edge over the file names as a reader (any reader kind: a
+  raw-bytes or code reader reads whatever changed, and a doctrine map's rows are
+  such edges); every other test whose record holds the file is left out. A change
+  is confined to key domains when both sides parse and every changed key is a
+  declared key or lies beneath one: a changed parent of a domain, another key, a
+  side that does not parse, or no parser for the format is not confined, and
+  formatting alone changes no key. A change is prose only when `classifyProseChange`
+  finds every changed line, on both sides, to be paragraph or list text outside
+  fenced code: a heading (ATX, or the text above a setext underline), a table row
+  (any line holding `|`), a fence line or a line inside a fence, a thematic break,
+  front matter, and any line holding an HTML comment marker or inside one is
+  structural, an indented (code block) or blockquoted line is structural by
+  doubt, and so is a text with carriage returns or a change too large to
+  compare line by line. A file that is added, deleted or renamed, has no
+  declaration, or was read only through a folder keeps every recorded reader.
+  The decision reads the declaration at the compared head revision.
 
 `SelectionPolicy.fileLevel` (`realSandbox`, `outsideCall`) lists tests the
-second and third rules never leave out: a listed test, or a test whose record read a
+second through fifth rules never leave out: a listed test, or a test whose record read a
 listed helper, always runs when a file it read changes. Both lists are part of
 the policy's identity hash. `SelectionPolicy.installLayout` enables the
 manifest rule when set to `'hoisted'` and enters the policy identity when present.
