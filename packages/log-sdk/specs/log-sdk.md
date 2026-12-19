@@ -145,6 +145,7 @@ The vocabulary module `src/contract/vocabulary.ts` holds four closed lists: `PAU
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export const REFUSAL_REASONS = { -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export function refusalReasonsFor(check: string): readonly string[] { -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/schema.ts contains:export * from './vocabulary.js' -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:so it imports nothing. -->
 
 The catalogue names the event `vinaya.pause.verified` with the attributes `vinaya.pause.cause`, `vinaya.pause.verifier` and `vinaya.pause.evidence`; the attribute `vinaya.ruling.kind`; the attribute `vinaya.review.finding_categories`; the event `vinaya.tool.judged` with the attributes `vinaya.tool.judged_by`, `vinaya.tool.refused_by` and `vinaya.tool.refusal_reason`; and the attribute `vinaya.checks.ran_names`. No handle function writes the verified pause or the names of the checks a check run ran yet.
 
