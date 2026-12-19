@@ -3373,14 +3373,7 @@ export function readNonScopeContinuation(
   return isScopeRulingKind(kind) ? null : { rulingId: resolution.authenticatedFrom, kind }
 }
 
-/**
- * The kind of the ruling that resumed this task's halted run, for the Log: read the same way as
- * `readNonScopeContinuation` — from the controller's own pause record, the resolution the pause consumed and the
- * ruling comment that resolution authenticates from, never from anything the Developer wrote. A ruling posted before
- * kinds existed reads `unknown`, a marker that cannot be parsed reads `other`, and a ruling comment that cannot be
- * read reads `unknown`; the resume proceeds in each case. `null` when no ruling resumed the run (no pause, a driver
- * self-recovery, an identity naming no ruling).
- */
+/** The ledger receipt of one Developer tool outcome, with the refusal's reason next to its check when it named one. */
 export function refusalReceiptOf(
   observation: Pick<DevToolOutcomeObservation, 'callId' | 'tool' | 'outcome'>,
   round: number
@@ -3406,6 +3399,14 @@ export function prBodyRefusalCode(errors: readonly { group?: string }[]): string
   return errors[0]?.group ?? 'other'
 }
 
+/**
+ * The kind of the ruling that resumed this task's halted run, for the Log: read the same way as
+ * `readNonScopeContinuation` — from the controller's own pause record, the resolution the pause consumed and the
+ * ruling comment that resolution authenticates from, never from anything the Developer wrote. A ruling posted before
+ * kinds existed reads `unknown`, a marker that cannot be parsed reads `other`, and a ruling comment that cannot be
+ * read reads `unknown`; the resume proceeds in each case. `null` when no ruling resumed the run (no pause, a driver
+ * self-recovery, an identity naming no ruling).
+ */
 export function readResumeRulingKind(
   runtimeDir: string,
   task: number,
