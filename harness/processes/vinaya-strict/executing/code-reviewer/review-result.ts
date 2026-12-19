@@ -47,6 +47,37 @@ export const REVIEWER_SEVERITIES: Record<ReviewerRole, readonly string[]> = {
   'security-reviewer': SECURITY_SEVERITY_ORDER
 }
 
+/** Each role's closed list of finding categories, following that role's own doctrine check list, plus `other`. */
+export const REVIEWER_CATEGORIES: Record<ReviewerRole, readonly [string, ...string[]]> = {
+  'code-reviewer': [
+    'brief-conformance',
+    'spec-conformance',
+    'scope',
+    'test-honesty',
+    'correctness',
+    'doc-correctness',
+    'blast-radius',
+    'prose',
+    'other'
+  ],
+  'security-reviewer': [
+    'secret-leak',
+    'crypto-handling',
+    'auth',
+    'agent-tooling',
+    'injection',
+    'dependency-risk',
+    'other'
+  ]
+}
+
+/** What a finding without a category is read as. */
+export const UNCATEGORIZED_FINDING = 'unknown'
+
+const ALL_CATEGORIES = [
+  ...new Set([...REVIEWER_CATEGORIES['code-reviewer'], ...REVIEWER_CATEGORIES['security-reviewer']])
+] as [string, ...string[]]
+
 const ALL_SEVERITIES = [...CODE_REVIEW_SEVERITY_ORDER, ...SECURITY_SEVERITY_ORDER] as [string, ...string[]]
 
 /** What stopped a `blocked` review, typed. */
@@ -63,7 +94,7 @@ export const OBJECTIVE_STATUSES = ['MET', 'NOT MET'] as const
 const schemaVersion = z.literal(REVIEW_RESULT_SCHEMA_VERSION)
 const summary = z.string().min(1)
 
-const FindingSchema = (severity: z.ZodType<string>, wire = false) =>
+const FindingSchema = (severity: z.ZodType<string>, category: z.ZodType<string>, wire = false) =>
   z
     .object({
       severity,
@@ -83,6 +114,12 @@ const FindingSchema = (severity: z.ZodType<string>, wire = false) =>
        * accepted here and a wrong one never rejects the review.
        */
       // The wire form is required; the reading form is typed optional so stored results without it still type-check.
+      /**
+       * What the finding is about, from the role's closed list. Required on the wire; a stored or older result that
+       * omits it is read as `unknown` (`withFindingDefaults`), so the reading form accepts that value too.
+       */
+      // The wire form is required; the reading form is typed optional so stored results without it still type-check.
+      category: (wire ? category : category.optional()) as z.ZodOptional<z.ZodType<string>>,
       continues: (wire ? z.string().nullable() : z.string().nullable().optional()) as z.ZodOptional<
         z.ZodNullable<z.ZodString>
       >
@@ -99,14 +136,19 @@ const ObjectiveResultSchema = z
 
 const BlockerSchema = z.object({ kind: z.enum(REVIEW_BLOCKER_KINDS), detail: z.string().min(1) }).strict()
 
-function variantSchemas(role: z.ZodType<string>, severity: z.ZodType<string>, wire = false) {
+function variantSchemas(
+  role: z.ZodType<string>,
+  severity: z.ZodType<string>,
+  category: z.ZodType<string>,
+  wire = false
+) {
   const bound = { schemaVersion, role, headSha: z.string().min(1), manifestDigest: z.string().min(1), summary }
   return [
     z
       .object({
         ...bound,
         status: z.literal('completed'),
-        findings: z.array(FindingSchema(severity, wire)),
+        findings: z.array(FindingSchema(severity, category, wire)),
         objectiveResults: z.array(ObjectiveResultSchema)
       })
       .strict(),
@@ -116,7 +158,11 @@ function variantSchemas(role: z.ZodType<string>, severity: z.ZodType<string>, wi
 
 /** The shape check's own schema: either role, any role's severity — which role and scale applies is the controller's call. */
 export const ReviewResultSchema = z.discriminatedUnion('status', [
-  ...variantSchemas(z.enum(REVIEWER_ROLES), z.enum(ALL_SEVERITIES))
+  ...variantSchemas(
+    z.enum(REVIEWER_ROLES),
+    z.enum(ALL_SEVERITIES),
+    z.enum([...ALL_CATEGORIES, UNCATEGORIZED_FINDING] as [string, ...string[]])
+  )
 ])
 
 /** The structured output the provider is asked for, for either role: the union under one root key. */
@@ -130,19 +176,24 @@ function roleOutputSchema(role: ReviewerRole, wire = false) {
   return z
     .object({
       reviewResult: z.discriminatedUnion('status', [
-        ...variantSchemas(z.literal(role), z.enum(REVIEWER_SEVERITIES[role] as [string, ...string[]]), wire)
+        ...variantSchemas(
+          z.literal(role),
+          z.enum(REVIEWER_SEVERITIES[role] as [string, ...string[]]),
+          z.enum(REVIEWER_CATEGORIES[role]),
+          wire
+        )
       ])
     })
     .strict()
 }
 
-/** The schema as the provider receives it: `continues` is required and nullable, since strict outputs need every property. */
+/** The schema as the provider receives it: `continues` is required and nullable and `category` is required, since strict outputs need every property. */
 function wireOutputSchema(role?: ReviewerRole) {
   if (role !== undefined) return roleOutputSchema(role, true)
   return z
     .object({
       reviewResult: z.discriminatedUnion('status', [
-        ...variantSchemas(z.enum(REVIEWER_ROLES), z.enum(ALL_SEVERITIES), true)
+        ...variantSchemas(z.enum(REVIEWER_ROLES), z.enum(ALL_SEVERITIES), z.enum(ALL_CATEGORIES), true)
       ])
     })
     .strict()
@@ -199,7 +250,8 @@ export type ReviewValidation =
   | { ok: false; stage: 'schema' | 'semantic'; errors: string[] }
 
 /**
- * Reads a result written before findings carried `continues`: a finding that omits the field continues nothing.
+ * Reads a result written before findings carried `continues` or `category`: a finding that omits `continues`
+ * continues nothing, and one that omits `category` is read as `unknown`.
  * Anything that is not the expected container shape is returned as it came, for the schema check to refuse.
  */
 function withFindingDefaults(value: unknown): unknown {
@@ -208,9 +260,14 @@ function withFindingDefaults(value: unknown): unknown {
   if (!isRecord(value) || !isRecord(value.reviewResult)) return value
   const result = value.reviewResult
   if (!Array.isArray(result.findings)) return value
-  const findings = result.findings.map((f: unknown) =>
-    isRecord(f) && !('continues' in f) ? { ...f, continues: null } : f
-  )
+  const findings = result.findings.map((f: unknown) => {
+    if (!isRecord(f)) return f
+    return {
+      ...f,
+      ...('continues' in f ? {} : { continues: null }),
+      ...('category' in f ? {} : { category: UNCATEGORIZED_FINDING })
+    }
+  })
   return { ...value, reviewResult: { ...result, findings } }
 }
 
@@ -224,7 +281,21 @@ export function parseReviewResult(value: unknown): ReviewValidation {
       errors: parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
     }
   }
-  return { ok: true, result: parsed.data.reviewResult }
+  // A category on the other role's list is a schema violation, like a severity off the role's own scale.
+  const result = parsed.data.reviewResult
+  if (result.status === 'completed') {
+    const list: readonly string[] = REVIEWER_CATEGORIES[result.role as ReviewerRole]
+    const allowed = [...list, UNCATEGORIZED_FINDING]
+    const errors = result.findings.flatMap((f, i) =>
+      f.category === undefined || allowed.includes(f.category)
+        ? []
+        : [
+            `reviewResult.findings.${i}.category: ${JSON.stringify(f.category)} is not on the ${result.role} list (${list.join('|')})`
+          ]
+    )
+    if (errors.length > 0) return { ok: false, stage: 'schema', errors }
+  }
+  return { ok: true, result }
 }
 
 /** Errors that make a result belong to another review than this one — a stale or crossed result. */
