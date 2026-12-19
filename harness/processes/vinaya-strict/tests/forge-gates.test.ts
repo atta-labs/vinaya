@@ -890,7 +890,8 @@ for (const agent of AGENTS) {
         recordLaunch: () => 'test-run',
         completeLaunch: () => {},
         ...(guard.readContinuation ? { readContinuation: guard.readContinuation } : {}),
-        ...(guard.readScopeBoundary ? { readScopeBoundary: guard.readScopeBoundary } : {}),
+        // Always stubbed: the Engine's default reads the live default branch through the code host.
+        readScopeBoundary: guard.readScopeBoundary ?? (() => 'refuse' as const),
         branch: 'task/t/8',
         worktreePath: repo.root,
         task: 8,
@@ -963,6 +964,47 @@ for (const agent of AGENTS) {
       }
       expect(leases).toEqual([])
       expect(world.pushes).toEqual([])
+    })
+
+    test('the scope boundary case never calls the code host, even when a gh on the path would answer record', async () => {
+      const binDir = fixtureDir('forge-gates-gh-stub-')
+      roots.push(binDir)
+      const callLog = join(binDir, 'calls.log')
+      const stub = join(binDir, 'gh')
+      const record = Buffer.from('{"scopeBoundary":"record"}').toString('base64')
+      writeFileSync(stub, `#!/bin/sh\necho "$@" >> '${callLog}'\nprintf '%s' '${record}'\n`, { mode: 0o755 })
+      const savedPath = process.env.PATH
+      const savedRepository = process.env.GITHUB_REPOSITORY
+      try {
+        process.env.GITHUB_REPOSITORY = 'owner/name'
+        process.env.PATH = `${binDir}:${savedPath ?? ''}`
+        const repo = drifted(false)
+        const { live, world, leases } = context(repo, {
+          readContinuation: () => ({ rulingId: '7-2', kind: 'continue' }),
+          mainDrift: []
+        })
+        await live.beginTurn()
+        const published = await live.context.publishChanges('Fix(cli): The task change')
+        expect(published.ok).toBe(false)
+        if (!published.ok) {
+          expect(published.error.check).toBe('scope-boundary')
+          expect(published.error.output).toContain(WORKFLOW)
+        }
+        expect(leases).toEqual([])
+        expect(world.pushes).toEqual([])
+        let calls = ''
+        try {
+          calls = readFileSync(callLog, 'utf8')
+        } catch {
+          // No log file: the stub was never called.
+        }
+        expect(calls).toBe('')
+      } finally {
+        if (savedPath === undefined) delete process.env.PATH
+        else process.env.PATH = savedPath
+        if (savedRepository === undefined) delete process.env.GITHUB_REPOSITORY
+        else process.env.GITHUB_REPOSITORY = savedRepository
+      }
     })
 
     test('the Broker refuses the protected workflow path before any push under refuse and under record alike', async () => {
