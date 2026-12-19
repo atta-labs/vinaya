@@ -196,6 +196,7 @@ import {
   type TestGroupStart
 } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import {
+  BUDGET_KILL_ERROR,
   classifyRoundTestFailure,
   isPlainDirectory,
   ROUND_TEST_FILE_BUDGET_MS,
@@ -1659,6 +1660,7 @@ async function runRoundTestsLocked(
         location: failureLocation(output, input.worktreePath, other),
         excerpt,
         names: failedCaseNames(testFileBlock(output, other)),
+        budgetKilled: budgetKilledCaseNames(testFileBlock(output, other)),
         ...(directory !== undefined ? { directory } : {})
       }
     })
@@ -1669,6 +1671,7 @@ async function runRoundTestsLocked(
       location: failureLocation(output, input.worktreePath, test),
       excerpt: extractFailureExcerpt(testFileBlock(output, test) || output, ROUND_TEST_EXCERPT_CHARS),
       names: failedCaseNames(testFileBlock(output, test)),
+      budgetKilled: budgetKilledCaseNames(testFileBlock(output, test)),
       ...(firstDirectory !== undefined ? { directory: firstDirectory } : {})
     }
     // Each unchanged failing file reruns at the exact head and at the base commit, still under this slot, environment and deadline.
@@ -1706,15 +1709,15 @@ async function runRoundTestsLocked(
     const classified = [failedResult.firstFailure, ...(failedResult.otherFailures ?? [])].flatMap((failure) =>
       failure === undefined || baseCommit === null
         ? []
-        : [{ test: failure.test, ...classifyRoundTestFailure(failure, baseCommit) }]
+        : [{ test: failure.test, ...classifyRoundTestFailure(failure, baseCommit, { environment: true }) }]
     )
-    const classifiedLine = (classification: 'flaky' | 'pre-existing', label: string) => {
+    const classifiedLine = (classification: 'flaky' | 'pre-existing' | 'environment', label: string) => {
       const files = classified.filter((entry) => entry.classification === classification)
       return files.length > 0 ? `; ${label}: ${files.map((entry) => entry.test).join(', ')}` : ''
     }
     const baseLabel = baseCommit === null ? '' : baseCommit.slice(0, 12)
     ctx.log(
-      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms${classifiedLine('pre-existing', `failing at the base ${baseLabel} too (pre-existing)`)}${classifiedLine('flaky', `flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated head attempts and the base ${baseLabel} run`)}`
+      `round tests failed: ${[failedResult.firstFailure?.location, ...otherFailures.map((other) => other.location)].join(', ')}${otherFailuresOmitted > 0 ? ` and ${otherFailuresOmitted} more` : ''}; ${fileCount} selected test file(s); wall time ${failedResult.wallMs} ms${classifiedLine('pre-existing', `failing at the base ${baseLabel} too (pre-existing)`)}${classifiedLine('flaky', `flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated head attempts and the base ${baseLabel} run`)}${classifiedLine('environment', 'environment, every failing case only outran a subprocess budget in a file the task did not change')}`
     )
     return failedResult
   } finally {
@@ -1765,12 +1768,14 @@ export async function classifyReadyFailuresLive(input: {
   const none: ReadyFailureFile[] = unplanned.map((file) => blocking(file, 'the file is not in the frozen test plan'))
   const output = input.gate.output
   const failures: RoundTestFailure[] = planned.map(({ group, test }) => {
-    const names = failedCaseNames(testFileBlock(output, test))
+    const block = testFileBlock(output, test)
+    const names = failedCaseNames(block)
     return {
       test,
       location: test,
-      excerpt: '',
+      excerpt: extractFailureExcerpt(block, ROUND_TEST_EXCERPT_CHARS),
       names,
+      budgetKilled: budgetKilledCaseNames(block),
       ...(group.runner === 'bun' && isPlainDirectory(group.cwd) ? { directory: group.cwd } : {})
     }
   })
@@ -1822,13 +1827,14 @@ export async function classifyReadyFailuresLive(input: {
     const files = failures.map((failure): ReadyFailureFile => {
       const rerun = reruns.get(failure.test) ?? {}
       const recorded = { ...failure, ...rerun }
-      const ruled = classifyRoundTestFailure(recorded, baseCommit ?? undefined)
+      const ruled = classifyRoundTestFailure(recorded, baseCommit ?? undefined, { environment: true })
       return {
         test: failure.test,
         classification: ruled.classification,
         reason: ruled.reason,
         ...(failure.names !== undefined ? { names: failure.names } : {}),
-        ...(rerun.changed === true ? { changed: true } : {}),
+        ...(failure.budgetKilled !== undefined ? { budgetKilled: failure.budgetKilled } : {}),
+        ...(rerun.changed !== undefined ? { changed: rerun.changed } : {}),
         ...(rerun.atHead !== undefined ? { atHead: rerun.atHead } : {}),
         ...(rerun.atBase !== undefined ? { atBase: rerun.atBase } : {})
       }
@@ -1941,6 +1947,31 @@ export function failedCaseNames(output: string): string[] {
   return [...names]
 }
 
+/**
+ * The failing cases of a `bun test` output whose own error is the process fixture's budget kill: the error lines
+ * printed since the previous case's result line, up to this case's `(fail)` line, carry the helper's wording. Cases
+ * with any other error, a runner's own per-test timeout included, are left out.
+ */
+export function budgetKilledCaseNames(output: string): string[] {
+  const names = new Set<string>()
+  const other = new Set<string>()
+  let segment: string[] = []
+  for (const line of output.split('\n')) {
+    const result = /^\((fail|pass|skip|todo)\) (.+?)(?: \[[\d.]+m?s\])?\s*$/.exec(line)
+    if (result === null) {
+      segment.push(line)
+      continue
+    }
+    if (result[1] === 'fail' && result[2] !== undefined) {
+      if (BUDGET_KILL_ERROR.test(segment.join('\n'))) names.add(result[2])
+      else other.add(result[2])
+    }
+    segment = []
+  }
+  // A name that also failed once with another error is not wholly a budget kill.
+  return [...names].filter((name) => !other.has(name))
+}
+
 /** What the reruns of one failing file observed: its isolated head attempts, its base run, and whether the task changed it. */
 interface RoundTestReruns {
   atHead?: RoundTestHeadRuns
@@ -2039,7 +2070,7 @@ async function rerunFailures(input: {
       return verdicts
     }
     const changedPaths = new Set(changedRead.stdout.split('\0').filter((path) => path !== ''))
-    for (const failure of runnable) if (changedPaths.has(failure.test)) rerunsOf(failure.test).changed = true
+    for (const failure of runnable) rerunsOf(failure.test).changed = changedPaths.has(failure.test)
     const unchanged = runnable.filter((failure) => rerunsOf(failure.test).changed !== true)
     if (unchanged.length === 0) return verdicts
     // Up to five isolated attempts per file at the exact head, in the task worktree and the file's runner folder.

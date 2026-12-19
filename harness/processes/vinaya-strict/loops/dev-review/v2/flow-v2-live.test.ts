@@ -42,11 +42,13 @@ import {
   type TestRunCache,
   type TestRunCacheRecord
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
+import { spawnBudgetedAsync, spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   beginReadyDeferral,
   beginStoragePushes,
   endReadyDeferral,
   endStoragePushes,
+  budgetKilledCaseNames,
   failedCaseNames,
   groupDirectoryOf,
   liveV2Functions,
@@ -2888,6 +2890,46 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       expect(result.firstFailure?.atBase).toEqual({ outcome: 'passed' })
     }, 60_000)
 
+    test('the ready gate rules an unchanged budget-kill file environment and clears the push', async () => {
+      const { dir, head, base } = repoAtBase(['stable.test.ts'])
+      let message = ''
+      try {
+        spawnSyncBudgeted('sleep', ['5'], { encoding: 'utf8' }, 50, 'sleeper')
+      } catch (error) {
+        message = (error as Error).message
+      }
+      const tests = ['stable.test.ts']
+      const gate = {
+        passed: false,
+        output: `stable.test.ts:\nerror: ${message}\n(fail) slow case [5001.00ms]\n`,
+        selection: {
+          version: 1,
+          head,
+          selected: tests.map((test) => join(dir, test)),
+          mode: 'full',
+          fullCount: 1,
+          native: { base, baseKind: 'merge-base', groups: [{ tests, runner: 'bun', cwd: '.' }] }
+        },
+        failed: tests.map((test) => join(dir, test)),
+        wallMs: 1
+      } as unknown as Parameters<typeof classifyReadyFailuresLive>[0]['gate']
+      const ruling = await classifyReadyFailuresLive({
+        worktreePath: dir,
+        head,
+        gate,
+        deadlineAt: Date.now() + 110_000,
+        registryDir: join(dir, 'registry'),
+        installArgv: fakeInstall().argv
+      })
+      expect(ruling.files).toHaveLength(1)
+      expect(ruling.files[0]).toMatchObject({
+        test: 'stable.test.ts',
+        classification: 'environment',
+        names: ['slow case'],
+        budgetKilled: ['slow case']
+      })
+    }, 120_000)
+
     test('the ready gate gives a base with a different lockfile its own install and rules each file', async () => {
       const { dir, head, base } = repoAtBase(['stable.test.ts'], { headLock: true })
       const install = fakeInstall()
@@ -3200,6 +3242,94 @@ describe('classifying a failing round test file from its reruns', () => {
   test('with no recorded base commit every file blocks', () => {
     expect(classOf({ atHead: fiveGreen, atBase: green }, null)).toBe('blocking')
     expect(classOf({ atBase: { outcome: 'failed', failedNames: ['case one'] } }, null)).toBe('blocking')
+  })
+
+  describe('a budget kill in a file the task did not change', () => {
+    /** The error each process fixture helper really throws when its subprocess outruns a tiny budget. */
+    const syncKill = (): string => {
+      try {
+        spawnSyncBudgeted('sleep', ['5'], { encoding: 'utf8' }, 50, 'sleeper')
+      } catch (error) {
+        return (error as Error).message
+      }
+      throw new Error('the subprocess was not killed')
+    }
+    const asyncKill = async (): Promise<string> => {
+      try {
+        await spawnBudgetedAsync(['sleep', '5'], {}, 50, 'sleeper')
+      } catch (error) {
+        return (error as Error).message
+      }
+      throw new Error('the subprocess was not killed')
+    }
+    const outputWith = (message: string, other = 'plain failure') =>
+      [
+        'a.test.ts:',
+        `error: ${message}`,
+        '      at /repo/a.test.ts:10:5',
+        '(fail) slow case [5001.00ms]',
+        '(pass) fine [0.10ms]',
+        `error: ${other}`,
+        '(fail) other case [1.00ms]'
+      ].join('\n')
+
+    test('both helpers’ real messages name only the case they killed', async () => {
+      for (const message of [syncKill(), await asyncKill()])
+        expect(budgetKilledCaseNames(outputWith(message))).toEqual(['slow case'])
+    })
+
+    test('a case name that also failed with another error is not wholly a budget kill', async () => {
+      const message = await asyncKill()
+      const output = [
+        `error: ${message}`,
+        '(fail) same name [5001.00ms]',
+        'error: boom',
+        '(fail) same name [1.00ms]'
+      ].join('\n')
+      expect(budgetKilledCaseNames(output)).toEqual([])
+    })
+
+    test('a test runner’s own timeout and any other error are never read as a budget kill', () => {
+      expect(
+        budgetKilledCaseNames('a.test.ts:\nerror: this test timed out after 5000ms\n(fail) slow case [5001.00ms]')
+      ).toEqual([])
+      expect(budgetKilledCaseNames('(fail) bare case')).toEqual([])
+    })
+
+    const killed = (extra: Partial<RecordedRoundTestFailure> = {}) =>
+      failure({ names: ['slow case'], budgetKilled: ['slow case'], changed: false, ...extra })
+
+    test('the round and the ready push class an unchanged file whose every case was killed environment', () => {
+      expect(classifyRoundTestFailure(killed(), BASE, { environment: true })).toMatchObject({
+        classification: 'environment'
+      })
+      // Reruns that also time out do not matter: the file's own failure lines decide.
+      expect(
+        classifyRoundTestFailure(killed({ atHead: { attempts: [{ outcome: 'failed' }] } }), BASE, {
+          environment: true
+        }).classification
+      ).toBe('environment')
+    })
+
+    test('the same record called as the required CI run calls it still blocks', () => {
+      expect(classifyRoundTestFailure(killed(), BASE).classification).toBe('blocking')
+      expect(classifyRoundTestFailure(killed(), BASE, {}).classification).toBe('blocking')
+    })
+
+    test('a changed file, a mixed failure and a record that read no case still block', () => {
+      const ask = { environment: true }
+      expect(classifyRoundTestFailure(killed({ changed: true }), BASE, ask).classification).toBe('blocking')
+      expect(classifyRoundTestFailure(killed({ names: ['slow case', 'other case'] }), BASE, ask).classification).toBe(
+        'blocking'
+      )
+      expect(classifyRoundTestFailure(killed({ names: [], budgetKilled: [] }), BASE, ask).classification).toBe(
+        'blocking'
+      )
+      expect(classifyRoundTestFailure(failure(), BASE, ask).classification).toBe('blocking')
+      expect(classifyRoundTestFailure(killed(), undefined, ask).classification).toBe('blocking')
+      // A file whose change set was never read (no runner folder, a failed diff read) is not known unchanged.
+      expect(classifyRoundTestFailure(killed({ changed: undefined }), BASE, ask).classification).toBe('blocking')
+    })
   })
 
   test('the failing cases of a run are read from its fail lines, once each', () => {
