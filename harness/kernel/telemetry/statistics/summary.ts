@@ -113,11 +113,11 @@ export type PauseEntry = {
   readonly verifiedCause: string | null
 }
 
-/** What one check judged: Developer tool calls and check runs, how many it refused or did not pass, and why. */
+/** What one check judged: coding-agent tool calls and check runs, how many it refused or did not pass, and why. */
 export type CheckJudged = {
-  /** Developer tool calls the check judged; unknown when the run recorded no judged-tool event. */
+  /** Tool calls the check judged; unknown when the run recorded no judged-tool event. */
   readonly toolCalls: Figure<number>
-  /** Developer tool calls the check refused. */
+  /** Tool calls the check refused. */
   readonly toolRefused: Figure<number>
   /** The refusal reasons with their counts. */
   readonly refusalReasons: Figure<Counts>
