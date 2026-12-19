@@ -15,7 +15,14 @@ import {
   usageLimitPauseDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
-import { createStageNarrator, readResumeRulingKind, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
+import {
+  createStageNarrator,
+  prBodyRefusalCode,
+  readResumeRulingKind,
+  refusalReceiptOf,
+  stageOfPause,
+  V2_NODE_STAGES
+} from '../bin/run-engine'
 import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
@@ -4114,6 +4121,47 @@ describe('the Developer refusal ledger stores each refusal reason', () => {
     }
     appendRefusalReceipt(path, receipt)
     expect(readRefusalReceipts(path)).toEqual([receipt])
+  })
+
+  test('the observation becomes a receipt carrying the refusal reason next to its check', () => {
+    expect(
+      refusalReceiptOf(
+        {
+          callId: 'c1',
+          tool: 'open_pull_request',
+          outcome: {
+            ok: false,
+            errorClass: 'policy_refusal',
+            check: 'pr-body',
+            retryDisposition: 'same_attempt',
+            reason: 'bare-digits'
+          }
+        },
+        2
+      )
+    ).toEqual({
+      id: 'c1',
+      kind: 'tool_refusal',
+      tool: 'open_pull_request',
+      round: 2,
+      check: 'pr-body',
+      disposition: 'same_attempt',
+      reason: 'bare-digits'
+    })
+    const noReason = refusalReceiptOf(
+      {
+        callId: 'c2',
+        tool: 'run_checks',
+        outcome: { ok: false, errorClass: 'invalid_input', check: 'tool-input', retryDisposition: 'same_attempt' }
+      },
+      1
+    )
+    expect('reason' in noReason).toBe(false)
+  })
+
+  test('a body refusal takes the group of its first failing error, else other', () => {
+    expect(prBodyRefusalCode([{ group: 'bare-digits' }, { group: 'body-check' }])).toBe('bare-digits')
+    expect(prBodyRefusalCode([])).toBe('other')
   })
 
   test('a line written before the reason existed still reads, and ids still dedupe', () => {

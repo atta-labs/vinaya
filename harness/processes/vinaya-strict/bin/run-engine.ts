@@ -198,7 +198,13 @@ import {
   reviewInputVersions,
   runRecorder
 } from '@harness/kernel/log/run-recorder'
-import { reviewerDevToolContext, type DevToolContext, type DevToolResult } from '@harness/kernel/tools/dev-tools-server'
+import {
+  reviewerDevToolContext,
+  type DevToolContext,
+  type DevToolOutcomeObservation,
+  type DevToolResult
+} from '@harness/kernel/tools/dev-tools-server'
+import type { RefusalReceipt } from '../executing/developer/developer-turn-result'
 import { createReadSourceTool } from '@harness/kernel/tools/read-source'
 import {
   drainLogSink,
@@ -2341,19 +2347,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                 observe: (observation) => {
                   const taskInput = options.taskInput
                   try {
-                    appendRefusalReceipt(refusalLedgerPath(taskInput.runtimeDir, taskInput.issueNumber), {
-                      id: observation.callId,
-                      kind: observation.outcome.ok ? 'tool_success' : 'tool_refusal',
-                      tool: observation.tool,
-                      round: taskInput.reviewRound(),
-                      ...(observation.outcome.ok
-                        ? {}
-                        : {
-                            check: observation.outcome.check,
-                            disposition: observation.outcome.retryDisposition,
-                            ...(observation.outcome.reason === undefined ? {} : { reason: observation.outcome.reason })
-                          })
-                    })
+                    appendRefusalReceipt(
+                      refusalLedgerPath(taskInput.runtimeDir, taskInput.issueNumber),
+                      refusalReceiptOf(observation, taskInput.reviewRound())
+                    )
                   } catch (err) {
                     narrate(
                       `could not store a ${observation.tool} outcome receipt: ${err instanceof Error ? err.message : String(err)}`
@@ -3384,6 +3381,31 @@ export function readNonScopeContinuation(
  * read reads `unknown`; the resume proceeds in each case. `null` when no ruling resumed the run (no pause, a driver
  * self-recovery, an identity naming no ruling).
  */
+export function refusalReceiptOf(
+  observation: Pick<DevToolOutcomeObservation, 'callId' | 'tool' | 'outcome'>,
+  round: number
+): RefusalReceipt {
+  const { outcome } = observation
+  return {
+    id: observation.callId,
+    kind: outcome.ok ? 'tool_success' : 'tool_refusal',
+    tool: observation.tool,
+    round,
+    ...(outcome.ok
+      ? {}
+      : {
+          check: outcome.check,
+          disposition: outcome.retryDisposition,
+          ...(outcome.reason === undefined ? {} : { reason: outcome.reason })
+        })
+  }
+}
+
+/** The reason of a refused pull request body: the group of its first failing error, `other` when none names one. */
+export function prBodyRefusalCode(errors: readonly { group?: string }[]): string {
+  return errors[0]?.group ?? 'other'
+}
+
 export function readResumeRulingKind(
   runtimeDir: string,
   task: number,
@@ -5150,7 +5172,7 @@ async function runLive(
           : {
               ok: false,
               reason: errors.map((e) => `${e.check}: ${e.message}`).join('; '),
-              code: errors[0]?.group ?? 'other'
+              code: prBodyRefusalCode(errors)
             }
       }
     })
