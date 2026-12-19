@@ -95,7 +95,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 5
+export const SUMMARY_VERSION = 6
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -103,6 +103,29 @@ export const summaryVersionOf = (summary: RunSummary): number =>
 
 /** The summary stamped with the version it is built with now, as the store keeps it. */
 export const withSummaryVersion = (summary: RunSummary): RunSummary => ({ ...summary, summaryVersion: SUMMARY_VERSION })
+
+/** One pause, in the order the run started them. A value the records do not hold reads `unknown`. */
+export type PauseEntry = {
+  readonly why: string
+  /** The cause the run reported when it paused; never replaced by a verified one. */
+  readonly cause: string
+  /** The cause a verification record named for this pause; `null` when none exists. */
+  readonly verifiedCause: string | null
+}
+
+/** What one check judged: coding-agent tool calls and check runs, how many it refused or did not pass, and why. */
+export type CheckJudged = {
+  /** Tool calls the check judged; unknown when the run recorded no judged-tool event. */
+  readonly toolCalls: Figure<number>
+  /** Tool calls the check refused. */
+  readonly toolRefused: Figure<number>
+  /** The refusal reasons with their counts. */
+  readonly refusalReasons: Figure<Counts>
+  /** Check runs that ran the check, from the names the run's check spans list. */
+  readonly checkRuns: Figure<number>
+  /** Check runs where it did not pass, from the not-passed events. */
+  readonly notPassed: Figure<number>
+}
 
 export type RunSummary = {
   /**
@@ -160,6 +183,20 @@ export type RunSummary = {
   readonly projects?: Figure<readonly string[]>
   /** The folder the run's session ran in, relative to the repository root (`vinaya.work.folder`); unknown when none is recorded. */
   readonly folder?: Figure<string>
+  /** The work group the run start names (`vinaya.work.group`), the tranche the run belongs to. Optional: older summaries have none. */
+  readonly workGroup?: Figure<string>
+  /** The host the run ran on (`host.id`). Optional: older summaries have none. */
+  readonly hostId?: Figure<string>
+  /** The digest of the settings the run ran with (`vinaya.settings.digest`). Optional: older summaries have none. */
+  readonly settingsDigest?: Figure<string>
+  /** One entry per pause, in order; unknown when the run recorded no pause. Optional: older summaries have none. */
+  readonly pauseEntries?: Figure<readonly PauseEntry[]>
+  /** The ruling kind of each resume by a ruling, in order, a missing one `unknown`; unknown when no resume was by a ruling. */
+  readonly rulingKinds?: Figure<readonly string[]>
+  /** The category of each review finding, in the order the verdict records list them, a missing one `unknown`. */
+  readonly findingCategories?: Figure<readonly string[]>
+  /** Per check name, what it judged. Tool figures are unknown when the run recorded no judged-tool event. */
+  readonly checkJudged?: Figure<Readonly<Record<string, CheckJudged>>>
   readonly pullRequestNumber: Figure<number>
   readonly pullRequestState: Figure<'open' | 'merged' | 'closed'>
   /** Revert and incident events recorded for the run; zero means none were recorded. */
@@ -610,6 +647,124 @@ function highestRoundNamed(records: readonly OtelRecord[]): number | null {
   return highest
 }
 
+const UNKNOWN_VALUE = 'unknown'
+
+function pauseEntriesOf(records: readonly OtelRecord[]): Figure<readonly PauseEntry[]> {
+  const groups = new Map<string, OtelRecord[]>()
+  for (const r of records) {
+    if ((r.kind === 'started' && r.name === E.pauseStarted) || isSpan(r, S.pause)) {
+      const key = `${r.traceId}:${r.spanId}`
+      groups.set(key, [...(groups.get(key) ?? []), r])
+    }
+  }
+  if (groups.size === 0) return unknown('no pause recorded')
+  const verified = records.filter((r) => isEvent(r, E.pauseVerified)).sort(byTime)
+  const entries = [...groups.entries()]
+    .map(([key, group]) => {
+      const first = Math.min(...group.map((r) => Number(ns(r.startTime) ?? ns(r.time) ?? 0n)))
+      const read = (name: string): string | null => {
+        for (const r of group) {
+          const value = str(r.attributes, name)
+          if (value !== null) return value
+        }
+        return null
+      }
+      const verifiedCause =
+        verified
+          .filter((r) => `${r.traceId}:${r.spanId}` === key)
+          .map((r) => str(r.attributes, A.pauseCause))
+          .filter((v): v is string => v !== null)
+          .at(-1) ?? null
+      const entry: PauseEntry = {
+        why: read(A.pauseWhy) ?? UNKNOWN_VALUE,
+        cause: read(A.pauseCause) ?? UNKNOWN_VALUE,
+        verifiedCause
+      }
+      return { first, entry }
+    })
+    .sort((a, b) => a.first - b.first)
+  return known(entries.map((e) => e.entry))
+}
+
+function rulingKindsOf(records: readonly OtelRecord[]): Figure<readonly string[]> {
+  const resumes = records
+    .filter(
+      (r) =>
+        isSpan(r, S.pause) && (str(r.attributes, A.pauseBy) === 'person' || str(r.attributes, A.rulingKind) !== null)
+    )
+    .sort(byTime)
+  if (resumes.length === 0) return unknown('no resume by a ruling recorded')
+  return known(resumes.map((r) => str(r.attributes, A.rulingKind) ?? UNKNOWN_VALUE))
+}
+
+function findingCategoriesOf(records: readonly OtelRecord[]): Figure<readonly string[]> {
+  const out: string[] = []
+  let any = false
+  for (const event of records.filter((r) => isEvent(r, E.reviewVerdicts)).sort(byTime)) {
+    const severities = strings(event.attributes, A.findingSeverities)
+    if (severities === null) continue
+    any = true
+    const categories = strings(event.attributes, A.findingCategories)
+    for (let i = 0; i < severities.length; i += 1) out.push(categories?.[i] || UNKNOWN_VALUE)
+  }
+  return any ? known(out) : unknown('no review finding recorded')
+}
+
+function checkJudgedOf(
+  records: readonly OtelRecord[],
+  checkSpans: readonly OtelRecord[],
+  notPassed: readonly NotPassed[]
+): Figure<Readonly<Record<string, CheckJudged>>> {
+  const judged = records.filter((r) => isEvent(r, E.toolJudged))
+  const ranSpans = checkSpans.filter((r) => strings(r.attributes, A.checksRanNames) !== null)
+  if (judged.length === 0 && ranSpans.length === 0 && notPassed.length === 0)
+    return unknown('no judged-tool event, check run names or not-passed event recorded')
+  const judgedBy = (r: OtelRecord): string[] => {
+    const many = strings(r.attributes, A.toolJudgedBy)
+    if (many !== null) return many
+    const one = str(r.attributes, A.toolJudgedBy)
+    return one === null ? [] : [one]
+  }
+  const names = new Set<string>()
+  for (const r of judged) {
+    for (const name of judgedBy(r)) names.add(name)
+    const refused = str(r.attributes, A.toolRefusedBy)
+    if (refused !== null) names.add(refused)
+  }
+  for (const r of ranSpans) for (const name of strings(r.attributes, A.checksRanNames) ?? []) names.add(name)
+  for (const n of notPassed) names.add(n.name)
+  const noTools = 'no judged-tool event recorded'
+  const out: Record<string, CheckJudged> = Object.create(null)
+  for (const name of [...names].sort()) {
+    const refusals = judged.filter((r) => str(r.attributes, A.toolRefusedBy) === name)
+    const reasons: Record<string, number> = Object.create(null)
+    for (const r of refusals) {
+      const reason = str(r.attributes, A.toolRefusalReason) ?? UNKNOWN_VALUE
+      reasons[reason] = (reasons[reason] ?? 0) + 1
+    }
+    out[name] = {
+      toolCalls:
+        judged.length === 0 ? unknown(noTools) : known(judged.filter((r) => judgedBy(r).includes(name)).length),
+      toolRefused: judged.length === 0 ? unknown(noTools) : known(refusals.length),
+      refusalReasons: judged.length === 0 ? unknown(noTools) : known(reasons),
+      checkRuns:
+        ranSpans.length === 0
+          ? unknown('no check span recorded the names it ran')
+          : known(
+              ranSpans.reduce(
+                (sum, r) => sum + (strings(r.attributes, A.checksRanNames) ?? []).filter((n) => n === name).length,
+                0
+              )
+            ),
+      notPassed:
+        ranSpans.length === 0 && notPassed.length === 0
+          ? unknown('no check run names or not-passed event recorded')
+          : known(notPassed.filter((n) => n.name === name).length)
+    }
+  }
+  return known(out)
+}
+
 /**
  * One run's records as one summary, or `null` when they hold no run start
  * (neither the run's started event nor its run span). The records are one
@@ -798,6 +953,13 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     workflow: workflowOf(),
     projects: projectsOf(),
     folder: figureOf(own(A.workFolder), 'no folder recorded'),
+    workGroup: figureOf(str(startAttrs, A.workGroup) ?? own(A.workGroup), 'no work group recorded'),
+    hostId: figureOf(resourceOf(A.hostId), 'no host id recorded'),
+    settingsDigest: figureOf(resourceOf(A.settingsDigest), 'no settings digest recorded'),
+    pauseEntries: pauseEntriesOf(records),
+    rulingKinds: rulingKindsOf(records),
+    findingCategories: findingCategoriesOf(records),
+    checkJudged: checkJudgedOf(records, checkSpans, notPassed),
     pullRequestNumber: pullRequestNumber(records),
     pullRequestState:
       lastEnd !== undefined
