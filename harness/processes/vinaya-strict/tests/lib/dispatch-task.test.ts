@@ -1780,6 +1780,29 @@ describe('dispatch repairs before rendering or freezing', () => {
     ).rejects.toThrow(/needs a ruling on:[\s\S]*objectives conflict/)
   })
 
+  it('an importer the gate only warns about dispatches with no repair, no body write and no post', async () => {
+    const warning: CheckError = {
+      ...finding('Surface/importers: an importer merged after publication'),
+      severity: 'warning'
+    }
+    const body = await repairIssueAtDispatch(427, original, [], 'retry', {
+      collect: async () => [warning],
+      importers: () => {
+        throw new Error('must not list importers')
+      },
+      renames: () => {
+        throw new Error('must not read renames')
+      },
+      writeBody: () => {
+        throw new Error('must not write')
+      },
+      postRepair: () => {
+        throw new Error('must not post')
+      }
+    })
+    expect(body).toBe(original)
+  })
+
   it('a dependency that merges within the bound is re-rendered and dispatched', async () => {
     let checks = 0
     let now = 0

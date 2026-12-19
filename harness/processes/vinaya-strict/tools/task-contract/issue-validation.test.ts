@@ -3688,6 +3688,54 @@ describe('checkPinnedFileImportersCovered', () => {
     ).toBe('pass')
   })
 
+  describe('an edit judged against the Issue as it stands', () => {
+    const uncovered = body('packages/core/src', 'apps/log-server')
+    const covered = body('packages/core/src, apps/cli/src/commands', 'apps/log-server')
+    const twoPins = (inGlobs: string) =>
+      issueBody({
+        boundary:
+          'In: the gate. Pinned files: `packages/core/src/gate.ts`, `packages/core/src/other.ts`. Out: judging whether the Surface is too wide.',
+        objectives: ['O1. The gate refuses the body.'],
+        partLines: ['Part 1 (O1) — the gate refuses the body.'],
+        in: inGlobs,
+        out: 'apps/log-server'
+      })
+    const both = [
+      { file: 'packages/core/src/gate.ts', importers: ['apps/cli/src/commands/issue.ts'] },
+      { file: 'packages/core/src/other.ts', importers: ['apps/cli/src/commands/other.ts'] }
+    ]
+
+    it('names an importer the Issue as it stands also leaves uncovered in a warning, and does not refuse', () => {
+      const result = checkPinnedFileImportersCovered(uncovered, importers, uncovered)
+      expect(result.status).toBe('pass')
+      expect(result.errors).toEqual([])
+      expect(result.warnings).toHaveLength(1)
+      expect(result.warnings?.[0]).toContain('`apps/cli/src/commands/issue.ts`')
+    })
+
+    it('judges a call without the live text, or with text that cannot be read, exactly as before', () => {
+      expect(checkPinnedFileImportersCovered(uncovered, importers).status).toBe('fail')
+      expect(checkPinnedFileImportersCovered(uncovered, importers, null).status).toBe('fail')
+      expect(checkPinnedFileImportersCovered(uncovered, importers, 'not an Issue').status).toBe('fail')
+    })
+
+    it('still refuses an importer the Issue as it stands covered and the edit leaves uncovered', () => {
+      const result = checkPinnedFileImportersCovered(uncovered, importers, covered)
+      expect(result.status).toBe('fail')
+      expect(result.warnings).toBeUndefined()
+    })
+
+    it('still refuses an importer of a file the edit newly pins, though an older pin is excused', () => {
+      const live = body('packages/core/src', 'apps/log-server')
+      const result = checkPinnedFileImportersCovered(twoPins('packages/core/src'), both, live)
+      expect(result.status).toBe('fail')
+      expect(result.errors).toHaveLength(1)
+      expect(result.errors[0]).toContain('pins `packages/core/src/other.ts`')
+      expect(result.errors[0]).not.toContain('`apps/cli/src/commands/issue.ts`')
+      expect(result.warnings).toHaveLength(1)
+    })
+  })
+
   it('refuses an importer left undecided even when another importer of the same file is inside the Surface', () => {
     const result = checkPinnedFileImportersCovered(body('packages/core/src', 'apps/log-server'), [
       {
