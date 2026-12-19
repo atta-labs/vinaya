@@ -773,7 +773,7 @@
             ],
             "ChecksLocal": ["type ChecksLocal = Times & { passed: boolean; };"],
             "ChecksRan": [
-              "type ChecksRan = Times & { where: 'hook' | 'local' | 'push' | 'ci'; ran: number; passed: number; failed: number; skipped: number; failedNames: readonly string[]; };"
+              "type ChecksRan = Times & { where: 'hook' | 'local' | 'push' | 'ci'; ran: number; passed: number; failed: number; skipped: number; failedNames: readonly string[]; /** The name of every check that ran, passed or not. */ ranNames?: readonly string[]; };"
             ],
             "ChecksRead": ["type ChecksRead = { round?: number; green: boolean; };"],
             "ChecksRerun": ["type ChecksRerun = Times & { failed: number; affected: number; total: number; };"],
@@ -909,7 +909,7 @@
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
             "LogEventSchema": ["sha256:e3cc18d41b7e70ec492d28902fddcc4ccc46f31bc759c5359f8d78217eed8706"],
-            "LogHandle": ["sha256:b074e16c26cd2f7c66847d30f0850dcf5d6292b9cfdc4383eaf257cf6459caae"],
+            "LogHandle": ["sha256:3111fc39af2e03f64341d6a24a921d6d9301d0ffe5c8b55425efe2d6af5baee1"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -1997,7 +1997,7 @@
             ],
             "ChecksLocal": ["type ChecksLocal = Times & { passed: boolean; };"],
             "ChecksRan": [
-              "type ChecksRan = Times & { where: 'hook' | 'local' | 'push' | 'ci'; ran: number; passed: number; failed: number; skipped: number; failedNames: readonly string[]; };"
+              "type ChecksRan = Times & { where: 'hook' | 'local' | 'push' | 'ci'; ran: number; passed: number; failed: number; skipped: number; failedNames: readonly string[]; /** The name of every check that ran, passed or not. */ ranNames?: readonly string[]; };"
             ],
             "ChecksRead": ["type ChecksRead = { round?: number; green: boolean; };"],
             "ChecksRerun": ["type ChecksRerun = Times & { failed: number; affected: number; total: number; };"],
@@ -2024,7 +2024,7 @@
             "InputVersions": [
               "type InputVersions = { brief?: string | number | undefined; objectives?: string | number | undefined; ruling?: string | number | undefined; policy?: string | number | undefined; };"
             ],
-            "LogHandle": ["sha256:b074e16c26cd2f7c66847d30f0850dcf5d6292b9cfdc4383eaf257cf6459caae"],
+            "LogHandle": ["sha256:3111fc39af2e03f64341d6a24a921d6d9301d0ffe5c8b55425efe2d6af5baee1"],
             "LogsSetting": ["type LogsSetting = z.infer<typeof logsSchema>;"],
             "PassedSettings": [
               "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"

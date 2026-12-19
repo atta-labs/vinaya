@@ -130,6 +130,13 @@ const ROWS: Row[] = [
     call: (h) => h.run.cancelled({ round: 2, by: 'person' })
   },
   {
+    row: 'log.run.pauseVerified',
+    event: 'vinaya.pause.verified',
+    fields: ['vinaya.pause.cause', 'vinaya.pause.verifier', 'vinaya.pause.evidence'],
+    setup: run,
+    call: (h) => h.run.pauseVerified({ cause: 'flaky-test', verifier: 'operator', evidence: 'passed on rerun' })
+  },
+  {
     row: 'log.run.retried',
     event: 'vinaya.run.retried',
     fields: ['vinaya.retry.failed', 'vinaya.retry.tries', 'vinaya.retry.recovered'],

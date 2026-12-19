@@ -40,6 +40,7 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.run.stageChanged` | event `vinaya.run.stage_changed` | Develop, local checks, review, ready push, focused checks, change opened, waiting on CI, waiting for merge, paused for a person |
 | `log.run.paused` | span `vinaya.pause` starts | Round, why |
 | `log.run.resumed` | that span ends | By a person or by the run |
+| `log.run.pauseVerified` | event `vinaya.pause.verified` | Cause from the pause causes, verifier, short evidence; a separate record that never changes the pause start |
 | `log.run.cancelled` | event `vinaya.run.cancelled` | Round, by a person |
 | `log.run.retried` | event `vinaya.run.retried` | What failed, tries, recovered or not |
 | `log.run.stopRuleMet` | event `vinaya.run.stop_rule_met` | Approved, round limit, no progress, escalated, person stop, confidence, a fixed finding came back, same finding, same failure, time budget |
@@ -147,7 +148,11 @@ The vocabulary module `src/contract/vocabulary.ts` holds four closed lists: `PAU
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/schema.ts contains:export * from './vocabulary.js' -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:so it imports nothing. -->
 
-The catalogue names the event `vinaya.pause.verified` with the attributes `vinaya.pause.cause`, `vinaya.pause.verifier` and `vinaya.pause.evidence`; the attribute `vinaya.ruling.kind`; the attribute `vinaya.review.finding_categories`; the event `vinaya.tool.judged` with the attributes `vinaya.tool.judged_by`, `vinaya.tool.refused_by` and `vinaya.tool.refusal_reason`; and the attribute `vinaya.checks.ran_names`. No handle function writes the verified pause or the names of the checks a check run ran yet.
+The catalogue names the event `vinaya.pause.verified` with the attributes `vinaya.pause.cause`, `vinaya.pause.verifier` and `vinaya.pause.evidence`; the attribute `vinaya.ruling.kind`; the attribute `vinaya.review.finding_categories`; the event `vinaya.tool.judged` with the attributes `vinaya.tool.judged_by`, `vinaya.tool.refused_by` and `vinaya.tool.refusal_reason`; and the attribute `vinaya.checks.ran_names`. The handle function `log.run.pauseVerified` writes the verified pause as its own event under the pause span (the latest open pause, else the run) and refuses a cause outside `PAUSE_CAUSES` with an error that lists the causes. `log.checks.ran` writes `vinaya.checks.ran_names`, the name of every check the run ran, passed or not, beside `vinaya.checks.failed_names`.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:export function pauseVerified(core: WriterCore, d: PauseVerified): void { -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:is not one of: -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/checks.ts contains:[A.checksRanNames]: -->
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:pauseVerified: 'vinaya.pause.verified', -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/catalogue.ts contains:pauseCause: 'vinaya.pause.cause', -->

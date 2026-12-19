@@ -13,6 +13,7 @@ import {
 import type { OtelRecord } from '../reader/records.js'
 import { latestOpenStart } from '../reader/span-start.js'
 import { endFromCopy, findOpenStart } from './carried.js'
+import { PAUSE_CAUSES, type PauseCause } from '../contract/vocabulary.js'
 import { writeWholeSpan } from './whole-span.js'
 
 export type EndOptions = { errorType?: string; endTime?: TimeInput }
@@ -71,6 +72,16 @@ export type StopRule =
 export type ExitKind = 'finished' | 'paused' | 'restarted' | 'error' | 'signal'
 
 export type Pause = { key?: string; round?: number; why?: string; startTime?: TimeInput }
+/** A cause a person or an operator session verified for a pause, kept beside the cause the pause reported. */
+export type PauseVerified = {
+  cause: PauseCause
+  /** Who verified it: a person or an operator session. */
+  verifier: string
+  /** A short text of what showed the cause; bounded like every free-text attribute. */
+  evidence?: string
+  /** The pause the cause is for; with none, the latest open pause, or the run. */
+  pause?: SpanParent
+}
 export type Resume = {
   /** The pause span `paused` returned; with none, the handle's latest open pause. */
   pause?: SpanParent
@@ -303,6 +314,23 @@ export function paused(core: WriterCore, options: Pause = {}): SpanParent {
     ...(options.why === undefined ? {} : { why: options.why })
   })
   return ref
+}
+
+/**
+ * Records one `vinaya.pause.verified` event with the verified cause, the verifier and the evidence. It is its own
+ * record: the pause start record is never changed or replaced.
+ */
+export function pauseVerified(core: WriterCore, d: PauseVerified): void {
+  if (!(PAUSE_CAUSES as readonly string[]).includes(d.cause)) {
+    throw new Error(`pause cause "${d.cause}" is not one of: ${PAUSE_CAUSES.join(', ')}`)
+  }
+  const latest = [...core.pauses.values()].at(-1)
+  emitEvent(
+    core,
+    E.pauseVerified,
+    { [A.pauseCause]: d.cause, [A.pauseVerifier]: d.verifier, [A.pauseEvidence]: d.evidence },
+    d.pause ?? latest?.ref ?? runSpanRef(core)
+  )
 }
 
 /** Ends the pause span, whole: its start was taken by `paused`, or is given by a later process. */

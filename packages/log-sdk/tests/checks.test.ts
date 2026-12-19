@@ -12,6 +12,7 @@ test('checks are measured by location and report individual results', () => {
       failed: 1,
       skipped: 3,
       failedNames: ['lint'],
+      ranNames: ['lint', 'types'],
       startTime: new Date(1_000),
       endTime: new Date(3_000)
     })
@@ -24,7 +25,8 @@ test('checks are measured by location and report individual results', () => {
       [A.checksPassed]: 1,
       [A.checksFailed]: 1,
       [A.checksSkipped]: 3,
-      [A.failedNames]: ['lint']
+      [A.failedNames]: ['lint'],
+      [A.checksRanNames]: ['lint', 'types']
     })
   }
   handle.checks.notPassed({ name: 'lint', version: '4', result: 'failed' })
