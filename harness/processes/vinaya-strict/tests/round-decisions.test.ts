@@ -47,7 +47,7 @@ import { engineRateLimitPauseDetail } from '../loops/dev-review/standalone/dev-r
 import {
   isInBriefQuestionRejection,
   isWidenNotNeededRejection,
-  isWidenOnlyRequest,
+  offersWidenSurface,
   rulingRequestPaths,
   WIDEN_NOT_NEEDED_FAILURE,
   newestRoundRefusalWaitsForReset,
@@ -715,18 +715,19 @@ for (const agent of AGENTS) {
       expect(rulingRequestPaths('no path here', 's')).toEqual([])
     })
 
-    test('a widen-only request is told apart from one that also asks amend_brief or supersede_task', () => {
-      expect(isWidenOnlyRequest(['widen_surface'])).toBe(true)
-      expect(isWidenOnlyRequest(['proceed_as_briefed', 'widen_surface'])).toBe(true)
-      expect(isWidenOnlyRequest(['widen_surface', 'amend_brief'])).toBe(false)
-      expect(isWidenOnlyRequest(['widen_surface', 'supersede_task'])).toBe(false)
-      expect(isWidenOnlyRequest(['amend_brief'])).toBe(false)
+    test('a request offering widen_surface is told apart from one that does not, whatever else it offers', () => {
+      expect(offersWidenSurface(['widen_surface'])).toBe(true)
+      expect(offersWidenSurface(['proceed_as_briefed', 'widen_surface'])).toBe(true)
+      expect(offersWidenSurface(['widen_surface', 'amend_brief', 'stop_task'])).toBe(true)
+      expect(offersWidenSurface(['widen_surface', 'supersede_task'])).toBe(true)
+      expect(offersWidenSurface(['amend_brief'])).toBe(false)
     })
 
     test('the widen-not-needed correction tells the Developer to edit and publish, and names the beyond-Surface record', () => {
       expect(isWidenNotNeededRejection([WIDEN_NOT_NEEDED_FAILURE])).toBe(true)
       expect(WIDEN_NOT_NEEDED_FAILURE).toContain('Edit and publish it')
       expect(WIDEN_NOT_NEEDED_FAILURE).toContain('beyond-Surface block')
+      expect(WIDEN_NOT_NEEDED_FAILURE).toContain('ask again with amend_brief or supersede_task alone')
     })
 
     test('a not-ready readiness report supports only the kind it shows', () => {
@@ -1386,9 +1387,27 @@ describe('a widen-only request through the controller acceptance', () => {
     expect(judged.decision).toBe('correction')
   })
 
-  test('a request that also asks amend_brief or supersede_task is an escalation', async () => {
-    for (const second of ['amend_brief', 'supersede_task']) {
-      const judged = await judge(ask('Need `packages/log/src/a.ts`', ['widen_surface', second]))
+  test('a request that also offers amend_brief, supersede_task or stop_task for ordinary paths is a correction', async () => {
+    for (const second of [['amend_brief'], ['supersede_task'], ['amend_brief', 'stop_task']]) {
+      const judged = await judge(
+        ask('Need `packages/log/src/a.ts` and `packages/log/src/b.ts`', ['widen_surface', ...second])
+      )
+      expect(judged.decision).toBe('correction')
+      expect(isWidenNotNeededRejection(judged.failures)).toBe(true)
+      expect(judged.failures.join(' ')).toContain('ask again with amend_brief or supersede_task alone')
+      expect(judged.paused).toEqual([])
+    }
+  })
+
+  test('a protected path the Surface does not cover is an escalation whatever else is offered', async () => {
+    const judged = await judge(ask('Need `vinaya.config.json` changed', ['widen_surface', 'amend_brief', 'stop_task']))
+    expect(judged.decision).not.toBe('correction')
+    expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+  })
+
+  test('a request with no widen_surface is an escalation', async () => {
+    for (const decisions of [['amend_brief'], ['supersede_task', 'stop_task']]) {
+      const judged = await judge(ask('Need `packages/log/src/a.ts`', decisions))
       expect(judged.decision).not.toBe('correction')
       expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
     }

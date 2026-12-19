@@ -184,7 +184,7 @@ import {
 import {
   isInBriefQuestionRejection,
   isWidenNotNeededRejection,
-  isWidenOnlyRequest,
+  offersWidenSurface,
   newestRoundRefusalWaitsForReset,
   rulingRequestPaths,
   WIDEN_NOT_NEEDED_FAILURE,
@@ -1077,7 +1077,7 @@ function judgeTurn(
   let rateLimit = false
   if (
     result.status === 'needs_ruling' &&
-    isWidenOnlyRequest(result.rulingRequest.decisions) &&
+    offersWidenSurface(result.rulingRequest.decisions) &&
     !namesUncoveredProtectedPath(task, result.rulingRequest.question, result.summary)
   )
     failures.push(WIDEN_NOT_NEEDED_FAILURE)

@@ -511,12 +511,12 @@ const reporting =
 
 for (const agent of AGENTS) {
   describe(`a widen-only request (${agent})`, () => {
-    const widening = (question: string) => ({
+    const widening = (question: string, decisions: string[] = ['widen_surface']) => ({
       turnResult: {
         schemaVersion: 1,
         status: 'needs_ruling',
         summary: 's',
-        rulingRequest: { question, decisions: ['widen_surface'] },
+        rulingRequest: { question, decisions },
         sourceUses: null
       }
     })
@@ -536,6 +536,40 @@ for (const agent of AGENTS) {
         (record) => record.sendBack?.kind === 'correction'
       )
       expect(correction?.sendBack.failures.join(' ')).toContain('Edit and publish it')
+    })
+
+    test('that also offers amend_brief and stop_task for ordinary paths is corrected, never paused', async () => {
+      const observed = await runV2(agent, {
+        developer: (attempt, world) =>
+          reporting(
+            (n) =>
+              n === 1
+                ? widening('May I edit `packages/log/src/a.ts` and `packages/log/src/b.ts`?', [
+                    'widen_surface',
+                    'amend_brief',
+                    'stop_task'
+                  ])
+                : confident(90),
+            (n) => n === 1
+          )(attempt, world)
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      const correction = records(observed, 'validate-developer-output').find(
+        (record) => record.sendBack?.kind === 'correction'
+      )
+      expect(correction?.sendBack.failures.join(' ')).toContain('ask again with amend_brief or supersede_task alone')
+    })
+
+    test('that also offers amend_brief for a protected path the Surface does not cover pauses as an escalation', async () => {
+      const observed = await runV2(agent, {
+        developer: (attempt) =>
+          attempt === 1
+            ? { output: widening('Need `vinaya.config.json` changed', ['widen_surface', 'amend_brief']) }
+            : undefined
+      })
+      expect(observed.outcome).toBe('pause:escalation')
+      expect(observed.spawns.developer).toBe(1)
     })
 
     test('for a protected path the Surface does not cover pauses as an escalation', async () => {
