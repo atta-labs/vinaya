@@ -865,7 +865,7 @@ describe('a version-only or prose-only change reaches the declared readers, from
     schema: READ_RECORD_SCHEMA,
     schemaVersion: 1,
     commit,
-    platform: process.platform,
+    platform: 'linux',
     tests: Object.fromEntries(
       [VERSION_TEST, CONTENT_TEST, LOADER_TEST, CHECK_TEST].map((id) => [
         id,
