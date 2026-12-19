@@ -133,6 +133,15 @@ describe('config', () => {
     expect(resolveScopeBoundary(raw)).toBe('record')
   })
 
+  it("this repo's own vinaya.config.json parses and resolves batch.maxCapacity to 3", () => {
+    const raw = JSON.parse(
+      readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
+    )
+    const parsed = VinayaConfigSchema.safeParse(raw)
+    expect(parsed.success).toBe(true)
+    expect(parsed.success && parsed.data.batch?.maxCapacity).toBe(3)
+  })
+
   it('accepts a boolean factoryMode and defaults it off', () => {
     expect(VinayaConfigSchema.safeParse({ factoryMode: true }).success).toBe(true)
     expect(VinayaConfigSchema.safeParse({ factoryMode: 'yes' }).success).toBe(false)
