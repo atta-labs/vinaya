@@ -449,9 +449,28 @@ function callersRepository(): { dir: string; git: (...args: string[]) => string;
 
 const NO_RECORD = () => ({ record: null, reason: 'no record in this fixture' })
 
+const READY_PUSH_VARIABLES = ['VINAYA_PUSH_MODE', 'VINAYA_PUSH_BASE'] as const
+
+/**
+ * Runs a fixture push selection without the ready push variables a review round gives its test run: a ready push
+ * honours its named base, which no fixture repository holds. Each variable is restored, set or unset, even on a throw.
+ */
+function withoutReadyPush<T>(run: () => T): T {
+  const saved = READY_PUSH_VARIABLES.map((name) => [name, process.env[name]] as const)
+  for (const name of READY_PUSH_VARIABLES) delete process.env[name]
+  try {
+    return run()
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+}
+
 /** The tests the push gate's frozen plan runs. */
 function pushRunList(dir: string): string[] {
-  const { note } = freezeLocalPlan(dir)
+  const { note } = withoutReadyPush(() => freezeLocalPlan(dir))
   return [...new Set((note.native?.identities ?? []).map((id) => id.replace(/@[^@]*$/, '')))].sort()
 }
 
@@ -491,7 +510,7 @@ describe('the push gate and CI run exactly the one entry point’s planned tests
         selectTests(loadSelectionInputs({ repoRoot: dir, caller: 'ci', base, head, reach: NO_RECORD }))
       )
       const viaPush = plannedTests(
-        selectTests(loadSelectionInputs({ repoRoot: dir, caller: 'push', reach: NO_RECORD }))
+        selectTests(withoutReadyPush(() => loadSelectionInputs({ repoRoot: dir, caller: 'push', reach: NO_RECORD })))
       )
       expect(expected).toEqual(['packages/app/tests/add.test.ts', 'scripts/check.test.ts'])
       expect(viaPush).toEqual(expected)
@@ -502,10 +521,36 @@ describe('the push gate and CI run exactly the one entry point’s planned tests
     }
   }, 120_000)
 
+  it('a ready push variable pair naming a commit no fixture holds leaves the push run list the same', () => {
+    const { dir, base, head } = callersRepository()
+    const saved = READY_PUSH_VARIABLES.map((name) => [name, process.env[name]] as const)
+    try {
+      process.env.VINAYA_PUSH_MODE = 'ready'
+      process.env.VINAYA_PUSH_BASE = '0123456789abcdef0123456789abcdef01234567'
+      const expected = ['packages/app/tests/add.test.ts', 'scripts/check.test.ts']
+      expect(pushRunList(dir)).toEqual(expected)
+      expect(ciRunList(dir, base, head)).toEqual(expected)
+      expect(
+        plannedTests(
+          selectTests(withoutReadyPush(() => loadSelectionInputs({ repoRoot: dir, caller: 'push', reach: NO_RECORD })))
+        )
+      ).toEqual(expected)
+      // The helper handed the variables back untouched.
+      expect(process.env.VINAYA_PUSH_MODE).toBe('ready')
+    } finally {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 120_000)
+
   it('the push gate reuses a complete pass whose key matches at the pushed head, and only then', () => {
     const { dir, git, head } = callersRepository()
     try {
-      const view = loadSelectionInputs({ repoRoot: dir, caller: 'push', reach: NO_RECORD }).inventory.head
+      const view = withoutReadyPush(() => loadSelectionInputs({ repoRoot: dir, caller: 'push', reach: NO_RECORD }))
+        .inventory.head
       const report = (file: string, body: string) =>
         `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test">\n  <testsuite name="${file}" file="${file}" tests="1">\n${body}  </testsuite>\n</testsuites>\n`
       const passed = '    <testcase name="t" file="x" />\n'
@@ -522,7 +567,9 @@ describe('the push gate and CI run exactly the one entry point’s planned tests
       })
       expect(entries.map((e) => [e.test, e.head])).toEqual([['packages/app/tests/add.test.ts', head]])
       storePassEntries(dir, entries)
-      const reused = selectTests(loadSelectionInputs({ repoRoot: dir, caller: 'push', reach: NO_RECORD }))
+      const reused = selectTests(
+        withoutReadyPush(() => loadSelectionInputs({ repoRoot: dir, caller: 'push', reach: NO_RECORD }))
+      )
       expect(reused.reused.map((r) => r.test)).toEqual(['packages/app/tests/add.test.ts'])
       expect(pushRunList(dir)).toEqual(['scripts/check.test.ts'])
       // Any tracked change: with no record the key is the whole tree, so the pass no longer holds.
