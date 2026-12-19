@@ -109,6 +109,7 @@ import {
   type RoundTestHeadRuns,
   ROUND_TEST_HEAD_ATTEMPTS,
   blockingRoundTests,
+  environmentRoundTests,
   flakyRoundTests,
   preExistingRoundTests,
   recordedDispatch,
@@ -162,10 +163,12 @@ export interface ReadyGateResult {
 /** The ruling the file-level test rule gives one failing file of a refused ready push, with the reruns behind it. */
 export interface ReadyFailureFile {
   test: string
-  classification: 'blocking' | 'flaky' | 'pre-existing'
+  classification: 'blocking' | 'flaky' | 'pre-existing' | 'environment'
   reason: string
   /** The test cases the push reported failing in the file. */
   names?: string[]
+  /** The reported failing cases whose own error is the process fixture's budget kill. */
+  budgetKilled?: string[]
   /** Whether the task's change adds or modifies the file: such a failure always blocks. */
   changed?: boolean
   atHead?: RoundTestHeadRuns
@@ -199,6 +202,8 @@ export interface RoundTestFailure {
   atBase?: RoundTestBaseRun
   /** The test cases the round's own run reported failing in the file; the base run must name all of them to match. */
   names?: string[]
+  /** The reported failing cases whose own error is the process fixture's budget kill. */
+  budgetKilled?: string[]
   /** Whether the task's change adds or modifies the file: such a failure always blocks. */
   changed?: boolean
   /** The file's isolated attempts at the exact head (up to five, stopping at the first failure). */
@@ -431,6 +436,7 @@ function recordedBaseRun(atBase: RoundTestBaseRun | undefined): { atBase?: Round
 /** What a failing file's reruns at the head and the changed flag recorded, bounded and sanitized. */
 function recordedRerunFacts(failure: RoundTestFailure): {
   names?: string[]
+  budgetKilled?: string[]
   changed?: boolean
   atHead?: RoundTestHeadRuns
 } {
@@ -440,7 +446,8 @@ function recordedRerunFacts(failure: RoundTestFailure): {
   })
   return {
     ...(failure.names !== undefined ? { names: recordedCaseNames(failure.names) } : {}),
-    ...(failure.changed === true ? { changed: true } : {}),
+    ...(failure.budgetKilled !== undefined ? { budgetKilled: recordedCaseNames(failure.budgetKilled) } : {}),
+    ...(failure.changed !== undefined ? { changed: failure.changed } : {}),
     ...(failure.atHead !== undefined
       ? {
           atHead: {
@@ -540,8 +547,14 @@ export async function runRoundTestsStep(
       unstable.length > 0
         ? `; flaky, passing ${ROUND_TEST_HEAD_ATTEMPTS} isolated attempts at the head and at the base ${(result.baseCommit ?? '').slice(0, 12)}: ${unstable.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
         : ''
+    // An unchanged failing file whose every failing case only outran a subprocess budget is named apart too.
+    const slow = result.outcome === 'failed' ? environmentRoundTests(result) : []
+    const environment =
+      slow.length > 0
+        ? `; environment, every failing case only outran a subprocess budget in a file the task did not change: ${slow.join(', ')}${blockingRoundTests(result).length === 0 && (result.otherFailuresOmitted ?? 0) === 0 ? ' (no failing file blocks, so the round is assessed as passed)' : ''}`
+        : ''
     fns.log?.(
-      `round tests: ${result.outcome} for round ${round} at ${head.slice(0, 12)}${named}${preExisting}${flaky}${result.detail ? `: ${result.detail}` : ''}`
+      `round tests: ${result.outcome} for round ${round} at ${head.slice(0, 12)}${named}${preExisting}${flaky}${environment}${result.detail ? `: ${result.detail}` : ''}`
     )
     writeSection({ round, head, result })
     return ok(JSON.stringify({ round, head, result } satisfies RecordedRoundTests))
@@ -936,7 +949,7 @@ export async function readyPush(
     ...(context.signal ? { signal: context.signal } : {}),
     ...(deferTests ? { deferTests: true } : {})
   })
-  // A refused push whose failing files all rule flaky or pre-existing is no send-back: the file-level test rule.
+  // A refused push whose failing files all rule flaky, pre-existing or environment is no send-back: the file-level test rule.
   const ruled = await ruleReadyFailures(fns, rawGate, head, started, context.signal)
   const gate = ruled.gate
   const failureRuling = ruled.ruling
@@ -1129,7 +1142,8 @@ function recordedFailureRuling(ruling: ReadyFailureRuling): ReadyFailureRuling {
       classification: file.classification,
       reason: sanitizeForgeText(file.reason, 300),
       ...(file.names !== undefined ? { names: recordedCaseNames(file.names) } : {}),
-      ...(file.changed === true ? { changed: true } : {}),
+      ...(file.budgetKilled !== undefined ? { budgetKilled: recordedCaseNames(file.budgetKilled) } : {}),
+      ...(file.changed !== undefined ? { changed: file.changed } : {}),
       ...(file.atHead !== undefined
         ? {
             atHead: {

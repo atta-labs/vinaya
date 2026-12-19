@@ -3856,6 +3856,69 @@ describe('the round runs its selected tests beside both reviewers', () => {
       })
     }
 
+    for (const agent of ['claude', 'codex'] as const) {
+      test(`${agent}: an unchanged file whose every case was a budget kill is environment: no T1, no repeat, logged`, async () => {
+        // Red on every round: were it a finding, the second round would pause as a repeated one.
+        const observed = await runV2(agent, {
+          roundTests: (_call, head) => withRerun(head, { budgetKilled: ['case one'], changed: false })
+        })
+        expect(observed.outcome).toBe('completed')
+        expect(observed.spawns.developer).toBe(1)
+        const handoff = observed.steps.find((step) => step.node === 'build-revision-handoff')
+        expect(handoff?.stdout ?? '').not.toContain('T1')
+        const [record] = records(observed, 'run-round-tests')
+        expect(record?.result.firstFailure?.budgetKilled).toEqual(['case one'])
+        const line = observed.world.evidenceLogs.find((entry) => entry.startsWith('round tests: failed')) ?? ''
+        expect(line).toContain('environment, every failing case only outran a subprocess budget')
+        expect(line).toContain('/repo/a.test.ts')
+        expect(line).toContain('the round is assessed as passed')
+      })
+
+      test(`${agent}: a round still red for another file lists the environment file apart in the Developer prompt`, async () => {
+        const mixed = (head: string): RoundTestsResult => ({
+          ...withRerun(head, { budgetKilled: ['case one'], changed: false }),
+          otherFailures: [
+            {
+              test: 'b.test.ts',
+              location: 'src/b.ts:7',
+              excerpt: 'error: expected b to hold',
+              atBase: { outcome: 'passed' }
+            }
+          ]
+        })
+        const observed = await runV2(agent, {
+          roundTests: (call, head) => (call === 1 ? mixed(head) : result(head, 'passed'))
+        })
+        expect(observed.spawns.developer).toBe(2)
+        const handoff = observed.steps.find((step) => step.node === 'build-revision-handoff')
+        const findings = JSON.parse(handoff?.stdout ?? '[]') as Array<{ id: string }>
+        const t1 = findings.filter((finding) => finding.id.endsWith('-T1'))
+        expect(t1).toHaveLength(1)
+        expect(JSON.stringify(t1[0])).toContain('src/b.ts:7')
+        const prompt = observed.prompts.developer[1] ?? ''
+        expect(prompt).toContain('they are environment failures')
+        expect(prompt).toContain('- `/repo/a.test.ts` at `/repo/a.test.ts:12`')
+        expect(prompt).toContain('Do not try to fix them in this task.')
+      })
+
+      test(`${agent}: a budget kill in a changed file, or beside another failing case, still blocks`, async () => {
+        const changed = await runV2(agent, {
+          roundTests: (_call, head) => withRerun(head, { budgetKilled: ['case one'], changed: true })
+        })
+        expect(changed.outcome).toBe('pause:repeat_finding')
+        const mixedCases = await runV2(agent, {
+          roundTests: (_call, head) =>
+            withRerun(head, { budgetKilled: ['case one'], changed: false }, ['case one', 'case two'])
+        })
+        expect(mixedCases.outcome).toBe('pause:repeat_finding')
+        // No recorded change set read: the file is not known unchanged, so it blocks.
+        const unknown = await runV2(agent, {
+          roundTests: (_call, head) => withRerun(head, { budgetKilled: ['case one'] })
+        })
+        expect(unknown.outcome).toBe('pause:repeat_finding')
+      })
+    }
+
     test('a base run failing on other test cases than the head keeps the failure blocking', async () => {
       const observed = await runV2('claude', {
         roundTests: (_call, head) => withRerun(head, { atBase: { outcome: 'failed', failedNames: ['renamed'] } })
