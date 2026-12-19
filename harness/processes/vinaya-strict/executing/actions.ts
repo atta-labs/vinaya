@@ -65,6 +65,7 @@ import {
   pollUntil,
   renderDeveloperRoundComment
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { type PauseCauseFacts, pauseCauseOf } from './pause-cause'
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import {
   DeveloperTurnResultPause,
@@ -2187,14 +2188,17 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     reasonCode: string,
     detail: string,
     error?: unknown,
-    acceptedResult?: AcceptedRulingRequest
+    acceptedResult?: AcceptedRulingRequest,
+    facts: Omit<PauseCauseFacts, 'error'> = {}
   ) => {
+    const cause = reason === 'infrastructure' ? pauseCauseOf({ ...facts, error }) : undefined
     events.push(
-      ...driverDecidedPauseEvents(loopIdOf(state), state, round, worktreeStats(task.worktreePath, 0), reasonCode)
+      ...driverDecidedPauseEvents(loopIdOf(state), state, round, worktreeStats(task.worktreePath, 0), reasonCode, cause)
     )
     pauseThrough(task, 'validate-developer-output', {
       reason,
       detail,
+      ...(cause === undefined ? {} : { cause }),
       ...(error === undefined ? {} : { error }),
       ...(acceptedResult === undefined ? {} : { acceptedResult })
     })
@@ -2307,7 +2311,10 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     return pause(
       'infrastructure',
       'developer_rate_limited',
-      engineRateLimitPauseDetail(graphql === null && rest !== null ? 'REST' : 'GraphQL', graphql ?? rest)
+      engineRateLimitPauseDetail(graphql === null && rest !== null ? 'REST' : 'GraphQL', graphql ?? rest),
+      undefined,
+      undefined,
+      { forgeRateLimited: true }
     )
   }
   if (judged.recover === true && judged.result.status === 'blocked')
@@ -2502,7 +2509,7 @@ function assessGate(task: TaskInput, context: ActionContext): { exitCode: number
         { type: 'dispatch_developer' },
         { counters: { ...counters, gateStalledStreak: streak, stallCheck: null }, sendBack }
       )
-    events.push(...driverDecidedPauseEvents(loopIdOf(state), state, round, stats, 'infrastructure'))
+    events.push(...driverDecidedPauseEvents(loopIdOf(state), state, round, stats, 'infrastructure', pauseCauseOf({})))
     return paused({ reason: 'infrastructure', detail }, sendBack, new Error(detail))
   }
 
@@ -2516,7 +2523,16 @@ function assessGate(task: TaskInput, context: ActionContext): { exitCode: number
 
   // A head red only because the parent stayed red for the whole fixed wait is no task failure: the Principal decides.
   if (ciRed && ci.parentRedPause !== undefined) {
-    events.push(...driverDecidedPauseEvents(loopIdOf(state), state, round, stats, 'infrastructure'))
+    events.push(
+      ...driverDecidedPauseEvents(
+        loopIdOf(state),
+        state,
+        round,
+        stats,
+        'infrastructure',
+        pauseCauseOf({ defaultBranchRed: true })
+      )
+    )
     return paused(
       { reason: 'infrastructure', detail: ci.parentRedPause },
       { kind: 'gate-red', headBefore: ci.head ?? headNow() },
@@ -2687,7 +2703,8 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
         state,
         round,
         worktreeStats(task.worktreePath, 0),
-        'infrastructure'
+        'infrastructure',
+        pauseCauseOf({ error: failure })
       ).filter((event) => event.event !== 'round_ended')
     )
     pauseThrough(task, 'validate-reviewer-outputs', {
@@ -2713,7 +2730,14 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
             ? 'the review inputs could not be read again before the verdicts were held, so neither verdict is kept'
             : inputsChangedDetail(task, reason, inputs.manifest, current!, round)
         events.push(
-          ...driverDecidedPauseEvents(loopIdOf(state), state, round, worktreeStats(task.worktreePath, 0), reason)
+          ...driverDecidedPauseEvents(
+            loopIdOf(state),
+            state,
+            round,
+            worktreeStats(task.worktreePath, 0),
+            reason,
+            reason === 'infrastructure' ? pauseCauseOf({}) : undefined
+          )
         )
         pauseThrough(task, 'validate-reviewer-outputs', {
           reason,
@@ -2953,7 +2977,7 @@ async function checkMergeability(
       { type: 'dispatch_developer' },
       { counters: { ...counters, gateStalledStreak: streak, stallCheck: null }, sendBack, mergeable, files }
     )
-  events.push(...driverDecidedPauseEvents(loopIdOf(state), state, round, stats, 'infrastructure'))
+  events.push(...driverDecidedPauseEvents(loopIdOf(state), state, round, stats, 'infrastructure', pauseCauseOf({})))
   return paused({ reason: 'infrastructure', detail }, new Error(detail))
 }
 

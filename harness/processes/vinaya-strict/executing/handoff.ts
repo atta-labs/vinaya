@@ -1,4 +1,5 @@
 import type { DevReviewLoopEventInput, PauseReason } from '../tools/dev-review-policy/types'
+import type { PauseCause } from '@harness/kernel/log/schema'
 import type { EscalationRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   bindPauseToPullRequest,
@@ -111,6 +112,8 @@ export interface PauseRequest {
   detail: string
   /** The error behind an infrastructure pause; whether it spends the retry budget is read from it. */
   error?: unknown
+  /** The reported cause of an infrastructure pause, as the deciding site named it; absent for any other reason. */
+  cause?: PauseCause
   /** The Developer's evidence the escalation record carries. */
   evidence?: string
   /** The Developer's accepted `needs_ruling` result this pause answers; the pause record binds it to its own identity. */

@@ -197,8 +197,16 @@ export function createVinayaLogProducers(
   const loop = (fields: Record<string, unknown>): LogEventInput =>
     ({ kind: 'dev_review_loop', payload: {}, loop_id: config.loopId, ...fields }) as unknown as LogEventInput
 
+  // An infrastructure pause carries its reported cause; the Engine names it from typed values where it decides the
+  // pause, so a `paused` written here, from a halt or a crash that carried no typed fact, reads `unknown`.
   const paused = (reasonCode: string): LogEventInput =>
-    loop({ event: 'paused', round, reason: 'principal_item', reason_code: reasonCode })
+    loop({
+      event: 'paused',
+      round,
+      reason: 'principal_item',
+      reason_code: reasonCode,
+      ...(reasonCode === 'infrastructure' ? { cause: 'unknown' } : {})
+    })
 
   /**
    * A resumed leg starts its loop and its round again before its first event, as a restarted standalone driver
