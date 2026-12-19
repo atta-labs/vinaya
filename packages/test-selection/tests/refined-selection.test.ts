@@ -949,5 +949,7 @@ describe('classifyProseChange', () => {
     expect(classifyProseChange('Title\n=====\n', 'Heading\n=====\n').prose).toBe(false)
     expect(classifyProseChange('<!--\nold\n-->\n', '<!--\nnew\n-->\n').prose).toBe(false)
     expect(classifyProseChange('text\n', 'text\r\nmore\n').prose).toBe(false)
+    expect(classifyProseChange('a\n\n    code\n', 'a\n\n    codes\n').prose).toBe(false)
+    expect(classifyProseChange('a\n\n> ```\n> x\n', 'a\n\n> ```\n> y\n').prose).toBe(false)
   })
 })

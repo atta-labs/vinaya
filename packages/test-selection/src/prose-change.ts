@@ -17,6 +17,8 @@ export type ProseChange = { prose: true; changedLines: number } | { prose: false
 const FENCE = /^\s*(`{3,}|~{3,})/
 const ATX_HEADING = /^\s{0,3}#{1,6}(\s|$)/
 const SETEXT_UNDERLINE = /^\s{0,3}(=+|-+)\s*$/
+/** An indented code block (four spaces or a tab) or a blockquote, which may hold code or a fence: structural by doubt. */
+const INDENTED_OR_QUOTED = /^(\t| {4,}|\s{0,3}>)/
 const THEMATIC_BREAK = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/
 
 /** For each line, whether it is prose; every other line is structural. */
@@ -53,6 +55,7 @@ function proseLines(lines: readonly string[]): boolean[] {
       continue
     }
     if (
+      INDENTED_OR_QUOTED.test(line) ||
       ATX_HEADING.test(line) ||
       THEMATIC_BREAK.test(line) ||
       line.includes('|') ||

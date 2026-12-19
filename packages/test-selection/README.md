@@ -215,7 +215,8 @@ file that the test read directly. The test file itself always runs when changed.
   fenced code: a heading (ATX, or the text above a setext underline), a table row
   (any line holding `|`), a fence line or a line inside a fence, a thematic break,
   front matter, and any line holding an HTML comment marker or inside one is
-  structural, and so is a text with carriage returns or a change too large to
+  structural, an indented (code block) or blockquoted line is structural by
+  doubt, and so is a text with carriage returns or a change too large to
   compare line by line. A file that is added, deleted or renamed, has no
   declaration, or was read only through a folder keeps every recorded reader.
   The decision reads the declaration at the compared head revision.
