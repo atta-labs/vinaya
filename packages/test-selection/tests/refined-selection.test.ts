@@ -918,7 +918,7 @@ describe('a prose-only change to a declared document', () => {
       `${DOC_BASE}\n## Added\n`,
       `${DOC_BASE}\n| a | b |\n`,
       `${DOC_BASE}\n\`\`\`sh\nbun test\n\`\`\`\n`,
-      `${DOC_BASE}\n<!-- AEG:CLAIM x -->\n`,
+      `${DOC_BASE}\n<!-- a bound note -->\n`,
       `---\ntitle: x\n---\n${DOC_BASE}`,
       DOC_BASE.replace('First paragraph of prose.', 'First paragraph of prose.\n---')
     ]
