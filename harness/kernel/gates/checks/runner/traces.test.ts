@@ -62,6 +62,23 @@ describe('runChecks — reject-then-correct trace', () => {
   })
 })
 
+describe('runChecks — the span names every check it ran', () => {
+  it('two passing checks and one failing check: ran names hold all three, failed names hold one', async () => {
+    const { summaries, log } = capture()
+    await runChecks(
+      [
+        fullScope({ name: 'a', run: PASSING }),
+        fullScope({ name: 'b', run: PASSING }),
+        fullScope({ name: 'c', run: FAILING })
+      ],
+      { ...BASE_OPTS, log }
+    )
+    expect(summaries).toHaveLength(1)
+    expect([...(summaries[0]?.ranNames ?? [])].sort()).toEqual(['a', 'b', 'c'])
+    expect(summaries[0]?.failedNames).toEqual(['c'])
+  })
+})
+
 describe('runChecks — an explicitly missing observation is a real absence, never a fabricated one (O3)', () => {
   it('a spec that never reaches runChecks is in no gate line — silence, not a synthesized outcome', async () => {
     const { events, summaries, log } = capture()

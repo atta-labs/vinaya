@@ -11,6 +11,8 @@ export type ChecksRan = Times & {
   failed: number
   skipped: number
   failedNames: readonly string[]
+  /** The name of every check that ran, passed or not. */
+  ranNames?: readonly string[]
 }
 export type ChecksLocal = Times & { passed: boolean }
 export type ChecksCi = Times & {
@@ -36,7 +38,8 @@ export function ran(core: WriterCore, d: ChecksRan): void {
       [A.checksPassed]: d.passed,
       [A.checksFailed]: d.failed,
       [A.checksSkipped]: d.skipped,
-      [A.failedNames]: [...d.failedNames]
+      [A.failedNames]: [...d.failedNames],
+      [A.checksRanNames]: d.ranNames === undefined ? undefined : [...d.ranNames]
     },
     d
   )
