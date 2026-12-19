@@ -56,6 +56,8 @@ export interface LegContext {
   resumedBy?: string
   /** The round the pause was raised in, when the leg is not a checkpoint resume that restores it. */
   resumedRound?: number
+  /** The kind of the ruling that resumed the leg; absent when no ruling did. */
+  resumedRulingKind?: string
   steps: RecordedSteps
 }
 
@@ -88,7 +90,12 @@ export interface LogProducers {
 
 export interface LogTranslator {
   /** Begins a leg; call before the leg runs, with `resumed` true for a continuation of a halted run. */
-  beginLeg: (options?: { resumed?: boolean; resumedBy?: string; resumedRound?: number }) => void
+  beginLeg: (options?: {
+    resumed?: boolean
+    resumedBy?: string
+    resumedRound?: number
+    resumedRulingKind?: string
+  }) => void
   /** The Engine's `onEvent` callback. */
   onEvent: (event: NodeLifecycle) => void
   /** Records what a step's action returned; the actions wrapper below calls it. */
@@ -125,6 +132,7 @@ export function createLogTranslator(producers: LogProducers, emit: EmitLogEvent)
           resumed: options?.resumed ?? false,
           ...(options?.resumedBy === undefined ? {} : { resumedBy: options.resumedBy }),
           ...(options?.resumedRound === undefined ? {} : { resumedRound: options.resumedRound }),
+          ...(options?.resumedRulingKind === undefined ? {} : { resumedRulingKind: options.resumedRulingKind }),
           steps: { ...steps }
         })
       ),

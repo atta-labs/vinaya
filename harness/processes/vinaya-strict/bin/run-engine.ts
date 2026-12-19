@@ -40,6 +40,7 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
+import type { LogRulingKind } from '@attalabs/vinaya-log-sdk/contract'
 import { isScopeRulingKind, parseRulingIdentity } from '../tools/task-contract/ruling-ordinal'
 import {
   assembleAndRenderBrief,
@@ -1765,6 +1766,8 @@ export interface EngineRunOptions {
   beginDeveloperTurn?: () => Promise<void | { conflictFiles: string[] | null }>
   /** Called when a newer ruling resumes the halted run, so the next Developer turn carries the rulings' text. */
   onRulingResume?: () => void
+  /** Reads the kind of the ruling that resumed the run, for the Log; the real pause, resolution and forge reads unless a test supplies its own. */
+  readResumeRulingKind?: typeof readResumeRulingKind
   /** Called when the driver continues a pause raised by a moved review input, so the round's tests run again on the new inputs. */
   onInputRecovery?: () => void
   /** Handed the call that writes the focused-checks stage line, for the ready push to make when its explicit Test Plan run starts. */
@@ -2892,12 +2895,17 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       if (recovery?.launch.kind === 'fresh') narrate(freshDispatchLogLine(recovery.launch))
       const resumeRecord = legResume
       legResume = null
+      const resumedRulingKind =
+        resumeRecord?.by === 'principal'
+          ? (options.readResumeRulingKind ?? readResumeRulingKind)(options.runtimeDir, args.task)
+          : null
       translator.beginLeg({
         resumed: choice.kind === 'resume',
         ...(resumeRecord === null
           ? {}
           : {
               resumedBy: resumeRecord.by,
+              ...(resumedRulingKind === null ? {} : { resumedRulingKind }),
               // A checkpoint resume restores the paused round itself; a fresh run seeded the next one already.
               ...(choice.kind !== 'resume' && resumeRecord.round !== undefined
                 ? { resumedRound: resumeRecord.round }
@@ -3362,6 +3370,45 @@ export function readNonScopeContinuation(
       `resolution ${resolution.escalationId} authenticates from ruling ${resolution.authenticatedFrom}, but no single principal ruling comment carries that identity`
     )
   return isScopeRulingKind(kind) ? null : { rulingId: resolution.authenticatedFrom, kind }
+}
+
+/**
+ * The kind of the ruling that resumed this task's halted run, for the Log: read the same way as
+ * `readNonScopeContinuation` — from the controller's own pause record, the resolution the pause consumed and the
+ * ruling comment that resolution authenticates from, never from anything the Developer wrote. A ruling posted before
+ * kinds existed reads `unknown`, a marker that cannot be parsed reads `other`, and a ruling comment that cannot be
+ * read reads `unknown`; the resume proceeds in each case. `null` when no ruling resumed the run (no pause, a driver
+ * self-recovery, an identity naming no ruling).
+ */
+export function readResumeRulingKind(
+  runtimeDir: string,
+  task: number,
+  reads: {
+    readPause: typeof readPauseState
+    readResolution: typeof readResolutionRecord
+    readRulingKind: typeof fetchRulingKind
+  } = { readPause: readPauseState, readResolution: readResolutionRecord, readRulingKind: fetchRulingKind }
+): LogRulingKind | null {
+  try {
+    const held = reads.readPause(runtimeDir, task)
+    if (held === null) return null
+    const resolution = reads.readResolution(
+      task,
+      held.escalationId ?? escalationIdFor(held.task, held.round, held.head)
+    )
+    if (resolution === null || resolution.decision !== 'resume' || resolution.authenticatedBy === 'driver-self')
+      return null
+    if (parseRulingIdentity(resolution.authenticatedFrom) === null) return null
+    try {
+      const kind = reads.readRulingKind(resolution.authenticatedFrom)
+      if (kind === null || kind === 'untyped') return 'unknown'
+      return kind === 'malformed' ? 'other' : kind
+    } catch {
+      return 'unknown'
+    }
+  } catch {
+    return null
+  }
 }
 
 /**

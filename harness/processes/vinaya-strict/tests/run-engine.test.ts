@@ -15,7 +15,7 @@ import {
   usageLimitPauseDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
-import { createStageNarrator, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
+import { createStageNarrator, readResumeRulingKind, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
 import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
@@ -4042,5 +4042,56 @@ describe('the shared per-head rerun count survives re-execution', () => {
     expect(rerunsSpent([], 'h1', { runId: 7, runAttempt: 3 })).toBe(2)
     expect(rerunsSpent([intent({})], 'h1', { runId: 7, runAttempt: 1 })).toBe(1)
     expect(rerunsSpent([intent({ runId: 8 })], 'h1', { runId: 7, runAttempt: 2 })).toBe(2)
+  })
+})
+
+describe('the ruling kind a resume records in the Log', () => {
+  const pause = { task: 8, round: 1, head: 'h', escalationId: 'esc-1' }
+  const resolution = (over: Record<string, unknown> = {}) => ({
+    escalationId: 'esc-1',
+    decision: 'resume',
+    authenticatedBy: 'daniboomerang',
+    authenticatedFrom: '7-2',
+    ...over
+  })
+  const read = (
+    resolved: Record<string, unknown> | null,
+    kind: () => string | null = () => 'send-back',
+    held: unknown = pause
+  ) =>
+    readResumeRulingKind('/runtime', 8, {
+      readPause: (() => held) as never,
+      readResolution: (() => resolved) as never,
+      readRulingKind: kind as never
+    })
+
+  test('a resume by a send-back ruling reads send-back, scope kinds included', () => {
+    expect(read(resolution())).toBe('send-back')
+    expect(read(resolution(), () => 'widen-surface')).toBe('widen-surface')
+  })
+
+  test('an untyped marker reads unknown', () => {
+    expect(read(resolution(), () => 'untyped')).toBe('unknown')
+  })
+
+  test('a malformed marker reads other', () => {
+    expect(read(resolution(), () => 'malformed')).toBe('other')
+  })
+
+  test('an unreadable or ambiguous comment reads unknown and does not throw', () => {
+    expect(read(resolution(), () => null)).toBe('unknown')
+    expect(
+      read(resolution(), () => {
+        throw new Error('forge refused')
+      })
+    ).toBe('unknown')
+  })
+
+  test('a driver resume reads none', () => {
+    expect(read(resolution({ authenticatedBy: 'driver-self' }))).toBeNull()
+    expect(read(resolution({ authenticatedFrom: '7-usage-limit-reset' }))).toBeNull()
+    expect(read(resolution({ decision: 'cancel' }))).toBeNull()
+    expect(read(null)).toBeNull()
+    expect(read(resolution(), () => 'send-back', null)).toBeNull()
   })
 })
