@@ -3860,7 +3860,7 @@ describe('the round runs its selected tests beside both reviewers', () => {
       test(`${agent}: an unchanged file whose every case was a budget kill is environment: no T1, no repeat, logged`, async () => {
         // Red on every round: were it a finding, the second round would pause as a repeated one.
         const observed = await runV2(agent, {
-          roundTests: (_call, head) => withRerun(head, { budgetKilled: ['case one'] })
+          roundTests: (_call, head) => withRerun(head, { budgetKilled: ['case one'], changed: false })
         })
         expect(observed.outcome).toBe('completed')
         expect(observed.spawns.developer).toBe(1)
@@ -3876,7 +3876,7 @@ describe('the round runs its selected tests beside both reviewers', () => {
 
       test(`${agent}: a round still red for another file lists the environment file apart in the Developer prompt`, async () => {
         const mixed = (head: string): RoundTestsResult => ({
-          ...withRerun(head, { budgetKilled: ['case one'] }),
+          ...withRerun(head, { budgetKilled: ['case one'], changed: false }),
           otherFailures: [
             {
               test: 'b.test.ts',
@@ -3907,9 +3907,15 @@ describe('the round runs its selected tests beside both reviewers', () => {
         })
         expect(changed.outcome).toBe('pause:repeat_finding')
         const mixedCases = await runV2(agent, {
-          roundTests: (_call, head) => withRerun(head, { budgetKilled: ['case one'] }, ['case one', 'case two'])
+          roundTests: (_call, head) =>
+            withRerun(head, { budgetKilled: ['case one'], changed: false }, ['case one', 'case two'])
         })
         expect(mixedCases.outcome).toBe('pause:repeat_finding')
+        // No recorded change set read: the file is not known unchanged, so it blocks.
+        const unknown = await runV2(agent, {
+          roundTests: (_call, head) => withRerun(head, { budgetKilled: ['case one'] })
+        })
+        expect(unknown.outcome).toBe('pause:repeat_finding')
       })
     }
 

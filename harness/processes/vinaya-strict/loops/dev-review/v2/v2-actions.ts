@@ -447,7 +447,7 @@ function recordedRerunFacts(failure: RoundTestFailure): {
   return {
     ...(failure.names !== undefined ? { names: recordedCaseNames(failure.names) } : {}),
     ...(failure.budgetKilled !== undefined ? { budgetKilled: recordedCaseNames(failure.budgetKilled) } : {}),
-    ...(failure.changed === true ? { changed: true } : {}),
+    ...(failure.changed !== undefined ? { changed: failure.changed } : {}),
     ...(failure.atHead !== undefined
       ? {
           atHead: {
@@ -1143,7 +1143,7 @@ function recordedFailureRuling(ruling: ReadyFailureRuling): ReadyFailureRuling {
       reason: sanitizeForgeText(file.reason, 300),
       ...(file.names !== undefined ? { names: recordedCaseNames(file.names) } : {}),
       ...(file.budgetKilled !== undefined ? { budgetKilled: recordedCaseNames(file.budgetKilled) } : {}),
-      ...(file.changed === true ? { changed: true } : {}),
+      ...(file.changed !== undefined ? { changed: file.changed } : {}),
       ...(file.atHead !== undefined
         ? {
             atHead: {

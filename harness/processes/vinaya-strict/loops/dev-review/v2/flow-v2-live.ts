@@ -1834,7 +1834,7 @@ export async function classifyReadyFailuresLive(input: {
         reason: ruled.reason,
         ...(failure.names !== undefined ? { names: failure.names } : {}),
         ...(failure.budgetKilled !== undefined ? { budgetKilled: failure.budgetKilled } : {}),
-        ...(rerun.changed === true ? { changed: true } : {}),
+        ...(rerun.changed !== undefined ? { changed: rerun.changed } : {}),
         ...(rerun.atHead !== undefined ? { atHead: rerun.atHead } : {}),
         ...(rerun.atBase !== undefined ? { atBase: rerun.atBase } : {})
       }
@@ -1954,6 +1954,7 @@ export function failedCaseNames(output: string): string[] {
  */
 export function budgetKilledCaseNames(output: string): string[] {
   const names = new Set<string>()
+  const other = new Set<string>()
   let segment: string[] = []
   for (const line of output.split('\n')) {
     const result = /^\((fail|pass|skip|todo)\) (.+?)(?: \[[\d.]+m?s\])?\s*$/.exec(line)
@@ -1961,11 +1962,14 @@ export function budgetKilledCaseNames(output: string): string[] {
       segment.push(line)
       continue
     }
-    if (result[1] === 'fail' && result[2] !== undefined && BUDGET_KILL_ERROR.test(segment.join('\n')))
-      names.add(result[2])
+    if (result[1] === 'fail' && result[2] !== undefined) {
+      if (BUDGET_KILL_ERROR.test(segment.join('\n'))) names.add(result[2])
+      else other.add(result[2])
+    }
     segment = []
   }
-  return [...names]
+  // A name that also failed once with another error is not wholly a budget kill.
+  return [...names].filter((name) => !other.has(name))
 }
 
 /** What the reruns of one failing file observed: its isolated head attempts, its base run, and whether the task changed it. */
@@ -2066,7 +2070,7 @@ async function rerunFailures(input: {
       return verdicts
     }
     const changedPaths = new Set(changedRead.stdout.split('\0').filter((path) => path !== ''))
-    for (const failure of runnable) if (changedPaths.has(failure.test)) rerunsOf(failure.test).changed = true
+    for (const failure of runnable) rerunsOf(failure.test).changed = changedPaths.has(failure.test)
     const unchanged = runnable.filter((failure) => rerunsOf(failure.test).changed !== true)
     if (unchanged.length === 0) return verdicts
     // Up to five isolated attempts per file at the exact head, in the task worktree and the file's runner folder.

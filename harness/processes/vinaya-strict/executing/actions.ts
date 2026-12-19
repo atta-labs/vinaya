@@ -1427,7 +1427,10 @@ export interface RecordedRoundTestFailure {
   directory?: string
   /** The test cases the round's own run reported failing in the file; absent in a record that kept none. */
   names?: string[]
-  /** Whether the task's change adds or modifies this file: such a failure always blocks. */
+  /**
+   * Whether the task's change adds or modifies this file: such a failure always blocks. `false` is positive
+   * evidence, read from the task's change set; absent means the change set was never read for this file.
+   */
   changed?: boolean
   /** The reported failing cases whose own error is the process fixture's budget kill; absent when none was read. */
   budgetKilled?: string[]
@@ -1505,7 +1508,7 @@ export function classifyRoundTestFailure(
   const base = failure.atBase
   if (base?.outcome === 'failed' && baseMatchesHead(failure, base))
     return { classification: 'pre-existing', reason: 'it fails at the base commit with the same failing cases' }
-  if (options.environment === true && everyCaseBudgetKilled(failure))
+  if (options.environment === true && failure.changed === false && everyCaseBudgetKilled(failure))
     return {
       classification: 'environment',
       reason: 'every failing case only outran a subprocess budget, in a file the task did not change'
@@ -1736,7 +1739,7 @@ function openRoundTestIdentities(state: LoopState | undefined): Map<string, stri
  * Sets aside the reviewers' own findings about a test the round's own test result does not hold against the
  * change. With a round test result recorded for the judged head and round that names no blocking failing file, a
  * blocking finding that continues an open round test identity in its own file, or sits in a failing file the result
- * classifies flaky or pre-existing, reads `non_blocking`, so no stop counts it. A blocking failing file leaves every
+ * classifies flaky, pre-existing or environment, reads `non_blocking`, so no stop counts it. A blocking failing file leaves every
  * finding as it is. The returned verdicts are not changed.
  */
 function setAsideTestFindings(

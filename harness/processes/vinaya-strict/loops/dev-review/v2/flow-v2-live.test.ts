@@ -3278,6 +3278,17 @@ describe('classifying a failing round test file from its reruns', () => {
         expect(budgetKilledCaseNames(outputWith(message))).toEqual(['slow case'])
     })
 
+    test('a case name that also failed with another error is not wholly a budget kill', async () => {
+      const message = await asyncKill()
+      const output = [
+        `error: ${message}`,
+        '(fail) same name [5001.00ms]',
+        'error: boom',
+        '(fail) same name [1.00ms]'
+      ].join('\n')
+      expect(budgetKilledCaseNames(output)).toEqual([])
+    })
+
     test('a test runner’s own timeout and any other error are never read as a budget kill', () => {
       expect(
         budgetKilledCaseNames('a.test.ts:\nerror: this test timed out after 5000ms\n(fail) slow case [5001.00ms]')
@@ -3286,7 +3297,7 @@ describe('classifying a failing round test file from its reruns', () => {
     })
 
     const killed = (extra: Partial<RecordedRoundTestFailure> = {}) =>
-      failure({ names: ['slow case'], budgetKilled: ['slow case'], ...extra })
+      failure({ names: ['slow case'], budgetKilled: ['slow case'], changed: false, ...extra })
 
     test('the round and the ready push class an unchanged file whose every case was killed environment', () => {
       expect(classifyRoundTestFailure(killed(), BASE, { environment: true })).toMatchObject({
@@ -3316,6 +3327,8 @@ describe('classifying a failing round test file from its reruns', () => {
       )
       expect(classifyRoundTestFailure(failure(), BASE, ask).classification).toBe('blocking')
       expect(classifyRoundTestFailure(killed(), undefined, ask).classification).toBe('blocking')
+      // A file whose change set was never read (no runner folder, a failed diff read) is not known unchanged.
+      expect(classifyRoundTestFailure(killed({ changed: undefined }), BASE, ask).classification).toBe('blocking')
     })
   })
 
