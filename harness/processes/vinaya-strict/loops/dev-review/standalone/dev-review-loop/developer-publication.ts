@@ -26,7 +26,10 @@ import { COMMIT_TYPE_STYLE, COMMIT_TYPES } from '@harness/workflow/tools/task-co
 
 // --- commit-header validation (O2) ------------------------------------------
 
-export type HeaderValidation = { ok: true; header: string } | { ok: false; reason: string }
+/** The reason code of a refused commit header — the `commit-header` refusal list's own values. */
+export type CommitHeaderReason = 'missing' | 'empty' | 'multi-line' | 'format' | 'too-long'
+
+export type HeaderValidation = { ok: true; header: string } | { ok: false; reason: string; code: CommitHeaderReason }
 
 /**
  * O2: the header the driver will commit under must be a single
@@ -41,33 +44,37 @@ export type HeaderValidation = { ok: true; header: string } | { ok: false; reaso
  */
 export function validateCommitHeader(raw: string | null): HeaderValidation {
   if (raw === null) {
-    return { ok: false, reason: '`publish_changes` was called with no commit header' }
+    return { ok: false, reason: '`publish_changes` was called with no commit header', code: 'missing' }
   }
   const allLines = raw.split('\n')
   const header = (allLines[0] ?? '').trim()
   if (header.length === 0) {
     return {
       ok: false,
-      reason: 'the commit header is empty — pass one `Type(scope): Description` line to `publish_changes`'
+      reason: 'the commit header is empty — pass one `Type(scope): Description` line to `publish_changes`',
+      code: 'empty'
     }
   }
   if (allLines.slice(1).some((l) => l.trim().length > 0)) {
     return {
       ok: false,
       reason:
-        'the commit header has more than one non-empty line — pass only the single `Type(scope): Description` header line, not a body'
+        'the commit header has more than one non-empty line — pass only the single `Type(scope): Description` header line, not a body',
+      code: 'multi-line'
     }
   }
   if (!COMMIT_TYPE_STYLE.test(header)) {
     return {
       ok: false,
-      reason: `the commit header "${header}" does not match \`Type(scope): Description\` — Type must be one of ${COMMIT_TYPES.join(', ')}, start-case, then a colon, a space and a sentence-case description`
+      reason: `the commit header "${header}" does not match \`Type(scope): Description\` — Type must be one of ${COMMIT_TYPES.join(', ')}, start-case, then a colon, a space and a sentence-case description`,
+      code: 'format'
     }
   }
   if (header.length > 72) {
     return {
       ok: false,
-      reason: `the commit header "${header}" is ${header.length} characters — the ceiling is 72; shorten it`
+      reason: `the commit header "${header}" is ${header.length} characters — the ceiling is 72; shorten it`,
+      code: 'too-long'
     }
   }
   return { ok: true, header }

@@ -2348,7 +2348,11 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                       round: taskInput.reviewRound(),
                       ...(observation.outcome.ok
                         ? {}
-                        : { check: observation.outcome.check, disposition: observation.outcome.retryDisposition })
+                        : {
+                            check: observation.outcome.check,
+                            disposition: observation.outcome.retryDisposition,
+                            ...(observation.outcome.reason === undefined ? {} : { reason: observation.outcome.reason })
+                          })
                     })
                   } catch (err) {
                     narrate(
@@ -5128,7 +5132,11 @@ async function runLive(
             .map((line) => line.trim())
             .filter(Boolean)
         } catch {
-          return { ok: false, reason: 'the task’s changed files could not be read against origin/main' }
+          return {
+            ok: false,
+            reason: 'the task’s changed files could not be read against origin/main',
+            code: 'changed-files-unreadable'
+          }
         }
         const errors = await defaultDeps().validatePrBodyForCreate({
           body,
@@ -5139,7 +5147,11 @@ async function runLive(
         })
         return errors.length === 0
           ? { ok: true }
-          : { ok: false, reason: errors.map((e) => `${e.check}: ${e.message}`).join('; ') }
+          : {
+              ok: false,
+              reason: errors.map((e) => `${e.check}: ${e.message}`).join('; '),
+              code: errors[0]?.group ?? 'other'
+            }
       }
     })
   }

@@ -569,12 +569,36 @@ describe('withV2DevTools', () => {
       store,
       findOpenPullRequest: () => null,
       onStoragePush: () => {},
-      validateBody: async () => ({ ok: false, reason: 'closes-n: no Closes line' })
+      validateBody: async () => ({ ok: false, reason: 'closes-n: no Closes line', code: 'bare-digits' })
     })
     const result = await tools.openPullRequest('t', 'no closes')
     expect(result.ok).toBe(false)
     expect(JSON.stringify(result)).toContain('closes-n: no Closes line')
+    if (!result.ok) {
+      expect(result.error.check).toBe('pr-body')
+      expect(result.error.reason).toBe('bare-digits')
+    }
     expect(store.read()).toBeNull()
+  })
+
+  test('a body refused for an unreadable diff carries the changed-files-unreadable reason', async () => {
+    const dir = repo()
+    const store = stagedPullRequestStore(join(dir, 'run'))
+    const tools = withV2DevTools(baseTools([]), {
+      worktreePath: dir,
+      runId: 'run-1',
+      branch: 'task/1',
+      store,
+      findOpenPullRequest: () => null,
+      onStoragePush: () => {},
+      validateBody: async () => ({ ok: false, reason: 'unreadable', code: 'changed-files-unreadable' })
+    })
+    const result = await tools.openPullRequest('t', 'body')
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.check).toBe('pr-body')
+      expect(result.error.reason).toBe('changed-files-unreadable')
+    }
   })
 
   test('the storage marker is written and removed', () => {

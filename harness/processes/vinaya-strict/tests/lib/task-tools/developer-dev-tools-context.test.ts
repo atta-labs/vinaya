@@ -69,11 +69,18 @@ describe('publishChanges gates', () => {
     if (!res.ok)
       expect(res.error).toMatchObject({
         check: 'commit-header',
+        reason: 'format',
         errorClass: 'policy_refusal',
         retryDisposition: 'same_attempt',
         effectState: 'not_started'
       })
     expect(committed).toBe(false)
+  })
+  it('a too-long commit header refusal carries the too-long reason', async () => {
+    const ctx = createDeveloperDevToolContext(deps())
+    const res = await ctx.publishChanges(`Feat(cli): ${'x'.repeat(70)}`)
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error).toMatchObject({ check: 'commit-header', reason: 'too-long' })
   })
   it('refuses when a publication precondition fails, before any commit', async () => {
     let committed = false
@@ -95,6 +102,7 @@ describe('publishChanges gates', () => {
         retryDisposition: 'same_attempt',
         effectState: 'not_started'
       })
+    if (!res.ok) expect('reason' in res.error).toBe(false)
     expect(committed).toBe(false)
   })
   it('publishes after a mid-turn merge of the default branch', async () => {
@@ -211,7 +219,7 @@ describe('PR-body gate', () => {
     let opened = false
     const ctx = createDeveloperDevToolContext(
       deps({
-        validatePrBody: () => ({ ok: false, reason: 'missing Closes #N' }),
+        validatePrBody: () => ({ ok: false, reason: 'missing Closes #N', code: 'bare-digits' }),
         openPullRequest: async () => {
           opened = true
           return { ok: true, result: { prNumber: 1 } }
@@ -223,6 +231,7 @@ describe('PR-body gate', () => {
     if (!res.ok)
       expect(res.error).toMatchObject({
         check: 'pr-body-gate',
+        reason: 'bare-digits',
         errorClass: 'policy_refusal',
         retryDisposition: 'same_attempt',
         effectState: 'not_started'
@@ -230,12 +239,15 @@ describe('PR-body gate', () => {
     expect(opened).toBe(false)
   })
   it('update_pull_request_body refuses a body the gate rejects, before writing', async () => {
-    const ctx = createDeveloperDevToolContext(deps({ validatePrBody: () => ({ ok: false, reason: 'bad' }) }))
+    const ctx = createDeveloperDevToolContext(
+      deps({ validatePrBody: () => ({ ok: false, reason: 'bad', code: 'bare-digits' }) })
+    )
     const res = await ctx.updatePullRequestBody('bad body')
     expect(res.ok).toBe(false)
     if (!res.ok)
       expect(res.error).toMatchObject({
         check: 'pr-body-gate',
+        reason: 'bare-digits',
         errorClass: 'policy_refusal',
         retryDisposition: 'same_attempt',
         effectState: 'not_started'

@@ -32,7 +32,7 @@ import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import type { FetchDocumentationInput, FetchDocumentationResult } from '@harness/kernel/tools/fetch-documentation.js'
 
 /** A validation verdict for a PR body — the driver's own PR-body gate, injected so the loop supplies the real one. */
-export type BodyValidation = { ok: true } | { ok: false; reason: string }
+export type BodyValidation = { ok: true } | { ok: false; reason: string; code?: string }
 
 /**
  * The irreducible side effects the gate-backed context delegates to. Each is a
@@ -63,8 +63,8 @@ export type DeveloperDevToolDeps = {
 }
 
 /** A structured refusal, as a failed `DevToolResult`. */
-function refuse<T>(check: string, output: string, fix: string): DevToolResult<T> {
-  const error = devToolError('policy_refusal', 'same_attempt', 'not_started', check, output, fix)
+function refuse<T>(check: string, output: string, fix: string, reason?: string): DevToolResult<T> {
+  const error = devToolError('policy_refusal', 'same_attempt', 'not_started', check, output, fix, reason)
   return { ok: false, error }
 }
 
@@ -130,7 +130,8 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevTo
             return refuse(
               'commit-header',
               validated.reason,
-              'Rewrite the header as a single `Type(scope): Description` line.'
+              'Rewrite the header as a single `Type(scope): Description` line.',
+              validated.code
             )
           }
           const preconditions = checkPublicationPreconditions(await deps.readPublicationCheckInput())
@@ -158,7 +159,12 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevTo
           const body = addEvidenceSection(submittedBody)
           const validated = await deps.validatePrBody(body, title)
           if (!validated.ok) {
-            return refuse('pr-body-gate', validated.reason, 'Fix the PR body to satisfy the body gate, then reopen.')
+            return refuse(
+              'pr-body-gate',
+              validated.reason,
+              'Fix the PR body to satisfy the body gate, then reopen.',
+              validated.code
+            )
           }
           return effect('open_pull_request', () => deps.openPullRequest(title, body))
         })
@@ -172,7 +178,8 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevTo
             return refuse(
               'pr-body-gate',
               validated.reason,
-              'Fix the PR body to satisfy the body gate, then update again.'
+              'Fix the PR body to satisfy the body gate, then update again.',
+              validated.code
             )
           }
           return effect('update_pull_request_body', () => deps.updatePullRequestBody(body))

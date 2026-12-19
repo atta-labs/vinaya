@@ -71,25 +71,37 @@ describe('validateCommitHeader (O2)', () => {
   it('rejects a missing header (null)', () => {
     const r = validateCommitHeader(null)
     expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.reason).toMatch(/no commit header/)
+    if (!r.ok) {
+      expect(r.reason).toMatch(/no commit header/)
+      expect(r.code).toBe('missing')
+    }
   })
 
   it('rejects an empty header file', () => {
     const r = validateCommitHeader('   \n')
     expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.reason).toMatch(/empty/)
+    if (!r.ok) {
+      expect(r.reason).toMatch(/empty/)
+      expect(r.code).toBe('empty')
+    }
   })
 
   it('rejects a multi-line body', () => {
     const r = validateCommitHeader('Feat(cli): add the step\n\nA longer body paragraph.')
     expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.reason).toMatch(/more than one non-empty line/)
+    if (!r.ok) {
+      expect(r.reason).toMatch(/more than one non-empty line/)
+      expect(r.code).toBe('multi-line')
+    }
   })
 
   it('rejects a non-conforming first line', () => {
     const r = validateCommitHeader('added the thing')
     expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.reason).toMatch(/does not match `Type\(scope\): Description`/)
+    if (!r.ok) {
+      expect(r.reason).toMatch(/does not match `Type\(scope\): Description`/)
+      expect(r.code).toBe('format')
+    }
   })
 
   it('rejects a header longer than 72 characters', () => {
@@ -97,7 +109,10 @@ describe('validateCommitHeader (O2)', () => {
     expect(header.length).toBeGreaterThan(72)
     const r = validateCommitHeader(header)
     expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.reason).toMatch(/72/)
+    if (!r.ok) {
+      expect(r.reason).toMatch(/72/)
+      expect(r.code).toBe('too-long')
+    }
   })
 
   it('accepts a header exactly 72 characters long', () => {
