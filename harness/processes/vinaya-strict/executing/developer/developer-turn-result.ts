@@ -431,6 +431,8 @@ export type RefusalReceipt = {
   check?: string
   /** The refusal's retry disposition when the tool named one (`human_decision` is a finding only the Principal can rule on). */
   disposition?: string
+  /** Why the check refused, from its own reason list, when the refusal named one; a line stored without it reads as no reason. */
+  reason?: string
   /** The review round the Developer was in when the outcome was observed. */
   round?: number
 }

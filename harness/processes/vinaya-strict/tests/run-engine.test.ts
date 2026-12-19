@@ -15,7 +15,14 @@ import {
   usageLimitPauseDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
-import { createStageNarrator, readResumeRulingKind, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
+import {
+  createStageNarrator,
+  prBodyRefusalCode,
+  readResumeRulingKind,
+  refusalReceiptOf,
+  stageOfPause,
+  V2_NODE_STAGES
+} from '../bin/run-engine'
 import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
@@ -86,6 +93,8 @@ import { developerPrompt } from '../executing/developer-prompt'
 import { type DeveloperTurnResult, validateDeveloperTurnResult } from '../executing/developer/developer-turn-result'
 import {
   AGENT_EXIT_EVENT,
+  appendRefusalReceipt,
+  readRefusalReceipts,
   createRoleLaunchers,
   MAX_EXTERNAL_RERUNS_PER_HEAD,
   recordedRerunLedger,
@@ -4093,5 +4102,81 @@ describe('the ruling kind a resume records in the Log', () => {
     expect(read(resolution({ decision: 'cancel' }))).toBeNull()
     expect(read(null)).toBeNull()
     expect(read(resolution(), () => 'send-back', null)).toBeNull()
+  })
+})
+
+describe('the Developer refusal ledger stores each refusal reason', () => {
+  const ledger = () => join(fixtureDir('refusal-ledger-'), 'developer-refusals', '1.jsonl')
+
+  test('a refused call stores its check id and reason, and the reason is read back', () => {
+    const path = ledger()
+    const receipt = {
+      id: 'a',
+      kind: 'tool_refusal' as const,
+      tool: 'publish_changes',
+      check: 'commit-header',
+      disposition: 'same_attempt',
+      reason: 'too-long',
+      round: 1
+    }
+    appendRefusalReceipt(path, receipt)
+    expect(readRefusalReceipts(path)).toEqual([receipt])
+  })
+
+  test('the observation becomes a receipt carrying the refusal reason next to its check', () => {
+    expect(
+      refusalReceiptOf(
+        {
+          callId: 'c1',
+          tool: 'open_pull_request',
+          outcome: {
+            ok: false,
+            errorClass: 'policy_refusal',
+            check: 'pr-body',
+            retryDisposition: 'same_attempt',
+            reason: 'bare-digits'
+          }
+        },
+        2
+      )
+    ).toEqual({
+      id: 'c1',
+      kind: 'tool_refusal',
+      tool: 'open_pull_request',
+      round: 2,
+      check: 'pr-body',
+      disposition: 'same_attempt',
+      reason: 'bare-digits'
+    })
+    const noReason = refusalReceiptOf(
+      {
+        callId: 'c2',
+        tool: 'run_checks',
+        outcome: { ok: false, errorClass: 'invalid_input', check: 'tool-input', retryDisposition: 'same_attempt' }
+      },
+      1
+    )
+    expect('reason' in noReason).toBe(false)
+  })
+
+  test('a body refusal takes the group of its first failing error, else other', () => {
+    expect(prBodyRefusalCode([{ group: 'bare-digits' }, { group: 'body-check' }])).toBe('bare-digits')
+    expect(prBodyRefusalCode([])).toBe('other')
+  })
+
+  test('a line written before the reason existed still reads, and ids still dedupe', () => {
+    const path = ledger()
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(
+      path,
+      `${JSON.stringify({ id: 'old', kind: 'tool_refusal', tool: 'open_pull_request', check: 'pr-body-gate', disposition: 'same_attempt', round: 1 })}\n`,
+      'utf8'
+    )
+    appendRefusalReceipt(path, { id: 'old', kind: 'tool_refusal', check: 'pr-body-gate', reason: 'bare-digits' })
+    appendRefusalReceipt(path, { id: 'new', kind: 'tool_refusal', check: 'pr-body-gate', reason: 'bare-digits' })
+    const read = readRefusalReceipts(path)
+    expect(read.map((r) => r.id)).toEqual(['old', 'new'])
+    expect(read[0]?.reason).toBeUndefined()
+    expect(read[1]?.reason).toBe('bare-digits')
   })
 })

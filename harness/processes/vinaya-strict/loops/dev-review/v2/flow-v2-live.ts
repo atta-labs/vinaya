@@ -469,7 +469,7 @@ export function withV2DevTools(
      * The body checks the pull request's opening will run, run when the body is staged: a body they refuse is
      * refused now, in the Developer's own turn, rather than after both reviewers approved.
      */
-    validateBody?: (title: string, body: string) => Promise<{ ok: true } | { ok: false; reason: string }>
+    validateBody?: (title: string, body: string) => Promise<{ ok: true } | { ok: false; reason: string; code?: string }>
     /**
      * The trusted ready-tests policy (the default branch's `prePush.readyTests`): when it opts in, a publish on the
      * run's own open pull request is a driver-owned repair push, marked so the hook defers its selected tests to
@@ -617,7 +617,8 @@ export function withV2DevTools(
             'not_started',
             'pr-body',
             `the staged pull-request body fails the checks its opening runs: ${validated.reason}`,
-            'Fix the body and call open_pull_request again; nothing was saved.'
+            'Fix the body and call open_pull_request again; nothing was saved.',
+            validated.code
           )
         }
       }

@@ -967,14 +967,16 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       if (bodyCredentials.length > 0) {
         return {
           ok: false,
-          reason: `credential-scan: recognized credential pattern(s): ${bodyCredentials.map((finding) => finding.pattern).join(', ')}`
+          reason: `credential-scan: recognized credential pattern(s): ${bodyCredentials.map((finding) => finding.pattern).join(', ')}`,
+          code: 'other'
         }
       }
       const changedFiles = await prChangedPaths()
       if (changedFiles === null) {
         return {
           ok: false,
-          reason: 'could not resolve the task’s changed files against its PR base'
+          reason: 'could not resolve the task’s changed files against its PR base',
+          code: 'changed-files-unreadable'
         }
       }
       const errors = await d.validatePrBodyForCreate({
@@ -988,7 +990,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         ? { ok: true }
         : {
             ok: false,
-            reason: errors.map((e) => `${e.check}: ${e.message}`).join('; ')
+            reason: errors.map((e) => `${e.check}: ${e.message}`).join('; '),
+            code: errors[0]?.group ?? 'other'
           }
     },
     openPullRequest: async (title, body) => {
