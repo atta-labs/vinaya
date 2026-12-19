@@ -4,6 +4,7 @@
 // In-memory repositories and synthetic version-2 records; the public entrypoint only.
 import { describe, expect, it } from 'bun:test'
 import {
+  classifyProseChange,
   type InventoryDeclarations,
   isReadRecord,
   inventoryViewOf,
@@ -752,5 +753,203 @@ describe('neverEnteredFunctions', () => {
 
   it('answers false when any one of several changed functions was entered', () => {
     expect(neverEnteredFunctions(goodEntry(), LIB, [fn, { inner: [2], closing: 3 }])).toBe(false)
+  })
+})
+
+// ── Settled inputs: a change confined to a declared key domain, or a prose-only change to a declared document,
+// reaches only the declared readers and the readers of any byte-level edge.
+
+const PROCESS_FILE = 'proc/process.yaml'
+const DOC_FILE = 'proc/reference.md'
+const VERSION_READER = 'tests/version-reader.test.ts'
+const BYTES_READER = 'tests/bytes-reader.test.ts'
+const LOADER_ONLY = 'tests/loader-only.test.ts'
+
+const PROCESS_BASE = 'id: p\nversion: 1\nflow: main.yaml\n'
+const DOC_BASE = ['# Reference', '', 'First paragraph of prose.', '', '- a list item', '- another item', ''].join('\n')
+
+const SETTLED_DECLARATIONS: InventoryDeclarations = {
+  suites: [{ id: 'all', dir: '.', runner: 'bun', preload: null }],
+  edges: [
+    { input: DOC_FILE, kind: 'doc', readerKind: 'raw-bytes', readers: [BYTES_READER], source: 'doctrine-map' },
+    { input: PROCESS_FILE, kind: 'config', readerKind: 'raw-bytes', readers: [BYTES_READER], source: 'process-bytes' }
+  ],
+  unknowns: [],
+  policies: [],
+  settled: [
+    {
+      id: 'process-version',
+      input: PROCESS_FILE,
+      format: 'yaml',
+      domain: { keys: ['version'] },
+      readers: [VERSION_READER]
+    },
+    { id: 'reference-prose', input: DOC_FILE, domain: 'prose', readers: [VERSION_READER] }
+  ]
+}
+
+// A deliberately small reader of `key: value` lines: the package carries no YAML parser; the repository supplies one.
+const lineParser = (text: string): unknown => {
+  const out: Record<string, string> = {}
+  for (const line of text.split('\n')) {
+    const at = line.indexOf(': ')
+    if (at > 0 && !line.startsWith('#')) out[line.slice(0, at)] = line.slice(at + 2)
+  }
+  if (text.includes('{{')) throw new Error('does not parse')
+  return out
+}
+
+const SETTLED_FILES: Record<string, string> = {
+  [PROCESS_FILE]: PROCESS_BASE,
+  [DOC_FILE]: DOC_BASE,
+  [VERSION_READER]: '// reads the version\n',
+  [BYTES_READER]: '// reads the bytes\n',
+  [LOADER_ONLY]: '// only loads the folder\n'
+}
+
+const settledRecord = (): ReadRecord =>
+  recordOf(
+    Object.fromEntries(
+      [VERSION_READER, BYTES_READER, LOADER_ONLY].map((test) => [
+        test,
+        { reads: [test, PROCESS_FILE, DOC_FILE], listed: [] } satisfies RecordedTest
+      ])
+    )
+  )
+
+function selectSettled(
+  head: Record<string, string | null>,
+  declarations: InventoryDeclarations = SETTLED_DECLARATIONS,
+  policy: Partial<SelectionPolicy> = { parsers: { yaml: lineParser } }
+): Selected {
+  const headFiles: Record<string, string> = { ...SETTLED_FILES }
+  for (const [path, text] of Object.entries(head)) {
+    if (text === null) delete headFiles[path]
+    else headFiles[path] = text
+  }
+  const plan = selectTests({
+    repo: memoryRepository({ base: SETTLED_FILES, head: headFiles }),
+    base: 'base',
+    head: 'head',
+    inventory: {
+      head: inventoryViewOf('head', headFiles, declarations),
+      base: inventoryViewOf('base', SETTLED_FILES, declarations)
+    },
+    policy: { depth: 'transitive', ...policy },
+    records: { record: settledRecord(), platform: 'linux' }
+  })
+  return { plan, tests: plan.required.map((t) => t.test).sort() }
+}
+
+const withoutDeclarations = (): InventoryDeclarations => {
+  const { settled: _settled, ...rest } = SETTLED_DECLARATIONS
+  return rest
+}
+
+const EVERY_READER = [BYTES_READER, LOADER_ONLY, VERSION_READER]
+
+describe('a change confined to a declared key domain of a parsed input', () => {
+  it('selects only the declared readers and the byte-level readers, and leaves out the rest with the rule', () => {
+    const { plan, tests } = selectSettled({ [PROCESS_FILE]: PROCESS_BASE.replace('version: 1', 'version: 2') })
+    expect(tests).toEqual([BYTES_READER, VERSION_READER])
+    expect(plan.records.leftOut).toEqual([
+      {
+        test: LOADER_ONLY,
+        files: [
+          {
+            path: PROCESS_FILE,
+            rule: 'declared-keys',
+            detail: `only version changed in ${PROCESS_FILE}, and process-version names the tests that read version`
+          }
+        ]
+      }
+    ])
+  })
+
+  it('treats a change of formatting alone as confined, and keeps the declared readers', () => {
+    expect(selectSettled({ [PROCESS_FILE]: `# a note\n${PROCESS_BASE}` }).tests).toEqual([BYTES_READER, VERSION_READER])
+  })
+
+  it('keeps every recorded reader when another key changes, alone or beside the version', () => {
+    expect(selectSettled({ [PROCESS_FILE]: PROCESS_BASE.replace('main.yaml', 'other.yaml') }).tests).toEqual(
+      EVERY_READER
+    )
+    expect(
+      selectSettled({ [PROCESS_FILE]: PROCESS_BASE.replace('version: 1', 'version: 2').replace('p\n', 'q\n') }).tests
+    ).toEqual(EVERY_READER)
+  })
+
+  it('keeps every recorded reader when a side does not parse, the file is deleted, or no parser is given', () => {
+    expect(selectSettled({ [PROCESS_FILE]: 'version: {{2\n' }).tests).toEqual(EVERY_READER)
+    expect(selectSettled({ [PROCESS_FILE]: null }).tests).toEqual(EVERY_READER)
+    expect(
+      selectSettled({ [PROCESS_FILE]: PROCESS_BASE.replace('version: 1', 'version: 2') }, undefined, {}).tests
+    ).toEqual(EVERY_READER)
+  })
+
+  it('selects as before when the input has no declaration', () => {
+    expect(
+      selectSettled({ [PROCESS_FILE]: PROCESS_BASE.replace('version: 1', 'version: 2') }, withoutDeclarations()).tests
+    ).toEqual(EVERY_READER)
+  })
+})
+
+describe('a prose-only change to a declared document', () => {
+  it('selects only the declared readers and the byte-level readers, and leaves out the rest with the rule', () => {
+    const { plan, tests } = selectSettled({ [DOC_FILE]: DOC_BASE.replace('First paragraph', 'The first paragraph') })
+    expect(tests).toEqual([BYTES_READER, VERSION_READER])
+    expect(plan.records.leftOut.map((entry) => [entry.test, entry.files.map((file) => file.rule)])).toEqual([
+      [LOADER_ONLY, ['prose-only']]
+    ])
+  })
+
+  it('treats added, removed and split paragraph and list lines as prose', () => {
+    const edits = [
+      `${DOC_BASE}\nA new paragraph.\n`,
+      DOC_BASE.replace('- another item\n', ''),
+      DOC_BASE.replace('First paragraph of prose.', 'Prose.\n\nMore prose.')
+    ]
+    for (const edit of edits) expect(selectSettled({ [DOC_FILE]: edit }).tests).toEqual([BYTES_READER, VERSION_READER])
+  })
+
+  it('keeps every recorded reader for a heading, a table row, a fence, a comment or front matter', () => {
+    const edits = [
+      DOC_BASE.replace('# Reference', '# The reference'),
+      `${DOC_BASE}\n## Added\n`,
+      `${DOC_BASE}\n| a | b |\n`,
+      `${DOC_BASE}\n\`\`\`sh\nbun test\n\`\`\`\n`,
+      `${DOC_BASE}\n<!-- a bound note -->\n`,
+      `---\ntitle: x\n---\n${DOC_BASE}`,
+      DOC_BASE.replace('First paragraph of prose.', 'First paragraph of prose.\n---')
+    ]
+    for (const edit of edits) expect(selectSettled({ [DOC_FILE]: edit }).tests).toEqual(EVERY_READER)
+  })
+
+  it('keeps every recorded reader when the document is deleted', () => {
+    expect(selectSettled({ [DOC_FILE]: null }).tests).toEqual(EVERY_READER)
+  })
+
+  it('selects as before when the document has no declaration', () => {
+    expect(
+      selectSettled({ [DOC_FILE]: DOC_BASE.replace('First paragraph', 'The first paragraph') }, withoutDeclarations())
+        .tests
+    ).toEqual(EVERY_READER)
+  })
+})
+
+describe('classifyProseChange', () => {
+  it('classes paragraph and list lines as prose and anything structural, on either side, as not', () => {
+    expect(classifyProseChange(DOC_BASE, DOC_BASE.replace('- a list', '- one list'))).toEqual({
+      prose: true,
+      changedLines: 2
+    })
+    expect(classifyProseChange(DOC_BASE, DOC_BASE).prose).toBe(false)
+    expect(classifyProseChange('```\ncode\n```\n', '```\ncodes\n```\n').prose).toBe(false)
+    expect(classifyProseChange('a\n\n```\ncode\n```\nb\n', 'a\n\n```\ncode\n```\nc\n').prose).toBe(true)
+    expect(classifyProseChange('Title\n=====\n', 'Heading\n=====\n').prose).toBe(false)
+    expect(classifyProseChange('<!--\nold\n-->\n', '<!--\nnew\n-->\n').prose).toBe(false)
+    expect(classifyProseChange('text\n', 'text\r\nmore\n').prose).toBe(false)
+    expect(classifyProseChange('a\n\n    code\n', 'a\n\n    codes\n').prose).toBe(false)
+    expect(classifyProseChange('a\n\n> ```\n> x\n', 'a\n\n> ```\n> y\n').prose).toBe(false)
   })
 })

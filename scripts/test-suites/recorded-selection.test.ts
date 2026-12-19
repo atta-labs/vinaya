@@ -747,6 +747,190 @@ describe('the push gate and CI run exactly the one entry point’s planned tests
   })
 })
 
+// ── Settled inputs: a version-only or prose-only change, from the push gate and from CI ──────────────────────
+
+const PROCESS_YAML = 'proc/process.yaml'
+const REFERENCE_MD = 'proc/reference.md'
+const VERSION_TEST = 'packages/app/tests/version.test.ts'
+const CONTENT_TEST = 'packages/app/tests/content.test.ts'
+const LOADER_TEST = 'packages/app/tests/loader.test.ts'
+const CHECK_TEST = 'scripts/check.test.ts'
+const PROCESS_TEXT = 'id: p\nversion: 1.0.0\nflow: flow.yaml\n'
+const REFERENCE_TEXT = '# Reference\n\nThe first paragraph.\n\n- a list item\n'
+
+/** A git repository whose inventory settles a process definition's version and a document's prose, with one change on the branch. */
+function settledRepository(changed: Record<string, string>): {
+  dir: string
+  base: string
+  head: string
+} {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-settled-')))
+  const env: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(process.env)) if (!key.startsWith('GIT_')) env[key] = value
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+      env
+    }).trim()
+  const inventory = {
+    schema: 'vinaya.test-inventory',
+    schemaVersion: 1,
+    declarationVersion: 1,
+    suites: [
+      { id: 'app', owner: '@fx/app', kind: 'workspace', dir: 'packages/app', runner: 'bun', preload: null },
+      {
+        id: 'repository',
+        owner: 'repository',
+        kind: 'repository',
+        dir: '.',
+        runner: 'bun',
+        preload: null,
+        tests: [CHECK_TEST]
+      }
+    ],
+    typeInputs: [],
+    exclusions: [],
+    inputs: [],
+    settledInputs: [
+      {
+        id: 'process-version',
+        path: PROCESS_YAML,
+        format: 'yaml',
+        domain: { keys: ['version'] },
+        readers: [{ reads: 'version', tests: [VERSION_TEST] }],
+        reason: 'The version test prints the version.'
+      },
+      {
+        id: 'reference-prose',
+        path: REFERENCE_MD,
+        domain: 'prose',
+        readers: [{ reads: 'content', tests: [CONTENT_TEST] }],
+        reason: 'The content test asserts the words.'
+      }
+    ],
+    providers: [],
+    policies: [
+      {
+        id: 'pre-push-always-run',
+        kind: 'always-run',
+        inputs: ['vinaya.config.json#prePush.alwaysRun'],
+        duty: 'the listed test runs on every change',
+        source: 'vinaya.config.json'
+      }
+    ],
+    unknowns: []
+  }
+  const test = "import { test } from 'bun:test'\ntest('t', () => {})\n"
+  const files: Record<string, string> = {
+    'package.json': '{ "name": "settled", "private": true, "workspaces": ["packages/*"] }\n',
+    'packages/app/package.json': '{ "name": "@fx/app", "scripts": { "test": "bun test" } }\n',
+    [VERSION_TEST]: test,
+    [CONTENT_TEST]: test,
+    [LOADER_TEST]: test,
+    [CHECK_TEST]: test,
+    [PROCESS_YAML]: PROCESS_TEXT,
+    [REFERENCE_MD]: REFERENCE_TEXT,
+    'scripts/test-suites/inventory.json': `${JSON.stringify(inventory, null, 2)}\n`,
+    'vinaya.config.json': `{ "prePush": { "alwaysRun": ["${CHECK_TEST}"] } }\n`
+  }
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true })
+    writeFileSync(join(dir, path), text)
+  }
+  git('init', '-q', '-b', 'main')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'base')
+  const base = git('rev-parse', 'HEAD')
+  git('update-ref', 'refs/remotes/origin/main', base)
+  git('checkout', '-q', '-b', 'task/x/1')
+  for (const [path, text] of Object.entries(changed)) writeFileSync(join(dir, path), text)
+  git('commit', '-q', '-am', 'head')
+  return { dir, base, head: git('rev-parse', 'HEAD') }
+}
+
+describe('a version-only or prose-only change reaches the declared readers, from the push gate and CI alike', () => {
+  let previous: string | undefined
+  beforeAll(() => {
+    previous = process.env.VINAYA_READ_RECORD
+    process.env.VINAYA_READ_RECORD = 'off'
+  })
+  afterAll(() => {
+    if (previous === undefined) delete process.env.VINAYA_READ_RECORD
+    else process.env.VINAYA_READ_RECORD = previous
+  })
+
+  /** The three tests read both files when they ran; the record is the base commit's. */
+  const recordAt = (commit: string): ReadRecord => ({
+    schema: READ_RECORD_SCHEMA,
+    schemaVersion: 1,
+    commit,
+    platform: 'linux',
+    tests: Object.fromEntries(
+      [VERSION_TEST, CONTENT_TEST, LOADER_TEST, CHECK_TEST].map((id) => [
+        id,
+        { reads: [id, PROCESS_YAML, REFERENCE_MD], listed: [] } satisfies RecordedTest
+      ])
+    )
+  })
+
+  const bothCallers = (changed: Record<string, string>): { ci: string[]; push: string[]; plan: SelectionPlan } => {
+    const { dir, base, head } = settledRepository(changed)
+    try {
+      const reach = () => ({ record: recordAt(base), reason: 'the record of the base commit' })
+      const plan = selectTests(loadSelectionInputs({ repoRoot: dir, caller: 'ci', base, head, reach }))
+      const push = plannedTests(
+        selectTests(withoutReadyPush(() => loadSelectionInputs({ repoRoot: dir, caller: 'push', reach })))
+      )
+      const ci = buildCiPlan({
+        repoRoot: dir,
+        event: 'pull_request',
+        base,
+        approvedHead: head,
+        testedTree: head,
+        guard: { verdict: 'plan', reason: 'the fixture changes no planning input', guarded: [] },
+        reachRecord: reach,
+        fetch: () => {}
+      })
+      expect(ci.scope).toBe('selected')
+      expect(plannedTests(plan)).toEqual(push)
+      return { ci: ci.tests.map((t) => t.test).sort(), push, plan }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('a version-only change selects the version reader and leaves out the tests that only load the folder', () => {
+    const { ci, push, plan } = bothCallers({ [PROCESS_YAML]: PROCESS_TEXT.replace('1.0.0', '1.0.1') })
+    expect(push).toEqual([VERSION_TEST, CHECK_TEST].sort())
+    expect(ci).toEqual(push)
+    expect(plan.records.leftOut.map((entry) => [entry.test, entry.files.map((file) => file.rule)])).toEqual([
+      [CONTENT_TEST, ['declared-keys']],
+      [LOADER_TEST, ['declared-keys']]
+    ])
+  }, 120_000)
+
+  it('a prose-only change selects the content reader and leaves out the tests that only load the folder', () => {
+    const { ci, push, plan } = bothCallers({
+      [REFERENCE_MD]: REFERENCE_TEXT.replace('first paragraph', 'opening paragraph')
+    })
+    expect(push).toEqual([CONTENT_TEST, CHECK_TEST].sort())
+    expect(ci).toEqual(push)
+    expect(plan.records.leftOut.map((entry) => [entry.test, entry.files.map((file) => file.rule)])).toEqual([
+      [LOADER_TEST, ['prose-only']],
+      [VERSION_TEST, ['prose-only']]
+    ])
+  }, 120_000)
+
+  it('a change to another key or a heading selects every test that read the file, from both callers', () => {
+    const every = [CONTENT_TEST, CHECK_TEST, LOADER_TEST, VERSION_TEST].sort()
+    expect(bothCallers({ [PROCESS_YAML]: PROCESS_TEXT.replace('flow.yaml', 'other.yaml') }).push).toEqual(every)
+    expect(bothCallers({ [REFERENCE_MD]: REFERENCE_TEXT.replace('# Reference', '# The reference') }).push).toEqual(
+      every
+    )
+  }, 120_000)
+})
+
 describe('the file-level lists reach selection as policy', () => {
   const root = join(import.meta.dir, '../..')
 

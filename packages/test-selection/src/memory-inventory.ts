@@ -7,7 +7,7 @@
  */
 import { posix } from 'node:path'
 import { stableHash } from './inventory.js'
-import type { InventoryView, ResolvedEdge } from './types.js'
+import type { InventoryView, ResolvedEdge, SettledInput } from './types.js'
 
 /** The declarations {@link inventoryViewOf} builds a view from. */
 export type InventoryDeclarations = {
@@ -16,6 +16,8 @@ export type InventoryDeclarations = {
   edges: ResolvedEdge[]
   unknowns: { scope: string; reason: string }[]
   policies: InventoryView['policies']
+  /** Inputs whose recorded readers a declaration settles; readers name test ids. */
+  settled?: SettledInput[]
 }
 
 /** What a test file is called: `*.test.*` or `*.spec.*`. */
@@ -85,6 +87,7 @@ export function inventoryViewOf(
     edges,
     unknowns: decl.unknowns,
     policies: decl.policies,
+    ...(decl.settled ? { settled: decl.settled } : {}),
     problems: []
   }
 }

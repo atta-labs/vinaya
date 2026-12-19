@@ -55,11 +55,14 @@ export {
   declarationListProblems,
   diffTestIdentities,
   edgeCovers,
+  type SettledChange,
+  settledChange,
   stableHash,
   stableJson,
   validateInventory,
   validateInventoryView
 } from './inventory.js'
+export { classifyProseChange, type ProseChange } from './prose-change.js'
 export { bunLockIdentity, changedLockPackages, lockKeyPackageName, readBunLockIdentity } from './lockfile-identity.js'
 export {
   DEFAULT_CONFIGURATION,
@@ -226,6 +229,7 @@ export type {
   SelectionPlan,
   SelectionPolicy,
   SelectTestsInput,
+  SettledInput,
   SuiteConfiguration,
   SuiteFacts,
   TestIdentity,
