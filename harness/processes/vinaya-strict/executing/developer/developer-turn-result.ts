@@ -406,7 +406,7 @@ export function rulingRequestPaths(question: string, summary: string): string[] 
 }
 
 /** Whether a ruling request offers `widen_surface`, whatever other decisions it offers. */
-export const isWidenOnlyRequest = (decisions: readonly string[]): boolean => decisions.includes('widen_surface')
+export const offersWidenSurface = (decisions: readonly string[]): boolean => decisions.includes('widen_surface')
 
 /** The correction a widen-only request for paths that need no ruling gets, as the instruction the Developer reads. */
 export const WIDEN_NOT_NEEDED_FAILURE =

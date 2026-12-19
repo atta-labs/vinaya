@@ -47,7 +47,7 @@ import { engineRateLimitPauseDetail } from '../loops/dev-review/standalone/dev-r
 import {
   isInBriefQuestionRejection,
   isWidenNotNeededRejection,
-  isWidenOnlyRequest,
+  offersWidenSurface,
   rulingRequestPaths,
   WIDEN_NOT_NEEDED_FAILURE,
   newestRoundRefusalWaitsForReset,
@@ -716,11 +716,11 @@ for (const agent of AGENTS) {
     })
 
     test('a request offering widen_surface is told apart from one that does not, whatever else it offers', () => {
-      expect(isWidenOnlyRequest(['widen_surface'])).toBe(true)
-      expect(isWidenOnlyRequest(['proceed_as_briefed', 'widen_surface'])).toBe(true)
-      expect(isWidenOnlyRequest(['widen_surface', 'amend_brief', 'stop_task'])).toBe(true)
-      expect(isWidenOnlyRequest(['widen_surface', 'supersede_task'])).toBe(true)
-      expect(isWidenOnlyRequest(['amend_brief'])).toBe(false)
+      expect(offersWidenSurface(['widen_surface'])).toBe(true)
+      expect(offersWidenSurface(['proceed_as_briefed', 'widen_surface'])).toBe(true)
+      expect(offersWidenSurface(['widen_surface', 'amend_brief', 'stop_task'])).toBe(true)
+      expect(offersWidenSurface(['widen_surface', 'supersede_task'])).toBe(true)
+      expect(offersWidenSurface(['amend_brief'])).toBe(false)
     })
 
     test('the widen-not-needed correction tells the Developer to edit and publish, and names the beyond-Surface record', () => {
