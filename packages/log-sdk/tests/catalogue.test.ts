@@ -117,8 +117,42 @@ test('every name a handle function writes is in the catalogue', () => {
   const events = logs.getFinishedLogRecords()
   const seen = new Set(events.map((e) => e.eventName))
   for (const name of seen) expect(ALL_EVENT_NAMES).toContain(name as string)
-  expect(seen.size).toBe(Object.values(EVENT_NAMES).length)
+  // The verified pause is written by a later task; the judged tool is written by the earlier-format converter alone.
+  const notWrittenByTheHandle: string[] = [EVENT_NAMES.pauseVerified, EVENT_NAMES.toolJudged]
+  expect(seen.size + notWrittenByTheHandle.length).toBe(Object.values(EVENT_NAMES).length)
+  for (const name of notWrittenByTheHandle) expect(seen.has(name)).toBe(false)
   for (const e of events) for (const k of Object.keys(e.attributes)) expect(ALL_ATTRIBUTE_NAMES).toContain(k)
+})
+
+test('the evidence names are in the catalogue', () => {
+  expect(EVENT_NAMES.pauseVerified).toBe('vinaya.pause.verified')
+  expect(EVENT_NAMES.toolJudged).toBe('vinaya.tool.judged')
+  expect([
+    ATTRIBUTE_NAMES.pauseCause,
+    ATTRIBUTE_NAMES.pauseVerifier,
+    ATTRIBUTE_NAMES.pauseEvidence,
+    ATTRIBUTE_NAMES.rulingKind,
+    ATTRIBUTE_NAMES.findingCategories,
+    ATTRIBUTE_NAMES.toolJudgedBy,
+    ATTRIBUTE_NAMES.toolRefusedBy,
+    ATTRIBUTE_NAMES.toolRefusalReason,
+    ATTRIBUTE_NAMES.checksRanNames
+  ]).toEqual([
+    'vinaya.pause.cause',
+    'vinaya.pause.verifier',
+    'vinaya.pause.evidence',
+    'vinaya.ruling.kind',
+    'vinaya.review.finding_categories',
+    'vinaya.tool.judged_by',
+    'vinaya.tool.refused_by',
+    'vinaya.tool.refusal_reason',
+    'vinaya.checks.ran_names'
+  ])
+  // Names that existed before stay exactly as they were.
+  expect(EVENT_NAMES.pauseStarted).toBe('vinaya.pause.started')
+  expect(ATTRIBUTE_NAMES.pauseWhy).toBe('vinaya.pause.why')
+  expect(ATTRIBUTE_NAMES.findingSeats).toBe('vinaya.review.finding_seats')
+  expect(ATTRIBUTE_NAMES.failedNames).toBe('vinaya.checks.failed_names')
 })
 
 test('a span name is its base with the filled-in part, and nothing else is a span name', () => {

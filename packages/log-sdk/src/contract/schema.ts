@@ -42,6 +42,7 @@
  */
 
 import { z } from 'zod'
+import { FINDING_CATEGORIES, LOG_RULING_KINDS, PAUSE_CAUSES } from './vocabulary.js'
 import {
   CUSTOM_EVENT_MAX_FIELDS,
   CUSTOM_EVENT_NAME_MAX_LENGTH,
@@ -293,7 +294,9 @@ const ReviewFindingSchema = z
     policy_treatment: z.enum(['blocking', 'non_blocking', 'unavailable']).optional(),
     confidence: z.number().min(0).max(1).optional(),
     confidence_scale: z.string().optional(),
-    confidence_source: z.string().optional()
+    confidence_source: z.string().optional(),
+    // The finding's category from the closed list. Optional: a line recorded before it existed still parses.
+    category: z.enum(FINDING_CATEGORIES).optional()
   })
   .strict()
 export type ReviewFinding = z.infer<typeof ReviewFindingSchema>
@@ -554,7 +557,9 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       // `infrastructure`, …) as a short string, never prose and never a closed
       // list: a new pause reason needs no schema change. Optional: a line
       // recorded before it existed still parses.
-      reason_code: CodeTokenSchema.optional()
+      reason_code: CodeTokenSchema.optional(),
+      // The reported cause, from the closed list of pause causes. Optional: a line recorded before it existed still parses.
+      cause: z.enum(PAUSE_CAUSES).optional()
     })
     .strict(),
   z
@@ -568,7 +573,9 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       // recovery rather than a Principal decision (`resolveEscalation`'s
       // `authenticatedBy: 'driver-self'` path, `dev-review-loop.ts`) — never
       // silently reported as `'principal'` when no ruling was ever read.
-      by: z.enum(['principal', 'driver'])
+      by: z.enum(['principal', 'driver']),
+      // The kind of ruling that resolved the pause, from the closed list of ruling kinds. Optional.
+      ruling_kind: z.enum(LOG_RULING_KINDS).optional()
     })
     .strict(),
   // (O2) The cancellation twin of `resumed` above — a
@@ -803,6 +810,19 @@ export const DevReviewLoopEventSchema = z.discriminatedUnion('event', [
       // message. Both optional: a line recorded before them still parses.
       exit_code: z.number().int().optional(),
       error_class: CodeTokenSchema.optional()
+    })
+    .strict(),
+  // A tool call the loop judged: the round, the tool, the checks that judged it in the order they
+  // ran and, for a refused call, the refusing check and its reason. A new, additive member.
+  z
+    .object({
+      ...loopShared,
+      event: z.literal('tool_judged'),
+      round: z.number().int(),
+      tool: z.string(),
+      judged_by: z.array(z.string()),
+      refused_by: z.string().optional(),
+      refusal_reason: z.string().optional()
     })
     .strict()
 ])
@@ -1156,3 +1176,5 @@ export const LogEventSchema = z.union([
   CustomEventSchema
 ])
 export type LogEvent = z.infer<typeof LogEventSchema>
+
+export * from './vocabulary.js'
