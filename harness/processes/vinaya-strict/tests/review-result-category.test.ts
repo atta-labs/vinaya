@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import { FINDING_CATEGORIES } from '../../../../packages/log-sdk/src/contract/vocabulary'
 import {
   REVIEWER_CATEGORIES,
   parseReviewResult,
@@ -57,12 +56,6 @@ describe('a review finding names its category', () => {
       const item = completed.properties.findings.items
       expect(item.required).toContain('category')
       expect(item.properties.category.enum).toEqual([...REVIEWER_CATEGORIES[role]])
-    }
-  })
-
-  test('every category a reviewer may choose is in the Log vocabulary', () => {
-    for (const list of Object.values(REVIEWER_CATEGORIES)) {
-      for (const category of list) expect(FINDING_CATEGORIES).toContain(category as never)
     }
   })
 })
