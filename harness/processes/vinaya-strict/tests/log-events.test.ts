@@ -70,8 +70,8 @@ describe('the log inventory', () => {
       ...['raised', 'resolved'].filter((event) => rowsFor('handoff', event).length !== 1).map((e) => `handoff/${e}`)
     ]
     expect(uncovered).toEqual([])
-    expect(loopEventNames).toHaveLength(23)
-    expect(LOG_INVENTORY).toHaveLength(25)
+    expect(loopEventNames).toHaveLength(24)
+    expect(LOG_INVENTORY).toHaveLength(26)
   })
 
   test('no row names an event the schemas do not have', () => {
@@ -99,7 +99,7 @@ describe('the log inventory', () => {
     ])
   })
 
-  test('the deferred row is exactly handoff resolved, with the exact deferral reason', () => {
+  test('the deferred rows are exactly handoff resolved and the judged tool, with their exact deferral reasons', () => {
     const deferred = LOG_INVENTORY.flatMap((row) => (row.status === 'deferred' ? [row] : []))
     expect(deferred).toEqual([
       {
@@ -108,6 +108,13 @@ describe('the log inventory', () => {
         status: 'deferred',
         reason:
           'deferred: produced once a ruling on a handed-off pause is consumed and the run continues from it; the handoff only raises the pause'
+      },
+      {
+        family: 'dev_review_loop',
+        events: ['tool_judged'],
+        status: 'deferred',
+        reason:
+          'deferred: produced once the Engine records each tool call a check judged; the Log contract names the event and converts it, and no step writes it yet'
       }
     ])
   })

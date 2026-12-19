@@ -197,6 +197,13 @@ export const LOG_INVENTORY: readonly InventoryRow[] = [
   },
   { family: 'handoff', events: ['resolved'], status: 'deferred', reason: HANDOFF_DEFERRAL },
   {
+    family: 'dev_review_loop',
+    events: ['tool_judged'],
+    status: 'deferred',
+    reason:
+      'deferred: produced once the Engine records each tool call a check judged; the Log contract names the event and converts it, and no step writes it yet'
+  },
+  {
     family: 'role_attempt',
     events: ['attempted'],
     status: 'dropped',

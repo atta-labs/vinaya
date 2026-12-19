@@ -228,9 +228,9 @@ export function createEarlierConversionState(runId: string, seeds: readonly Earl
       const start = mapping.mode === 'end' || agent ? open.get(openKey) : undefined
       if (start !== undefined) open.delete(openKey)
       const pairedStart = start?.started
-      // A pause names why it began only on its start; the span that ends it carries the reason too.
+      // A pause names why it began and, when reported, its cause only on its start; the span that ends it carries both too.
       const carried = (pairedStart?.record.attributes ?? []).filter(
-        ({ key }) => key === A.pauseWhy && !attributes.some((own) => own.key === key)
+        ({ key }) => (key === A.pauseWhy || key === A.pauseCause) && !attributes.some((own) => own.key === key)
       )
       attributes.push(...carried)
       const converted: ConvertedEarlierRecord = {

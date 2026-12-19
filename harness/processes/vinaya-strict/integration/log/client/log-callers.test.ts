@@ -715,6 +715,8 @@ const LOG_COVERAGE_EXEMPTIONS: RequiredEvent[] = [
   { kind: 'dispatch', event: 'dispatch_failed' },
   { kind: 'role_attempt', event: 'attempted' },
   { kind: 'usage', event: 'observed' },
+  // The judged tool call is named and converted by the Log contract; the Engine step that writes it comes later.
+  { kind: 'dev_review_loop', event: 'tool_judged' },
   // A run of checks is written through the run's Log handle, a `vinaya.checks {where}` span and one not-passed
   // event per check that did not pass (`SUBJECT_OWNERS.checks`); the earlier `gate` events stay in the schema so a
   // line stored before that still reads, and nothing emits them.
@@ -808,11 +810,11 @@ describe('log coverage — every schema event maps to a producer boundary', () =
     familyEventsFromSchema(schemaSource, exportName, kind)
   )
 
-  it('sanity: the schema really does declare 40 kind/event pairs across 10 families today', () => {
+  it('sanity: the schema really does declare 41 kind/event pairs across 10 families today', () => {
     // A change to this number is a real schema change (a family or event
     // added/removed) — update it alongside PRODUCER_BOUNDARIES /
     // LOG_COVERAGE_EXEMPTIONS in the same diff, never silently.
-    expect(allDeclaredEvents.length).toBe(40)
+    expect(allDeclaredEvents.length).toBe(41)
   })
 
   it('every declared kind/event pair is required by a producer boundary, or named in LOG_COVERAGE_EXEMPTIONS', () => {

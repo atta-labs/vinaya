@@ -412,7 +412,9 @@
             "EndRun",
             "EventName",
             "ExitKind",
+            "FINDING_CATEGORIES",
             "FORBIDDEN_CONTENT_ATTRIBUTES",
+            "FindingCategory",
             "FindingsCompared",
             "FixtureStoreOptions",
             "Flow",
@@ -450,6 +452,7 @@
             "InputVersions",
             "InputVersionsSchema",
             "KNOWN_SCHEMA_VERSIONS",
+            "LOG_RULING_KINDS",
             "LineProblem",
             "LineReader",
             "LineResult",
@@ -459,6 +462,7 @@
             "LogEvent",
             "LogEventSchema",
             "LogHandle",
+            "LogRulingKind",
             "LogStore",
             "LogsSetting",
             "NARRATION_KINDS",
@@ -475,14 +479,17 @@
             "OtlpSourceOptions",
             "OtlpSupplier",
             "OverflowDiagnostic",
+            "PAUSE_CAUSES",
             "PassedSettings",
             "Pause",
+            "PauseCause",
             "PersonAnswered",
             "PersonAsked",
             "PersonKind",
             "PhaseEnded",
             "Provenance",
             "ProvenanceSchema",
+            "REFUSAL_REASONS",
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH",
             "ROLE_NAME_PATTERN",
             "ReadDiagnostics",
@@ -570,6 +577,7 @@
             "reasonWaitsOn",
             "recordIdentity",
             "redact",
+            "refusalReasonsFor",
             "repoSegment",
             "reservedNamesOf",
             "resolveSettings",
@@ -613,6 +621,7 @@
             "EMIT_USAGE",
             "EVENT_NAMES",
             "EffectEventSchema",
+            "FINDING_CATEGORIES",
             "FORBIDDEN_CONTENT_ATTRIBUTES",
             "FlowSchema",
             "ForgeOpSchema",
@@ -631,12 +640,15 @@
             "HostSchema",
             "InputVersionsSchema",
             "KNOWN_SCHEMA_VERSIONS",
+            "LOG_RULING_KINDS",
             "LineageSchema",
             "LogEventSchema",
             "NARRATION_KINDS",
             "OperationEventSchema",
             "OperationResultSchema",
+            "PAUSE_CAUSES",
             "ProvenanceSchema",
+            "REFUSAL_REASONS",
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH",
             "ROLE_NAME_PATTERN",
             "RoleAttemptEventSchema",
@@ -678,6 +690,7 @@
             "reasonWaitsOn",
             "recordIdentity",
             "redact",
+            "refusalReasonsFor",
             "repoSegment",
             "reservedNamesOf",
             "resolveSettings",
@@ -692,7 +705,7 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:d70e1c07978c5722fb6f67d900cf06639ea80bac03ff8af71a5d31f8b1d084ab"],
+            "ATTRIBUTE_NAMES": ["sha256:a57519a9e6e981f344da7f61c55645125084b42a58c80f226d9d5929fff85401"],
             "ActionVerified": [
               "type ActionVerified = { action: string; target: string; result: 'success' | 'failure' | 'uncertain'; errorType?: string; };"
             ],
@@ -793,14 +806,14 @@
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:5b5e6421109e0c19cf62db56ab6790321a1a08450370ada0318bfae968567c0e"],
+            "DevReviewLoopEventSchema": ["sha256:ea8508898cc0ef9dda739097502f64ef70c178890f7ad1514879a9059a4554ec"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
-            "DispatchEventSchema": ["sha256:2cd9a6fb0f2c7744cc9d1b73c0b359af9947f7428424dd94cafe3d7461b10939"],
+            "DispatchEventSchema": ["sha256:e0a6cf1658d41319584299540444d884a3640e84d45265c47e7cd47c82ae73a2"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
             "EMIT_USAGE": ["const EMIT_USAGE: string"],
-            "EVENT_NAMES": ["sha256:3d702cdf08e9c6aaeb61ca488a92cb03b332f827a8f568e8d3cfb63f374f65cd"],
+            "EVENT_NAMES": ["sha256:215c4e81bbe9a959df1cff9129a0dd908cc065988595978d3157362077314d42"],
             "EarlierOpenStart": ["type EarlierOpenStart = { spanKey: string; startTimeUnixNano: string; };"],
             "EarlierOtlpDocuments": [
               "type EarlierOtlpDocuments = { traces: { resourceSpans: { resource: Resource; scopeSpans: { scope: typeof scope; spans: Span[]; }[]; }[]; }; logs: { resourceLogs: { resource: Resource; scopeLogs: { scope: typeof scope; logRecords: LogRecord[]; }[]; }[]; }; };"
@@ -815,7 +828,11 @@
             ],
             "EventName": ["type EventName = (typeof EVENT_NAMES)[keyof typeof EVENT_NAMES];"],
             "ExitKind": ["type ExitKind = 'finished' | 'paused' | 'restarted' | 'error' | 'signal';"],
+            "FINDING_CATEGORIES": [
+              "const FINDING_CATEGORIES: readonly [\"brief-conformance\", \"spec-conformance\", \"scope\", \"test-honesty\", \"correctness\", \"doc-correctness\", \"blast-radius\", \"prose\", \"secret-leak\", \"crypto-handling\", \"auth\", \"agent-tooling\", \"injection\", \"dependency-risk\", \"round-test-failure\", \"other\", \"unknown\"]"
+            ],
             "FORBIDDEN_CONTENT_ATTRIBUTES": ["const FORBIDDEN_CONTENT_ATTRIBUTES: readonly string[]"],
+            "FindingCategory": ["type FindingCategory = (typeof FINDING_CATEGORIES)[number];"],
             "FindingsCompared": [
               "type FindingsCompared = { open: readonly string[]; resolved: readonly string[]; new: readonly string[]; recurring: readonly string[]; };"
             ],
@@ -873,6 +890,9 @@
             ],
             "InputVersionsSchema": ["sha256:f41b9efa228d1359d8815fe67c4c70d480378c732675c14be0a7eb524316530d"],
             "KNOWN_SCHEMA_VERSIONS": ["const KNOWN_SCHEMA_VERSIONS: readonly [1, 2, 3, 4]"],
+            "LOG_RULING_KINDS": [
+              "const LOG_RULING_KINDS: readonly [\"continue\", \"fresh-run\", \"answer\", \"send-back\", \"rerun\", \"cancel\", \"dismiss-finding\", \"plan-form-fix\", \"widen-surface\", \"change-objectives\", \"waive\", \"other\", \"unknown\"]"
+            ],
             "LineProblem": [
               "type LineProblem = { reason: 'not_json' | 'not_a_log_line' | 'unknown_version' | 'invalid_earlier_line' | 'conversion_failed'; detail: string; };"
             ],
@@ -888,8 +908,9 @@
               "type LocalCopyReport = { sent: number; setAside: Array<{ file: string; offset: number; reason: string; }>; failures: Array<{ file?: string; offset?: number; reason: string; }>; };"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:2993e7549ff54279c9fc86c49a957d8943f0c0bdd4599c017c867481927fb5af"],
+            "LogEventSchema": ["sha256:e3cc18d41b7e70ec492d28902fddcc4ccc46f31bc759c5359f8d78217eed8706"],
             "LogHandle": ["sha256:b074e16c26cd2f7c66847d30f0850dcf5d6292b9cfdc4383eaf257cf6459caae"],
+            "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
             ],
@@ -920,10 +941,14 @@
             "OverflowDiagnostic": [
               "type OverflowDiagnostic = { reason: 'capacity'; dropped: number; droppedIdentities: RecordIdentity[]; };"
             ],
+            "PAUSE_CAUSES": [
+              "const PAUSE_CAUSES: readonly [\"forge-timeout\", \"forge-rate-limit\", \"ci-main-red\", \"build-race\", \"flaky-test\", \"checkpoint-mismatch\", \"dirty-worktree\", \"usage-limit\", \"sign-in-refused\", \"agent-launch-failed\", \"developer-stalled\", \"conflict-unresolved\", \"other\", \"unknown\"]"
+            ],
             "PassedSettings": [
               "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
             ],
             "Pause": ["type Pause = { key?: string; round?: number; why?: string; startTime?: TimeInput; };"],
+            "PauseCause": ["type PauseCause = (typeof PAUSE_CAUSES)[number];"],
             "PersonAnswered": [
               "type PersonAnswered = { kind: PersonKind; spanId: string; /** When the question was asked; with none, this handle's own question or the one in the run's local copy. */ startTime?: TimeInput; endTime?: TimeInput; /** The answer, as a short code. */ answer?: string; /** Who gave it. */ by: string; /** What a later process knows of the question it answers. */ why?: string; decision?: string; howToAnswer?: string; };"
             ],
@@ -937,6 +962,9 @@
             "Provenance": ["type Provenance = z.infer<typeof ProvenanceSchema>;"],
             "ProvenanceSchema": [
               "const ProvenanceSchema: z.ZodEnum<[\"parent_attributed\", \"env_correlated\", \"self_reported\", \"unavailable\"]>"
+            ],
+            "REFUSAL_REASONS": [
+              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; }"
             ],
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH": ["const REVIEW_FINDING_DESCRIPTION_MAX_LENGTH = 1000"],
             "ROLE_NAME_PATTERN": ["const ROLE_NAME_PATTERN: RegExp"],
@@ -1121,6 +1149,7 @@
             ],
             "recordIdentity": ["function recordIdentity(obj: unknown): RecordIdentity | null;"],
             "redact": ["function redact<T>(value: T, home: string): T;"],
+            "refusalReasonsFor": ["function refusalReasonsFor(check: string): readonly string[];"],
             "repoSegment": ["function repoSegment(repository: string | undefined): string;"],
             "reservedNamesOf": ["function reservedNamesOf(document: unknown): ReservedName[];"],
             "resolveSettings": [
@@ -1176,11 +1205,11 @@
             "ALL_ATTRIBUTE_NAMES": ["const ALL_ATTRIBUTE_NAMES: readonly string[]"],
             "ALL_EVENT_NAMES": ["const ALL_EVENT_NAMES: readonly string[]"],
             "ALL_SPAN_NAMES": ["const ALL_SPAN_NAMES: readonly string[]"],
-            "ATTRIBUTE_NAMES": ["sha256:d70e1c07978c5722fb6f67d900cf06639ea80bac03ff8af71a5d31f8b1d084ab"],
+            "ATTRIBUTE_NAMES": ["sha256:a57519a9e6e981f344da7f61c55645125084b42a58c80f226d9d5929fff85401"],
             "AttributeName": ["type AttributeName = (typeof ATTRIBUTE_NAMES)[keyof typeof ATTRIBUTE_NAMES];"],
             "EARLIER_EVENT_PREFIX": ["const EARLIER_EVENT_PREFIX = \"vinaya.earlier.\""],
             "EARLIER_WRITER_PREFIX": ["const EARLIER_WRITER_PREFIX = \"earlier:\""],
-            "EVENT_NAMES": ["sha256:3d702cdf08e9c6aaeb61ca488a92cb03b332f827a8f568e8d3cfb63f374f65cd"],
+            "EVENT_NAMES": ["sha256:215c4e81bbe9a959df1cff9129a0dd908cc065988595978d3157362077314d42"],
             "EventName": ["type EventName = (typeof EVENT_NAMES)[keyof typeof EVENT_NAMES];"],
             "FORBIDDEN_CONTENT_ATTRIBUTES": ["const FORBIDDEN_CONTENT_ATTRIBUTES: readonly string[]"],
             "GENAI_CONVENTIONS_VERSION": [
@@ -1231,6 +1260,8 @@
             "DispatchOutcome",
             "EffectEvent",
             "EffectEventSchema",
+            "FINDING_CATEGORIES",
+            "FindingCategory",
             "FixtureStoreOptions",
             "Flow",
             "FlowSchema",
@@ -1261,18 +1292,23 @@
             "InputVersions",
             "InputVersionsSchema",
             "KNOWN_SCHEMA_VERSIONS",
+            "LOG_RULING_KINDS",
             "Lineage",
             "LineageSchema",
             "LogEvent",
             "LogEventSchema",
+            "LogRulingKind",
             "LogStore",
             "OperationEvent",
             "OperationEventSchema",
             "OperationResult",
             "OperationResultSchema",
             "OverflowDiagnostic",
+            "PAUSE_CAUSES",
+            "PauseCause",
             "Provenance",
             "ProvenanceSchema",
+            "REFUSAL_REASONS",
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH",
             "ROLE_NAME_PATTERN",
             "ReadDiagnostics",
@@ -1303,6 +1339,7 @@
             "readPageFrom",
             "recordIdentity",
             "redact",
+            "refusalReasonsFor",
             "reservedNamesOf",
             "traceIdFor"
           ],
@@ -1324,6 +1361,7 @@
             "DevReviewLoopEventSchema",
             "DispatchEventSchema",
             "EffectEventSchema",
+            "FINDING_CATEGORIES",
             "FlowSchema",
             "ForgeOpSchema",
             "ForgeWriteEventSchema",
@@ -1340,11 +1378,14 @@
             "HostSchema",
             "InputVersionsSchema",
             "KNOWN_SCHEMA_VERSIONS",
+            "LOG_RULING_KINDS",
             "LineageSchema",
             "LogEventSchema",
             "OperationEventSchema",
             "OperationResultSchema",
+            "PAUSE_CAUSES",
             "ProvenanceSchema",
+            "REFUSAL_REASONS",
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH",
             "ROLE_NAME_PATTERN",
             "RoleAttemptEventSchema",
@@ -1361,6 +1402,7 @@
             "readPageFrom",
             "recordIdentity",
             "redact",
+            "refusalReasonsFor",
             "reservedNamesOf",
             "traceIdFor"
           ],
@@ -1396,12 +1438,16 @@
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:5b5e6421109e0c19cf62db56ab6790321a1a08450370ada0318bfae968567c0e"],
+            "DevReviewLoopEventSchema": ["sha256:ea8508898cc0ef9dda739097502f64ef70c178890f7ad1514879a9059a4554ec"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
-            "DispatchEventSchema": ["sha256:2cd9a6fb0f2c7744cc9d1b73c0b359af9947f7428424dd94cafe3d7461b10939"],
+            "DispatchEventSchema": ["sha256:e0a6cf1658d41319584299540444d884a3640e84d45265c47e7cd47c82ae73a2"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
             "EffectEvent": ["type EffectEvent = z.infer<typeof EffectEventSchema>;"],
             "EffectEventSchema": ["sha256:e99cf7c04881eba5d64c218246cd068b04b5a309f55376903355bd9ae4c787df"],
+            "FINDING_CATEGORIES": [
+              "const FINDING_CATEGORIES: readonly [\"brief-conformance\", \"spec-conformance\", \"scope\", \"test-honesty\", \"correctness\", \"doc-correctness\", \"blast-radius\", \"prose\", \"secret-leak\", \"crypto-handling\", \"auth\", \"agent-tooling\", \"injection\", \"dependency-risk\", \"round-test-failure\", \"other\", \"unknown\"]"
+            ],
+            "FindingCategory": ["type FindingCategory = (typeof FINDING_CATEGORIES)[number];"],
             "FixtureStoreOptions": [
               "type FixtureStoreOptions = { /** * Maximum records held before an append overflows the oldest. Omit for an * unbounded store. A capacity of `0` or less is treated as unbounded. */ capacity?: number; /** Home directory passed to `redact()` for absolute-path rewriting; defaults to `''` (no path rewriting, secret patterns still apply). */ home?: string; };"
             ],
@@ -1442,12 +1488,16 @@
             "InputVersions": ["type InputVersions = z.infer<typeof InputVersionsSchema>;"],
             "InputVersionsSchema": ["sha256:f41b9efa228d1359d8815fe67c4c70d480378c732675c14be0a7eb524316530d"],
             "KNOWN_SCHEMA_VERSIONS": ["const KNOWN_SCHEMA_VERSIONS: readonly [1, 2, 3, 4]"],
+            "LOG_RULING_KINDS": [
+              "const LOG_RULING_KINDS: readonly [\"continue\", \"fresh-run\", \"answer\", \"send-back\", \"rerun\", \"cancel\", \"dismiss-finding\", \"plan-form-fix\", \"widen-surface\", \"change-objectives\", \"waive\", \"other\", \"unknown\"]"
+            ],
             "Lineage": ["type Lineage = z.infer<typeof LineageSchema>;"],
             "LineageSchema": [
               "const LineageSchema: z.ZodObject<{ run: z.ZodNullable<z.ZodString>; attempt: z.ZodNullable<z.ZodNumber>; parent: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { run: string | null; attempt: number | null; parent: string | null; }, { run: string | null; attempt: number | null; parent: string | null; }>"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:2993e7549ff54279c9fc86c49a957d8943f0c0bdd4599c017c867481927fb5af"],
+            "LogEventSchema": ["sha256:e3cc18d41b7e70ec492d28902fddcc4ccc46f31bc759c5359f8d78217eed8706"],
+            "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
             ],
@@ -1460,9 +1510,16 @@
             "OverflowDiagnostic": [
               "type OverflowDiagnostic = { reason: 'capacity'; dropped: number; droppedIdentities: RecordIdentity[]; };"
             ],
+            "PAUSE_CAUSES": [
+              "const PAUSE_CAUSES: readonly [\"forge-timeout\", \"forge-rate-limit\", \"ci-main-red\", \"build-race\", \"flaky-test\", \"checkpoint-mismatch\", \"dirty-worktree\", \"usage-limit\", \"sign-in-refused\", \"agent-launch-failed\", \"developer-stalled\", \"conflict-unresolved\", \"other\", \"unknown\"]"
+            ],
+            "PauseCause": ["type PauseCause = (typeof PAUSE_CAUSES)[number];"],
             "Provenance": ["type Provenance = z.infer<typeof ProvenanceSchema>;"],
             "ProvenanceSchema": [
               "const ProvenanceSchema: z.ZodEnum<[\"parent_attributed\", \"env_correlated\", \"self_reported\", \"unavailable\"]>"
+            ],
+            "REFUSAL_REASONS": [
+              "const REFUSAL_REASONS: { readonly 'commit-header': readonly [\"missing\", \"empty\", \"multi-line\", \"format\", \"too-long\", \"other\", \"unknown\"]; readonly 'pr-body': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; readonly 'pr-body-gate': readonly [\"legacy-brief-marker\", \"forge-write\", \"bare-digits\", \"premise-own-additions\", \"body-check\", \"changed-files-unreadable\", \"other\", \"unknown\"]; }"
             ],
             "REVIEW_FINDING_DESCRIPTION_MAX_LENGTH": ["const REVIEW_FINDING_DESCRIPTION_MAX_LENGTH = 1000"],
             "ROLE_NAME_PATTERN": ["const ROLE_NAME_PATTERN: RegExp"],
@@ -1512,6 +1569,7 @@
             ],
             "recordIdentity": ["function recordIdentity(obj: unknown): RecordIdentity | null;"],
             "redact": ["function redact<T>(value: T, home: string): T;"],
+            "refusalReasonsFor": ["function refusalReasonsFor(check: string): readonly string[];"],
             "reservedNamesOf": ["function reservedNamesOf(document: unknown): ReservedName[];"],
             "traceIdFor": ["function traceIdFor(runId: string): string;"]
           }
@@ -2075,6 +2133,8 @@
         "dist/contract/store.js",
         "dist/contract/version.d.ts",
         "dist/contract/version.js",
+        "dist/contract/vocabulary.d.ts",
+        "dist/contract/vocabulary.js",
         "dist/forge-entry.d.ts",
         "dist/forge-entry.js",
         "dist/forge/sync.d.ts",
@@ -2184,6 +2244,7 @@
         "src/contract/schema.ts",
         "src/contract/store.ts",
         "src/contract/version.ts",
+        "src/contract/vocabulary.ts",
         "src/forge-entry.ts",
         "src/forge/sync.ts",
         "src/hooks-entry.ts",
