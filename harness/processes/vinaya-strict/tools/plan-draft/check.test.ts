@@ -139,6 +139,9 @@ describe('the draft check', () => {
     sh(remote, ['config', 'user.name', 'A'])
     for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(remote, 'src', `${f}.ts`), `export const ${f} = 1\n`)
     writeFileSync(join(remote, 'src', 'a.test.ts'), 'export {}\n')
+    writeFileSync(join(remote, 'src', 'e.ts'), 'export const e = 1\n')
+    mkdirSync(join(remote, 'lib'), { recursive: true })
+    writeFileSync(join(remote, 'lib', 'uses-e.ts'), "import { e } from '../src/e'\n\nexport const used = e\n")
     sh(remote, ['add', '.'])
     sh(remote, ['commit', '-q', '-m', 'seed'])
     sh(tmp, ['clone', '-q', remote, local])
@@ -257,6 +260,22 @@ describe('the draft check', () => {
 
     const declared = await checkDraft(draftOf(revision, [{ pins: PINNED, conflicts: '2' }, { pins: PINNED }]), OFFLINE)
     expect(collisions(declared)).toEqual([])
+  }, 60000)
+
+  it('reports an importer merged after publication as a warning for a published task, and refuses it for an unpublished one', async () => {
+    const importerFindings = (r: Awaited<ReturnType<typeof checkDraft>>) =>
+      r.tasks.flatMap((t) => t.findings).filter((e) => e.message.includes('Surface/importers'))
+    const draft = draftOf(revision, [{ pins: ['src/e.ts'] }])
+
+    const unpublished = await checkDraft(draft, OFFLINE)
+    expect(importerFindings(unpublished).map((e) => e.severity)).toEqual(['error'])
+    expect(unpublished.blocking).toBe(true)
+
+    const published = await checkDraft({ ...draft, tasks: draft.tasks.map((t) => ({ ...t, issue: 7 })) }, OFFLINE)
+    const found = importerFindings(published)
+    expect(found.map((e) => e.severity)).toEqual(['warning'])
+    expect(found[0]?.message).toContain('lib/uses-e.ts')
+    expect(published.tasks.flatMap((t) => t.findings).filter((e) => e.severity !== 'warning')).toEqual([])
   }, 60000)
 
   describe('a closed task of the tranche', () => {

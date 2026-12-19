@@ -3469,23 +3469,56 @@ export function decidePinnedFileImporters(
  * Refused when ANY importer is neither — one covered importer no longer
  * speaks for the others, since a call site in one directory says nothing
  * about a test in another.
+ *
+ * `liveBody` is the text of the Issue as it stands, given for an edit only. An
+ * importer that text also leaves uncovered, under a file it already pins, is a
+ * warning instead of a refusal; without it the rule judges as it always did.
  */
-export function checkPinnedFileImportersCovered(body: string, importers: PinnedFileImporters[]): IssueSectionResult {
+export function checkPinnedFileImportersCovered(
+  body: string,
+  importers: PinnedFileImporters[],
+  liveBody?: string | null
+): IssueSectionResult & { warnings?: string[] } {
   if (importers.length === 0) return { status: 'pass', errors: [] }
   const decided = decidePinnedFileImporters(body, importers)
   if (decided === null) return { status: 'pass', errors: [] }
 
+  // An edit of an Issue that already exists judges only what the edit changes: an importer the
+  // live text also leaves uncovered, under a file the live text already pins, is named in a
+  // warning. Compared per file, so an importer of a newly pinned file is never excused by an
+  // older pin; no live text, or one whose Surface does not parse, excuses nothing.
+  const livePinned = typeof liveBody === 'string' ? new Set(boundaryPinnedFiles(liveBody)) : new Set<string>()
+  const liveDecided =
+    typeof liveBody === 'string' && livePinned.size > 0
+      ? decidePinnedFileImporters(
+          liveBody,
+          importers.filter((i) => livePinned.has(i.file))
+        )
+      : null
+  const liveUncovered = (file: string, importer: string): boolean =>
+    liveDecided
+      ?.find((f) => f.file === file)
+      ?.importers.some((d) => d.importer === importer && d.state === 'uncovered') ?? false
+
   const errors: string[] = []
+  const warnings: string[] = []
   for (const { file, importers: decisions } of decided) {
     const uncovered = decisions.filter(
       (d): d is Extract<PinnedImporterDecision, { state: 'uncovered' }> => d.state === 'uncovered'
     )
-    if (uncovered.length === 0) continue
+    const excused = uncovered.filter((d) => liveUncovered(file, d.importer))
+    const refused = uncovered.filter((d) => !excused.includes(d))
+    if (excused.length > 0) {
+      warnings.push(
+        `issue-validation Surface/importers: the Boundary pins \`${file}\`, and ${excused.length === 1 ? 'its importer' : 'its importers'} ${excused.map((d) => `\`${d.importer}\``).join(', ')} ${excused.length === 1 ? 'is' : 'are'} neither reached by a \`## Surface\` \`in:\` glob nor named in the Boundary's \`Out:\` clause, and the Issue as it stands leaves ${excused.length === 1 ? 'it' : 'them'} uncovered too, so this edit is not refused for ${excused.length === 1 ? 'it' : 'them'}.`
+      )
+    }
+    if (refused.length === 0) continue
     errors.push(
-      `issue-validation Surface/importers: the Boundary pins \`${file}\`, and ${uncovered.length === 1 ? 'its importer' : 'its importers'} ${uncovered.map((d) => `\`${d.importer}\` (add \`${d.fix}\` to \`in:\`)`).join(', ')} ${uncovered.length === 1 ? 'is' : 'are'} neither reached by a \`## Surface\` \`in:\` glob nor named in the Boundary's \`Out:\` clause. Add the named glob to \`in:\`, or name the importer (or its directory) in the Boundary's \`Out:\` clause to exclude it deliberately (a \`## Surface\` \`out:\` glob is not that statement — it claims the directory is untouched, which a forced call-site edit contradicts). Call \`task_issue_surface\` with the draft Issue text in its \`body\` field to report every importer and its decision.`
+      `issue-validation Surface/importers: the Boundary pins \`${file}\`, and ${refused.length === 1 ? 'its importer' : 'its importers'} ${refused.map((d) => `\`${d.importer}\` (add \`${d.fix}\` to \`in:\`)`).join(', ')} ${refused.length === 1 ? 'is' : 'are'} neither reached by a \`## Surface\` \`in:\` glob nor named in the Boundary's \`Out:\` clause. Add the named glob to \`in:\`, or name the importer (or its directory) in the Boundary's \`Out:\` clause to exclude it deliberately (a \`## Surface\` \`out:\` glob is not that statement — it claims the directory is untouched, which a forced call-site edit contradicts). Call \`task_issue_surface\` with the draft Issue text in its \`body\` field to report every importer and its decision.`
     )
   }
-  return { status: errors.length > 0 ? 'fail' : 'pass', errors }
+  return { status: errors.length > 0 ? 'fail' : 'pass', errors, ...(warnings.length > 0 ? { warnings } : {}) }
 }
 /** One registered check whose declared file scope covers a pinned file, and the scope entry that does. */
 export type PinnedFileCheck = { check: string; covers: string }
