@@ -402,8 +402,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     }
   })
 
-  test('the summary version is 6', () => {
-    expect(SUMMARY_VERSION).toBe(6)
+  test('the summary version is 7', () => {
+    expect(SUMMARY_VERSION).toBe(7)
   })
 })
 
@@ -720,6 +720,48 @@ describe('summarizeRun: rounds', () => {
         bySeat: { security: { total: 1, blocking: 0 } }
       }
     })
+  })
+
+  test('a round lists one finding category per counted finding, unknown where missing or unrecorded', () => {
+    const r1 = round(1, 110, 170)
+    const both = event(
+      E.reviewVerdicts,
+      120,
+      {
+        [A.seats]: ['code-reviewer', 'security'],
+        [A.verdicts]: ['changes_requested', 'approve'],
+        [A.findingSeverities]: ['Important', 'Important', 'Minor'],
+        [A.findingSeats]: ['code-reviewer', 'code-reviewer', 'security'],
+        [A.findingCategories]: ['correctness', '', 'security']
+      },
+      'event',
+      r1.spanId
+    )
+    const again = event(
+      E.reviewVerdicts,
+      150,
+      {
+        [A.seats]: ['code-reviewer'],
+        [A.verdicts]: ['approve'],
+        [A.findingSeverities]: [],
+        [A.findingSeats]: []
+      },
+      'event',
+      r1.spanId
+    )
+    // The code-reviewer's findings are replaced by its later verdict; only the security finding is counted.
+    const replaced = summarizeRun([...baseRun(), r1, both, again])?.roundSummaries[0]
+    expect(replaced?.findingCategories).toEqual({ known: true, value: ['security'] })
+    const kept = summarizeRun([...baseRun(), r1, both])?.roundSummaries[0]
+    expect(kept?.findingCategories).toEqual({ known: true, value: ['correctness', 'unknown', 'security'] })
+    const none = event(
+      E.reviewVerdicts,
+      120,
+      { [A.seats]: ['security'], [A.verdicts]: ['approve'] },
+      'event',
+      r1.spanId
+    )
+    expect(summarizeRun([...baseRun(), r1, none])?.roundSummaries[0]?.findingCategories?.known).toBe(false)
   })
 
   test('a round with nothing recorded reads unknown figure by figure', () => {
