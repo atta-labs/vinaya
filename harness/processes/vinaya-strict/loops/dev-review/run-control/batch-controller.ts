@@ -1050,7 +1050,13 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
           'The batch starts the task again by itself once this Issue, the default branch or the main checkout changes.'
         ].join('\n')
         const url = deps.postIssueComment(task.issue, pauseMarker('escalation'), body)
-        refusal = noteStartRefusal(deps.runtimeDir, scope, task.id, { commentUrl: url || 'posted' }) ?? refusal
+        // A post that names no comment id cannot be read back: the batch's own clock stands for its creation time.
+        const named = /#issuecomment-\d+/.test(url)
+        refusal =
+          noteStartRefusal(deps.runtimeDir, scope, task.id, {
+            commentUrl: url || 'posted',
+            ...(named ? {} : { commentCreatedAt: nowDate().toISOString() })
+          }) ?? refusal
       } catch (error) {
         log(
           `task ${task.id}: the start refusal comment could not be posted: ${error instanceof Error ? error.message : String(error)}`

@@ -62,6 +62,8 @@ const DEV_REVIEW_LOOP_REVIEWER_DISPATCH_PATH =
   'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.ts'
 const DEV_REVIEW_LOOP_PUBLICATION_PATH =
   'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts'
+const DEV_REVIEW_BATCH_CONTROLLER_PATH =
+  'harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts'
 const DEV_REVIEW_LOOP_PAUSE_RESUME_PATH =
   'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts'
 const DEV_REVIEW_LOOP_JOURNAL_HISTORY_PATH =
@@ -1115,7 +1117,8 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   forge: [OUTSIDE_LOG_PATH, FORGE_WRITE_PATH],
   // A person asked and their answer: the escalation record writer's `log.person.asked` and the escalation resolver's
   // `log.person.answered`, through the outside-log writer; the earlier `handoff` lines are never written for them.
-  person: [OUTSIDE_LOG_PATH, DEV_REVIEW_LOOP_PAUSE_RESUME_PATH]
+  // The batch controller asks a person about a start it holds for a change and records the answer when the task starts.
+  person: [OUTSIDE_LOG_PATH, DEV_REVIEW_LOOP_PAUSE_RESUME_PATH, DEV_REVIEW_BATCH_CONTROLLER_PATH]
 }
 
 /** The writer functions of the outside-log module, by the subject each writes; naming one anywhere but its import is a write of that subject. */
@@ -1394,7 +1397,11 @@ describe('log-callers — agents and usage are written through the run handle, o
       expect(SUBJECT_OWNERS[subject]).toContain(OUTSIDE_LOG_PATH)
     expect(SUBJECT_OWNERS.action).toEqual([OUTSIDE_LOG_PATH, EFFECTS_PATH])
     expect(SUBJECT_OWNERS.forge).toEqual([OUTSIDE_LOG_PATH, FORGE_WRITE_PATH])
-    expect(SUBJECT_OWNERS.person).toEqual([OUTSIDE_LOG_PATH, DEV_REVIEW_LOOP_PAUSE_RESUME_PATH])
+    expect(SUBJECT_OWNERS.person).toEqual([
+      OUTSIDE_LOG_PATH,
+      DEV_REVIEW_LOOP_PAUSE_RESUME_PATH,
+      DEV_REVIEW_BATCH_CONTROLLER_PATH
+    ])
   })
 
   it('names the custom-event writer as the one owner of the custom subject, and an owner of the command subject', () => {

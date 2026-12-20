@@ -1638,6 +1638,22 @@ describe('a refused batch start', () => {
     expect(told.comments).toHaveLength(1)
   })
 
+  test('a post that names no comment id counts the Issue update time from the batch clock, so the task can still start', async () => {
+    const { told, extra } = telling()
+    const post = extra.postIssueComment
+    extra.postIssueComment = (issue, marker, body) => {
+      post?.(issue, marker, body)
+      return ''
+    }
+    const { state, controller } = heldBatch('claude', () => exited('write gate refused'), extra)
+    await controller.tick()
+    expect(told.reads).toBe(0)
+    state.updatedAt = '2026-12-21T00:00:00.000Z'
+    await controller.tick()
+    expect(state.calls).toBe(2)
+    expect(told.comments).toHaveLength(1)
+  })
+
   test('a rate limit refusal posts nothing, asks nobody and shows no pause', async () => {
     const { told, extra } = telling()
     const { controller } = heldBatch('claude', () => refused('infrastructure', 'gh: API rate limit exceeded'), extra)

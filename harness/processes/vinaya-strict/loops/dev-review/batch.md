@@ -189,10 +189,14 @@ one record per task beside its dispatch claim, at `control/start-refused-<task>.
 in this host's batch records, so a restarted batch process holds the task the same
 way. The record names the class of the refusal, that attempt's own message, when it
 was refused, and either the time the task may start again or the inputs read when
-it was refused. A tick that reads a held task ready calls the start handler zero
-times for it, makes no code host request beyond the snapshot's own, and reports no
-dispatch outcome for it, so a tick whose only start was held counts as dispatching
-nothing and the code host wait grows as it does when nothing changes. A start
+it was refused. A tick that reads a task held for a time (a rate limit, an
+unreachable code host, a timeout or a thrown start error) ready calls the start
+handler zero times for it, makes no code host request beyond the snapshot's own,
+and reports no dispatch outcome for it, so a tick whose only start was held counts
+as dispatching nothing and the code host wait grows as it does when nothing
+changes. A task held for a change reads paused instead and starts nothing; the
+batch's summary changes once, when it first reads paused, and the wait grows
+from then on as it does for any unchanged read. A start
 that succeeds removes the record, and so does a task that is merged, cancelled,
 running, published or paused by a loop.
 
