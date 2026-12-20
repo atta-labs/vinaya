@@ -36,7 +36,8 @@ import {
   type TaskInput
 } from '../executing/actions'
 import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
-import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
+import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason, toolJudgedEvent } from '../executing/log-events'
+import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-tools-context'
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
 import { pauseCauseOf } from '../executing/pause-cause'
@@ -101,7 +102,7 @@ describe('the log inventory', () => {
     ])
   })
 
-  test('the deferred rows are exactly handoff resolved and the judged tool, with their exact deferral reasons', () => {
+  test('the one deferred row is handoff resolved, with its exact deferral reason; the judged tool is produced by the runner', () => {
     const deferred = LOG_INVENTORY.flatMap((row) => (row.status === 'deferred' ? [row] : []))
     expect(deferred).toEqual([
       {
@@ -110,15 +111,50 @@ describe('the log inventory', () => {
         status: 'deferred',
         reason:
           'deferred: produced once a ruling on a handed-off pause is consumed and the run continues from it; the handoff only raises the pause'
-      },
-      {
-        family: 'dev_review_loop',
-        events: ['tool_judged'],
-        status: 'deferred',
-        reason:
-          'deferred: produced once the Engine records each tool call a check judged; the Log contract names the event and converts it, and no step writes it yet'
       }
     ])
+    expect(rowsFor('dev_review_loop', 'tool_judged').map((row) => row.status)).toEqual(['produced'])
+  })
+
+  describe('toolJudgedEvent', () => {
+    const declared = DEVELOPER_TOOL_GATES.publish_changes ?? []
+    const event = (outcome: Parameters<typeof toolJudgedEvent>[3], tool = 'publish_changes', gates = declared) =>
+      toolJudgedEvent('loop-1', 2, tool, outcome, gates) as unknown as Record<string, unknown>
+
+    test('an accepted publish names every declared gate and no refusal', () => {
+      const judged = event({ ok: true })
+      expect(judged).toEqual({
+        kind: 'dev_review_loop',
+        payload: {},
+        loop_id: 'loop-1',
+        event: 'tool_judged',
+        round: 2,
+        tool: 'publish_changes',
+        judged_by: ['commit-header', 'publication-preconditions']
+      })
+      expect('refused_by' in judged || 'refusal_reason' in judged).toBe(false)
+    })
+
+    test('a commit-header refusal names the gates up to commit-header plus the check and its reason', () => {
+      expect(event({ ok: false, check: 'commit-header', reason: 'too-long' })).toMatchObject({
+        judged_by: ['commit-header'],
+        refused_by: 'commit-header',
+        refusal_reason: 'too-long'
+      })
+      expect(event({ ok: false, check: 'publication-preconditions' })).toMatchObject({
+        judged_by: ['commit-header', 'publication-preconditions'],
+        refused_by: 'publication-preconditions'
+      })
+      expect('refusal_reason' in event({ ok: false, check: 'publication-preconditions' })).toBe(false)
+    })
+
+    test('an undeclared tool-input refusal names tool-input alone, and a gate-less tool accepted names none', () => {
+      expect(event({ ok: false, check: 'tool-input' }, 'publish_changes')).toMatchObject({
+        judged_by: ['tool-input'],
+        refused_by: 'tool-input'
+      })
+      expect(event({ ok: true }, 'run_checks', DEVELOPER_TOOL_GATES.run_checks ?? [])).toMatchObject({ judged_by: [] })
+    })
   })
 
   test('the handoff rows and the infrastructure-retry row are produced by the handoff function', () => {

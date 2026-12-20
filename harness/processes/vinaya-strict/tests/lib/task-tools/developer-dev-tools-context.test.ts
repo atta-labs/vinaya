@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  DEVELOPER_TOOL_GATES,
   type DeveloperDevToolDeps,
   createDeveloperDevToolContext
 } from '@harness/workflow/loops/dev-review/actions/developer-dev-tools-context.js'
@@ -417,5 +418,29 @@ describe('read-only tools pass through', () => {
     const res = await ctx.runChecks()
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.error.check).toBe('run_checks')
+  })
+})
+
+describe('the declared gates of each tool', () => {
+  it('every gate a refusal of the tool names is in its declared list, in the order the tool runs them', async () => {
+    const ctx = createDeveloperDevToolContext(
+      deps({
+        validatePrBody: () => ({ ok: false, reason: 'bad body' }),
+        readPublicationCheckInput: () => ({ ...PASSING_PRECHECK, worktreeBranch: 'some-other-branch' })
+      })
+    )
+    const checkOf = (res: { ok: boolean; error?: { check: string } }): string =>
+      res.ok ? '' : (res.error?.check ?? '')
+    const header = checkOf(await ctx.publishChanges('not a conventional header'))
+    const preconditions = checkOf(await ctx.publishChanges('Fix(cli): a valid header'))
+    const open = checkOf(await ctx.openPullRequest('t', 'body'))
+    const update = checkOf(await ctx.updatePullRequestBody('body'))
+    expect(DEVELOPER_TOOL_GATES.publish_changes).toEqual([header, preconditions])
+    expect(DEVELOPER_TOOL_GATES.open_pull_request).toEqual([open])
+    expect(DEVELOPER_TOOL_GATES.update_pull_request_body).toEqual([update])
+  })
+  it('a tool that runs no gate declares none', () => {
+    for (const tool of ['refresh_evidence', 'read_pull_request', 'run_checks', 'fetch_documentation'])
+      expect(DEVELOPER_TOOL_GATES[tool]).toBeUndefined()
   })
 })

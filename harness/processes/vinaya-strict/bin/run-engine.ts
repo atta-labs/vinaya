@@ -115,7 +115,8 @@ import {
   type LegOutcome,
   type NodeLifecycle
 } from '@harness/kernel/log/client/translate'
-import { createVinayaLogProducers, handoffHaltReason, STEP_FAILED } from '../executing/log-events'
+import { createVinayaLogProducers, handoffHaltReason, STEP_FAILED, toolJudgedEvent } from '../executing/log-events'
+import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-tools-context.js'
 import { readUnconsumedSendBack } from '../loops/dev-review/review-gate-input'
 import { registeredSeatNames } from '../executing/seat-names'
 import {
@@ -2346,16 +2347,13 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             ? {
                 observe: (observation) => {
                   const taskInput = options.taskInput
-                  try {
-                    appendRefusalReceipt(
-                      refusalLedgerPath(taskInput.runtimeDir, taskInput.issueNumber),
-                      refusalReceiptOf(observation, taskInput.reviewRound())
-                    )
-                  } catch (err) {
-                    narrate(
-                      `could not store a ${observation.tool} outcome receipt: ${err instanceof Error ? err.message : String(err)}`
-                    )
-                  }
+                  recordDeveloperOutcome(observation, {
+                    ledgerPath: refusalLedgerPath(taskInput.runtimeDir, taskInput.issueNumber),
+                    round: taskInput.reviewRound(),
+                    loopId: options.loopId,
+                    log: (event) => sinkLog(event),
+                    narrate
+                  })
                 }
               }
             : {}),
@@ -3371,6 +3369,43 @@ export function readNonScopeContinuation(
       `resolution ${resolution.escalationId} authenticates from ruling ${resolution.authenticatedFrom}, but no single principal ruling comment carries that identity`
     )
   return isScopeRulingKind(kind) ? null : { rulingId: resolution.authenticatedFrom, kind }
+}
+
+/**
+ * Stores one Developer tool outcome in the refusal ledger, then writes its `tool_judged` event through the run's Log
+ * sink. Each write is caught and narrated apart from the other: a failed event never fails, retries or delays the call,
+ * and the ledger line is the one written without it.
+ */
+export function recordDeveloperOutcome(
+  observation: Pick<DevToolOutcomeObservation, 'callId' | 'tool' | 'outcome'>,
+  deps: {
+    ledgerPath: string
+    round: number
+    loopId: string
+    log: (event: ReturnType<typeof toolJudgedEvent>) => void
+    narrate: (line: string) => void
+  }
+): void {
+  const failure = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+  try {
+    appendRefusalReceipt(deps.ledgerPath, refusalReceiptOf(observation, deps.round))
+  } catch (err) {
+    deps.narrate(`could not store a ${observation.tool} outcome receipt: ${failure(err)}`)
+  }
+  try {
+    const { outcome } = observation
+    deps.log(
+      toolJudgedEvent(
+        deps.loopId,
+        deps.round,
+        observation.tool,
+        outcome.ok ? { ok: true } : { ok: false, check: outcome.check, reason: outcome.reason },
+        DEVELOPER_TOOL_GATES[observation.tool] ?? []
+      )
+    )
+  } catch (err) {
+    deps.narrate(`could not write a ${observation.tool} tool_judged event: ${failure(err)}`)
+  }
 }
 
 /** The ledger receipt of one Developer tool outcome, with the refusal's reason next to its check when it named one. */

@@ -19,6 +19,7 @@ import {
   createStageNarrator,
   prBodyRefusalCode,
   readResumeRulingKind,
+  recordDeveloperOutcome,
   refusalReceiptOf,
   stageOfPause,
   V2_NODE_STAGES
@@ -4157,6 +4158,74 @@ describe('the Developer refusal ledger stores each refusal reason', () => {
       1
     )
     expect('reason' in noReason).toBe(false)
+  })
+
+  describe('each observed Developer call writes one judged event', () => {
+    const refused = {
+      callId: 'j1',
+      tool: 'publish_changes',
+      outcome: {
+        ok: false as const,
+        errorClass: 'policy_refusal' as const,
+        check: 'commit-header',
+        retryDisposition: 'same_attempt' as const,
+        reason: 'too-long'
+      }
+    }
+    const run = (log: (event: unknown) => void, observation: Parameters<typeof recordDeveloperOutcome>[0]) => {
+      const path = ledger()
+      const narrated: string[] = []
+      recordDeveloperOutcome(observation, {
+        ledgerPath: path,
+        round: 3,
+        loopId: 'loop-j',
+        log,
+        narrate: (line) => narrated.push(line)
+      })
+      return { path, narrated }
+    }
+
+    test('a refused call writes its round, tool, judging checks, refusing check and reason once', () => {
+      const events: unknown[] = []
+      run((event) => events.push(event), refused)
+      expect(events).toEqual([
+        {
+          kind: 'dev_review_loop',
+          payload: {},
+          loop_id: 'loop-j',
+          event: 'tool_judged',
+          round: 3,
+          tool: 'publish_changes',
+          judged_by: ['commit-header'],
+          refused_by: 'commit-header',
+          refusal_reason: 'too-long'
+        }
+      ])
+    })
+
+    test('an accepted call writes every declared gate and no refusal', () => {
+      const events: unknown[] = []
+      run((event) => events.push(event), { callId: 'j2', tool: 'publish_changes', outcome: { ok: true } })
+      expect(events).toEqual([
+        expect.objectContaining({
+          event: 'tool_judged',
+          tool: 'publish_changes',
+          judged_by: ['commit-header', 'publication-preconditions']
+        })
+      ])
+      expect('refused_by' in (events[0] as object)).toBe(false)
+    })
+
+    test('a sink that throws is narrated and leaves the ledger line the same as without the event', () => {
+      const withSink = run(() => {
+        throw new Error('sink down')
+      }, refused)
+      const withoutEvent = run(() => {}, refused)
+      expect(withSink.narrated).toEqual(['could not write a publish_changes tool_judged event: sink down'])
+      expect(withoutEvent.narrated).toEqual([])
+      expect(readRefusalReceipts(withSink.path)).toEqual(readRefusalReceipts(withoutEvent.path))
+      expect(readRefusalReceipts(withSink.path)).toHaveLength(1)
+    })
   })
 
   test('a body refusal takes the group of its first failing error, else other', () => {
