@@ -79,6 +79,23 @@ describe('the kernel configuration schema', () => {
   })
 })
 
+describe('the findings thresholds', () => {
+  test('positive numbers are accepted and an absent key is accepted', () => {
+    expect(issues({ findings: { minRuns: 2, count: 2, rounds: 4, minutes: 90.5 } })).toEqual([])
+    expect(issues({ findings: {} })).toEqual([])
+    expect(issues({})).toEqual([])
+    expect(schema.parse({}).findings).toBeUndefined()
+  })
+
+  test('a zero, negative or non-numeric threshold is refused', () => {
+    expect(issues({ findings: { minRuns: 0 } })).not.toEqual([])
+    expect(issues({ findings: { count: -1 } })).not.toEqual([])
+    expect(issues({ findings: { rounds: '5' } })).not.toEqual([])
+    expect(issues({ findings: { minutes: Number.NaN } })).not.toEqual([])
+    expect(issues({ findings: { other: 1 } })).not.toEqual([])
+  })
+})
+
 describe('the kernel configuration resolvers', () => {
   test('runtimeDir and logs resolve from the working tree, and an unattended read only when the default branch agrees', () => {
     expect(resolveRuntimeDirSetting(null)).toBeNull()

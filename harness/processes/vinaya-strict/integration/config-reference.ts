@@ -1064,6 +1064,16 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     }
   }
 }`
+  },
+  {
+    key: 'findings',
+    type: 'object (optional)',
+    semantics: [
+      'The thresholds `vinaya findings` judges counts against. Each field is optional and must be a positive number; zero, a negative number or a non-number is refused when the configuration loads, naming the field.',
+      '`minRuns` is the fewest runs the filters must keep before any finding is returned (5 when absent). `count` is how many occurrences a repeated refusal, pause, ruling, check not passing or finding category needs (3 when absent). `rounds` is the round count above which a task is over (5 when absent). `minutes` is the total run minutes above which a task is over (120 when absent).',
+      'Read from the working tree by the command, which only reads and never writes the configuration.'
+    ],
+    example: `{ "findings": { "minRuns": 10, "count": 5, "rounds": 6, "minutes": 180 } }`
   }
 ] as const
 

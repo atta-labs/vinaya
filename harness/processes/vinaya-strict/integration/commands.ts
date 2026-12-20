@@ -315,6 +315,31 @@ export const COMMANDS: readonly Command[] = [
     status: 'shipped'
   },
   {
+    name: 'findings',
+    needs: [],
+    description:
+      "Print the findings observed in this repository's run summaries, each with its denominator and the runs behind it, then what was read to find them; read-only",
+    flags: [
+      { flag: '--json', description: 'Print the findings, thresholds and coverage as one JSON document' },
+      { flag: '--project <name>', description: 'Keep runs that name this project' },
+      { flag: '--process-version <version>', description: 'Keep runs of this process version' },
+      { flag: '--model <model>', description: 'Keep runs where any seat used this model' },
+      { flag: '--host <host>', description: 'Keep runs started on this host' },
+      { flag: '--tranche <name>', description: 'Keep runs of this tranche' },
+      { flag: '--since <date>', description: 'Keep runs started at or after this date or time' },
+      {
+        flag: '--until <date>',
+        description: 'Keep runs started at or before this date or time; a date alone means the whole day'
+      }
+    ],
+    details: [
+      "Collects from the Log's local copy and, when `logs.otlp.url` is set, from the Log server (read with `logs.readHeaders`) through the statistics layer, then computes the findings. Every finding is observed, never a diagnosis.",
+      "Read only: it never runs the forge facts sync and never writes an Issue, a comment, a Log event or a repository file; the only file it writes is the statistics layer's local summary store. The `findings` key of `vinaya.config.json` sets the thresholds.",
+      'The coverage report names each source read, a source that could not be read and why, and the time range covered.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'doctrine',
     needs: [],
     description:
