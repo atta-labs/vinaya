@@ -67,7 +67,7 @@ Different options are refused with the live batch ID.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_dependency'; unmerged: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_conflict'; siblings: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_capacity'; inUse: number; capacity: number } -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee; startRefused?: true } -->
 The eligibility decision reads one snapshot of the batch's tasks, their pull
 requests and their runs, and gives every task exactly one disposition: ready,
 running, waiting on a dependency, waiting on a conflict, waiting for capacity,
@@ -189,12 +189,52 @@ one record per task beside its dispatch claim, at `control/start-refused-<task>.
 in this host's batch records, so a restarted batch process holds the task the same
 way. The record names the class of the refusal, that attempt's own message, when it
 was refused, and either the time the task may start again or the inputs read when
-it was refused. A tick that reads a held task ready calls the start handler zero
-times for it, makes no code host request beyond the snapshot's own, and reports no
-dispatch outcome for it, so a tick whose only start was held counts as dispatching
-nothing and the code host wait grows as it does when nothing changes. The task
-still reads ready in the batch's summary. A start that succeeds removes the
-record, and so does a task that is merged, cancelled, running, published or paused.
+it was refused. A tick that reads a task held for a time (a rate limit, an
+unreachable code host, a timeout or a thrown start error) ready calls the start
+handler zero times for it, makes no code host request beyond the snapshot's own,
+and reports no dispatch outcome for it, so a tick whose only start was held counts
+as dispatching nothing and the code host wait grows as it does when nothing
+changes. A task held for a change reads paused instead and starts nothing; the
+batch's summary changes once, when it first reads paused, and the wait grows
+from then on as it does for any unchanged read. A start
+that succeeds removes the record, and so does a task that is merged, cancelled,
+running, published or paused by a loop.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!startRefusalInputsChanged(refusal, refusal.inputs, current)) { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const commentPending = refusal.commentUrl !== undefined && refusal.commentCreatedAt === undefined -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const url = deps.postIssueComment(task.issue, pauseMarker('escalation'), body) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:why: 'start_refused', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind === 'paused' && disposition.startRefused) return [] -->
+A refusal that needs a change is also a pause a person sees, from the tick that
+records it. The snapshot reads the record and, while none of its inputs changed,
+gives the task a pause with the reason `escalation`, the refusal's message as one
+sanitized line, and the Principal as the one who must act, marked as a held start
+refusal. `vinaya batch status` shows it in its table and its JSON rows as it shows
+a loop's pause. A rate limit, an unreachable code host, a timeout and a thrown
+start error show no pause: they wait for a time, not for a person. The batch does
+not end on a held start refusal. It goes on starting, merging and completing its
+other tasks, and while only such pauses are left it keeps reading, so it starts
+the task on the first tick that reads a changed input. The loop's own pause
+still ends the batch as before.
+
+The batch tells a person once per refusal. It posts one comment on the task's
+Issue carrying the marker a loop's `escalation` pause posts, naming the refusal
+and saying the batch starts the task again by itself once the Issue, the default
+branch or the main checkout changes, and it records one question to a person in
+the Log, of kind `authority`, why `start_refused`, decision `fix`, keyed by the
+batch, the task and the refusal's fingerprint. What was done is kept in the
+refusal record, so a later tick or a restarted process repeats nothing: a refusal
+read again with the same message keeps its comment and its question. A comment
+that fails to post, or whose creation time cannot be read, is one log line and is
+tried again on a later tick; the batch keeps running. The comment moves the
+Issue's update time, so right after it is posted the batch reads that comment's
+creation time once from the code host's REST API and keeps it in the record. The
+Issue counts as changed only when its update time is later than both the one read
+at the refusal and that creation time; until the creation time is read, the
+Issue's update time counts for nothing, while the default branch and the checkout
+still do. When a later start of the task succeeds, the batch records the
+question's answer `started` and the task no longer reads paused. The same holds
+for a batch on Claude Code and one on Codex.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (source === 'thrown') return 'backoff' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (kind === 'timeout' || isGitHubConnectionFailure(new Error(message))) return 'backoff' -->
@@ -271,7 +311,9 @@ launches nothing when a run is already there.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const BATCH_EXIT = { merged: 0, failed: 1, paused: 3, cancelled: 4 } as const -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (kinds.some((kind) => kind === 'ready' || kind === 'running' || kind === 'published')) return null -->
-The batch ends when no task is ready, running or published. It exits 0 when
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (decisions.some(({ disposition }) => disposition.kind === 'paused' && disposition.startRefused)) return null -->
+The batch ends when no task is ready, running, published or paused on a held start
+refusal. It exits 0 when
 every task is merged, 3 when any task is paused (a task waiting behind a paused
 sibling counts), and 4 when none is paused and any is cancelled. A batch that
 cannot move for any other reason exits 1 and names the tasks it is stuck on.
@@ -377,8 +419,9 @@ it merged.
 The batch is completed only when every task's pull request reads merged on the
 code host or the task is cancelled. A task is cancelled when its pause was
 resolved as cancel or its Issue was closed as not planned; the completed record
-names which. A published task, a task ready to merge, a paused task and an Issue
-closed as completed with no merged pull request never count as done.
+names which. A published task, a task ready to merge, a paused task (a held start
+refusal included) and an Issue closed as completed with no merged pull request
+never count as done.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'task', file: 'completed.json' }) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:wallTimeMs: Math.max(0, completedAt.getTime() - Date.parse(batch.createdAt)), -->
@@ -460,7 +503,8 @@ the batch record. The table shows each task and Issue, the agent and model it
 runs on (the batch's own until the task starts, so a task whose Issue names
 another agent shows the batch's until it starts; `default` when the agent's own
 configured default applies), its disposition, its reason when known, and the
-Principal or Operator when a pause needs someone to act. Use `--json` to read
+Principal or Operator when a pause needs someone to act; a start the batch holds
+for a change shows as paused for the Principal with the refusal as its reason. Use `--json` to read
 the same rows as an array. A live batch uses the
 controller's snapshot of local runs and the code host. A completed batch
 uses the saved outcomes.

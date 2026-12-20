@@ -7,6 +7,7 @@ import {
   type BatchControllerDeps,
   createBatchController,
   chooseTaskLaunch,
+  classifyEnding,
   classifyStartRefusal,
   createBatchStartHandler,
   LaunchChoiceRefused,
@@ -27,6 +28,7 @@ import { NO_RUN } from './batch-eligibility'
 import type { BatchRunReading } from './batch-eligibility'
 import { type BatchRecord, dispatchClaimPath, readDispatchClaim, readStartRefusal, recordBatch } from './batch-record'
 import type { LaunchOptions, StartRecord, TaskStartDeps } from './start'
+import { pauseMarker } from '../standalone/dev-review-loop/pause-resume.js'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'published-plan'
@@ -1516,7 +1518,204 @@ describe('a refused batch start', () => {
     state = held.state
     await held.controller.run(stop.signal)
     expect(held.state.calls).toBe(1)
-    expect(held.state.readAt.map((at) => (at - T0) / 1000)).toEqual([0, 30, 90, 210])
+    expect(held.state.readAt.map((at) => (at - T0) / 1000)).toEqual([0, 30, 60, 120])
+  })
+
+  /** What a person is told about a held refusal, recorded by fakes: nothing reaches the code host or the Log. */
+  function telling() {
+    const told = {
+      comments: [] as { issue: number; marker: string; body: string }[],
+      asked: [] as { key: string; kind: string; why?: string; decision?: string }[],
+      answered: [] as { spanId: string; answer?: string; by: string }[],
+      lines: [] as string[],
+      postFailures: 0,
+      readFailures: 0,
+      createdAt: '2026-12-20T00:00:05.000Z',
+      reads: 0
+    }
+    const extra: Partial<BatchControllerDeps> = {
+      log: (line) => told.lines.push(line),
+      postIssueComment: (issue, marker, body) => {
+        if (told.postFailures > 0) {
+          told.postFailures -= 1
+          throw new Error('gh: could not post')
+        }
+        told.comments.push({ issue, marker, body })
+        return `https://github.com/acme/widgets/issues/${issue}#issuecomment-${900 + told.comments.length}`
+      },
+      readCommentCreatedAt: async () => {
+        told.reads += 1
+        if (told.readFailures > 0) {
+          told.readFailures -= 1
+          throw new Error('gh: could not read')
+        }
+        return told.createdAt
+      },
+      askPerson: (record) => told.asked.push(record),
+      answerPerson: (record) => told.answered.push(record)
+    }
+    return { told, extra }
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`a held refusal on ${agent} is one pause comment and one question, then starts once the Issue changes past the comment`, async () => {
+      const { told, extra } = telling()
+      let answer: Start = exited('the Issue premises no longer hold\nmore stderr')
+      const { state, make, controller } = heldBatch(agent, () => answer, extra)
+      const scope = { batch: tranche, repo }
+      await controller.tick()
+      expect(told.comments).toHaveLength(1)
+      expect(told.comments[0]?.marker).toBe(pauseMarker('escalation'))
+      expect(told.comments[0]?.issue).toBe(101)
+      expect(told.comments[0]?.body).toContain('captured stderr: the Issue premises no longer hold more stderr')
+      expect(told.comments[0]?.body).toContain('starts the task again by itself')
+
+      let restarted = controller
+      for (let tick = 2; tick <= 11; tick += 1) {
+        state.clock += 30_000
+        if (tick === 6) restarted = make()
+        const { decisions, dispatched } = await restarted.tick()
+        expect(dispatched).toEqual([])
+        expect(decisions[0]?.disposition).toMatchObject({
+          kind: 'paused',
+          reason: 'escalation',
+          addressee: 'principal',
+          startRefused: true
+        })
+        expect(classifyEnding(decisions)).toBeNull()
+      }
+      expect(told.comments).toHaveLength(1)
+      expect(told.asked).toHaveLength(1)
+      expect(told.asked[0]).toMatchObject({ kind: 'authority', why: 'start_refused', decision: 'fix' })
+      expect(told.reads).toBe(1)
+      expect(state.calls).toBe(1)
+
+      // The Issue's update time the comment caused is no change.
+      state.updatedAt = told.createdAt
+      await restarted.tick()
+      expect(state.calls).toBe(1)
+      state.updatedAt = '2026-12-20T00:00:06.000Z'
+      answer = started
+      expect((await restarted.tick()).dispatched.map(({ outcome }) => outcome)).toEqual(['started'])
+      expect(state.calls).toBe(2)
+      expect(told.answered).toHaveLength(1)
+      expect(told.answered[0]).toMatchObject({ answer: 'started', by: 'batch' })
+      expect(readStartRefusal(runtimeDir, scope, '1')).toBeNull()
+      expect((await restarted.tick()).decisions[0]?.disposition.kind).not.toBe('paused')
+      expect(told.answered).toHaveLength(1)
+    })
+  }
+
+  test('a comment that fails to post is logged, does not end the batch, and is posted on the next tick', async () => {
+    const { told, extra } = telling()
+    told.postFailures = 1
+    const { controller } = heldBatch('claude', () => exited('write gate refused'), extra)
+    const first = await controller.tick()
+    expect(told.comments).toHaveLength(0)
+    expect(told.lines.filter((line) => line.includes('could not be posted'))).toHaveLength(1)
+    expect(told.asked).toHaveLength(1)
+    const second = await controller.tick()
+    expect(classifyEnding(second.decisions)).toBeNull()
+    expect(first.decisions).toHaveLength(1)
+    expect(told.comments).toHaveLength(1)
+    await controller.tick()
+    expect(told.comments).toHaveLength(1)
+    expect(told.asked).toHaveLength(1)
+  })
+
+  test('a failed read-back starts nothing until it succeeds, and the comment is never posted again', async () => {
+    const { told, extra } = telling()
+    told.readFailures = 1
+    const { state, controller } = heldBatch('claude', () => exited('write gate refused'), extra)
+    await controller.tick()
+    expect(told.lines.filter((line) => line.includes('creation time could not be read'))).toHaveLength(1)
+    state.updatedAt = '2026-12-21T00:00:00.000Z'
+    await controller.tick()
+    expect(state.calls).toBe(1)
+    expect(told.reads).toBe(2)
+    await controller.tick()
+    expect(state.calls).toBe(2)
+    expect(told.comments).toHaveLength(1)
+  })
+
+  test('a post that names no comment id counts the Issue update time from the batch clock, so the task can still start', async () => {
+    const { told, extra } = telling()
+    const post = extra.postIssueComment
+    extra.postIssueComment = (issue, marker, body) => {
+      post?.(issue, marker, body)
+      return ''
+    }
+    const { state, controller } = heldBatch('claude', () => exited('write gate refused'), extra)
+    await controller.tick()
+    expect(told.reads).toBe(0)
+    state.updatedAt = '2026-12-21T00:00:00.000Z'
+    await controller.tick()
+    expect(state.calls).toBe(2)
+    expect(told.comments).toHaveLength(1)
+  })
+
+  test('a rate limit refusal posts nothing, asks nobody and shows no pause', async () => {
+    const { told, extra } = telling()
+    const { controller } = heldBatch('claude', () => refused('infrastructure', 'gh: API rate limit exceeded'), extra)
+    await controller.tick()
+    const { decisions } = await controller.tick()
+    expect(decisions[0]?.disposition.kind).toBe('ready')
+    expect([told.comments.length, told.asked.length]).toEqual([0, 0])
+  })
+
+  test('a batch keeps starting and merging its other task while one is paused on a refusal, and ends merged', async () => {
+    const batch = recordBatch(runtimeDir, repo, { tranche, agent: 'claude', capacity: 2 }, [
+      { id: '1', issue: 101, dependsOn: [], conflictsWith: [] },
+      { id: '2', issue: 102, dependsOn: [], conflictsWith: [] }
+    ])
+    const { told, extra } = telling()
+    const world = {
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      merged: new Set<string>(),
+      one: exited('write gate refused')
+    }
+    const controller = createBatchController(batch, {
+      runtimeDir,
+      repo,
+      readForge: async (_, tasks) =>
+        new Map(
+          tasks.map((task) => [
+            task.id,
+            {
+              pullRequest: world.merged.has(task.id) ? 'merged' : 'none',
+              remoteBranch: false,
+              ...(task.id === '1' ? { issueUpdatedAt: world.updatedAt } : {})
+            }
+          ])
+        ) as Map<string, ForgeTaskReading>,
+      readOutsideMerged: async () => false,
+      readRun: () => NO_RUN,
+      launchedProcessAlive: () => false,
+      engineRunInFlight: () => false,
+      startHandler: async (input) => (new Set(['1']).has((input as { id: string }).id) ? world.one : started),
+      sleep: async () => {},
+      ...extra
+    })
+    const first = await controller.tick()
+    expect(first.dispatched.map(({ task, outcome }) => `${task} ${outcome}`).sort()).toEqual(['1 refused', '2 started'])
+    world.merged.add('2')
+    const second = await controller.tick()
+    expect(second.decisions.map(({ disposition }) => disposition.kind)).toEqual(['paused', 'merged'])
+    expect(classifyEnding(second.decisions)).toBeNull()
+    expect(second.completed).toBeNull()
+    world.updatedAt = '2026-12-20T00:00:06.000Z'
+    world.one = started
+    expect((await controller.tick()).dispatched.map(({ outcome }) => outcome)).toEqual(['started'])
+    world.merged.add('1')
+    const last = await controller.tick()
+    expect(last.completed).not.toBeNull()
+    expect(classifyEnding(last.decisions)).toBe('merged')
+  })
+
+  test('the classifier still ends a batch paused on a loop pause', () => {
+    const paused = { kind: 'paused', reason: 'escalation', addressee: 'principal' } as const
+    expect(classifyEnding([{ id: '1', disposition: paused }])).toBe('paused')
+    expect(classifyEnding([{ id: '1', disposition: { ...paused, startRefused: true } }])).toBeNull()
   })
 
   test('the classifier sorts a refusal by where it came from and its own text', () => {

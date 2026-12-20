@@ -19,6 +19,8 @@ export type BatchPauseReading = {
   reason: PauseReason
   detail?: string
   disposition: PauseDisposition
+  /** The batch's own held start refusal, not a loop pause: the batch starts the task again once an input changes. */
+  startRefused?: true
 }
 
 /**
@@ -65,7 +67,7 @@ export type TaskDisposition =
   | { kind: 'waiting_dependency'; unmerged: string[] }
   | { kind: 'waiting_conflict'; siblings: string[] }
   | { kind: 'waiting_capacity'; inUse: number; capacity: number }
-  | { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee }
+  | { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee; startRefused?: true }
   | { kind: 'published' }
   | { kind: 'merged' }
   | { kind: 'cancelled' }
@@ -113,7 +115,13 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
   if (isCancelled(task)) return { kind: 'cancelled' }
   const { pause, publishedRound, driverLive } = task.run
   if (pause) {
-    return { kind: 'paused', reason: pause.reason, detail: pause.detail, addressee: pauseAddressee(pause.disposition) }
+    return {
+      kind: 'paused',
+      reason: pause.reason,
+      detail: pause.detail,
+      addressee: pauseAddressee(pause.disposition),
+      ...(pause.startRefused ? { startRefused: true as const } : {})
+    }
   }
   if (publishedRound !== null) return { kind: 'published' }
   if (driverLive) return { kind: 'running' }
