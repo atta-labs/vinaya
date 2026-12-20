@@ -722,6 +722,48 @@ describe('summarizeRun: rounds', () => {
     })
   })
 
+  test('a round lists one finding category per counted finding, unknown where missing or unrecorded', () => {
+    const r1 = round(1, 110, 170)
+    const both = event(
+      E.reviewVerdicts,
+      120,
+      {
+        [A.seats]: ['code-reviewer', 'security'],
+        [A.verdicts]: ['changes_requested', 'approve'],
+        [A.findingSeverities]: ['Important', 'Important', 'Minor'],
+        [A.findingSeats]: ['code-reviewer', 'code-reviewer', 'security'],
+        [A.findingCategories]: ['correctness', '', 'security']
+      },
+      'event',
+      r1.spanId
+    )
+    const again = event(
+      E.reviewVerdicts,
+      150,
+      {
+        [A.seats]: ['code-reviewer'],
+        [A.verdicts]: ['approve'],
+        [A.findingSeverities]: [],
+        [A.findingSeats]: []
+      },
+      'event',
+      r1.spanId
+    )
+    // The code-reviewer's findings are replaced by its later verdict; only the security finding is counted.
+    const replaced = summarizeRun([...baseRun(), r1, both, again])?.roundSummaries[0]
+    expect(replaced?.findingCategories).toEqual({ known: true, value: ['security'] })
+    const kept = summarizeRun([...baseRun(), r1, both])?.roundSummaries[0]
+    expect(kept?.findingCategories).toEqual({ known: true, value: ['correctness', 'unknown', 'security'] })
+    const none = event(
+      E.reviewVerdicts,
+      120,
+      { [A.seats]: ['security'], [A.verdicts]: ['approve'] },
+      'event',
+      r1.spanId
+    )
+    expect(summarizeRun([...baseRun(), r1, none])?.roundSummaries[0]?.findingCategories?.known).toBe(false)
+  })
+
   test('a round with nothing recorded reads unknown figure by figure', () => {
     const only = event(E.roundStarted, 110, { [A.roundNumber]: 2 }, 'started')
     const two = summarizeRun([...baseRun(), only])?.roundSummaries[0]

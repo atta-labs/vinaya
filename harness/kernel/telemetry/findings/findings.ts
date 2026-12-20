@@ -42,7 +42,7 @@ export type FindingsThresholds = {
   readonly rulingTasks: number
   /** A check not passing needs this many not-passed results across runs. */
   readonly notPassed: number
-  /** A finding category needs this many findings listed across the kept runs. */
+  /** A finding category needs this many rounds listing it, in runs where two or more rounds list it. */
   readonly categoryFindings: number
   /** A task is over when one of its runs reached more rounds than this, or its runs together ran longer than `taskMinutes`. */
   readonly taskRounds: number
