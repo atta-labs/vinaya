@@ -180,21 +180,12 @@ function renderCoverage(coverage: CoverageReport): string {
   return lines.join('\n')
 }
 
-function sourcesOf(
-  place: StatsPlace,
-  collected: CollectReport | undefined,
-  serverNote: string | undefined,
-  localOnlyReason: string | undefined
-): SourceReport[] {
-  const sources: SourceReport[] = [
-    collected === undefined
-      ? { source: `local copy ${place.folder}`, state: 'not-read', why: localOnlyReason ?? 'it could not be collected' }
-      : { source: `local copy ${place.folder}`, state: 'read' }
-  ]
+function sourcesOf(place: StatsPlace, collected: CollectReport, serverNote: string | undefined): SourceReport[] {
+  const sources: SourceReport[] = [{ source: `local copy ${place.folder}`, state: 'read' }]
   if (place.server === undefined) return sources
   const label = `log server ${place.server.recordsUrl}`
   if (serverNote !== undefined) sources.push({ source: label, state: 'not-read', why: serverNote })
-  else if (collected?.server.state === 'failed')
+  else if (collected.server.state === 'failed')
     sources.push({ source: label, state: 'not-read', why: collected.server.message })
   else sources.push({ source: label, state: 'read' })
   return sources
@@ -232,11 +223,17 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
     if (place.server.readHeaders === undefined) {
       serverNote = 'logs.readHeaders is not set'
     } else {
-      server = {
-        recordsUrl: place.server.recordsUrl,
-        headers: resolveLogsHeaderValues(place.server.readHeaders, deps.env) ?? {},
-        fetch: deps.fetch,
-        credentialVariables: variableNames(place.server.readHeaders)
+      const names = variableNames(place.server.readHeaders)
+      const unset = names.filter((name) => (deps.env[name] ?? '') === '')
+      if (unset.length > 0) {
+        serverNote = `the variable ${unset.join(', ')} that holds the read credential is not set`
+      } else {
+        server = {
+          recordsUrl: place.server.recordsUrl,
+          headers: resolveLogsHeaderValues(place.server.readHeaders, deps.env) ?? {},
+          fetch: deps.fetch,
+          credentialVariables: names
+        }
       }
     }
   }
@@ -260,7 +257,7 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   const thresholds = thresholdsOf(deps.config())
   const result: FindingsResult = computeFindings(summaries, flags.filter, thresholds)
   const coverage: CoverageReport = {
-    sources: sourcesOf(place, collected, serverNote, undefined),
+    sources: sourcesOf(place, collected, serverNote),
     timeRange: { firstStart: result.coverage.firstStart, lastStart: result.coverage.lastStart },
     filter: flags.filter,
     runsRead: result.coverage.runsRead,

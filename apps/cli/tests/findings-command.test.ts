@@ -188,6 +188,18 @@ describe('vinaya findings', () => {
     for (const request of h.requests) expect(request.method === undefined || request.method === 'GET').toBe(true)
   })
 
+  test('an unset credential variable names the variable and sends no request', async () => {
+    const h = await harness([refused('a'), refused('b')], { env: {} })
+    expect(await runFindings([], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('not read: the variable READ_TOKEN that holds the read credential is not set')
+    expect(h.requests).toEqual([])
+  })
+
+  test('the command source reaches neither the forge sync nor a Log writer', async () => {
+    const source = await Bun.file(join(import.meta.dir, '..', 'src', 'commands', 'findings.ts')).text()
+    expect(source).not.toMatch(/syncForge|log-sdk\/forge|log-sdk\/writer|log-sdk\/sender|liveSweep/)
+  })
+
   test('an unknown flag and a missing or bad value exit 1 with the usage', async () => {
     for (const args of [['--nope'], ['--project'], ['--since', 'yesterday']]) {
       const h = await harness([])
