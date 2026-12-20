@@ -52,7 +52,7 @@ Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:kind: 'severe-run', -->
 
-- **Deterministic.** The same summaries, filter and thresholds return the same findings in the same order: kind, then count descending, then key.
+- **Deterministic.** The same summaries, filter and thresholds return the same findings in the same order: kind, then count descending, then key; severe runs, whose count mixes reverts, incidents and a security condition, order by key alone, and the verified causes of a finding are listed by name.
 
 ## Coverage
 

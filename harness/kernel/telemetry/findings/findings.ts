@@ -392,7 +392,8 @@ function causesOf(key: string, runs: readonly RunSummary[], keyOf: (entry: Pause
       else verified[entry.verifiedCause] = (verified[entry.verifiedCause] ?? 0) + 1
     }
   }
-  return { reported, verified, unverified }
+  const sorted = Object.fromEntries(Object.entries(verified).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+  return { reported, verified: sorted, unverified }
 }
 
 function keyedFindings(kept: readonly RunSummary[], spec: Spec): Finding[] {
@@ -539,7 +540,8 @@ const KIND_ORDER: readonly FindingKind[] = [
 function byOrder(a: Finding, b: Finding): number {
   const kind = KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
   if (kind !== 0) return kind
-  if (a.count !== b.count) return b.count - a.count
+  // A severe run's count mixes units (reverts, incidents, a security condition), so severe runs order by key alone.
+  if (a.kind !== 'severe-run' && a.count !== b.count) return b.count - a.count
   return a.key < b.key ? -1 : a.key > b.key ? 1 : 0
 }
 
