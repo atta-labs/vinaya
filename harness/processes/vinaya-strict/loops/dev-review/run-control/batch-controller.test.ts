@@ -18,6 +18,7 @@ import {
   type PreparedHandover,
   pullRequestStateOf,
   readRunOnThisHost,
+  REFUSED_START_COOLDOWN_MS,
   runBatchProcess
 } from './batch-controller'
 import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
@@ -142,6 +143,30 @@ function controllerFor(
 }
 
 describe('batch controller dispatch', () => {
+  test('a refused start is not tried again until its cooldown passes, then once', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }])
+    let calls = 0
+    let nowMs = Date.parse('2026-12-20T00:00:00.000Z')
+    const controller = controllerFor(batch, fx, {
+      now: () => new Date(nowMs),
+      startHandler: async () => {
+        calls += 1
+        return { ok: false as const, error: { kind: 'infrastructure' as const, message: 'write gate refused' } }
+      }
+    })
+    const first = await controller.tick()
+    expect(first.dispatched.map((outcome) => outcome.outcome)).toEqual(['refused'])
+    for (let tick = 0; tick < 5; tick += 1) {
+      nowMs += 30_000
+      expect((await controller.tick()).dispatched).toEqual([])
+    }
+    expect(calls).toBe(1)
+    nowMs = Date.parse('2026-12-20T00:00:00.000Z') + REFUSED_START_COOLDOWN_MS
+    expect((await controller.tick()).dispatched.map((outcome) => outcome.outcome)).toEqual(['refused'])
+    expect(calls).toBe(2)
+  })
+
   test('starts two independent tasks in parallel at capacity two, with a claim written before each launch', async () => {
     const fx = fixture()
     const batch = makeBatch([{ id: '1' }, { id: '2' }, { id: '3' }], 2, { model: 'test-model', effort: 'high' })

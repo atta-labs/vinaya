@@ -125,6 +125,13 @@ afresh (each task's pull request and whether its developer branch exists on the
 remote) and this host's run records asks the eligibility decision which tasks
 are ready, and starts each ready task in parallel.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const REFUSED_START_COOLDOWN_MS = 600_000 -->
+A task whose start was refused is not started again for ten minutes, however
+many ticks read it ready: one start check reads the code host many times, so a
+refusal retried on every tick would spend the account's GraphQL budget within
+the hour. The task reads ready with the time of its next try, and a start that
+succeeds clears the wait.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:codeHostWait = changed ? interval : Math.min(codeHostWait * 2, ceiling) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const CODE_HOST_WAIT_CEILING_MS = 300_000 -->
 The code host is not read on every tick. This host's run records are local files

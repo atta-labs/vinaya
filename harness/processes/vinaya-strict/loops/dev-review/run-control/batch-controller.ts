@@ -175,6 +175,12 @@ type BatchReadDeps = Pick<
 
 export const DEFAULT_TICK_INTERVAL_MS = 30_000
 
+/**
+ * How long a task whose start was refused waits before the batch starts it again. A start check reads the code host
+ * many times, so retrying a refusal on every tick spends the account's GraphQL budget within the hour.
+ */
+export const REFUSED_START_COOLDOWN_MS = 600_000
+
 /** The longest wait between two code host reads while nothing changes: five minutes. */
 const CODE_HOST_WAIT_CEILING_MS = 300_000
 
@@ -638,6 +644,9 @@ export type BatchController = {
 export function createBatchController(batch: BatchRecord, deps: BatchControllerDeps): BatchController {
   const scope = { batch: batch.tranche, repo: deps.repo }
   const inflight = new Map<string, Promise<DispatchOutcome>>()
+  const clockMs = () => (deps.now ?? (() => new Date()))().getTime()
+  /** The time before which a task whose start was refused is not started again. */
+  const refusedUntil = new Map<string, number>()
   const log = deps.log ?? (() => {})
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const batchLog = deps.batchLog
@@ -800,6 +809,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   }
 
   function refuseDispatch(task: BatchTask, category: TaskToolErrorKind, message: string): DispatchOutcome {
+    refusedUntil.set(task.id, clockMs() + REFUSED_START_COOLDOWN_MS)
     if (recording) {
       recordEvent(`refusal-${task.id}`, {
         // The same refusal on every tick is one record, not one per tick.
@@ -828,6 +838,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
       if (!result.ok) return refuseDispatch(task, result.error.kind, result.error.message)
+      refusedUntil.delete(task.id)
       if (!result.result.started) return { task: task.id, outcome: 'already_claimed' }
       recordDispatch(task, result.result.startedAt, result.result.requestId)
       return {
@@ -915,6 +926,11 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       decisions.flatMap(({ id, disposition }) => {
         const task = byId.get(id)
         if (disposition.kind !== 'ready' || !task || taken.has(id)) return []
+        const retryAt = refusedUntil.get(id)
+        if (retryAt !== undefined && clockMs() < retryAt) {
+          observe(task, 'ready', `start refused; next try at ${new Date(retryAt).toISOString()}`)
+          return []
+        }
         observe(task, 'ready', 'ready to dispatch')
         return [dispatch(task, true)]
       })
