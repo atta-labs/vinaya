@@ -392,8 +392,9 @@ security review passes that same head. A verdict counts for the head by the revi
 gate's own binding: its judged head is the head, or the judged head and the head
 carry the same own patch against the pull request's base branch, as when the head
 only merges the default branch into the task. A verdict on any other head counts
-for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling of any
-kind was posted after the newest approval.
+for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling was posted after the newest approval, except a ruling of kind `rerun`, `continue` or `answer`, which only resumes or answers the run and never holds a merge; every other kind, and an untyped or malformed ruling marker, does.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const OPERATIONAL_RULING_KINDS: readonly string[] = ['rerun', 'continue', 'answer'] -->
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:'--squash', '--match-head-commit', head], -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:deps.recordWrite({ action: 'pr merge', -->
