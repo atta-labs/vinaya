@@ -179,6 +179,47 @@ model per task), so claims, readiness, pause dispositions and liveness checks
 stay the one implementation every start shares. The batch never continues a
 paused task: the loop resumes a task itself after a ruling.
 
+### A refused start
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'control', file: `start-refused-${taskId}.json` }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (startIsHeld(task, checkoutDigest)) return [] -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:defaultBranchRef { name target { ... on Commit { oid } } } -->
+A refused start is tried again only after what refused it changes. The batch keeps
+one record per task beside its dispatch claim, at `control/start-refused-<task>.json`,
+in this host's batch records, so a restarted batch process holds the task the same
+way. The record names the class of the refusal, that attempt's own message, when it
+was refused, and either the time the task may start again or the inputs read when
+it was refused. A tick that reads a held task ready calls the start handler zero
+times for it, makes no code host request beyond the snapshot's own, and reports no
+dispatch outcome for it, so a tick whose only start was held counts as dispatching
+nothing and the code host wait grows as it does when nothing changes. The task
+still reads ready in the batch's summary. A start that succeeds removes the
+record, and so does a task that is merged, cancelled, running, published or paused.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (source === 'thrown') return 'backoff' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (kind === 'timeout' || isGitHubConnectionFailure(new Error(message))) return 'backoff' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const START_BACKOFF_FIRST_MS = 60_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const START_BACKOFF_CEILING_MS = 900_000 -->
+Each refused start is sorted by where it came from and that one attempt's own text
+and kind, never by the agent, so a batch on Claude Code and one on Codex hold the
+same way. A launch that exited reports only the error output that launch wrote,
+not the output of earlier launches of the same request.
+
+- A code host rate limit waits until the reset the code host reports, or five
+  minutes when no reset can be read.
+- A failure to reach the code host, a refusal of the `timeout` kind and an error
+  the start handler call threw wait one minute, doubling with each consecutive
+  such refusal, up to fifteen minutes.
+- Every other refusal needs a change: an Issue the write gate or its premises
+  refuse, a stale review record, uncommitted tracked changes in the main checkout,
+  a model the Issue names that the launch chooser refuses, and a launch that
+  exited for any other cause. The task starts again, once, on the first tick that
+  reads a change in any of three inputs: the task Issue's update time (a change
+  only when later), the default branch's commit, or a digest of
+  `git status --porcelain --untracked-files=no` in the main checkout. The first
+  two come from the snapshot's one request, which asks each Issue's update time
+  and the default branch's commit.
+
 ### Agent and model per task
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const choice = await deps.chooseLaunch?.(task) -->
@@ -319,7 +360,7 @@ branch's configuration.
 ## Continuation
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (merges.some(({ outcome }) => outcome.kind === 'merged' || outcome.kind === 'refused')) { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:dispatched.push(...(await dispatchReady(decisions, dispatched))) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:dispatched.push(...(await dispatchReady(decisions, dispatched, gathered))) -->
 A merge call can fail after its request was sent, so a tick that attempted a
 merge, whether the call reported merged or refused, takes a fresh snapshot
 afterwards and starts the tasks that read ready in it, within capacity. Only

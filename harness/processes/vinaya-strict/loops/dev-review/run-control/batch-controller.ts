@@ -17,7 +17,11 @@ import { parseRationaleFields } from '@harness/workflow/tools/task-contract/brie
 import { resolveModelFromRationale } from '@harness/workflow/tools/task-contract/dispatch-task'
 import { readIssueAgentAndModel } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
-import { isGitHubRateLimitError, rateLimitWaitMs } from '../standalone/dev-review-loop/round-assess.js'
+import {
+  isGitHubConnectionFailure,
+  isGitHubRateLimitError,
+  rateLimitWaitMs
+} from '../standalone/dev-review-loop/round-assess.js'
 import type { CallerContext } from '@harness/workflow/integration/server'
 import {
   type BatchDecision,
@@ -38,11 +42,15 @@ import {
   type BatchTask,
   type CancelCause,
   type CompletedTask,
+  clearStartRefusal,
   readBatchCompletion,
   readDispatchClaim,
+  readStartRefusal,
   recordBatchCompletion,
   recordBatchLogTransition,
-  recordDispatchClaim
+  recordDispatchClaim,
+  recordStartRefusal,
+  type StartRefusalInputs
 } from './batch-record'
 import { type AgentVendor, getProcessSnapshot } from '../dispatch/dispatch'
 import { isDriverPidAlive, readPauseState } from '../standalone/dev-review-loop/pause-resume.js'
@@ -94,6 +102,10 @@ export type ForgeTaskReading = {
   openPullRequest?: number | null
   /** The number of the task's merged pull request, when it has one. */
   mergedPullRequest?: number | null
+  /** The task Issue's update time, from the snapshot's one answer. Absent: the snapshot did not ask for the Issue. */
+  issueUpdatedAt?: string | null
+  /** The default branch's commit, from the snapshot's one answer. Absent: the snapshot did not read it. */
+  defaultBranchCommit?: string | null
 }
 
 export type BatchControllerDeps = {
@@ -125,6 +137,8 @@ export type BatchControllerDeps = {
   intervalMs?: number
   /** The reset (epoch seconds) the code host reported for its latest rate-limit refusal. Absent or null: unknown. */
   readRateLimitReset?: () => Promise<number | null>
+  /** A digest of the main checkout's uncommitted tracked changes, read on this host. Absent: it never differs. */
+  readCheckoutDigest?: () => string
   isPidAlive?: (pid: number) => boolean
   /** Whether a process a start claim of this task launched is still alive, by the claim's own identity check. Absent: read this host's start claims. */
   launchedProcessAlive?: (task: BatchTask, batch: BatchRecord) => boolean
@@ -178,6 +192,54 @@ export const DEFAULT_TICK_INTERVAL_MS = 30_000
 /** The longest wait between two code host reads while nothing changes: five minutes. */
 const CODE_HOST_WAIT_CEILING_MS = 300_000
 
+/** The first wait after a start refused because the code host could not be reached, timed out or threw: one minute. */
+export const START_BACKOFF_FIRST_MS = 60_000
+
+/** The longest such wait: fifteen minutes. */
+export const START_BACKOFF_CEILING_MS = 900_000
+
+/** A refusal of the model an Issue names: only an edit of that Issue clears it. */
+export class LaunchChoiceRefused extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'LaunchChoiceRefused'
+  }
+}
+
+/** Where a refused start came from: the chooser, the handler's returned refusal, or an error the handler call threw. */
+export type StartRefusalSource = 'chooser' | 'returned' | 'thrown'
+
+/** What a refused start waits for: the code host's rate limit reset, a doubling backoff, or a change of what refused it. */
+export type StartRefusalWait = 'rate_limit' | 'backoff' | 'needs_change'
+
+/**
+ * Sorts one refused start from where it came from and that one attempt's own kind and message, never from the
+ * agent. A thrown handler error waits a backoff; the chooser's refusal needs a change. A returned refusal is
+ * transient only when it is a code host rate limit, a failure to reach the code host, or of the `timeout` kind:
+ * a launch that exited arrives as `infrastructure` whatever its cause, so the kind alone never decides.
+ */
+export function classifyStartRefusal(
+  source: StartRefusalSource,
+  kind: TaskToolErrorKind,
+  message: string
+): StartRefusalWait {
+  if (source === 'chooser') return 'needs_change'
+  if (source === 'thrown') return 'backoff'
+  if (isGitHubRateLimitError(new Error(message))) return 'rate_limit'
+  if (kind === 'timeout' || isGitHubConnectionFailure(new Error(message))) return 'backoff'
+  return 'needs_change'
+}
+
+/** A digest of the tracked changes in a checkout: what `git status --porcelain --untracked-files=no` prints there. */
+export function readCheckoutDigest(cwd: string): string {
+  const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {
+    cwd,
+    encoding: 'utf8',
+    timeout: 30_000
+  })
+  return createHash('sha256').update(status).digest('hex')
+}
+
 /** The caller identity the batch presents to the start handler. It is fixed per tranche, so a retry computes the same request identity. */
 export function batchCaller(tranche: string): { caller: NonNullable<CallerContext['caller']> } {
   return { caller: { id: `batch:${tranche}` } }
@@ -223,7 +285,9 @@ export function chooseTaskLaunch(
   const classModel = (agent: AgentVendor) => resolveModelFromRationale(agent, selection.agentClassField, undefined)
   const { header } = selection
   if (header?.model !== undefined && !SAFE_MODEL.test(header.model)) {
-    throw new Error(`the Issue names a model that is not a plain model name: ${JSON.stringify(header.model)}`)
+    throw new LaunchChoiceRefused(
+      `the Issue names a model that is not a plain model name: ${JSON.stringify(header.model)}`
+    )
   }
   if (header === null) {
     return {
@@ -261,12 +325,11 @@ export function createLaunchChooser(
   return (task) => {
     const kept = chosen.get(task.id)
     if (kept) return kept
-    // Only a failed read is retried; an Issue whose model is refused stays refused without another read.
+    // A refusal is not kept: the batch holds a refused task until its Issue changes, and the next ask reads the edited Issue.
     const selection = (async () => read(task.issue))()
     const choice = selection.then((issueSelection) => chooseTaskLaunch(batch, issueSelection))
     chosen.set(task.id, choice)
-    selection.catch(() => chosen.delete(task.id))
-    choice.catch(() => {})
+    choice.catch(() => chosen.delete(task.id))
     return choice
   }
 }
@@ -324,6 +387,8 @@ type GatheredSnapshot = {
   cancelCauses: ReadonlyMap<string, CancelCause>
   /** What the reconciliation found for each task a dispatch of this batch already claimed, by task id. */
   reconciled: ReadonlyMap<string, string>
+  /** What the snapshot's one answer says about each task's Issue update time and the default branch's commit, by task id. */
+  inputs: ReadonlyMap<string, { issueUpdatedAt: string | null; defaultBranchCommit: string | null }>
 }
 
 export function publishedPullRequest(gathered: GatheredSnapshot, id: string): number | undefined {
@@ -487,7 +552,24 @@ export async function gatherBatchSnapshot(
     openPullRequests,
     mergedPullRequests,
     cancelCauses,
-    reconciled
+    reconciled,
+    inputs: new Map(
+      batch.tasks.flatMap((task) => {
+        const reading = forge.get(task.id)
+        // A task the snapshot did not ask for (settled as merged) carries no inputs, and is never ready to hold.
+        return reading?.issueUpdatedAt === undefined && reading?.defaultBranchCommit === undefined
+          ? []
+          : [
+              [
+                task.id,
+                {
+                  issueUpdatedAt: reading?.issueUpdatedAt ?? null,
+                  defaultBranchCommit: reading?.defaultBranchCommit ?? null
+                }
+              ] as const
+            ]
+      })
+    )
   }
 }
 
@@ -799,7 +881,109 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     )
   }
 
-  function refuseDispatch(task: BatchTask, category: TaskToolErrorKind, message: string): DispatchOutcome {
+  const nowDate = () => (deps.now ?? (() => new Date()))()
+
+  /** What the latest snapshot said about each task's Issue update time and the default branch's commit. */
+  let latestInputs: GatheredSnapshot['inputs'] = new Map()
+
+  /** The inputs a refused start is compared against: the snapshot's two reads and this host's checkout digest. */
+  function readInputs(task: BatchTask, checkoutDigest: () => string): StartRefusalInputs {
+    const snapshot = latestInputs.get(task.id)
+    return {
+      issueUpdatedAt: snapshot?.issueUpdatedAt ?? null,
+      defaultBranchCommit: snapshot?.defaultBranchCommit ?? null,
+      checkoutDigest: checkoutDigest()
+    }
+  }
+
+  function readDigest(): string {
+    try {
+      return deps.readCheckoutDigest?.() ?? ''
+    } catch {
+      return ''
+    }
+  }
+
+  /** Whether any input read when a start was refused differs now. An Issue update time counts only when it is later. */
+  function inputsChanged(stored: StartRefusalInputs, current: StartRefusalInputs): boolean {
+    const later = (before: string | null, after: string | null) => {
+      if (after === null) return false
+      if (before === null) return true
+      const [was, is] = [Date.parse(before), Date.parse(after)]
+      return Number.isFinite(was) && Number.isFinite(is) ? is > was : before !== after
+    }
+    return (
+      later(stored.issueUpdatedAt, current.issueUpdatedAt) ||
+      (current.defaultBranchCommit !== null && current.defaultBranchCommit !== stored.defaultBranchCommit) ||
+      current.checkoutDigest !== stored.checkoutDigest
+    )
+  }
+
+  /** Whether the task's kept refusal says it may not start yet. A record that cannot be read holds nothing. */
+  function startIsHeld(task: BatchTask, checkoutDigest: () => string): boolean {
+    const refusal = readStartRefusal(deps.runtimeDir, scope, task.id)
+    if (!refusal) return false
+    if (refusal.class === 'transient')
+      return refusal.retryAt === undefined || nowDate().getTime() < Date.parse(refusal.retryAt)
+    return refusal.inputs === undefined ? false : !inputsChanged(refusal.inputs, readInputs(task, checkoutDigest))
+  }
+
+  function releaseStartRefusal(task: BatchTask): void {
+    try {
+      clearStartRefusal(deps.runtimeDir, scope, task.id)
+    } catch {
+      // A record that cannot be removed holds the task no longer than its own wait or its inputs do.
+    }
+  }
+
+  /** Keep what refused the start and what it waits for. A write that fails leaves the task without a hold: it starts again next tick. */
+  async function keepStartRefusal(task: BatchTask, wait: StartRefusalWait, message: string): Promise<void> {
+    try {
+      const at = nowDate()
+      const previous = readStartRefusal(deps.runtimeDir, scope, task.id)
+      const base = { task: task.id, message, refusedAt: at.toISOString() }
+      if (wait === 'needs_change') {
+        recordStartRefusal(deps.runtimeDir, scope, {
+          ...base,
+          class: 'needs_change',
+          consecutive: 0,
+          inputs: readInputs(task, readDigest)
+        })
+        return
+      }
+      let waitMs: number
+      let consecutive = 0
+      if (wait === 'rate_limit') {
+        let reset: number | null = null
+        try {
+          reset = (await deps.readRateLimitReset?.()) ?? null
+        } catch {
+          reset = null
+        }
+        waitMs = rateLimitWaitMs(reset, at.getTime())
+      } else {
+        consecutive = (previous?.class === 'transient' ? previous.consecutive : 0) + 1
+        waitMs = Math.min(START_BACKOFF_FIRST_MS * 2 ** (consecutive - 1), START_BACKOFF_CEILING_MS)
+      }
+      recordStartRefusal(deps.runtimeDir, scope, {
+        ...base,
+        class: 'transient',
+        consecutive,
+        retryAt: new Date(at.getTime() + waitMs).toISOString()
+      })
+    } catch (error) {
+      log(
+        `task ${task.id}: the refused start could not be kept: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+
+  async function refuseDispatch(
+    task: BatchTask,
+    category: TaskToolErrorKind,
+    message: string,
+    source: StartRefusalSource
+  ): Promise<DispatchOutcome> {
     if (recording) {
       recordEvent(`refusal-${task.id}`, {
         // The same refusal on every tick is one record, not one per tick.
@@ -807,6 +991,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         event: { kind: 'startRefused', reason: `Task ${task.id} (Issue #${task.issue}): ${category}` }
       })
     }
+    await keepStartRefusal(task, classifyStartRefusal(source, category, message), message)
     return { task: task.id, outcome: 'refused', message }
   }
 
@@ -827,7 +1012,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const choice = await deps.chooseLaunch?.(task)
       recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
-      if (!result.ok) return refuseDispatch(task, result.error.kind, result.error.message)
+      if (!result.ok) return await refuseDispatch(task, result.error.kind, result.error.message, 'returned')
+      releaseStartRefusal(task)
       if (!result.result.started) return { task: task.id, outcome: 'already_claimed' }
       recordDispatch(task, result.result.startedAt, result.result.requestId)
       return {
@@ -836,7 +1022,12 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         ...(choice ? { choice } : {})
       }
     } catch (error) {
-      return refuseDispatch(task, 'infrastructure', error instanceof Error ? error.message : String(error))
+      return await refuseDispatch(
+        task,
+        'infrastructure',
+        error instanceof Error ? error.message : String(error),
+        error instanceof LaunchChoiceRefused ? 'chooser' : 'thrown'
+      )
     } finally {
       lock.release()
     }
@@ -908,14 +1099,26 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   /** Start every task the decisions read ready. A task already claimed or running answers from its claim, never a second launch. */
   async function dispatchReady(
     decisions: readonly BatchDecision[],
-    already: readonly DispatchOutcome[] = []
+    already: readonly DispatchOutcome[] = [],
+    gathered?: GatheredSnapshot
   ): Promise<DispatchOutcome[]> {
+    if (gathered) latestInputs = gathered.inputs
     const taken = new Set(already.map(({ task }) => task))
+    // This host's checkout is read at most once per call, and only when a refusal waits on it.
+    let digest: string | undefined
+    const checkoutDigest = () => (digest ??= readDigest())
     return Promise.all(
       decisions.flatMap(({ id, disposition }) => {
         const task = byId.get(id)
-        if (disposition.kind !== 'ready' || !task || taken.has(id)) return []
+        if (!task) return []
+        if (['merged', 'cancelled', 'running', 'published', 'paused'].includes(disposition.kind)) {
+          releaseStartRefusal(task)
+          return []
+        }
+        if (disposition.kind !== 'ready' || taken.has(id)) return []
         observe(task, 'ready', 'ready to dispatch')
+        // A refused start waits for what refused it to change: no start call, no code host read, no dispatch outcome.
+        if (startIsHeld(task, checkoutDigest)) return []
         return [dispatch(task, true)]
       })
     )
@@ -971,7 +1174,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     recoverLog(gathered)
     const reconciled = gathered.reconciled
     let { decisions } = decideGathered(gathered)
-    const dispatched = await dispatchReady(decisions)
+    const dispatched = await dispatchReady(decisions, [], gathered)
     const merges = await mergePublished(gathered, decisions)
     observeDecisions(decisions, dispatched, merges)
     // A merge call can fail after its request was sent, so any attempt that merged or was refused is followed by a
@@ -993,7 +1196,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         }
       }
       ;({ decisions } = decideGathered(gathered))
-      dispatched.push(...(await dispatchReady(decisions, dispatched)))
+      dispatched.push(...(await dispatchReady(decisions, dispatched, gathered)))
       observeDecisions(decisions, dispatched, merges, true)
     }
     let completed: BatchCompletion | null = null
@@ -1327,6 +1530,7 @@ const defaultForgeCommands: ForgeCommands = {
 
 type IssueAnswer = {
   state: string
+  updatedAt?: string | null
   stateReason?: string | null
   title?: string
   labels?: { nodes?: Array<{ name?: string }> }
@@ -1348,9 +1552,9 @@ function forgeQuery(branchCount: number, issues: readonly number[]): string {
   )
   const issueFields = issues.map((issue, index) => {
     if (!Number.isSafeInteger(issue) || issue <= 0) throw new Error(`not an Issue number: ${String(issue)}`)
-    return `i${index}: issue(number: ${issue}) { state stateReason title labels(first: 30) { nodes { name } } closedByPullRequestsReferences(first: 20) { nodes { state baseRefName } } }`
+    return `i${index}: issue(number: ${issue}) { state stateReason updatedAt title labels(first: 30) { nodes { name } } closedByPullRequestsReferences(first: 20) { nodes { state baseRefName } } }`
   })
-  return `query(${variables.join(', ')}) { repository(owner: $owner, name: $repo) { defaultBranchRef { name } ${[...pullRequests, ...issueFields].join(' ')} } }`
+  return `query(${variables.join(', ')}) { repository(owner: $owner, name: $repo) { defaultBranchRef { name target { ... on Commit { oid } } } ${[...pullRequests, ...issueFields].join(' ')} } }`
 }
 
 /**
@@ -1372,6 +1576,7 @@ export function createForgeReaders(
   const settledOutside = new Set<number>()
   let answered = new Map<number, IssueAnswer>()
   let defaultBranch: string | null = null
+  let defaultCommit: string | null = null
 
   const readIssue = async (issue: number): Promise<IssueAnswer> => {
     const held = answered.get(issue)
@@ -1430,7 +1635,7 @@ export function createForgeReaders(
         data?: {
           repository?:
             | (Record<string, PullRequestsAnswer | IssueAnswer | null> & {
-                defaultBranchRef?: { name?: string } | null
+                defaultBranchRef?: { name?: string; target?: { oid?: string } | null } | null
               })
             | null
         }
@@ -1439,6 +1644,7 @@ export function createForgeReaders(
       const repository = parsed.data?.repository
       if (!repository || parsed.errors) throw new Error(`code host query failed: ${output.slice(0, 300)}`)
       defaultBranch = repository.defaultBranchRef?.name ?? defaultBranch
+      defaultCommit = repository.defaultBranchRef?.target?.oid ?? defaultCommit
       askBranches.forEach((branch, index) => {
         const answer = repository[`p${index}`] as PullRequestsAnswer | null | undefined
         if (!answer?.nodes) throw new Error(`code host query failed: no pull requests answer for ${branch}`)
@@ -1471,7 +1677,9 @@ export function createForgeReaders(
         pullRequest: pullRequestStateOf(nodes),
         openPullRequest: openPullRequestOf(nodes),
         mergedPullRequest: mergedPullRequestOf(nodes),
-        remoteBranch
+        remoteBranch,
+        ...(fresh.get(task.issue)?.updatedAt ? { issueUpdatedAt: fresh.get(task.issue)?.updatedAt } : {}),
+        ...(defaultCommit ? { defaultBranchCommit: defaultCommit } : {})
       }
       if (reading.pullRequest === 'merged') settledMerged.set(branch, reading.mergedPullRequest ?? null)
       return [task.id, reading] as const
@@ -1584,6 +1792,7 @@ export function createDefaultBatchController(
     chooseLaunch,
     startHandler: createBatchStartHandler(batch, undefined, undefined, chooseLaunch),
     readRateLimitReset: readGraphqlRateLimitReset,
+    readCheckoutDigest: () => readCheckoutDigest(defaultTaskStartDeps.repoRoot() ?? process.cwd()),
     log,
     batchLogDelivery,
     readBatchStartClaims: () => readStartClaims(base.runtimeDir),
