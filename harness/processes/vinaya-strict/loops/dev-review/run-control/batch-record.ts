@@ -292,6 +292,78 @@ export function recordDispatchClaim(
   return { created: false, claim: existing }
 }
 
+const startRefusalInputsSchema = z.object({
+  /** The task Issue's update time when the start was refused. Null: the snapshot did not read one. */
+  issueUpdatedAt: z.string().nullable(),
+  /** The default branch's commit when the start was refused. Null: the snapshot did not read one. */
+  defaultBranchCommit: z.string().nullable(),
+  /** A digest of the main checkout's uncommitted tracked changes when the start was refused. */
+  checkoutDigest: z.string()
+})
+
+const startRefusalSchema = z.object({
+  version: z.literal(1),
+  task: z.string(),
+  /** `transient` starts again at `retryAt`; `needs_change` starts again once one of `inputs` differs. */
+  class: z.enum(['transient', 'needs_change']),
+  message: z.string(),
+  refusedAt: z.string().datetime(),
+  /** How many refusals in a row waited a doubling backoff, this one included; zero for any other refusal. */
+  consecutive: z.number().int().nonnegative(),
+  retryAt: z.string().datetime().optional(),
+  inputs: startRefusalInputsSchema.optional()
+})
+
+/** The durable note that a task's start was refused, and what must pass or change before it starts again. */
+export type StartRefusal = z.infer<typeof startRefusalSchema>
+export type StartRefusalInputs = z.infer<typeof startRefusalInputsSchema>
+
+/** `<batch directory>/control/start-refused-<task>.json`, beside the task's dispatch claim. */
+export function startRefusalPath(runtimeDir: string, scope: BatchScope, taskId: string): string {
+  requireSafeTask(taskId)
+  return runPath(runtimeDir, scope, { area: 'control', file: `start-refused-${taskId}.json` })
+}
+
+/** The refusal a task holds, or null when it holds none or the record cannot be read: an unreadable note holds nothing. */
+export function readStartRefusal(runtimeDir: string, scope: BatchScope, taskId: string): StartRefusal | null {
+  try {
+    return startRefusalSchema.parse(JSON.parse(readFileSync(startRefusalPath(runtimeDir, scope, taskId), 'utf8')))
+  } catch {
+    return null
+  }
+}
+
+/** Keep one refusal per task, replacing the one already there, written whole or not at all. */
+export function recordStartRefusal(
+  runtimeDir: string,
+  scope: BatchScope,
+  refusal: Omit<StartRefusal, 'version'>
+): StartRefusal {
+  const record = startRefusalSchema.parse({ version: 1, ...refusal })
+  const path = startRefusalPath(runtimeDir, scope, record.task)
+  const temporary = `${path}.${randomUUID()}`
+  if (!exclusiveCreateFile(temporary, `${JSON.stringify(record, null, 2)}\n`, runtimeDir).created) {
+    throw new Error(`The start refusal for task ${record.task} could not be written.`)
+  }
+  try {
+    renameSync(temporary, path)
+  } catch (error) {
+    unlinkSync(temporary)
+    throw error
+  }
+  syncDirectory(dirname(path))
+  return record
+}
+
+/** Remove a task's refusal. A task with none is left as it is. */
+export function clearStartRefusal(runtimeDir: string, scope: BatchScope, taskId: string): void {
+  try {
+    unlinkSync(startRefusalPath(runtimeDir, scope, taskId))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
 export type DispatchLock = { release: () => void }
 
 function pidAlive(pid: number): boolean {

@@ -7,7 +7,9 @@ import {
   type BatchControllerDeps,
   createBatchController,
   chooseTaskLaunch,
+  classifyStartRefusal,
   createBatchStartHandler,
+  LaunchChoiceRefused,
   createLaunchChooser,
   describeDispatch,
   createForgeReaders,
@@ -23,7 +25,7 @@ import {
 import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
 import { NO_RUN } from './batch-eligibility'
 import type { BatchRunReading } from './batch-eligibility'
-import { type BatchRecord, dispatchClaimPath, readDispatchClaim, recordBatch } from './batch-record'
+import { type BatchRecord, dispatchClaimPath, readDispatchClaim, readStartRefusal, recordBatch } from './batch-record'
 import type { LaunchOptions, StartRecord, TaskStartDeps } from './start'
 
 const repo = { owner: 'acme', repo: 'widgets' }
@@ -1291,5 +1293,241 @@ describe('batch per-task agent and model', () => {
       launch: { model: 'gpt-batch', effort: 'high' },
       model: 'gpt-batch'
     })
+  })
+})
+
+describe('a refused batch start', () => {
+  type Start = Awaited<ReturnType<BatchControllerDeps['startHandler']>>
+  const T0 = Date.parse('2026-12-20T00:00:00.000Z')
+  const MINUTE = 60_000
+  const refused = (kind: 'infrastructure' | 'timeout' | 'precondition', message: string): Start => ({
+    ok: false,
+    error: { kind, message }
+  })
+  const exited = (stderr: string) =>
+    refused(
+      'infrastructure',
+      `process exited before its driver confirmed alive (code 1, signal null) — captured stderr:\n${stderr}`
+    )
+  const started = {
+    ok: true,
+    result: { started: true, startedAt: '2026-12-20T00:00:00.000Z', requestId: 'request-1' }
+  } as unknown as Start
+
+  function heldBatch(
+    agent: 'claude' | 'codex',
+    answer: () => Start | Promise<Start>,
+    extra: Partial<BatchControllerDeps> = {}
+  ) {
+    const batch = recordBatch(runtimeDir, repo, { tranche, agent, capacity: 1 }, [
+      { id: '1', issue: 101, dependsOn: [], conflictsWith: [] }
+    ])
+    const state = {
+      clock: T0,
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      commit: 'commit-1',
+      digest: 'digest-1',
+      calls: 0,
+      reads: 0,
+      reset: null as number | null,
+      readAt: [] as number[],
+      merged: false
+    }
+    const make = () =>
+      createBatchController(batch, {
+        runtimeDir,
+        repo,
+        now: () => new Date(state.clock),
+        readForge: async (_, tasks) => {
+          state.reads += 1
+          state.readAt.push(state.clock)
+          return new Map(
+            tasks.map((task) => [
+              task.id,
+              {
+                pullRequest: state.merged ? 'merged' : 'none',
+                remoteBranch: false,
+                issueUpdatedAt: state.updatedAt,
+                defaultBranchCommit: state.commit
+              }
+            ])
+          ) as Map<string, ForgeTaskReading>
+        },
+        readOutsideMerged: async () => false,
+        readRun: () => NO_RUN,
+        launchedProcessAlive: () => false,
+        engineRunInFlight: () => false,
+        readCheckoutDigest: () => state.digest,
+        readRateLimitReset: async () => state.reset,
+        startHandler: async () => {
+          state.calls += 1
+          return answer()
+        },
+        sleep: async () => {},
+        ...extra
+      })
+    return { batch, state, make, controller: make() }
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`a refusal only a change clears is held for ${agent} until the Issue, the default branch or the checkout changes`, async () => {
+      const { state, controller } = heldBatch(agent, () => exited('the Issue premises no longer hold'))
+      expect((await controller.tick()).dispatched.map(({ outcome }) => outcome)).toEqual(['refused'])
+      expect(state.calls).toBe(1)
+      for (let tick = 2; tick <= 6; tick += 1) {
+        state.clock += 30_000
+        expect((await controller.tick()).dispatched).toEqual([])
+        expect(state.reads).toBe(tick)
+      }
+      expect(state.calls).toBe(1)
+
+      // An older update time is no change; a later one is.
+      state.updatedAt = '2026-12-18T00:00:00.000Z'
+      await controller.tick()
+      expect(state.calls).toBe(1)
+      state.updatedAt = '2026-12-19T00:00:01.000Z'
+      expect((await controller.tick()).dispatched.map(({ outcome }) => outcome)).toEqual(['refused'])
+      expect(state.calls).toBe(2)
+      await controller.tick()
+      expect(state.calls).toBe(2)
+
+      state.commit = 'commit-2'
+      await controller.tick()
+      expect(state.calls).toBe(3)
+      await controller.tick()
+      expect(state.calls).toBe(3)
+
+      state.digest = 'digest-2'
+      await controller.tick()
+      expect(state.calls).toBe(4)
+      await controller.tick()
+      expect(state.calls).toBe(4)
+    })
+  }
+
+  test('a rate limit refusal is tried again at the reported reset, or five minutes later with none', async () => {
+    const { state, controller } = heldBatch('claude', () => refused('infrastructure', 'gh: API rate limit exceeded'))
+    state.reset = (T0 + 2 * MINUTE) / 1000
+    await controller.tick()
+    expect(state.calls).toBe(1)
+    state.clock = T0 + 2 * MINUTE + 4_000
+    await controller.tick()
+    expect(state.calls).toBe(1)
+    state.clock = T0 + 2 * MINUTE + 5_000
+    state.reset = null
+    await controller.tick()
+    expect(state.calls).toBe(2)
+    state.clock += 5 * MINUTE - 1
+    await controller.tick()
+    expect(state.calls).toBe(2)
+    state.clock += 1
+    await controller.tick()
+    expect(state.calls).toBe(3)
+  })
+
+  const backoffs: [string, () => Start][] = [
+    ['an unreachable code host', () => exited('error connecting to api.github.com')],
+    ['a timeout refusal', () => refused('timeout', 'the start timed out')],
+    [
+      'a start handler that throws',
+      () => {
+        throw new Error('the handler broke')
+      }
+    ]
+  ]
+  for (const [name, answer] of backoffs) {
+    test(`${name} is tried again after one minute, doubling to fifteen`, async () => {
+      const { state, controller } = heldBatch('claude', answer)
+      let calls = 0
+      for (const wait of [1, 2, 4, 8, 15, 15]) {
+        await controller.tick()
+        calls += 1
+        expect(state.calls).toBe(calls)
+        state.clock += wait * MINUTE - 1
+        await controller.tick()
+        expect(state.calls).toBe(calls)
+        state.clock += 1
+      }
+    })
+  }
+
+  test('a model the chooser refuses is held until the Issue update time moves, with the handler never called', async () => {
+    let chosen = 0
+    const { state, controller } = heldBatch('codex', () => started, {
+      chooseLaunch: async () => {
+        chosen += 1
+        throw new LaunchChoiceRefused('the Issue names a model that is not a plain model name: "--yolo"')
+      }
+    })
+    await controller.tick()
+    await controller.tick()
+    await controller.tick()
+    expect([chosen, state.calls]).toEqual([1, 0])
+    state.updatedAt = '2026-12-19T00:00:01.000Z'
+    await controller.tick()
+    expect([chosen, state.calls]).toEqual([2, 0])
+  })
+
+  test('a restarted controller over the same records holds the task the same way', async () => {
+    const { state, make, controller } = heldBatch('claude', () => exited('write gate refused'))
+    await controller.tick()
+    const restarted = make()
+    await restarted.tick()
+    await restarted.tick()
+    expect(state.calls).toBe(1)
+    state.updatedAt = '2026-12-19T00:00:01.000Z'
+    await restarted.tick()
+    expect(state.calls).toBe(2)
+  })
+
+  test('a start that succeeds removes the record', async () => {
+    let answer: Start = exited('stale review record')
+    const { state, controller } = heldBatch('claude', () => answer)
+    const scope = { batch: tranche, repo }
+    await controller.tick()
+    expect(readStartRefusal(runtimeDir, scope, '1')?.class).toBe('needs_change')
+    answer = started
+    state.updatedAt = '2026-12-19T00:00:01.000Z'
+    expect((await controller.tick()).dispatched.map(({ outcome }) => outcome)).toEqual(['started'])
+    expect(readStartRefusal(runtimeDir, scope, '1')).toBeNull()
+  })
+
+  test('a task that leaves ready loses its record', async () => {
+    const { state, controller } = heldBatch('claude', () => exited('write gate refused'))
+    const scope = { batch: tranche, repo }
+    await controller.tick()
+    expect(readStartRefusal(runtimeDir, scope, '1')).not.toBeNull()
+    state.merged = true
+    await controller.tick()
+    expect(readStartRefusal(runtimeDir, scope, '1')).toBeNull()
+  })
+
+  test('the code host wait doubles while a refused start is held', async () => {
+    const stop = new AbortController()
+    let state: ReturnType<typeof heldBatch>['state'] | undefined
+    const held = heldBatch('claude', () => exited('write gate refused'), {
+      intervalMs: 30_000,
+      sleep: async (ms) => {
+        if (!state) return
+        state.clock += ms
+        if (state.readAt.length >= 4) stop.abort()
+      }
+    })
+    state = held.state
+    await held.controller.run(stop.signal)
+    expect(held.state.calls).toBe(1)
+    expect(held.state.readAt.map((at) => (at - T0) / 1000)).toEqual([0, 30, 90, 210])
+  })
+
+  test('the classifier sorts a refusal by where it came from and its own text', () => {
+    expect(classifyStartRefusal('thrown', 'infrastructure', 'boom')).toBe('backoff')
+    expect(classifyStartRefusal('chooser', 'infrastructure', 'API rate limit exceeded')).toBe('needs_change')
+    expect(classifyStartRefusal('returned', 'infrastructure', 'secondary rate limit')).toBe('rate_limit')
+    expect(classifyStartRefusal('returned', 'timeout', 'slow')).toBe('backoff')
+    expect(classifyStartRefusal('returned', 'infrastructure', 'exited\nerror connecting to api.github.com')).toBe(
+      'backoff'
+    )
+    expect(classifyStartRefusal('returned', 'infrastructure', 'exited\nwrite gate refused')).toBe('needs_change')
+    expect(classifyStartRefusal('returned', 'precondition', 'the checkout is dirty')).toBe('needs_change')
   })
 })

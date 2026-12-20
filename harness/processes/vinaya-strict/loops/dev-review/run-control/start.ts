@@ -127,7 +127,7 @@ import {
   taskToolError
 } from '@harness/kernel/tools/catalog/task-tools'
 import { loadConfig } from '@harness/workflow/integration/config/compose.js'
-import { type LaunchResult, launchDetached, waitForLiveDriver } from './detached-launch.js'
+import { capturedStderrSize, type LaunchResult, launchDetached, waitForLiveDriver } from './detached-launch.js'
 import {
   type AgentVendor,
   captureSettledChildSnapshot,
@@ -1253,6 +1253,9 @@ export function defaultLaunch(
   const program = process.env[TASK_RUN_COMMAND_ENV]?.trim() || 'vinaya'
   const stderrPath = runPath(root, target.issue, { area: 'output', file: `task-start-${meta.requestId}.stderr.log` })
   ensureRunDir(dirname(stderrPath), root)
+  // The file is opened in append mode under a request identity that repeats, so earlier launches' output is in it:
+  // note where this launch begins, and report only what follows.
+  const stderrOffset = capturedStderrSize(stderrPath)
   const stderrFd = openSync(stderrPath, 'a')
   let child: ChildProcess
   try {
@@ -1266,7 +1269,7 @@ export function defaultLaunch(
     // immediately, whether spawn succeeded or threw synchronously.
     closeSync(stderrFd)
   }
-  return waitForLiveDriver(child, root, target.issue, stderrPath, timeoutMs, START_CONFIRM_POLL_MS)
+  return waitForLiveDriver(child, root, target.issue, stderrPath, timeoutMs, START_CONFIRM_POLL_MS, stderrOffset)
 }
 
 function defaultAgent(): AgentVendor | null {
