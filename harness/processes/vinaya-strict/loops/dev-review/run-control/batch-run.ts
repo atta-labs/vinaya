@@ -153,15 +153,26 @@ export function defaultBatchSource(
   root: string = SOURCE_ROOT
 ): BatchSourceDeps {
   const origin = () => batchSourceOrigin(root)
+  // Read once, now: the checkout's HEAD may move later, but this process keeps running the code it loaded.
+  let loaded: { revision: string } | { error: unknown }
+  try {
+    loaded = { revision: cleanEngineRevision(root) }
+  } catch (error) {
+    loaded = { error }
+  }
+  const loadedRevision = (): string => {
+    if ('error' in loaded) throw loaded.error
+    return loaded.revision
+  }
   return {
-    runningRevision: () => cleanEngineRevision(root),
+    runningRevision: loadedRevision,
     currentTip: () => currentEngineSource(origin()),
     prepare: (tip) => {
       const control = mkdtempSync(join(tmpdir(), 'vinaya-batch-source-'))
       const dispose = () => rmSync(control, { recursive: true, force: true })
       let detached: ReturnType<typeof prepareDetachedEngineSource>
       try {
-        detached = prepareDetachedEngineSource(control, origin(), cleanEngineRevision(root))
+        detached = prepareDetachedEngineSource(control, origin(), loadedRevision())
       } catch (error) {
         dispose()
         throw error
