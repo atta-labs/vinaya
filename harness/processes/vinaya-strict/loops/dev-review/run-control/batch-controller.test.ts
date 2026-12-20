@@ -625,6 +625,74 @@ describe('batch controller ending', () => {
       expect(seconds(state)).toEqual([0, 300])
     })
 
+    describe('the budget floor', () => {
+      const HOUR = 3_600_000
+      /** One running task for one simulated hour; the answer reports `remaining` of 5,000 points, or no budget. */
+      async function anHour(agent: 'claude' | 'codex', remaining: number | null, changing = false) {
+        const fx = fixture()
+        const batch = recordBatch(runtimeDir, repo, { tranche, agent, capacity: 2 }, [
+          { id: '1', issue: ISSUES['1'] as number, dependsOn: [], conflictsWith: [] }
+        ])
+        const stop = new AbortController()
+        const state = { clock: START, readAt: [] as number[], lines: [] as string[] }
+        let round = 0
+        const controller = controllerFor(batch, fx, {
+          intervalMs: INTERVAL,
+          now: () => new Date(state.clock),
+          log: (line) => state.lines.push(line),
+          readRun: () => (changing ? { ...running, publishedRound: round } : running),
+          // The budget stays low across windows: the first window resets 50 minutes in, the next an hour later.
+          readCodeHostBudget: () =>
+            remaining === null
+              ? null
+              : {
+                  limit: 5000,
+                  remaining,
+                  resetAtMs: state.readAt.length < 2 ? START + 50 * 60_000 : START + 110 * 60_000
+                },
+          readForge: async (_, tasks) => {
+            state.readAt.push(state.clock)
+            return new Map(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])) as Map<
+              string,
+              ForgeTaskReading
+            >
+          },
+          sleep: async (ms) => {
+            state.clock += ms
+            round += changing && state.clock % 120_000 === 0 ? 1 : 0
+            if (state.clock >= START + HOUR) stop.abort()
+          }
+        })
+        await controller.run(stop.signal)
+        return state
+      }
+
+      for (const agent of ['claude', 'codex'] as const) {
+        test(`${agent}: below one fifth left, one hour makes two reads and one line, even as a run reading changes`, async () => {
+          const state = await anHour(agent, 500, true)
+          expect(state.readAt.map((at) => (at - START) / 1000)).toEqual([0, 3005])
+          // One line per low-budget stretch: one for each reset, none repeated while a reset is waited for.
+          expect(state.lines.filter((line) => line.includes('budget'))).toEqual([
+            'code host budget low: 500 of 5000 points left; reading again at 2026-12-16T00:50:05.000Z',
+            'code host budget low: 500 of 5000 points left; reading again at 2026-12-16T01:50:05.000Z'
+          ])
+        })
+
+        test(`${agent}: with 4,000 of 5,000 left the pacing stays what it is`, async () => {
+          const state = await anHour(agent, 4000)
+          expect(state.readAt.slice(0, 8).map((at) => (at - START) / 1000)).toEqual([
+            0, 30, 90, 210, 450, 750, 1050, 1350
+          ])
+          expect(state.lines.filter((line) => line.includes('budget'))).toEqual([])
+        })
+      }
+
+      test('an answer with no budget keeps the pacing', async () => {
+        const state = await anHour('claude', null)
+        expect(state.readAt.slice(0, 5).map((at) => (at - START) / 1000)).toEqual([0, 30, 90, 210, 450])
+      })
+    })
+
     test('a read that fails for another reason is read again after the tick interval', async () => {
       const { controller, stop, state } = paced({
         stopAfterReads: 2,
@@ -867,6 +935,33 @@ describe('the default code host readers', () => {
   }
 
   const branch = (id: string) => `task/${tranche}/${id}`
+
+  test('the snapshot query asks the rate limit and its answer is kept, from the same one request', async () => {
+    const batch = batchWithOutside()
+    const { commands, calls } = fakeCommands({ pullRequests: {}, issues: {} })
+    const answering: ForgeCommands = {
+      ...commands,
+      gh: async (args) => {
+        const answer = JSON.parse(await commands.gh(args))
+        return JSON.stringify({
+          data: { ...answer.data, rateLimit: { limit: 5000, remaining: 800, resetAt: '2026-12-16T01:00:00Z' } }
+        })
+      }
+    }
+    const readers = createForgeReaders(repo, answering)
+    expect(readers.readCodeHostBudget()).toBeNull()
+    await readers.readForge(batch, batch.tasks)
+    expect(graphql(calls)).toHaveLength(1)
+    expect(calls[0]?.find((arg) => arg.startsWith('query='))).toContain('rateLimit { limit remaining resetAt }')
+    expect(readers.readCodeHostBudget()).toEqual({
+      limit: 5000,
+      remaining: 800,
+      resetAtMs: Date.parse('2026-12-16T01:00:00Z')
+    })
+    const bare = createForgeReaders(repo, commands)
+    await bare.readForge(batch, batch.tasks)
+    expect(bare.readCodeHostBudget()).toBeNull()
+  })
 
   test('one snapshot of four tasks and two outside Issues makes one request, and a settled one makes none', async () => {
     const batch = batchWithOutside()
