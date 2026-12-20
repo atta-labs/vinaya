@@ -148,6 +148,25 @@ with no bound on the number of waits.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:states: [OPEN, CLOSED, MERGED], first: 100 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (settledOutside.has(issue)) return true -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const CODE_HOST_BUDGET_FLOOR_DIVISOR = 5 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:rateLimit { limit remaining resetAt } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:code host budget low: -->
+The snapshot's own request also asks the account's GraphQL budget (`rateLimit`:
+the hourly limit, the points left and the reset time), with no request of its
+own. When a snapshot reads fewer than one fifth of the limit left, the batch makes
+no code host read, start or merge until the reset that snapshot reported plus the
+same few seconds of slack the rate-limit wait adds. A change in this host's run
+records or an exited run's grace does not bring the next read forward; the stop
+signal and the loop source check still run between waits. The batch writes one
+line naming the points left, the limit and the time it reads again, and no second
+line for the same reset. One fifth (1,000 of 5,000 points) leaves the batch's own
+snapshots, which cost a point or a few each, room to run, and leaves the Engine
+runs on the same account room to finish their rounds and merges before the hard
+limit refuses them, while stopping well before a retry loop spends the rest in
+minutes. An answer with no budget, or one whose reset has passed, leaves the
+pacing above as it is. The agent a batch or its tasks name changes nothing: the
+budget is the code host account's and only the batch reads it.
+
 A snapshot asks the code host once. One GraphQL request carries every task's
 pull requests by its branch, in every state, and the state of every task's Issue
 and of every Issue outside the batch that a task depends on or conflicts with,
