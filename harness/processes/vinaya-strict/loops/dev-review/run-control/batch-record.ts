@@ -311,7 +311,15 @@ const startRefusalSchema = z.object({
   /** How many refusals in a row waited a doubling backoff, this one included; zero for any other refusal. */
   consecutive: z.number().int().nonnegative(),
   retryAt: z.string().datetime().optional(),
-  inputs: startRefusalInputsSchema.optional()
+  inputs: startRefusalInputsSchema.optional(),
+  /** Names one `needs_change` refusal; the same refusal read again keeps it, so its comment and question are made once. */
+  fingerprint: z.string().optional(),
+  /** The URL of the comment the batch posted on the task's Issue for this refusal. */
+  commentUrl: z.string().optional(),
+  /** When the code host created that comment, read back once; the Issue update time it causes is no change. */
+  commentCreatedAt: z.string().datetime().optional(),
+  /** When the batch recorded the question to a person for this refusal. */
+  askedAt: z.string().datetime().optional()
 })
 
 /** The durable note that a task's start was refused, and what must pass or change before it starts again. */
@@ -325,9 +333,16 @@ export function startRefusalPath(runtimeDir: string, scope: BatchScope, taskId: 
 }
 
 /** The refusal a task holds, or null when it holds none or the record cannot be read: an unreadable note holds nothing. */
-export function readStartRefusal(runtimeDir: string, scope: BatchScope, taskId: string): StartRefusal | null {
+export function readStartRefusal(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  readOnly = false
+): StartRefusal | null {
   try {
-    return startRefusalSchema.parse(JSON.parse(readFileSync(startRefusalPath(runtimeDir, scope, taskId), 'utf8')))
+    const path = startRefusalPath(runtimeDir, scope, taskId)
+    const text = readOnly ? readTrustedBatchFile(path, runtimeDir) : readFileSync(path, 'utf8')
+    return startRefusalSchema.parse(JSON.parse(text))
   } catch {
     return null
   }
@@ -353,6 +368,19 @@ export function recordStartRefusal(
   }
   syncDirectory(dirname(path))
   return record
+}
+
+/** Add what the batch did for a task's refusal to the record already there. A task with none is left as it is. */
+export function noteStartRefusal(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  note: Partial<Pick<StartRefusal, 'commentUrl' | 'commentCreatedAt' | 'askedAt'>>
+): StartRefusal | null {
+  const held = readStartRefusal(runtimeDir, scope, taskId)
+  if (!held) return null
+  const { version: _version, ...rest } = held
+  return recordStartRefusal(runtimeDir, scope, { ...rest, ...note })
 }
 
 /** Remove a task's refusal. A task with none is left as it is. */

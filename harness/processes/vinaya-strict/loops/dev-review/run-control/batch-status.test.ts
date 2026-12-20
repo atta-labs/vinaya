@@ -14,7 +14,8 @@ import {
   type BatchTask,
   recordBatch,
   recordBatchLogTransition,
-  recordDispatchClaim
+  recordDispatchClaim,
+  recordStartRefusal
 } from './batch-record'
 import { readBatchRows, renderBatchStatus } from './batch-status'
 import { batchLogRecordExists } from './batch-run'
@@ -780,4 +781,66 @@ test('a refused task start writes one refusal event without recording a dispatch
   } finally {
     await log.shutdown()
   }
+})
+
+const REFUSED_AT = '2026-12-20T00:00:00.000Z'
+
+test('a start refused for a reason only a change clears reads paused for the Principal, in the table and the JSON rows', async () => {
+  const w = world([task(1), task(2), task(3)])
+  const scope = { batch: tranche, repo }
+  recordStartRefusal(root, scope, {
+    task: '1',
+    class: 'needs_change',
+    message: 'the Issue premises no longer hold\nsecond line of stderr',
+    refusedAt: REFUSED_AT,
+    consecutive: 0,
+    inputs: { issueUpdatedAt: null, defaultBranchCommit: null, checkoutDigest: '' }
+  })
+  recordStartRefusal(root, scope, {
+    task: '2',
+    class: 'transient',
+    message: 'gh: API rate limit exceeded',
+    refusedAt: REFUSED_AT,
+    consecutive: 0,
+    retryAt: '2999-01-01T00:00:00.000Z'
+  })
+  const rows = await readBatchRows(w.batch, w.deps, () => ({ kind: 'ready_to_merge', head }))
+  expect(JSON.parse(renderBatchStatus(rows, true))).toEqual([
+    {
+      task: '1',
+      issue: 101,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'paused',
+      reason: 'escalation — the Issue premises no longer hold second line of stderr',
+      addressee: 'principal'
+    },
+    { task: '2', issue: 102, agent: 'codex', model: 'default', disposition: 'ready_to_dispatch' },
+    { task: '3', issue: 103, agent: 'codex', model: 'default', disposition: 'ready_to_dispatch' }
+  ])
+  const line = renderBatchStatus(rows, false)
+    .split('\n')
+    .find((row) => row.startsWith('1 '))
+  expect(line).toContain('paused')
+  expect(line).toContain('principal')
+  expect(line).toContain('escalation — the Issue premises no longer hold second line of stderr')
+})
+
+test('a refused start whose Issue changed since it was refused reads ready to dispatch', async () => {
+  const w = world([task(1)])
+  recordStartRefusal(
+    root,
+    { batch: tranche, repo },
+    {
+      task: '1',
+      class: 'needs_change',
+      message: 'the Issue premises no longer hold',
+      refusedAt: REFUSED_AT,
+      consecutive: 0,
+      inputs: { issueUpdatedAt: '2026-12-19T00:00:00.000Z', defaultBranchCommit: null, checkoutDigest: '' }
+    }
+  )
+  w.forge.set('1', { pullRequest: 'none', remoteBranch: false, issueUpdatedAt: '2026-12-19T00:00:01.000Z' })
+  const rows = await readBatchRows(w.batch, w.deps, () => ({ kind: 'ready_to_merge', head }))
+  expect(rows.map(({ disposition }) => disposition)).toEqual(['ready_to_dispatch'])
 })

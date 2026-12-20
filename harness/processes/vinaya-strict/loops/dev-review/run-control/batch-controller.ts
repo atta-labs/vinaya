@@ -15,7 +15,18 @@ import {
 import { readIssueBody } from '@harness/kernel/adapters/code-host/github/forge-read.js'
 import { parseRationaleFields } from '@harness/workflow/tools/task-contract/brief-render'
 import { resolveModelFromRationale } from '@harness/workflow/tools/task-contract/dispatch-task'
-import { readIssueAgentAndModel } from '@harness/workflow/tools/task-contract/forge/forge-write'
+import {
+  postMarkedCommentOrThrow,
+  readIssueAgentAndModel
+} from '@harness/workflow/tools/task-contract/forge/forge-write'
+import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
+import {
+  type PersonAnsweredRecord,
+  type PersonAskedRecord,
+  type RecordScope,
+  writePersonAnswered,
+  writePersonAsked
+} from '@harness/kernel/log/outside-log.js'
 import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
 import {
   isGitHubConnectionFailure,
@@ -43,6 +54,7 @@ import {
   type CancelCause,
   type CompletedTask,
   clearStartRefusal,
+  noteStartRefusal,
   readBatchCompletion,
   readDispatchClaim,
   readStartRefusal,
@@ -50,10 +62,16 @@ import {
   recordBatchLogTransition,
   recordDispatchClaim,
   recordStartRefusal,
+  type StartRefusal,
   type StartRefusalInputs
 } from './batch-record'
 import { type AgentVendor, getProcessSnapshot } from '../dispatch/dispatch'
-import { isDriverPidAlive, readPauseState } from '../standalone/dev-review-loop/pause-resume.js'
+import {
+  isDriverPidAlive,
+  pauseMarker,
+  readPauseState,
+  sanitizePublicPauseDetail
+} from '../standalone/dev-review-loop/pause-resume.js'
 import { engineRunInFlight } from './task-run-engine'
 import {
   claimLaunchIsAlive,
@@ -139,6 +157,14 @@ export type BatchControllerDeps = {
   readRateLimitReset?: () => Promise<number | null>
   /** A digest of the main checkout's uncommitted tracked changes, read on this host. Absent: it never differs. */
   readCheckoutDigest?: () => string
+  /** Posts a marked comment on a task's Issue and returns its URL; a failure throws. Absent: the batch posts no comment. */
+  postIssueComment?: (issue: number, marker: string, body: string) => string
+  /** The code host's creation time of an Issue comment, by its id; a failure rejects. Absent: no creation time is read. */
+  readCommentCreatedAt?: (commentId: number) => Promise<string>
+  /** Records one question to a person. Absent: nobody is asked. */
+  askPerson?: (record: PersonAskedRecord, scope: RecordScope) => void
+  /** Records a person question's answer. Absent: none is recorded. */
+  answerPerson?: (record: PersonAnsweredRecord, scope: RecordScope) => void
   isPidAlive?: (pid: number) => boolean
   /** Whether a process a start claim of this task launched is still alive, by the claim's own identity check. Absent: read this host's start claims. */
   launchedProcessAlive?: (task: BatchTask, batch: BatchRecord) => boolean
@@ -183,6 +209,7 @@ type BatchReadDeps = Pick<
   | 'readOutsideInFlight'
   | 'readNotPlanned'
   | 'readRun'
+  | 'readCheckoutDigest'
   | 'launchedProcessAlive'
   | 'engineRunInFlight'
 >
@@ -228,6 +255,46 @@ export function classifyStartRefusal(
   if (isGitHubRateLimitError(new Error(message))) return 'rate_limit'
   if (kind === 'timeout' || isGitHubConnectionFailure(new Error(message))) return 'backoff'
   return 'needs_change'
+}
+
+/** Whether `after` is a time later than `before`. A missing `after` is never later; a missing `before` always is. */
+function laterTime(before: string | null, after: string | null): boolean {
+  if (after === null) return false
+  if (before === null) return true
+  const [was, is] = [Date.parse(before), Date.parse(after)]
+  return Number.isFinite(was) && Number.isFinite(is) ? is > was : before !== after
+}
+
+/**
+ * Whether any input read when a start was refused differs now. The Issue's update time counts only when later than
+ * the stored one and than the creation time of the comment the batch posted itself: until that creation time is
+ * read back, the Issue's update time counts for nothing.
+ */
+export function startRefusalInputsChanged(
+  refusal: Pick<StartRefusal, 'commentUrl' | 'commentCreatedAt'>,
+  stored: StartRefusalInputs,
+  current: StartRefusalInputs
+): boolean {
+  const commentPending = refusal.commentUrl !== undefined && refusal.commentCreatedAt === undefined
+  const issueChanged =
+    !commentPending &&
+    laterTime(stored.issueUpdatedAt, current.issueUpdatedAt) &&
+    (refusal.commentCreatedAt === undefined || laterTime(refusal.commentCreatedAt, current.issueUpdatedAt))
+  return (
+    issueChanged ||
+    (current.defaultBranchCommit !== null && current.defaultBranchCommit !== stored.defaultBranchCommit) ||
+    current.checkoutDigest !== stored.checkoutDigest
+  )
+}
+
+/** The refusal's message as one sanitized line: every line joined, then redacted and cut like a loop pause's public detail. */
+function oneLineRefusal(message: string): string {
+  const joined = message
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .join(' ')
+  return sanitizePublicPauseDetail(joined)
 }
 
 /** A digest of the tracked changes in a checkout: what `git status --porcelain --untracked-files=no` prints there. */
@@ -493,6 +560,20 @@ export async function gatherBatchSnapshot(
     )
   }
 
+  // This host's checkout is read at most once, and only when a refusal waits on it.
+  let checkoutDigest: string | undefined
+  const readCheckout = (stored: string): string => {
+    if (!deps.readCheckoutDigest) return stored
+    if (checkoutDigest === undefined) {
+      try {
+        checkoutDigest = deps.readCheckoutDigest()
+      } catch {
+        checkoutDigest = ''
+      }
+    }
+    return checkoutDigest
+  }
+
   const tasks: BatchTaskSnapshot[] = batch.tasks.map((task) => {
     const reading = forge.get(task.id) ?? { pullRequest: 'none' as const, remoteBranch: false }
     // A branch or an open pull request with no run record here, and no dispatch of this host's own, is another host's run.
@@ -507,6 +588,28 @@ export async function gatherBatchSnapshot(
       (reading.remoteBranch || reading.pullRequest === 'open')
     ) {
       run = outsideRun()
+    }
+    // A start refused for a reason only a change can clear is a pause the Principal sees, while nothing it waits on changed.
+    if (!hasRunOnThisHost(run) && reading.pullRequest !== 'merged' && reading.pullRequest !== 'open') {
+      const refusal = readStartRefusal(deps.runtimeDir, scope, task.id, readOnly)
+      if (refusal?.class === 'needs_change' && refusal.inputs) {
+        const current: StartRefusalInputs = {
+          issueUpdatedAt: reading.issueUpdatedAt ?? null,
+          defaultBranchCommit: reading.defaultBranchCommit ?? null,
+          checkoutDigest: readCheckout(refusal.inputs.checkoutDigest)
+        }
+        if (!startRefusalInputsChanged(refusal, refusal.inputs, current)) {
+          run = {
+            ...run,
+            pause: {
+              reason: 'escalation',
+              detail: oneLineRefusal(refusal.message),
+              disposition: 'awaiting_ruling',
+              startRefused: true
+            }
+          }
+        }
+      }
     }
     if (reading.pullRequest === 'open' && reading.openPullRequest)
       openPullRequests.set(task.id, reading.openPullRequest)
@@ -605,6 +708,8 @@ function isExitedPause(disposition: BatchDecision['disposition']): boolean {
 export function classifyEnding(decisions: readonly BatchDecision[]): BatchEnding | null {
   const kinds = decisions.map(({ disposition }) => disposition.kind)
   if (kinds.some((kind) => kind === 'ready' || kind === 'running' || kind === 'published')) return null
+  // A held start refusal is a pause a person sees, yet the batch starts the task itself once an input changes.
+  if (decisions.some(({ disposition }) => disposition.kind === 'paused' && disposition.startRefused)) return null
   if (kinds.some((kind) => kind === 'paused')) return 'paused'
   if (kinds.some((kind) => kind === 'cancelled')) return 'cancelled'
   if (kinds.every((kind) => kind === 'merged')) return 'merged'
@@ -904,28 +1009,15 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     }
   }
 
-  /** Whether any input read when a start was refused differs now. An Issue update time counts only when it is later. */
-  function inputsChanged(stored: StartRefusalInputs, current: StartRefusalInputs): boolean {
-    const later = (before: string | null, after: string | null) => {
-      if (after === null) return false
-      if (before === null) return true
-      const [was, is] = [Date.parse(before), Date.parse(after)]
-      return Number.isFinite(was) && Number.isFinite(is) ? is > was : before !== after
-    }
-    return (
-      later(stored.issueUpdatedAt, current.issueUpdatedAt) ||
-      (current.defaultBranchCommit !== null && current.defaultBranchCommit !== stored.defaultBranchCommit) ||
-      current.checkoutDigest !== stored.checkoutDigest
-    )
-  }
-
   /** Whether the task's kept refusal says it may not start yet. A record that cannot be read holds nothing. */
   function startIsHeld(task: BatchTask, checkoutDigest: () => string): boolean {
     const refusal = readStartRefusal(deps.runtimeDir, scope, task.id)
     if (!refusal) return false
     if (refusal.class === 'transient')
       return refusal.retryAt === undefined || nowDate().getTime() < Date.parse(refusal.retryAt)
-    return refusal.inputs === undefined ? false : !inputsChanged(refusal.inputs, readInputs(task, checkoutDigest))
+    return refusal.inputs === undefined
+      ? false
+      : !startRefusalInputsChanged(refusal, refusal.inputs, readInputs(task, checkoutDigest))
   }
 
   function releaseStartRefusal(task: BatchTask): void {
@@ -936,6 +1028,93 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     }
   }
 
+  /** The Log record a start refusal's question lives under: the batch is the run, and the refusal's fingerprint names the question. */
+  const personScope = (task: BatchTask): RecordScope => ({ task: task.issue, runId: batch.id })
+  const personKey = (task: BatchTask, fingerprint: string) =>
+    `person:start-refused:${batch.tranche}:${task.id}:${fingerprint}`
+
+  /**
+   * Tell a person about the refusal a task holds, once: one marked comment on its Issue, the creation time of that
+   * comment read back once, and one question. What is done is kept in the refusal record, so a later tick or a
+   * restarted process finishes what failed and repeats nothing. A failure is one log line and never ends the batch.
+   */
+  async function announceStartRefusal(task: BatchTask): Promise<void> {
+    let refusal = readStartRefusal(deps.runtimeDir, scope, task.id)
+    if (refusal?.class !== 'needs_change' || refusal.fingerprint === undefined) return
+    const { fingerprint } = refusal
+    if (refusal.commentUrl === undefined && deps.postIssueComment) {
+      try {
+        const body = [
+          `The batch could not start this task: ${oneLineRefusal(refusal.message)}`,
+          '',
+          'The batch starts the task again by itself once this Issue, the default branch or the main checkout changes.'
+        ].join('\n')
+        const url = deps.postIssueComment(task.issue, pauseMarker('escalation'), body)
+        refusal = noteStartRefusal(deps.runtimeDir, scope, task.id, { commentUrl: url || 'posted' }) ?? refusal
+      } catch (error) {
+        log(
+          `task ${task.id}: the start refusal comment could not be posted: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
+    if (refusal.commentUrl !== undefined && refusal.commentCreatedAt === undefined) {
+      const id = /#issuecomment-(\d+)/.exec(refusal.commentUrl)?.[1]
+      try {
+        if (id !== undefined && deps.readCommentCreatedAt) {
+          const createdAt = await deps.readCommentCreatedAt(Number(id))
+          refusal = noteStartRefusal(deps.runtimeDir, scope, task.id, { commentCreatedAt: createdAt }) ?? refusal
+        }
+      } catch (error) {
+        log(
+          `task ${task.id}: the start refusal comment's creation time could not be read: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
+    if (refusal.askedAt === undefined && deps.askPerson) {
+      try {
+        const askedAt = nowDate()
+        deps.askPerson(
+          {
+            kind: 'authority',
+            key: personKey(task, fingerprint),
+            why: 'start_refused',
+            decision: 'fix',
+            howToAnswer: 'fix what the refusal names; the batch starts the task again by itself',
+            startTime: askedAt
+          },
+          personScope(task)
+        )
+        noteStartRefusal(deps.runtimeDir, scope, task.id, { askedAt: askedAt.toISOString() })
+      } catch (error) {
+        log(
+          `task ${task.id}: the start refusal question could not be recorded: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+    }
+  }
+
+  /** The question a held refusal asked is answered when the task starts. */
+  function answerStartRefusal(task: BatchTask, refusal: StartRefusal | null): void {
+    if (refusal?.class !== 'needs_change' || refusal.askedAt === undefined || refusal.fingerprint === undefined) return
+    try {
+      deps.answerPerson?.(
+        {
+          kind: 'authority',
+          spanId: spanIdFor(batch.id, personKey(task, refusal.fingerprint)),
+          why: 'start_refused',
+          decision: 'fix',
+          answer: 'started',
+          by: 'batch'
+        },
+        personScope(task)
+      )
+    } catch (error) {
+      log(
+        `task ${task.id}: the start refusal answer could not be recorded: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+  }
+
   /** Keep what refused the start and what it waits for. A write that fails leaves the task without a hold: it starts again next tick. */
   async function keepStartRefusal(task: BatchTask, wait: StartRefusalWait, message: string): Promise<void> {
     try {
@@ -943,12 +1122,19 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const previous = readStartRefusal(deps.runtimeDir, scope, task.id)
       const base = { task: task.id, message, refusedAt: at.toISOString() }
       if (wait === 'needs_change') {
+        // The same refusal read again keeps what the batch already did for it: one comment, one question.
+        const same = previous?.class === 'needs_change' && previous.message === message ? previous : undefined
         recordStartRefusal(deps.runtimeDir, scope, {
           ...base,
           class: 'needs_change',
           consecutive: 0,
-          inputs: readInputs(task, readDigest)
+          inputs: readInputs(task, readDigest),
+          fingerprint: same?.fingerprint ?? fingerprintOf([task.id, message, base.refusedAt]),
+          ...(same?.commentUrl === undefined ? {} : { commentUrl: same.commentUrl }),
+          ...(same?.commentCreatedAt === undefined ? {} : { commentCreatedAt: same.commentCreatedAt }),
+          ...(same?.askedAt === undefined ? {} : { askedAt: same.askedAt })
         })
+        await announceStartRefusal(task)
         return
       }
       let waitMs: number
@@ -1013,7 +1199,9 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
       if (!result.ok) return await refuseDispatch(task, result.error.kind, result.error.message, 'returned')
+      const held = readStartRefusal(deps.runtimeDir, scope, task.id)
       releaseStartRefusal(task)
+      answerStartRefusal(task, held)
       if (!result.result.started) return { task: task.id, outcome: 'already_claimed' }
       recordDispatch(task, result.result.startedAt, result.result.requestId)
       return {
@@ -1107,10 +1295,18 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     // This host's checkout is read at most once per call, and only when a refusal waits on it.
     let digest: string | undefined
     const checkoutDigest = () => (digest ??= readDigest())
+    // A held start refusal tells a person once: whatever a failed post or read left undone is tried again here.
+    await Promise.all(
+      decisions.flatMap(({ id, disposition }) => {
+        const task = byId.get(id)
+        return task && disposition.kind === 'paused' && disposition.startRefused ? [announceStartRefusal(task)] : []
+      })
+    )
     return Promise.all(
       decisions.flatMap(({ id, disposition }) => {
         const task = byId.get(id)
         if (!task) return []
+        if (disposition.kind === 'paused' && disposition.startRefused) return []
         if (['merged', 'cancelled', 'running', 'published', 'paused'].includes(disposition.kind)) {
           releaseStartRefusal(task)
           return []
@@ -1375,8 +1571,10 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         continue
       }
       // Nothing can move and nothing is waiting on a pause: the plan is stuck on something no run can change.
-      const moving = decisions.some(({ disposition }) =>
-        ['ready', 'running', 'published', 'waiting_capacity', 'waiting_conflict'].includes(disposition.kind)
+      const moving = decisions.some(
+        ({ disposition }) =>
+          ['ready', 'running', 'published', 'waiting_capacity', 'waiting_conflict'].includes(disposition.kind) ||
+          (disposition.kind === 'paused' && disposition.startRefused === true)
       )
       if (
         !moving &&
@@ -1772,7 +1970,24 @@ export function defaultBatchReadDeps(
   return {
     ...base,
     ...createForgeReaders(base.repo, commands),
-    readRun: (task, batch) => readRunOnThisHost(task, batch)
+    readRun: (task, batch) => readRunOnThisHost(task, batch),
+    readCheckoutDigest: () => readCheckoutDigest(defaultTaskStartDeps.repoRoot() ?? process.cwd())
+  }
+}
+
+/** The code host's creation time of one Issue comment, from its REST answer. */
+export function createCommentTimeReader(repo: BatchScope['repo']): (commentId: number) => Promise<string> {
+  return async (commentId) => {
+    const answer = await gh([
+      'api',
+      `repos/${repo.owner}/${repo.repo}/issues/comments/${commentId}`,
+      '--jq',
+      '.created_at'
+    ])
+    const createdAt = answer.trim()
+    if (Number.isNaN(Date.parse(createdAt)))
+      throw new Error(`the code host answered no creation time for comment ${commentId}`)
+    return new Date(createdAt).toISOString()
   }
 }
 
@@ -1792,7 +2007,10 @@ export function createDefaultBatchController(
     chooseLaunch,
     startHandler: createBatchStartHandler(batch, undefined, undefined, chooseLaunch),
     readRateLimitReset: readGraphqlRateLimitReset,
-    readCheckoutDigest: () => readCheckoutDigest(defaultTaskStartDeps.repoRoot() ?? process.cwd()),
+    postIssueComment: (issue, marker, body) => postMarkedCommentOrThrow('issue', String(issue), marker, body),
+    readCommentCreatedAt: createCommentTimeReader(base.repo),
+    askPerson: writePersonAsked,
+    answerPerson: writePersonAnswered,
     log,
     batchLogDelivery,
     readBatchStartClaims: () => readStartClaims(base.runtimeDir),
