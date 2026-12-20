@@ -22,7 +22,7 @@ import {
 import { execFileSync } from 'node:child_process'
 
 import { formatTokensLine } from '../../tools/pr-report/tokens/report-tokens'
-import { parseDeveloperRoundMarker } from '../../tools/task-contract/review-status'
+import { retrospectiveLines, retrospectiveOf, type Retrospective, type RetrospectiveLog } from '../retrospective'
 import { resolveNewestFrozenBrief } from '../../tools/task-contract/brief-validation'
 import { trancheLabel, trancheSlugOf } from '../../tools/task-contract/forge/labels'
 import { extractIssue } from '@harness/kernel/adapters/code-host/github/extract-issue'
@@ -67,10 +67,55 @@ export type ArchiveDeps = {
   trancheLifecycle: (owner: string, repo: string, slug: string) => Promise<TrancheLifecycle>
   /** The configured Principal list, read from the default branch; throws `PrincipalsUnresolvedError` when it cannot be resolved. Injected so tests never reach the forge. */
   principalAllowlist: () => string[]
+  /**
+   * The run summaries the statistics layer holds after collecting the local Log copy and, when one is named and its
+   * credential resolves, the Log server. Injected so tests never reach a real Log. `readable: false` when no source
+   * could be read.
+   */
+  collectLog: () => Promise<RetrospectiveLog>
+}
+
+/**
+ * Collects through the statistics layer and reads the store back. Read-only toward the forge: it never syncs forge
+ * facts, so the only file written is the statistics layer's own summary store. Any failure to resolve or read a
+ * source reads as "no Log readable" — the forge's archivist holds a forge token only, so that is its normal case.
+ */
+async function collectLogSummaries(): Promise<RetrospectiveLog> {
+  try {
+    const { resolveStatsPlace } = await import('@harness/kernel/telemetry/statistics-live')
+    const { collectSummaries } = await import('@harness/kernel/telemetry/statistics/collect')
+    const { createStatisticsStore } = await import('@harness/kernel/telemetry/statistics/store')
+    const { resolveLogsHeaderValues } = await import('@harness/kernel/config/schema/config-schema.js')
+    const place = await resolveStatsPlace()
+    const readHeaders = place.server?.readHeaders
+    const server =
+      place.server === undefined || readHeaders === undefined
+        ? undefined
+        : {
+            recordsUrl: place.server.recordsUrl,
+            headers: resolveLogsHeaderValues(readHeaders, process.env) ?? {},
+            fetch: (input: string, init?: RequestInit) => fetch(input, init)
+          }
+    const report = await collectSummaries({
+      folder: place.folder,
+      storeDir: place.storeDir,
+      ...(server ? { server } : {})
+    })
+    const store = createStatisticsStore(place.storeDir)
+    const summaries = []
+    for (const traceId of await store.traceIds()) {
+      const summary = await store.get(traceId)
+      if (summary !== null) summaries.push(summary)
+    }
+    return { readable: report.server.state === 'read' || summaries.length > 0, summaries }
+  } catch {
+    return { readable: false, summaries: [] }
+  }
 }
 
 function realDeps(): ArchiveDeps {
   return {
+    collectLog: collectLogSummaries,
     detectRepo: detectGitRepo,
     meteringCapability: () => resolveMeteringCapability(meteringRealDeps()),
     trancheLifecycle: async (owner, repo, slug) => (await deriveTrancheFromForge(owner, repo, slug)).lifecycle,
@@ -370,7 +415,7 @@ export async function archiveCommand(args: string[]): Promise<void> {
 type Milestone = { number: number; title: string; description: string | null; state?: 'open' | 'closed' }
 type TaskMilestoneRef = { number: number; title: string }
 type LabeledIssueRef = { number: number; title: string; state: 'OPEN' | 'CLOSED'; milestone: TaskMilestoneRef | null }
-type TaskPrForRetrospective = { number: number; comments: { body: string }[] }
+type TaskPrForRetrospective = { number: number; issue: number | null }
 
 /** GitHub's own page-size ceiling — the size every page of the walk below requests. */
 const ISSUES_PER_PAGE = 100
@@ -478,36 +523,39 @@ export function resolveTaskMilestone(issues: readonly LabeledIssueRef[]): TaskMi
 }
 
 /**
- * The highest Developer round marker (`<!-- vinaya:developer:round-<n> -->`,
- * `@attalabs/process-vinaya`'s `parseDeveloperRoundMarker`) posted on a merged
- * task PR — `1` when none is found, since a task that merged on its first
- * round never had a reason to post one.
+ * The tranche's figures, counted from the run summaries the Log holds. Pure: the
+ * summaries arrive as an argument and nothing is read from the forge or a pull
+ * request comment.
  */
-export function roundsForTaskPr(pr: TaskPrForRetrospective): number {
-  let max = 0
-  for (const c of pr.comments) {
-    const n = parseDeveloperRoundMarker(c.body)
-    if (n !== null && n > max) max = n
-  }
-  return max || 1
+export function retrospectiveForTranche(
+  slug: string,
+  taskPrs: TaskPrForRetrospective[],
+  log: RetrospectiveLog
+): Retrospective {
+  return retrospectiveOf({ slug, taskPrs, log })
 }
 
 /**
  * The `### Retrospective: <slug>` section `archive tranche` appends to the
- * Milestone description once a tranche is complete — task count, rounds per
- * task, and the merged PR list. Pure: takes the tranche's merged task
- * PRs (each with its own comments, for `roundsForTaskPr`) and renders the
- * section text; never writes anywhere itself.
+ * Milestone description once a tranche is complete — task count, the merged PR
+ * list, and the figures counted from the Log. Pure: renders the section text
+ * from the tranche's merged task PRs and its `Retrospective`; never writes
+ * anywhere itself.
  */
-export function renderRetrospectiveSection(slug: string, taskPrs: TaskPrForRetrospective[]): string {
-  const roundsList = taskPrs.map((pr) => `#${pr.number} (${roundsForTaskPr(pr)})`).join(', ') || 'none'
+export function renderRetrospectiveSection(
+  slug: string,
+  taskPrs: TaskPrForRetrospective[],
+  retrospective: Retrospective = retrospectiveForTranche(slug, taskPrs, { readable: false, summaries: [] })
+): string {
   const mergedList = taskPrs.map((pr) => `#${pr.number}`).join(', ') || 'none'
+  const [rounds, ...rest] = retrospectiveLines(retrospective)
   return [
     `### Retrospective: ${slug}`,
     '',
     `- Tasks: ${taskPrs.length}`,
-    `- Rounds per task: ${roundsList}`,
-    `- Merged PRs: ${mergedList}`
+    rounds,
+    `- Merged PRs: ${mergedList}`,
+    ...rest
   ].join('\n')
 }
 
@@ -592,10 +640,34 @@ export function fetchTrancheSlugs(repoFlag: string): string[] {
   )
 }
 
-function parseTrancheArgs(args: string[]): { slug: string | null; yes: boolean } {
+function parseTrancheArgs(args: string[]): { slug: string | null; yes: boolean; print: boolean } {
   const yes = args.includes('--yes')
+  const print = args.includes('--print')
   const slug = args.find((a) => !a.startsWith('--')) ?? null
-  return { slug, yes }
+  return { slug, yes, print }
+}
+
+/**
+ * Every merged task PR on the tranche's own branch prefix (`task/<slug>/…`)
+ * with the task Issue its body closes. Read-only: a forge list, never a write.
+ */
+function fetchTaskPrs(repoFlag: string, slug: string): TaskPrForRetrospective[] {
+  const prs = shJson<Array<{ number: number; body: string | null }>>([
+    'gh',
+    'pr',
+    'list',
+    '-R',
+    repoFlag,
+    '--state',
+    'merged',
+    '--search',
+    `head:task/${slug}/`,
+    '--json',
+    'number,body',
+    '--limit',
+    '200'
+  ])
+  return prs.map((pr) => ({ number: pr.number, issue: extractIssue(pr.body ?? '', REGION_PREFIXES).issue }))
 }
 
 /**
@@ -637,9 +709,9 @@ export function trancheArchivalStatus(
  * carrying this tranche's retrospective already recorded.
  */
 export async function runArchiveTranche(args: string[], deps: ArchiveDeps): Promise<number> {
-  const { slug, yes } = parseTrancheArgs(args)
+  const { slug, yes, print } = parseTrancheArgs(args)
   if (!slug) {
-    console.error('Usage: vinaya-archive tranche <slug> [--yes]')
+    console.error('Usage: vinaya-archive tranche <slug> [--yes | --print]')
     return 2
   }
 
@@ -659,6 +731,17 @@ export async function runArchiveTranche(args: string[], deps: ArchiveDeps): Prom
   if (status.kind === 'no-tranche') {
     console.error(`Error: no tranche found for '${slug}' in ${repoFlag} — no Issues carry ${trancheLabel(slug)}.`)
     return 1
+  }
+  if (print) {
+    // Read-only: no prompt, no Milestone, no forge write. Collecting writes only the statistics layer's own store.
+    const taskPrs = fetchTaskPrs(repoFlag, slug)
+    const section = renderRetrospectiveSection(
+      slug,
+      taskPrs,
+      retrospectiveForTranche(slug, taskPrs, await deps.collectLog())
+    )
+    process.stdout.write(`${section}\n`)
+    return 0
   }
   if (status.kind === 'open') {
     console.error(
@@ -780,27 +863,16 @@ async function archiveCompleteTranche(
     }
   }
 
-  // The retrospective: every merged task PR on this tranche's own
-  // branch prefix (`task/<slug>/…`), each with its comments so
-  // `roundsForTaskPr` can count Developer rounds from the same round
-  // marker `roles/developer.md`'s post-open sequence posts. Never an
-  // Issue write — the section lands in the Milestone description alone.
-  const taskPrs = shJson<TaskPrForRetrospective[]>([
-    'gh',
-    'pr',
-    'list',
-    '-R',
-    repoFlag,
-    '--state',
-    'merged',
-    '--search',
-    `head:task/${slug}/`,
-    '--json',
-    'number,comments',
-    '--limit',
-    '200'
-  ])
-  const section = renderRetrospectiveSection(slug, taskPrs)
+  // The retrospective: every merged task PR on this tranche's own branch
+  // prefix (`task/<slug>/…`) with the task Issue it closes, counted against
+  // the run summaries the Log holds. Never an Issue write — the section lands
+  // in the Milestone description alone.
+  const taskPrs = fetchTaskPrs(repoFlag, slug)
+  const section = renderRetrospectiveSection(
+    slug,
+    taskPrs,
+    retrospectiveForTranche(slug, taskPrs, await deps.collectLog())
+  )
   const newDescription = appendRetrospectiveSection(description, slug, section)
   const patch: { description: string; state?: 'closed' } = { description: newDescription }
   if (verdict.close) patch.state = 'closed'
