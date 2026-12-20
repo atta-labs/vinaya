@@ -199,9 +199,8 @@ export const LOG_INVENTORY: readonly InventoryRow[] = [
   {
     family: 'dev_review_loop',
     events: ['tool_judged'],
-    status: 'deferred',
-    reason:
-      'deferred: produced once the Engine records each tool call a check judged; the Log contract names the event and converts it, and no step writes it yet'
+    status: 'produced',
+    from: "the runner's observe hook on the Developer tool host: one event per Developer tool call, naming the round, the tool and the checks that judged it, and for a refused call the refusing check and its reason, written through the run's Log sink beside the refusal ledger's own receipt"
   },
   {
     family: 'role_attempt',

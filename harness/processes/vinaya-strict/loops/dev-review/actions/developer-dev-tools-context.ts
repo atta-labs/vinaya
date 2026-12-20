@@ -62,6 +62,17 @@ export type DeveloperDevToolDeps = {
   onPublicationAttempt?: (result: DevToolResult<unknown>) => void
 }
 
+/**
+ * The gates each Developer tool runs before it acts, in the order it runs them. A tool that runs no gate is absent.
+ * A refusal this factory returns names one of its tool's gates here; a refusal from an injected closure (the commit,
+ * push and pre-push hooks, an unavailable fetch) or from the tool server's input check names a check this list does not.
+ */
+export const DEVELOPER_TOOL_GATES: Readonly<Record<string, readonly string[]>> = {
+  publish_changes: ['commit-header', 'publication-preconditions'],
+  open_pull_request: ['pr-body-gate'],
+  update_pull_request_body: ['pr-body-gate']
+}
+
 /** A structured refusal, as a failed `DevToolResult`. */
 function refuse<T>(check: string, output: string, fix: string, reason?: string): DevToolResult<T> {
   const error = devToolError('policy_refusal', 'same_attempt', 'not_started', check, output, fix, reason)

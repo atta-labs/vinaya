@@ -149,6 +149,37 @@ function recordedLoopState(steps: RecordedSteps): RecordedLoopState | null {
   return newest?.state ?? null
 }
 
+/** What a Developer tool call's outcome names for the Log: accepted, or refused by a check with an optional reason. */
+export type JudgedOutcome = { ok: true } | { ok: false; check: string; reason?: string }
+
+/**
+ * The `tool_judged` event of one Developer tool call: the round, the tool and the checks that judged it, in the order
+ * they ran. `declared` is the tool's own ordered gate list. An accepted call was judged by every declared gate; a
+ * refused call by the declared gates up to and including the refusing one, or by the refusing check alone when the
+ * tool does not declare it. Names, the round and the reason code only: never the call's input or output.
+ */
+export function toolJudgedEvent(
+  loopId: string,
+  round: number,
+  tool: string,
+  outcome: JudgedOutcome,
+  declared: readonly string[]
+): LogEventInput {
+  const refusedAt = outcome.ok ? -1 : declared.indexOf(outcome.check)
+  const judgedBy = outcome.ok ? declared : refusedAt >= 0 ? declared.slice(0, refusedAt + 1) : [outcome.check]
+  return {
+    kind: 'dev_review_loop',
+    payload: {},
+    loop_id: loopId,
+    event: 'tool_judged',
+    round,
+    tool,
+    judged_by: [...judgedBy],
+    ...(outcome.ok ? {} : { refused_by: outcome.check }),
+    ...(!outcome.ok && outcome.reason !== undefined ? { refusal_reason: outcome.reason } : {})
+  } as unknown as LogEventInput
+}
+
 /** Producers for one run of the Flow, with the state a run builds up across its legs. */
 export function createVinayaLogProducers(
   config: Pick<LoopConfig, 'loopId' | 'task'> & {
