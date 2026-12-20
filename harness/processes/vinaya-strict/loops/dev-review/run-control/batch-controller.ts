@@ -155,6 +155,8 @@ export type BatchControllerDeps = {
   intervalMs?: number
   /** The reset (epoch seconds) the code host reported for its latest rate-limit refusal. Absent or null: unknown. */
   readRateLimitReset?: () => Promise<number | null>
+  /** The account's GraphQL budget the latest snapshot's own request reported. Absent or null: no budget is known. */
+  readCodeHostBudget?: () => CodeHostBudget | null
   /** A digest of the main checkout's uncommitted tracked changes, read on this host. Absent: it never differs. */
   readCheckoutDigest?: () => string
   /** Posts a marked comment on a task's Issue and returns its URL; a failure throws. Absent: the batch posts no comment. */
@@ -210,6 +212,7 @@ type BatchReadDeps = Pick<
   | 'readNotPlanned'
   | 'readRun'
   | 'readCheckoutDigest'
+  | 'readCodeHostBudget'
   | 'launchedProcessAlive'
   | 'engineRunInFlight'
 >
@@ -218,6 +221,12 @@ export const DEFAULT_TICK_INTERVAL_MS = 30_000
 
 /** The longest wait between two code host reads while nothing changes: five minutes. */
 const CODE_HOST_WAIT_CEILING_MS = 300_000
+
+/** The budget floor: below one fifth of the hourly limit left, the batch reads the code host again only after the reset. */
+const CODE_HOST_BUDGET_FLOOR_DIVISOR = 5
+
+/** The account's GraphQL budget one snapshot's request reported: the hourly limit, the points left and the reset time. */
+export type CodeHostBudget = { limit: number; remaining: number; resetAtMs: number }
 
 /** The first wait after a start refused because the code host could not be reached, timed out or threw: one minute. */
 export const START_BACKOFF_FIRST_MS = 60_000
@@ -1463,11 +1472,25 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       waited += ms
     }
     let tickedSinceSourceCheck = false
+    // While the budget is below the floor: when the next code host read may happen, and the reset already announced.
+    let budgetHoldUntil: number | null = null
+    let announcedReset: number | null = null
     while (!stop?.aborted) {
       // The source is checked only here, where the loop waits for its next tick: never inside a tick or a dispatch.
       if (tickedSinceSourceCheck) {
         tickedSinceSourceCheck = false
         if (prepareHandover()) return BATCH_EXIT.failed
+      }
+      // Below the budget floor nothing reads the code host, whatever changed locally, until the reported reset.
+      if (budgetHoldUntil !== null) {
+        const remainingHold = budgetHoldUntil - nowMs()
+        if (remainingHold > 0) {
+          tickedSinceSourceCheck = true
+          await pause(Math.min(interval, remainingHold))
+          continue
+        }
+        budgetHoldUntil = null
+        local = null
       }
       const graceDue = [...exitedTasks.values()].some(({ until, settled }) => !settled && nowMs() >= until)
       if (local !== null && waited < codeHostWait && !graceDue) {
@@ -1519,6 +1542,23 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       if (completed) {
         log(`batch completed in ${completed.wallTimeMs} ms: ${completed.tasks.map(describeCompletedTask).join('; ')}`)
         return BATCH_EXIT[endingOfCompletion(completed)]
+      }
+      const budget = deps.readCodeHostBudget?.() ?? null
+      if (budget !== null && budget.remaining * CODE_HOST_BUDGET_FLOOR_DIVISOR < budget.limit) {
+        const checkedAt = nowMs()
+        const readAgainAt =
+          budget.resetAtMs > checkedAt
+            ? checkedAt + Math.round(rateLimitWaitMs(budget.resetAtMs / 1000, checkedAt))
+            : null
+        if (readAgainAt !== null) {
+          budgetHoldUntil = readAgainAt
+          if (announcedReset !== budget.resetAtMs) {
+            announcedReset = budget.resetAtMs
+            log(
+              `code host budget low: ${budget.remaining} of ${budget.limit} points left; reading again at ${new Date(readAgainAt).toISOString()}`
+            )
+          }
+        }
       }
       const mergeLines = merges.map(({ task, outcome }) => `merge ${task}: ${describeMergeOutcome(outcome)}`)
       const summary = [
@@ -1758,7 +1798,15 @@ function forgeQuery(branchCount: number, issues: readonly number[]): string {
     if (!Number.isSafeInteger(issue) || issue <= 0) throw new Error(`not an Issue number: ${String(issue)}`)
     return `i${index}: issue(number: ${issue}) { state stateReason updatedAt title labels(first: 30) { nodes { name } } closedByPullRequestsReferences(first: 20) { nodes { state baseRefName } } }`
   })
-  return `query(${variables.join(', ')}) { repository(owner: $owner, name: $repo) { defaultBranchRef { name target { ... on Commit { oid } } } ${[...pullRequests, ...issueFields].join(' ')} } }`
+  return `query(${variables.join(', ')}) { repository(owner: $owner, name: $repo) { defaultBranchRef { name target { ... on Commit { oid } } } ${[...pullRequests, ...issueFields].join(' ')} } rateLimit { limit remaining resetAt } }`
+}
+
+/** The budget a snapshot's answer carries, or null when it carries none or a malformed one. */
+function budgetOfAnswer(raw: unknown): CodeHostBudget | null {
+  const { limit, remaining, resetAt } = (raw ?? {}) as { limit?: unknown; remaining?: unknown; resetAt?: unknown }
+  if (typeof limit !== 'number' || typeof remaining !== 'number' || typeof resetAt !== 'string') return null
+  const resetAtMs = Date.parse(resetAt)
+  return limit > 0 && Number.isFinite(resetAtMs) ? { limit, remaining, resetAtMs } : null
 }
 
 /**
@@ -1773,6 +1821,7 @@ export function createForgeReaders(
   repo: BatchScope['repo'],
   commands: ForgeCommands = defaultForgeCommands
 ): Pick<BatchControllerDeps, 'readForge' | 'readOutsideMerged'> & {
+  readCodeHostBudget: () => CodeHostBudget | null
   readNotPlanned: NonNullable<BatchControllerDeps['readNotPlanned']>
   readOutsideInFlight: NonNullable<BatchControllerDeps['readOutsideInFlight']>
 } {
@@ -1781,6 +1830,7 @@ export function createForgeReaders(
   let answered = new Map<number, IssueAnswer>()
   let defaultBranch: string | null = null
   let defaultCommit: string | null = null
+  let codeHostBudget: CodeHostBudget | null = null
 
   const readIssue = async (issue: number): Promise<IssueAnswer> => {
     const held = answered.get(issue)
@@ -1837,6 +1887,7 @@ export function createForgeReaders(
       ])
       const parsed = JSON.parse(output) as {
         data?: {
+          rateLimit?: unknown
           repository?:
             | (Record<string, PullRequestsAnswer | IssueAnswer | null> & {
                 defaultBranchRef?: { name?: string; target?: { oid?: string } | null } | null
@@ -1847,6 +1898,7 @@ export function createForgeReaders(
       }
       const repository = parsed.data?.repository
       if (!repository || parsed.errors) throw new Error(`code host query failed: ${output.slice(0, 300)}`)
+      codeHostBudget = budgetOfAnswer(parsed.data?.rateLimit)
       defaultBranch = repository.defaultBranchRef?.name ?? defaultBranch
       defaultCommit = repository.defaultBranchRef?.target?.oid ?? defaultCommit
       askBranches.forEach((branch, index) => {
@@ -1893,6 +1945,7 @@ export function createForgeReaders(
 
   return {
     readForge,
+    readCodeHostBudget: () => codeHostBudget,
     readOutsideMerged: async (issue) => {
       if (settledOutside.has(issue)) return true
       const view = await readIssue(issue)
@@ -1919,11 +1972,15 @@ export function createForgeReaders(
           `repo=${repo.repo}`
         ])
         const parsed = JSON.parse(output) as {
-          data?: { repository?: { defaultBranchRef?: { name?: string } | null; i0?: IssueAnswer | null } | null }
+          data?: {
+            rateLimit?: unknown
+            repository?: { defaultBranchRef?: { name?: string } | null; i0?: IssueAnswer | null } | null
+          }
           errors?: unknown
         }
         const repository = parsed.data?.repository
         if (!repository || parsed.errors) throw new Error(`code host query failed: ${output.slice(0, 300)}`)
+        codeHostBudget = budgetOfAnswer(parsed.data?.rateLimit)
         defaultBranch = repository.defaultBranchRef?.name ?? defaultBranch
         if (!repository.i0) throw new Error(`code host query failed: no answer for Issue ${issue}`)
         answer = repository.i0
