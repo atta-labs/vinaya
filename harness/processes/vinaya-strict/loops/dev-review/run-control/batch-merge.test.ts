@@ -317,6 +317,60 @@ describe('rulingFollowsPublication', () => {
   test('a ruling from a non-Principal is ignored', () => {
     expect(rulingFollowsPublication([approve, pass, ruling('drive-by')], PRINCIPALS)).toBe(false)
   })
+
+  const kindRuling = (kind: string) => ({
+    body: `${principalRulingMarker(77, 1, kind as never)}\nruling`,
+    author: 'daniboomerang'
+  })
+  const untyped = { body: `${principalRulingMarker(77, 1)}\nruling`, author: 'daniboomerang' }
+  const malformed = { body: `${principalRulingMarker(77, 1, 'bogus' as never)}\nruling`, author: 'daniboomerang' }
+
+  const cases: [string, { body: string; author: string }, boolean][] = [
+    ['rerun', kindRuling('rerun'), false],
+    ['continue', kindRuling('continue'), false],
+    ['answer', kindRuling('answer'), false],
+    ...[
+      'fresh-run',
+      'send-back',
+      'cancel',
+      'dismiss-finding',
+      'plan-form-fix',
+      'widen-surface',
+      'change-objectives',
+      'waive'
+    ].map((kind): [string, { body: string; author: string }, boolean] => [kind, kindRuling(kind), true]),
+    ['untyped', untyped, true],
+    ['malformed', malformed, true]
+  ]
+
+  for (const [name, comment, holds] of cases) {
+    test(`a ${name} ruling after an approval and a pass ${holds ? 'holds' : 'does not hold'} the merge`, () => {
+      expect(rulingFollowsPublication([approve, pass, comment], PRINCIPALS)).toBe(holds)
+      const decision = decideMerge(
+        input({}, { rulingAfterPublication: rulingFollowsPublication([approve, pass, comment], PRINCIPALS) })
+      )
+      if (holds) {
+        expect(waitingReasons(decision)).toContain('a Principal ruling is newer than the publication')
+      } else {
+        expect(decision.kind).toBe('merge')
+      }
+    })
+  }
+
+  test('an operational ruling does not hide a scope ruling posted before it', () => {
+    expect(rulingFollowsPublication([approve, pass, kindRuling('waive'), kindRuling('rerun')], PRINCIPALS)).toBe(true)
+  })
+
+  const published = { body: '<!-- vinaya:published -->\npublished', author: 'daniboomerang' }
+  const paused = { body: '<!-- vinaya:pause infrastructure -->\npaused', author: 'daniboomerang' }
+
+  test('approval, pass, published marker, infrastructure pause and a rerun ruling read no newer ruling', () => {
+    expect(rulingFollowsPublication([approve, pass, published, paused, kindRuling('rerun')], PRINCIPALS)).toBe(false)
+  })
+
+  test('the same sequence ending in a waive ruling reads one', () => {
+    expect(rulingFollowsPublication([approve, pass, published, paused, kindRuling('waive')], PRINCIPALS)).toBe(true)
+  })
 })
 
 describe('stepMerge', () => {
