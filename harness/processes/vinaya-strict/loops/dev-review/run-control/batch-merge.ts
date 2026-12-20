@@ -236,13 +236,24 @@ export function decideMerge(input: MergeInput): MergeDecision {
 
 // --- reading the pull request ---------------------------------------------------
 
-/** Whether a Principal ruling comment follows the newest approval comment of either review role. Comments are in posting order. */
+/** The ruling kinds that only resume, continue or answer the run: they change neither what the approvals judged nor whether the task should merge. */
+const OPERATIONAL_RULING_KINDS: readonly string[] = ['rerun', 'continue', 'answer']
+
+/**
+ * Whether a Principal ruling comment follows the newest approval comment of either review role. Comments are in posting order.
+ * A ruling of kind `rerun`, `continue` or `answer` does not count; every other kind, and an untyped or malformed marker, does.
+ */
 export function rulingFollowsPublication(comments: readonly PrComment[], principals: readonly string[]): boolean {
   const verified = comments.filter((comment) => isPrincipal(comment.author, principals as string[]))
   const posted = newestVerdictBodies(comments, principals)
   const indexOf = (body: string | null): number => (body === null ? -1 : verified.map((c) => c.body).lastIndexOf(body))
   const publication = Math.max(indexOf(posted.reviewer), indexOf(posted.security))
-  const ruling = verified.map((c) => parseRulingMarker(c.body.split('\n')[0] ?? '') !== null).lastIndexOf(true)
+  const ruling = verified
+    .map((c) => {
+      const marker = parseRulingMarker(c.body.split('\n')[0] ?? '')
+      return marker !== null && !OPERATIONAL_RULING_KINDS.includes(marker.kind)
+    })
+    .lastIndexOf(true)
   return ruling > publication
 }
 
