@@ -71,6 +71,11 @@ export type RoundSummary = {
     /** Findings per seat that raised them, with how many of those block; a finding with no seat is under `unrecorded`. */
     readonly bySeat: Readonly<Record<string, { readonly total: number; readonly blocking: number }>>
   }>
+  /**
+   * The category of each finding counted in `findings`, one entry per finding, a missing one `unknown`. Unknown when
+   * the round recorded no finding severities. Optional: a summary built before the field existed has none.
+   */
+  readonly findingCategories?: Figure<readonly string[]>
   /** The confidence last stated in the round, 0 to 100. */
   readonly confidence: Figure<number>
   /** Whether the extra turn was spent. */
@@ -95,7 +100,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 6
+export const SUMMARY_VERSION = 7
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -502,6 +507,7 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
       })
       let verdicts: RoundSummary['verdicts'] = unknown('no review verdicts recorded for the round')
       let findings: RoundSummary['findings'] = unknown('no review verdicts recorded for the round')
+      let findingCategories: Figure<readonly string[]> = unknown('no review verdicts recorded for the round')
       if (current.length > 0) {
         const map: Record<string, string> = Object.create(null)
         for (const event of current) {
@@ -514,8 +520,11 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
         }
         verdicts = known(map)
         const recorded = current.filter((event) => strings(event.attributes, A.findingSeverities) !== null)
-        if (recorded.length === 0) findings = unknown('no finding severities recorded for the round')
-        else {
+        if (recorded.length === 0) {
+          findings = unknown('no finding severities recorded for the round')
+          findingCategories = unknown('no finding severities recorded for the round')
+        } else {
+          const categoryList: string[] = []
           const bySeverity: Record<string, number> = Object.create(null)
           const bySeat: Record<string, { total: number; blocking: number }> = Object.create(null)
           let total = 0
@@ -524,11 +533,13 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
             const index = verdictEvents.indexOf(event)
             const severities = strings(event.attributes, A.findingSeverities) ?? []
             const blocking = list(event.attributes, A.findingBlocking)
+            const categories = strings(event.attributes, A.findingCategories)
             const findingSeats = strings(event.attributes, A.findingSeats)
             severities.forEach((severity, i) => {
               // A finding of a seat that gave a later verdict in the round is replaced with that verdict.
               const of = findingSeats?.[i]
               if (of && latestFor.has(of) && latestFor.get(of) !== index) return
+              categoryList.push(categories?.[i] || UNKNOWN_VALUE)
               total += 1
               bySeverity[severity] = (bySeverity[severity] ?? 0) + 1
               const blocks = blocking?.[i] === true
@@ -541,6 +552,7 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
             })
           }
           findings = known({ total, bySeverity, blocking: blockingCount, notBlocking: total - blockingCount, bySeat })
+          findingCategories = known(categoryList)
         }
       }
 
@@ -560,6 +572,7 @@ function summarizeRounds(records: readonly OtelRecord[]): RoundSummary[] {
         timeMs: interval === null ? unknown('round span not ended') : known(interval.endMs - interval.startMs),
         verdicts,
         findings,
+        findingCategories,
         confidence:
           stated.length === 0
             ? unknown('no confidence stated in the round')

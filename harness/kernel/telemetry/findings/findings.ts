@@ -364,20 +364,34 @@ function specs(t: FindingsThresholds): readonly Spec[] {
     },
     {
       kind: 'finding-category',
-      per: 'none',
-      noDenominator:
-        'the summary lists review finding categories per run, not per round, so no population of rounds is known',
+      per: 'round that recorded findings',
+      noDenominator: 'no round behind the finding recorded its finding categories',
       threshold: { name: 'categoryFindings', value: t.categoryFindings },
-      keysOf: (run) => (figureValue(run.findingCategories) ?? []).filter((c) => c !== UNKNOWN),
+      keysOf: (run) => [...roundsListing(run).keys()].filter((c) => c !== UNKNOWN),
       contribution: (run, key) => {
-        const categories = figureValue(run.findingCategories)
-        if (categories === null) return { count: null, denominator: null }
-        return { count: categories.filter((c) => c === key).length, denominator: null }
+        const recorded = run.roundSummaries.filter((r) => r.findingCategories?.known === true)
+        if (recorded.length === 0) return { count: null, denominator: null }
+        const rounds = roundsListing(run).get(key)?.size ?? 0
+        // A category counts as open across rounds only when two or more rounds of the run list it.
+        return { count: rounds >= 2 ? rounds : 0, denominator: recorded.length }
       },
       reaches: (count) => count >= t.categoryFindings,
-      detail: (key, count, runs) => `${count} review finding(s) of category ${key} listed in ${runs} run(s)`
+      detail: (key, count, runs) => `category ${key} was listed in ${count} round(s) across ${runs} run(s)`
     }
   ]
+}
+
+/** Per category, the round numbers of the run whose findings list it. */
+function roundsListing(run: RunSummary): Map<string, Set<number>> {
+  const out = new Map<string, Set<number>>()
+  for (const round of run.roundSummaries) {
+    for (const category of figureValue(round.findingCategories) ?? []) {
+      const set = out.get(category) ?? new Set<number>()
+      set.add(round.number)
+      out.set(category, set)
+    }
+  }
+  return out
 }
 
 function causesOf(key: string, runs: readonly RunSummary[], keyOf: (entry: PauseEntry) => string): Finding['causes'] {

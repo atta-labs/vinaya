@@ -402,8 +402,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     }
   })
 
-  test('the summary version is 6', () => {
-    expect(SUMMARY_VERSION).toBe(6)
+  test('the summary version is 7', () => {
+    expect(SUMMARY_VERSION).toBe(7)
   })
 })
 

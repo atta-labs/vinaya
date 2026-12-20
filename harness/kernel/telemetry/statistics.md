@@ -64,6 +64,7 @@ One entry per round number seen on a `vinaya.round` span or a `vinaya.round.star
 | `timeMs` | the round span's length |
 | `verdicts` | `vinaya.review.seats` paired with `vinaya.review.verdicts` on the round's `vinaya.review.verdicts` events, each seat's latest verdict counting: seats that report in separate events each keep theirs, and an event whose seats all gave a later verdict is replaced |
 | `findings` | the `finding_severities`, `finding_blocking` and `finding_seats` of those events not replaced, leaving out a finding whose seat gave a later verdict in the round, counted by severity, by blocking, and per seat (a finding with no seat is under `unrecorded`) |
+| `findingCategories` | the `vinaya.review.finding_categories` of the findings counted in `findings`, one entry per finding in the order counted, a missing one `unknown`; unknown when the round recorded no finding severities. Optional: a summary built before the field existed has none |
 | `confidence`, `extraTurnSpent` | the latest `vinaya.confidence` and whether any `vinaya.confidence.after_extra_turn` is true, on `vinaya.agent.confidence_stated` events |
 | `comparison` | `vinaya.review.open`, `resolved`, `new` and `recurring` ids on the latest `vinaya.review.findings_compared` event |
 

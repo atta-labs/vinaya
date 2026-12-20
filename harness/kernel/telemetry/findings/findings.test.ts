@@ -141,15 +141,42 @@ describe('computeFindings', () => {
     expect(finding?.rate).toBe(0.5)
   })
 
-  test('a finding category repeated is count only with no rate', () => {
-    const r = (id: string) => run(id, { findingCategories: known(['correctness', 'unknown', 'correctness']) })
-    const finding = findingsOf(computeFindings([r('a'), r('b')], {}, thresholds)).find(
-      (f) => f.kind === 'finding-category'
-    )
+  test('a finding category open across rounds counts rounds, per round that recorded findings', () => {
+    const round = (number: number, categories: string[] | null) =>
+      ({
+        number,
+        outcome: U(),
+        filesChanged: U(),
+        linesAdded: U(),
+        linesRemoved: U(),
+        timeMs: U(),
+        verdicts: U(),
+        findings: U(),
+        findingCategories: categories === null ? U() : known(categories),
+        confidence: U(),
+        extraTurnSpent: U(),
+        comparison: U()
+      }) satisfies RunSummary['roundSummaries'][number]
+    const open = (id: string) =>
+      run(id, {
+        roundSummaries: [round(1, ['correctness', 'unknown']), round(2, ['correctness']), round(3, ['style'])]
+      })
+    const once = run('c', { roundSummaries: [round(1, ['correctness']), round(2, null)] })
+    const out = findingsOf(computeFindings([open('a'), open('b'), once], {}, thresholds))
+    const finding = out.find((f) => f.kind === 'finding-category')
     expect(finding?.key).toBe('finding-category:correctness')
     expect(finding?.count).toBe(4)
-    expect(finding?.denominator.known).toBe(false)
-    expect(finding?.rate).toBeNull()
+    expect(finding?.runIds).toEqual(['a', 'b'])
+    expect(finding?.denominator).toEqual(known(7))
+    expect(finding?.rate).toBeCloseTo(4 / 7)
+    expect(out.some((f) => f.key === 'finding-category:style')).toBe(false)
+  })
+
+  test('a finding category with no round recording categories is count free of any rate', () => {
+    const r = (id: string) => run(id, { roundSummaries: [] })
+    expect(
+      findingsOf(computeFindings([r('a'), r('b')], {}, thresholds)).some((f) => f.kind === 'finding-category')
+    ).toBe(false)
   })
 
   test('tasks over the round or time threshold are counted by work reference', () => {

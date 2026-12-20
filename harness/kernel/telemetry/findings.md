@@ -22,7 +22,7 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 | `pause` | pause why and reported cause | pauses with that why and cause | rounds |
 | `ruling` | ruling kind and pause cause | rulings of that kind on pauses of that cause, over at least `rulingTasks` tasks | pauses of that cause |
 | `check-not-passing` | check name | check runs where it did not pass | runs of the check |
-| `finding-category` | review finding category | findings of the category listed in the kept runs | none: the summary lists categories per run, not per round |
+| `finding-category` | review finding category | rounds listing the category, in runs where two or more rounds list it (open across rounds) | rounds that recorded finding categories |
 | `task-over-threshold` | work reference | rounds of the task's runs | the task itself (rounds per task) |
 | `severe-run` | run id | reverts, incidents and security-category findings | none |
 
