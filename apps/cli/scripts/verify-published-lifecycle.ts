@@ -849,6 +849,22 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
     }
   },
 
+  findings: ({ bin, fixtureDir, homeDir }) => {
+    // Read only: under the scratch `HOME` the store is empty, so the command prints not enough data with its coverage.
+    const r = run(bin, ['findings', '--json'], fixtureDir, isolatedEnv(homeDir))
+    let ok = false
+    try {
+      const parsed = JSON.parse(r.stdout) as { status?: string; coverage?: unknown }
+      ok = r.status === 0 && typeof parsed.status === 'string' && parsed.coverage !== undefined
+    } catch {
+      ok = false
+    }
+    return {
+      status: ok ? 'pass' : 'fail',
+      detail: `exit ${r.status}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
+    }
+  },
+
   upgrade: ({ bin, fixtureDir }) => {
     const r = run(bin, ['upgrade', '--yes'], fixtureDir)
     const ok = r.status === 0 && /already current/i.test(r.stdout)
@@ -1235,6 +1251,7 @@ export const RUN_ORDER = [
   'vinaya-sync',
   'doctor',
   'stats',
+  'findings',
   'upgrade',
   'doctrine',
   'vinaya-commit-msg',

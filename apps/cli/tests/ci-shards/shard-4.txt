@@ -2,3 +2,4 @@ tests/public-api.test.ts
 tests/studio.test.ts
 tests/engine-runner-install.test.ts
 tests/stats-command.test.ts
+tests/findings-command.test.ts

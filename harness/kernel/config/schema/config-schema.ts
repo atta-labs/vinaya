@@ -266,6 +266,25 @@ export function logsSchema<Events extends z.ZodTypeAny>(events: Events) {
     .optional()
 }
 
+const positiveNumber = (name: string) =>
+  z
+    .number({ invalid_type_error: `${name}: must be a positive number` })
+    .positive({ message: `${name}: must be a positive number` })
+    .optional()
+
+/** `findings`: the thresholds of `vinaya findings`. A value that is not a positive number is refused. */
+function findingsSchema() {
+  return z
+    .object({
+      minRuns: positiveNumber('findings.minRuns'),
+      count: positiveNumber('findings.count'),
+      rounds: positiveNumber('findings.rounds'),
+      minutes: positiveNumber('findings.minutes')
+    })
+    .strict()
+    .optional()
+}
+
 /** The kernel's top-level keys, each the schema the composed configuration places under it. */
 export function kernelConfigFragment<
   Vendors extends Readonly<[string, ...string[]]>,
@@ -308,7 +327,9 @@ export function kernelConfigFragment<
     // Where the log delivers events live: a folder (the default when absent)
     // or a server, never both. Default-branch only for an unattended caller
     // (`resolveTrustAnchorLogsDestination`).
-    logs: logsSchema(leaves.logEvents)
+    logs: logsSchema(leaves.logEvents),
+    // The thresholds `vinaya findings` judges counts against; each a positive number, a documented default when absent.
+    findings: findingsSchema()
   }
 }
 
@@ -329,7 +350,8 @@ export const KERNEL_CONFIG_KEYS = [
   'logPublish',
   'runtimeDir',
   'runner',
-  'logs'
+  'logs',
+  'findings'
 ] as const satisfies readonly (keyof WidestKernelFragment)[]
 
 /**

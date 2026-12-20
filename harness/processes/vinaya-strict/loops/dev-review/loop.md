@@ -370,6 +370,8 @@ configured directory, laid out by task and by round:
                       and the driver's own turn-result records
 ```
 
+The `findings` key of `vinaya.config.json` sets the thresholds `vinaya findings` reads; the loop itself never reads it.
+
 `runtimeDir` is a **repo-local** `vinaya.config.json` setting; absent, it
 defaults to `~/.vinaya/runtime/<owner>-<repo>`. Four rules keep a configured
 value from becoming a way into this driver's own files:
