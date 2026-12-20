@@ -360,7 +360,7 @@ branch's configuration.
 ## Continuation
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (merges.some(({ outcome }) => outcome.kind === 'merged' || outcome.kind === 'refused')) { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:dispatched.push(...(await dispatchReady(decisions, dispatched))) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:dispatched.push(...(await dispatchReady(decisions, dispatched, gathered))) -->
 A merge call can fail after its request was sent, so a tick that attempted a
 merge, whether the call reported merged or refused, takes a fresh snapshot
 afterwards and starts the tasks that read ready in it, within capacity. Only
