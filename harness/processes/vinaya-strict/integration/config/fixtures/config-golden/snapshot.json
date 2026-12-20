@@ -26,6 +26,7 @@
     "runtimeDir",
     "runner",
     "logs",
+    "findings",
     "decisionRecords",
     "generatedOutputs"
   ],
