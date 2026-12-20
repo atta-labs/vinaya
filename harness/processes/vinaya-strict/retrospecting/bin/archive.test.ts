@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary'
 import type { ArchiveDeps } from './archive.js'
 import { PrincipalsUnresolvedError } from '../../integration/config/compose.js'
 import { milestoneCloseDecision } from '../archivist/milestone-close-hold.js'
@@ -16,7 +17,7 @@ import {
   renderArchiveTokensLine,
   renderRetrospectiveSection,
   resolveTaskMilestone,
-  roundsForTaskPr,
+  retrospectiveForTranche,
   runArchive,
   runArchiveTranche,
   runArchiveTranches,
@@ -52,6 +53,8 @@ function archiveDeps(overrides: Partial<ArchiveDeps> = {}): ArchiveDeps {
     // that declares no lifecycles at all should see.
     trancheLifecycle: async () => 'planned',
     principalAllowlist: () => ['principal'],
+    // No Log readable — the forge's archivist case.
+    collectLog: async () => ({ readable: false, summaries: [] }),
     ...overrides
   }
 }
@@ -518,37 +521,35 @@ describe('fetchMilestoneIssueStates — pagination (O4)', () => {
 
 // The retrospective `archive tranche` appends to the Milestone description
 // once a tranche is complete.
-describe('roundsForTaskPr', () => {
-  it("takes the HIGHEST round marker across a PR's comments", () => {
-    const pr = {
-      number: 7,
-      comments: [
-        { body: 'unrelated comment' },
-        { body: '<!-- vinaya:developer:round-1 -->\nHead: abc' },
-        { body: '<!-- vinaya:developer:round-3 -->\nHead: def' },
-        { body: '<!-- vinaya:developer:round-2 -->\nHead: ghi' }
-      ]
-    }
-    expect(roundsForTaskPr(pr)).toBe(3)
-  })
-
-  it('defaults to 1 when no round marker is present — merged on the first round', () => {
-    expect(roundsForTaskPr({ number: 8, comments: [{ body: 'looks good, merging' }] })).toBe(1)
-    expect(roundsForTaskPr({ number: 9, comments: [] })).toBe(1)
-  })
-})
+const SUMMARY_RUN = (issue: number, rounds: number): RunSummary =>
+  ({
+    runId: { known: true, value: `run-${issue}` },
+    traceId: `trace-${issue}`,
+    workRef: { known: true, value: String(issue) },
+    workGroup: { known: true, value: 'my-tranche' },
+    startedAt: { known: true, value: '2026-12-01T00:00:00.000Z' },
+    endedAt: { known: true, value: '2026-12-01T01:00:00.000Z' },
+    rounds: { known: true, value: rounds },
+    checks: { known: false, reason: 'none' },
+    notPassed: []
+  }) as unknown as RunSummary
 
 describe('renderRetrospectiveSection', () => {
-  it('renders the task count, rounds per task, and merged PR list under the slug heading', () => {
+  it('keeps the Tasks and Merged PRs lines and takes rounds from run summaries, not round markers', () => {
     const taskPrs = [
-      { number: 10, comments: [{ body: '<!-- vinaya:developer:round-2 -->' }] },
-      { number: 11, comments: [] }
+      { number: 10, issue: 100 },
+      { number: 11, issue: 101 }
     ]
-    const section = renderRetrospectiveSection('my-tranche', taskPrs)
+    const retro = retrospectiveForTranche('my-tranche', taskPrs, {
+      readable: true,
+      summaries: [SUMMARY_RUN(100, 2)]
+    })
+    const section = renderRetrospectiveSection('my-tranche', taskPrs, retro)
     expect(section).toContain('### Retrospective: my-tranche')
     expect(section).toContain('- Tasks: 2')
-    expect(section).toContain('- Rounds per task: #10 (2), #11 (1)')
+    expect(section).toContain('- Rounds per task: #10 (2), #11 (unknown)')
     expect(section).toContain('- Merged PRs: #10, #11')
+    expect(section).toContain('- Coverage: 1 of 2 tasks have a run summary')
   })
 
   it('renders "none" for a tranche with no merged task PRs', () => {
@@ -556,6 +557,62 @@ describe('renderRetrospectiveSection', () => {
     expect(section).toContain('- Tasks: 0')
     expect(section).toContain('- Rounds per task: none')
     expect(section).toContain('- Merged PRs: none')
+  })
+
+  it('reads every Log figure unknown, with the reason, when no Log was readable', () => {
+    const taskPrs = [{ number: 10, issue: 100 }]
+    const section = renderRetrospectiveSection(
+      'my-tranche',
+      taskPrs,
+      retrospectiveForTranche('my-tranche', taskPrs, { readable: false, summaries: [] })
+    )
+    expect(section).toContain('- Rounds per task: #10 (unknown) — unknown: no Log was readable')
+    expect(section).toContain('- Pauses by why and cause: unknown (no Log was readable)')
+    expect(section).toContain('- Resumes by ruling kind: unknown (no Log was readable)')
+    expect(section).toContain('- Refusal rate per check (refused over judged): unknown (no Log was readable)')
+    expect(section).toContain('- Checks not passed: unknown (no Log was readable)')
+    expect(section).toContain('- Time from first run start to last run end: unknown (no Log was readable)')
+    expect(section).toContain('- Coverage: 0 of 1 tasks have a run summary')
+    expect(section).not.toContain('(1)')
+  })
+})
+
+describe('runArchiveTranche --print', () => {
+  it('prints the section counted from the Log and writes nothing to the forge', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-print-fakegh-'))
+    const issues = [{ number: 100, title: 'task', state: 'closed', milestone: null }]
+    const prs = [{ number: 10, body: 'Closes #100\n\nbody' }]
+    writeFileSync(join(dir, 'issues.json'), JSON.stringify(issues))
+    writeFileSync(join(dir, 'prs.json'), JSON.stringify(prs))
+    const ghPath = join(dir, 'gh')
+    writeFileSync(
+      ghPath,
+      `#!/usr/bin/env bash
+case "$*" in
+  "api "*"/issues?"*"labels="*) cat "${join(dir, 'issues.json')}" ;;
+  "pr list"*) cat "${join(dir, 'prs.json')}" ;;
+  *) echo "$*" >> "${join(dir, 'other.log')}"; exit 1 ;;
+esac
+`
+    )
+    chmodSync(ghPath, 0o755)
+    const originalPath = process.env.PATH
+    process.env.PATH = `${dir}:${originalPath}`
+    try {
+      const out = await runCaptured(() =>
+        runArchiveTranche(
+          ['my-tranche', '--print'],
+          archiveDeps({ collectLog: async () => ({ readable: true, summaries: [SUMMARY_RUN(100, 3)] }) })
+        )
+      )
+      expect(out.exit).toBe(0)
+      expect(out.stdout).toContain('- Rounds per task: #10 (3)')
+      expect(out.stdout).toContain('- Merged PRs: #10')
+      expect(() => readFileSync(join(dir, 'other.log'), 'utf8')).toThrow()
+    } finally {
+      process.env.PATH = originalPath
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
