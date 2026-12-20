@@ -1,0 +1,566 @@
+/**
+ * Findings over run summaries (`harness/kernel/telemetry/findings.md`). A pure function: no I/O, no clock. It reads
+ * `RunSummary` values only, so it does not care where the records were read. A finding is observed, never a cause
+ * or a fix: it states a count, the population the count is judged against when that population is known, and the
+ * runs behind it. A figure the summaries do not hold reads unknown with a reason, never zero, and nothing is inferred.
+ */
+
+import { type Figure, known, type PauseEntry, type RunSummary, unknown } from '../statistics/summary'
+
+export type FindingKind =
+  | 'check-refusal'
+  | 'pause'
+  | 'ruling'
+  | 'check-not-passing'
+  | 'finding-category'
+  | 'task-over-threshold'
+  | 'severe-run'
+
+/** The runs the findings are computed over. A field left out keeps every run. A set filter drops a run whose figure is unknown. */
+export type FindingsFilter = {
+  readonly project?: string
+  readonly processVersion?: string
+  /** A model any seat of the run names. */
+  readonly model?: string
+  readonly host?: string
+  /** The tranche, as the run start names it (`workGroup`). */
+  readonly tranche?: string
+  /** Inclusive ISO times, compared with the run's start. */
+  readonly from?: string
+  readonly to?: string
+}
+
+export type FindingsThresholds = {
+  /** Fewer kept runs than this return not enough data. */
+  readonly minRuns: number
+  /** A repeated refusal needs this many refusals of one check and reason. */
+  readonly refusals: number
+  /** A repeated pause needs this many pauses of one why and cause. */
+  readonly pauses: number
+  /** A repeated ruling needs this many rulings of one kind on one cause, over at least `rulingTasks` tasks. */
+  readonly rulings: number
+  readonly rulingTasks: number
+  /** A check not passing needs this many not-passed results across runs. */
+  readonly notPassed: number
+  /** A finding category needs this many findings listed across the kept runs. */
+  readonly categoryFindings: number
+  /** A task is over when one of its runs reached more rounds than this, or its runs together ran longer than `taskMinutes`. */
+  readonly taskRounds: number
+  readonly taskMinutes: number
+}
+
+export const DEFAULT_THRESHOLDS: FindingsThresholds = {
+  minRuns: 5,
+  refusals: 3,
+  pauses: 3,
+  rulings: 3,
+  rulingTasks: 2,
+  notPassed: 3,
+  categoryFindings: 3,
+  taskRounds: 5,
+  taskMinutes: 120
+}
+
+/** What a finding cost, each figure known only when every run behind it recorded it. */
+export type FindingCost = {
+  readonly rounds: Figure<number>
+  /** Runs behind the finding that ended on a stop rule other than `approved`. */
+  readonly stops: Figure<number>
+  readonly minutes: Figure<number>
+}
+
+export type Finding = {
+  readonly kind: FindingKind
+  /** Stable text naming what was observed, e.g. `check-refusal:<check>:<reason>`. */
+  readonly key: string
+  readonly count: number
+  /** What the count is judged against; unknown with a reason when no honest population exists. */
+  readonly denominator: Figure<number>
+  /** The unit of the denominator, or `none`. */
+  readonly per: string
+  /** The count inside the runs that also hold the denominator, over that denominator; `null` when it is unknown. */
+  readonly rate: number | null
+  /** Runs behind the count that lack the denominator and so stand outside the rate. */
+  readonly runsOutsideRate: number
+  readonly runs: number
+  /** The distinct work references of the runs; runs with none are counted in `runsWithoutTask`. */
+  readonly tasks: readonly string[]
+  readonly runsWithoutTask: number
+  readonly cost: FindingCost
+  /** The earliest and latest start of the runs behind it, ISO; `null` when no run recorded one. */
+  readonly firstSeen: string | null
+  readonly lastSeen: string | null
+  /** For a pause or ruling finding: the reported cause, and the verified causes with how many pauses had none. */
+  readonly causes?: {
+    readonly reported: string
+    readonly verified: Readonly<Record<string, number>>
+    readonly unverified: number
+  }
+  /** The threshold the finding was judged against, `null` for a run returned whatever its counts. */
+  readonly threshold: { readonly name: string; readonly value: number } | null
+  /** One line of what was observed. */
+  readonly detail: string
+  readonly runIds: readonly string[]
+}
+
+/** Per evidence field, kept runs that lack it. A missing field is counted, never inferred. */
+export type FindingsCoverage = {
+  readonly runsRead: number
+  readonly runsKept: number
+  readonly firstStart: string | null
+  readonly lastStart: string | null
+  readonly unknown: Readonly<Record<string, number>>
+}
+
+export type FindingsResult =
+  | { readonly status: 'findings'; readonly findings: readonly Finding[]; readonly coverage: FindingsCoverage }
+  | {
+      readonly status: 'not-enough-data'
+      readonly runsKept: number
+      readonly minRuns: number
+      readonly coverage: FindingsCoverage
+    }
+
+const runIdOf = (run: RunSummary): string => (run.runId.known ? run.runId.value : run.traceId)
+const figureValue = <T>(figure: Figure<T> | undefined): T | null => (figure?.known ? figure.value : null)
+const UNKNOWN = 'unknown'
+/** Joins the parts of a key; no check name, reason or cause holds it. */
+const SEP = String.fromCharCode(0)
+
+/** The evidence fields coverage counts, each read from a summary. */
+const EVIDENCE: readonly (readonly [string, (run: RunSummary) => boolean])[] = [
+  ['workRef', (r) => r.workRef.known],
+  ['startedAt', (r) => r.startedAt.known],
+  ['rounds', (r) => r.rounds.known],
+  ['totalMs', (r) => r.totalMs.known],
+  ['stopRule', (r) => r.stopRule.known],
+  ['processVersion', (r) => r.processVersion.known],
+  ['projects', (r) => r.projects?.known === true],
+  ['workGroup', (r) => r.workGroup?.known === true],
+  ['hostId', (r) => r.hostId?.known === true],
+  ['models', (r) => r.seats.some((s) => s.models.length > 0)],
+  ['pauseEntries', (r) => r.pauses === 0 || r.pauseEntries?.known === true],
+  ['rulingKinds', (r) => r.rulingKinds?.known === true],
+  ['findingCategories', (r) => r.findingCategories?.known === true],
+  ['checkJudged', (r) => r.checkJudged?.known === true]
+]
+
+function keeps(run: RunSummary, filter: FindingsFilter): boolean {
+  if (filter.project !== undefined && !(figureValue(run.projects) ?? []).includes(filter.project)) return false
+  if (filter.processVersion !== undefined && figureValue(run.processVersion) !== filter.processVersion) return false
+  if (filter.model !== undefined && !run.seats.some((s) => s.models.includes(filter.model as string))) return false
+  if (filter.host !== undefined && figureValue(run.hostId) !== filter.host) return false
+  if (filter.tranche !== undefined && figureValue(run.workGroup) !== filter.tranche) return false
+  if (filter.from !== undefined || filter.to !== undefined) {
+    const at = figureValue(run.startedAt)
+    if (at === null) return false
+    const ms = Date.parse(at)
+    if (filter.from !== undefined && ms < Date.parse(filter.from)) return false
+    if (filter.to !== undefined && ms > Date.parse(filter.to)) return false
+  }
+  return true
+}
+
+function coverageOf(read: number, kept: readonly RunSummary[]): FindingsCoverage {
+  const starts = kept.map((r) => figureValue(r.startedAt)).filter((v): v is string => v !== null)
+  const sorted = [...starts].sort()
+  const missing: Record<string, number> = {}
+  for (const [name, has] of EVIDENCE) missing[name] = kept.filter((r) => !has(r)).length
+  return {
+    runsRead: read,
+    runsKept: kept.length,
+    firstStart: sorted[0] ?? null,
+    lastStart: sorted.at(-1) ?? null,
+    unknown: missing
+  }
+}
+
+/** A run's contribution to one key: its count (`null` when the run lacks the count) and its exposure. */
+type Contribution = { readonly count: number | null; readonly denominator: number | null }
+
+type Spec = {
+  readonly kind: FindingKind
+  readonly per: string
+  readonly noDenominator: string
+  readonly threshold: { readonly name: string; readonly value: number }
+  readonly keysOf: (run: RunSummary) => readonly string[]
+  readonly contribution: (run: RunSummary, key: string) => Contribution
+  /** Whether the totals over a key's runs reach the threshold. */
+  readonly reaches: (count: number, tasks: ReadonlySet<string>) => boolean
+  readonly detail: (key: string, count: number, runs: number) => string
+  readonly causes?: (key: string, runs: readonly RunSummary[]) => Finding['causes']
+}
+
+const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0)
+
+function costOf(runs: readonly RunSummary[]): FindingCost {
+  const all = <T>(
+    read: (run: RunSummary) => T | null,
+    total: (values: T[]) => number,
+    what: string
+  ): Figure<number> => {
+    const values: T[] = []
+    for (const run of runs) {
+      const v = read(run)
+      if (v === null) return unknown(`${what} unknown for a run behind the finding`)
+      values.push(v)
+    }
+    return known(total(values))
+  }
+  return {
+    rounds: all((r) => figureValue(r.rounds), sum, 'rounds'),
+    stops: all(
+      (r) => figureValue(r.stopRule),
+      (rules) => rules.filter((rule) => rule !== 'approved').length,
+      'stop rule'
+    ),
+    minutes: all(
+      (r) => figureValue(r.totalMs),
+      (ms) => sum(ms) / 60000,
+      'total time'
+    )
+  }
+}
+
+function seen(runs: readonly RunSummary[]): { first: string | null; last: string | null } {
+  const starts = runs.map((r) => figureValue(r.startedAt)).filter((v): v is string => v !== null)
+  const sorted = [...starts].sort()
+  return { first: sorted[0] ?? null, last: sorted.at(-1) ?? null }
+}
+
+function tasksOf(runs: readonly RunSummary[]): { tasks: string[]; without: number } {
+  const refs = new Set<string>()
+  let without = 0
+  for (const run of runs) {
+    const ref = figureValue(run.workRef)
+    if (ref === null) without += 1
+    else refs.add(ref)
+  }
+  return { tasks: [...refs].sort(), without }
+}
+
+function build(
+  base: Pick<Finding, 'kind' | 'key' | 'count' | 'detail' | 'threshold'> &
+    Partial<Pick<Finding, 'denominator' | 'per' | 'rate' | 'runsOutsideRate' | 'causes'>>,
+  runs: readonly RunSummary[]
+): Finding {
+  const { tasks, without } = tasksOf(runs)
+  const { first, last } = seen(runs)
+  return {
+    denominator: unknown('no population is stated for this finding'),
+    per: 'none',
+    rate: null,
+    runsOutsideRate: 0,
+    ...base,
+    runs: runs.length,
+    tasks,
+    runsWithoutTask: without,
+    cost: costOf(runs),
+    firstSeen: first,
+    lastSeen: last,
+    runIds: runs.map(runIdOf).sort()
+  }
+}
+
+const judgedOf = (run: RunSummary, check: string) => figureValue(run.checkJudged)?.[check]
+
+function specs(t: FindingsThresholds): readonly Spec[] {
+  const pauseKey = (e: PauseEntry): string => `${e.why}${SEP}${e.cause}`
+  const pairs = (run: RunSummary): { pause: PauseEntry; ruling: string }[] | null => {
+    const entries = figureValue(run.pauseEntries)
+    const rulings = figureValue(run.rulingKinds)
+    if (entries === null || rulings === null || entries.length !== rulings.length) return null
+    return entries.map((pause, i) => ({ pause, ruling: rulings[i] as string }))
+  }
+  return [
+    {
+      kind: 'check-refusal',
+      per: 'tool call the check judged',
+      noDenominator: 'no run behind the finding recorded the tool calls the check judged',
+      threshold: { name: 'refusals', value: t.refusals },
+      keysOf: (run) => {
+        const out: string[] = []
+        for (const [check, judged] of Object.entries(figureValue(run.checkJudged) ?? {})) {
+          for (const reason of Object.keys(figureValue(judged.refusalReasons) ?? {}))
+            out.push(`${check}${SEP}${reason}`)
+        }
+        return out
+      },
+      contribution: (run, key) => {
+        const [check = '', reason = ''] = key.split(SEP)
+        const judged = judgedOf(run, check)
+        const reasons = figureValue(judged?.refusalReasons)
+        if (judged === undefined || reasons === null) return { count: null, denominator: null }
+        return { count: reasons[reason] ?? 0, denominator: figureValue(judged.toolCalls) }
+      },
+      reaches: (count) => count >= t.refusals,
+      detail: (key, count, runs) => {
+        const [check, reason] = key.split(SEP)
+        return `${count} refusal(s) by ${check} for reason ${reason} in ${runs} run(s)`
+      }
+    },
+    {
+      kind: 'pause',
+      per: 'round',
+      noDenominator: 'no run behind the finding recorded its round count',
+      threshold: { name: 'pauses', value: t.pauses },
+      keysOf: (run) =>
+        (figureValue(run.pauseEntries) ?? []).filter((e) => e.why !== UNKNOWN && e.cause !== UNKNOWN).map(pauseKey),
+      contribution: (run, key) => {
+        const entries = figureValue(run.pauseEntries)
+        if (entries === null && run.pauses > 0) return { count: null, denominator: null }
+        const mine = (entries ?? []).filter((e) => pauseKey(e) === key)
+        return { count: mine.length, denominator: figureValue(run.rounds) }
+      },
+      reaches: (count) => count >= t.pauses,
+      detail: (key, count, runs) => {
+        const [why, cause] = key.split(SEP)
+        return `${count} pause(s) with why ${why} and reported cause ${cause} in ${runs} run(s)`
+      },
+      causes: (key, runs) => causesOf(key, runs, pauseKey)
+    },
+    {
+      kind: 'ruling',
+      per: 'pause of that cause',
+      noDenominator: 'no run behind the finding paired its rulings with its pauses',
+      threshold: { name: 'rulings', value: t.rulings },
+      keysOf: (run) =>
+        (pairs(run) ?? [])
+          .filter((p) => p.ruling !== UNKNOWN && p.pause.cause !== UNKNOWN)
+          .map((p) => `${p.ruling}${SEP}${p.pause.cause}`),
+      contribution: (run, key) => {
+        const [ruling = '', cause = ''] = key.split(SEP)
+        const paired = pairs(run)
+        if (paired === null) return { count: null, denominator: null }
+        return {
+          count: paired.filter((p) => p.ruling === ruling && p.pause.cause === cause).length,
+          denominator: paired.filter((p) => p.pause.cause === cause).length
+        }
+      },
+      reaches: (count, tasks) => count >= t.rulings && tasks.size >= t.rulingTasks,
+      detail: (key, count, runs) => {
+        const [ruling, cause] = key.split(SEP)
+        return `${count} ruling(s) of kind ${ruling} on pause cause ${cause} in ${runs} run(s)`
+      },
+      causes: (key, runs) => {
+        const cause = key.split(SEP)[1] ?? UNKNOWN
+        return causesOf(cause, runs, (e) => e.cause)
+      }
+    },
+    {
+      kind: 'check-not-passing',
+      per: 'run of the check',
+      noDenominator: 'no run behind the finding recorded how often the check ran',
+      threshold: { name: 'notPassed', value: t.notPassed },
+      keysOf: (run) => Object.keys(figureValue(run.checkJudged) ?? {}),
+      contribution: (run, key) => {
+        const judged = judgedOf(run, key)
+        const failed = figureValue(judged?.notPassed)
+        if (judged === undefined || failed === null) return { count: null, denominator: null }
+        return { count: failed, denominator: figureValue(judged.checkRuns) }
+      },
+      reaches: (count) => count >= t.notPassed,
+      detail: (key, count, runs) => `${key} did not pass ${count} time(s) in ${runs} run(s)`
+    },
+    {
+      kind: 'finding-category',
+      per: 'none',
+      noDenominator:
+        'the summary lists review finding categories per run, not per round, so no population of rounds is known',
+      threshold: { name: 'categoryFindings', value: t.categoryFindings },
+      keysOf: (run) => (figureValue(run.findingCategories) ?? []).filter((c) => c !== UNKNOWN),
+      contribution: (run, key) => {
+        const categories = figureValue(run.findingCategories)
+        if (categories === null) return { count: null, denominator: null }
+        return { count: categories.filter((c) => c === key).length, denominator: null }
+      },
+      reaches: (count) => count >= t.categoryFindings,
+      detail: (key, count, runs) => `${count} review finding(s) of category ${key} listed in ${runs} run(s)`
+    }
+  ]
+}
+
+function causesOf(key: string, runs: readonly RunSummary[], keyOf: (entry: PauseEntry) => string): Finding['causes'] {
+  const verified: Record<string, number> = {}
+  let unverified = 0
+  let reported = UNKNOWN
+  for (const run of runs) {
+    for (const entry of figureValue(run.pauseEntries) ?? []) {
+      if (keyOf(entry) !== key) continue
+      reported = entry.cause
+      if (entry.verifiedCause === null) unverified += 1
+      else verified[entry.verifiedCause] = (verified[entry.verifiedCause] ?? 0) + 1
+    }
+  }
+  return { reported, verified, unverified }
+}
+
+function keyedFindings(kept: readonly RunSummary[], spec: Spec): Finding[] {
+  const keys = [...new Set(kept.flatMap((run) => spec.keysOf(run)))].sort()
+  const out: Finding[] = []
+  for (const key of keys) {
+    let count = 0
+    let rateCount = 0
+    let denominator = 0
+    let withDenominator = 0
+    let outside = 0
+    const behind: RunSummary[] = []
+    const tasks = new Set<string>()
+    for (const run of kept) {
+      const c = spec.contribution(run, key)
+      if (c.count === null) continue
+      count += c.count
+      if (c.denominator !== null) {
+        rateCount += c.count
+        denominator += c.denominator
+        withDenominator += 1
+      }
+      if (c.count > 0) {
+        behind.push(run)
+        const ref = figureValue(run.workRef)
+        if (ref !== null) tasks.add(ref)
+        if (c.denominator === null) outside += 1
+      }
+    }
+    if (count === 0 || !spec.reaches(count, tasks)) continue
+    const rated = withDenominator > 0 && denominator > 0
+    const label = key.split(SEP).join(':')
+    out.push(
+      build(
+        {
+          kind: spec.kind,
+          key: `${spec.kind}:${label}`,
+          count,
+          detail: spec.detail(key, count, behind.length),
+          threshold: spec.threshold,
+          denominator: rated ? known(denominator) : unknown(spec.noDenominator),
+          per: rated ? spec.per : 'none',
+          rate: rated ? rateCount / denominator : null,
+          runsOutsideRate: rated ? outside : behind.length,
+          causes: spec.causes?.(key, behind)
+        },
+        behind
+      )
+    )
+  }
+  return out
+}
+
+function overThreshold(kept: readonly RunSummary[], t: FindingsThresholds): Finding[] {
+  const byTask = new Map<string, RunSummary[]>()
+  for (const run of kept) {
+    const ref = figureValue(run.workRef)
+    if (ref === null) continue
+    byTask.set(ref, [...(byTask.get(ref) ?? []), run])
+  }
+  const out: Finding[] = []
+  for (const [ref, runs] of [...byTask.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const rounds = runs.map((r) => figureValue(r.rounds))
+    const knownRounds = rounds.filter((v): v is number => v !== null)
+    const peak = knownRounds.length === 0 ? null : Math.max(...knownRounds)
+    const minutes = runs.map((r) => figureValue(r.totalMs))
+    const knownMinutes = minutes.filter((v): v is number => v !== null)
+    const totalMinutes = knownMinutes.length === 0 ? null : sum(knownMinutes) / 60000
+    const overRounds = peak !== null && peak > t.taskRounds
+    const overTime = totalMinutes !== null && totalMinutes > t.taskMinutes
+    if (!overRounds && !overTime) continue
+    const detail = [
+      overRounds ? `a run reached ${peak} round(s), over ${t.taskRounds}` : null,
+      overTime ? `its runs took ${totalMinutes?.toFixed(1)} minute(s), over ${t.taskMinutes}` : null
+    ]
+      .filter((v): v is string => v !== null)
+      .join('; ')
+    const total = knownRounds.length === 0 ? null : sum(knownRounds)
+    out.push(
+      build(
+        {
+          kind: 'task-over-threshold',
+          key: `task-over-threshold:${ref}`,
+          count: total ?? runs.length,
+          detail: `task ${ref}: ${detail} (${runs.length} run(s))`,
+          threshold: overRounds
+            ? { name: 'taskRounds', value: t.taskRounds }
+            : { name: 'taskMinutes', value: t.taskMinutes },
+          denominator: total === null ? unknown('no run of the task recorded its rounds') : known(1),
+          per: total === null ? 'none' : 'task',
+          rate: total,
+          runsOutsideRate: 0
+        },
+        runs
+      )
+    )
+  }
+  return out
+}
+
+function severeRuns(kept: readonly RunSummary[]): Finding[] {
+  const out: Finding[] = []
+  for (const run of kept) {
+    const blocking = run.roundSummaries.reduce((n, r) => {
+      const f = figureValue(r.findings)
+      return n + (f?.blocking ?? 0)
+    }, 0)
+    const security = (figureValue(run.findingCategories) ?? []).filter((c) => c.toLowerCase() === 'security').length
+    const parts = [
+      run.reverts > 0 ? `${run.reverts} revert(s)` : null,
+      run.incidents > 0 ? `${run.incidents} incident(s)` : null,
+      // The summary lists categories and blocking counts apart: both are observed in the run, their link is not.
+      security > 0 && blocking > 0
+        ? `${security} security-category finding(s) listed and ${blocking} blocking finding(s) in its rounds`
+        : null
+    ].filter((v): v is string => v !== null)
+    if (parts.length === 0) continue
+    out.push(
+      build(
+        {
+          kind: 'severe-run',
+          key: `severe-run:${runIdOf(run)}`,
+          count: run.reverts + run.incidents + (security > 0 && blocking > 0 ? security : 0),
+          detail: `run ${runIdOf(run)}: ${parts.join(', ')}`,
+          threshold: null
+        },
+        [run]
+      )
+    )
+  }
+  return out
+}
+
+const KIND_ORDER: readonly FindingKind[] = [
+  'severe-run',
+  'check-refusal',
+  'pause',
+  'ruling',
+  'check-not-passing',
+  'finding-category',
+  'task-over-threshold'
+]
+
+function byOrder(a: Finding, b: Finding): number {
+  const kind = KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
+  if (kind !== 0) return kind
+  if (a.count !== b.count) return b.count - a.count
+  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0
+}
+
+/**
+ * The findings over `summaries` kept by `filter`. The same summaries, filter and thresholds always return the same
+ * findings in the same order: kind, then count descending, then key.
+ */
+export function computeFindings(
+  summaries: readonly RunSummary[],
+  filter: FindingsFilter = {},
+  thresholds: FindingsThresholds = DEFAULT_THRESHOLDS
+): FindingsResult {
+  const kept = summaries.filter((run) => keeps(run, filter))
+  const coverage = coverageOf(summaries.length, kept)
+  if (kept.length < thresholds.minRuns) {
+    return { status: 'not-enough-data', runsKept: kept.length, minRuns: thresholds.minRuns, coverage }
+  }
+  const findings = [
+    ...severeRuns(kept),
+    ...specs(thresholds).flatMap((spec) => keyedFindings(kept, spec)),
+    ...overThreshold(kept, thresholds)
+  ].sort(byOrder)
+  return { status: 'findings', findings, coverage }
+}

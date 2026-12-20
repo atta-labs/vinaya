@@ -1,0 +1,61 @@
+# Findings — what the run summaries show repeating
+
+`computeFindings(summaries, filter, thresholds)` in `harness/kernel/telemetry/findings/findings.ts` reads `RunSummary` values (`harness/kernel/telemetry/statistics/summary.ts`, described in `harness/kernel/telemetry/statistics.md`) and returns findings. It is a pure function: no I/O, no clock. It reads no folder and no server, so it does not depend on where the records were read; a run reaches it once, by its trace id, as the statistics layer stores it. Collecting the summaries and printing the findings are another module's work.
+
+A finding is observed, never a cause or a fix. It states what the summaries hold: a count, the population the count is judged against when that population is known, and the runs behind it. It never says that anything improved or got worse; a count that falls while its rate rises states both numbers and no verdict.
+
+## The input
+
+The filter keeps a run when each field it sets matches: `project`, `processVersion`, `model` (any seat of the run names it), `host`, `tranche` (the run's work group) and a time window (`from`, `to`, inclusive, against the run's start). A run whose figure is unknown does not match a filter that sets it. Two process versions are never merged: the version filter keeps one.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:readonly processVersion?: string -->
+
+The thresholds are `minRuns` and one count threshold per kind (`refusals`, `pauses`, `rulings` with `rulingTasks`, `notPassed`, `categoryFindings`, `taskRounds` and `taskMinutes`). `DEFAULT_THRESHOLDS` holds the defaults.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export const DEFAULT_THRESHOLDS: FindingsThresholds = { -->
+
+## The kinds
+
+| Kind | Key | Count | Denominator, when known |
+| --- | --- | --- | --- |
+| `check-refusal` | check and refusal reason | tool calls the check refused for that reason | tool calls the check judged |
+| `pause` | pause why and reported cause | pauses with that why and cause | rounds |
+| `ruling` | ruling kind and pause cause | rulings of that kind on pauses of that cause, over at least `rulingTasks` tasks | pauses of that cause |
+| `check-not-passing` | check name | check runs where it did not pass | runs of the check |
+| `finding-category` | review finding category | findings of the category listed in the kept runs | none: the summary lists categories per run, not per round |
+| `task-over-threshold` | work reference | rounds of the task's runs | the task itself (rounds per task) |
+| `severe-run` | run id | reverts, incidents and security-category findings | none |
+
+A task is over its threshold when one of its runs reached more rounds than `taskRounds`, or its runs together ran longer than `taskMinutes`; tasks are counted by work reference, so two runs of one task are one task. A run with no work reference is left out of this kind and counted in coverage.
+
+A `ruling` is paired with a pause cause only in a run whose ruling kinds and pause entries are the same length, matched in order; a run where they differ is not paired and gives no ruling count, since the summary does not say which pause each ruling resolved.
+
+A finding of a pause or a ruling also carries the reported cause and the verified causes, with how many pauses had none: the verified cause sits beside the reported one and never replaces it.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:readonly unverified: number -->
+
+## What each finding carries
+
+Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects, its cost, the first and last time seen (the earliest and latest run start behind it), the reported and verified causes where relevant, the threshold it was judged against, a one-line detail and the run ids behind it. The cost states rounds, stops (runs behind the finding that ended on a stop rule other than `approved`) and minutes, each known only when every run behind the finding recorded it, else unknown with a reason.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export type FindingCost = { -->
+
+## The honesty rules
+
+- **A rate needs the exposed population.** The rate is the count inside the runs that also hold the denominator, over that denominator; runs behind the count that lack the denominator are counted in `runsOutsideRate`. Where no run holds the denominator, the finding carries its count alone: the denominator reads unknown with a reason and the rate is `null`. Nothing divides by all tool calls or all runs.
+- **Unknown is never inferred.** A figure the summaries do not hold is unknown, never zero.
+- **Not enough data.** A filter that keeps fewer runs than `minRuns` returns `not-enough-data`, with the kept count and the coverage, instead of findings.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:status: 'not-enough-data' -->
+
+- **A severe run is always listed.** A run with a revert, an incident or a blocking security finding is a `severe-run` finding whatever the counts. The summary lists finding categories and blocking counts apart; a run counts as having a blocking security finding when it lists a `security` category and its rounds record at least one blocking finding. The finding says both figures and does not say they are one finding.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:kind: 'severe-run', -->
+
+- **Deterministic.** The same summaries, filter and thresholds return the same findings in the same order: kind, then count descending, then key.
+
+## Coverage
+
+The result states `runsRead`, `runsKept`, the earliest and latest start of the kept runs and, per evidence field, how many kept runs lack it (`unknown`). A field counts as lacking when the summary's figure is unknown or the optional field is absent; it is never filled in from another field.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export type FindingsCoverage = { -->
