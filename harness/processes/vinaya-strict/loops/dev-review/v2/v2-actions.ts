@@ -8,6 +8,7 @@ import {
   checkPremiseAtHead,
   describeFailingCheckRun,
   fetchCiConclusion,
+  fetchFailedCheckWorkflowRunIds,
   fetchFailingCheckRuns,
   fetchSettledCiConclusion
 } from '../standalone/dev-review-loop/gate-reading'
@@ -1613,7 +1614,7 @@ const describeFailure = (failure: ClassifiedFailure): string =>
  * is reacted to at once. Code failures (assertion, lint, typecheck, policy, security) go back to the Developer;
  * recognized setup or provider failures, unclassified failures and a stalled queue or run pause for the Operator with
  * the head, job, URL and diagnostic unless the first-red recovery can rerun the job. After an unchanged Developer
- * turn, a fresh red pauses and the recheck requests no reruns. Green only on both; pending
+ * turn, a fresh red is rerun once per head, then pauses if it reads red again. Green only on both; pending
  * past the budget pauses, and never reads green. During publication, a CONFLICTING pull request — read once
  * before the wait and once on each pending poll — goes back to the Developer as a conflict, since no CI ever starts
  * on it. An unchanged-head recheck leaves mergeability to publication so it can read CI even if the base moved.
@@ -1663,7 +1664,7 @@ async function readRequiredCiStep(
   ) => {
     // A stalled job already has its own queue or ceiling line.
     if (extra.stalled === undefined) progress?.paused(detail, why)
-    if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, [], detail)
+    if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, recheck.autoRerun?.checks ?? [], detail)
     pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail })
     return {
       exitCode: BACK,
@@ -1770,6 +1771,39 @@ async function readRequiredCiStep(
     )
     return 'asked-now'
   }
+  // The one automatic rerun of an unchanged red head, once per head: a replayed or resumed execution finds the recorded
+  // ask and never asks again. It stays out of the external-failure ledger, whose per-head cap governs the first red.
+  const askedAutomatically = (
+    unchanged: UnchangedCiHead,
+    runId: number,
+    redAttempt: number,
+    checks: string[]
+  ): 'none' | 'waiting' | 'asked-now' => {
+    unchanged.autoRerun ??= recordedAutoRerun(results, owed.head) ?? undefined
+    const known = unchanged.autoRerun
+    if (known !== undefined)
+      return known.refused === undefined &&
+        known.attemptBefore !== null &&
+        known.runIds.includes(runId) &&
+        redAttempt <= known.attemptBefore
+        ? 'waiting'
+        : 'none'
+    const autoRerun: AutoRerun = { head: owed.head, runIds: [runId], attemptBefore: redAttempt, checks }
+    unchanged.autoRerun = autoRerun
+    try {
+      ;(task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs)(runId)
+    } catch (err) {
+      autoRerun.refused = err instanceof Error ? err.message.split('\n')[0] : String(err)
+      fns.log?.(
+        `the code host refused the one automatic rerun of run ${runId} on ${owed.head} (${checks.join('; ') || owed.check}): ${autoRerun.refused}; the pause stays`
+      )
+      return 'none'
+    }
+    fns.log?.(
+      `asked the code host for the one automatic rerun of run ${runId} on ${owed.head}; failed checks: ${checks.join('; ') || owed.check}`
+    )
+    return 'asked-now'
+  }
   for (let attempt = 1; attempt <= poll.gatePollMaxAttempts; attempt++) {
     const strict = fns.readRequiredCi!({ ...owed, now: wallNow() }, progress?.observe)
     progress?.result(strict)
@@ -1817,6 +1851,30 @@ async function readRequiredCiStep(
               : `the ruling's rerun was asked for run ${strict.runId} from attempt ${redAttempt}`
           if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
           continue
+        }
+        if (continuation?.kind !== 'rerun') {
+          const auto = askedAutomatically(recheck, strict.runId, redAttempt, strict.failures.map(describeFailure))
+          if (auto !== 'none') {
+            last =
+              auto === 'waiting'
+                ? `the one automatic rerun of run ${strict.runId} asked from attempt ${redAttempt} is not visible yet; attempt ${redAttempt}'s failure is not its result`
+                : `the one automatic rerun was asked for run ${strict.runId} from attempt ${redAttempt}`
+            if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
+            continue
+          }
+          const autoAsked = recheck.autoRerun
+          if (autoAsked !== undefined) {
+            const named = strict.failures.map(describeFailure).join('; ')
+            return pauseOnUnchangedCiHead(
+              task,
+              results,
+              recheck,
+              strict.failures.map(describeFailure),
+              autoAsked.refused === undefined
+                ? `The Developer turn answering a red CI left the head at ${recheck.head}, and the one automatic rerun asked for run ${autoAsked.runIds.join(', ')} of ${owed.check} read red again (run ${strict.runId}, attempt ${redAttempt}). Failing: ${named}. Fix the runner or rerun the check, then resume.`
+                : `The Developer turn answering a red CI left the head at ${recheck.head}, and the code host refused the one automatic rerun asked for run ${strict.runId} of ${owed.check}: ${autoAsked.refused}. Failing: ${named}. Rerun the check yourself or fix the runner, then resume.`
+            )
+          }
         }
         const refusal = recheck.rulingRerun?.refused
         return pauseOnUnchangedCiHead(
@@ -2297,6 +2355,8 @@ type UnchangedCiHead = {
   head: string
   /** The rerun a `rerun` ruling asked for on this head, kept on every record the recheck writes so it is asked once. */
   rulingRerun?: RulingRerun
+  /** The one automatic rerun asked for this head, kept on every record the recheck writes so it is asked once. */
+  autoRerun?: AutoRerun
 }
 
 /** The one rerun a `rerun` ruling asked of the code host for a red head: asked once per ruling, never again on replay. */
@@ -2308,6 +2368,39 @@ type RulingRerun = {
   attemptBefore: number
   /** The code host's refusal, when it refused the request. */
   refused?: string
+}
+
+/**
+ * The one automatic rerun asked of the code host for an unchanged red head: asked once per head, never again on replay.
+ * A strict read shows run attempts, so the rerun is a later attempt of the run; the ordinary reader reads none, so the
+ * rerun is visible once the head has read pending or green since the ask (`moved`).
+ */
+type AutoRerun = {
+  head: string
+  /** The runs asked to rerun: the strict read's run, or the head's failed workflow runs for the ordinary reader. */
+  runIds: number[]
+  /** The strict read's run attempt that was red when it was asked; null on the ordinary reader, which reads none. */
+  attemptBefore: number | null
+  /** The failed checks named when it was asked. */
+  checks: string[]
+  /** The ordinary reader read the head pending or green since the ask, so a later red is the rerun's result. */
+  moved?: boolean
+  /** The code host's refusal, when it refused the request. */
+  refused?: string
+}
+
+/** The automatic rerun already asked for `head`, from the records this run checkpointed; null when none. */
+function recordedAutoRerun(results: Results, head: string): AutoRerun | null {
+  for (const step of STATE_STEPS) {
+    const result = results[step]
+    try {
+      const record = JSON.parse(result && 'stdout' in result ? String(result.stdout) : '') as {
+        autoRerun?: AutoRerun
+      } | null
+      if (record?.autoRerun?.head === head) return record.autoRerun
+    } catch {}
+  }
+  return null
 }
 
 /** The rerun the ruling `rulingId` already asked for, from the records this run checkpointed; null when none. */
@@ -2351,7 +2444,7 @@ function unchangedHeadAfterCiSendBack(task: TaskInput, results: Results): Unchan
 function pauseOnUnchangedCiHead(
   task: TaskInput,
   results: Results,
-  { head, sendBack, rulingRerun }: UnchangedCiHead,
+  { head, sendBack, rulingRerun, autoRerun }: UnchangedCiHead,
   failingChecks: string[],
   detail = `The Developer turn answering a red CI left the head at ${head}, so reviewing, pushing and reading CI again would judge the same commit. The checks that were red: ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`
 ): { exitCode: number; stdout: string } {
@@ -2365,13 +2458,14 @@ function pauseOnUnchangedCiHead(
       decision: { type: 'pause', reason: 'infrastructure', detail },
       head,
       ...(rulingRerun ? { rulingRerun } : {}),
+      ...(autoRerun ? { autoRerun } : {}),
       failingChecks,
       answered: previous?.answered ?? null
     })
   }
 }
 
-/** Read the unchanged head through the publication CI readers, without requesting a rerun. */
+/** Read the unchanged head through the publication CI readers, asking one automatic rerun of a red head. */
 async function recheckUnchangedCiHead(
   task: TaskInput,
   context: ActionContext,
@@ -2425,12 +2519,61 @@ async function recheckUnchangedCiHead(
   // Use the ordinary mechanical reader directly, before the first-red policy that can request reruns.
   const readGeneric = task.bound?.fetchCiConclusion ?? fetchCiConclusion
   const poll = gatePollOf(task)
+  // The one automatic rerun of this head, read from the checkpointed record when an earlier execution asked it.
+  unchanged.autoRerun ??= recordedAutoRerun(results, head) ?? undefined
+  let notVisible = false
   for (let attempt = 1; attempt <= poll.gatePollMaxAttempts; attempt++) {
     const conclusion = requiredRead(() => readGeneric(head))
     if (conclusion === 'green') return null
+    if (conclusion !== 'red') {
+      // The code host moves an accepted rerun's run back to queued, so a head that reads pending is the rerun showing.
+      if (unchanged.autoRerun !== undefined) unchanged.autoRerun.moved = true
+    }
     if (conclusion === 'red') {
       const runs = requiredRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head)) ?? []
-      return pauseOnUnchangedCiHead(task, results, unchanged, runs.map(describeFailingCheckRun))
+      const failing = runs.map(describeFailingCheckRun)
+      const asked = unchanged.autoRerun
+      if (asked === undefined) {
+        const runIds =
+          requiredRead(() => (task.bound?.fetchFailedCheckWorkflowRunIds ?? fetchFailedCheckWorkflowRunIds)(head)) ?? []
+        const autoRerun: AutoRerun = { head, runIds: [], attemptBefore: null, checks: failing }
+        unchanged.autoRerun = autoRerun
+        const rerun = task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs
+        let refused: string | undefined = runIds.length === 0 ? 'no failed workflow run was found to rerun' : undefined
+        for (const runId of runIds) {
+          try {
+            rerun(runId)
+            autoRerun.runIds.push(runId)
+            v2Of(task).log?.(
+              `asked the code host for the one automatic rerun of run ${runId} on ${head}; failed checks: ${failing.join('; ') || '(unknown)'}`
+            )
+          } catch (err) {
+            refused = err instanceof Error ? err.message.split('\n')[0] : String(err)
+          }
+        }
+        if (autoRerun.runIds.length === 0) {
+          autoRerun.refused = refused
+          v2Of(task).log?.(`no automatic rerun of ${head} was asked: ${refused}; the pause stays`)
+          return pauseOnUnchangedCiHead(
+            task,
+            results,
+            unchanged,
+            failing,
+            `The Developer turn answering a red CI left the head at ${head}, and the one automatic rerun could not be asked: ${refused}. The checks that were red: ${failing.length > 0 ? failing.join(', ') : '(unknown)'}. Rerun the check yourself or fix the runner, then resume.`
+          )
+        }
+        notVisible = true
+      } else if (asked.refused !== undefined || asked.moved === true) {
+        return pauseOnUnchangedCiHead(
+          task,
+          results,
+          unchanged,
+          failing,
+          asked.refused !== undefined
+            ? `The Developer turn answering a red CI left the head at ${head}, and the one automatic rerun was refused by the code host: ${asked.refused}. The checks that were red: ${failing.length > 0 ? failing.join(', ') : '(unknown)'}. Rerun the check yourself or fix the runner, then resume.`
+            : `The Developer turn answering a red CI left the head at ${head}, and the one automatic rerun of run ${asked.runIds.join(', ')} read red again. The checks that were red: ${failing.length > 0 ? failing.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`
+        )
+      } else notVisible = true
     }
     if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
   }
@@ -2438,8 +2581,12 @@ async function recheckUnchangedCiHead(
     task,
     results,
     unchanged,
-    [],
-    `CI on ${head} did not complete within the poll budget. Resume once it completes.`
+    unchanged.autoRerun?.checks ?? [],
+    notVisible && unchanged.autoRerun?.moved !== true
+      ? `The Developer turn answering a red CI left the head at ${head}; the one automatic rerun of run ${(unchanged.autoRerun?.runIds ?? []).join(', ')} was asked, but the rerun was not yet visible within the poll budget (the head kept reading the old red). Rerun the check if it is still red, then resume.`
+      : unchanged.autoRerun !== undefined
+        ? `CI on ${head} did not complete within the poll budget after the one automatic rerun was asked. Resume once it completes.`
+        : `CI on ${head} did not complete within the poll budget. Resume once it completes.`
   )
 }
 
