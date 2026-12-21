@@ -434,6 +434,33 @@ describe('stepMerge', () => {
     expect(state.writes).toEqual([{ action: 'pr merge', target: 'acme/widgets#77' }])
   })
 
+  test('a single-Issue branch merges when it is passed as the expected branch, and waits naming the branches when it is not', async () => {
+    const lone = 'task/issue-7'
+    const merged = fakeDeps({ readReading: () => reading({ branch: lone }) })
+    expect(await stepMerge(merged.deps, '', { id: '7' }, 77, lone)).toEqual({ kind: 'merged', head: HEAD })
+    expect(merged.state.merged).toEqual([{ pr: 77, head: HEAD }])
+
+    const waiting = fakeDeps({ readReading: () => reading({ branch: lone }) })
+    const outcome = await stepMerge(waiting.deps, 'plan', { id: '5' }, 77)
+    expect(outcome.kind).toBe('waiting')
+    expect(describeMergeOutcome(outcome)).toContain(`the pull request head branch is ${lone}, not ${BRANCH}`)
+    expect(waiting.state.merged).toEqual([])
+  })
+
+  test('a single-Issue run with factory mode off reads ready to merge, and its release pull request reads never', async () => {
+    const lone = 'task/issue-7'
+    const off = fakeDeps({ readFactoryMode: () => false, readReading: () => reading({ branch: lone }) })
+    expect(await stepMerge(off.deps, '', { id: '7' }, 77, lone)).toEqual({ kind: 'ready_to_merge', head: HEAD })
+    const release = fakeDeps({
+      isReleasePr: () => true,
+      readReading: () => reading({ branch: 'changeset-release/main', author: 'release-bot' }),
+      readPublishedHead: () => null
+    })
+    expect((await stepMerge(release.deps, '', { id: '7' }, 77, lone)).kind).toBe('never')
+    expect(off.state.merged).toEqual([])
+    expect(release.state.merged).toEqual([])
+  })
+
   test('a head that moved on the remote after the read is never merged', async () => {
     const { deps, state } = fakeDeps({ readPublishedHead: () => MOVED })
     const outcome = await stepMerge(deps, 'plan', { id: '5' }, 77)

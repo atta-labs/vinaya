@@ -19,7 +19,9 @@ import {
   writeFileSync
 } from 'node:fs'
 import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
-import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { type BatchScope, DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { readBatchCompletion, readBatchRecord } from '../loops/dev-review/run-control/batch-record'
+import { describeMergeOutcome, type MergeStepOutcome } from '../loops/dev-review/run-control/batch-merge'
 import type { Writable } from 'node:stream'
 import { hostname, tmpdir } from 'node:os'
 import {
@@ -307,6 +309,12 @@ export interface PublishedWatch {
    * other answer or a read that throws, leaves the red read as it is.
    */
   readFailingChecks?: (prNumber: number) => { head: string; failing: readonly FailingCheckRun[] }
+  /**
+   * The merge step a run no batch holds takes on each poll that reads the pull request open and not conflicting, red or
+   * sent back. It never throws. The watch narrates its outcome only when the outcome's description changes, and never
+   * ends on it: the next poll's read of the pull request's state decides merged. Absent, the watch merges nothing.
+   */
+  mergeStep?: (prNumber: number) => Promise<MergeStepOutcome>
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
 }
@@ -331,6 +339,7 @@ export async function watchPublishedPullRequest(
   narrate: (line: string) => void = () => {}
 ): Promise<PublishedWatchResult> {
   const narratedBodyRed = new Set<string>()
+  let lastMergeOutcome: string | null = null
   while (!stop.aborted) {
     let read: PublishedPullRequestRead = 'watching'
     try {
@@ -388,9 +397,44 @@ export async function watchPublishedPullRequest(
       }
     }
     if (read !== 'watching') return read
+    if (watch.mergeStep) {
+      let described: string
+      try {
+        described = describeMergeOutcome(await watch.mergeStep(prNumber))
+      } catch (error) {
+        described = `merge refused: ${error instanceof Error ? error.message : String(error)}`
+      }
+      if (described !== lastMergeOutcome) {
+        lastMergeOutcome = described
+        narrate(`PR #${prNumber}: ${described}`)
+      }
+    }
     await watch.sleep(watch.pollMs, stop)
   }
   return 'stopped'
+}
+
+/**
+ * Whether a batch on this host holds the task: the batch record of the task branch's tranche lists the Issue and has
+ * no completed record. A record or completed record that cannot be read holds it too, so no two processes merge one
+ * pull request. A single-Issue branch names no tranche, so no batch holds it.
+ */
+export function batchHoldsTask(input: {
+  runtimeDir: string
+  repo: BatchScope['repo']
+  branch: string
+  issue: number
+}): boolean {
+  const tranche = /^task\/([^/]+)\/[^/]+$/.exec(input.branch)?.[1]
+  if (tranche === undefined) return false
+  const scope: BatchScope = { batch: tranche, repo: input.repo }
+  try {
+    const record = readBatchRecord(input.runtimeDir, scope, true)
+    if (record === null || !record.tasks.some((task) => task.issue === input.issue)) return false
+    return readBatchCompletion(input.runtimeDir, scope, true) === null
+  } catch {
+    return true
+  }
 }
 
 export type StartChoice =

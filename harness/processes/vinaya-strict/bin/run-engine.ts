@@ -258,6 +258,7 @@ import {
   takeDriverLock,
   watchForRuling,
   watchPublishedPullRequest,
+  batchHoldsTask,
   withUsageLimitWatch,
   writeEngineContinuation,
   writeEngineReentry,
@@ -393,6 +394,7 @@ import {
   persistManifestRecord
 } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
+import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
 import {
   defaultDeps,
   defaultGitWorktreeUntrackedPaths,
@@ -5268,6 +5270,15 @@ async function runLive(
         // branch's head on the remote.
         ...(loaded.flowKey === 'v2'
           ? versionTwoPublishedWatchReads(taskInput, liveForge, (pr) => readUnconsumedSendBack(pr))
+          : {}),
+        // A run no batch on this host holds merges its own green pull request by the batch's own merge step.
+        ...(repo !== null && !batchHoldsTask({ runtimeDir, repo, branch: taskInput.branch, issue: args.task })
+          ? (() => {
+              const mergeDeps = defaultMergeStepDeps(repo)
+              const mergeStep = (pr: number) =>
+                stepMerge(mergeDeps, '', { id: String(args.task) }, pr, taskInput.branch)
+              return { mergeStep }
+            })()
           : {}),
         pollMs: rulingPollMs(),
         sleep: abortableSleep

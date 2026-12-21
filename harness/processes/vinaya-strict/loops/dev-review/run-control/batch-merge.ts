@@ -572,9 +572,10 @@ export function inspectMerge(
   tranche: string,
   task: Pick<BatchTask, 'id'>,
   pr: number,
-  factoryMode: boolean
+  factoryMode: boolean,
+  expectedHeadBranch?: string
 ): MergeDecision {
-  const expectedBranch = `task/${tranche}/${task.id}`
+  const expectedBranch = expectedHeadBranch ?? `task/${tranche}/${task.id}`
   const reading = deps.readReading(pr, deps.readPrincipals())
   if (reading === null) {
     return { kind: 'waiting', reasons: ['the pull request could not be read; read again next tick'] }
@@ -604,10 +605,11 @@ export async function stepMerge(
   deps: MergeStepDeps,
   tranche: string,
   task: Pick<BatchTask, 'id'>,
-  pr: number
+  pr: number,
+  expectedHeadBranch?: string
 ): Promise<MergeStepOutcome> {
   try {
-    const decision = inspectMerge(deps, tranche, task, pr, deps.readFactoryMode())
+    const decision = inspectMerge(deps, tranche, task, pr, deps.readFactoryMode(), expectedHeadBranch)
     if (decision.kind !== 'merge') return decision
     const carried = decision.warnings === undefined ? {} : { warnings: decision.warnings }
     await deps.merge(pr, decision.head)
