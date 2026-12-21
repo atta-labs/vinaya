@@ -7,8 +7,8 @@ import { recordedHandoff } from './handoff-fakes'
 import { handoffHaltReason } from '../executing/log-events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { testForge } from './round-fakes'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { hostname } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { hostname, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
@@ -47,6 +47,8 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { runPath } from '@harness/kernel/run-paths'
+import { batchRecordPath, recordBatch, recordBatchCompletion } from '../loops/dev-review/run-control/batch-record'
+import type { MergeStepOutcome } from '../loops/dev-review/run-control/batch-merge'
 import {
   engineRateLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
@@ -93,6 +95,8 @@ import {
   USAGE_LIMIT_WAIT_SLICE_MS,
   watchForRuling,
   watchPublishedPullRequest,
+  batchHoldsTask,
+  type PublishedWatch,
   type RecoveryDeps,
   type ResumeDeps,
   type RulingWatch,
@@ -1534,6 +1538,127 @@ describe('body checks: a red head only the pull request body can fix is watched'
       throw new Error('forge unreadable')
     }
     expect(await returnsRed(throwing)).toBe('red')
+  })
+})
+
+describe('a run no batch holds merges its own published pull request', () => {
+  const watchOf = (states: Array<'OPEN' | 'MERGED'>, mergeStep?: PublishedWatch['mergeStep']) => {
+    let read = -1
+    return {
+      fetchPrState: () => states[Math.min(++read, states.length - 1)]!,
+      fetchMergeableState: () => 'MERGEABLE' as const,
+      ...(mergeStep ? { mergeStep } : {}),
+      pollMs: 0,
+      sleep: async () => {}
+    }
+  }
+
+  test('calls the merge step while open, ends merged on the poll after it merged, and narrates a reason once until it changes', async () => {
+    const outcomes: MergeStepOutcome[] = [
+      { kind: 'waiting', reasons: ['the review gate is not green'] },
+      { kind: 'waiting', reasons: ['the review gate is not green'] },
+      { kind: 'waiting', reasons: ['a required check is pending'] },
+      { kind: 'merged', head: 'h1' }
+    ]
+    let calls = 0
+    const lines: string[] = []
+    const read = await watchPublishedPullRequest(
+      500,
+      watchOf(['OPEN', 'OPEN', 'OPEN', 'OPEN', 'MERGED'], async () => outcomes[calls++]!),
+      new AbortController().signal,
+      (l) => lines.push(l)
+    )
+    expect(read).toBe('merged')
+    expect(calls).toBe(4)
+    expect(lines).toEqual([
+      'PR #500: not mergeable yet: the review gate is not green',
+      'PR #500: not mergeable yet: a required check is pending',
+      'PR #500: merged at h1'
+    ])
+  })
+
+  test('a merge step that throws is narrated and never ends the watch', async () => {
+    const lines: string[] = []
+    const read = await watchPublishedPullRequest(
+      501,
+      watchOf(['OPEN', 'MERGED'], async () => {
+        throw new Error('boom')
+      }),
+      new AbortController().signal,
+      (l) => lines.push(l)
+    )
+    expect(read).toBe('merged')
+    expect(lines).toEqual(['PR #501: merge refused: boom'])
+  })
+
+  test('with no merge step the watch merges nothing and narrates nothing', async () => {
+    const lines: string[] = []
+    const read = await watchPublishedPullRequest(
+      502,
+      watchOf(['OPEN', 'OPEN', 'MERGED']),
+      new AbortController().signal,
+      (l) => lines.push(l)
+    )
+    expect(read).toBe('merged')
+    expect(lines).toEqual([])
+  })
+
+  test('a conflicting pull request is never offered to the merge step', async () => {
+    let calls = 0
+    const watch = {
+      ...watchOf(['OPEN', 'OPEN'], async () => {
+        calls += 1
+        return { kind: 'merged' as const, head: 'h' }
+      }),
+      fetchMergeableState: () => 'CONFLICTING' as const
+    }
+    expect(await watchPublishedPullRequest(503, watch, new AbortController().signal)).toBe('conflicting')
+    expect(calls).toBe(0)
+  })
+
+  describe('whether a batch holds the task', () => {
+    const repo = { owner: 'acme', repo: 'widgets' }
+    const identity = { tranche: 'plan', agent: 'claude' as const, capacity: 1 }
+    const tasks = [{ id: '1', issue: 41, dependsOn: [], conflictsWith: [] }]
+    const input = (runtimeDir: string, branch = 'task/plan/1', issue = 41) => ({ runtimeDir, repo, branch, issue })
+    const freshRuntime = () => realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-held-')))
+
+    test('a record listing the Issue with no completed record holds it; a completed record releases it', () => {
+      const runtimeDir = freshRuntime()
+      try {
+        const record = recordBatch(runtimeDir, repo, identity, tasks)
+        expect(batchHoldsTask(input(runtimeDir))).toBe(true)
+        expect(batchHoldsTask(input(runtimeDir, 'task/plan/2', 99))).toBe(false)
+        recordBatchCompletion(runtimeDir, repo, record, [
+          { id: '1', issue: 41, outcome: { kind: 'merged', pullRequest: 5 }, rulings: 0 }
+        ])
+        expect(batchHoldsTask(input(runtimeDir))).toBe(false)
+      } finally {
+        rmSync(runtimeDir, { recursive: true, force: true })
+      }
+    })
+
+    test('no record leaves the task unheld, and an unreadable record holds it', () => {
+      const runtimeDir = freshRuntime()
+      try {
+        expect(batchHoldsTask(input(runtimeDir))).toBe(false)
+        recordBatch(runtimeDir, repo, identity, tasks)
+        writeFileSync(batchRecordPath(runtimeDir, { batch: 'plan', repo }), '{ not json')
+        expect(batchHoldsTask(input(runtimeDir))).toBe(true)
+      } finally {
+        rmSync(runtimeDir, { recursive: true, force: true })
+      }
+    })
+
+    test('a single-Issue branch is never held', () => {
+      const runtimeDir = freshRuntime()
+      try {
+        recordBatch(runtimeDir, repo, { ...identity, tranche: 'issue-7' }, [{ ...tasks[0]!, issue: 7 }])
+        expect(batchHoldsTask(input(runtimeDir, 'task/issue-7', 7))).toBe(false)
+      } finally {
+        rmSync(runtimeDir, { recursive: true, force: true })
+      }
+    })
   })
 })
 
