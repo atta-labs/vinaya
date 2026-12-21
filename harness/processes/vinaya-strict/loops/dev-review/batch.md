@@ -474,6 +474,16 @@ request. When the record cannot be written the tick retries on the next one. A
 tick that finds the record starts nothing and reads nothing from the code host,
 and the process exits 0 when every task merged and 4 when any was cancelled.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const finalTable = -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:: completed.tasks.map((task) => `${task.id}: ${describeCompletedOutcome(task)}`) -->
+Before the `batch completed in` line the run writes the table of the tick that
+completed the batch, one line per task from that tick's own read, then the merge
+line of each merge it made on that tick and its dispatch lines, whether or not
+the table changed since the last one written. A start that finds the completed
+record has no read, so it writes one line per task from the record's outcomes
+(`merged`, or `cancelled` with its cause). A tick that does not complete the
+batch writes as before.
+
 ## Restart
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (existing) return existing -->
