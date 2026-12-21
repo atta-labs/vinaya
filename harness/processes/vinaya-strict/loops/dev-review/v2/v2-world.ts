@@ -79,9 +79,14 @@ export interface Scenario {
   /** Wall clock used by the version 2 actions. */
   now?: () => number
   /** The CI conclusions read once per approved head, in turn; the last repeats. Default green. */
-  ci?: Array<'green' | 'red'>
+  ci?: Array<'green' | 'red' | 'pending'>
   /** The failed check runs a red CI read names; default none. */
   failingRuns?: Array<{ name: string; id: number; detail?: string }>
+  /**
+   * The workflow run ids the ordinary reader finds failed on the head, given the ordinary CI reads so far; default none.
+   * The first red read's own recovery reads them too, so a scenario answers none until the recheck's reads.
+   */
+  failedWorkflowRunIds?: (ciReads: number) => number[]
   /** A failed job's failure lines by run id; null stands for an unreadable log. Default none read. */
   jobExcerpts?: Record<number, string | null>
   /** The test files that fail at each ready push (1-based attempt); default none. */
@@ -615,6 +620,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       return conclusion
     },
     ...QUIET_FORGE_GATES,
+    fetchFailedCheckWorkflowRunIds: () => scenario.failedWorkflowRunIds?.(world.ciReads) ?? [],
     fetchSettledCiConclusion: () => scenario.settledCi ?? 'green',
     // The forge's mergeability and conflicting files, as real git computes them for the remote head.
     fetchMergeableState: () => {
