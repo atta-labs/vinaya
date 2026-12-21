@@ -288,6 +288,10 @@ export async function runBatch(
           repo,
           runtimeDir,
           maxCapacity: loaded.config?.batch?.maxCapacity,
+          onCompletedBatchSetAside: ({ completedBatchId, folder, openTasks, batchId }) =>
+            console.error(
+              `Completed batch ${completedBatchId} set aside to ${folder}; started batch ${batchId} for ${openTasks} open ${openTasks === 1 ? 'task' : 'tasks'}.`
+            ),
           onCreated: ({ id }) => {
             log = openLog(id)
             log?.batch.started({ tranche: input.tranche, batchId: id })

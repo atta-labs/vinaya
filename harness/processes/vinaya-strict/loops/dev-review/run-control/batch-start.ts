@@ -15,7 +15,16 @@ import {
 } from '@harness/workflow/tools/task-contract/issue-validation'
 import { resolveDuplicateTasks } from '@harness/workflow/tools/task-contract/forge/list-tasks'
 import type { Task } from '@harness/workflow/tools/task-contract/types'
-import { type BatchIdentity, type BatchRecord, type BatchTask, existingBatch, recordBatch } from './batch-record'
+import {
+  type BatchIdentity,
+  type BatchRecord,
+  type BatchTask,
+  existingBatch,
+  readBatchCompletion,
+  readBatchRecord,
+  recordBatch,
+  setAsideBatch
+} from './batch-record'
 
 export type BatchStartInput = Omit<BatchIdentity, 'capacity'> & { capacity?: number }
 export const DEFAULT_BATCH_CAPACITY = 1
@@ -26,6 +35,13 @@ type BatchStartDeps = {
   repo: BatchScope['repo']
   maxCapacity?: number | undefined
   onCreated?: (record: BatchRecord) => void
+  /** Called once when a start set a completed batch aside and recorded a fresh one. */
+  onCompletedBatchSetAside?: (set: {
+    completedBatchId: string
+    folder: string
+    openTasks: number
+    batchId: string
+  }) => void
 }
 
 type OpenTask = Task & { issue: number }
@@ -128,8 +144,7 @@ function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTranche
       findings.push(...check(rationaleMarkdown).errors.map((error) => `task ${id} (Issue #${issue}): ${error}`))
     }
   }
-  if (openTasks.length === 0) findings.push(`tranche ${tranche} has no open task Issues`)
-  return { findings, planned }
+  return { findings, planned, noOpenTask: openTasks.length === 0 }
 }
 
 /** Validate a published plan and reserve its host-local batch before any task runs. */
@@ -143,8 +158,15 @@ export async function startBatch(input: BatchStartInput, deps: BatchStartDeps): 
       ? `Batch capacity ${capacity} exceeds the configured maximum (batch.maxCapacity = ${maxCapacity}).`
       : undefined
   const identity = { ...input, capacity }
-  const existing = existingBatch(deps.runtimeDir, deps.repo, identity, capacityError)
-  if (existing) return existing
+  const scope = { batch: input.tranche, repo: deps.repo }
+  // A held record with a completed record beside it is finished: it holds no live slot, whatever options it had.
+  const held = readBatchRecord(deps.runtimeDir, scope)
+  const completion = held ? readBatchCompletion(deps.runtimeDir, scope) : null
+  const completed = held && completion && completion.batchId === held.id ? held : null
+  if (!completed) {
+    const existing = existingBatch(deps.runtimeDir, deps.repo, identity, capacityError)
+    if (existing) return existing
+  }
   if (capacityError) throw new Error(capacityError)
 
   let snapshot: Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
@@ -153,11 +175,24 @@ export async function startBatch(input: BatchStartInput, deps: BatchStartDeps): 
   } catch (error) {
     throw new Error(escapeDiagnostic(error instanceof Error ? error.message : String(error)))
   }
-  const { findings, planned } = validatePlan(input.tranche, snapshot)
+  const { findings, planned, noOpenTask } = validatePlan(input.tranche, snapshot)
+  // A completed batch with no open task is not a failure: the controller ends it as completed.
+  if (noOpenTask && completed && findings.length === 0) return completed
+  if (noOpenTask) findings.push(`tranche ${input.tranche} has no open task Issues`)
   if (findings.length > 0) {
     throw new Error(
       `Cannot start batch for ${escapeDiagnostic(input.tranche)}:\n${findings.map((finding) => `- ${escapeDiagnostic(finding)}`).join('\n')}`
     )
   }
-  return recordBatch(deps.runtimeDir, deps.repo, identity, planned, deps.onCreated)
+  if (!completed) return recordBatch(deps.runtimeDir, deps.repo, identity, planned, deps.onCreated)
+
+  const { folder } = setAsideBatch(deps.runtimeDir, scope, completed.id)
+  const fresh = recordBatch(deps.runtimeDir, deps.repo, identity, planned, deps.onCreated)
+  deps.onCompletedBatchSetAside?.({
+    completedBatchId: completed.id,
+    folder,
+    openTasks: planned.length,
+    batchId: fresh.id
+  })
+  return fresh
 }
