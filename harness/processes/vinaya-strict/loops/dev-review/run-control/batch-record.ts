@@ -11,7 +11,7 @@ import {
   statSync,
   unlinkSync
 } from 'node:fs'
-import { dirname, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { exclusiveCreateFile, syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { isTrustedDirStat, readTrustedOverflowUid } from '@harness/kernel/connectors/checkpoint/control-store/local'
@@ -173,6 +173,47 @@ export function existingBatch(
     )
   }
   return record
+}
+
+/** The sibling folder a completed batch is set aside to: `<tranche>.completed-<batch ID>`. */
+export function setAsideBatchPath(runtimeDir: string, scope: BatchScope, batchId: string): string {
+  const folder = runPath(runtimeDir, scope, { area: 'task' })
+  return join(dirname(folder), `${scope.batch}.completed-${batchId}`)
+}
+
+/**
+ * Rename a batch folder to its set-aside name inside the runtime folder. The name is the one step
+ * only one of several racing starts wins: it fails when the name exists, and a start that finds the
+ * folder already moved loses too. Returns whether this call moved the folder.
+ */
+export function setAsideBatch(
+  runtimeDir: string,
+  scope: BatchScope,
+  batchId: string
+): { folder: string; moved: boolean } {
+  const source = runPath(runtimeDir, scope, { area: 'task' })
+  const folder = setAsideBatchPath(runtimeDir, scope, batchId)
+  if (lstatExists(folder)) return { folder, moved: false }
+  try {
+    checkBatchDirectories(join(source, 'batch.json'), runtimeDir)
+    renameSync(source, folder)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'EEXIST' || code === 'ENOTEMPTY') return { folder, moved: false }
+    throw error
+  }
+  syncDirectory(dirname(folder))
+  return { folder, moved: true }
+}
+
+function lstatExists(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
 }
 
 export function recordBatch(

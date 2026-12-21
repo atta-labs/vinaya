@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { type GhIssue, LABELED_ISSUE_LIMIT } from '@harness/kernel/adapters/code-host/github/gh'
 import { checkedTrancheSnapshot } from '@harness/workflow/tools/task-contract/forge/derive-from-forge'
 import { type ForgeTaskReading, gatherBatchSnapshot } from './batch-controller'
 import { decideBatch, NO_RUN } from './batch-eligibility'
-import { batchRecordPath } from './batch-record'
+import { batchRecordPath, recordBatchCompletion } from './batch-record'
 import { startBatch } from './batch-start'
 
 const tranche = 'published-plan'
@@ -212,6 +212,72 @@ test('refuses an open labeled Issue that the task-title parser omitted', async (
     'Issue #102: the title does not identify a tranche task'
   )
   expect(() => readFileSync(batchRecordPath(runtimeDir, scope))).toThrow(/ENOENT/)
+})
+
+async function completedBatch(options: { capacity?: number } = {}) {
+  const source = sourceFor([issue(1, rationale())])
+  const first = await startBatch({ ...input, ...options }, { source, runtimeDir, repo, maxCapacity: 3 })
+  recordBatchCompletion(runtimeDir, repo, first, [
+    { id: '1', issue: 101, outcome: { kind: 'merged', pullRequest: 7 }, rulings: 0 }
+  ])
+  return first
+}
+
+const batchesFolder = () => dirname(dirname(batchRecordPath(runtimeDir, scope)))
+
+test('a completed batch with open tasks is set aside whole and a fresh batch is recorded, whatever its options', async () => {
+  const done = await completedBatch({ capacity: 2 })
+  const source = sourceFor([issue(1, rationale(), 'CLOSED'), issue(2, rationale()), issue(3, rationale())])
+  const calls: unknown[] = []
+  const fresh = await startBatch(input, {
+    source,
+    runtimeDir,
+    repo,
+    onCompletedBatchSetAside: (set) => calls.push(set)
+  })
+  const folder = join(batchesFolder(), `${tranche}.completed-${done.id}`)
+  expect(fresh.id).not.toBe(done.id)
+  expect(fresh.capacity).toBe(1)
+  expect(fresh.tasks.map(({ issue }) => issue)).toEqual([102, 103])
+  expect(calls).toEqual([{ completedBatchId: done.id, folder, openTasks: 2, batchId: fresh.id }])
+  expect(JSON.parse(readFileSync(join(folder, 'batch.json'), 'utf8'))).toEqual(done)
+  expect(readFileSync(join(folder, 'completed.json'), 'utf8')).toContain(done.id)
+  expect(JSON.parse(readFileSync(batchRecordPath(runtimeDir, scope), 'utf8'))).toEqual(fresh)
+  expect(existsSync(join(dirname(batchRecordPath(runtimeDir, scope)), 'completed.json'))).toBe(false)
+})
+
+test('a completed batch with no open task is returned and nothing is set aside', async () => {
+  const done = await completedBatch()
+  const calls: unknown[] = []
+  const result = await startBatch(input, {
+    source: sourceFor([issue(1, rationale(), 'CLOSED')]),
+    runtimeDir,
+    repo,
+    onCompletedBatchSetAside: (set) => calls.push(set)
+  })
+  expect(result).toEqual(done)
+  expect(calls).toEqual([])
+  expect(readdirSync(batchesFolder())).toEqual([tranche])
+})
+
+test('a completed batch whose tranche has a planning finding stays in place', async () => {
+  await completedBatch()
+  const source = sourceFor([issue(1, rationale(), 'CLOSED'), issue(2, 'Missing the rationale fields')])
+  await expect(startBatch(input, { source, runtimeDir, repo })).rejects.toThrow('Cannot start batch')
+  expect(readdirSync(batchesFolder())).toEqual([tranche])
+})
+
+test('two starts on a completed batch adopt one fresh record and keep the completed files whole', async () => {
+  const done = await completedBatch()
+  const source = sourceFor([issue(1, rationale(), 'CLOSED'), issue(2, rationale())])
+  const [first, second] = await Promise.all([
+    startBatch(input, { source, runtimeDir, repo }),
+    startBatch(input, { source, runtimeDir, repo })
+  ])
+  expect(first).toEqual(second)
+  expect(first.id).not.toBe(done.id)
+  expect(readdirSync(batchesFolder()).sort()).toEqual([tranche, `${tranche}.completed-${done.id}`].sort())
+  expect(existsSync(join(batchesFolder(), `${tranche}.completed-${done.id}`, 'completed.json'))).toBe(true)
 })
 
 test('escapes control characters quoted by rationale diagnostics', async () => {

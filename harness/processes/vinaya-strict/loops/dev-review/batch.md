@@ -61,6 +61,23 @@ A recorded batch holds the tranche's live slot. A repeat with the same tranche,
 agent, model, effort and effective capacity returns that record unchanged.
 Different options are refused with the live batch ID.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:const completed = held && completion && completion.batchId === held.id ? held : null -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (noOpenTask && completed && findings.length === 0) return completed -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:const { folder } = setAsideBatch(deps.runtimeDir, scope, completed.id) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return join(dirname(folder), `${scope.batch}.completed-${batchId}`) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:onCompletedBatchSetAside: ({ completedBatchId, folder, openTasks, batchId }) => -->
+A batch with a completed record beside it holds no live slot, so a start reads
+it before comparing options. The start takes and validates the tranche snapshot
+as for a new batch. When the tranche still has open task Issues, the batch
+folder is renamed, never deleted, to `<tranche>.completed-<batch ID>` beside it,
+a fresh record is written as a first start writes it, and the start prints one
+line naming the completed batch, that folder, the open task count and the new
+batch, whatever options the completed batch was started with. When the tranche
+has no open task Issue, nothing is set aside or recorded and the start returns
+the completed record, so the batch ends as completed. A planning finding refuses
+the start and leaves the completed batch in place. Of two starts at once, the
+rename succeeds for one only, and both adopt the one fresh record.
+
 ## Eligibility
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] -->
