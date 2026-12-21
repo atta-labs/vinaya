@@ -793,7 +793,7 @@ function describeCompletedOutcome(task: CompletedTask): string {
 
 export function describeCompletedTask(task: CompletedTask): string {
   const outcome = describeCompletedOutcome(task)
-  return `${task.id} ${outcome},${task.rulings} ruling${task.rulings === 1 ? '' : 's'}`
+  return `${task.id} ${outcome}, ${task.rulings} ruling${task.rulings === 1 ? '' : 's'}`
 }
 
 // --- dispatch ----------------------------------------------------------------

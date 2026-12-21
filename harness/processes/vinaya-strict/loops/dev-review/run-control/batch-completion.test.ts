@@ -240,6 +240,7 @@ describe('batch completion', () => {
     expect(end).toBeGreaterThan(0)
     expect(lines.slice(end - 2, end)).toEqual(['1: merged', '2: merged'])
     expect(lines.slice(0, end - 2).join('\n')).toContain('2: running')
+    expect(lines[end]).toMatch(/: 1 merged, 3 rulings; 2 merged, 0 rulings$/)
     expect(lines.slice(end - 2).filter((line) => line.endsWith(': running'))).toEqual([])
   })
 
