@@ -62,6 +62,7 @@ import {
   checkProjectsRegistered,
   checkRationaleNamesDocs,
   checkRationaleSurfaceCoverage,
+  checkDocAckNeedsExternalPointer,
   checkSurfaceExcludesBoundDoc,
   checkSurfaceGlobsResolve,
   checkSurfaceScope,
@@ -2423,6 +2424,45 @@ describe('checkSurfaceExcludesBoundDoc (task-run-v1 9, O1/O2/O3)', () => {
   it('passes trivially when `## Surface` does not parse — reported elsewhere', () => {
     const body = '**Docs to keep coherent** — no `## Surface` heading here.\n'
     expect(checkSurfaceExcludesBoundDoc(body, manifest).status).toBe('pass')
+  })
+})
+
+describe('checkDocAckNeedsExternalPointer (O1/O2/O3)', () => {
+  const manifest = [
+    'packages/core/src/config/**  docs/loop.md',
+    'packages/core/src/ext/**  https://example.com/docs',
+    ''
+  ].join('\n')
+  const bodyOf = (pinned: string[], mention = true) =>
+    `**Boundary** — One thing. Pinned files: ${pinned.map((p) => `\`${p}\``).join(', ')}.\n${mention ? '\n`doc-coverage`: clear it with a `Doc-ack:` line in the pull request body.\n' : ''}`
+
+  it('refuses, naming the pinned file, the binding line and the document (O1, O2)', () => {
+    const r = checkDocAckNeedsExternalPointer(bodyOf(['packages/core/src/config/a.ts']), manifest)
+    expect(r.status).toBe('fail')
+    expect(r.errors).toHaveLength(1)
+    expect(r.errors[0]).toContain('packages/core/src/config/a.ts')
+    expect(r.errors[0]).toContain('.vinaya/doc-owners:1')
+    expect(r.errors[0]).toContain('docs/loop.md')
+    expect(r.errors[0]).toContain('outside the repository')
+  })
+
+  it('passes when a second pinned file is bound to a URL (O3)', () => {
+    const body = bodyOf(['packages/core/src/config/a.ts', 'packages/core/src/ext/b.ts'])
+    expect(checkDocAckNeedsExternalPointer(body, manifest).status).toBe('pass')
+  })
+
+  it('passes when the Issue never mentions Doc-ack (O3)', () => {
+    expect(checkDocAckNeedsExternalPointer(bodyOf(['packages/core/src/config/a.ts'], false), manifest).status).toBe(
+      'pass'
+    )
+  })
+
+  it('passes when no pinned file matches a binding (O3)', () => {
+    expect(checkDocAckNeedsExternalPointer(bodyOf(['packages/other/x.ts']), manifest).status).toBe('pass')
+  })
+
+  it('passes when the manifest is absent (O3)', () => {
+    expect(checkDocAckNeedsExternalPointer(bodyOf(['packages/core/src/config/a.ts']), null).status).toBe('pass')
   })
 })
 
