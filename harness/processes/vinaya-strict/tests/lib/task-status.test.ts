@@ -1204,6 +1204,88 @@ describe('deriveLoopState', () => {
   })
 })
 
+describe('deriveLoopState: a pause the run finished past', () => {
+  const PAUSED_AT = '2026-12-21T03:25:30.000Z'
+  const PAUSE = JSON.stringify({
+    task: TASK,
+    round: 1,
+    head: 'abc123',
+    branch: 'task/batch-end-state-v1/2',
+    prNumber: null,
+    reason: 'infrastructure',
+    pausedAt: PAUSED_AT,
+    infrastructureRetries: 1
+  })
+  const PAUSED_LINE = `${PAUSED_AT} [stage=paused_operator round=1 reason=infrastructure]  # Loop   Round 1: paused for the Operator (infrastructure).`
+  const PAUSED_EXIT = '2026-12-21T03:25:31.000Z  driver exited (paused, pause(infrastructure)); driver lock cleared'
+  const RECOVERED = [
+    '2026-12-21T03:26:00.000Z  # Loop   Resumed',
+    '2026-12-21T03:30:00.000Z [stage=waiting_for_merge round=1]  # Loop   Round 1: waiting for merge.',
+    '2026-12-21T03:47:50.000Z  PR #9 was merged; ending'
+  ]
+  const FINISHED_EXIT = '2026-12-21T03:47:51.000Z  driver exited (finished, publish); driver lock cleared'
+
+  const setup = (lines: string[]): { root: string; pausePath: string } => {
+    const root = tempDir()
+    writeRunFile(root, TASK, 'pause-state.json', PAUSE)
+    const logPath = loopLogPathFor(null, TASK, root)
+    mkdirSync(dirname(logPath), { recursive: true })
+    writeFileSync(logPath, `${lines.join('\n')}\n`)
+    return { root, pausePath: join(root, 'tasks-execution', String(TASK), 'control', 'pause-state.json') }
+  }
+  const derive = (root: string) => deriveLoopState(root, TASK, { repo: null, loopsRoot: root })
+
+  it('reads a run that recovered and finished as not paused, and leaves the pause record unchanged', () => {
+    const { root, pausePath } = setup([PAUSED_LINE, PAUSED_EXIT, ...RECOVERED, FINISHED_EXIT])
+    const before = readFileSync(pausePath, 'utf8')
+    expect(derive(root).kind).not.toBe('paused')
+    expect(readFileSync(pausePath, 'utf8')).toBe(before)
+  })
+
+  it('reads a merged ending alone as the finish', () => {
+    const { root } = setup([PAUSED_LINE, PAUSED_EXIT, ...RECOVERED])
+    expect(derive(root).kind).not.toBe('paused')
+  })
+
+  it('still reads paused when the log ends at the pause exit', () => {
+    const { root } = setup([PAUSED_LINE, PAUSED_EXIT])
+    expect(derive(root)).toMatchObject({ kind: 'paused', reason: 'infrastructure' })
+  })
+
+  it('still reads paused when the run resumed but has not finished, or ended in an error', () => {
+    const { root } = setup([
+      PAUSED_LINE,
+      PAUSED_EXIT,
+      RECOVERED[0] as string,
+      RECOVERED[1] as string,
+      '2026-12-21T03:40:00.000Z  driver exited (error, gate); driver lock cleared'
+    ])
+    expect(derive(root).kind).toBe('paused')
+  })
+
+  it('still reads paused when the finish line is older than the pause', () => {
+    const { root } = setup([
+      '2026-12-20T01:00:00.000Z  PR #8 was merged; ending',
+      '2026-12-20T01:00:01.000Z  driver exited (finished, publish); driver lock cleared',
+      PAUSED_LINE
+    ])
+    expect(derive(root).kind).toBe('paused')
+  })
+
+  it('reads a pause with no driver log as paused', () => {
+    const root = tempDir()
+    writeRunFile(root, TASK, 'pause-state.json', PAUSE)
+    expect(derive(root).kind).toBe('paused')
+  })
+
+  it('still reads a standalone pause published past as published', () => {
+    const root = tempDir()
+    writeRunFile(root, TASK, 'pause-state.json', PAUSE)
+    writePublishedRound(root, TASK, 2)
+    expect(derive(root)).toEqual({ kind: 'published', round: 2 })
+  })
+})
+
 describe('pruneDeadStartClaims', () => {
   const FIXED_NOW = '2026-09-26T12:00:00.000Z'
   const beyondWindow = new Date(Date.parse(FIXED_NOW) - START_CLAIM_REPORTING_WINDOW_MS - 60_000).toISOString()

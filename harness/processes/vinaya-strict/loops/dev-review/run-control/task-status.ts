@@ -51,7 +51,13 @@ import { noPushResumeCommandFor } from '../standalone/dev-review-loop/pause-resu
 import { findOpenPrForBranch, runtimeDir } from '../standalone/dev-review-loop.js'
 import { DRIVER_LOCK_FILENAME, runPath, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { loopLogPathFor, loopsRoot, type LoopLogRepo } from '@harness/kernel/log/client/loop-log.js'
-import { newestStage, OVER_TYPICAL_MARK, PAUSED_STAGE_ACTOR, STAGES } from '@harness/workflow/tools/follow-view.js'
+import {
+  newestStage,
+  OVER_TYPICAL_MARK,
+  parseDriverLogLine,
+  PAUSED_STAGE_ACTOR,
+  STAGES
+} from '@harness/workflow/tools/follow-view.js'
 import { confidenceFromRecords, readTurnResultRecords } from '../standalone/dev-review-loop/turn-result.js'
 import {
   phaseHistoryLookup,
@@ -516,6 +522,42 @@ export function pauseSuperseded(pause: { round: number; pausedAt: string }, publ
   )
 }
 
+/**
+ * A pause is also over once its run finished: the task's driver log records, written after the pause, the driver's
+ * exit with reason `finished` or its pull request's merge. Only those two endings count — an exit that paused, an error
+ * exit, a cancel and a stage line leave the pause live — and the times are compared, so an older run's finish never
+ * hides a newer pause. The pause record is never rewritten (it carries the retry budget); this reads the log once.
+ * An unreadable log, or a pause time that does not parse, is no finish.
+ */
+export function runFinishedAfterPause(root: string, task: number, pausedAt: string): boolean {
+  const pausedMs = Date.parse(pausedAt)
+  if (Number.isNaN(pausedMs)) return false
+  const raw = readIfExists(loopLogPathFor(null, task, root))
+  if (!raw) return false
+  for (const text of raw.split('\n')) {
+    const line = parseDriverLogLine(text)
+    if (line.kind !== 'runner' || line.at <= pausedMs) continue
+    if (
+      line.text.startsWith('driver exited (finished,') ||
+      /^PR #\d+ was merged; ending$/.test(line.text) ||
+      line.text === 'the pull request was merged while the run was halted; ending'
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+/** Whether the pause on record is history: a later publication (see {@link pauseSuperseded}) or a run that finished after it. */
+export function pauseOver(
+  root: string,
+  task: number,
+  pause: { round: number; pausedAt: string },
+  publication: Publication | null
+): boolean {
+  return pauseSuperseded(pause, publication) || runFinishedAfterPause(root, task, pause.pausedAt)
+}
+
 // --- a start that was accepted, before its driver is confirmed --------------
 
 /**
@@ -799,7 +841,7 @@ export function deriveLoopState(
 
   const publication = newestPublication(root, task)
   const pause = readPauseState(root, task)
-  if (pause && !pauseSuperseded(pause, publication)) {
+  if (pause && !pauseOver(root, task, pause, publication)) {
     return { kind: 'paused', reason: pause.reason, detail: pause.detail, round: pause.round }
   }
   if (publication !== null) return { kind: 'published', round: publication.round }

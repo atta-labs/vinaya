@@ -365,6 +365,29 @@ describe('readEscalationPacket', () => {
     expect(packet?.freshness).toBe('stale')
   })
 
+  it('grades a pause stale once the run finished after it, and fresh when the log ends at the pause', () => {
+    const root = tempDir()
+    writePause(root, TASK, { round: 1, reason: 'infrastructure' })
+    const logPath = join(taskDir(root, TASK), 'output', 'driver.log')
+    mkdirSync(join(taskDir(root, TASK), 'output'), { recursive: true })
+    writeFileSync(
+      logPath,
+      '2026-09-10T00:00:01.000Z  driver exited (paused, pause(infrastructure)); driver lock cleared\n',
+      'utf8'
+    )
+    expect(readEscalationPacket(root, TASK)?.freshness).toBe('fresh')
+    writeFileSync(
+      logPath,
+      [
+        '2026-09-10T00:00:01.000Z  driver exited (paused, pause(infrastructure)); driver lock cleared',
+        '2026-09-10T00:05:00.000Z  PR #9 was merged; ending',
+        '2026-09-10T00:05:01.000Z  driver exited (finished, publish); driver lock cleared'
+      ].join('\n') + '\n',
+      'utf8'
+    )
+    expect(readEscalationPacket(root, TASK)?.freshness).toBe('stale')
+  })
+
   it('carries the last round’s held verdict lines as evidence when present', () => {
     const root = tempDir()
     writePause(root, TASK, { round: 4, reason: 'no_progress' })

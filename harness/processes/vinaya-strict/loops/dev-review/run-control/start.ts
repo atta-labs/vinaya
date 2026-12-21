@@ -161,7 +161,7 @@ import { repoRoot as gitRepoRoot } from '@harness/kernel/connectors/git/diff-evi
 import {
   deriveLoopState,
   newestPublication,
-  pauseSuperseded,
+  pauseOver,
   readStartClaim,
   type TaskAddress,
   type TaskLoopState
@@ -755,7 +755,7 @@ export function readHeldPauseResolution(issue: number, root: string = runtimeDir
   // control store has since published past is history, not a hold — the SAME
   // supersede rule `deriveLoopState` applies before it will report
   // `paused` at all.
-  if (pauseSuperseded(held, newestPublication(root, issue))) return { status: 'none' }
+  if (pauseOver(root, issue, held, newestPublication(root, issue))) return { status: 'none' }
 
   const csDeps = defaultControlStoreDeps(() => tasksExecutionRoot(root))
   const escalationId = held.escalationId ?? escalationIdFor(issue, held.round, held.head)
