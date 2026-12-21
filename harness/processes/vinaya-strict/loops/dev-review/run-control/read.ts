@@ -45,7 +45,7 @@ import {
   lastRoundVerdictLines,
   newestPublication,
   newestPublishedRound,
-  pauseSuperseded,
+  pauseOver,
   readStartClaim,
   resumeCommandFor,
   type RoundVerdictLines,
@@ -211,7 +211,7 @@ export function readEscalationPacket(root: string, task: number): TaskEscalation
   const pause: PauseState | null = readPauseState(root, task)
   if (!pause) return null
 
-  const freshness: Freshness = pauseSuperseded(pause, newestPublication(root, task)) ? 'stale' : 'fresh'
+  const freshness: Freshness = pauseOver(root, task, pause, newestPublication(root, task)) ? 'stale' : 'fresh'
 
   const verdictLines: RoundVerdictLines | null = lastRoundVerdictLines(root, task)
   const profile = PAUSE_REASON_PROFILE[pause.reason]

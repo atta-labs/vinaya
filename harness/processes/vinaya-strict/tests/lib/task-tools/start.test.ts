@@ -26,6 +26,7 @@ import {
   createTaskStartHandler,
   type PauseDisposition,
   defaultLaunch,
+  defaultPauseDisposition,
   isSafeRequestId,
   normalizeStartRecord,
   readStartClaims,
@@ -1828,6 +1829,74 @@ exit 1
       } finally {
         cleanup()
       }
+    })
+  })
+})
+
+describe('defaultPauseDisposition: a pause the run finished past', () => {
+  const TASK_ID = 3044
+  const PAUSED_AT = '2026-12-21T03:25:30.000Z'
+
+  const withSandbox = (logLines: string[], body: (root: string) => void): void => {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-start-finished-'))
+    try {
+      const taskDir = join(root, 'tasks-execution', String(TASK_ID))
+      mkdirSync(join(taskDir, 'control', 'resolution'), { recursive: true })
+      writeFileSync(
+        join(taskDir, 'control', 'pause-state.json'),
+        JSON.stringify({
+          task: TASK_ID,
+          round: 1,
+          head: 'abc123',
+          branch: 'task/batch-end-state-v1/2',
+          prNumber: null,
+          reason: 'infrastructure',
+          pausedAt: PAUSED_AT,
+          infrastructureRetries: 1
+        }),
+        'utf8'
+      )
+      writeFileSync(
+        join(taskDir, 'control', 'resolution', `${TASK_ID}-1-abc123.json`),
+        JSON.stringify({
+          version: 1,
+          kind: 'resolution',
+          task: TASK_ID,
+          escalationId: `${TASK_ID}-1-abc123`,
+          decision: 'resume',
+          authenticatedBy: 'driver-self',
+          authenticatedFrom: 'self-recovery',
+          consumedAt: '2026-12-21T03:26:00.000Z'
+        }),
+        'utf8'
+      )
+      mkdirSync(join(taskDir, 'output'), { recursive: true })
+      writeFileSync(loopLogPathFor(null, TASK_ID, root), `${logLines.join('\n')}\n`, 'utf8')
+      body(root)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  it('reads none once the run finished after the pause, and leaves the pause record unchanged', () => {
+    withSandbox(
+      [
+        '2026-12-21T03:26:00.000Z  # Loop   Resumed',
+        '2026-12-21T03:47:50.000Z  PR #9 was merged; ending',
+        '2026-12-21T03:47:51.000Z  driver exited (finished, publish); driver lock cleared'
+      ],
+      (root) => {
+        const path = join(root, 'tasks-execution', String(TASK_ID), 'control', 'pause-state.json')
+        const before = readFileSync(path, 'utf8')
+        expect(defaultPauseDisposition(TASK_ID, root)).toBe('none')
+        expect(readFileSync(path, 'utf8')).toBe(before)
+      }
+    )
+  })
+
+  it('still reads resolved_resume when the resolved run has not finished since', () => {
+    withSandbox(['2026-12-21T03:26:00.000Z  # Loop   Resumed'], (root) => {
+      expect(defaultPauseDisposition(TASK_ID, root)).toBe('resolved_resume')
     })
   })
 })
