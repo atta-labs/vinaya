@@ -223,4 +223,37 @@ describe('batch completion', () => {
     expect(await createBatchController(batch, w.deps()).run()).toBe(BATCH_EXIT.merged)
     expect(w.launches).toEqual([])
   })
+
+  test('the completing tick writes its own table before the completion line', async () => {
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    const w = world(batch)
+    w.forge.set('1', merged(11))
+    w.forge.set('2', open(12))
+    w.runs.set('2', { recorded: true, driverLive: true, publishedRound: null, pause: null })
+    const lines: string[] = []
+    const sleep = async () => {
+      w.forge.set('2', merged(12))
+    }
+    const code = await createBatchController(batch, w.deps({ log: (line) => lines.push(line), sleep })).run()
+    expect(code).toBe(BATCH_EXIT.merged)
+    const end = lines.findIndex((line) => line.startsWith('batch completed in'))
+    expect(end).toBeGreaterThan(0)
+    expect(lines.slice(end - 2, end)).toEqual(['1: merged', '2: merged'])
+    expect(lines.slice(0, end - 2).join('\n')).toContain('2: running')
+    expect(lines[end]).toMatch(/: 1 merged, 3 rulings; 2 merged, 0 rulings$/)
+    expect(lines.slice(end - 2).filter((line) => line.endsWith(': running'))).toEqual([])
+  })
+
+  test('a start that finds the completed record writes one line per task from it', async () => {
+    const batch = makeBatch([{ id: '1' }, { id: '2' }])
+    const w = world(batch)
+    w.forge.set('1', merged(11))
+    w.forge.set('2', merged(12))
+    await createBatchController(batch, w.deps()).run()
+    const lines: string[] = []
+    const code = await createBatchController(batch, w.deps({ log: (line) => lines.push(line) })).run()
+    expect(code).toBe(BATCH_EXIT.merged)
+    const end = lines.findIndex((line) => line.startsWith('batch completed in'))
+    expect(lines.slice(0, end)).toEqual(['1: merged', '2: merged'])
+  })
 })

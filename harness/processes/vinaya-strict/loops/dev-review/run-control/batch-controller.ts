@@ -783,13 +783,16 @@ export function describePublished(outcome?: PublishedOutcome): {
   }
 }
 
+function describeCompletedOutcome(task: CompletedTask): string {
+  return task.outcome.kind === 'merged'
+    ? 'merged'
+    : task.outcome.cause === 'pause_resolved_as_cancel'
+      ? 'cancelled: pause resolved as cancel'
+      : 'cancelled: Issue closed as not planned'
+}
+
 export function describeCompletedTask(task: CompletedTask): string {
-  const outcome =
-    task.outcome.kind === 'merged'
-      ? 'merged'
-      : task.outcome.cause === 'pause_resolved_as_cancel'
-        ? 'cancelled: pause resolved as cancel'
-        : 'cancelled: Issue closed as not planned'
+  const outcome = describeCompletedOutcome(task)
   return `${task.id} ${outcome}, ${task.rulings} ruling${task.rulings === 1 ? '' : 's'}`
 }
 
@@ -1540,6 +1543,17 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         for (const [id, found] of reconciled) log(`restart: task ${id} was dispatched earlier; ${found}`)
       }
       if (completed) {
+        // The table above the completion line comes from the same read that completed the batch; a start that finds
+        // the record has no read, so the record's own outcomes stand for it.
+        const finalTable =
+          decisions.length > 0
+            ? [
+                ...decisions.map(({ id, disposition }) => `${id}: ${describeDisposition(disposition)}`),
+                ...merges.map(({ task, outcome }) => `merge ${task}: ${describeMergeOutcome(outcome)}`)
+              ]
+            : completed.tasks.map((task) => `${task.id}: ${describeCompletedOutcome(task)}`)
+        for (const line of finalTable) log(line)
+        for (const outcome of dispatched) log(describeDispatch(outcome))
         log(`batch completed in ${completed.wallTimeMs} ms: ${completed.tasks.map(describeCompletedTask).join('; ')}`)
         return BATCH_EXIT[endingOfCompletion(completed)]
       }
