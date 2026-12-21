@@ -234,6 +234,124 @@ describe('editIssue', () => {
   })
 })
 
+describe('editIssue and the review record', () => {
+  const taskBody = (over: { premise?: string; docs?: string; surface?: string } = {}) =>
+    [
+      '## Objectives',
+      '',
+      'O1. Do the thing.',
+      '',
+      '## Premises',
+      '',
+      `- ${over.premise ?? '`a.ts` contains `x`'}`,
+      '',
+      '## Surface',
+      '',
+      `in: ${over.surface ?? 'src/a'}`,
+      '',
+      '## Documentation',
+      '',
+      `- ${over.docs ?? 'docs/a.md'}`
+    ].join('\n')
+  const textOf = (body: string): IssueText => ({ title: '[demo] 1 — A task', body, labels: ['vinaya/tranche:demo'] })
+  const recordOf = (own: IssueText, related: Array<[number, IssueText]>): string =>
+    `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord({
+      fingerprint: 'fp',
+      questionVersion: PLAN_REVIEW_QUESTION_VERSION,
+      taskHash: issueTextHash(own),
+      taskJudged: issueJudgedPartsHash(own),
+      taskReviewed: reviewedOf(own),
+      related: related.map(([issue, text]) => ({
+        issue,
+        hash: issueTextHash(text),
+        outsideDocumentation: issueTextHashOutsideDocumentation(text),
+        judged: issueJudgedPartsHash(text),
+        reviewed: reviewedOf(text)
+      }))
+    })}`
+  const live7 = textOf(taskBody())
+  const live8 = textOf(taskBody({ premise: '`b.ts` contains `y`' }))
+  /** Issues 7 and 8 name each other in their records. */
+  const recordForge = (over: Partial<PlannerForge> = {}, withRecords = true) =>
+    stubForge({
+      readIssue: (n) => ({ ...(n === 7 ? live7 : live8), labels: [...(n === 7 ? live7 : live8).labels] }),
+      readComments: (n) =>
+        withRecords
+          ? [
+              {
+                body: n === 7 ? recordOf(live7, [[8, live8]]) : recordOf(live8, [[7, live7]]),
+                author: 'maintainer'
+              }
+            ]
+          : [],
+      ...over
+    })
+  const run = (body: string, validateOnly: boolean, forge: PlannerForge) =>
+    withBody(body, (f) => editIssue({ args: ['7', '--body-file', f], validateOnly }, {}, forge))
+  const staleWarnings = (out: Awaited<ReturnType<typeof editIssue>>) =>
+    out.ok ? out.warnings.filter((w) => w.check === 'plan-review-record') : []
+
+  for (const validateOnly of [false, true]) {
+    it(`warns, naming the Issue, the change and the four tools, when a premise edit makes the record stale (validateOnly ${validateOnly})`, async () => {
+      const forge = recordForge()
+      const out = await run(taskBody({ premise: '`a.ts` contains `z`' }), validateOnly, forge)
+      expect(out).toMatchObject({ ok: true, written: !validateOnly })
+      const own = staleWarnings(out).filter((w) => w.message.includes('Issue #7 stale'))
+      expect(own).toHaveLength(1)
+      expect(own[0]?.severity).toBe('warning')
+      expect(own[0]?.message).toContain("the task's own title, body or labels")
+      expect(own[0]?.message).toContain('No new run of the task can start')
+      for (const tool of ['plan_draft_from_issues', 'plan_review_start', 'plan_approve', 'plan_publish']) {
+        expect(own[0]?.agent_recovery_prompt).toContain(tool)
+      }
+      expect(forge.calls.some((c) => c.startsWith('gh issue edit 7'))).toBe(!validateOnly)
+    })
+  }
+
+  it('names a related task whose record names the edited Issue and would turn stale too', async () => {
+    const out = await run(taskBody({ premise: '`a.ts` contains `z`' }), true, recordForge())
+    expect(staleWarnings(out).some((w) => w.message.includes('related Issue #8 stale'))).toBe(true)
+  })
+
+  it('gives no such warning for a Documentation-only edit, a Surface-only edit, or an Issue with no record', async () => {
+    expect(staleWarnings(await run(taskBody({ docs: 'docs/other.md' }), true, recordForge()))).toEqual([])
+    expect(staleWarnings(await run(taskBody({ surface: 'src/a, src/b' }), true, recordForge()))).toEqual([])
+    expect(
+      staleWarnings(await run(taskBody({ premise: '`a.ts` contains `z`' }), true, recordForge({}, false)))
+    ).toEqual([])
+  })
+
+  it('gives no such warning for an Issue that is not a task Issue', async () => {
+    const out = await run('plain prose', true, recordForge({ fetchLabels: () => ({ labels: [] }) }))
+    expect(staleWarnings(out)).toEqual([])
+  })
+
+  it('writes the edit with a could-not-check warning when the comments cannot be read', async () => {
+    const forge = recordForge({
+      readComments: () => {
+        throw new Error('gh could not read the comments')
+      }
+    })
+    const out = await run(taskBody({ premise: '`a.ts` contains `z`' }), false, forge)
+    expect(out).toMatchObject({ ok: true, written: true })
+    const warnings = staleWarnings(out)
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]?.message).toContain('could not be checked')
+    expect(forge.calls.some((c) => c.startsWith('gh issue edit 7'))).toBe(true)
+  })
+
+  it('writes the edit with a could-not-check warning when the principals cannot be read', async () => {
+    const forge = recordForge({
+      principals: () => {
+        throw new Error('no principals')
+      }
+    })
+    const out = await run(taskBody(), false, forge)
+    expect(out).toMatchObject({ ok: true, written: true })
+    expect(staleWarnings(out)[0]?.message).toContain('could not be checked')
+  })
+})
+
 describe('printIssueSurface', () => {
   it('refuses with exit code 2 when no body is given', () => {
     const out = printIssueSurface([])
