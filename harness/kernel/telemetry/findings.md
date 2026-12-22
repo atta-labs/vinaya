@@ -2,6 +2,8 @@
 
 `computeFindings(summaries, filter, thresholds)` in `harness/kernel/telemetry/findings/findings.ts` reads `RunSummary` values (`harness/kernel/telemetry/statistics/summary.ts`, described in `harness/kernel/telemetry/statistics.md`) and returns findings. It is a pure function: no I/O, no clock. It reads no folder and no server, so it does not depend on where the records were read; a run reaches it once, by its trace id, as the statistics layer stores it. Collecting the summaries is the work of `readFindings` in `harness/kernel/telemetry/findings-live.ts`, which returns the result, the thresholds, the coverage, the summaries it judged and, when one could be read, the Log server access; printing the findings is `vinaya findings`' work. The module names a read credential's variables and never its value.
 
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings-live.ts contains:clean = clean.split(value).join(`$${name}`) -->
+
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings-live.ts contains:export async function readFindings(options: FindingsLiveOptions): Promise<FindingsLive> { -->
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings-live.ts contains:readonly server?: CollectServer -->
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { DEFAULT_THRESHOLDS } from './findings/findings'
-import { FindingsReadError, type FindingsLiveOptions, readFindings, thresholdsOf } from './findings-live'
+import { FindingsReadError, type FindingsLiveOptions, readFindings, thresholdsOf, withoutValues } from './findings-live'
 import type { StatsPlace } from './statistics-live'
 import { createStatisticsStore } from './statistics/store'
 import { type CheckJudged, known, type RunSummary, unknown } from './statistics/summary'
@@ -148,6 +148,16 @@ describe('readFindings', () => {
     expect(error).toBeInstanceOf(FindingsReadError)
     expect((error as FindingsReadError).stage).toBe('place')
     expect((error as FindingsReadError).detail).toBe('no repo')
+  })
+})
+
+describe('withoutValues', () => {
+  test('replaces a credential variable value with its name and leaves other text', () => {
+    const env = { READ_TOKEN: SECRET, OTHER: '' }
+    const text = withoutValues(`refused Bearer ${SECRET} twice: ${SECRET}`, ['READ_TOKEN', 'OTHER'], env)
+    expect(text).toBe('refused Bearer $READ_TOKEN twice: $READ_TOKEN')
+    expect(text).not.toContain(SECRET)
+    expect(withoutValues('plain text', ['MISSING'], env)).toBe('plain text')
   })
 })
 

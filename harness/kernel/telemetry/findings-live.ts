@@ -109,7 +109,7 @@ function variableNames(headers: Record<string, string> | undefined): string[] {
 }
 
 /** The text with every value of the named variables replaced by the variable's name. */
-function withoutValues(text: string, names: readonly string[], env: NodeJS.ProcessEnv): string {
+export function withoutValues(text: string, names: readonly string[], env: NodeJS.ProcessEnv): string {
   let clean = text
   for (const name of names) {
     const value = env[name] ?? ''
