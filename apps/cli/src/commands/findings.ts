@@ -2,32 +2,30 @@
  * `vinaya findings` — prints the findings observed in this repository's run summaries, each with the population its
  * count is judged against, then what was read to find them (`harness/kernel/telemetry/findings.md`).
  *
- * Read only. The summaries are collected through the statistics layer from the Log's local copy and, when the
- * configuration names a Log server, from that server. The command never runs the forge facts sync and never writes an
- * Issue, a comment, a Log event or a repository file; collecting writes the statistics layer's own summary store, the
- * one file it may write. Every finding is observed, never a diagnosis.
+ * Read only. The summaries are collected, and the findings computed, by `readFindings` in
+ * `harness/kernel/telemetry/findings-live.ts`: from the Log's local copy and, when the configuration names a Log
+ * server, from that server. This command keeps the flags and the printing. It never runs the forge facts sync and
+ * never writes an Issue, a comment, a Log event or a repository file; collecting writes the statistics layer's own
+ * summary store, the one file it may write. It never prints the read credential's value. Every finding is observed,
+ * never a diagnosis.
  *
  * The folder, the server and the credential come in through `FindingsDeps`, so a fake server and a temporary folder
  * prove every behaviour.
  */
 
-import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
-import {
-  DEFAULT_THRESHOLDS,
-  type Finding,
-  type FindingsFilter,
-  type FindingsResult,
-  type FindingsThresholds,
-  computeFindings
-} from '@harness/kernel/telemetry/findings/findings'
-import { type CollectReport, collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
-import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
-import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary'
-import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
+import type { Finding, FindingsFilter } from '@harness/kernel/telemetry/findings/findings'
+import {
+  type CoverageReport,
+  type FindingsConfig,
+  FindingsReadError,
+  readFindings,
+  thresholdsOf
+} from '@harness/kernel/telemetry/findings-live'
+import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 
-/** The `findings` configuration key as the schema parses it; each field is a positive number when present. */
-export type FindingsConfig = { minRuns?: number; count?: number; rounds?: number; minutes?: number }
+export { thresholdsOf }
+export type { CoverageReport, FindingsConfig }
 
 export type FindingsDeps = {
   place: () => Promise<StatsPlace>
@@ -84,52 +82,6 @@ function parseFlags(args: readonly string[]): Flags | string {
   return { json, filter }
 }
 
-/** The thresholds the configuration sets over the documented defaults; `count` sets every count threshold. */
-export function thresholdsOf(config: FindingsConfig | undefined): FindingsThresholds {
-  if (config === undefined) return DEFAULT_THRESHOLDS
-  const count = config.count
-  return {
-    ...DEFAULT_THRESHOLDS,
-    ...(config.minRuns === undefined ? {} : { minRuns: config.minRuns }),
-    ...(count === undefined
-      ? {}
-      : { refusals: count, pauses: count, rulings: count, notPassed: count, categoryFindings: count }),
-    ...(config.rounds === undefined ? {} : { taskRounds: config.rounds }),
-    ...(config.minutes === undefined ? {} : { taskMinutes: config.minutes })
-  }
-}
-
-const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
-/** The names of the variables a header template references: names only, never values. */
-function variableNames(headers: Record<string, string> | undefined): string[] {
-  const names = new Set<string>()
-  for (const value of Object.values(headers ?? {}))
-    for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) names.add(match[1] as string)
-  return [...names]
-}
-
-export type SourceReport = {
-  readonly source: string
-  readonly state: 'read' | 'not-read'
-  /** Why a source was not read; absent when it was. */
-  readonly why?: string
-}
-
-export type CoverageReport = {
-  readonly sources: readonly SourceReport[]
-  readonly timeRange: { readonly firstStart: string | null; readonly lastStart: string | null }
-  readonly filter: FindingsFilter
-  readonly runsRead: number
-  readonly runsKept: number
-  /** Per evidence field, the kept runs that lack it. */
-  readonly unknown: Readonly<Record<string, number>>
-  readonly notRecorded: string
-}
-
-const NOT_RECORDED =
-  'Anything the Log never recorded is not counted: a refusal that wrote no Log event is absent here, not zero.'
-
 const figureText = (figure: Finding['denominator']): string =>
   figure.known ? String(figure.value) : `unknown (${figure.reason})`
 
@@ -180,27 +132,6 @@ function renderCoverage(coverage: CoverageReport): string {
   return lines.join('\n')
 }
 
-function sourcesOf(place: StatsPlace, collected: CollectReport, serverNote: string | undefined): SourceReport[] {
-  const sources: SourceReport[] = [{ source: `local copy ${place.folder}`, state: 'read' }]
-  if (place.server === undefined) return sources
-  const label = `log server ${place.server.recordsUrl}`
-  if (serverNote !== undefined) sources.push({ source: label, state: 'not-read', why: serverNote })
-  else if (collected.server.state === 'failed')
-    sources.push({ source: label, state: 'not-read', why: collected.server.message })
-  else sources.push({ source: label, state: 'read' })
-  return sources
-}
-
-async function storedSummaries(storeDir: string): Promise<RunSummary[]> {
-  const store = createStatisticsStore(storeDir)
-  const summaries: RunSummary[] = []
-  for (const traceId of await store.traceIds()) {
-    const summary = await store.get(traceId)
-    if (summary !== null) summaries.push(summary)
-  }
-  return summaries
-}
-
 /** Runs the command and returns its exit code. */
 export async function runFindings(args: readonly string[], deps: FindingsDeps): Promise<number> {
   const flags = parseFlags(args)
@@ -209,62 +140,25 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
     return 1
   }
 
-  let place: StatsPlace
+  let live: Awaited<ReturnType<typeof readFindings>>
   try {
-    place = await deps.place()
-  } catch (error) {
-    deps.stderr(`vinaya findings: this repository's folders could not be resolved — ${errorText(error)}\n`)
-    return 1
-  }
-
-  let server: Parameters<typeof collectSummaries>[0]['server']
-  let serverNote: string | undefined
-  if (place.server !== undefined) {
-    if (place.server.readHeaders === undefined) {
-      serverNote = 'logs.readHeaders is not set'
-    } else {
-      const names = variableNames(place.server.readHeaders)
-      const unset = names.filter((name) => (deps.env[name] ?? '') === '')
-      if (unset.length > 0) {
-        serverNote = `the variable ${unset.join(', ')} that holds the read credential is not set`
-      } else {
-        server = {
-          recordsUrl: place.server.recordsUrl,
-          headers: resolveLogsHeaderValues(place.server.readHeaders, deps.env) ?? {},
-          fetch: deps.fetch,
-          credentialVariables: names
-        }
-      }
-    }
-  }
-
-  let collected: CollectReport
-  let summaries: RunSummary[]
-  try {
-    collected = await collectSummaries({
-      folder: place.folder,
-      storeDir: place.storeDir,
-      ...(server ? { server } : {})
+    live = await readFindings({
+      place: deps.place,
+      config: deps.config,
+      env: deps.env,
+      fetch: deps.fetch,
+      filter: flags.filter
     })
-    summaries = await storedSummaries(place.storeDir)
   } catch (error) {
+    if (!(error instanceof FindingsReadError)) throw error
     deps.stderr(
-      `vinaya findings: collecting into the statistics store in ${place.storeDir} failed — ${errorText(error)}\n`
+      error.stage === 'place'
+        ? `vinaya findings: this repository's folders could not be resolved — ${error.detail}\n`
+        : `vinaya findings: collecting into the statistics store in ${error.storeDir} failed — ${error.detail}\n`
     )
     return 1
   }
-
-  const thresholds = thresholdsOf(deps.config())
-  const result: FindingsResult = computeFindings(summaries, flags.filter, thresholds)
-  const coverage: CoverageReport = {
-    sources: sourcesOf(place, collected, serverNote),
-    timeRange: { firstStart: result.coverage.firstStart, lastStart: result.coverage.lastStart },
-    filter: flags.filter,
-    runsRead: result.coverage.runsRead,
-    runsKept: result.coverage.runsKept,
-    unknown: result.coverage.unknown,
-    notRecorded: NOT_RECORDED
-  }
+  const { result, thresholds, coverage } = live
 
   if (flags.json) {
     deps.stdout(
