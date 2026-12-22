@@ -17,7 +17,7 @@ import { CHECK_SCHEMA_VERSION, type CheckError, type CheckOutcome, type CheckSpe
 export const GATE_STREAM = 'none-gates'
 
 /** Where a run of checks happens, as the Log records it. */
-export type ChecksWhere = 'hook' | 'local' | 'push' | 'ci'
+export type ChecksWhere = 'hook' | 'local' | 'push' | 'ci' | 'write'
 
 /** What a check run writes through: the checks functions of the run's Log handle, and the flush that lands them. */
 export type CheckLog = {
@@ -138,7 +138,7 @@ function isCheckError(value: unknown): value is CheckError {
 }
 
 /** The sink a check run writes to: its injected one, else the process's run handle; `undefined` while recording is off. */
-type CheckSink = { log: CheckLog | undefined }
+type CheckSink = { log: CheckLog | undefined; where: ChecksWhere }
 
 /** Runs a write to the Log; a failure to write is a warning on stderr at most and never reaches the check's result. */
 function writeToLog(sink: CheckSink, write: (log: CheckLog) => void): void {
@@ -193,6 +193,7 @@ function logCheckNotPassed(params: { spec: CheckSpec; outcome: GateOutcome; reas
       name: params.spec.name,
       version: String(CHECK_SCHEMA_VERSION),
       result: params.outcome,
+      where: params.sink.where,
       ...(params.reason !== undefined ? { reason: params.reason } : {})
     })
   )
@@ -817,8 +818,8 @@ export async function runChecks(specs: CheckSpec[], opts: RunOptions): Promise<C
   else delete checkCallerEnv.VINAYA_COMMIT_HOOK
   // The run's records go through the process's run handle: the task run's id inside a task run, the process's own
   // run id outside one.
-  const sink: CheckSink = { log: opts.log ?? defaultCheckLog() }
   const where = whereOf(opts, callerEnv)
+  const sink: CheckSink = { log: opts.log ?? defaultCheckLog(), where }
   const runStart = Date.now()
   const results: CheckOutcome[] = new Array(specs.length)
   const toRun: number[] = []

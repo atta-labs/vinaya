@@ -372,7 +372,9 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
         toolRefused: { known: true, value: 1 },
         refusalReasons: { known: true, value: { 'bare-digits': 1 } },
         checkRuns: { known: true, value: 1 },
-        notPassed: { known: true, value: 1 }
+        notPassed: { known: true, value: 1 },
+        writeRuns: { known: true, value: 0 },
+        writeRefused: { known: true, value: 0 }
       })
       expect(judged.value['commit-header']?.toolCalls).toEqual({ known: true, value: 2 })
       expect(judged.value['commit-header']?.toolRefused).toEqual({ known: true, value: 0 })
@@ -402,8 +404,42 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     }
   })
 
-  test('the summary version is 7', () => {
-    expect(SUMMARY_VERSION).toBe(7)
+  test('a write-path refusal and a gate failure of one check split into writeRefused, notPassed and checkRuns', () => {
+    const records = [
+      ...baseRun(),
+      span(S.checks, 140, 141, { [A.checkWhere]: 'write', [A.checksRan]: 1, [A.checksRanNames]: ['premise'] }),
+      event(E.checkNotPassed, 141, { [A.checkName]: 'premise', [A.result]: 'fail', [A.checkWhere]: 'write' }),
+      span(S.checks, 150, 151, { [A.checkWhere]: 'local', [A.checksRan]: 1, [A.checksRanNames]: ['premise'] }),
+      event(E.checkNotPassed, 151, { [A.checkName]: 'premise', [A.result]: 'fail', [A.checkWhere]: 'local' })
+    ]
+    const summary = summarizeRun(records)
+    const judged = summary?.checkJudged
+    expect(judged?.known).toBe(true)
+    if (judged?.known) {
+      expect(judged.value.premise?.writeRefused).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.writeRuns).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.notPassed).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.checkRuns).toEqual({ known: true, value: 1 })
+    }
+    expect(summary?.notPassed.map((n) => n.where)).toEqual(['write', 'local'])
+  })
+
+  test('records with no where on any event count as not write', () => {
+    const records = [
+      ...baseRun(),
+      span(S.checks, 140, 141, { [A.checksRan]: 1, [A.checksRanNames]: ['premise'] }),
+      event(E.checkNotPassed, 141, { [A.checkName]: 'premise', [A.result]: 'fail' })
+    ]
+    const judged = summarizeRun(records)?.checkJudged
+    if (judged?.known) {
+      expect(judged.value.premise?.notPassed).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.checkRuns).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.writeRefused).toEqual({ known: true, value: 0 })
+    } else throw new Error('expected judged')
+  })
+
+  test('the summary version is 8', () => {
+    expect(SUMMARY_VERSION).toBe(8)
   })
 })
 
@@ -857,7 +893,7 @@ describe('summarizeRun: checks, phases and the change', () => {
       }
     })
     expect(summary?.failedNames).toEqual({ known: true, value: ['lint'] })
-    expect(summary?.notPassed).toEqual([{ name: 'lint', version: '2', result: 'failed', round: 1 }])
+    expect(summary?.notPassed).toEqual([{ name: 'lint', version: '2', result: 'failed', round: 1, where: null }])
     expect(summary?.checkTimeMs).toEqual({
       known: true,
       value: {

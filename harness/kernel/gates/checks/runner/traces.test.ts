@@ -62,6 +62,22 @@ describe('runChecks — reject-then-correct trace', () => {
   })
 })
 
+describe('runChecks — where the run happens is on its span and on each not-passed event', () => {
+  it('a run with where write records write on the span and on every not-passed event', async () => {
+    const { events, summaries, log } = capture()
+    await runChecks([fullScope({ name: 'c', run: FAILING })], { ...BASE_OPTS, log, where: 'write' })
+    expect(summaries[0]?.where).toBe('write')
+    expect(events.map((e) => e.where)).toEqual(['write'])
+  })
+
+  it('a run with no where set records local as before', async () => {
+    const { events, summaries, log } = capture()
+    await runChecks([fullScope({ name: 'c', run: FAILING })], { ...BASE_OPTS, log, callerEnv: {} })
+    expect(summaries[0]?.where).toBe('local')
+    expect(events.map((e) => e.where)).toEqual(['local'])
+  })
+})
+
 describe('runChecks — the span names every check it ran', () => {
   it('two passing checks and one failing check: ran names hold all three, failed names hold one', async () => {
     const { summaries, log } = capture()

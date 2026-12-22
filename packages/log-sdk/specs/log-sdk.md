@@ -57,8 +57,8 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.usage.recorded` | on the agent span | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`; cost when known, exact or estimated; or why unknown. The one place for tokens. Input tokens are every input token, the cached ones included, as OpenTelemetry defines `gen_ai.usage.input_tokens`; the cache read tokens are a part of them, never added on top. Claude reports its uncached input apart from its cache read and cache creation, so a Claude agent's input tokens are the three added together and its cache read tokens are the cache read alone; Codex's own input already counts its cached input, so a Codex agent's figures are written as Codex reports them. With tokens and no cost, `vinaya.usage.cost_unknown_reason` says why the cost is unknown; a cost never rides with it, and the reason for unknown usage (`vinaya.usage.unknown_reason`) still drops every figure |
 | `log.review.verdicts` | event `vinaya.review.verdicts` | Each seat's verdict, blocking count, each finding (identity, severity, place, blocking or not, the seat that raised it) |
 | `log.review.findingsCompared` | event `vinaya.review.findings_compared` | Findings open, resolved, new, recurring |
-| `log.checks.ran` | span `vinaya.checks {where}` | Where (hook, local, push, CI); ran, passed, failed, skipped, which failed |
-| `log.checks.notPassed` | event `vinaya.checks.not_passed` | One check, its version, its result, the reason |
+| `log.checks.ran` | span `vinaya.checks {where}` | Where (hook, local, push, CI, write); ran, passed, failed, skipped, which failed |
+| `log.checks.notPassed` | event `vinaya.checks.not_passed` | One check, its version, its result, the reason, and optionally where the run that judged it happened |
 | `log.checks.read` | event `vinaya.checks.read` | Round, checks green or not |
 | `log.checks.local` | span `vinaya.checks local` | Passed or not |
 | `log.checks.ci` | span `vinaya.checks ci` | Green, red, pending or skipped; failing checks; wait time |

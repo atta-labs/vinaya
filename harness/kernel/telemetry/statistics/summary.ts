@@ -93,6 +93,8 @@ export type NotPassed = {
   readonly version: string | null
   readonly result: string
   readonly round: number | null
+  /** Where the run that judged the check happened (`write` for the forge write path); null when the event recorded none. */
+  readonly where?: string | null
 }
 
 /**
@@ -100,7 +102,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 7
+export const SUMMARY_VERSION = 8
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -126,10 +128,14 @@ export type CheckJudged = {
   readonly toolRefused: Figure<number>
   /** The refusal reasons with their counts. */
   readonly refusalReasons: Figure<Counts>
-  /** Check runs that ran the check, from the names the run's check spans list. */
+  /** Check runs that ran the check, from the names the run's check spans list; runs of the forge write path are not counted. */
   readonly checkRuns: Figure<number>
-  /** Check runs where it did not pass, from the not-passed events. */
+  /** Check runs where it did not pass, from the not-passed events; results of the forge write path are not counted. */
   readonly notPassed: Figure<number>
+  /** Check runs of the forge write path that ran the check, from the names their check spans list. */
+  readonly writeRuns?: Figure<number>
+  /** Times the forge write path refused a body because the check did not pass: the not-passed events whose where is `write`. */
+  readonly writeRefused?: Figure<number>
 }
 
 export type RunSummary = {
@@ -732,6 +738,13 @@ function checkJudgedOf(
   const ranSpans = checkSpans.filter((r) => strings(r.attributes, A.checksRanNames) !== null)
   if (judged.length === 0 && ranSpans.length === 0 && notPassed.length === 0)
     return unknown('no judged-tool event, check run names or not-passed event recorded')
+  const isWrite = (r: OtelRecord): boolean => str(r.attributes, A.checkWhere) === 'write'
+  const ranCount = (spans: readonly OtelRecord[], name: string): number =>
+    spans.reduce((sum, r) => sum + (strings(r.attributes, A.checksRanNames) ?? []).filter((n) => n === name).length, 0)
+  const gateSpans = ranSpans.filter((r) => !isWrite(r))
+  const writeSpans = ranSpans.filter(isWrite)
+  const noSpan = 'no check span recorded the names it ran'
+  const noRun = 'no check run names or not-passed event recorded'
   const judgedBy = (r: OtelRecord): string[] => {
     const many = strings(r.attributes, A.toolJudgedBy)
     if (many !== null) return many
@@ -760,19 +773,16 @@ function checkJudgedOf(
         judged.length === 0 ? unknown(noTools) : known(judged.filter((r) => judgedBy(r).includes(name)).length),
       toolRefused: judged.length === 0 ? unknown(noTools) : known(refusals.length),
       refusalReasons: judged.length === 0 ? unknown(noTools) : known(reasons),
-      checkRuns:
-        ranSpans.length === 0
-          ? unknown('no check span recorded the names it ran')
-          : known(
-              ranSpans.reduce(
-                (sum, r) => sum + (strings(r.attributes, A.checksRanNames) ?? []).filter((n) => n === name).length,
-                0
-              )
-            ),
+      checkRuns: ranSpans.length === 0 ? unknown(noSpan) : known(ranCount(gateSpans, name)),
       notPassed:
         ranSpans.length === 0 && notPassed.length === 0
-          ? unknown('no check run names or not-passed event recorded')
-          : known(notPassed.filter((n) => n.name === name).length)
+          ? unknown(noRun)
+          : known(notPassed.filter((n) => n.name === name && n.where !== 'write').length),
+      writeRuns: ranSpans.length === 0 ? unknown(noSpan) : known(ranCount(writeSpans, name)),
+      writeRefused:
+        ranSpans.length === 0 && notPassed.length === 0
+          ? unknown(noRun)
+          : known(notPassed.filter((n) => n.name === name && n.where === 'write').length)
     }
   }
   return known(out)
@@ -859,7 +869,8 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
         name,
         version: str(r.attributes, A.checkVersion),
         result: str(r.attributes, A.result) ?? 'unrecorded',
-        round: num(r.attributes, A.round) ?? num(r.attributes, A.roundNumber)
+        round: num(r.attributes, A.round) ?? num(r.attributes, A.roundNumber),
+        where: str(r.attributes, A.checkWhere)
       }
     ]
   })

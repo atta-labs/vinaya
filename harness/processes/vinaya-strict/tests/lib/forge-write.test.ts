@@ -2639,3 +2639,15 @@ describe('the importer rule reads the live Issue text for an edit only', () => {
     expect(created).toEqual([])
   }, 60000)
 })
+
+describe('the forge write path records its check runs with where write', () => {
+  it('passes where write from both of its runChecks calls, never from the environment', () => {
+    const source = readFileSync(
+      join(import.meta.dir, '..', '..', 'tools', 'task-contract', 'forge', 'forge-write.ts'),
+      'utf8'
+    )
+    const calls = source.split('await runChecks(specs, {').slice(1)
+    expect(calls.length).toBe(2)
+    for (const call of calls) expect(call.slice(0, call.indexOf('})')).includes("where: 'write'")).toBe(true)
+  })
+})
