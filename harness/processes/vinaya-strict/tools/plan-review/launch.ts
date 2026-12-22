@@ -18,25 +18,16 @@
  * counted: the coordinator decides what follows.
  */
 
-import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
-import { generateClaudeSettings } from '@harness/kernel/adapters/agents/claude-code/settings'
-import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
-import { loadRoleContract, resolveRoleGrants, withModel } from '@harness/kernel/adapters/agents/manifest'
-import { grantVariables } from '@harness/kernel/adapters/agents/variables'
-import type { LoadedProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
+import { loadRoleContract } from '@harness/kernel/adapters/agents/manifest'
 import {
-  createRoleLauncher,
-  type ProcessRunOptions,
-  startProcessRun
-} from '@harness/kernel/loops/runtimes/engine/run-process'
-import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
-import {
-  readClaudeTurnOutput,
-  readCodexTurnOutput
-} from '../../loops/dev-review/standalone/dev-review-loop/turn-result'
+  readOnlyEnvAllowlist,
+  readOnlySessionFlow,
+  startReadOnlySession,
+  type ReadOnlySessionFacts
+} from '../read-only-session/session'
 import { processFolderFor } from '../programs'
 import { type PlanDraft, draftFingerprint } from '../plan-draft/draft'
 import {
@@ -66,7 +57,6 @@ export function planReviewerSeatDirFor(packageRoot?: string, fromSource?: boolea
 
 export const PLAN_REVIEWER_SEAT_DIR = planReviewerSeatDirFor()
 
-const ROUND_STEP_ID = 'review'
 /**
  * What the launched agent's environment carries from the caller's own: the one list every agent launch shares.
  * It holds USER and LOGNAME because Claude Code on macOS finds its subscription login in the Keychain through
@@ -74,10 +64,8 @@ const ROUND_STEP_ID = 'review'
  * its working directory, the staged copy.
  */
 export function roundEnvAllowlist(): string[] {
-  return agentEnvAllowlist()
+  return readOnlyEnvAllowlist()
 }
-
-type SpawnFn = NonNullable<ProcessRunOptions['spawnFn']>
 
 /** What a round asks for. */
 export interface PlanReviewRoundRequest {
@@ -121,19 +109,7 @@ export interface RoundSession {
 }
 
 /** What a finished session showed at the adapter boundary. */
-export interface RoundFacts {
-  cancelled: boolean
-  /** The session ran to the time limit and was stopped there; a slow vendor, not a cancel. */
-  timedOut?: boolean
-  /** The session continued an earlier one instead of starting fresh. */
-  resumed?: boolean
-  terminal: string | null
-  errors: readonly string[]
-  hasResult: boolean
-  /** The structured value read from the stream, before any validation. */
-  raw: unknown
-  sessionId: string | null
-}
+export type RoundFacts = ReadOnlySessionFacts
 
 /** Starts one fresh session and reports what it showed. A fixture launcher stands in for it offline. */
 export type RoundLauncher = (session: RoundSession) => Promise<RoundFacts>
@@ -378,139 +354,38 @@ export async function runPlanReviewRound(
 
 // --- the Engine launcher ----------------------------------------------------------
 
+const PLAN_REVIEW_FLOW_ID = 'vinaya-plan-review'
+const PLAN_REVIEW_FLOW_NAME = 'Vinaya plan review'
+const PLAN_REVIEW_FLOW_DESCRIPTION = 'One review round of a plan draft.'
+
 /** The seat's one-step flow: the agent step alone, no step before or after it, and no `resume`. */
 export function planReviewFlow(): string {
-  return [
-    'schema_version: "2.0"',
-    'id: vinaya-plan-review',
-    'display_name: Vinaya plan review',
-    'description: One review round of a plan draft.',
-    'experimental: true',
-    'benchmarked: false',
-    'defaults:',
-    '  model: process-supplied',
-    'agents:',
-    `  - role: ${PLAN_REVIEWER_ROLE}`,
-    'steps:',
-    `  - id: ${ROUND_STEP_ID}`,
-    '    type: agent',
-    `    role: ${PLAN_REVIEWER_ROLE}`,
-    '    prompt_template: "{{question}}"',
-    `    permission: ${PLAN_REVIEWER_ROLE}/grants.yaml`,
-    '    working_directory: "."',
-    '    max_turns: 200',
-    ''
-  ].join('\n')
-}
-
-function roundProcess(scratch: string): LoadedProcess {
-  const folder = join(scratch, 'process')
-  mkdirSync(folder, { recursive: true })
-  const flowPath = join(folder, 'review.flow.yaml')
-  writeFileSync(flowPath, planReviewFlow())
-  return {
-    folder,
-    identity: { id: 'vinaya-plan-review', version: '1', flow: 'review.flow.yaml', roles: [PLAN_REVIEWER_ROLE] },
-    flowKey: 'default',
-    flowPath,
-    flowPaths: { default: flowPath },
-    rolePaths: [],
-    digest: ''
-  }
-}
-
-/** A spawn that hands every complete stdout line to `line` as well as to the executor. */
-function teeStdout(spawnFn: SpawnFn, line: (text: string) => void): SpawnFn {
-  return (command, args, options) => {
-    const child = spawnFn(command, args, options)
-    let pending = ''
-    child.stdout?.on('data', (chunk) => {
-      pending += chunk.toString()
-      const lines = pending.split('\n')
-      pending = lines.pop() ?? ''
-      for (const text of lines) if (text.trim() !== '') line(text)
-    })
-    child.on('close', () => {
-      if (pending.trim() !== '') line(pending)
-      pending = ''
-    })
-    return child
-  }
+  return readOnlySessionFlow({
+    flowId: PLAN_REVIEW_FLOW_ID,
+    role: PLAN_REVIEWER_ROLE,
+    displayName: PLAN_REVIEW_FLOW_NAME,
+    description: PLAN_REVIEW_FLOW_DESCRIPTION
+  })
 }
 
 /**
- * The real launcher: the Engine runs the seat's one step under the seat's own
- * grants. Read-only comes from those grants and from the copy being the only
- * directory the step is confined to. Claude logs in from the caller's own login
- * (its subscription token when set, else its home); Codex from the copy of the
- * caller's login the role launcher stages.
+ * The real launcher: the shared read-only session runs the seat's one step under
+ * the seat's own grants. Read-only comes from those grants and from the copy
+ * being the only directory the step is confined to.
  */
-export const engineRoundLauncher: RoundLauncher = async (session) => {
-  const generatedDir = join(session.scratch, 'generated')
-  const contract = loadRoleContract(join(PLAN_REVIEWER_SEAT_DIR, 'grants.yaml'))
-  const grants = withModel(resolveRoleGrants(contract), session.model)
-  mkdirSync(generatedDir, { recursive: true })
-  const outputSchemaPath = join(generatedDir, 'plan-review.schema.json')
-  writeFileSync(outputSchemaPath, JSON.stringify(session.outputSchema))
-  const paths = {
-    generatedDir,
-    outputSchemaPath,
+export const engineRoundLauncher: RoundLauncher = (session) =>
+  startReadOnlySession({
+    role: PLAN_REVIEWER_ROLE,
+    contract: loadRoleContract(join(PLAN_REVIEWER_SEAT_DIR, 'grants.yaml')),
+    flowId: PLAN_REVIEW_FLOW_ID,
+    displayName: PLAN_REVIEW_FLOW_NAME,
+    description: PLAN_REVIEW_FLOW_DESCRIPTION,
+    question: 'Review the plan draft.',
+    prompt: session.prompt,
+    stagedDir: session.stagedDir,
+    scratch: session.scratch,
     outputSchema: session.outputSchema,
-    variables: grantVariables(session.stagedDir, session.scratch)
-  }
-  const generated =
-    session.agent === 'claude-code' ? generateClaudeSettings(grants, paths) : generateCodexConfig(grants, paths)
-  const launcher = createRoleLauncher(generated, {
-    generatedDir,
-    allowedPermissions: [`${PLAN_REVIEWER_ROLE}/grants.yaml`],
-    timeoutMs: session.timeoutMs,
-    stageCodexLogin: session.agent === 'codex'
+    agent: session.agent,
+    ...(session.model === undefined ? {} : { model: session.model }),
+    timeoutMs: session.timeoutMs
   })
-  const token = process.env.CLAUDE_CODE_OAUTH_TOKEN
-  const login: Record<string, string> =
-    session.agent === 'claude-code' && token ? { CLAUDE_CODE_OAUTH_TOKEN: token } : {}
-  const roles = { [PLAN_REVIEWER_ROLE]: { ...launcher, env: { ...launcher.env, ...login } } }
-  const transcript: string[] = []
-  const spawnFn = teeStdout(
-    (command, args, options) => spawn(command, args, options),
-    (line) => transcript.push(line)
-  )
-  const checkpointer = new SqliteCheckpointer({
-    path: join(session.scratch, 'checkpoints.sqlite'),
-    revision: 'plan-review',
-    model: session.model ?? '',
-    agent: session.agent
-  })
-  const started = Date.now()
-  let outcome: Awaited<ReturnType<typeof startProcessRun>>
-  try {
-    // No continued session: the flow has no `resume` and the run names none to continue.
-    outcome = await startProcessRun({
-      process: roundProcess(session.scratch),
-      question: 'Review the plan draft.',
-      bindings: { actions: {}, decisions: {}, roles },
-      checkpointer,
-      workingDirectoryRoot: session.stagedDir,
-      spawnFn,
-      envAllowlist: roundEnvAllowlist(),
-      stepPrompts: { [ROUND_STEP_ID]: () => session.prompt }
-    })
-  } finally {
-    checkpointer.close()
-  }
-  const stdout = transcript.join('\n')
-  const read = session.agent === 'claude-code' ? readClaudeTurnOutput(stdout) : readCodexTurnOutput(stdout)
-  const completed = outcome.reason === 'completed'
-  // The executor stops the agent at the launcher's time limit; a step that ends there unfinished was cut off.
-  const timedOut = !completed && Date.now() - started >= session.timeoutMs
-  return {
-    cancelled: outcome.reason === 'paused' && !timedOut,
-    timedOut,
-    resumed: false,
-    terminal: read.terminal,
-    errors: [...read.errors, ...(outcome.reason === 'failed' ? [outcome.error] : [])],
-    hasResult: completed && read.terminalResults > 0,
-    raw: read.raw,
-    sessionId: read.sessionId
-  }
-}
