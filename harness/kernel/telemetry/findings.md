@@ -45,6 +45,10 @@ Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects
 
 - **A rate needs the exposed population.** The rate is the count inside the runs that also hold the denominator, over that denominator; runs behind the count that lack the denominator are counted in `runsOutsideRate`. Where no run holds the denominator, the finding carries its count alone: the denominator reads unknown with a reason and the rate is `null`. Nothing divides by all tool calls or all runs.
 - **Unknown is never inferred.** A figure the summaries do not hold is unknown, never zero.
+- **A pause with no recorded cause is listed, not dropped.** A pause whose reported cause was never recorded is listed as `unknown` under its why, and counted toward the `pauses` threshold like any other cause; the cause is never filled in from the verified one. A pause whose why is unknown gives no pause finding.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:.filter((e) => e.why !== UNKNOWN).map(pauseKey) -->
+
 - **Not enough data.** A filter that keeps fewer runs than `minRuns` returns `not-enough-data`, with the kept count and the coverage, instead of findings.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:status: 'not-enough-data' -->
