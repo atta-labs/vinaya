@@ -372,7 +372,15 @@ export async function runBatch(
       { runtimeDir, repo },
       (line) => console.error(line),
       log?.enabled ? deliveryFor(record.id) : undefined,
-      hooks.source ?? defaultBatchSource(input, record)
+      hooks.source ?? defaultBatchSource(input, record),
+      // Loaded only when a stale lock is removed.
+      async (task, pid, token) =>
+        (await import('@harness/workflow/bin/run-lifecycle.js')).releaseEngineReservation(
+          runtimeDir as string,
+          task,
+          pid,
+          token
+        )
     )
     return { record, exitCode: await runBatchProcess(controller) }
   } finally {

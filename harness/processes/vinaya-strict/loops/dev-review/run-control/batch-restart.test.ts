@@ -20,6 +20,12 @@ import {
   recordDispatchClaim
 } from './batch-record'
 import { startBatch } from './batch-start'
+import { processStartedAfterRecord, readProcessStart } from './process-start'
+import { readDriverLock } from './task-status'
+import { readRunOnThisHost } from './batch-controller'
+import { releaseEngineReservation } from '@harness/workflow/bin/run-lifecycle.js'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import type { StartRecord, TaskStartDeps } from './start'
 
 const repo = { owner: 'acme', repo: 'widgets' }
@@ -51,6 +57,7 @@ function world(batch: BatchRecord) {
   const launches: string[] = []
   const store = new Map<string, StartRecord>()
   const startFails = { value: false }
+  const beforeLaunch = { value: () => {} }
   const startClock = { ms: Date.parse('2026-12-15T00:00:00.000Z'), step: 0 }
   const startDeps: TaskStartDeps = {
     repoRoot: () => '/checkout',
@@ -87,6 +94,7 @@ function world(batch: BatchRecord) {
       launches.push(String(target.issue))
       // Where a test asks for it, an hour passes after each launch, so a claim of an earlier launch reads stale.
       startClock.ms += startClock.step
+      beforeLaunch.value()
       return { status: 'confirmed', pid: null }
     },
     now: () => new Date(startClock.ms).toISOString()
@@ -111,7 +119,7 @@ function world(batch: BatchRecord) {
     })
     return { controller, lines }
   }
-  return { forge, runs, launches, flags, process, startFails, startClock }
+  return { forge, runs, launches, flags, process, startFails, startClock, beforeLaunch }
 }
 
 const merged = (pr: number): ForgeTaskReading => ({ pullRequest: 'merged', remoteBranch: true, mergedPullRequest: pr })
@@ -754,5 +762,195 @@ describe('a run that ended with its pull request open, the limit of starts', () 
     expect(readStartRefusal(runtimeDir, scope, '1')).toBeNull()
     // The merge releases the next task, which starts; task 1 is not started again.
     expect(w.launches.filter((issue) => issue === '101')).toHaveLength(3)
+  })
+})
+
+// --- a process id given out again -----------------------------------------------
+
+const children: ChildProcess[] = []
+
+afterEach(() => {
+  for (const child of children.splice(0)) child.kill('SIGKILL')
+})
+
+/** A real process the test started, that no driver lock belongs to. */
+function unrelatedProcess(): number {
+  const child = spawn('sleep', ['300'], { stdio: 'ignore' })
+  children.push(child)
+  return child.pid as number
+}
+
+function lockPath(issue: number): string {
+  return runPath(runtimeDir, issue, { area: 'task', file: 'driver.pid.json' })
+}
+
+function writeLock(issue: number, lock: { pid: number; startedAt: string; token?: string }): void {
+  mkdirSync(dirname(lockPath(issue)), { recursive: true })
+  writeFileSync(lockPath(issue), JSON.stringify(lock))
+}
+
+const THREE_WEEKS_AGO = () => new Date(Date.now() - 21 * 24 * 60 * 60 * 1000).toISOString()
+
+/** The same release the batch process is given. */
+const release: NonNullable<BatchControllerDeps['releaseDriverLock']> = (task, pid, token) =>
+  releaseEngineReservation(runtimeDir, task, pid, token)
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`a driver lock whose process id another program holds now (${agent})`, () => {
+    test('is removed once before the one continuation, and the other program is left running', async () => {
+      const { w } = setUp(agent, 'none')
+      const pid = unrelatedProcess()
+      writeLock(101, { pid, startedAt: THREE_WEEKS_AGO(), token: 'old-driver' })
+      let lockAtStart = null as boolean | null
+      w.beforeLaunch.value = () => {
+        lockAtStart = existsSync(lockPath(101))
+      }
+      const early = await runFor(w, MINUTE_WAITS - 1, { releaseDriverLock: release })
+      expect(w.launches).toEqual([])
+      expect(early.some((line) => /^1: stopped$/m.test(line))).toBe(true)
+      expect(existsSync(lockPath(101))).toBe(true)
+
+      const lines = await runFor(w, MINUTE_WAITS + 2, { releaseDriverLock: release })
+      expect(w.launches).toEqual(['101'])
+      expect(lines).toContain('dispatch 1: started (continuation 1 of 3)')
+      expect(lockAtStart).toBe(false)
+      expect(isAlive(pid)).toBe(true)
+    })
+
+    test('a lock a new driver replaced it with before the removal is kept and nothing starts', async () => {
+      const { w } = setUp(agent, 'none')
+      const pid = unrelatedProcess()
+      writeLock(101, { pid, startedAt: THREE_WEEKS_AGO(), token: 'old-driver' })
+      const replace: NonNullable<BatchControllerDeps['releaseDriverLock']> = (task, oldPid, token) => {
+        writeLock(101, { pid: process.pid, startedAt: new Date().toISOString(), token: 'new-driver' })
+        release(task, oldPid, token)
+      }
+      await runFor(w, MINUTE_WAITS + 2, { releaseDriverLock: replace })
+      expect(w.launches).toEqual([])
+      expect(readDriverLock(runtimeDir, 101)).toMatchObject({ pid: process.pid, token: 'new-driver' })
+      expect(isAlive(pid)).toBe(true)
+    })
+
+    test('a lock whose process is dead reads as before and is not removed by the batch', async () => {
+      const { w } = setUp(agent, 'dead')
+      const lines = await runFor(w, MINUTE_WAITS + 2, { releaseDriverLock: release })
+      expect(w.launches).toEqual(['101'])
+      expect(lines).toContain('dispatch 1: started (continuation 1 of 3)')
+      expect(JSON.parse(readFileSync(lockPath(101), 'utf8')).pid).toBe(999_999)
+    })
+
+    test('a lock written by a process that is alive and older than the lock holds the task', async () => {
+      const { w } = setUp(agent, 'none')
+      const pid = unrelatedProcess()
+      writeLock(101, { pid, startedAt: new Date().toISOString(), token: 'driver' })
+      const lines = await runFor(w, MINUTE_WAITS + 2, { releaseDriverLock: release })
+      expect(w.launches).toEqual([])
+      expect(lines.some((line) => /^1: running$/m.test(line))).toBe(true)
+      expect(existsSync(lockPath(101))).toBe(true)
+    })
+  })
+}
+
+describe('a live driver is never read as gone', () => {
+  const batch = () => makeBatch()
+  const task = () => batch().tasks[0] as never
+
+  for (const zone of ['Asia/Bangkok', 'America/Los_Angeles']) {
+    test(`under the time zone ${zone}`, () => {
+      const was = process.env.TZ
+      process.env.TZ = zone
+      try {
+        const pid = unrelatedProcess()
+        writeLock(101, { pid, startedAt: new Date().toISOString(), token: 'driver' })
+        const reading = readRunOnThisHost(task(), { tranche }, runtimeDir)
+        expect(reading.driverLive).toBe(true)
+      } finally {
+        if (was === undefined) delete process.env.TZ
+        else process.env.TZ = was
+      }
+    })
+  }
+
+  test('a record written four minutes before the process started is inside the margin', () => {
+    const pid = unrelatedProcess()
+    writeLock(101, { pid, startedAt: new Date(Date.now() - 4 * 60 * 1000).toISOString(), token: 'driver' })
+    expect(readRunOnThisHost(task(), { tranche }, runtimeDir).driverLive).toBe(true)
+  })
+
+  test('a start time that cannot be read reads running', () => {
+    const pid = unrelatedProcess()
+    writeLock(101, { pid, startedAt: THREE_WEEKS_AGO(), token: 'driver' })
+    const unreadable = (at: number, recordedAt: string) =>
+      processStartedAfterRecord(at, recordedAt, {
+        runPs: () => {
+          throw new Error('ps failed')
+        }
+      })
+    expect(readRunOnThisHost(task(), { tranche }, runtimeDir, unreadable).driverLive).toBe(true)
+    // The same lock read with the real reader belongs to a later process.
+    expect(readRunOnThisHost(task(), { tranche }, runtimeDir).driverLive).toBe(false)
+  })
+})
+
+describe('the start time of a process', () => {
+  test('reads the same instant under two time zones, within a few seconds of now', () => {
+    const pid = unrelatedProcess()
+    const was = process.env.TZ
+    try {
+      const starts = ['Asia/Bangkok', 'America/Los_Angeles'].map((zone) => {
+        process.env.TZ = zone
+        return readProcessStart(pid)?.getTime()
+      })
+      expect(starts[0]).toBeDefined()
+      expect(starts[0]).toBe(starts[1])
+      expect(Math.abs((starts[0] as number) - Date.now())).toBeLessThan(30_000)
+    } finally {
+      if (was === undefined) delete process.env.TZ
+      else process.env.TZ = was
+    }
+  })
+
+  test('is unknown when ps fails or prints what cannot be read', () => {
+    expect(
+      readProcessStart(4242, () => {
+        throw new Error('no such process')
+      })
+    ).toBeNull()
+    expect(readProcessStart(4242, () => 'not a time')).toBeNull()
+    expect(readProcessStart(4242, () => '')).toBeNull()
+    expect(readProcessStart(4242, () => 'Mon Dec  7 10:00:00 2026\n')?.toISOString()).toBe('2026-12-07T10:00:00.000Z')
+  })
+
+  test('asks ps with a fixed zone and locale', () => {
+    let seen: NodeJS.ProcessEnv = {}
+    readProcessStart(4242, (_, env) => {
+      seen = env
+      return ''
+    })
+    expect(seen.TZ).toBe('UTC')
+    expect(seen.LC_ALL).toBe('C')
+  })
+
+  const start = () => 'Mon Dec 21 10:00:00 2026'
+  const at = (minutes: number) => new Date(Date.UTC(2026, 11, 21, 10, 0, 0) - minutes * 60_000).toISOString()
+
+  test('later than the record by more than five minutes is another process', () => {
+    expect(processStartedAfterRecord(1, at(6), { runPs: start })).toBe(true)
+    expect(processStartedAfterRecord(1, at(5), { runPs: start })).toBe(false)
+    expect(processStartedAfterRecord(1, at(4), { runPs: start })).toBe(false)
+    expect(processStartedAfterRecord(1, at(-60), { runPs: start })).toBe(false)
+  })
+
+  test('an unreadable record time reads as the same process', () => {
+    expect(processStartedAfterRecord(1, 'yesterday-ish', { runPs: start })).toBe(false)
   })
 })

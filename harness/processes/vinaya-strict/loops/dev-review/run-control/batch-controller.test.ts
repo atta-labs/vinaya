@@ -858,7 +858,7 @@ describe('Engine-shaped control store', () => {
     mkdirSync(join(taskDir(), 'output'), { recursive: true })
     writeFileSync(
       join(taskDir(), 'driver.pid.json'),
-      JSON.stringify({ pid: process.pid, startedAt: '2026-12-15T00:00:00.000Z' }),
+      JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }),
       'utf8'
     )
     writeEffect('1-aaaa1111-reviewer-verdict')

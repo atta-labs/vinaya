@@ -73,6 +73,7 @@ import {
 import { type AgentVendor, getProcessSnapshot } from '../dispatch/dispatch'
 import {
   isDriverPidAlive,
+  readDriverLock as readTokenedDriverLock,
   pauseMarker,
   readPauseState,
   sanitizePublicPauseDetail
@@ -99,9 +100,12 @@ import {
   deriveLoopState,
   newestEnginePublication,
   newestPublication,
+  pauseOver,
   readDriverLock,
   readStartClaim
 } from './task-status'
+import { findRecordedControllerRun } from './task-run-background'
+import { processStartedAfterRecord } from './process-start'
 import type { TaskToolCallResult } from './handlers'
 
 /**
@@ -179,6 +183,8 @@ export type BatchControllerDeps = {
   /** Records a person question's answer. Absent: none is recorded. */
   answerPerson?: (record: PersonAnsweredRecord, scope: RecordScope) => void
   isPidAlive?: (pid: number) => boolean
+  /** Removes a task's driver lock only if it still names this process id and token. Absent: no lock is removed. */
+  releaseDriverLock?: (task: number, pid: number, token: string) => void | Promise<void>
   /** Whether a process a start claim of this task launched is still alive, by the claim's own identity check. Absent: read this host's start claims. */
   launchedProcessAlive?: (task: BatchTask, batch: BatchRecord) => boolean
   /** Whether the task's Engine run has not ended. Absent: read this host's Engine run records. */
@@ -580,12 +586,48 @@ export function reconcileRun(
     deps.launchedProcessAlive ?? ((named, tranche) => launchedProcessAliveOnThisHost(named, tranche, deps.runtimeDir))
   if (launched(task, batch)) return { run: live, found: 'its launched process is alive' }
   const lockAlive =
-    deps.driverLockAlive ?? ((named: BatchTask) => readEngineRun(named.issue, deps.runtimeDir).lock?.alive === true)
+    deps.driverLockAlive ?? ((named: BatchTask) => driverLockHoldsLiveDriver(named.issue, deps.runtimeDir))
   if (lockAlive(task)) return { run: live, found: 'its driver is live' }
-  const inFlight = deps.engineRunInFlight ?? ((named: BatchTask) => engineRunInFlight(named.issue, deps.runtimeDir))
+  const inFlight =
+    deps.engineRunInFlight ?? ((named: BatchTask) => engineRunInFlightOnThisHost(named.issue, deps.runtimeDir))
   // An unfinished run with no live driver, recorded controller or launched process is stopped, not running.
   if (inFlight(task)) return { run: { ...live, driverLive: false, stopped: true }, found: STOPPED_FOUND }
   return { run, found: null }
+}
+
+/**
+ * Whether the task's driver lock names a live driver: its process answers, and that process did not start more than
+ * five minutes after the lock was written. A process that started later is another program's, given the same id again.
+ */
+export function driverLockHoldsLiveDriver(
+  task: number,
+  root: string = runtimeDirForThisRepo(),
+  startedAfterRecord: StartedAfterRecord = processStartedAfterRecord
+): boolean {
+  const lock = readEngineRun(task, root).lock
+  if (lock?.alive !== true) return false
+  const record = readDriverLock(root, task)
+  return !(record && record.pid === lock.pid && startedAfterRecord(record.pid, record.startedAt))
+}
+
+/** Whether the task's Engine run has not ended, with a lock held by another program's process counting for nothing. */
+export function engineRunInFlightOnThisHost(
+  task: number,
+  root: string = runtimeDirForThisRepo(),
+  startedAfterRecord: StartedAfterRecord = processStartedAfterRecord
+): boolean {
+  const reading = readEngineRun(task, root)
+  if (reading.lock?.alive !== true || driverLockHoldsLiveDriver(task, root, startedAfterRecord)) {
+    return engineRunInFlight(task, root)
+  }
+  const tracePath = join(reading.runDirectory, 'trace.json')
+  if (!existsSync(tracePath)) return reading.checkpoint
+  try {
+    const outcome = (JSON.parse(readFileSync(tracePath, 'utf8')) as { outcome?: unknown }).outcome
+    return outcome !== 'completed' && outcome !== 'cancelled'
+  } catch {
+    return true
+  }
 }
 
 /** What the batch found for a task whose Engine run is unfinished with no live process. */
@@ -1319,6 +1361,18 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     return { task: task.id, outcome: 'refused', message }
   }
 
+  /** Removes the task's driver lock when its process id now belongs to a later process; says whether another lock took its place. */
+  async function removeReusedDriverLock(task: BatchTask): Promise<'none' | 'removed' | 'replaced'> {
+    const lock = readTokenedDriverLock(deps.runtimeDir, task.issue)
+    if (!lock || lock.token === undefined || !deps.releaseDriverLock) return 'none'
+    if (!isDriverPidAlive(lock.pid) || !processStartedAfterRecord(lock.pid, lock.startedAt)) return 'none'
+    await deps.releaseDriverLock(task.issue, lock.pid, lock.token)
+    const after = readTokenedDriverLock(deps.runtimeDir, task.issue)
+    if (after && (after.pid !== lock.pid || after.token !== lock.token)) return 'replaced'
+    // A lock the release did not delete still names the other program's process: the start is refused by it as before.
+    return after ? 'none' : 'removed'
+  }
+
   async function dispatchOnce(task: BatchTask, forgeJustRead: boolean, continuation = false): Promise<DispatchOutcome> {
     const lock = acquireDispatchLock(deps.runtimeDir, scope, task.id, deps.isPidAlive)
     if (!lock) return { task: task.id, outcome: 'held_elsewhere' }
@@ -1346,6 +1400,10 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         }
       }
       const choice = await deps.chooseLaunch?.(task)
+      // A driver lock whose process id another program holds now would refuse the start: take it away first, only if
+      // it still names the same process and token. A lock a new driver replaced it with holds the task.
+      if (continuation && (await removeReusedDriverLock(task)) === 'replaced')
+        return { task: task.id, outcome: 'has_run' }
       recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
       if (!result.ok) return await refuseDispatch(task, result.error.kind, result.error.message, 'returned')
@@ -1913,18 +1971,50 @@ export async function runBatchProcess(controller: BatchController, stop?: AbortS
 export function readRunOnThisHost(
   task: BatchTask,
   batch: Pick<BatchRecord, 'tranche'>,
-  root: string = runtimeDirForThisRepo()
+  root: string = runtimeDirForThisRepo(),
+  startedAfterRecord: StartedAfterRecord = processStartedAfterRecord
 ): BatchRunReading {
-  const reading = readRunStateOnThisHost(task, batch, root)
+  const reading = readRunStateOnThisHost(task, batch, root, startedAfterRecord)
   if (!reading.recorded) return reading
   const driverStartedAt = readDriverLock(root, task.issue)?.startedAt
   return driverStartedAt ? { ...reading, driverStartedAt } : reading
 }
 
-function readRunStateOnThisHost(task: BatchTask, batch: Pick<BatchRecord, 'tranche'>, root: string): BatchRunReading {
-  const state = deriveLoopState(root, task.issue, undefined, () =>
+/** Whether the process that holds a pid started well after the record naming it: the pid was given out again. */
+type StartedAfterRecord = (pid: number, recordedAt: string) => boolean
+
+/**
+ * The state a task reads when its driver lock names a process that started well after the lock was written: the
+ * lock says nothing of a live driver, so a recorded controller, a pause or a published round speaks as it does for a
+ * lock whose process is gone.
+ */
+function stateWithoutLockedProcess(root: string, task: number): ReturnType<typeof deriveLoopState> {
+  const controller = findRecordedControllerRun(task)
+  if (controller) return { kind: 'running', pid: controller.pid, startedAt: controller.startedAt }
+  const publication = newestPublication(root, task)
+  const pause = readPauseState(root, task)
+  if (pause && !pauseOver(root, task, pause, publication)) {
+    return { kind: 'paused', reason: pause.reason, detail: pause.detail, round: pause.round }
+  }
+  if (publication !== null) return { kind: 'published', round: publication.round }
+  return { kind: 'no_driver' }
+}
+
+function readRunStateOnThisHost(
+  task: BatchTask,
+  batch: Pick<BatchRecord, 'tranche'>,
+  root: string,
+  startedAfterRecord: StartedAfterRecord
+): BatchRunReading {
+  let state = deriveLoopState(root, task.issue, undefined, () =>
     readStartClaim(root, task.issue, { tranche: batch.tranche, id: task.id })
   )
+  if (state.kind === 'running') {
+    const lock = readDriverLock(root, task.issue)
+    if (lock && lock.pid === state.pid && startedAfterRecord(lock.pid, lock.startedAt)) {
+      state = stateWithoutLockedProcess(root, task.issue)
+    }
+  }
   switch (state.kind) {
     case 'running':
     case 'starting':
@@ -2314,7 +2404,8 @@ export function createDefaultBatchController(
   base: { runtimeDir: string; repo: BatchScope['repo'] },
   log: (line: string) => void,
   batchLogDelivery?: BatchLogDelivery,
-  source?: BatchSourceDeps
+  source?: BatchSourceDeps,
+  releaseDriverLock?: BatchControllerDeps['releaseDriverLock']
 ): BatchController {
   const mergeDeps = defaultMergeStepDeps(base.repo)
   const chooseLaunch = createLaunchChooser(batch)
@@ -2332,6 +2423,7 @@ export function createDefaultBatchController(
     log,
     batchLogDelivery,
     readBatchStartClaims: () => readStartClaims(base.runtimeDir),
+    ...(releaseDriverLock ? { releaseDriverLock } : {}),
     ...(source ? { source } : {})
   })
 }

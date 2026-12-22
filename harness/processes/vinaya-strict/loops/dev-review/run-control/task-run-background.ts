@@ -62,6 +62,7 @@ import {
   readDriverLock
 } from '../standalone/dev-review-loop/pause-resume.js'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
+import { processStartedAfterRecord } from './process-start.js'
 import { defaultRunTaskDeps, resolveIssueForRunTask, type RunTaskInput } from './task-run.js'
 
 /** `bg-<task>-<epoch>` — a single path-safe segment (`control-store/local.ts`'s `SAFE_ID_SEGMENT`), unique per epoch so a restart's fresh `writeRun` never collides with a prior, now-stale attempt's own record. */
@@ -215,18 +216,21 @@ export type RecordedBackgroundController = { pid: number; startedAt: string }
  * lock — `task-status.ts` checks this ONLY as a fallback once that legacy
  * lock reads absent or dead, so once the child's own lock is live, that
  * check (unchanged) keeps winning, exactly as before this task. Trusts a
- * same-host, signal-0 pid-liveness probe alone — the SAME weaker guarantee
- * `deriveLoopState`'s own legacy-lock check already accepts (no process-
- * identity verification, so a since-recycled pid could in principle be
- * misread as still this run) — deliberately, to honor `task-status.ts`'s own
- * "never a `ps` scan" trap: a status glance across every open task is not
- * the place to pay `getProcessSnapshot`'s per-pid `ps` cost, and this file's
- * own launch-time reconciliation (`findLiveBackgroundController`, above)
- * is what actually needs — and gets — the stronger check.
+ * same-host, signal-0 pid-liveness probe, and asks `ps` for one thing only,
+ * and only for a pid that answered: the time the process started. A process
+ * that started more than five minutes after the record was written is not
+ * the controller the record names (the pid was given out again after a
+ * restart), so no controller is reported. An unreadable start time reads as
+ * the controller. The stronger identity check (`findLiveBackgroundController`,
+ * above) stays reserved for the launch-time reconciliation.
  */
 export function findRecordedControllerRun(
   task: number,
-  deps: Pick<ControlStoreDeps, 'root' | 'hostname'> & Pick<BackgroundLivenessDeps, 'isPidAlive'> = {
+  deps: Pick<ControlStoreDeps, 'root' | 'hostname'> &
+    Pick<BackgroundLivenessDeps, 'isPidAlive'> & {
+      /** Whether the process holding the pid started well after the record: another program's. Absent: asks `ps`. */
+      startedAfterRecord?: (pid: number, recordedAt: string) => boolean
+    } = {
     root: controlStoreRoot,
     hostname: () => osHostname(),
     isPidAlive: defaultIsPidAlive
@@ -236,6 +240,8 @@ export function findRecordedControllerRun(
   if (!controller) return null
   if (controller.run.host !== deps.hostname()) return null
   if (!deps.isPidAlive(controller.run.pid)) return null
+  // A pid given out again after a restart belongs to another program: a process that started after the record.
+  if ((deps.startedAfterRecord ?? processStartedAfterRecord)(controller.run.pid, controller.run.startedAt)) return null
   return { pid: controller.run.pid, startedAt: controller.run.startedAt }
 }
 
