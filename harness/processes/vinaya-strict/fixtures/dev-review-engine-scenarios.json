@@ -22,7 +22,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-dispatch.ts",
-        "sha256": "3d98121b202cfcdc63e18c90e888f3b95b2b9adba44fd368221aa61033dfd739"
+        "sha256": "8b9f199f09be1279a4e724949b1ce3a1afbde6896e728329385b97b0f3ecabac"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-publication.ts",
@@ -46,7 +46,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts",
-        "sha256": "e3705f30544575c9ef80fa4e76e8169e1f1fe5a3f35cb9f11c83b5d04e96702b"
+        "sha256": "1c23fbe3f3c18ccc6c66c9d3e9f5b7333446af51a9db9579882b48a598177dcf"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts",
@@ -70,7 +70,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-assess.ts",
-        "sha256": "349b6832d047d0a57b325dca07854ce3d8e9d8656de5a3d7abcf8d8cf1e473ff"
+        "sha256": "1f649d1af6a686d3351cbb60f5d808a43405c3849094175795368c0311f6f502"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-loop.ts",
@@ -110,7 +110,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-defaults.ts",
-        "sha256": "cb1f61bc66ada6ff81681d6f0533e98a3722b7404eaa83f9d12175a27913f261"
+        "sha256": "03aa0537c47c319dcff60253a3d7fb91684f6f3c48a278c154ae1d1bb80f5e56"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-prompts.ts",
@@ -126,7 +126,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-deps.ts",
-        "sha256": "2eba071a158ca72f46054cfde81ba15056fa48365c038219ef1f8331fb9d7854"
+        "sha256": "2ee2066ec27b727386f1cab9e1b58ab2efb092a37ba165f8f3de635cb52244fb"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-helpers.ts",
