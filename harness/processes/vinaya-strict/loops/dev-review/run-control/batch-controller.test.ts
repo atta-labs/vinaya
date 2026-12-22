@@ -21,8 +21,10 @@ import {
   type PreparedHandover,
   pullRequestStateOf,
   readRunOnThisHost,
+  readCheckoutDigest,
   runBatchProcess
 } from './batch-controller'
+import { execFileSync } from 'node:child_process'
 import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
 import { NO_RUN } from './batch-eligibility'
 import type { BatchRunReading } from './batch-eligibility'
@@ -1805,6 +1807,83 @@ describe('a refused batch start', () => {
     const last = await controller.tick()
     expect(last.completed).not.toBeNull()
     expect(classifyEnding(last.decisions)).toBe('merged')
+  })
+
+  const STOP = 'run-engine: refresh_failed: the Engine source checkout is dirty: harness/x.ts'
+  const sourceRefusal = (clock: string) =>
+    exited(`[${clock}] narration line one\n[${clock}] starting the supervisor\n${STOP}\n[${clock}] done`)
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`a start refused for a source checkout that is not clean on ${agent} posts the stop line once and starts once the digest reads clean`, async () => {
+      const { told, extra } = telling()
+      let clock = '10:00:01'
+      let answer: Start = sourceRefusal(clock)
+      const { state, controller } = heldBatch(agent, () => answer, extra)
+      await controller.tick()
+      expect(told.comments).toHaveLength(1)
+      expect(told.comments[0]?.body).toContain(STOP)
+      expect(told.comments[0]?.body).not.toContain('10:00:01')
+      for (let tick = 2; tick <= 6; tick += 1) {
+        state.clock += 30_000
+        await controller.tick()
+      }
+      expect(state.calls).toBe(1)
+      // A change that leaves the same file not clean is tried once and adds no comment and no question.
+      clock = '10:09:59'
+      answer = sourceRefusal(clock)
+      state.digest = 'digest-2'
+      await controller.tick()
+      expect(state.calls).toBe(2)
+      await controller.tick()
+      expect(state.calls).toBe(2)
+      expect(told.comments).toHaveLength(1)
+      expect(told.asked).toHaveLength(1)
+      // The checkout reads clean: the task starts by itself.
+      state.digest = 'digest-3'
+      answer = started
+      expect((await controller.tick()).dispatched.map(({ outcome }) => outcome)).toEqual(['started'])
+      expect(state.calls).toBe(3)
+    })
+  }
+
+  test('a rate limit line elsewhere in an output that holds a stop line still waits for a time', async () => {
+    const { told, extra } = telling()
+    const { controller } = heldBatch('claude', () => exited(`gh: API rate limit exceeded\n${STOP}`), extra)
+    await controller.tick()
+    const { decisions } = await controller.tick()
+    expect(decisions[0]?.disposition.kind).toBe('ready')
+    expect([told.comments.length, told.asked.length]).toEqual([0, 0])
+  })
+
+  test('an output with no runner stop line is kept whole', async () => {
+    const { told, extra } = telling()
+    const { controller } = heldBatch('claude', () => exited('write gate refused'), extra)
+    await controller.tick()
+    expect(told.comments[0]?.body).toContain('captured stderr: write gate refused')
+  })
+
+  test('the checkout digest differs after a tracked change is undone and after an untracked file is removed', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'digest-')))
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' })
+      git('init', '-q')
+      writeFileSync(join(dir, 'a.txt'), 'one')
+      git('add', '.')
+      git('-c', 'user.name=T', '-c', 'user.email=t@example.test', 'commit', '-q', '-m', 'x')
+      const clean = readCheckoutDigest(dir)
+      writeFileSync(join(dir, 'a.txt'), 'two')
+      const changed = readCheckoutDigest(dir)
+      expect(changed).not.toBe(clean)
+      writeFileSync(join(dir, 'a.txt'), 'one')
+      expect(readCheckoutDigest(dir)).toBe(clean)
+      writeFileSync(join(dir, 'new.txt'), 'x')
+      const untracked = readCheckoutDigest(dir)
+      expect(untracked).not.toBe(clean)
+      rmSync(join(dir, 'new.txt'))
+      expect(readCheckoutDigest(dir)).toBe(clean)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test('the classifier still ends a batch paused on a loop pause', () => {

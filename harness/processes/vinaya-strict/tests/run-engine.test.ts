@@ -3956,6 +3956,43 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
     })
   }
 
+  test('superviseLive refuses a source checkout that is not clean before it takes the driver reservation', async () => {
+    const checkout = fixtureDir('dirty-checkout-')
+    const dir = fixtureDir('dirty-runtime-')
+    const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8', stdio: 'pipe' })
+    git('init', '-q', '-b', 'stable')
+    mkdirSync(join(checkout, 'harness/processes/vinaya-strict/bin'), { recursive: true })
+    writeFileSync(join(checkout, file), 'process.exit(0)\n')
+    git('add', '.')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-q', '-m', 'fixture')
+    writeFileSync(join(checkout, file), 'process.exit(1)\n')
+    // Another live process holds the task's reservation: a start that took its own reservation first would
+    // stop on that holder, and one that reads the checkout first stops on the file and leaves the holder as it is.
+    const heldBy = { pid: process.ppid, token: 'held-elsewhere', startedAt: new Date().toISOString() }
+    writeDriverLock(dir, 98_743, heldBy)
+    const written: string[] = []
+    const realWrite = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      written.push(String(chunk))
+      return true
+    }) as typeof process.stderr.write
+    let code: number
+    try {
+      code = await superviseLive({ ...original, task: 98_743 }, dir, {
+        scriptPath: join(checkout, file),
+        source: { root: checkout, origin: checkout }
+      })
+    } finally {
+      process.stderr.write = realWrite
+    }
+    expect(code).toBe(2)
+    const stop = written.find((line) => line.startsWith('run-engine: '))
+    expect(stop).toContain(file)
+    expect(stop).not.toContain('refuses to start')
+    expect(readDriverLock(dir, 98_743)).toMatchObject(heldBy)
+  })
+
   test('a lost child of a task that already completed is not restarted', async () => {
     let spawned = 0
     const result = await superviseEngine({

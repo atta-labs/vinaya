@@ -5667,9 +5667,11 @@ export async function superviseLive(
       ...(source
         ? {
             prepareChild: async (replacing: boolean): Promise<boolean> => {
+              // The source checkout is read before the reservation, so a checkout that is not clean refuses the
+              // start while no reservation is held and the launcher reads an exit, never a live driver.
+              const loaded = revision ?? cleanEngineRevision(source.root)
               reserve()
               const pending = await recordExplicitContinuation(runtimeDir, args.task, first ? opts.resumeBy : undefined)
-              const loaded = revision ?? cleanEngineRevision(source.root)
               const continuing =
                 replacing ||
                 !first ||

@@ -306,9 +306,21 @@ function oneLineRefusal(message: string): string {
   return sanitizePublicPauseDetail(joined)
 }
 
-/** A digest of the tracked changes in a checkout: what `git status --porcelain --untracked-files=no` prints there. */
+/** The prefix of the line the Engine runner writes when it stops a start itself. */
+const RUNNER_STOP_PREFIX = 'run-engine: '
+
+/** The last line of a launch's output that starts with the runner's stop prefix, or undefined when there is none. */
+export function runnerStopLine(output: string): string | undefined {
+  const lines = output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(RUNNER_STOP_PREFIX))
+  return lines.at(-1)
+}
+
+/** A digest of a checkout's changes, untracked files included: what `git status --porcelain --untracked-files=all` prints there. */
 export function readCheckoutDigest(cwd: string): string {
-  const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], {
+  const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {
     cwd,
     encoding: 'utf8',
     timeout: 30_000
@@ -1195,7 +1207,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         event: { kind: 'startRefused', reason: `Task ${task.id} (Issue #${task.issue}): ${category}` }
       })
     }
-    await keepStartRefusal(task, classifyStartRefusal(source, category, message), message)
+    // The sort reads the launch's whole output; only what is kept, posted and compared shrinks to the runner's stop line.
+    await keepStartRefusal(task, classifyStartRefusal(source, category, message), runnerStopLine(message) ?? message)
     return { task: task.id, outcome: 'refused', message }
   }
 

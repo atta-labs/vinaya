@@ -292,9 +292,18 @@ not the output of earlier launches of the same request.
   exited for any other cause. The task starts again, once, on the first tick that
   reads a change in any of three inputs: the task Issue's update time (a change
   only when later), the default branch's commit, or a digest of
-  `git status --porcelain --untracked-files=no` in the main checkout. The first
-  two come from the snapshot's one request, which asks each Issue's update time
-  and the default branch's commit.
+  `git status --porcelain --untracked-files=all` in the main checkout, which
+  covers untracked files, so a removed untracked file releases the task as an
+  undone tracked change does. The first two come from the snapshot's one request,
+  which asks each Issue's update time and the default branch's commit.
+
+When a launch that exited wrote a line starting with `run-engine: `, the runner's
+own stop line, that line is the refusal the batch keeps, posts in its comment
+and compares with the next one; the sorting above still reads the launch's whole
+output. A start on an Engine source checkout that is not clean ends on that line
+before the run holds the task's driver reservation, so the comment names the file
+that is not clean, and a later refusal for the same file adds no second comment
+and no second question. An output with no such line is kept whole.
 
 ### Agent and model per task
 
