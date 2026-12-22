@@ -5,12 +5,12 @@
 # type-check only the packages your staged diff actually touches (O9) —
 # scoped so this hook costs seconds, not the whole repo's worth of work.
 VINAYA_STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR)"
-bunx biome check --write --staged . --no-errors-on-unmatched || exit 1
+bunx biome check --write --staged . --no-errors-on-unmatched || { echo "vinaya pre-commit: the lint step stopped this commit — its findings are printed above; with none above it did not start, so install the dependencies and try again" >&2; exit 1; }
 if [ -n "$VINAYA_STAGED_FILES" ]; then
   echo "$VINAYA_STAGED_FILES" | xargs git add --
 fi
-bunx turbo typecheck --affected || exit 1
+bunx turbo typecheck --affected || { echo "vinaya pre-commit: the typecheck step stopped this commit — its findings are printed above; with none above it did not start, so install the dependencies and try again" >&2; exit 1; }
 # Vinaya commit-time gate. Runs the deterministic checks over your staged
 # diff before the commit lands.
-VINAYA_HOST=hook bun harness/processes/vinaya-strict/checks/check.ts --all --diff-only --local --skip-full || exit 1
+VINAYA_HOST=hook bun harness/processes/vinaya-strict/checks/check.ts --all --diff-only --local --skip-full || { echo "vinaya pre-commit: the checks step stopped this commit — its findings are printed above; with none above it did not start, so install the dependencies and try again" >&2; exit 1; }
 # <<< vinaya:managed:pre-commit <<<
