@@ -140,11 +140,16 @@ export const COMMANDS: readonly Command[] = [
       { flag: '--agent <claude|codex>', description: 'Required agent vendor for the batch' },
       { flag: '--model <model>', description: 'Optional model for the batch' },
       { flag: '--effort <low|medium|high|xhigh>', description: 'Optional reasoning effort for the batch' },
-      { flag: '--capacity <n>', description: 'Batch capacity, defaulting to one and capped by batch.maxCapacity' }
+      { flag: '--capacity <n>', description: 'Batch capacity, defaulting to one and capped by batch.maxCapacity' },
+      {
+        flag: '--background',
+        description:
+          'Start the batch in its own session, with no parent in this terminal, and print its process id, its log file and how to stop it'
+      }
     ],
     details: [
       'Run `vinaya batch run <tranche> --agent <claude|codex>`. It prints the batch record as JSON, then keeps dispatching the tranche tasks until every task is merged, cancelled or paused. It exits 0 when all are merged, 3 when any is paused, 4 when none is paused and any is cancelled, and 1 when the batch cannot move.',
-      'An identical request returns the existing record. Different options for the same live tranche batch are refused with its batch ID.'
+      'An identical request returns the existing record. Different options for the same live tranche batch are refused with its batch ID. With `--background` the command returns once the batch is running and prints its process id and log file; while a batch process of the tranche is live, a second start in the background prints the same ones and a second start in the foreground is refused.'
     ],
     status: 'shipped'
   },

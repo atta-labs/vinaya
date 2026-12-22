@@ -34,8 +34,18 @@ import {
   createDefaultBatchController,
   runBatchProcess
 } from './batch-controller'
-import type { BatchRecord } from './batch-record'
-import { startBatch } from './batch-start'
+import {
+  type BatchHandle,
+  claimBatchProcess,
+  handleOf,
+  inheritedBatchLogFile,
+  liveBatchRefusal,
+  readLiveBatchProcess,
+  releaseBatchProcess,
+  startBatchInBackground
+} from './batch-background'
+import { type BatchRecord, existingBatch } from './batch-record'
+import { DEFAULT_BATCH_CAPACITY, startBatch } from './batch-start'
 
 type BatchRunInput = {
   tranche: string
@@ -43,6 +53,22 @@ type BatchRunInput = {
   model?: string | undefined
   effort?: string | undefined
   capacity?: number
+  /** Start the batch in its own session and hand its process back through `onBackground`. */
+  background?: boolean
+}
+
+/** The command a background start runs: this one, without the flag. */
+function foregroundArgv(input: BatchRunInput): string[] {
+  return [
+    'batch',
+    'run',
+    input.tranche,
+    '--agent',
+    input.agent,
+    ...(input.model ? ['--model', input.model] : []),
+    ...(input.effort ? ['--effort', input.effort] : []),
+    ...(input.capacity === undefined ? [] : ['--capacity', String(input.capacity)])
+  ]
 }
 
 export async function resolveBatchRepo() {
@@ -219,8 +245,13 @@ export function defaultBatchSource(
 /** Start or continue the checkout's batch. The Log handle follows the batch's stored identity. */
 export async function runBatch(
   input: BatchRunInput,
-  hooks: { onRecord?: (record: BatchRecord) => void; source?: BatchSourceDeps } = {}
-) {
+  hooks: {
+    onRecord?: (record: BatchRecord) => void
+    onBackground?: (handle: BatchHandle) => void
+    source?: BatchSourceDeps
+  } = {}
+): Promise<{ record: BatchRecord | null; exitCode: number }> {
+  let claimed = false
   let log: LogHandle | undefined
   let repo: Awaited<ReturnType<typeof resolveBatchRepo>> | undefined
   let runtimeDir: string | undefined
@@ -281,6 +312,24 @@ export async function runBatch(
       const loaded = loadConfigChecked('repo-local')
       if (!loaded.ok) throw new Error(`${loaded.path}: ${loaded.error}`)
       runtimeDir = await runtimeDirForRepoAsync(repo)
+      if (input.background) {
+        const scope = { batch: input.tranche, repo }
+        const live = readLiveBatchProcess(runtimeDir, scope)
+        if (live) {
+          // The live batch answers with its own handle, unless the options differ from its own.
+          existingBatch(runtimeDir, repo, {
+            tranche: input.tranche,
+            agent: input.agent,
+            model: input.model,
+            effort,
+            capacity: input.capacity ?? DEFAULT_BATCH_CAPACITY
+          })
+          hooks.onBackground?.(handleOf(live, false))
+        } else {
+          hooks.onBackground?.(await startBatchInBackground(runtimeDir, scope, foregroundArgv(input)))
+        }
+        return { record: null, exitCode: 0 }
+      }
       record = await startBatch(
         { ...input, effort },
         {
@@ -310,6 +359,13 @@ export async function runBatch(
     }
 
     log ??= openLog(record.id)
+    // The log file a detached start passed in, else the one the batch this process takes over from writes to.
+    const logFile = inheritedBatchLogFile()
+    const scope = { batch: input.tranche, repo }
+    const held = readLiveBatchProcess(runtimeDir, scope)
+    const claim = claimBatchProcess(runtimeDir, scope, record.id, held?.logFile ?? logFile)
+    if (claim.kind === 'live') throw new Error(liveBatchRefusal(input.tranche, claim.record))
+    claimed = true
     hooks.onRecord?.(record)
     const controller = createDefaultBatchController(
       record,
@@ -320,6 +376,7 @@ export async function runBatch(
     )
     return { record, exitCode: await runBatchProcess(controller) }
   } finally {
+    if (claimed && runtimeDir && repo) releaseBatchProcess(runtimeDir, { batch: input.tranche, repo })
     await log?.shutdown()
   }
 }
