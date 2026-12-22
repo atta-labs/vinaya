@@ -1313,6 +1313,55 @@ describe('a refusal that waits for the code host rate limit', () => {
     expect(paused[0]?.detail).toBe(engineRateLimitPauseDetail('GraphQL', null))
   })
 
+  const header = (id: string) => refused(id, { round: 1, check: 'commit-header' })
+  const hook = (id: string) => refused(id, { round: 1, check: 'commit-hook' })
+  const pushFinding = (id: string) => refused(id, { round: 1, check: 'pre-push-hook', disposition: 'same_attempt' })
+
+  test('a rate-limited push takes the commit refusals before it out of the consecutive count, not the total', () => {
+    // The live order: one header refusal, two hook refusals, then the push held by the rate limit.
+    const live = [header('a'), hook('b'), hook('c'), limited('d')]
+    expect(tallyRefusals(live)).toMatchObject({ consecutive: 0, total: 3, capped: false })
+    // Refusals recorded without a stored round or reason read the same.
+    expect(
+      tallyRefusals([header('a'), hook('b'), hook('c'), limited('d')].map(({ round: _r, ...r }) => r)).capped
+    ).toBe(false)
+    // Subtracted, not zeroed: a push-hook finding before them keeps its count.
+    expect(tallyRefusals([pushFinding('p'), hook('b'), hook('c'), limited('d')])).toMatchObject({
+      consecutive: 1,
+      total: 3
+    })
+  })
+
+  test('a Developer that keeps failing is still stopped at three in a row', () => {
+    expect(tallyRefusals([header('a'), hook('b'), hook('c')]).capped).toBe(true)
+    expect(tallyRefusals([pushFinding('a'), pushFinding('b'), pushFinding('c'), limited('d')]).capped).toBe(true)
+    expect(tallyRefusals([hook('a'), limited('b'), header('c'), hook('d'), hook('e')]).capped).toBe(true)
+    expect(tallyRefusals([hook('a'), limited('b'), header('c'), hook('d')]).capped).toBe(false)
+    // The set-aside refusals keep counting toward the twenty a task may have.
+    const spent = Array.from({ length: 19 }, (_, i) => hook(`h${i}`)).flatMap((r, i) =>
+      i % 2 === 0 ? [r, limited(`l${i}`)] : [r]
+    )
+    expect(tallyRefusals([...spent, header('z')]).total).toBe(20)
+    // A rate-limited receipt of another tool, or one with no check, clears nothing.
+    expect(
+      tallyRefusals([hook('a'), hook('b'), refused('c', { disposition: 'after_reset', tool: 'other' })]).consecutive
+    ).toBe(2)
+    expect(tallyRefusals([hook('a'), hook('b'), refused('c', { disposition: 'after_reset' })]).consecutive).toBe(2)
+  })
+
+  test('the live order pauses once for the infrastructure, never for the refusal bound', async () => {
+    const reply = JSON.stringify({ resources: { graphql: { remaining: 0, reset: 1_800_000_000 } } })
+    const paused = await validate([header('a'), hook('b'), hook('c'), limited('d')], () => reply)
+    expect(paused).toHaveLength(1)
+    expect(paused[0]).toMatchObject({ reason: 'infrastructure' })
+    expect(paused[0]?.detail).toBe(engineRateLimitPauseDetail('GraphQL', 1_800_000_000))
+  })
+
+  test('twenty-one rate-limited pushes in a round do not take the wait', () => {
+    const many = [header('a'), ...Array.from({ length: 21 }, (_, i) => limited(`m${i}`))]
+    expect(newestRoundRefusalWaitsForReset(many, 1)).toBe(false)
+  })
+
   test('a tooling_unavailable turn after an ordinary refusal is still refused, not paused', async () => {
     const paused = await validate([refused('a', { round: 1 })], () => '{}')
     expect(paused).toEqual([])
