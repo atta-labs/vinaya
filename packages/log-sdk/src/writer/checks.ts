@@ -30,6 +30,14 @@ export type CheckNotPassed = {
   where?: 'hook' | 'local' | 'push' | 'ci' | 'write'
 }
 export type ChecksRead = { round?: number; green: boolean }
+/** One tool call the checks judged: which tool, which checks judged it, and, when refused, the check and its reason. */
+export type ToolJudged = {
+  round?: number
+  tool: string
+  judgedBy: readonly string[]
+  refusedBy?: string
+  refusalReason?: string
+}
 
 const underRound = (core: WriterCore) => core.current.round ?? runSpanRef(core)
 
@@ -97,6 +105,22 @@ export function notPassed(core: WriterCore, d: CheckNotPassed): void {
       [A.result]: d.result,
       [A.reason]: d.reason,
       [A.checkWhere]: d.where
+    },
+    underRound(core)
+  )
+}
+
+/** One `vinaya.tool.judged` event: the round, the tool, the checks that judged the call and, if refused, who and why. */
+export function judged(core: WriterCore, d: ToolJudged): void {
+  emitEvent(
+    core,
+    E.toolJudged,
+    {
+      [A.roundNumber]: d.round ?? core.moment.round,
+      [A.toolName]: d.tool,
+      [A.toolJudgedBy]: [...d.judgedBy],
+      [A.toolRefusedBy]: d.refusedBy,
+      [A.toolRefusalReason]: d.refusedBy === undefined ? undefined : d.refusalReason
     },
     underRound(core)
   )

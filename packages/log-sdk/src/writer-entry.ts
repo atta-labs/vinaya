@@ -29,7 +29,8 @@ export type {
   ChecksLocal,
   ChecksRan,
   ChecksRead,
-  ChecksRerun
+  ChecksRerun,
+  ToolJudged
 } from './writer/checks.js'
 export {
   type ConnectOptions,

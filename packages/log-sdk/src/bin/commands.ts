@@ -34,7 +34,7 @@ export const subjects = {
   agent: { sent: true, stepStarted: true, stepEnded: true, returned: true, failed: true, confidenceStated: true },
   usage: { recorded: true },
   review: { verdicts: true, findingsCompared: true },
-  checks: { ran: true, notPassed: true, read: true, local: true, ci: true, rerun: true },
+  checks: { ran: true, notPassed: true, read: true, judged: true, local: true, ci: true, rerun: true },
   change: {
     saved: true,
     pushed: true,

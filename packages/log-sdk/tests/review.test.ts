@@ -16,6 +16,26 @@ test('verdicts write each finding seat parallel to the finding ids, empty where 
   expect(verdicts?.attributes[A.findingSeats]).toEqual(['code-reviewer', ''])
 })
 
+test('verdicts write finding categories in finding order, unknown for a finding that names none', () => {
+  const { handle, logs } = harness()
+  handle.review.verdicts({
+    seats: [],
+    blockingCount: 0,
+    findings: [
+      { id: 'f1', severity: 'high', place: 'a.ts:1', blocking: true, category: 'correctness' },
+      { id: 'f2', severity: 'low', place: 'b.ts:2', blocking: false }
+    ]
+  })
+  handle.review.verdicts({
+    seats: [],
+    blockingCount: 0,
+    findings: [{ id: 'f3', severity: 'low', place: 'c.ts:3', blocking: false }]
+  })
+  const [categorised, plain] = logs.getFinishedLogRecords()
+  expect(categorised?.attributes[A.findingCategories]).toEqual(['correctness', 'unknown'])
+  expect(A.findingCategories in (plain?.attributes ?? {})).toBe(false)
+})
+
 test('review events carry identities, verdicts and counts without review text', () => {
   const { handle, logs } = harness()
   const finding = { id: 'f1', severity: 'high', place: 'example.ts:3', blocking: true, text: 'private finding' }

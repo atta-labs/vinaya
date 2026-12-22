@@ -717,7 +717,8 @@ const LOG_COVERAGE_EXEMPTIONS: RequiredEvent[] = [
   { kind: 'dispatch', event: 'dispatch_failed' },
   { kind: 'role_attempt', event: 'attempted' },
   { kind: 'usage', event: 'observed' },
-  // The judged tool call is named and converted by the Log contract; the Engine step that writes it comes later.
+  // The judged tool call is written through the run's Log handle, `log.checks.judged`, and the Engine builds it;
+  // the earlier-format event stays in the schema so a line stored before that still reads, and nothing emits it.
   { kind: 'dev_review_loop', event: 'tool_judged' },
   // A run of checks is written through the run's Log handle, a `vinaya.checks {where}` span and one not-passed
   // event per check that did not pass (`SUBJECT_OWNERS.checks`); the earlier `gate` events stay in the schema so a

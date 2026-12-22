@@ -30,7 +30,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-lifecycle.ts",
-        "sha256": "ccd276adfce42f23dd7eee149e5cc195c1a60e53b7e7b4960e86b6543fa15718"
+        "sha256": "46ed77af35a9aab4b8bc9bb5e47b5cad273bff5646ec1a81917cb933f9a2f708"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/gate-reading.ts",
@@ -70,7 +70,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-assess.ts",
-        "sha256": "b737da8f24eb7fb1342b4d80608b98817717b46eb0113e177a7cfc55562d0ef0"
+        "sha256": "349b6832d047d0a57b325dca07854ce3d8e9d8656de5a3d7abcf8d8cf1e473ff"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-loop.ts",
