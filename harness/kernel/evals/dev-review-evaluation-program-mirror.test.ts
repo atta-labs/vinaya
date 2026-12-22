@@ -26,7 +26,7 @@ describe('developer-review evaluation program mirror', () => {
       'https://linear.app/attalabs/document/tech-spec-developer-review-evaluation-program-768283062392'
     )
     expect(manifest.sourceDocumentId).toBe('535a4392-b658-4c92-835a-4b8f2d2830d4')
-    expect(manifest.revision).toBe(17)
+    expect(manifest.revision).toBe(16)
   })
 
   it('accounts for every named source document', () => {

@@ -1,7 +1,7 @@
 {
   "sourceUrl": "https://linear.app/attalabs/document/tech-spec-developer-review-evaluation-program-768283062392",
   "sourceDocumentId": "535a4392-b658-4c92-835a-4b8f2d2830d4",
-  "revision": 17,
+  "revision": 16,
   "retrieved": "2026-12-07",
   "chunks": [
     {
@@ -39,7 +39,7 @@
   },
   "localRevisions": [
     {
-      "revision": 17,
+      "revision": 16,
       "date": "2026-12-23",
       "note": "Comparison with the original loop ended; gate 13 retired. Edited in the repository, not refreshed from the source."
     }
