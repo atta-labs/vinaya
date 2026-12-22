@@ -181,6 +181,34 @@ test('a pause resumed by a second handle is still one span, with the round and w
   expect(span?.attributes['vinaya.pause.by']).toBe('run')
 })
 
+test('a pause with a cause carries it on its start record and its span; a resume writes the ruling kind', () => {
+  const { handle, spans, logs, errors } = harness()
+  handle.run.paused({ why: 'infrastructure', cause: 'forge-timeout', startTime: new Date(1_000) })
+  handle.run.resumed({ by: 'person', rulingKind: 'continue', endTime: new Date(5_000) })
+  expect(errors).toEqual([])
+  const started = logs.getFinishedLogRecords().find((r) => r.eventName === 'vinaya.pause.started')
+  expect(started?.attributes['vinaya.pause.cause']).toBe('forge-timeout')
+  const [span] = spanNamed(spans, 'vinaya.pause')
+  expect(span?.attributes['vinaya.pause.cause']).toBe('forge-timeout')
+  expect(span?.attributes['vinaya.ruling.kind']).toBe('continue')
+})
+
+test('a pause with no cause, or a cause or ruling kind outside the lists, writes no such attribute and never throws', () => {
+  const { handle, spans, logs, errors } = harness()
+  handle.run.paused({ why: 'x', cause: 'not-a-cause' as never, startTime: new Date(1_000) })
+  handle.run.resumed({ by: 'run', rulingKind: 'not-a-kind' as never, endTime: new Date(5_000) })
+  handle.run.paused({ why: 'y', round: 2, startTime: new Date(6_000) })
+  handle.run.resumed({ by: 'run', endTime: new Date(7_000) })
+  expect(errors).toEqual([])
+  const started = logs.getFinishedLogRecords().filter((r) => r.eventName === 'vinaya.pause.started')
+  expect(started).toHaveLength(2)
+  for (const r of started) expect('vinaya.pause.cause' in r.attributes).toBe(false)
+  for (const span of spanNamed(spans, 'vinaya.pause')) {
+    expect('vinaya.pause.cause' in span.attributes).toBe(false)
+    expect('vinaya.ruling.kind' in span.attributes).toBe(false)
+  }
+})
+
 test('a resume with no known start is refused and recorded nowhere', () => {
   const { handle, spans, errors } = harness()
   handle.run.resumed({ pause: { traceId: traceIdFor('run-1'), spanId: spanIdFor('run-1', 'pause') }, by: 'person' })

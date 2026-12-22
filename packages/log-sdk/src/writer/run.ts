@@ -12,8 +12,8 @@ import {
 } from './attributes.js'
 import type { OtelRecord } from '../reader/records.js'
 import { latestOpenStart } from '../reader/span-start.js'
-import { endFromCopy, findOpenStart } from './carried.js'
-import { PAUSE_CAUSES, type PauseCause } from '../contract/vocabulary.js'
+import { endFromCopy, findOpenStart, knownPauseCause } from './carried.js'
+import { LOG_RULING_KINDS, type LogRulingKind, PAUSE_CAUSES, type PauseCause } from '../contract/vocabulary.js'
 import { writeWholeSpan } from './whole-span.js'
 
 export type EndOptions = { errorType?: string; endTime?: TimeInput }
@@ -71,7 +71,21 @@ export type StopRule =
 
 export type ExitKind = 'finished' | 'paused' | 'restarted' | 'error' | 'signal'
 
-export type Pause = { key?: string; round?: number; why?: string; startTime?: TimeInput }
+export type Pause = {
+  key?: string
+  round?: number
+  why?: string
+  /** The cause the pause reports; a value outside the closed list is left off. */
+  cause?: PauseCause
+  startTime?: TimeInput
+}
+
+/** The ruling kind when it is one of the closed list; anything else is left off, never thrown. */
+function knownRulingKind(kind: string | undefined): LogRulingKind | undefined {
+  return kind !== undefined && (LOG_RULING_KINDS as readonly string[]).includes(kind)
+    ? (kind as LogRulingKind)
+    : undefined
+}
 /** A cause a person or an operator session verified for a pause, kept beside the cause the pause reported. */
 export type PauseVerified = {
   cause: PauseCause
@@ -90,6 +104,10 @@ export type Resume = {
   startTime?: TimeInput
   round?: number
   why?: string
+  /** The cause a later process knows of the pause it resumes. */
+  cause?: PauseCause
+  /** The kind of ruling that ended the pause; a value outside the closed list is left off. */
+  rulingKind?: LogRulingKind
   endTime?: TimeInput
 }
 
@@ -139,6 +157,7 @@ export function endCarriedPauses(core: WriterCore): void {
     writeWholeSpan(core, S.pause, pause.ref, runSpanRef(core), pause.startTime, pause.carriedAt, {
       [A.roundNumber]: pause.round,
       [A.pauseWhy]: pause.why,
+      [A.pauseCause]: pause.cause,
       [A.pauseBy]: 'run'
     })
   }
@@ -158,6 +177,7 @@ function endWhatIsOpen(core: WriterCore, endTime: TimeInput): void {
     writeWholeSpan(core, S.pause, pause.ref, runSpanRef(core), pause.startTime, endTime, {
       [A.roundNumber]: pause.round,
       [A.pauseWhy]: pause.why,
+      [A.pauseCause]: pause.cause,
       [A.pauseBy]: 'run'
     })
   }
@@ -306,12 +326,20 @@ export function paused(core: WriterCore, options: Pause = {}): SpanParent {
   const round = options.round ?? core.moment.round
   const ref = { traceId: core.traceId, spanId: spanIdFor(core.runId, options.key ?? pauseKey(round)) }
   const startTime = options.startTime ?? core.now()
-  emitEvent(core, E.pauseStarted, { [A.roundNumber]: round, [A.pauseWhy]: options.why }, ref, startTime)
+  const cause = knownPauseCause(options.cause)
+  emitEvent(
+    core,
+    E.pauseStarted,
+    { [A.roundNumber]: round, [A.pauseWhy]: options.why, [A.pauseCause]: cause },
+    ref,
+    startTime
+  )
   core.pauses.set(ref.spanId, {
     ref,
     startTime,
     ...(round === undefined ? {} : { round }),
-    ...(options.why === undefined ? {} : { why: options.why })
+    ...(options.why === undefined ? {} : { why: options.why }),
+    ...(cause === undefined ? {} : { cause })
   })
   return ref
 }
@@ -349,6 +377,7 @@ export function resumed(core: WriterCore, options: Resume): void {
     ref = { traceId: start.traceId, spanId: start.spanId }
   }
   const known = core.pauses.get(ref.spanId)
+  const rulingKind = knownRulingKind(options.rulingKind)
   const startTime = options.startTime ?? known?.startTime
   if (startTime === undefined) {
     const spanId = ref.spanId
@@ -357,7 +386,13 @@ export function resumed(core: WriterCore, options: Resume): void {
       base: S.pause,
       accept: (r) => r.spanId === spanId,
       parent: runSpanRef(core),
-      attrs: { [A.roundNumber]: options.round, [A.pauseWhy]: options.why, [A.pauseBy]: options.by },
+      attrs: {
+        [A.roundNumber]: options.round,
+        [A.pauseWhy]: options.why,
+        [A.pauseCause]: knownPauseCause(options.cause),
+        [A.rulingKind]: rulingKind,
+        [A.pauseBy]: options.by
+      },
       endTime: options.endTime
     })
     return
@@ -366,6 +401,8 @@ export function resumed(core: WriterCore, options: Resume): void {
   writeWholeSpan(core, S.pause, ref, runSpanRef(core), startTime, options.endTime ?? core.now(), {
     [A.roundNumber]: options.round ?? known?.round,
     [A.pauseWhy]: options.why ?? known?.why,
+    [A.pauseCause]: knownPauseCause(options.cause) ?? known?.cause,
+    [A.rulingKind]: rulingKind,
     [A.pauseBy]: options.by
   })
 }

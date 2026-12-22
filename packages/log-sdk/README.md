@@ -84,7 +84,7 @@ Every record a handle writes carries the `version` field of this package's own `
 | Run | `started`, `ended`, `alive`, `stageChanged`, `paused`, `resumed`, `cancelled`, `retried`, `stopRuleMet`, `exited` |
 | Round and phase | `round.started`, `round.ended`, `phase.ended` |
 | Agent and usage | `agent.sent`, `agent.stepStarted`, `agent.stepEnded`, `agent.returned`, `agent.failed`, `agent.confidenceStated`, `usage.recorded` |
-| Review and checks | `review.verdicts`, `review.findingsCompared`, `checks.ran`, `checks.notPassed`, `checks.read`, `checks.local`, `checks.ci`, `checks.rerun` |
+| Review and checks | `review.verdicts`, `review.findingsCompared`, `checks.ran`, `checks.notPassed`, `checks.read`, `checks.judged`, `checks.local`, `checks.ci`, `checks.rerun` |
 | Change | `saved`, `pushed`, `opened`, `conflicted`, `recovered`, `merged`, `reverted`, `incident`, `closed` |
 | Person | `asked`, `answered` |
 | Forge, action and command | `forge.validated`, `forge.refused`, `forge.written`, `action.verified`, `command.completed` |

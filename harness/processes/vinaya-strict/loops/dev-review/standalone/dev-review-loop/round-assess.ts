@@ -679,6 +679,7 @@ const ROUND_AND_CHANGE_EVENTS: ReadonlySet<string> = new Set([
   'verdicts_read',
   'findings_compared',
   'gate_result_read',
+  'tool_judged',
   'storage_push',
   'ready_push',
   'local_checks_run',

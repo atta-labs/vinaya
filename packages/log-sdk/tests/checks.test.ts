@@ -41,6 +41,29 @@ test('checks are measured by location and report individual results', () => {
   expect(records[1]?.attributes).toMatchObject({ [A.roundNumber]: 2, [A.checksGreen]: false })
 })
 
+test('a judged call is one event with its refusal only when refused', () => {
+  const { handle, logs, errors } = harness()
+  handle.checks.judged({ round: 2, tool: 'publish_changes', judgedBy: ['commit-header', 'surface-scope'] })
+  handle.checks.judged({
+    round: 2,
+    tool: 'open_pull_request',
+    judgedBy: ['pr-body'],
+    refusedBy: 'pr-body',
+    refusalReason: 'bare-digits'
+  })
+  expect(errors).toEqual([])
+  const [allowed, refused] = logs.getFinishedLogRecords()
+  expect(allowed?.eventName).toBe(E.toolJudged)
+  expect(allowed?.attributes).toMatchObject({
+    [A.roundNumber]: 2,
+    [A.toolName]: 'publish_changes',
+    [A.toolJudgedBy]: ['commit-header', 'surface-scope']
+  })
+  expect(A.toolRefusedBy in (allowed?.attributes ?? {})).toBe(false)
+  expect(A.toolRefusalReason in (allowed?.attributes ?? {})).toBe(false)
+  expect(refused?.attributes).toMatchObject({ [A.toolRefusedBy]: 'pr-body', [A.toolRefusalReason]: 'bare-digits' })
+})
+
 test('a not-passed event carries where only when given, and a write run is its own where', () => {
   const { handle, spans, logs, errors } = harness()
   handle.checks.ran({ where: 'write', ran: 1, passed: 0, failed: 1, skipped: 0, failedNames: ['premise'] })

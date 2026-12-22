@@ -538,6 +538,7 @@
             "SweptRun",
             "SyncOptions",
             "Timers",
+            "ToolJudged",
             "UNRECORDABLE_FIELD_NAME",
             "UsageEvent",
             "UsageEventSchema",
@@ -909,7 +910,7 @@
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
             "LogEventSchema": ["sha256:e3cc18d41b7e70ec492d28902fddcc4ccc46f31bc759c5359f8d78217eed8706"],
-            "LogHandle": ["sha256:3111fc39af2e03f64341d6a24a921d6d9301d0ffe5c8b55425efe2d6af5baee1"],
+            "LogHandle": ["sha256:83839d576742027d4568b0ab71abeb7dfca3ffad9713c9ef5bc676766c115544"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -947,7 +948,9 @@
             "PassedSettings": [
               "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
             ],
-            "Pause": ["type Pause = { key?: string; round?: number; why?: string; startTime?: TimeInput; };"],
+            "Pause": [
+              "type Pause = { key?: string; round?: number; why?: string; /** The cause the pause reports; a value outside the closed list is left off. */ cause?: PauseCause; startTime?: TimeInput; };"
+            ],
             "PauseCause": ["type PauseCause = (typeof PAUSE_CAUSES)[number];"],
             "PersonAnswered": [
               "type PersonAnswered = { kind: PersonKind; spanId: string; /** When the question was asked; with none, this handle's own question or the one in the run's local copy. */ startTime?: TimeInput; endTime?: TimeInput; /** The answer, as a short code. */ answer?: string; /** Who gave it. */ by: string; /** What a later process knows of the question it answers. */ why?: string; decision?: string; howToAnswer?: string; };"
@@ -1005,11 +1008,11 @@
               "type ResolvedSettings = { /** `false` when the repository turned the Log off; `undefined` when nothing is configured. */ logs: LogsSetting | undefined; runtimeDir: string; /** Days a local-copy file is kept after its last write. */ keepDays: number; };"
             ],
             "Resume": [
-              "type Resume = { /** The pause span `paused` returned; with none, the handle's latest open pause. */ pause?: SpanParent; by: 'person' | 'run'; /** What a later process knows of the pause it resumes: when it began, its round and why. */ startTime?: TimeInput; round?: number; why?: string; endTime?: TimeInput; };"
+              "type Resume = { /** The pause span `paused` returned; with none, the handle's latest open pause. */ pause?: SpanParent; by: 'person' | 'run'; /** What a later process knows of the pause it resumes: when it began, its round and why. */ startTime?: TimeInput; round?: number; why?: string; /** The cause a later process knows of the pause it resumes. */ cause?: PauseCause; /** The kind of ruling that ended the pause; a value outside the closed list is left off. */ rulingKind?: LogRulingKind; endTime?: TimeInput; };"
             ],
             "ReviewFinding": ["type ReviewFinding = z.infer<typeof ReviewFindingSchema>;"],
             "ReviewVerdicts": [
-              "type ReviewVerdicts = { seats: readonly { seat: string; verdict: string; }[]; blockingCount: number; findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string; }[]; /** The round the verdicts belong to, when the writing process did not start it; else the round open here. */ parent?: SpanParent; };"
+              "type ReviewVerdicts = { seats: readonly { seat: string; verdict: string; }[]; blockingCount: number; findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string; category?: string; }[]; /** The round the verdicts belong to, when the writing process did not start it; else the round open here. */ parent?: SpanParent; };"
             ],
             "ReviewerVerdict": ["type ReviewerVerdict = z.infer<typeof ReviewerVerdictSchema>;"],
             "Role": ["type Role = z.infer<typeof RoleSchema>;"],
@@ -1069,6 +1072,9 @@
             ],
             "Timers": [
               "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"
+            ],
+            "ToolJudged": [
+              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; };"
             ],
             "UNRECORDABLE_FIELD_NAME": ["const UNRECORDABLE_FIELD_NAME = \"<unrecordable>\""],
             "UsageEvent": ["type UsageEvent = z.infer<typeof UsageEventSchema>;"],
@@ -1948,6 +1954,7 @@
             "StopRule",
             "SweptRun",
             "Timers",
+            "ToolJudged",
             "UsageRecorded",
             "Work",
             "connect",
@@ -2024,12 +2031,14 @@
             "InputVersions": [
               "type InputVersions = { brief?: string | number | undefined; objectives?: string | number | undefined; ruling?: string | number | undefined; policy?: string | number | undefined; };"
             ],
-            "LogHandle": ["sha256:3111fc39af2e03f64341d6a24a921d6d9301d0ffe5c8b55425efe2d6af5baee1"],
+            "LogHandle": ["sha256:83839d576742027d4568b0ab71abeb7dfca3ffad9713c9ef5bc676766c115544"],
             "LogsSetting": ["type LogsSetting = z.infer<typeof logsSchema>;"],
             "PassedSettings": [
               "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
             ],
-            "Pause": ["type Pause = { key?: string; round?: number; why?: string; startTime?: TimeInput; };"],
+            "Pause": [
+              "type Pause = { key?: string; round?: number; why?: string; /** The cause the pause reports; a value outside the closed list is left off. */ cause?: PauseCause; startTime?: TimeInput; };"
+            ],
             "PersonAnswered": [
               "type PersonAnswered = { kind: PersonKind; spanId: string; /** When the question was asked; with none, this handle's own question or the one in the run's local copy. */ startTime?: TimeInput; endTime?: TimeInput; /** The answer, as a short code. */ answer?: string; /** Who gave it. */ by: string; /** What a later process knows of the question it answers. */ why?: string; decision?: string; howToAnswer?: string; };"
             ],
@@ -2046,10 +2055,10 @@
               "type ResolvedSettings = { /** `false` when the repository turned the Log off; `undefined` when nothing is configured. */ logs: LogsSetting | undefined; runtimeDir: string; /** Days a local-copy file is kept after its last write. */ keepDays: number; };"
             ],
             "Resume": [
-              "type Resume = { /** The pause span `paused` returned; with none, the handle's latest open pause. */ pause?: SpanParent; by: 'person' | 'run'; /** What a later process knows of the pause it resumes: when it began, its round and why. */ startTime?: TimeInput; round?: number; why?: string; endTime?: TimeInput; };"
+              "type Resume = { /** The pause span `paused` returned; with none, the handle's latest open pause. */ pause?: SpanParent; by: 'person' | 'run'; /** What a later process knows of the pause it resumes: when it began, its round and why. */ startTime?: TimeInput; round?: number; why?: string; /** The cause a later process knows of the pause it resumes. */ cause?: PauseCause; /** The kind of ruling that ended the pause; a value outside the closed list is left off. */ rulingKind?: LogRulingKind; endTime?: TimeInput; };"
             ],
             "ReviewVerdicts": [
-              "type ReviewVerdicts = { seats: readonly { seat: string; verdict: string; }[]; blockingCount: number; findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string; }[]; /** The round the verdicts belong to, when the writing process did not start it; else the round open here. */ parent?: SpanParent; };"
+              "type ReviewVerdicts = { seats: readonly { seat: string; verdict: string; }[]; blockingCount: number; findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string; category?: string; }[]; /** The round the verdicts belong to, when the writing process did not start it; else the round open here. */ parent?: SpanParent; };"
             ],
             "SettingsResult": [
               "type SettingsResult = { ok: true; settings: ResolvedSettings; declarations: CustomEventDeclarations; } | { ok: false; error: Error; };"
@@ -2077,6 +2086,9 @@
             ],
             "Timers": [
               "type Timers = { now(): number; setTimeout(fn: () => void, ms: number): unknown; clearTimeout(timer: unknown): void; };"
+            ],
+            "ToolJudged": [
+              "type ToolJudged = { round?: number; tool: string; judgedBy: readonly string[]; refusedBy?: string; refusalReason?: string; };"
             ],
             "UsageRecorded": [
               "type UsageRecorded = { /** The started record's nanosecond timestamp when the span lives in another writer. */ spanStart?: string; inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cost?: { amount: number; kind: 'exact' | 'estimated'; }; /** Why usage is unknown, as a short code; with it no figure is recorded. */ unknownReason?: string; /** Why the cost is unknown, as a short code; the token figures are still recorded, and a cost wins over it. */ costUnknownReason?: string; agent?: SpanParent; };"

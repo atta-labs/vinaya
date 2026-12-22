@@ -167,6 +167,7 @@ export type LogHandle = {
     ran(d: checks.ChecksRan): void
     notPassed(d: checks.CheckNotPassed): void
     read(d: checks.ChecksRead): void
+    judged(d: checks.ToolJudged): void
     local(d: checks.ChecksLocal): void
     ci(d: checks.ChecksCi): void
     rerun(d: checks.ChecksRerun): void
@@ -513,6 +514,7 @@ function connectWriter(options: ConnectOptions, hookSettings?: Extract<SettingsR
       ran: g((d: checks.ChecksRan) => checks.ran(core, d)),
       notPassed: g((d: checks.CheckNotPassed) => checks.notPassed(core, d)),
       read: g((d: checks.ChecksRead) => checks.read(core, d)),
+      judged: g((d: checks.ToolJudged) => checks.judged(core, d)),
       local: g((d: checks.ChecksLocal) => checks.local(core, d)),
       ci: g((d: checks.ChecksCi) => checks.ci(core, d)),
       rerun: g((d: checks.ChecksRerun) => checks.rerun(core, d))

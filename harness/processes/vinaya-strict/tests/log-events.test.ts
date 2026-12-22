@@ -41,7 +41,7 @@ import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
 import { pauseCauseOf } from '../executing/pause-cause'
-import { driverDecidedPauseEvents } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { driverDecidedPauseEvents, isHandleEvent } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { recordedHandoff } from './handoff-fakes'
 import { writeRunLifecycleEvent } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'
@@ -75,6 +75,15 @@ describe('the log inventory', () => {
     expect(uncovered).toEqual([])
     expect(loopEventNames).toHaveLength(24)
     expect(LOG_INVENTORY).toHaveLength(26)
+  })
+
+  test('each loop event the inventory lists as produced is one the run handle takes', () => {
+    const produced = LOG_INVENTORY.flatMap((row) =>
+      row.family === 'dev_review_loop' && row.status === 'produced' ? row.events : []
+    )
+    expect(produced.length).toBeGreaterThan(0)
+    const untaken = produced.filter((event) => !isHandleEvent({ kind: 'dev_review_loop', event }))
+    expect(untaken).toEqual([])
   })
 
   test('no row names an event the schemas do not have', () => {

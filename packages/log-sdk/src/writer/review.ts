@@ -1,11 +1,19 @@
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../contract/catalogue.js'
 import type { SpanParent } from '../contract/ids.js'
+import { FINDING_CATEGORIES } from '../contract/vocabulary.js'
 import { emitEvent, runSpanRef, type WriterCore } from './attributes.js'
 
 export type ReviewVerdicts = {
   seats: readonly { seat: string; verdict: string }[]
   blockingCount: number
-  findings: readonly { id: string; severity: string; place: string; blocking: boolean; seat?: string }[]
+  findings: readonly {
+    id: string
+    severity: string
+    place: string
+    blocking: boolean
+    seat?: string
+    category?: string
+  }[]
   /** The round the verdicts belong to, when the writing process did not start it; else the round open here. */
   parent?: SpanParent
 }
@@ -15,6 +23,15 @@ export type FindingsCompared = {
   resolved: readonly string[]
   new: readonly string[]
   recurring: readonly string[]
+}
+
+const isCategory = (value: string | undefined): value is string =>
+  value !== undefined && (FINDING_CATEGORIES as readonly string[]).includes(value)
+
+/** Each finding's category, `unknown` for one that names none; nothing when no finding names a category in the list. */
+function categoriesOf(findings: ReviewVerdicts['findings']): string[] | undefined {
+  if (!findings.some((f) => isCategory(f.category))) return undefined
+  return findings.map((f) => (isCategory(f.category) ? f.category : 'unknown'))
 }
 
 export function reviewVerdicts(core: WriterCore, detail: ReviewVerdicts): void {
@@ -29,7 +46,8 @@ export function reviewVerdicts(core: WriterCore, detail: ReviewVerdicts): void {
       [A.findingSeverities]: detail.findings.map(({ severity }) => severity),
       [A.findingSeats]: detail.findings.map(({ seat }) => seat ?? ''),
       [A.findingPlaces]: detail.findings.map(({ place }) => place),
-      [A.findingBlocking]: detail.findings.map(({ blocking }) => blocking)
+      [A.findingBlocking]: detail.findings.map(({ blocking }) => blocking),
+      [A.findingCategories]: categoriesOf(detail.findings)
     },
     detail.parent ?? core.current.round ?? runSpanRef(core)
   )
