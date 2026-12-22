@@ -79,9 +79,13 @@ the background. The record is created exclusively before the first tick and
 removed when the batch ends. While either process it names is alive by that
 identity, a second `--background` start prints the same process id and log file
 and starts nothing, and a second start in the foreground is refused naming both.
-A start whose own parent is the recorded current process is the move onto new
-loop source and takes the current place. A record whose two processes are gone,
-as after a signal or a reboot, is taken over by the next start.
+A start whose own parent is the recorded current process, or the recorded first
+process while the current one is gone, is the move onto new loop source and takes
+the current place; when the first process is gone, the surviving current process
+is named first from then on. A process that hands the batch over to the first
+process (see Moving onto new loop source) leaves the record in place, because the
+batch still runs. A record whose two processes are gone, as after a signal or a
+reboot, is taken over by the next start.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:const completed = held && completion && completion.batchId === held.id ? held : null -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (noOpenTask && completed && findings.length === 0) return completed -->
@@ -577,8 +581,21 @@ and nothing is read from the code host and nothing is started.
 
 Stopping the first process with `kill <process id>` ends the batch, also after
 it moved onto new loop source, and leaves its task runs running; the next start of
-the same batch is accepted and adopts them. A reboot ends the batch process:
+the same batch is accepted and adopts them. Killing the first process with
+SIGKILL ends only the first process: the current process goes on, becomes the
+first process at its next move, and keeps the source copy it runs from until it
+ends. A reboot ends the batch process:
 a person starts `batch run` again, with `--background` to run it detached once more.
+
+A batch start that is not a move onto new source removes each batch source copy
+in the temporary folder that no running process names in its command line and
+that is more than one hour old, after it took the process record. The names are
+matched against the full command lines of all running processes, because the
+temporary folder has two spellings on macOS. A symbolic link, a folder of
+another user and any other folder stay, and when the running processes cannot be
+read nothing is removed. The age protects a copy another batch is still
+installing, which no command line names yet. A copy that cannot be removed is
+one log line and never ends the start.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function reconcileRun( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(task, batch, deps, dispatchedHere) -->
@@ -666,11 +683,33 @@ naming both revisions, prepares a private checkout of the new tip with its
 dependencies installed, and starts `batch run` from that checkout with the
 same tranche, agent, model, effort and capacity. The new process finds the
 existing batch record and adopts the tasks already dispatched, so it starts no
-task a second time and merges no pull request a second time. The old process
-waits for it and exits with its exit code. The code host backoff and the
-exited-run grace restart from zero in the new process. The new process is
-passed the remote's address, so it moves onto newer source the same way. A batch
+task a second time and merges no pull request a second time. The code host
+backoff and the exited-run grace restart from zero in the new process. The new
+process is passed the remote's address, so it moves onto newer source the same way. A batch
 started in the background keeps writing to its one log file after a move.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-source-copies.ts contains:export const BATCH_HANDOVER_EXIT = 75 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-source-copies.ts contains:export const BATCH_SUPERVISOR_ENV = 'VINAYA_BATCH_SUPERVISOR' -->
+However often the batch moves, only the first process waits, and it holds at
+most the current process beside itself, with the current process's source copy
+the only one left. The first process announces itself to each process it starts
+through one environment variable naming its process id and the path of a
+hand-over request; the process reads it once, removes it from its environment,
+and hands over only while its parent is still that process. A process that finds
+newer source prepares the next copy as above, writes the request beside its own
+copy, naming its own process id and the next copy's folder, checkout and
+revision, and ends with the reserved code 75, leaving the process record and the
+copy it passed on in place. The first process accepts the request only when its
+process id is the one that ended and its folder is a batch source copy of the
+temporary folder; it then removes the ended process's copy, looks at a pending
+signal, and starts the next process. A process that ends with code 75 without a
+valid request ends the batch as failed, and code 75 never reaches the caller: the
+first process ends with the exit code of the last process. A process that is not
+a child of the process that announced itself, as after a SIGKILL of the first
+process, starts and waits for the next process itself, and never removes the
+copy it runs from. SIGINT or SIGTERM sent to the first process, at any time and
+also between two processes, is passed to the current process, ends the batch,
+and starts no process afterwards.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:`loop source not moved: ${error instanceof Error ? error.message : String(error)}; the batch stays on revision ${running} and tries again after the next tick` -->
 When the new tip cannot be prepared (the read of the tip fails, the private
