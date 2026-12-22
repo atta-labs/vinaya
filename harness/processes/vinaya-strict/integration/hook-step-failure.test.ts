@@ -241,6 +241,7 @@ describe('a first push from a repository with one commit and no remote base', ()
     expect(listed.status).toBe(0)
     expect(listed.stdout).toBe('a.txt\n')
     const result = run(hookBody(VENDORED, 'pre-push'), { REAL: '1', FAIL: '' })
+    expect(result.status).toBe(0)
     expect(result.calls.some((call) => call.startsWith('biome') && call.endsWith('-- a.txt'))).toBe(true)
   })
 
