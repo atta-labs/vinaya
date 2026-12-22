@@ -218,6 +218,7 @@ describe('vinaya upgrade — retrofits the Claude Code Stop hook (task 3, #397)'
 
     const out = await captureStdout(() => runUpgrade(['--yes'], upgradeDeps()))
     expect(out).toContain(`release  ${CLAUDE_SETTINGS_PATH} from the ownership manifest`)
+    expect(out).toContain("`vinaya eject` removes only Vinaya's hooks from it")
 
     const settings = JSON.parse(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')) as Settings
     expect(settings.env).toEqual({ KEEP: '1' })

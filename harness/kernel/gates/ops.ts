@@ -17,7 +17,18 @@
 // label is never modified, and no label is ever auto-deleted.
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  type Dirent,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { type CommandHook, mergeCommandHooks } from '@attalabs/vinaya-log-sdk/hooks'
 import type { ManagedBlockRecord, ManagedManifest } from '../config/schema/config-schema'
@@ -69,7 +80,7 @@ export type PrintOp = { kind: 'print'; message: string; group: string }
  * its event and keeps every other key and hook; a Vinaya Log hook already
  * there in another version or launch shape is replaced, never doubled. The
  * file is never recorded in the ownership manifest: it stays the adopter's,
- * and `eject` leaves the hooks in it.
+ * and `eject` takes only Vinaya's own hooks out of it.
  */
 export type HookMergeOp = {
   kind: 'hook-merge'
@@ -624,13 +635,37 @@ function dedupeBlocks(bs: ManagedBlockRecord[]): ManagedBlockRecord[] {
 // Eject (inverse) — driven purely by the recorded manifest
 // ---------------------------------------------------------------------------
 
+/** What taking Vinaya's hooks out of one hook file's text comes to — the shape the process's own function answers. */
+export type HookFileRemoval =
+  | { kind: 'not-object' }
+  | { kind: 'none' }
+  | { kind: 'edit'; content: string }
+  | { kind: 'empty' }
+
+/**
+ * The agents' hook files `eject` takes Vinaya's hooks out of, and the function
+ * that does it to a file's text. The kernel never imports the process, so the
+ * command hands both in. `ownedFile` is true for a file an older install
+ * recorded as wholly owned.
+ */
+export type EjectHookFiles = {
+  paths: readonly string[]
+  remove: (text: string, options: { ownedFile: boolean }) => HookFileRemoval
+}
+
 export type EjectAction =
   | { kind: 'delete-file'; path: string; present: boolean }
   | { kind: 'strip-block'; path: string; marker: string; comment: CommentStyle; present: boolean; removesHost: boolean }
   | { kind: 'report-label'; name: string }
+  /** Takes Vinaya's hooks out of a hook file; `deletes` when nothing else remains, `deletesFolder` when its folder then holds nothing either. */
+  | { kind: 'edit-hook-file'; path: string; ownedFile: boolean; deletes: boolean; deletesFolder: boolean }
+  /** A hook file left as it is, with the reason. */
+  | { kind: 'keep-hook-file'; path: string; reason: string }
 
 export type EjectPlan = {
   actions: EjectAction[]
+  /** the hook files and the function the plan was made with; `applyEject` reads each file again with it */
+  hookFiles?: EjectHookFiles
   /** recorded paths that resolve OUTSIDE the bounds their own kind allows — a
    *  whole file outside `repoRoot`, or a managed block outside the git common
    *  dir's `hooks/` subtree, which is itself outside `repoRoot` from a linked
@@ -668,9 +703,12 @@ function stripBlockFromContent(content: string, marker: string, comment: Comment
  * deleted; managed blocks are stripped (host file kept unless vinaya created
  * it); labels are reported for manual removal, never deleted.
  */
-export function planEject(manifest: ManagedManifest, repoRoot: string): EjectPlan {
+export function planEject(manifest: ManagedManifest, repoRoot: string, hookFiles?: EjectHookFiles): EjectPlan {
   const actions: EjectAction[] = []
   const escapes: string[] = []
+  const hookPaths = new Set(hookFiles?.paths ?? [])
+  const removing = new Set<string>()
+  const recorded = new Set(manifest.files)
 
   for (const b of manifest.blocks) {
     const p = containedManagedBlockAbs(repoRoot, b.path)
@@ -692,6 +730,7 @@ export function planEject(manifest: ManagedManifest, repoRoot: string): EjectPla
     const content = readFileSync(p, 'utf-8')
     const stripped = stripBlockFromContent(content, b.marker, b.comment)
     const removesHost = stripped !== null && blockStripLeavesEmpty(stripped)
+    if (removesHost) removing.add(p)
     actions.push({
       kind: 'strip-block',
       path: b.path,
@@ -708,14 +747,106 @@ export function planEject(manifest: ManagedManifest, repoRoot: string): EjectPla
       escapes.push(f)
       continue
     }
-    actions.push({ kind: 'delete-file', path: f, present: existsSync(p) })
+    // A hook file's own edit replaces deleting it whole, even when an older install recorded it.
+    if (hookPaths.has(f)) continue
+    const present = existsSync(p)
+    if (present) removing.add(p)
+    actions.push({ kind: 'delete-file', path: f, present })
   }
 
   for (const name of manifest.labels) {
     actions.push({ kind: 'report-label', name })
   }
 
-  return { actions, escapes }
+  if (hookFiles) {
+    const hookActions: EjectAction[] = []
+    const deleted: { action: Extract<EjectAction, { kind: 'edit-hook-file' }>; dir: string }[] = []
+    for (const path of hookFiles.paths) {
+      const ownedFile = recorded.has(path)
+      const state = classifyHookFile(repoRoot, path, hookFiles, ownedFile)
+      if (state.kind === 'keep') hookActions.push({ kind: 'keep-hook-file', path, reason: state.reason })
+      if (state.kind !== 'edit' && state.kind !== 'empty') continue
+      const action = {
+        kind: 'edit-hook-file' as const,
+        path,
+        ownedFile,
+        deletes: state.kind === 'empty',
+        deletesFolder: false
+      }
+      hookActions.push(action)
+      const target = containedAbs(repoRoot, path)
+      if (state.kind === 'empty' && target !== null) {
+        removing.add(target)
+        deleted.push({ action, dir: dirname(target) })
+      }
+    }
+    for (const { action, dir } of deleted) action.deletesFolder = holdsNoFile(dir, removing)
+    actions.unshift(...hookActions)
+  }
+
+  return { actions, escapes, ...(hookFiles ? { hookFiles } : {}) }
+}
+
+type HookFileState =
+  | { kind: 'absent' }
+  | { kind: 'none' }
+  | { kind: 'keep'; reason: string }
+  | { kind: 'edit'; content: string }
+  | { kind: 'empty' }
+
+/** Reads a hook file and answers what removing Vinaya's hooks from it comes to; reads only. */
+function classifyHookFile(
+  repoRoot: string,
+  relPath: string,
+  hookFiles: EjectHookFiles,
+  ownedFile: boolean
+): HookFileState {
+  const target = containedAbs(repoRoot, relPath)
+  if (target === null) return { kind: 'absent' }
+  let text: string
+  try {
+    text = readFileSync(target, 'utf-8')
+  } catch {
+    return { kind: 'absent' }
+  }
+  const removal = hookFiles.remove(text, { ownedFile })
+  if (removal.kind === 'none') return { kind: 'none' }
+  if (removal.kind === 'not-object') {
+    return { kind: 'keep', reason: `${relPath} is not a JSON object, so it is left exactly as it is` }
+  }
+  const link = symlinkOnPath(repoRoot, relPath)
+  if (link !== undefined) {
+    return {
+      kind: 'keep',
+      reason: `${link} is a symbolic link; Vinaya's hooks are removed only from a file inside the repository, so ${relPath} is left untouched`
+    }
+  }
+  return removal.kind === 'edit' ? { kind: 'edit', content: removal.content } : { kind: 'empty' }
+}
+
+/** True when no file and no link is left under `dir` beyond the files in `removing`; empty folders do not count. */
+function holdsNoFile(dir: string, removing: ReadonlySet<string>): boolean {
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (!holdsNoFile(full, removing)) return false
+    } else if (!removing.has(full)) return false
+  }
+  return true
+}
+
+/** Removes the empty folders under `dir` bottom-up, then `dir`; `rmdirSync` refuses a folder that is not empty. */
+function removeEmptyFolders(dir: string): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) removeEmptyFolders(join(dir, entry.name))
+  }
+  rmdirSync(dir)
 }
 
 export function renderEjectDiff(plan: EjectPlan): string {
@@ -727,6 +858,15 @@ export function renderEjectDiff(plan: EjectPlan): string {
       if (!a.present) lines.push(`  · gone   ${a.path} (managed block already removed)`)
       else if (a.removesHost) lines.push(`  - delete ${a.path} (vinaya-created host; nothing else remains)`)
       else lines.push(`  ~ strip managed block from ${a.path} (your other lines are kept)`)
+    } else if (a.kind === 'edit-hook-file') {
+      if (!a.deletes) {
+        lines.push(`  ~ remove Vinaya's hooks from ${a.path} (your other settings and hooks are kept)`)
+      } else {
+        lines.push(`  - delete ${a.path} (only Vinaya's hooks were in it; nothing else remains)`)
+        if (a.deletesFolder) lines.push(`  - delete ${dirname(a.path)}/ (nothing else is left in it)`)
+      }
+    } else if (a.kind === 'keep-hook-file') {
+      lines.push(`  ! keep   ${a.path} unchanged: ${a.reason}; remove any Vinaya hooks in it by hand`)
     } else {
       lines.push(
         `  ⓘ label  ${a.name} — remove manually if unused (a label may be in use elsewhere; never auto-deleted)`
@@ -752,6 +892,19 @@ export function renderEjectDiff(plan: EjectPlan): string {
  * is allowed to touch".
  */
 export function applyEject(plan: EjectPlan, repoRoot: string): { removedLabelsToReport: string[] } {
+  // The hook files go first, each read again as it is now, so a failed write leaves the ownership record in place.
+  const emptiedFolders: string[] = []
+  for (const a of plan.actions) {
+    if (a.kind !== 'edit-hook-file' || !plan.hookFiles) continue
+    const target = containedAbs(repoRoot, a.path)
+    if (target === null) continue
+    const state = classifyHookFile(repoRoot, a.path, plan.hookFiles, a.ownedFile)
+    if (state.kind === 'edit') writeFileSync(target, state.content, 'utf-8')
+    else if (state.kind === 'empty') {
+      rmSync(target, { force: true })
+      if (a.deletesFolder) emptiedFolders.push(dirname(target))
+    }
+  }
   for (const a of plan.actions) {
     if (a.kind === 'strip-block') {
       if (!a.present) continue
@@ -765,6 +918,15 @@ export function applyEject(plan: EjectPlan, repoRoot: string): { removedLabelsTo
     } else if (a.kind === 'delete-file') {
       const p = containedAbs(repoRoot, a.path)
       if (a.present && p !== null) rmSync(p, { force: true })
+    }
+  }
+  // Last, once the transcript script and the role skills are gone: a folder goes only when no file or link is left.
+  for (const dir of emptiedFolders) {
+    if (!existsSync(dir) || !holdsNoFile(dir, new Set())) continue
+    try {
+      removeEmptyFolders(dir)
+    } catch {
+      // a folder that is not empty is refused, and stays
     }
   }
   return {

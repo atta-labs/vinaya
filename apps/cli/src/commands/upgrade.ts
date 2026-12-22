@@ -696,7 +696,7 @@ export function renderUpgradeDiff(plan: UpgradePlan): string {
     lines.push('── Manifest ─────────────────────────────')
     lines.push(
       `  ~ release  ${CLAUDE_SETTINGS_PATH} from the ownership manifest (file kept: its hooks are merged in now, ` +
-        'so `vinaya eject` leaves it)'
+        "so `vinaya eject` removes only Vinaya's hooks from it)"
     )
     lines.push('')
   }
