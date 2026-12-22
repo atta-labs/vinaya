@@ -223,6 +223,7 @@ import {
   cleanEngineRevision,
   createChildReaper,
   currentEngineSource,
+  isRemoteUnreachable,
   prepareDetachedEngineSource,
   type DetachedEngineSource,
   currentRunGeneration,
@@ -2676,7 +2677,17 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         const resumed = await readEffectiveResumedStateFrom(saver, identity.threadId)
         if (!resumed) throw new Error('the leg has no readable checkpoint for its continuation')
         decision(resumed.checkpointId)
-        const current = lifecycle.source.check()
+        let current: string
+        try {
+          current = lifecycle.source.check()
+        } catch (unreached) {
+          // The continuation is recorded, so a remote that cannot be reached is the supervisor's to wait out: it
+          // reads the tip again with its bounded wait and starts the next child from this checkpoint.
+          if (!isRemoteUnreachable(unreached)) throw unreached
+          narrate('driver-self: the remote cannot be reached; handing the checkpoint to the supervisor')
+          sourceExit = ENGINE_REPLACE_EXIT
+          return true
+        }
         if (current === revision) return false
         narrate(
           `driver-self: loop source changed from ${revision} to ${current}; handing the checkpoint to the supervisor`
@@ -5666,7 +5677,7 @@ export async function superviseLive(
     const result = await superviseEngine({
       ...(source
         ? {
-            prepareChild: async (replacing: boolean): Promise<boolean> => {
+            prepareChild: async (replacing: boolean, waitForRemote): Promise<boolean> => {
               // The source checkout is read before the reservation, so a checkout that is not clean refuses the
               // start while no reservation is held and the launcher reads an exit, never a live driver.
               const loaded = revision ?? cleanEngineRevision(source.root)
@@ -5679,11 +5690,13 @@ export async function superviseLive(
                 existsSync(checkpointPath(runDirectory(runtimeDir, args.task))) ||
                 readPauseState(runtimeDir, args.task) !== null
               const replacement = continuing
-                ? prepareDetachedEngineSource(
-                    taskControlDir(runtimeDir, args.task),
-                    source.origin,
-                    loaded,
-                    source.transportEnv
+                ? await waitForRemote(() =>
+                    prepareDetachedEngineSource(
+                      taskControlDir(runtimeDir, args.task),
+                      source.origin,
+                      loaded,
+                      source.transportEnv
+                    )
                   )
                 : null
               if (replacement) {
@@ -5708,6 +5721,7 @@ export async function superviseLive(
             }
           }
         : {}),
+      sourceWait: { signal: shutdown.signal },
       startupRateLimit: { readReset: readStartupRateLimitReset, signal: shutdown.signal },
       spawnChild: (retryingStartup): SupervisedChild => {
         if (!retryingStartup) by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined

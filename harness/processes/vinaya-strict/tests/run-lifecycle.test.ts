@@ -72,6 +72,10 @@ import {
   cleanEngineRevision,
   createChildReaper,
   currentEngineSource,
+  isRemoteUnreachable,
+  markRemoteTimeout,
+  SOURCE_RETRY_BOUND_MS,
+  SOURCE_RETRY_WAIT_MS,
   prepareDetachedEngineSource,
   ENGINE_REPLACE_EXIT,
   ENGINE_STARTUP_RATE_LIMIT_EXIT,
@@ -3243,5 +3247,136 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
     expect(() => recordEngineRestart(root, 71)).toThrow()
     expect(childCrashed({ code: null, signal: 'SIGKILL' })).toBe(true)
     expect(childCrashed({ code: 2, signal: null })).toBe(false)
+  })
+
+  describe('while the remote cannot be reached', () => {
+    const gitFailure = (stderr: string): Error => Object.assign(new Error(`Command failed: git\n${stderr}`), { stderr })
+    const unreachable = gitFailure(
+      "fatal: unable to access 'https://example.test/r.git/': SSL certificate problem: self-signed"
+    )
+
+    test('a failed name lookup, a refused connection, a certificate failure and a timed-out tip read are unreachable', () => {
+      for (const cause of [
+        'Could not resolve host: example.test',
+        'Failed to connect to example.test port 443 after 10 ms: Connection refused',
+        'SSL certificate problem: unable to get local issuer certificate'
+      ])
+        expect(isRemoteUnreachable(gitFailure(`fatal: unable to access 'https://example.test/r.git/': ${cause}`))).toBe(
+          true
+        )
+      for (const args of [['ls-remote'], ['-c', 'x=y', 'fetch']]) {
+        const timedOut = markRemoteTimeout(
+          Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+          args
+        )
+        expect(isRemoteUnreachable(timedOut)).toBe(true)
+      }
+    })
+
+    test('an access refusal, a missing repository, a dirty checkout and a timed-out local git command are not', () => {
+      for (const failure of [
+        gitFailure("fatal: unable to access 'https://example.test/r.git/': The requested URL returned error: 403"),
+        gitFailure("remote: Repository not found.\nfatal: repository 'https://example.test/r.git/' not found"),
+        gitFailure("fatal: Authentication failed for 'https://example.test/r.git/'"),
+        new Error('the Engine source checkout is dirty: "a.ts"'),
+        markRemoteTimeout(Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }), ['status'])
+      ])
+        expect(isRemoteUnreachable(failure)).toBe(false)
+      expect(isRemoteUnreachable('text')).toBe(false)
+    })
+
+    const replacing = () => {
+      const run = fake({
+        exits: [
+          { code: ENGINE_REPLACE_EXIT, signal: null },
+          { code: 0, signal: null }
+        ]
+      })
+      const slept: number[] = []
+      run.deps.sourceWait = {
+        sleep: async (ms) => {
+          slept.push(ms)
+        }
+      }
+      return { run, slept }
+    }
+
+    test('waits 30 seconds per try, then starts the next child with no restart spent', async () => {
+      const { run, slept } = replacing()
+      let reads = 0
+      run.deps.prepareChild = async (replace, waitForRemote) => {
+        if (!replace) return false
+        await waitForRemote(() => {
+          if (++reads <= 12) throw unreachable
+          return null
+        })
+        return true
+      }
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 0 })
+      expect(slept).toEqual(Array(12).fill(SOURCE_RETRY_WAIT_MS))
+      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(2)
+      expect(run.calls).not.toContain('record')
+      expect(run.calls.filter((call) => call.startsWith('say:the remote'))).toHaveLength(2)
+    })
+
+    test('stops at 30 minutes of waiting with the original reason', async () => {
+      const { run, slept } = replacing()
+      run.deps.prepareChild = async (replace, waitForRemote) => {
+        if (replace)
+          await waitForRemote(() => {
+            throw unreachable
+          })
+        return replace
+      }
+      const result = await superviseEngine(run.deps)
+      expect(result).toMatchObject({ outcome: 'refresh_failed', exitCode: 2, restarts: 0 })
+      expect(slept).toHaveLength(SOURCE_RETRY_BOUND_MS / SOURCE_RETRY_WAIT_MS)
+      expect(
+        run.calls.some(
+          (call) => call.includes('Engine source refresh failed') && call.includes('SSL certificate problem')
+        )
+      ).toBe(true)
+      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+    })
+
+    test('any other failure stops at once, with no wait', async () => {
+      const { run, slept } = replacing()
+      run.deps.prepareChild = async (replace, waitForRemote) => {
+        if (replace)
+          await waitForRemote(() => {
+            throw gitFailure(
+              "fatal: unable to access 'https://example.test/r.git/': The requested URL returned error: 403"
+            )
+          })
+        return replace
+      }
+      expect(await superviseEngine(run.deps)).toMatchObject({ outcome: 'refresh_failed', exitCode: 2 })
+      expect(slept).toEqual([])
+    })
+
+    test('a task cancel or a stop signal during the wait ends as cancelled, with no launch', async () => {
+      for (const mode of ['cancel', 'signal'] as const) {
+        let cancelled = false
+        const stop = new AbortController()
+        const run = fake({ exits: [{ code: ENGINE_REPLACE_EXIT, signal: null }], cancelled: () => cancelled })
+        run.deps.sourceWait = {
+          signal: stop.signal,
+          sleep: async () => {
+            if (mode === 'cancel') cancelled = true
+            else stop.abort()
+          }
+        }
+        run.deps.prepareChild = async (replace, waitForRemote) => {
+          if (replace)
+            await waitForRemote(() => {
+              throw unreachable
+            })
+          return replace
+        }
+        expect(await superviseEngine(run.deps)).toEqual({ outcome: 'cancelled', exitCode: 130, restarts: 0 })
+        expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+        expect(run.calls).not.toContain('record')
+      }
+    })
   })
 })
