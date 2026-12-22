@@ -109,8 +109,8 @@ rename succeeds for one only, and both adopt the one fresh record.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee; startRefused?: true } -->
 The eligibility decision reads one snapshot of the batch's tasks, their pull
 requests and their runs, and gives every task exactly one disposition: ready,
-running, waiting on a dependency, waiting on a conflict, waiting for capacity,
-paused, published, merged or cancelled. It reads no clock, file or network and
+running, stopped, waiting on a dependency, waiting on a conflict, waiting for
+capacity, paused, published, merged or cancelled. It reads no clock, file or network and
 launches nothing; the same snapshot always yields the same dispositions, listed
 in ascending task number.
 
@@ -149,7 +149,15 @@ verified for one judged head and no branch push was verified after the later of
 the two. A live Engine run in any other stage keeps its slot. A paused or published task holds no
 capacity slot, yet its open branch still blocks its Conflicts-with siblings.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:const inUse = tasks.filter((task) => settled.get(task.id)?.kind === 'running').length -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return kind === 'running' || kind === 'stopped' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'stopped' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.run.stopped) return task.pullRequest === 'open' ? { kind: 'running' } : { kind: 'stopped' } -->
+A task the batch dispatched whose run is unfinished and has no live process
+reads stopped. It holds its capacity slot and its conflicts as a running task
+does, and it never ends the batch. A stopped task with an open pull request
+reads and acts as it did before the stopped reading existed; a pause, a
+published round, a merge and a cancel outrank the stopped reading.
+
 Among the tasks that could start, the decision takes ascending task number
 until the free capacity is used, and a task that conflicts with one already
 taken waits on it. The rest wait for capacity.
@@ -257,6 +265,20 @@ batch's summary changes once, when it first reads paused, and the wait grows
 from then on as it does for any unchanged read. A start
 that succeeds removes the record, and so does a task that is merged, cancelled,
 running, published or paused by a loop.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const MAX_CONTINUATIONS = 3 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-record.ts contains:return runPath(runtimeDir, scope, { area: 'control', file: `continuations-${taskId}.json` }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (refusal.issueOnly) return issueChanged -->
+A task whose run ended with no live process three times after the batch started
+it again takes the same held refusal on the next such end, so a person sees it:
+the status shows it paused for the Principal with its reason, one comment is on
+the task's Issue and one question is recorded. The count of starts is kept in
+`control/continuations-<task>.json`, beside the dispatch claim, so a restarted
+batch process keeps it. This hold is released only by a change of the task's
+Issue, or by a live run of the task that a person started; a new commit on the
+default branch or a change of the checkout releases nothing, and the comment says
+so. A release sets the count to zero. A start the handler refuses is held as any
+refused start and is not counted.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!startRefusalInputsChanged(refusal, refusal.inputs, current)) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const commentPending = refusal.commentUrl !== undefined && refusal.commentCreatedAt === undefined -->
@@ -377,9 +399,9 @@ at a time. Under the lock the dispatch reads this host's run records again and
 launches nothing when a run is already there.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const BATCH_EXIT = { merged: 0, failed: 1, paused: 3, cancelled: 4 } as const -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (kinds.some((kind) => kind === 'ready' || kind === 'running' || kind === 'published')) return null -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (kinds.some((kind) => kind === 'ready' || kind === 'running' || kind === 'stopped' || kind === 'published')) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (decisions.some(({ disposition }) => disposition.kind === 'paused' && disposition.startRefused)) return null -->
-The batch ends when no task is ready, running, published or paused on a held start
+The batch ends when no task is ready, running, stopped, published or paused on a held start
 refusal. It exits 0 when
 every task is merged, 3 when any task is paused (a task waiting behind a paused
 sibling counts), and 4 when none is paused and any is cancelled. A batch that
@@ -531,16 +553,29 @@ a person starts `batch run` again, with `--background` to run it detached once m
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function reconcileRun( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(task, batch, deps, dispatchedHere) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (launched(task, batch)) return { run: live, found: 'its launched process is alive' } -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (inFlight(task)) return { run: live, found: 'its Engine run is in flight' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (inFlight(task)) return { run: { ...live, driverLive: false, stopped: true }, found: STOPPED_FOUND } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const STOPPED_WAIT_MS = 10 * 60 * 1000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const stoppedDue = () => -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return named && claimLaunchIsAlive(record, isDriverPidAlive, getProcessSnapshot) -->
 The first tick reads every task from the code host and this host's run records
 before it dispatches or merges anything. For a task an earlier dispatch of this
 batch claimed, a missing driver lock never reads as a dead run: the task reads
 running while a process one of its start claims launched is alive by the
-claim's own identity check, whatever the claim's age, and while its Engine run
-is in flight. A start claim within its confirm window and a live driver already
-read running. Where nothing decides whether a run may still be alive, the batch
-waits and never starts.
+claim's own identity check, whatever the claim's age, while its driver lock or a
+recorded background controller names a live process. A start claim within its
+confirm window and a live driver already read running. When its Engine run is
+unfinished and none of those is alive, the task reads stopped, never running.
+
+The batch waits for a stopped task: it adds up the waits its own loop makes, never
+clock time, so a computer asleep for a night counts for nothing. After ten
+minutes of that waiting, with no live process of the run seen, it starts the task
+again through its normal start, once, under the dispatch lock, reading the
+liveness records again there. A live driver, recorded controller or launched
+process found then refuses the start, and a run that shows one earlier reads
+running again and starts nothing. The end of the ten minutes brings the next
+read of the code host forward. A task with an open pull request is never started
+this way. The count of waits starts again when the batch process is replaced;
+the count of starts does not (see A refused start).
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!forgeJustRead && readDispatchClaim(deps.runtimeDir, scope, task.id) !== null) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:for (const [id, found] of reconciled) log(`restart: task ${id} was dispatched earlier; ${found}`) -->
@@ -588,7 +623,8 @@ runs on (the batch's own until the task starts, so a task whose Issue names
 another agent shows the batch's until it starts; `default` when the agent's own
 configured default applies), its disposition, its reason when known, and the
 Principal or Operator when a pause needs someone to act; a start the batch holds
-for a change shows as paused for the Principal with the refusal as its reason. Use `--json` to read
+for a change shows as paused for the Principal with the refusal as its reason, and a
+task whose run ended with no live process shows as stopped with that reason. Use `--json` to read
 the same rows as an array. A live batch uses the
 controller's snapshot of local runs and the code host. A completed batch
 uses the saved outcomes.
@@ -625,6 +661,10 @@ queued again, and a reading taken before the delivered one never replaces it.
 A recorded merge survives stale observations. Restart also checks the batch's
 start claims for launches whose event was never saved, including a worker that
 paused, or whose driver started, after its start claim was accepted.
+The batch's own log names, for each stopped task, what was found, when the batch
+continues it, and each continuation with its number out of three. The stopped
+reading is no event on the Log and asks nobody anything until the bound is
+reached.
 The completion event carries each task's outcome, its ruling count, and batch
 wall time. It is written once, when every task is merged or cancelled; a
 cancelled exit with a dependant still waiting writes no completion.

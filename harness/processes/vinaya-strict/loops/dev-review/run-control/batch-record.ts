@@ -360,7 +360,9 @@ const startRefusalSchema = z.object({
   /** When the code host created that comment, read back once; the Issue update time it causes is no change. */
   commentCreatedAt: z.string().datetime().optional(),
   /** When the batch recorded the question to a person for this refusal. */
-  askedAt: z.string().datetime().optional()
+  askedAt: z.string().datetime().optional(),
+  /** Set on the hold a stopped task takes once its continuations ran out: only a change of the Issue releases it. */
+  issueOnly: z.literal(true).optional()
 })
 
 /** The durable note that a task's start was refused, and what must pass or change before it starts again. */
@@ -422,6 +424,67 @@ export function noteStartRefusal(
   if (!held) return null
   const { version: _version, ...rest } = held
   return recordStartRefusal(runtimeDir, scope, { ...rest, ...note })
+}
+
+const stopContinuationsSchema = z.object({
+  version: z.literal(1),
+  task: z.string(),
+  /** The starts the start handler answered as started for a run that ended with no process left. */
+  count: z.number().int().nonnegative(),
+  lastStartedAt: z.string().datetime()
+})
+
+/** `<batch directory>/control/continuations-<task>.json`, beside the task's dispatch claim. */
+export function stopContinuationsPath(runtimeDir: string, scope: BatchScope, taskId: string): string {
+  requireSafeTask(taskId)
+  return runPath(runtimeDir, scope, { area: 'control', file: `continuations-${taskId}.json` })
+}
+
+/** How many times the batch started the task again after its run ended with no process left; zero when none or unreadable. */
+export function readStopContinuations(runtimeDir: string, scope: BatchScope, taskId: string): number {
+  try {
+    const text = readFileSync(stopContinuationsPath(runtimeDir, scope, taskId), 'utf8')
+    return stopContinuationsSchema.parse(JSON.parse(text)).count
+  } catch {
+    return 0
+  }
+}
+
+/** Count one more start of a stopped task, written whole or not at all. Returns the new count. */
+export function recordStopContinuation(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  at: Date = new Date()
+): number {
+  const record = stopContinuationsSchema.parse({
+    version: 1,
+    task: taskId,
+    count: readStopContinuations(runtimeDir, scope, taskId) + 1,
+    lastStartedAt: at.toISOString()
+  })
+  const path = stopContinuationsPath(runtimeDir, scope, taskId)
+  const temporary = `${path}.${randomUUID()}`
+  if (!exclusiveCreateFile(temporary, `${JSON.stringify(record, null, 2)}\n`, runtimeDir).created) {
+    throw new Error(`The continuation count for task ${taskId} could not be written.`)
+  }
+  try {
+    renameSync(temporary, path)
+  } catch (error) {
+    unlinkSync(temporary)
+    throw error
+  }
+  syncDirectory(dirname(path))
+  return record.count
+}
+
+/** Set a task's count of continuations to zero. A task with none is left as it is. */
+export function clearStopContinuations(runtimeDir: string, scope: BatchScope, taskId: string): void {
+  try {
+    unlinkSync(stopContinuationsPath(runtimeDir, scope, taskId))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
 }
 
 /** Remove a task's refusal. A task with none is left as it is. */
