@@ -15,6 +15,13 @@
  *
  * Deliberately minimal — exactly three assertion kinds. This is a pin
  * format, not a DSL; resist adding more.
+ *
+ * Two bullet forms read as one pin: the colon form `- <path> <kind>: <value>`
+ * and the form a rendered brief shows, `` - `<path>` <kind> `<value>` `` (no
+ * colon; path and value both wrapped in backticks). In either form one pair of
+ * backticks wrapping the whole path, and one pair wrapping the whole value, is
+ * set aside; backticks inside a value stay. `checkPremises` never strips: it
+ * compares what the parser hands it, byte for byte.
  */
 
 import { createHash } from 'node:crypto'
@@ -49,11 +56,35 @@ function isPremiseHeader(line: string): boolean {
   return /^premise\s*:?$/i.test(stripped)
 }
 
-/** Matches one bullet line: `- <path> <kind>: <value>`. */
+/** Colon form: `- <path> <kind>: <value>`. */
 const PREMISE_LINE = /^[-*]\s*(\S+)\s+(contains|absent|sha256)\s*:\s*(.+)$/i
+/** Brief form: `` - `<path>` <kind> `<value>` `` — no colon, path and value both in backticks. */
+const PREMISE_LINE_BRIEF = /^[-*]\s*`([^`]+)`\s+(contains|absent|sha256)\s+`(.+)`$/i
+
+/** Sets aside one pair of backticks wrapping the whole string; a string with nothing but backticks inside stays as written. */
+function unwrapBackticks(s: string): string {
+  if (s.length >= 3 && s.startsWith('`') && s.endsWith('`')) {
+    const inner = s.slice(1, -1)
+    if (/[^`]/.test(inner)) return inner
+  }
+  return s
+}
+
+/** One bullet line read as a pin, or `null` when it matches neither form. */
+function parsePremiseLine(line: string): PremiseAssertion | null {
+  const colon = line.match(PREMISE_LINE)
+  const brief = colon ? null : line.match(PREMISE_LINE_BRIEF)
+  const m = colon ?? brief
+  if (!m) return null
+  const kind = (m[2] as string).toLowerCase()
+  if (!ASSERTION_KINDS.has(kind)) return null
+  const path = unwrapBackticks(m[1] as string)
+  const value = brief ? (m[3] as string).trim() : unwrapBackticks((m[3] as string).trim())
+  return { kind, path, value } as PremiseAssertion
+}
 
 /**
- * Parse every `- <path> <kind>: <value>` bullet under the `Premise:` header.
+ * Parse every bullet (either form, see the module comment) under the `Premise:` header.
  * Malformed bullets (wrong kind, missing colon) are silently skipped — this
  * mirrors `parsePremiseBlock`'s sibling parsers' presence-only philosophy;
  * the caller decides whether zero assertions is itself a failure
@@ -79,12 +110,9 @@ export function parsePremiseBlock(prBody: string): PremiseAssertion[] {
       continue
     }
     if (line === '') break
-    const m = line.match(PREMISE_LINE)
-    if (!m) break
-    const [, path, kindRaw, value] = m
-    const kind = (kindRaw as string).toLowerCase()
-    if (!ASSERTION_KINDS.has(kind)) continue
-    assertions.push({ kind, path: path as string, value: (value as string).trim() } as PremiseAssertion)
+    const pin = parsePremiseLine(line)
+    if (!pin) break
+    assertions.push(pin)
   }
 
   return assertions
@@ -130,7 +158,7 @@ export function premiseBlockText(prBody: string): string | null {
       endIdxExclusive = i
       break
     }
-    if (!PREMISE_LINE.test(line)) {
+    if (!parsePremiseLine(line)) {
       endIdxExclusive = i
       break
     }
