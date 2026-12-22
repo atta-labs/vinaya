@@ -31,8 +31,9 @@
 // `.claude/commands/vinaya.md` this way, silently, forever, since nothing
 // ever told it to re-run `init`).
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
 import { DOC_OWNERS_PATH } from '@harness/workflow/tools/doc-owners'
 import {
   buildInitOps,
@@ -70,7 +71,8 @@ import {
   readCoreHooksPath,
   type RepoInfo,
   resolveHookDir,
-  setCoreHooksPath
+  setCoreHooksPath,
+  unsetCoreHooksPath
 } from '@harness/kernel/connectors/git/detect.js'
 import {
   appendBlock,
@@ -94,6 +96,7 @@ import {
   writeFileWithDirs
 } from '@harness/kernel/gates/ops.js'
 import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
+import type { Finding } from './doctor.js'
 
 export type UpgradeDeps = {
   detectRepo: () => Promise<RepoInfo | null>
@@ -101,6 +104,12 @@ export type UpgradeDeps = {
   readHooksPath: (repoRoot: string) => Promise<string | null>
   setHooksPath: (repoRoot: string, dir: string) => Promise<void>
   confirm: (question: string) => Promise<boolean>
+  /** Removes the hooks path setting. Omitted, the real git setting is unset. */
+  unsetHooksPath?: (repoRoot: string) => Promise<void>
+  /** The repository's own git folder, where the saved copy lives. Omitted, git is asked. */
+  gitDir?: (repoRoot: string) => string
+  /** The findings about the installation, read before and after the writes. Omitted, doctor's local findings. */
+  readFindings?: (repo: RepoInfo) => Promise<Finding[]>
 }
 
 function realDeps(): UpgradeDeps {
@@ -109,6 +118,7 @@ function realDeps(): UpgradeDeps {
     hookDirFor: resolveHookDir,
     readHooksPath: readCoreHooksPath,
     setHooksPath: setCoreHooksPath,
+    unsetHooksPath: unsetCoreHooksPath,
     confirm: async (q) => {
       const yes = await promptYesNo(q, false)
       closeStdin()
@@ -929,6 +939,250 @@ export function regenerateManagedFiles(scratchRoot: string): ManagedWritesResult
 }
 
 // ---------------------------------------------------------------------------
+// The saved copy — what an upgrade keeps so it can put the installation back.
+//
+// Before the first write, every file the upgrade will write or remove is saved
+// (its bytes and mode, or the fact that it did not exist) together with the
+// hooks path setting, in a folder inside the repository's git folder. The copy
+// is marked complete only once its last file is on disk, so a copy without the
+// mark belongs to a run that stopped before changing anything. A copy with the
+// mark and no run still going is an interrupted upgrade.
+// ---------------------------------------------------------------------------
+const SAVED_FOLDER = 'vinaya-upgrade-saved'
+const SAVED_STATE_FILE = 'state.json'
+const SAVED_COMPLETE_FILE = 'complete'
+
+type SavedEntry = {
+  /** absolute path the writer uses */
+  abs: string
+  /** how the path reads in messages */
+  label: string
+  existed: boolean
+  mode: number | null
+  /** the file under `files/` holding the bytes, when the file existed */
+  blob: string | null
+}
+type SavedState = { entries: SavedEntry[]; hooksPath: string | null }
+
+function realGitDir(repoRoot: string): string {
+  try {
+    const dir = execFileSync('git', ['-C', repoRoot, 'rev-parse', '--absolute-git-dir'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+    if (dir !== '') return isAbsolute(dir) ? dir : join(repoRoot, dir)
+  } catch {
+    // git cannot answer — fall back to the folder a plain checkout has.
+  }
+  return join(repoRoot, '.git')
+}
+
+/** Every file this upgrade will write or remove, as the writers resolve each path. */
+function plannedWrites(plan: UpgradePlan, repoRoot: string): Array<{ abs: string; label: string }> {
+  const writes = new Map<string, string>()
+  const add = (abs: string | null, label: string) => {
+    if (abs !== null && !writes.has(abs)) writes.set(abs, label)
+  }
+  // The configuration file is rewritten last, whatever else changes.
+  add(join(repoRoot, CONFIG_PATH), CONFIG_PATH)
+  for (const e of plan.entries) {
+    if (e.kind === 'create-file') {
+      if (e.action === 'regenerate' || e.action === 'recreate') add(join(repoRoot, e.op.path), e.op.path)
+    } else if (e.kind === 'hook-merge') {
+      if (e.classification.action === 'create' || e.classification.action === 'merge')
+        add(join(repoRoot, e.op.path), e.op.path)
+    } else if (e.action === 'recreate-host' || e.action === 'recreate-append' || e.action === 'regenerate-block') {
+      add(resolveManagedBlockPath(repoRoot, e.op.path), e.op.path)
+    }
+  }
+  for (const f of plan.staleFiles) if (f.present) add(containedAbs(repoRoot, f.path), f.path)
+  for (const s of plan.routing.strips) if (s.present) add(resolveManagedBlockPath(repoRoot, s.path), s.path)
+  return [...writes].map(([abs, label]) => ({ abs, label }))
+}
+
+/** Saves the files and the hooks path, then marks the copy complete. Returns the folder it wrote. */
+function saveBeforeWrites(
+  gitDir: string,
+  writes: Array<{ abs: string; label: string }>,
+  hooksPath: string | null
+): string {
+  const folder = join(gitDir, SAVED_FOLDER)
+  rmSync(folder, { recursive: true, force: true })
+  mkdirSync(join(folder, 'files'), { recursive: true })
+  const entries: SavedEntry[] = writes.map((w, i) => {
+    if (!existsSync(w.abs)) return { abs: w.abs, label: w.label, existed: false, mode: null, blob: null }
+    const blob = String(i)
+    writeFileSync(join(folder, 'files', blob), readFileSync(w.abs))
+    return { abs: w.abs, label: w.label, existed: true, mode: statSync(w.abs).mode & 0o7777, blob }
+  })
+  const state: SavedState = { entries, hooksPath }
+  writeFileSync(join(folder, SAVED_STATE_FILE), `${JSON.stringify(state, null, 2)}\n`, 'utf-8')
+  // Last: only now does the copy describe a state that can be put back.
+  writeFileSync(join(folder, SAVED_COMPLETE_FILE), 'complete\n', 'utf-8')
+  return folder
+}
+
+function removeSaved(gitDir: string, gitDirExisted: boolean): void {
+  rmSync(join(gitDir, SAVED_FOLDER), { recursive: true, force: true })
+  // A folder this run had to create only to hold the copy goes with it.
+  if (!gitDirExisted) {
+    try {
+      rmdirSync(gitDir)
+    } catch {
+      // not empty — leave it.
+    }
+  }
+}
+
+function readSaved(folder: string): SavedState | null {
+  try {
+    const parsed = JSON.parse(readFileSync(join(folder, SAVED_STATE_FILE), 'utf-8')) as SavedState
+    return Array.isArray(parsed.entries) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/** The labels of the saved files whose present state differs from the saved one. */
+function differingFromSaved(folder: string, state: SavedState): string[] {
+  const out: string[] = []
+  for (const e of state.entries) {
+    if (!e.existed) {
+      if (existsSync(e.abs)) out.push(e.label)
+      continue
+    }
+    if (!existsSync(e.abs)) {
+      out.push(e.label)
+      continue
+    }
+    const same =
+      readFileSync(e.abs).equals(readFileSync(join(folder, 'files', e.blob ?? ''))) &&
+      (statSync(e.abs).mode & 0o7777) === e.mode
+    if (!same) out.push(e.label)
+  }
+  return out
+}
+
+/** Puts every saved file and the hooks path back. Throws when any of it cannot be put back. */
+async function restoreSaved(folder: string, state: SavedState, repoRoot: string, deps: UpgradeDeps): Promise<void> {
+  const failures: string[] = []
+  for (const e of state.entries) {
+    try {
+      if (!e.existed) {
+        rmSync(e.abs, { force: true })
+        continue
+      }
+      mkdirSync(dirname(e.abs), { recursive: true })
+      writeFileSync(e.abs, readFileSync(join(folder, 'files', e.blob ?? '')))
+      if (e.mode !== null) chmodSync(e.abs, e.mode)
+    } catch (err) {
+      failures.push(`${e.label}: ${(err as Error).message}`)
+    }
+  }
+  try {
+    const now = await deps.readHooksPath(repoRoot)
+    if (now !== state.hooksPath) {
+      if (state.hooksPath === null) await (deps.unsetHooksPath ?? unsetCoreHooksPath)(repoRoot)
+      else await deps.setHooksPath(repoRoot, state.hooksPath)
+    }
+  } catch (err) {
+    failures.push(`core.hooksPath: ${(err as Error).message}`)
+  }
+  if (failures.length > 0) throw new Error(failures.join('; '))
+}
+
+/**
+ * Finishes what an earlier, interrupted upgrade left. Returns an exit code when this run must stop, `null` when it
+ * may go on to plan.
+ */
+async function settleInterrupted(
+  repo: RepoInfo,
+  gitDir: string,
+  flagsIn: Flags,
+  deps: UpgradeDeps
+): Promise<number | null> {
+  const folder = join(gitDir, SAVED_FOLDER)
+  if (!existsSync(folder)) return null
+
+  if (!existsSync(join(folder, SAVED_COMPLETE_FILE))) {
+    // The copy was never completed, so no file had changed yet.
+    if (flagsIn.dryRun) {
+      process.stdout.write(
+        'An earlier upgrade stopped before it changed any file; its unfinished saved copy is left as is by --dry-run.\n'
+      )
+      return null
+    }
+    rmSync(folder, { recursive: true, force: true })
+    process.stdout.write(
+      'An earlier upgrade stopped before it changed any file; its unfinished saved copy was discarded.\n'
+    )
+    return null
+  }
+
+  const state = readSaved(folder)
+  if (!state) {
+    process.stderr.write(
+      `Error: an earlier upgrade was interrupted and its saved copy at ${folder} cannot be read. Nothing was changed.\n`
+    )
+    return 1
+  }
+  const differing = differingFromSaved(folder, state)
+  const hooksNow = await deps.readHooksPath(repo.repoRoot)
+  if (hooksNow !== state.hooksPath) differing.push('core.hooksPath')
+
+  process.stdout.write('An earlier `vinaya upgrade` was interrupted before it finished.\n')
+  if (differing.length === 0) {
+    process.stdout.write('Every file it saved is already as it was; nothing needs restoring.\n')
+  } else {
+    process.stdout.write(
+      'Restoring puts these back as they were before that upgrade, writing over their present content:\n'
+    )
+    for (const label of differing) process.stdout.write(`  ~ ${label}\n`)
+  }
+  if (flagsIn.dryRun) {
+    process.stdout.write('\n--dry-run: nothing was written. Run `vinaya upgrade` to restore.\n')
+    return 0
+  }
+  if (differing.length > 0 && !flagsIn.yes) {
+    const ok = await deps.confirm('Restore the files saved before the interrupted upgrade?')
+    if (!ok) {
+      process.stdout.write('Aborted. Nothing was written; the saved copy is kept.\n')
+      return 1
+    }
+  }
+  try {
+    await restoreSaved(folder, state, repo.repoRoot, deps)
+  } catch (err) {
+    process.stderr.write(
+      `Error: the restore failed — ${(err as Error).message}\nThe saved copy is kept at ${folder}.\n`
+    )
+    return 1
+  }
+  rmSync(folder, { recursive: true, force: true })
+  process.stdout.write('Restored. Continuing with a fresh upgrade.\n\n')
+  return null
+}
+
+const findingKey = (f: Finding): string => `${f.check}\u0000${f.severity}\u0000${f.message}`
+
+/** The warnings and errors present after the writes beyond those present before, counting repeats. */
+export function newFindings(before: readonly Finding[], after: readonly Finding[]): Finding[] {
+  const seen = new Map<string, number>()
+  for (const f of before) seen.set(findingKey(f), (seen.get(findingKey(f)) ?? 0) + 1)
+  const added: Finding[] = []
+  for (const f of after) {
+    const key = findingKey(f)
+    const left = seen.get(key) ?? 0
+    if (left > 0) {
+      seen.set(key, left - 1)
+      continue
+    }
+    if (f.severity === 'warn' || f.severity === 'error') added.push(f)
+  }
+  return added
+}
+
+// ---------------------------------------------------------------------------
 // vinaya upgrade
 // ---------------------------------------------------------------------------
 export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<number> {
@@ -939,6 +1193,11 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
     console.error('Error: not a git repository. Run `vinaya upgrade` from inside your repo.')
     return 1
   }
+
+  // An earlier run that stopped half way is settled before anything is planned.
+  const gitDir = (deps.gitDir ?? realGitDir)(repo.repoRoot)
+  const interrupted = await settleInterrupted(repo, gitDir, { dryRun, yes }, deps)
+  if (interrupted !== null) return interrupted
 
   const read = readManifest(repo.repoRoot)
   if (read.kind === 'missing' || read.kind === 'not-initialized') {
@@ -1050,6 +1309,17 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
     }
   }
 
+  // Read what is already wrong, then keep a copy of everything about to change.
+  const readFindings =
+    deps.readFindings ?? (async (r: RepoInfo) => (await import('./doctor.js')).readLocalFindings(r, deps))
+  const before = await readFindings(repo)
+  const gitDirExisted = existsSync(gitDir)
+  const savedFolder = saveBeforeWrites(
+    gitDir,
+    plannedWrites(plan, repo.repoRoot),
+    await deps.readHooksPath(repo.repoRoot)
+  )
+
   applyUpgrade(plan, repo.repoRoot)
   // Arm AFTER the tracked hooks are on disk — never route git at nothing.
   if (routing.arm) await deps.setHooksPath(repo.repoRoot, TRACKED_HOOK_DIR)
@@ -1058,6 +1328,26 @@ export async function runUpgrade(args: string[], deps: UpgradeDeps): Promise<num
     withClaudeStopHookRecorded(withoutStaleFiles(planManifest, plan), plan),
     ringsMigration
   )
+
+  const added = newFindings(before, await readFindings(repo))
+  if (added.length > 0) {
+    process.stderr.write('Error: this upgrade added findings to the installation, so it was undone:\n')
+    for (const f of added) process.stderr.write(`  ${f.severity === 'error' ? '✖' : '⚠'} [${f.check}] ${f.message}\n`)
+    const saved = readSaved(savedFolder)
+    try {
+      if (!saved) throw new Error('the saved copy cannot be read')
+      await restoreSaved(savedFolder, saved, repo.repoRoot, deps)
+    } catch (err) {
+      process.stderr.write(
+        `Error: the restore failed — ${(err as Error).message}\nThe saved copy is kept at ${savedFolder}; run \`vinaya upgrade\` to restore from it.\n`
+      )
+      return 1
+    }
+    removeSaved(gitDir, gitDirExisted)
+    process.stderr.write('Every file and the hooks path are back as they were before the upgrade.\n')
+    return 1
+  }
+  removeSaved(gitDir, gitDirExisted)
 
   process.stdout.write('\nVinaya upgraded.\n')
   if (ringsMigration) {
@@ -1110,5 +1400,5 @@ export async function upgradeCommand(args: string[]): Promise<void> {
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  upgrade: { date: '2026-09-08', callsToday: 27, retiresVia: 'sharedCommandShell' }
+  upgrade: { date: '2026-09-08', callsToday: 28, retiresVia: 'sharedCommandShell' }
 }

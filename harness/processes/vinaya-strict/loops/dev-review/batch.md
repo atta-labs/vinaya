@@ -11,6 +11,16 @@ Dispatch). Pass `--model` and `--effort` to record those choices; they reach
 every task run the batch starts, except that a task whose Issue names an agent
 runs as described under Agent and model per task.
 
+Add `--background` to start the batch in its own session, with no parent in the
+terminal or app that ran the command, so ending that terminal or app ends
+neither the batch nor its task runs. The command returns once the batch process
+has recorded itself and prints its process id, its log file, the command that
+follows the log (`tail -f <log file>`) and the command that stops the batch
+(`kill <process id>`). A batch that ends before it is running makes the command
+print what the batch wrote and exit non-zero, a plan that does not validate
+included. The log file is private to the user and lives in the batch's runtime
+folder.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const DEFAULT_BATCH_CAPACITY = 1 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:maxCapacity: loaded.config?.batch?.maxCapacity -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:loadConfigChecked('repo-local') -->
@@ -60,6 +70,18 @@ concurrent starts agree on which batch owns the tranche.
 A recorded batch holds the tranche's live slot. A repeat with the same tranche,
 agent, model, effort and effective capacity returns that record unchanged.
 Different options are refused with the live batch ID.
+
+The running batch also records its process beside the batch record, in
+`<runtimeDir>/batches/<owner>/<repo>/<tranche>/control/batch-process.json`: the
+first process, which is the one to stop, the current one, each with the start
+time and command it was captured with, and the log file when the batch runs in
+the background. The record is created exclusively before the first tick and
+removed when the batch ends. While either process it names is alive by that
+identity, a second `--background` start prints the same process id and log file
+and starts nothing, and a second start in the foreground is refused naming both.
+A start whose own parent is the recorded current process is the move onto new
+loop source and takes the current place. A record whose two processes are gone,
+as after a signal or a reboot, is taken over by the next start.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:const completed = held && completion && completion.batchId === held.id ? held : null -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:if (noOpenTask && completed && findings.length === 0) return completed -->
@@ -523,6 +545,11 @@ Starting `batch run` for a tranche whose batch record is live continues that
 batch. A record that does not parse refuses the start with the record's path,
 and nothing is read from the code host and nothing is started.
 
+Stopping the first process with `kill <process id>` ends the batch, also after
+it moved onto new loop source, and leaves its task runs running; the next start of
+the same batch is accepted and adopts them. A reboot ends the batch process:
+a person starts `batch run` again, with `--background` to run it detached once more.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function reconcileRun( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const found = reconcileRun(task, batch, deps, dispatchedHere) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (launched(task, batch)) return { run: live, found: 'its launched process is alive' } -->
@@ -575,7 +602,8 @@ existing batch record and adopts the tasks already dispatched, so it starts no
 task a second time and merges no pull request a second time. The old process
 waits for it and exits with its exit code. The code host backoff and the
 exited-run grace restart from zero in the new process. The new process is
-passed the remote's address, so it moves onto newer source the same way.
+passed the remote's address, so it moves onto newer source the same way. A batch
+started in the background keeps writing to its one log file after a move.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:`loop source not moved: ${error instanceof Error ? error.message : String(error)}; the batch stays on revision ${running} and tries again after the next tick` -->
 When the new tip cannot be prepared (the read of the tip fails, the private
