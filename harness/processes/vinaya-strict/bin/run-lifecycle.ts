@@ -1759,26 +1759,76 @@ function sourceBaseEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
 }
 
+/** Marks a git failure whose tip read or fetch hit its time limit: no `unable to access` line, only the timeout. */
+const REMOTE_TIMEOUT = Symbol('engine-source-remote-timeout')
+
 function engineGit(root: string, transportEnv: NodeJS.ProcessEnv, ...args: string[]): string {
-  return execFileSync(
-    'git',
-    ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false', ...args],
-    {
-      cwd: root,
-      env: {
-        ...transportEnv,
-        GIT_CONFIG_GLOBAL: '/dev/null',
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_TERMINAL_PROMPT: '0',
-        GIT_NO_REPLACE_OBJECTS: '1',
-        GIT_OPTIONAL_LOCKS: '0'
-      },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 120_000
-    }
-  ).trim()
+  try {
+    return execFileSync(
+      'git',
+      ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false', ...args],
+      {
+        cwd: root,
+        env: {
+          ...transportEnv,
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_NO_REPLACE_OBJECTS: '1',
+          GIT_OPTIONAL_LOCKS: '0'
+        },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 120_000
+      }
+    ).trim()
+  } catch (error) {
+    throw markRemoteTimeout(error, args)
+  }
 }
+
+/**
+ * Marks a git failure that hit its time limit while it read the remote's tip or fetched from it. Only those two
+ * commands talk to the remote; a local git command that times out is not a network failure.
+ */
+export function markRemoteTimeout(error: unknown, args: readonly string[]): unknown {
+  const failure = error as NodeJS.ErrnoException | null
+  if (failure?.code === 'ETIMEDOUT' && (args.includes('ls-remote') || args.includes('fetch')))
+    (failure as unknown as Record<symbol, boolean>)[REMOTE_TIMEOUT] = true
+  return error
+}
+
+/**
+ * True when git could not reach the remote: the failure carries git's own `fatal: unable to access` line (a
+ * connection, name or certificate failure) whose cause is not an answer the remote sent, or the tip read or the
+ * fetch hit its time limit. An access refusal, a missing repository and every local failure are not.
+ */
+export function isRemoteUnreachable(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  if ((error as Record<symbol, unknown>)[REMOTE_TIMEOUT] === true) return true
+  const { stderr, message } = error as { stderr?: unknown; message?: unknown }
+  const text =
+    typeof stderr === 'string' ? stderr : Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(message ?? '')
+  for (const line of text.split('\n')) {
+    const cause = /fatal: unable to access '.*': (.*)$/.exec(line.trim())?.[1]
+    if (cause !== undefined && !cause.startsWith('The requested URL returned error')) return true
+  }
+  return false
+}
+
+/** The wait between two tries of the source copy while the remote cannot be reached, and the most one run waits. */
+export const SOURCE_RETRY_WAIT_MS = 30_000
+export const SOURCE_RETRY_BOUND_MS = 1_800_000
+
+/** Thrown inside the supervisor's wait for the remote when a cancel or a stop signal arrives. */
+export class EngineSourceWaitCancelled extends Error {
+  constructor() {
+    super('the wait for the remote was cancelled')
+  }
+}
+
+/** Runs one source read with the supervisor's bounded, cancellable wait for the remote. */
+export type EngineSourceWait = <T>(read: () => T) => Promise<T>
 
 const DIRTY_PATHS_NAMED = 5
 
@@ -2102,7 +2152,14 @@ export interface SuperviseDeps {
   /** Launches one fresh child with the run's own arguments; may throw. */
   spawnChild: (retryingStartup: boolean) => SupervisedChild
   /** Checks the trusted source and prepares a fresh child before a continuation can run. */
-  prepareChild?: (replacing: boolean) => boolean | Promise<boolean>
+  prepareChild?: (replacing: boolean, waitForRemote: EngineSourceWait) => boolean | Promise<boolean>
+  /** The wait while the remote cannot be reached; absent, an abort-free wait with the default bounds. */
+  sourceWait?: {
+    signal?: AbortSignal
+    sleep?: typeof abortableSleep
+    waitMs?: number
+    boundMs?: number
+  }
   startupRateLimit?: {
     readReset: (signal: AbortSignal) => number | null | Promise<number | null>
     signal: AbortSignal
@@ -2193,11 +2250,42 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
     }
     return { outcome, exitCode, restarts }
   }
+  // Only the source copy is read again while the remote cannot be reached; the waits the loop itself makes are
+  // added up, not the clock time.
+  const waitForRemote: EngineSourceWait = async (read) => {
+    const config = deps.sourceWait
+    const signal = config?.signal ?? new AbortController().signal
+    const sleep = config?.sleep ?? abortableSleep
+    const waitMs = config?.waitMs ?? SOURCE_RETRY_WAIT_MS
+    const boundMs = config?.boundMs ?? SOURCE_RETRY_BOUND_MS
+    let waited = 0
+    let waiting = false
+    for (;;) {
+      try {
+        const value = read()
+        if (waiting) deps.narrate(`the remote answered again after ${Math.round(waited / 1000)} seconds of waiting`)
+        return value
+      } catch (error) {
+        if (!isRemoteUnreachable(error) || waited >= boundMs) throw error
+        if (signal.aborted || deps.cancelled()) throw new EngineSourceWaitCancelled()
+        if (!waiting) {
+          waiting = true
+          deps.narrate(
+            `the remote cannot be reached; trying again every ${Math.round(waitMs / 1000)} seconds for up to ${Math.round(boundMs / 60_000)} minutes`
+          )
+        }
+        await sleep(waitMs, signal)
+        waited += waitMs
+        if (signal.aborted || deps.cancelled()) throw new EngineSourceWaitCancelled()
+      }
+    }
+  }
   const prepare = async (): Promise<SuperviseResult | null> => {
     try {
-      if (deps.prepareChild) replacing = (await deps.prepareChild(replacing)) || replacing
+      if (deps.prepareChild) replacing = (await deps.prepareChild(replacing, waitForRemote)) || replacing
       return null
     } catch (error) {
+      if (error instanceof EngineSourceWaitCancelled) return stop('cancelled', 130)
       return stop(
         'refresh_failed',
         2,

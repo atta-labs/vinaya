@@ -31,6 +31,7 @@ import {
 } from '@harness/kernel/log/outside-log.js'
 import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
 import {
+  describeUsageLimitPause,
   isGitHubConnectionFailure,
   isGitHubRateLimitError,
   rateLimitWaitMs
@@ -551,6 +552,18 @@ function hasRunOnThisHost(run: BatchRunReading): boolean {
   return run.recorded || run.driverLive || run.publishedRound !== null || run.pause !== null
 }
 
+/**
+ * Whether the run's pause is an infrastructure pause that needs no person: its disposition is resolved as resume, or
+ * resumes by itself, and a usage limit still waiting for its reset is not that. A live driver reading is never one.
+ */
+function resumesWithoutPerson(run: BatchRunReading): boolean {
+  const pause = run.pause
+  if (pause === null || run.driverLive || run.publishedRound !== null) return false
+  if (pause.reason !== 'infrastructure') return false
+  if (pause.disposition === 'resolved_resume') return true
+  return pause.disposition === 'self_resuming' && describeUsageLimitPause(pause.detail) === null
+}
+
 /** Whether a process one of the task's start claims launched is still alive, whatever the claim's age. */
 export function launchedProcessAliveOnThisHost(
   task: BatchTask,
@@ -578,15 +591,26 @@ export function reconcileRun(
   dispatchedHere?: boolean
 ): { run: BatchRunReading; found: string | null } {
   const run = deps.readRun(task, batch)
-  if (hasRunOnThisHost(run)) return { run, found: null }
   const scope = { batch: batch.tranche, repo: deps.repo }
-  if (!(dispatchedHere ?? readDispatchClaim(deps.runtimeDir, scope, task.id) !== null)) return { run, found: null }
+  const dispatched = dispatchedHere ?? readDispatchClaim(deps.runtimeDir, scope, task.id) !== null
   const live: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
   const launched =
     deps.launchedProcessAlive ?? ((named, tranche) => launchedProcessAliveOnThisHost(named, tranche, deps.runtimeDir))
-  if (launched(task, batch)) return { run: live, found: 'its launched process is alive' }
   const lockAlive =
     deps.driverLockAlive ?? ((named: BatchTask) => driverLockHoldsLiveDriver(named.issue, deps.runtimeDir))
+  if (hasRunOnThisHost(run)) {
+    // A pause of this batch's own task that resumes by itself or is resolved as resume, recorded for
+    // infrastructure, with no process of the run alive, is a stopped run: a network outage ended the run.
+    // The pause reading is replaced; its start and pause times stay for a restarted batch's recovery.
+    if (dispatched && resumesWithoutPerson(run)) {
+      if (launched(task, batch)) return { run: live, found: 'its launched process is alive' }
+      if (lockAlive(task)) return { run: live, found: 'its driver is live' }
+      return { run: { ...run, pause: null, stopped: true }, found: STOPPED_FOUND }
+    }
+    return { run, found: null }
+  }
+  if (!dispatched) return { run, found: null }
+  if (launched(task, batch)) return { run: live, found: 'its launched process is alive' }
   if (lockAlive(task)) return { run: live, found: 'its driver is live' }
   const inFlight =
     deps.engineRunInFlight ?? ((named: BatchTask) => engineRunInFlightOnThisHost(named.issue, deps.runtimeDir))
