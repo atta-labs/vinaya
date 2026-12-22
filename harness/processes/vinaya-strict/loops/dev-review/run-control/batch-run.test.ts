@@ -341,7 +341,7 @@ try {
     test('a batch started in the background outlives the starter, and a second start answers with the same handle', () => {
       const program = standIn(
         'running.ts',
-        `claimBatchProcess(runtimeDir, scope, '${batchId}', inheritedBatchLogFile())\nconsole.log('batch running')\nsetTimeout(() => console.log('parent ' + process.ppid), 1500)\nsetInterval(() => {}, 1000)`
+        `const snapshot = (pid) => { try { process.kill(pid, 0); return { ppid: 0, startedAt: null, command: null } } catch { return null } }\nclaimBatchProcess(runtimeDir, scope, '${batchId}', inheritedBatchLogFile(), { pid: process.pid, ppid: process.ppid, snapshot })\nconsole.log('batch running')\nsetTimeout(() => console.log('parent ' + process.ppid), 1500)\nsetInterval(() => {}, 1000)`
       )
       const script = starter('starter.ts', program)
       const first = run(script)

@@ -72,8 +72,7 @@ function identityOf(pid: number, snapshot: BatchProcessDeps['snapshot']): Proces
   return { pid, startedAt: live?.startedAt ?? null, command: live?.command ?? null }
 }
 
-function readRecordText(path: string, runtimeDir: string): string | null {
-  void runtimeDir
+function readRecordText(path: string): string | null {
   let fd: number
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -104,7 +103,7 @@ export function readLiveBatchProcess(
   deps: Pick<BatchProcessDeps, 'snapshot'> = defaultDeps
 ): BatchProcessRecord | null {
   const path = batchProcessRecordPath(runtimeDir, scope)
-  const text = readRecordText(path, runtimeDir)
+  const text = readRecordText(path)
   if (text === null) return null
   const record = parseRecord(text, path)
   return identityIsLive(record.first, deps.snapshot) || identityIsLive(record.current, deps.snapshot) ? record : null
@@ -134,7 +133,7 @@ export function claimBatchProcess(
     ensureRunDir(dirname(path), runtimeDir, true)
     const fresh: BatchProcessRecord = { version: 1, batchId, first: self, current: self, logFile }
     if (exclusiveCreateFile(path, writeBody(fresh), runtimeDir).created) return { kind: 'owner', moved: false }
-    const text = readRecordText(path, runtimeDir)
+    const text = readRecordText(path)
     if (text === null) continue
     const held = parseRecord(text, path)
     const currentLive = identityIsLive(held.current, deps.snapshot)
@@ -142,7 +141,12 @@ export function claimBatchProcess(
       const moved: BatchProcessRecord = { ...held, current: self }
       const temporary = `${path}.move-${deps.pid}-${randomUUID()}`
       if (!exclusiveCreateFile(temporary, writeBody(moved), runtimeDir).created) continue
-      renameSync(temporary, path)
+      try {
+        renameSync(temporary, path)
+      } catch (error) {
+        rmSync(temporary, { force: true })
+        throw error
+      }
       return { kind: 'owner', moved: true }
     }
     if (currentLive || identityIsLive(held.first, deps.snapshot)) return { kind: 'live', record: held }
@@ -154,7 +158,7 @@ export function claimBatchProcess(
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
       throw error
     }
-    const movedText = readRecordText(aside, runtimeDir)
+    const movedText = readRecordText(aside)
     if (movedText !== text) {
       // A newer record was moved by mistake: put it back unless another one took its place.
       try {
@@ -177,7 +181,7 @@ export function releaseBatchProcess(
 ): void {
   const path = batchProcessRecordPath(runtimeDir, scope)
   try {
-    const text = readRecordText(path, runtimeDir)
+    const text = readRecordText(path)
     if (text === null) return
     if (parseRecord(text, path).current.pid !== deps.pid) return
     rmSync(path, { force: true })
