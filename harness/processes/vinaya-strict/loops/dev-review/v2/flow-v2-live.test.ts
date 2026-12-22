@@ -601,6 +601,58 @@ describe('withV2DevTools', () => {
     }
   })
 
+  test('a staged body refused only because the Issue comments could not be read waits for the code host', async () => {
+    const dir = repo()
+    const store = stagedPullRequestStore(join(dir, 'run'))
+    const tools = withV2DevTools(baseTools([]), {
+      worktreePath: dir,
+      runId: 'run-1',
+      branch: 'task/1',
+      store,
+      findOpenPullRequest: () => null,
+      onStoragePush: () => {},
+      validateBody: async () => ({
+        ok: false,
+        reason: 'task-issue-comments: could not read the comments\ngh: Service Unavailable (HTTP 503)',
+        code: 'body-check',
+        outage: true
+      })
+    })
+    const result = await tools.openPullRequest('t', 'body')
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.retryDisposition).toBe('after_reset')
+      expect(result.error.errorClass).toBe('dependency_unavailable')
+      expect(result.error.fix).toContain('tooling_unavailable')
+      expect(result.error.output).toContain('HTTP 503')
+    }
+    expect(store.read()).toBeNull()
+  })
+
+  test('the same outage beside a bare-digits error is an ordinary refusal that carries both messages', async () => {
+    const dir = repo()
+    const tools = withV2DevTools(baseTools([]), {
+      worktreePath: dir,
+      runId: 'run-1',
+      branch: 'task/1',
+      store: stagedPullRequestStore(join(dir, 'run')),
+      findOpenPullRequest: () => null,
+      onStoragePush: () => {},
+      validateBody: async () => ({
+        ok: false,
+        reason: 'body-bare-digits: a bare number; task-issue-comments: gh: Service Unavailable (HTTP 503)',
+        code: 'bare-digits'
+      })
+    })
+    const result = await tools.openPullRequest('t', 'body')
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.retryDisposition).toBe('same_attempt')
+      expect(result.error.output).toContain('a bare number')
+      expect(result.error.output).toContain('HTTP 503')
+    }
+  })
+
   test('the storage marker is written and removed', () => {
     const dir = repo()
     beginStoragePushes(dir, { runId: 'run-1', branch: 'task/1' })

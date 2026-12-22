@@ -305,6 +305,61 @@ export function isGitHubConnectionFailure(err: unknown): boolean {
   return false
 }
 
+/** The shapes `gh` and git print for an answered server error: `gh: <text> (HTTP 503)`, `HTTP 503: <text> (<url>)`, `The requested URL returned error: 503`. */
+const SERVER_ERROR_LINES = [
+  /(?:^|[\s:;])gh: [^\n]*\(HTTP 5\d\d\)(?=\s|$|[.;,—-])/,
+  /(?:^|[\s:;])HTTP 5\d\d: [^\n]*\(https?:\/\/[^\s)]+\)/,
+  /(?:^|[\s:;])The requested URL returned error: 5\d\d\b/
+]
+
+/**
+ * Does this text show that the code host was not reached or answered with a server (5xx) status? Read from whole
+ * lines in the shapes `gh` and git print and from the connection lines `isGitHubConnectionFailure` knows, each
+ * also when a caller put its own words before it on the same line. A sentence that only mentions a status, a
+ * rate limit and any other HTTP status are not an outage. `isGitHubConnectionFailure` itself leaves an answered
+ * 5xx out on purpose, because it also decides the retries of the batch and the standalone loop.
+ */
+export function isGitHubOutageText(text: string): boolean {
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim()
+    if (line.length === 0) continue
+    if (SERVER_ERROR_LINES.some((shape) => shape.test(line))) return true
+    const candidates = [line]
+    for (const separator of [': ', '; ', ' — ']) {
+      let at = line.indexOf(separator)
+      while (at >= 0) {
+        candidates.push(line.slice(at + separator.length).trim())
+        at = line.indexOf(separator, at + 1)
+      }
+    }
+    if (candidates.some((candidate) => isGitHubConnectionFailure(new Error(candidate)))) return true
+  }
+  return false
+}
+
+/**
+ * Whether a refused pull request body is only the code host's outage: every error belongs to the group `body-check`
+ * (whose message a driver-run check wrote, never the Developer's own words) and its own message shows an outage.
+ * Judged on the errors, before they are joined into one text, so a real finding never hides behind an outage.
+ */
+export function bodyErrorsAreOutage(errors: readonly { group?: string; message: string }[]): boolean {
+  return errors.length > 0 && errors.every((e) => e.group === 'body-check' && isGitHubOutageText(e.message))
+}
+
+/** The pause detail for a run whose Developer was refused only because the code host did not answer. */
+export const FORGE_OUTAGE_PAUSE_DETAIL =
+  'GitHub did not answer: the code host could not be reached or answered with a server error. No ruling is needed — the run waits five minutes and continues once it answers'
+
+/** Does this pause detail say the code host did not answer, so the pause waits and resumes with no ruling? */
+export function isForgeOutagePauseDetail(detail: string | undefined): boolean {
+  return detail?.startsWith('GitHub did not answer:') === true
+}
+
+/** Does this pause detail say the pause waits by itself and resumes with no ruling: a rate limit or a code host that did not answer? */
+export function isSelfResumingPauseDetail(detail: string | undefined): boolean {
+  return isRateLimitPauseDetail(detail) || isForgeOutagePauseDetail(detail)
+}
+
 /** How often the loop checks whether GitHub is reachable again while it waits out a connection failure. */
 export const GITHUB_REACHABILITY_INTERVAL_MS = 30_000
 

@@ -40,7 +40,10 @@ import {
 import { MAX_AUTOMATIC_CONFLICT_REENTRIES } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/gate-reading'
 import type { DispatchHandle } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
 import { storedEvents, storedSpans } from '@harness/kernel/gates/checks/runner/local-copy-probe'
-import { MAX_INFRASTRUCTURE_RETRIES } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess'
+import {
+  FORGE_OUTAGE_PAUSE_DETAIL,
+  MAX_INFRASTRUCTURE_RETRIES
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess'
 import { readEscalationPacket } from '@harness/workflow/loops/dev-review/run-control/read'
 import { type RunTaskDeps, runTask } from '@harness/workflow/loops/dev-review/run-control/task-run'
 import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '@harness/kernel/isolation/confinement'
@@ -252,6 +255,18 @@ describe('renderPauseComment (pure) — O1: every pause reason renders its detai
       model: 'gpt-5.6-terra'
     })
     expect(body).toContain('vinaya-dev-review-loop --resume 682 --agent codex --model gpt-5.6-terra')
+  })
+
+  it('says an outage pause needs no ruling and names no limit that resets', () => {
+    for (const body of [
+      renderPauseComment(682, 'infrastructure', FORGE_OUTAGE_PAUSE_DETAIL),
+      renderNoPushStopComment(631, 'task/issue-631', 'infrastructure', FORGE_OUTAGE_PAUSE_DETAIL)
+    ]) {
+      expect(body).toContain('No Principal ruling is needed')
+      expect(body).toContain('waits five minutes')
+      expect(body).not.toMatch(/limit/i)
+      expect(body).not.toContain('A Principal ruling is needed')
+    }
   })
 
   it('says a running loop picks up a ruling and reserves --resume for a stopped process', () => {
