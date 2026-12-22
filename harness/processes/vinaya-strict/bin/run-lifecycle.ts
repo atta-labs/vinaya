@@ -3,7 +3,7 @@ import type { LoopState } from '../tools/dev-review-policy/types'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { execErrorText, isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
-import { Database } from 'bun:sqlite'
+import { createRequire } from 'node:module'
 import {
   accessSync,
   constants,
@@ -173,6 +173,8 @@ function liveReservedChild(lock: EngineDriverLock, isPidAlive: LockDeps['isPidAl
 function withEngineLockTransaction<T>(root: string, task: number, operation: () => T): T {
   const path = runPath(root, task, { area: 'control', file: 'engine-lock.sqlite' })
   ensureRunDir(dirname(path), root)
+  // Loaded on use: a Node-built CLI bundles this file, and Node cannot load a file that imports `bun:sqlite`.
+  const { Database } = createRequire(import.meta.url)('bun:sqlite') as typeof import('bun:sqlite')
   const database = new Database(path)
   try {
     database.exec('PRAGMA busy_timeout = 5000')

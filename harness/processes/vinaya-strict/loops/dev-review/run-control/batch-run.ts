@@ -373,7 +373,7 @@ export async function runBatch(
       (line) => console.error(line),
       log?.enabled ? deliveryFor(record.id) : undefined,
       hooks.source ?? defaultBatchSource(input, record),
-      // Loaded when a stale lock is removed: its lock store needs `bun:sqlite`, which a Node-built CLI never loads.
+      // Loaded only when a stale lock is removed.
       async (task, pid, token) =>
         (await import('@harness/workflow/bin/run-lifecycle.js')).releaseEngineReservation(
           runtimeDir as string,
