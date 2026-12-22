@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { TimeInput } from '@opentelemetry/api'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, type SPAN_NAMES as S, spanName } from '../contract/catalogue.js'
 import { type SpanParent, spanIdFor } from '../contract/ids.js'
+import { PAUSE_CAUSES, type PauseCause } from '../contract/vocabulary.js'
 import { createLineReader } from '../reader/lines.js'
 import type { OtelRecord } from '../reader/records.js'
 import { latestOpenStart, startAttributes, timeInput } from '../reader/span-start.js'
@@ -57,6 +58,11 @@ export function findOpenStart(
   which: 'all' | 'others' = 'all'
 ): OtelRecord | undefined {
   return latestOpenStart(copyRecords(core, which), event, core.traceId, accept)
+}
+
+/** The cause when it is one of the closed list; anything else is left off, never thrown. */
+export function knownPauseCause(cause: string | undefined): PauseCause | undefined {
+  return cause !== undefined && (PAUSE_CAUSES as readonly string[]).includes(cause) ? (cause as PauseCause) : undefined
 }
 
 function text(value: unknown): string | undefined {
@@ -152,11 +158,13 @@ export function carryOn(core: WriterCore, options: StartRun): SpanParent | undef
   if (pause !== undefined) {
     const number = pause.attributes[A.roundNumber]
     const why = pause.attributes[A.pauseWhy]
+    const cause = knownPauseCause(text(pause.attributes[A.pauseCause]))
     core.pauses.set(pause.spanId, {
       ref: { traceId: pause.traceId, spanId: pause.spanId },
       startTime: timeInput(pause.time),
       ...(typeof number === 'number' ? { round: number } : {}),
       ...(typeof why === 'string' ? { why } : {}),
+      ...(cause === undefined ? {} : { cause }),
       carriedAt: core.now()
     })
   }

@@ -177,6 +177,79 @@ describe('the run lifecycle through the run handle', () => {
     expect(world.errors).toEqual([])
   })
 
+  it('leaves the pause cause, ruling kind, finding categories and judged tool call in the Log, the pause across two processes', async () => {
+    const world = createRunLifecycleWorld()
+    const first = world.process()
+    write(world, first, started)
+    write(
+      world,
+      first,
+      loop({ event: 'paused', round: 2, reason: 'infra', reason_code: 'infra', cause: 'forge-timeout' })
+    )
+    write(
+      world,
+      first,
+      loop({
+        event: 'verdicts_read',
+        round: 2,
+        blockers: 1,
+        reviewers: [{ role: 'code-reviewer', outcome: 'revise' }],
+        findings: [
+          {
+            id: 'f1',
+            severity: 'high',
+            location: 'a.ts:1',
+            seat: 'code-reviewer',
+            policy_treatment: 'blocking',
+            category: 'correctness'
+          },
+          { id: 'f2', severity: 'low', location: 'b.ts:2', seat: 'code-reviewer', policy_treatment: 'advisory' }
+        ]
+      })
+    )
+    write(
+      world,
+      first,
+      loop({
+        event: 'tool_judged',
+        round: 2,
+        tool: 'open_pull_request',
+        judged_by: ['pr-body'],
+        refused_by: 'pr-body',
+        refusal_reason: 'bare-digits'
+      })
+    )
+    write(world, first, loop({ event: 'paused', round: 3, reason: 'x', cause: 'not-a-cause' }))
+    await first.drain()
+    const second = world.process()
+    // A resume ends the latest open pause: the round 3 pause first, then the round 2 pause with its ruling kind.
+    write(world, second, loop({ event: 'resumed', round: 3, by: 'principal' }))
+    write(world, second, loop({ event: 'resumed', round: 2, by: 'principal', ruling_kind: 'continue' }))
+    await second.drain()
+    const starts = world.events().filter((e) => eventNameOf(e) === 'vinaya.pause.started')
+    expect(attributeOf(starts[0], 'vinaya.pause.cause')).toBe('forge-timeout')
+    expect(attributeOf(starts[1], 'vinaya.pause.cause')).toBeUndefined()
+    const pauses = world.spans().filter((s) => s.name === 'vinaya.pause')
+    expect(pauses).toHaveLength(2)
+    const byCause = pauses.find((p) => attributeOf(p, 'vinaya.pause.cause') === 'forge-timeout')
+    expect(attributeOf(byCause, 'vinaya.ruling.kind')).toBe('continue')
+    const plain = pauses.find((p) => attributeOf(p, 'vinaya.pause.cause') === undefined)
+    expect(attributeOf(plain, 'vinaya.ruling.kind')).toBeUndefined()
+    const verdicts = world.events().find((e) => eventNameOf(e) === 'vinaya.review.verdicts')
+    // A list attribute: read its string values directly, in the finding order.
+    const listOf = (record: any, key: string): string[] | undefined =>
+      record.attributes
+        .find((a: { key: string }) => a.key === key)
+        ?.value.arrayValue.values.map((v: { stringValue: string }) => v.stringValue)
+    expect(listOf(verdicts, 'vinaya.review.finding_categories')).toEqual(['correctness', 'unknown'])
+    const judged = world.events().filter((e) => eventNameOf(e) === 'vinaya.tool.judged')
+    expect(judged).toHaveLength(1)
+    expect(listOf(judged[0], 'vinaya.tool.judged_by')).toEqual(['pr-body'])
+    expect(attributeOf(judged[0], 'vinaya.tool.refused_by')).toBe('pr-body')
+    expect(attributeOf(judged[0], 'vinaya.tool.refusal_reason')).toBe('bare-digits')
+    expect(world.errors).toEqual([])
+  })
+
   it('leaves an event that is not a run lifecycle event to the earlier-format writer', () => {
     const world = createRunLifecycleWorld()
     const recorder = world.process()

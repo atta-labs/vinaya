@@ -107,20 +107,20 @@ const ROWS: Row[] = [
   {
     row: 'log.run.paused',
     span: 'vinaya.pause',
-    fields: ['vinaya.round.number', 'vinaya.pause.why'],
+    fields: ['vinaya.round.number', 'vinaya.pause.why', 'vinaya.pause.cause'],
     setup: run,
-    call: (h) => void h.run.paused({ round: 2, why: 'escalation', startTime: start }),
+    call: (h) => void h.run.paused({ round: 2, why: 'escalation', cause: 'forge-timeout', startTime: start }),
     finish: (h) => h.run.resumed({ by: 'person' })
   },
   {
     row: 'log.run.resumed',
     span: 'vinaya.pause',
-    fields: ['vinaya.pause.by'],
+    fields: ['vinaya.pause.by', 'vinaya.ruling.kind'],
     setup: (h) => {
       run(h)
       h.run.paused({ round: 2, why: 'escalation', startTime: start })
     },
-    call: (h) => h.run.resumed({ by: 'run' })
+    call: (h) => h.run.resumed({ by: 'run', rulingKind: 'continue' })
   },
   {
     row: 'log.run.cancelled',
@@ -300,14 +300,15 @@ const ROWS: Row[] = [
       'vinaya.review.finding_severities',
       'vinaya.review.finding_seats',
       'vinaya.review.finding_places',
-      'vinaya.review.finding_blocking'
+      'vinaya.review.finding_blocking',
+      'vinaya.review.finding_categories'
     ],
     setup: inRound,
     call: (h) =>
       h.review.verdicts({
         seats: [{ seat: 'reviewer', verdict: 'changes_requested' }],
         blockingCount: 1,
-        findings: [{ id: 'F1', severity: 'major', place: 'a.ts:3', blocking: true }]
+        findings: [{ id: 'F1', severity: 'major', place: 'a.ts:3', blocking: true, category: 'correctness' }]
       })
   },
   {
@@ -344,6 +345,26 @@ const ROWS: Row[] = [
     fields: ['vinaya.round.number', 'vinaya.checks.green'],
     setup: inRound,
     call: (h) => h.checks.read({ round: 3, green: true })
+  },
+  {
+    row: 'log.checks.judged',
+    event: 'vinaya.tool.judged',
+    fields: [
+      'vinaya.round.number',
+      'gen_ai.tool.name',
+      'vinaya.tool.judged_by',
+      'vinaya.tool.refused_by',
+      'vinaya.tool.refusal_reason'
+    ],
+    setup: inRound,
+    call: (h) =>
+      h.checks.judged({
+        round: 3,
+        tool: 'open_pull_request',
+        judgedBy: ['pr-body'],
+        refusedBy: 'pr-body',
+        refusalReason: 'bare-digits'
+      })
   },
   {
     row: 'log.checks.local',

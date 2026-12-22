@@ -20,6 +20,7 @@ import {
 import { redact } from '../contract/redact.js'
 import { CUSTOM_TEXT_MAX_LENGTH, type CustomFieldValue } from '../contract/custom.js'
 import { type RunIdGenerator, type SpanParent, spanIdFor } from '../contract/ids.js'
+import type { PauseCause } from '../contract/vocabulary.js'
 
 export type AttributeValue = string | number | boolean | string[] | number[] | boolean[] | undefined
 export type Attrs = Record<string, AttributeValue>
@@ -93,6 +94,7 @@ export type WriterCore = {
       startTime: TimeInput
       round?: number
       why?: string
+      cause?: PauseCause
       carriedAt?: number
       endedOnCarry?: boolean
     }

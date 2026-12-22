@@ -12,6 +12,10 @@ import {
 import { appendRoleLine } from '@harness/kernel/log/client/loop-log.js'
 import { errorClassOf, isHandleEvent } from './round-assess.js'
 
+type Handle = NonNullable<ReturnType<ReturnType<typeof runRecorder>['handle']>>
+type RunPause = NonNullable<Parameters<Handle['run']['paused']>[0]>
+type RunResume = Parameters<Handle['run']['resumed']>[0]
+
 // What a task driver does around its rounds, shared by the standalone review
 // loop and the Engine runner: the run's lifecycle as the run's Log handle
 // records it, the single driver exit record, the rule for keeping or clearing
@@ -133,7 +137,14 @@ const confidenceOf = (e: Record<string, unknown>): { given: boolean; value?: num
   return { given: true, value, ...(reason === undefined ? {} : { reason }) }
 }
 
-type EventFinding = { id?: unknown; severity?: unknown; location?: unknown; seat?: unknown; policy_treatment?: unknown }
+type EventFinding = {
+  id?: unknown
+  severity?: unknown
+  location?: unknown
+  seat?: unknown
+  policy_treatment?: unknown
+  category?: unknown
+}
 type EventReviewer = { role?: unknown; outcome?: unknown }
 const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : [])
 
@@ -141,7 +152,7 @@ const listOf = (value: unknown): string[] => (Array.isArray(value) ? value.map(S
  * Writes a run, round, review, gate-read or change event through the run's Log handle, with the function that stands
  * for it: `run.started`, `run.ended`, `run.paused`, `run.resumed`, `run.cancelled`, `run.retried`, `run.stopRuleMet`
  * and `run.exited`; `round.started`, `round.ended` and `phase.ended`; `review.verdicts`, `review.findingsCompared`,
- * `checks.read`, `checks.local`, `checks.rerun`, `checks.ci` and `agent.confidenceStated`; `change.saved`,
+ * `checks.read`, `checks.judged`, `checks.local`, `checks.rerun`, `checks.ci` and `agent.confidenceStated`; `change.saved`,
  * `change.pushed`, `change.opened`, `change.conflicted` and `change.recovered`. Returns `true` when the event is
  * one of these, and no earlier-format line is then written for it.
  * The handle writes the start once per run, whatever process asks, and a process that did not start a span ends it
@@ -211,12 +222,19 @@ export function writeRunLifecycleEvent(
       pausedRuns.add(where.runId)
       log.run.paused({
         ...(round === undefined ? {} : { round }),
-        why: textOf(e.reason_code) ?? textOf(e.reason) ?? 'paused'
+        why: textOf(e.reason_code) ?? textOf(e.reason) ?? 'paused',
+        // The handle leaves a value outside the Log's pause causes off.
+        ...(textOf(e.cause) === undefined ? {} : { cause: textOf(e.cause) as RunPause['cause'] })
       })
       break
     case 'resumed':
       pausedRuns.delete(where.runId)
-      log.run.resumed({ by: e.by === 'principal' ? 'person' : 'run', ...(round === undefined ? {} : { round }) })
+      log.run.resumed({
+        by: e.by === 'principal' ? 'person' : 'run',
+        ...(round === undefined ? {} : { round }),
+        // The handle leaves a value outside the Log's ruling kinds off.
+        ...(textOf(e.ruling_kind) === undefined ? {} : { rulingKind: textOf(e.ruling_kind) as RunResume['rulingKind'] })
+      })
       break
     case 'cancelled':
       pausedRuns.delete(where.runId)
@@ -357,8 +375,23 @@ export function writeRunLifecycleEvent(
           severity: String(f.severity ?? ''),
           place: String(f.location ?? ''),
           seat: String(f.seat ?? ''),
-          blocking: f.policy_treatment === 'blocking'
+          blocking: f.policy_treatment === 'blocking',
+          ...(textOf(f.category) === undefined ? {} : { category: textOf(f.category) as string })
         }))
+      })
+      break
+    }
+    case 'tool_judged': {
+      const tool = textOf(e.tool)
+      if (tool === undefined) break
+      const refusedBy = textOf(e.refused_by)
+      const refusalReason = textOf(e.refusal_reason)
+      log.checks.judged({
+        ...(round === undefined ? {} : { round }),
+        tool,
+        judgedBy: listOf(e.judged_by),
+        ...(refusedBy === undefined ? {} : { refusedBy }),
+        ...(refusedBy === undefined || refusalReason === undefined ? {} : { refusalReason })
       })
       break
     }
