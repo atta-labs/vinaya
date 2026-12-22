@@ -110,6 +110,37 @@ export function readHandoverRequest(
   }
 }
 
+/** The folder a request names when it is a batch source copy directly in the temporary folder, whoever wrote it. */
+export function namedBatchCopyFolder(path: string, tmp: string = tmpdir()): string | null {
+  try {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    let text: string
+    try {
+      const stat = fstatSync(fd)
+      if (!stat.isFile() || stat.size > REQUEST_MAX_BYTES) return null
+      text = readFileSync(fd, 'utf8')
+    } finally {
+      closeSync(fd)
+    }
+    const folder = (JSON.parse(text) as { folder?: unknown } | null)?.folder
+    if (typeof folder !== 'string' || !isAbsolute(folder) || !COPY_NAME.test(basename(folder))) return null
+    if (realpathSync(dirname(folder)) !== realpathSync(tmp)) return null
+    return lstatSync(folder).isDirectory() ? folder : null
+  } catch {
+    return null
+  }
+}
+
+/** A batch start that is not a move onto new source removes leftover copies; a failure never ends the start. */
+export function removeLeftoversUnlessMoved(moved: boolean, remove: () => unknown = removeLeftoverBatchCopies): void {
+  if (moved) return
+  try {
+    remove()
+  } catch {
+    // Looking for leftovers is independent of running the batch.
+  }
+}
+
 export type SuperviseDeps = {
   spawnProcess: (argv: string[], env: NodeJS.ProcessEnv) => ChildProcess
   tmp: string
@@ -173,7 +204,10 @@ export async function superviseBatchProcesses(
       })
       child = null
       const request = code === BATCH_HANDOVER_EXIT ? readHandoverRequest(requestPath, started.pid, deps.tmp) : null
+      // A request that is refused may still name a copy the ended process prepared: it is removed with its own.
+      const unaccepted = code === BATCH_HANDOVER_EXIT && !request ? namedBatchCopyFolder(requestPath, deps.tmp) : null
       deps.removeCopy(copy.folder)
+      if (unaccepted && unaccepted !== copy.folder) deps.removeCopy(unaccepted)
       if (code !== BATCH_HANDOVER_EXIT) return code ?? (signalled ? BATCH_EXIT.cancelled : BATCH_EXIT.failed)
       if (!request) {
         deps.log('a batch process ended with the hand-over code and no valid request; the batch ends as failed')

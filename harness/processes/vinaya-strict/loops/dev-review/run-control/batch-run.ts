@@ -49,7 +49,7 @@ import {
   BATCH_COPY_PREFIX,
   BATCH_HANDOVER_EXIT,
   type BatchCopy,
-  removeLeftoverBatchCopies,
+  removeLeftoversUnlessMoved,
   superviseBatchProcesses,
   takeSupervisor,
   writeHandoverRequest
@@ -382,13 +382,7 @@ export async function runBatch(
     if (claim.kind === 'live') throw new Error(liveBatchRefusal(input.tranche, claim.record))
     claimed = true
     // A move onto new source removes nothing here; a failure to look never ends the start.
-    if (!claim.moved) {
-      try {
-        removeLeftoverBatchCopies()
-      } catch {
-        // Looking for leftovers is independent of running the batch.
-      }
-    }
+    removeLeftoversUnlessMoved(claim.moved)
     hooks.onRecord?.(record)
     const controller = createDefaultBatchController(
       record,

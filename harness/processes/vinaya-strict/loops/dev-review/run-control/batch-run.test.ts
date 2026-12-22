@@ -20,7 +20,9 @@ import {
   BATCH_HANDOVER_EXIT,
   BATCH_SUPERVISOR_ENV,
   handoverRequestPath,
+  namedBatchCopyFolder,
   removeLeftoverBatchCopies,
+  removeLeftoversUnlessMoved,
   superviseBatchProcesses,
   writeHandoverRequest
 } from './batch-source-copies'
@@ -474,6 +476,18 @@ describe('the leftover source copies', () => {
     expect(lines).toEqual([])
   })
 
+  test('a start runs the removal after its claim, a move does not, and a failure never ends the start', () => {
+    let runs = 0
+    removeLeftoversUnlessMoved(false, () => void runs++)
+    removeLeftoversUnlessMoved(true, () => void runs++)
+    expect(runs).toBe(1)
+    expect(() =>
+      removeLeftoversUnlessMoved(false, () => {
+        throw new Error('no ps')
+      })
+    ).not.toThrow()
+  })
+
   test('processes that cannot be read remove nothing', () => {
     const old = folder(`${BATCH_COPY_PREFIX}old001`, 2 * hour)
     expect(removeLeftoverBatchCopies({ tmp, commands: () => null })).toEqual([])
@@ -574,6 +588,20 @@ describe('the process that waits for the batch', () => {
       expect(existsSync(a.folder)).toBe(false)
     }
     expect(existsSync(outside)).toBe(true)
+  })
+
+  test('a refused request still removes the copy it names when that is a batch copy of the temporary folder', async () => {
+    const a = copy('aaa010')
+    const next = copy('bbb010')
+    const fake = fakeSpawn([
+      (pid, path) => {
+        writeHandoverRequest(path, { pid: pid + 1, ...next })
+        return BATCH_HANDOVER_EXIT
+      }
+    ])
+    expect(await superviseBatchProcesses(a, command, { ...fake, tmp, log: () => {} })).toBe(1)
+    expect(readdirSync(tmp)).toEqual([])
+    expect(namedBatchCopyFolder(join(tmp, 'missing.json'), tmp)).toBeNull()
   })
 
   test('a signal that arrives between two processes ends the batch and starts nothing', async () => {

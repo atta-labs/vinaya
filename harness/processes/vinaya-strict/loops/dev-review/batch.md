@@ -683,9 +683,9 @@ naming both revisions, prepares a private checkout of the new tip with its
 dependencies installed, and starts `batch run` from that checkout with the
 same tranche, agent, model, effort and capacity. The new process finds the
 existing batch record and adopts the tasks already dispatched, so it starts no
-task a second time and merges no pull request a second time. The code host backoff and the
-exited-run grace restart from zero in the new process. The new process is
-passed the remote's address, so it moves onto newer source the same way. A batch
+task a second time and merges no pull request a second time. The code host
+backoff and the exited-run grace restart from zero in the new process. The new
+process is passed the remote's address, so it moves onto newer source the same way. A batch
 started in the background keeps writing to its one log file after a move.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-source-copies.ts contains:export const BATCH_HANDOVER_EXIT = 75 -->
