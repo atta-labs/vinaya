@@ -28,7 +28,7 @@ import {
   type NoProposalReason,
   engineInvestigationLauncher,
   investigateFinding
-} from './investigate'
+} from '../tools/council/investigate'
 import {
   DECISIONS,
   type DecisionKind,
@@ -37,7 +37,7 @@ import {
   type Proposal,
   proposalStatus,
   readProposal
-} from './store'
+} from '../tools/council/store'
 
 /** How many runs one investigation reads when `council.maxRuns` is not set. */
 export const DEFAULT_MAX_RUNS = 20

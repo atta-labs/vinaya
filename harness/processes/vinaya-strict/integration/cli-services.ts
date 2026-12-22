@@ -51,12 +51,11 @@ export async function runVibeShip(input: { agent: 'claude' | 'codex' } | { appro
   return runVibeShip(input)
 }
 export async function runCouncil(subcommand: string, args: string[]) {
-  const { runCouncilLive } = await import('../tools/council/command.js')
+  const { runCouncilLive } = await import('./council-command.js')
   return runCouncilLive(subcommand, args)
 }
-export function newestProposals(runtimeDir: string) {
-  const { newestProposals: read } =
-    require('../tools/council/command.js') as typeof import('../tools/council/command.js')
+export async function newestProposals(runtimeDir: string) {
+  const { newestProposals: read } = await import('./council-command.js')
   return read(runtimeDir)
 }
 export async function runBatch(

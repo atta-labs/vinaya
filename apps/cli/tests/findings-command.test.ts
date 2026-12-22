@@ -7,7 +7,7 @@ import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
 import { type CheckJudged, known, type RunSummary, unknown } from '@harness/kernel/telemetry/statistics/summary'
 import { DEFAULT_THRESHOLDS, type Finding, type FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
-import { newestProposals } from '@harness/workflow/tools/council/command'
+import { newestProposals } from '@harness/workflow/integration/council-command'
 import { decideProposal, storeProposal } from '@harness/workflow/tools/council/store'
 import type { StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 

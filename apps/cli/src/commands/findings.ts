@@ -32,7 +32,9 @@ export { thresholdsOf }
 export type NewestProposal = { id: string; decision: string }
 
 /** Reads the newest stored proposal of each finding, keyed `<kind>\0<key>`, from the runtime folder; the program's entry supplies it. */
-export type NewestProposalsReader = (runtimeDir: string) => Map<string, NewestProposal>
+export type NewestProposalsReader = (
+  runtimeDir: string
+) => Map<string, NewestProposal> | Promise<Map<string, NewestProposal>>
 export type { CoverageReport, FindingsConfig }
 
 export type FindingsDeps = {
@@ -177,7 +179,7 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   let proposals = new Map<string, NewestProposal>()
   if (deps.runtimeDir !== undefined && deps.newestProposals !== undefined) {
     try {
-      proposals = deps.newestProposals(await deps.runtimeDir())
+      proposals = await deps.newestProposals(await deps.runtimeDir())
     } catch {
       proposals = new Map()
     }
