@@ -112,6 +112,25 @@ describe('computeFindings', () => {
     expect(finding?.causes).toEqual({ reported: 'scope', verified: { scope: 2 }, unverified: 2 })
   })
 
+  test('pauses with no recorded cause are listed as unknown under their why, and an unknown why gives none', () => {
+    const r = (id: string) =>
+      run(id, {
+        pauses: 3,
+        pauseEntries: known([
+          { why: 'review', cause: 'unknown', verifiedCause: 'scope' },
+          { why: 'unknown', cause: 'scope', verifiedCause: null },
+          { why: 'unknown', cause: 'unknown', verifiedCause: null }
+        ]),
+        rulingKinds: known(['widen_surface', 'amend_brief', 'amend_brief'])
+      })
+    const result = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds))
+    const pauses = result.filter((f) => f.kind === 'pause')
+    expect(pauses.map((f) => f.key)).toEqual(['pause:review:unknown'])
+    expect(pauses[0]?.count).toBe(3)
+    expect(pauses[0]?.causes).toEqual({ reported: 'unknown', verified: { scope: 3 }, unverified: 0 })
+    expect(result.filter((f) => f.kind === 'ruling').map((f) => f.key)).toEqual(['ruling:amend_brief:scope'])
+  })
+
   test('the same ruling kind on the same cause counts across tasks only', () => {
     const r = (id: string, task: string) =>
       run(id, {

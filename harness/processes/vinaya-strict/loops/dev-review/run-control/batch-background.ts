@@ -117,8 +117,9 @@ function writeBody(record: BatchProcessRecord): string {
 
 /**
  * Take the tranche's process record. A live record held by another process answers `live`; a record whose own
- * parent is the recorded current process is the move onto new source, and takes the current place; a record whose
- * processes are both gone is taken over.
+ * parent is the recorded current process, or the recorded first process while the current one is gone, is the move onto
+ * new source, and takes the current place (and the first, when the first is gone); a record whose processes are both
+ * gone is taken over.
  */
 export function claimBatchProcess(
   runtimeDir: string,
@@ -137,8 +138,13 @@ export function claimBatchProcess(
     if (text === null) continue
     const held = parseRecord(text, path)
     const currentLive = identityIsLive(held.current, deps.snapshot)
-    if (currentLive && held.current.pid === deps.ppid) {
-      const moved: BatchProcessRecord = { ...held, current: self }
+    const firstLive = identityIsLive(held.first, deps.snapshot)
+    // The move is made by a child of the live current process, or, while the current one is gone, of the live first.
+    const childOfCurrent = currentLive && held.current.pid === deps.ppid
+    const childOfFirst = !currentLive && firstLive && held.first.pid === deps.ppid
+    if (childOfCurrent || childOfFirst) {
+      // When the first process was killed, the surviving current process is the first from here on.
+      const moved: BatchProcessRecord = { ...held, first: firstLive ? held.first : held.current, current: self }
       const temporary = `${path}.move-${deps.pid}-${randomUUID()}`
       if (!exclusiveCreateFile(temporary, writeBody(moved), runtimeDir).created) continue
       try {
@@ -149,7 +155,7 @@ export function claimBatchProcess(
       }
       return { kind: 'owner', moved: true }
     }
-    if (currentLive || identityIsLive(held.first, deps.snapshot)) return { kind: 'live', record: held }
+    if (currentLive || firstLive) return { kind: 'live', record: held }
     // Both processes are gone: move the dead record aside, and only the one start that moved it takes its place.
     const aside = `${path}.dead-${deps.pid}-${randomUUID()}`
     try {
