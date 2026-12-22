@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -45,6 +45,15 @@ import {
   startBatchInBackground
 } from './batch-background'
 import { type BatchRecord, existingBatch } from './batch-record'
+import {
+  BATCH_COPY_PREFIX,
+  BATCH_HANDOVER_EXIT,
+  type BatchCopy,
+  removeLeftoversUnlessMoved,
+  superviseBatchProcesses,
+  takeSupervisor,
+  writeHandoverRequest
+} from './batch-source-copies'
 import { DEFAULT_BATCH_CAPACITY, startBatch } from './batch-start'
 
 type BatchRunInput = {
@@ -176,9 +185,12 @@ export function replacementCommand(
 export function defaultBatchSource(
   input: BatchRunInput,
   record: Pick<BatchRecord, 'capacity' | 'model' | 'effort'>,
-  root: string = SOURCE_ROOT
+  root: string = SOURCE_ROOT,
+  env: NodeJS.ProcessEnv = process.env
 ): BatchSourceDeps {
   const origin = () => batchSourceOrigin(root)
+  // Read once, now: the process that waits for this one announces itself through the environment.
+  const supervisor = takeSupervisor(env)
   // Read once, now: the checkout's HEAD may move later, but this process keeps running the code it loaded.
   let loaded: { revision: string } | { error: unknown }
   try {
@@ -194,8 +206,12 @@ export function defaultBatchSource(
     runningRevision: loadedRevision,
     currentTip: () => currentEngineSource(origin()),
     prepare: (tip) => {
-      const control = mkdtempSync(join(tmpdir(), 'vinaya-batch-source-'))
-      const dispose = () => rmSync(control, { recursive: true, force: true })
+      const control = mkdtempSync(join(tmpdir(), BATCH_COPY_PREFIX))
+      let passedOn = false
+      // Once the copy is passed on, the process that waits starts from it and removes it.
+      const dispose = () => {
+        if (!passedOn) rmSync(control, { recursive: true, force: true })
+      }
       let detached: ReturnType<typeof prepareDetachedEngineSource>
       try {
         detached = prepareDetachedEngineSource(control, origin(), loadedRevision())
@@ -218,25 +234,23 @@ export function defaultBatchSource(
         dispose()
         throw new Error(`could not install the dependencies of revision ${tip}`)
       }
-      const command = replacementCommand(detached.root, origin(), input, record)
+      const next: BatchCopy = { folder: control, checkout: detached.root, revision: detached.revision }
       return {
         revision: detached.revision,
         dispose,
-        start: () =>
-          new Promise<number>((done) => {
-            const child = spawn(process.execPath, command.argv, { stdio: 'inherit', env: command.env })
-            const onInt = () => child.kill('SIGINT')
-            const onTerm = () => child.kill('SIGTERM')
-            process.on('SIGINT', onInt)
-            process.on('SIGTERM', onTerm)
-            const end = (code: number) => {
-              process.off('SIGINT', onInt)
-              process.off('SIGTERM', onTerm)
-              done(code)
+        start: async () => {
+          // A process the waiting process started passes the batch back and ends: only one process waits.
+          if (supervisor && process.ppid === supervisor.pid) {
+            try {
+              writeHandoverRequest(supervisor.requestPath, { pid: process.pid, ...next })
+              passedOn = true
+              return BATCH_HANDOVER_EXIT
+            } catch {
+              // The request could not be written: wait for the next process here, as a first process does.
             }
-            child.once('error', () => end(1))
-            child.once('exit', (code) => end(code ?? 1))
-          })
+          }
+          return superviseBatchProcesses(next, (copy) => replacementCommand(copy.checkout, origin(), input, record))
+        }
       }
     }
   }
@@ -252,6 +266,7 @@ export async function runBatch(
   } = {}
 ): Promise<{ record: BatchRecord | null; exitCode: number }> {
   let claimed = false
+  let handedOver = false
   let log: LogHandle | undefined
   let repo: Awaited<ReturnType<typeof resolveBatchRepo>> | undefined
   let runtimeDir: string | undefined
@@ -366,6 +381,8 @@ export async function runBatch(
     const claim = claimBatchProcess(runtimeDir, scope, record.id, held?.logFile ?? logFile)
     if (claim.kind === 'live') throw new Error(liveBatchRefusal(input.tranche, claim.record))
     claimed = true
+    // A move onto new source removes nothing here; a failure to look never ends the start.
+    removeLeftoversUnlessMoved(claim.moved)
     hooks.onRecord?.(record)
     const controller = createDefaultBatchController(
       record,
@@ -382,9 +399,12 @@ export async function runBatch(
           token
         )
     )
-    return { record, exitCode: await runBatchProcess(controller) }
+    const exitCode = await runBatchProcess(controller)
+    // A process that handed over leaves the record: the process that waits still runs the batch.
+    handedOver = exitCode === BATCH_HANDOVER_EXIT
+    return { record, exitCode }
   } finally {
-    if (claimed && runtimeDir && repo) releaseBatchProcess(runtimeDir, { batch: input.tranche, repo })
+    if (claimed && !handedOver && runtimeDir && repo) releaseBatchProcess(runtimeDir, { batch: input.tranche, repo })
     await log?.shutdown()
   }
 }
