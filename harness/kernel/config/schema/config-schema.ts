@@ -49,7 +49,10 @@ export const KERNEL_CHECK_ENTRY_FIELDS = {
   // A check that validates a forge-write body or an Issue declares which.
   validates: z.enum(['body', 'issue']).optional(),
   // A warning-only check declares itself advisory; it changes nothing about how a run gates.
-  advisory: z.literal(true).optional()
+  advisory: z.literal(true).optional(),
+  // Why an entry replaces a core check. Read by the resolver alone, never carried into a check's spec;
+  // a replacement of a core check without one is refused.
+  reason: z.string().optional()
 }
 
 /**

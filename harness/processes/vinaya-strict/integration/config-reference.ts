@@ -68,7 +68,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     type: 'Record<string, CheckEntry> (optional)',
     semantics: [
       'Custom-check registration, keyed by check name. Each entry produces the exact same `CheckSpec` shape the built-in registry does — no field either side can carry that the other cannot.',
-      'A key that exactly matches a core check id is an **override attempt** (replaces the core check, contract-validated, fail-closed if malformed); any other key must be namespaced `<yourname>/<id>` (exactly one `/`, both segments `[a-z0-9][a-z0-9-]*`, the `vinaya` prefix reserved). A bare key matching no core id is a config error.',
+      'A key that exactly matches a core check id is an **override** (replaces the core check, contract-validated, fail-closed if malformed, and refused unless the entry carries a written `reason`); any other key must be namespaced `<yourname>/<id>` (exactly one `/`, both segments `[a-z0-9][a-z0-9-]*`, the `vinaya` prefix reserved). A bare key matching no core id is a config error.',
       'Globs (`include`) are permitted for scoping; conditionals (`if`/`unless`/`except`) are never part of this grammar. Registered from a repo-local `vinaya.config.json` only — a global `~/.vinaya/config.json`’s `checks` key is stripped at load time with a loud stderr warning, never resolved.'
     ],
     example: `{
@@ -159,6 +159,15 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       "A label only: it changes nothing about how the check runs or how a run's exit code is computed. Same no-privileged-field discipline as `principalOwed`/`validates` — a config-registered check declares this exactly like the core `doc-coverage-push`, `quoted-command`, `doctrine-portability` and `workspace-escape` checks do."
     ],
     example: `{ "advisory": true }`
+  },
+  {
+    key: 'checks.reason',
+    type: 'string (optional)',
+    semantics: [
+      'Why an entry replaces a core check. Required, and non-blank, on an entry whose key is a core check id: without it `vinaya-check` refuses the whole run before any check starts — at commit, at push and in CI alike — naming the check, the missing field and the fix, `vinaya doctor` reports an error, and `vinaya-check --plan` lists the entry among the failures and exits non-zero. With it, the replacement runs and every run names the replaced check and prints the reason on one line, control characters removed and the length capped.',
+      'Never part of the check itself: it is read by the resolver alone. A namespaced check that replaces nothing needs none.'
+    ],
+    example: `{ "reason": "this repository gates it in another pipeline" }`
   },
   {
     key: 'checks.env',

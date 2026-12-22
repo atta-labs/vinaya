@@ -51,6 +51,24 @@ describe('vinaya new noop-check (scaffold round-trip)', () => {
     expect(outcome?.errors).toHaveLength(0)
   })
 
+  it('prints an empty reason and says it must be written before the check run accepts the entry', async () => {
+    tmpDir = mkdtempSync(join(tmpdir(), 'vinaya-new-noop-check-'))
+    const core = coreCheckRegistry()[0] as CheckSpec
+
+    const proc = Bun.spawn(['bun', CLI_ENTRY, 'new', 'noop-check', core.name], {
+      cwd: tmpDir,
+      stdout: 'pipe',
+      stderr: 'pipe'
+    })
+    expect(await proc.exited).toBe(0)
+    const stdout = await new Response(proc.stdout).text()
+
+    const printed = JSON.parse(stdout.slice(stdout.indexOf('{')))
+    expect(printed.checks[core.name].reason).toBe('')
+    expect(stdout).toContain('Write the "reason"')
+    expect(stdout).toContain('blank reason is refused')
+  })
+
   // A dropped `ownWorkflow`/`requiresOpenPr` on the printed entry would
   // silently widen when the noop runs versus the core check it replaces
   // (`ownWorkflow` withholds a check from `--all` specifically to avoid a

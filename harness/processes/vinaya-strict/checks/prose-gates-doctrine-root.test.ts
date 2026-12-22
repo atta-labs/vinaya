@@ -1120,7 +1120,7 @@ describe('proseGates.rules — configured writing rules, end to end', () => {
       'rules-noop',
       { custom: [LEVERAGE, WIDGET] },
       {
-        'reader-resolvable-prose': { run: './noop.sh', scope: 'full' }
+        'reader-resolvable-prose': { run: './noop.sh', scope: 'full', reason: 'turned off for this fixture' }
       }
     )
     try {

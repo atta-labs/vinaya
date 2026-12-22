@@ -16,6 +16,7 @@ import { installedCheckRegistry } from '@harness/kernel/gates/checks/registry'
 import {
   bareKeyRejectedDiagnostic,
   overriddenReplacesCoreDiagnostic,
+  reasonRequiredDiagnostic,
   resolveChecks
 } from '@harness/kernel/gates/checks/resolver.js'
 import {
@@ -1093,10 +1094,18 @@ function diagnoseCheckClassification(config: VinayaConfig | null): Finding[] {
   const classification = resolveChecks(installedCheckRegistry(), config?.checks)
   const findings: Finding[] = []
   for (const entry of classification.resolved) {
-    if (entry.state === 'overridden') findings.push(warn('checks', overriddenReplacesCoreDiagnostic(entry.name)))
+    if (entry.state === 'overridden')
+      findings.push(warn('checks', overriddenReplacesCoreDiagnostic(entry.name, entry.reason)))
   }
   for (const failure of classification.failures) {
-    findings.push(error('checks', bareKeyRejectedDiagnostic(failure.key)))
+    findings.push(
+      error(
+        'checks',
+        failure.kind === 'missing-reason'
+          ? reasonRequiredDiagnostic(failure.key)
+          : bareKeyRejectedDiagnostic(failure.key)
+      )
+    )
   }
   return findings
 }
