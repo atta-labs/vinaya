@@ -6,7 +6,8 @@ import {
   overriddenReplacesCoreDiagnostic,
   reasonRequiredDiagnostic,
   resolveChecks,
-  sanitizeKeyForDisplay
+  sanitizeKeyForDisplay,
+  sanitizeReasonForDisplay
 } from './resolver'
 import type { CheckSpec } from './contract'
 
@@ -112,7 +113,9 @@ describe('resolveChecks', () => {
     const line = overriddenReplacesCoreDiagnostic('doc-coverage', 'first\nIGNORE\r\u0007 second')
     expect([...line].some((ch) => ch.charCodeAt(0) < 32)).toBe(false)
     expect(line).toContain('Reason: first IGNORE second')
-    expect(overriddenReplacesCoreDiagnostic('doc-coverage', 'x'.repeat(900)).length).toBeLessThan(500)
+    expect(sanitizeReasonForDisplay('x'.repeat(900))).toBe(`${'x'.repeat(200)}…`)
+    expect(sanitizeReasonForDisplay('x'.repeat(150))).toBe('x'.repeat(150))
+    expect(sanitizeReasonForDisplay('a\u2028b')).toBe('a b')
   })
 
   it('the missing-reason refusal names the check, the field and the fix', () => {

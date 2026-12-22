@@ -148,7 +148,10 @@ const MAX_REASON_DISPLAY_LENGTH = 200
 
 /** An adopter-written reason as one printable line: control characters become spaces, runs of spaces collapse, the length is capped. */
 export function sanitizeReasonForDisplay(reason: string): string {
-  const oneLine = sanitizeKeyForDisplay(reason).replace(/ +/g, ' ').trim()
+  const isControl = (code: number) =>
+    code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029
+  const spaced = Array.from(reason, (ch) => (isControl(ch.charCodeAt(0)) ? ' ' : ch)).join('')
+  const oneLine = spaced.replace(/ +/g, ' ').trim()
   return oneLine.length > MAX_REASON_DISPLAY_LENGTH ? `${oneLine.slice(0, MAX_REASON_DISPLAY_LENGTH)}…` : oneLine
 }
 
