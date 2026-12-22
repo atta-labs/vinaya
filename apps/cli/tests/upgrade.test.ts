@@ -2,7 +2,7 @@ import { installVinayaCheckRegistry } from '@harness/workflow/checks/registry'
 installVinayaCheckRegistry()
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DOC_OWNERS_PATH } from '@harness/workflow/tools/doc-owners'
@@ -12,6 +12,7 @@ import type { InitDeps } from '../src/commands/init.js'
 import { runInit } from '../src/commands/init.js'
 import type { UpgradeDeps } from '../src/commands/upgrade.js'
 import {
+  newFindings,
   planRingsMigration,
   REGENERATE_MANAGED_FLAG,
   regenerateManagedFiles,
@@ -966,6 +967,278 @@ describe('vinaya upgrade — the doctrine pointer moves from VINAYA.md to the fi
     })
     expect(rc).toBe(0)
     expect(existsSync(join(root, RETIRED_DOCTRINE_POINTER_PATH))).toBe(false)
+  })
+})
+
+describe('vinaya upgrade — the saved copy and the restore', () => {
+  const text = (path: string) => readFileSync(join(root, path), 'utf-8')
+  const savedFolder = () => join(root, '.git', 'vinaya-upgrade-saved')
+
+  async function staleInstall(): Promise<void> {
+    await runInit(['--yes'], initDeps())
+    writeFileSync(join(root, CLAUDE_POINTER_PATH), 'hand-edited\n')
+  }
+
+  // The extra finding appears once the upgrade has rewritten the stale file, as a real defect it caused would.
+  function addingFindings(extra: Finding[]): Pick<UpgradeDeps, 'readFindings'> {
+    return { readFindings: async () => (text(CLAUDE_POINTER_PATH) === 'hand-edited\n' ? [] : extra) }
+  }
+
+  // An upgrade that dies right after its writes: the second findings read throws.
+  async function interruptedUpgrade(): Promise<void> {
+    let reads = 0
+    await expect(
+      captureStdout(() =>
+        runUpgrade(
+          ['--yes'],
+          upgradeDeps({
+            readFindings: async () => {
+              if (reads++ > 0) throw new Error('killed')
+              return []
+            }
+          })
+        )
+      )
+    ).rejects.toThrow('killed')
+  }
+
+  async function captureStderr(fn: () => Promise<unknown>): Promise<string> {
+    const original = process.stderr.write.bind(process.stderr)
+    let buf = ''
+    process.stderr.write = ((chunk: string) => {
+      buf += chunk
+      return true
+    }) as typeof process.stderr.write
+    try {
+      await fn()
+    } finally {
+      process.stderr.write = original
+    }
+    return buf
+  }
+
+  it('undoes an upgrade that adds a finding: files, the hooks path and the exit code', async () => {
+    await staleInstall()
+    const config = text(CONFIG_PATH)
+    let hooksPath: string | null = 'custom-hooks'
+    const deps = upgradeDeps({
+      readHooksPath: async () => hooksPath,
+      setHooksPath: async (_root, dir) => {
+        hooksPath = dir
+      },
+      unsetHooksPath: async () => {
+        hooksPath = null
+      },
+      ...addingFindings([{ check: 'hooks', severity: 'error', message: 'a hook the upgrade broke' }])
+    })
+    let rc = -1
+    const err = await captureStderr(() =>
+      captureStdout(async () => {
+        rc = await runUpgrade(['--yes'], deps)
+      })
+    )
+    expect(rc).toBe(1)
+    expect(err).toContain('a hook the upgrade broke')
+    expect(text(CLAUDE_POINTER_PATH)).toBe('hand-edited\n')
+    expect(text(CONFIG_PATH)).toBe(config)
+    expect(hooksPath).toBe('custom-hooks')
+    expect(existsSync(savedFolder())).toBe(false)
+  })
+
+  it('puts the hooks path back to what the upgrade moved', async () => {
+    await staleInstall()
+    let hooksPath: string | null = null
+    const deps = upgradeDeps({
+      readHooksPath: async () => hooksPath,
+      setHooksPath: async (_root, dir) => {
+        hooksPath = dir
+      },
+      unsetHooksPath: async () => {
+        hooksPath = null
+      },
+      readFindings: async () => (text(CLAUDE_POINTER_PATH) === 'hand-edited\n' ? [] : [])
+    })
+    // Stand in for the upgrade moving the setting: the findings read after the writes moves it, then adds one.
+    let reads = 0
+    const moving: UpgradeDeps = {
+      ...deps,
+      readFindings: async () => {
+        if (reads++ === 0) return []
+        hooksPath = '.vinaya/hooks'
+        return [{ check: 'hooks', severity: 'warn', message: 'new' }]
+      }
+    }
+    await captureStderr(() => captureStdout(() => runUpgrade(['--yes'], moving)))
+    expect(hooksPath).toBeNull()
+  })
+
+  it('restores the mode of a file and removes a file that did not exist', async () => {
+    await staleInstall()
+    const pointerAbs = join(root, CLAUDE_POINTER_PATH)
+    chmodSync(pointerAbs, 0o750)
+    const created = join(root, CLAUDE_COMMAND_PATH)
+    rmSync(created, { force: true })
+    const cfg = JSON.parse(text(CONFIG_PATH))
+    cfg.managed.files.push(CLAUDE_COMMAND_PATH)
+    writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify(cfg, null, 2)}\n`)
+    const deps = upgradeDeps({
+      readFindings: async () => (existsSync(created) ? [{ check: 'x', severity: 'warn', message: 'new' }] : [])
+    })
+    await captureStderr(() => captureStdout(() => runUpgrade(['--yes'], deps)))
+    expect(existsSync(created)).toBe(false)
+    expect(statSync(pointerAbs).mode & 0o777).toBe(0o750)
+    expect(text(CLAUDE_POINTER_PATH)).toBe('hand-edited\n')
+  })
+
+  it('never restores for a finding that was there before, and leaves no saved copy', async () => {
+    await staleInstall()
+    const earlier: Finding = { check: 'hooks', severity: 'warn', message: 'already wrong' }
+    let rc = -1
+    await captureStdout(async () => {
+      rc = await runUpgrade(['--yes'], upgradeDeps({ readFindings: async () => [earlier] }))
+    })
+    expect(rc).toBe(0)
+    expect(text(CLAUDE_POINTER_PATH)).not.toBe('hand-edited\n')
+    expect(existsSync(savedFolder())).toBe(false)
+  })
+
+  it('counts repeats: a second copy of an earlier finding is new', async () => {
+    await staleInstall()
+    const earlier: Finding = { check: 'hooks', severity: 'warn', message: 'already wrong' }
+    let reads = 0
+    let rc = -1
+    await captureStderr(() =>
+      captureStdout(async () => {
+        rc = await runUpgrade(
+          ['--yes'],
+          upgradeDeps({ readFindings: async () => (reads++ === 0 ? [earlier] : [earlier, earlier]) })
+        )
+      })
+    )
+    expect(rc).toBe(1)
+    expect(text(CLAUDE_POINTER_PATH)).toBe('hand-edited\n')
+  })
+
+  it('does not count a finding that only improves, or an info finding, as new', () => {
+    const warning: Finding = { check: 'a', severity: 'warn', message: 'm' }
+    expect(newFindings([warning], [{ ...warning, severity: 'ok' }])).toEqual([])
+    expect(newFindings([], [{ check: 'a', severity: 'info', message: 'm' }])).toEqual([])
+    expect(newFindings([], [warning])).toEqual([warning])
+  })
+
+  it('says an upgrade was interrupted and restores it after a yes, before planning', async () => {
+    await staleInstall()
+    await interruptedUpgrade()
+    expect(text(CLAUDE_POINTER_PATH)).not.toBe('hand-edited\n')
+    expect(existsSync(join(savedFolder(), 'complete'))).toBe(true)
+
+    // A dry run reports it and writes nothing.
+    const dry = await captureStdout(() => runUpgrade(['--dry-run'], upgradeDeps()))
+    expect(dry).toContain('interrupted')
+    expect(existsSync(savedFolder())).toBe(true)
+
+    const questions: string[] = []
+    const out = await captureStdout(() =>
+      runUpgrade(
+        [],
+        upgradeDeps({
+          confirm: async (q) => {
+            questions.push(q)
+            return true
+          },
+          ...addingFindings([])
+        })
+      )
+    )
+    expect(questions[0]).toContain('interrupted upgrade')
+    expect(out).toContain('interrupted')
+    expect(out).toContain(CLAUDE_POINTER_PATH)
+    expect(out.indexOf('interrupted')).toBeLessThan(out.indexOf('the full diff'))
+    expect(existsSync(savedFolder())).toBe(false)
+  })
+
+  it('keeps the saved copy and changes nothing when the interrupted restore is declined', async () => {
+    await staleInstall()
+    await interruptedUpgrade()
+    const upgraded = text(CLAUDE_POINTER_PATH)
+    let rc = -1
+    await captureStdout(async () => {
+      rc = await runUpgrade([], upgradeDeps({ confirm: async () => false }))
+    })
+    expect(rc).toBe(1)
+    expect(text(CLAUDE_POINTER_PATH)).toBe(upgraded)
+    expect(existsSync(savedFolder())).toBe(true)
+  })
+
+  it('restores an interrupted upgrade without a question under --yes', async () => {
+    await staleInstall()
+    await interruptedUpgrade()
+    const out = await captureStdout(() => runUpgrade(['--yes'], upgradeDeps({ readFindings: async () => [] })))
+    expect(out).toContain('interrupted')
+    expect(out).toContain('Vinaya upgraded.')
+    expect(existsSync(savedFolder())).toBe(false)
+  })
+
+  it('discards a saved copy that was never completed, without a question', async () => {
+    await staleInstall()
+    mkdirSync(join(savedFolder(), 'files'), { recursive: true })
+    writeFileSync(join(savedFolder(), 'files', '0'), 'partial')
+    let asked = false
+    const out = await captureStdout(() =>
+      runUpgrade(
+        ['--yes'],
+        upgradeDeps({
+          readFindings: async () => [],
+          confirm: async () => {
+            asked = true
+            return true
+          }
+        })
+      )
+    )
+    expect(asked).toBe(false)
+    expect(out).toContain('unfinished saved copy was discarded')
+    expect(existsSync(savedFolder())).toBe(false)
+  })
+
+  it('writes nothing under --dry-run, the saved copy included', async () => {
+    await staleInstall()
+    const config = text(CONFIG_PATH)
+    await captureStdout(() => runUpgrade(['--dry-run'], upgradeDeps()))
+    expect(text(CLAUDE_POINTER_PATH)).toBe('hand-edited\n')
+    expect(text(CONFIG_PATH)).toBe(config)
+    expect(existsSync(savedFolder())).toBe(false)
+  })
+
+  it('keeps the saved copy and says where it is when the restore itself fails', async () => {
+    await staleInstall()
+    const deps = upgradeDeps({
+      unsetHooksPath: async () => {
+        throw new Error('git refused')
+      },
+      readHooksPath: async () => (existsSync(savedFolder()) ? 'moved' : null),
+      readFindings: async () =>
+        text(CLAUDE_POINTER_PATH) === 'hand-edited\n' ? [] : [{ check: 'x', severity: 'error', message: 'new' }]
+    })
+    let rc = -1
+    const err = await captureStderr(() =>
+      captureStdout(async () => {
+        rc = await runUpgrade(['--yes'], deps)
+      })
+    )
+    expect(rc).toBe(1)
+    expect(err).toContain('git refused')
+    expect(err).toContain(savedFolder())
+    expect(existsSync(join(savedFolder(), 'complete'))).toBe(true)
+  })
+
+  it('reads the local findings of an upgraded install with no new warning or error', async () => {
+    await staleInstall()
+    let rc = -1
+    await captureStdout(async () => {
+      rc = await runUpgrade(['--yes'], upgradeDeps())
+    })
+    expect(rc).toBe(0)
   })
 })
 

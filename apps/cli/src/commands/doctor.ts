@@ -1945,6 +1945,100 @@ function printReport(
 // ---------------------------------------------------------------------------
 // vinaya doctor
 // ---------------------------------------------------------------------------
+/** What the local findings need from the host: only how the hook folder is chosen and how the hooks path is read. */
+export type LocalFindingDeps = Pick<DoctorDeps, 'hookDirFor' | 'readHooksPath'>
+
+type FindingStep =
+  | { local: true; run: () => Finding[] | Promise<Finding[]> }
+  | { local: false; run: (deps: DoctorDeps) => Finding[] | Promise<Finding[]> }
+
+/**
+ * Every group of findings, in the order doctor prints them. A group marked `local` reads this repository's files and
+ * its git settings alone; the rest ask the host, the forge or the log server. One list serves both the report and
+ * the local read, so the two cannot drift.
+ */
+function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[] {
+  const configRead = readConfig(repo.repoRoot)
+  const config = configRead.kind === 'ok' ? configRead.config : null
+  let hasDrift = false
+  let agents: ReadonlySet<string> | null = null
+
+  return [
+    {
+      local: true,
+      run: async () => {
+        const findings: Finding[] = []
+        if (configRead.kind === 'invalid') {
+          findings.push(error('config', `vinaya.config.json is invalid — ${configRead.error}`))
+        } else if (configRead.kind === 'missing' || !configRead.config.managed) {
+          findings.push(error('install', 'vinaya is not initialized in this repo — run `vinaya init`.'))
+        } else {
+          const manifest = configRead.config.managed
+          const hookDir = hookDirFromManifest(manifest, localDeps.hookDirFor(repo.repoRoot))
+          const ctx: InitContext = {
+            owner: repo.owner,
+            repo: repo.repo,
+            hookDir,
+            selfHost: detectVendoredVinaya(repo.repoRoot),
+            holdsLogSdkSource: holdsLogSdkSource(repo.repoRoot),
+            ciSetup: readRepoCiSetup(repo.repoRoot),
+            // Read back, never re-derived: a vendor the adopter deliberately
+            // excluded via `--agents` must not be reported as "not installed".
+            agents: resolveAgentVendors(manifest)
+          }
+          agents = ctx.agents
+          const install = diagnoseInstall(repo.repoRoot, ctx, manifest)
+          findings.push(...install.findings)
+          hasDrift = install.hasDrift
+          findings.push(...(await diagnoseHookRouting(repo.repoRoot, hookDir, localDeps.readHooksPath)))
+          findings.push(...diagnoseCustomChecks(repo.repoRoot, configRead.config))
+          findings.push(...diagnoseDocOwnersHealth(repo.repoRoot))
+          findings.push(diagnosePrincipals(configRead.config))
+        }
+        return findings
+      }
+    },
+    { local: false, run: () => (agents ? diagnoseVinayaOnPath(agents) : []) },
+    { local: true, run: () => diagnoseProjectsCoherence(repo.repoRoot, config) },
+    { local: true, run: () => diagnoseBlastRadiusDeprecation(repo.repoRoot, config) },
+    { local: true, run: () => diagnoseBriefSchemaDrift(config) },
+    { local: true, run: () => diagnoseEnvDeclarations(repo.repoRoot, config) },
+    { local: true, run: () => diagnoseCheckClassification(config) },
+    { local: false, run: () => diagnoseGlobalConfigChecks() },
+    { local: false, run: () => diagnoseLocalOverride() },
+    { local: false, run: (d) => diagnoseTokenMetering(d) },
+    { local: false, run: () => diagnoseGhReachable() },
+    { local: false, run: (d) => diagnoseEnvironment(d, hasDrift) },
+    {
+      local: false,
+      run: async (deps) => {
+        const findings: Finding[] = []
+        findings.push(await diagnoseBranchProtection(deps, repo.owner, repo.repo))
+        return findings
+      }
+    },
+    { local: true, run: () => [diagnoseCodeowners(repo.repoRoot)] },
+    { local: true, run: () => diagnoseTestCi(repo.repoRoot) },
+    { local: false, run: (d) => diagnoseLogDestination(d) },
+    { local: false, run: (d) => diagnoseOtlpAddress(d) },
+    { local: false, run: (d) => diagnoseLastLogFallback(d) },
+    { local: false, run: (d) => diagnoseAgentSandbox(d, repo.repoRoot) }
+  ]
+}
+
+/**
+ * The findings about the installation that this repository's files and its git settings alone decide, in doctor's
+ * order. No forge, log server or host probe is asked, so none of their results can appear here. `vinaya upgrade`
+ * reads them before and after its writes.
+ */
+export async function readLocalFindings(repo: RepoInfo, deps: LocalFindingDeps): Promise<Finding[]> {
+  const findings: Finding[] = []
+  for (const step of doctorSteps(repo, deps)) {
+    if (step.local) findings.push(...(await step.run()))
+  }
+  return findings
+}
+
 export async function runDoctor(args: string[], deps: DoctorDeps): Promise<number> {
   const jsonOutput = args.includes('--json')
 
@@ -1956,55 +2050,10 @@ export async function runDoctor(args: string[], deps: DoctorDeps): Promise<numbe
 
   const doctrineInfo = resolveDoctrineRootInfo(undefined, repo.repoRoot)
 
-  const configRead = readConfig(repo.repoRoot)
   const findings: Finding[] = []
-  let hasDrift = false
-
-  if (configRead.kind === 'invalid') {
-    findings.push(error('config', `vinaya.config.json is invalid — ${configRead.error}`))
-  } else if (configRead.kind === 'missing' || !configRead.config.managed) {
-    findings.push(error('install', 'vinaya is not initialized in this repo — run `vinaya init`.'))
-  } else {
-    const manifest = configRead.config.managed
-    const hookDir = hookDirFromManifest(manifest, deps.hookDirFor(repo.repoRoot))
-    const ctx: InitContext = {
-      owner: repo.owner,
-      repo: repo.repo,
-      hookDir,
-      selfHost: detectVendoredVinaya(repo.repoRoot),
-      holdsLogSdkSource: holdsLogSdkSource(repo.repoRoot),
-      ciSetup: readRepoCiSetup(repo.repoRoot),
-      // Read back, never re-derived: a vendor the adopter deliberately
-      // excluded via `--agents` must not be reported as "not installed".
-      agents: resolveAgentVendors(manifest)
-    }
-    const install = diagnoseInstall(repo.repoRoot, ctx, manifest)
-    findings.push(...install.findings)
-    hasDrift = install.hasDrift
-    findings.push(...(await diagnoseHookRouting(repo.repoRoot, hookDir, deps.readHooksPath)))
-    findings.push(...diagnoseCustomChecks(repo.repoRoot, configRead.config))
-    findings.push(...diagnoseDocOwnersHealth(repo.repoRoot))
-    findings.push(diagnosePrincipals(configRead.config))
-    findings.push(...diagnoseVinayaOnPath(ctx.agents))
+  for (const step of doctorSteps(repo, deps)) {
+    findings.push(...(await (step.local ? step.run() : step.run(deps))))
   }
-
-  findings.push(...diagnoseProjectsCoherence(repo.repoRoot, configRead.kind === 'ok' ? configRead.config : null))
-  findings.push(...diagnoseBlastRadiusDeprecation(repo.repoRoot, configRead.kind === 'ok' ? configRead.config : null))
-  findings.push(...diagnoseBriefSchemaDrift(configRead.kind === 'ok' ? configRead.config : null))
-  findings.push(...diagnoseEnvDeclarations(repo.repoRoot, configRead.kind === 'ok' ? configRead.config : null))
-  findings.push(...diagnoseCheckClassification(configRead.kind === 'ok' ? configRead.config : null))
-  findings.push(...diagnoseGlobalConfigChecks())
-  findings.push(...diagnoseLocalOverride())
-  findings.push(...diagnoseTokenMetering(deps))
-  findings.push(...diagnoseGhReachable())
-  findings.push(...(await diagnoseEnvironment(deps, hasDrift)))
-  findings.push(await diagnoseBranchProtection(deps, repo.owner, repo.repo))
-  findings.push(diagnoseCodeowners(repo.repoRoot))
-  findings.push(...diagnoseTestCi(repo.repoRoot))
-  findings.push(...(await diagnoseLogDestination(deps)))
-  findings.push(...(await diagnoseOtlpAddress(deps)))
-  findings.push(...(await diagnoseLastLogFallback(deps)))
-  findings.push(...(await diagnoseAgentSandbox(deps, repo.repoRoot)))
 
   const healthy = findings.every((f) => f.severity === 'ok' || f.severity === 'info')
 
