@@ -3,7 +3,9 @@
 // Reads the ownership records `init` wrote (the `managed` manifest inside
 // vinaya.config.json + the in-file block markers) and applies each op's
 // inverse: delete vinaya-created files, strip managed blocks while keeping the
-// adopter's own lines, and REPORT created labels for manual removal (never
+// adopter's own lines, take Vinaya's own hooks out of the agents' hook files
+// (the adopter's settings and hooks stay; a file left with nothing is deleted),
+// and REPORT created labels for manual removal (never
 // auto-delete — a label may be in use elsewhere). Un-owned state is never
 // touched. Same diff-and-confirm / --dry-run / --yes contract as init,
 // inverted. No-op on an untouched repo. Round-trips clean: init→eject returns
@@ -17,8 +19,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   CONFIG_PATH,
-  carriesVinayaHook,
   MERGED_HOOK_PATHS,
+  removeVinayaHooks,
   TRACKED_HOOK_DIR
 } from '@harness/workflow/integration/artifacts.js'
 import { type ManagedManifest, VinayaConfigSchema } from '@harness/workflow/integration/config/compose.js'
@@ -108,7 +110,10 @@ export async function runEject(args: string[], deps: EjectDeps): Promise<number>
     return 1
   }
 
-  const plan = planEject(read.manifest, repo.repoRoot)
+  const plan = planEject(read.manifest, repo.repoRoot, {
+    paths: MERGED_HOOK_PATHS,
+    remove: (text, options) => removeVinayaHooks(text, options)
+  })
 
   // A tracked-hooks install also armed `core.hooksPath` — its inverse is
   // unsetting it, but ONLY when the value is still vinaya's own (an adopter
@@ -162,20 +167,6 @@ export async function runEject(args: string[], deps: EjectDeps): Promise<number>
   if (unarm) await deps.unsetHooksPath(repo.repoRoot)
 
   process.stdout.write('\nVinaya ejected.\n')
-  // Hooks merged into an agent's settings are never owned, so never removed:
-  // the file may hold the adopter's own settings and hooks beside them. Only a
-  // file that actually holds one of Vinaya's hooks is named.
-  const mergedHookFiles = MERGED_HOOK_PATHS.filter((p) => {
-    const path = join(repo.repoRoot, p)
-    return existsSync(path) && carriesVinayaHook(readFileSync(path, 'utf-8'))
-  })
-  if (mergedHookFiles.length > 0) {
-    process.stdout.write(
-      'The Vinaya Log hooks (and the Claude Code transcript Stop hook) merged into these files were left in place — ' +
-        'remove their entries by hand if unused:\n'
-    )
-    for (const p of mergedHookFiles) process.stdout.write(`  ${p}\n`)
-  }
   if (removedLabelsToReport.length > 0) {
     process.stdout.write('These labels were created by vinaya and left in place — remove them manually if unused:\n')
     for (const name of removedLabelsToReport) process.stdout.write(`  gh label delete ${name}\n`)

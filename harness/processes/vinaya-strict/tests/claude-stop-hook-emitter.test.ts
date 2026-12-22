@@ -23,11 +23,11 @@ import {
   CLAUDE_STOP_HOOK_MARKER,
   CLAUDE_STOP_HOOK_SCRIPT_PATH,
   CODEX_HOOKS_PATH,
-  carriesVinayaHook,
   holdsLogSdkSource,
   LOG_SDK_SOURCE_BIN,
   logHookCommand,
   logSdkVersion,
+  removeVinayaHooks,
   renderTrackTranscriptScriptBody,
   TRANSCRIPT_STOP_HOOK
 } from '../integration/claude-stop-hook-emitter.js'
@@ -323,19 +323,108 @@ describe('claude-stop-hook-emitter', () => {
   })
 })
 
-describe('carriesVinayaHook', () => {
-  const settings = (command: string) => JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } })
+describe('removeVinayaHooks', () => {
+  const handler = (command: string) => ({ type: 'command', command })
+  const file = (hooks: Record<string, unknown>, rest: Record<string, unknown> = {}) =>
+    JSON.stringify({ ...rest, hooks }, null, 2)
+  const edited = (result: ReturnType<typeof removeVinayaHooks>): unknown => {
+    if (result.kind !== 'edit') throw new Error(`expected an edit, got ${result.kind}`)
+    return JSON.parse(result.content)
+  }
+  const OLDER_PIN = 'npx --yes -p @attalabs/vinaya-log-sdk@0.0.1 vinaya-log hook'
+  const launches = (host: 'claude-code' | 'codex') => [
+    logHookCommand(null, host),
+    `${OLDER_PIN} ${host}`,
+    logHookCommand(VENDORED, host),
+    `vinaya-log hook ${host}`,
+    `bun "$CLAUDE_PROJECT_DIR"/${LOG_SDK_SOURCE_BIN} hook ${host}`
+  ]
 
-  it('finds a Log hook for either host and the transcript Stop hook', () => {
-    expect(carriesVinayaHook(settings(logHookCommand(null, 'claude-code')))).toBe(true)
-    expect(carriesVinayaHook(settings('npx --yes -p @attalabs/vinaya-log-sdk@0.0.1 vinaya-log hook codex'))).toBe(true)
-    expect(carriesVinayaHook(settings(TRANSCRIPT_STOP_HOOK.command))).toBe(true)
+  for (const host of ['claude-code', 'codex'] as const) {
+    it(`takes out every launch shape and version of the ${host} Log hook, leaving nothing behind`, () => {
+      for (const command of launches(host)) {
+        expect(removeVinayaHooks(file({ Stop: [{ hooks: [handler(command)] }] }))).toEqual({ kind: 'empty' })
+      }
+    })
+  }
+
+  it('takes out the transcript Stop hook, with or without a type on the handler', () => {
+    expect(removeVinayaHooks(file({ Stop: [{ hooks: [handler(TRANSCRIPT_STOP_HOOK.command)] }] }))).toEqual({
+      kind: 'empty'
+    })
+    expect(removeVinayaHooks(file({ Stop: [{ hooks: [{ command: TRANSCRIPT_STOP_HOOK.command }] }] }))).toEqual({
+      kind: 'empty'
+    })
   })
 
-  it('finds none in a file holding only foreign settings, foreign hooks or text that is not a JSON object', () => {
-    expect(carriesVinayaHook(settings('./scripts/my-own-hook.sh'))).toBe(false)
-    expect(carriesVinayaHook(JSON.stringify({ permissions: { allow: ['Bash(ls)'] } }))).toBe(false)
-    expect(carriesVinayaHook('[]')).toBe(false)
-    expect(carriesVinayaHook('not json')).toBe(false)
+  it('keeps other settings, other hooks, and a second command in the same group', () => {
+    const own = handler('./scripts/my-own-hook.sh')
+    const result = removeVinayaHooks(
+      file(
+        {
+          Stop: [{ matcher: 'x', hooks: [handler(logHookCommand(null, 'claude-code')), own] }, { hooks: [own] }],
+          PreToolUse: [{ hooks: [handler(TRANSCRIPT_STOP_HOOK.command)] }, { hooks: [own] }]
+        },
+        { permissions: { allow: ['Bash(ls)'] } }
+      )
+    )
+    expect(edited(result)).toEqual({
+      permissions: { allow: ['Bash(ls)'] },
+      hooks: { Stop: [{ matcher: 'x', hooks: [own] }, { hooks: [own] }], PreToolUse: [{ hooks: [own] }] }
+    })
+    if (result.kind === 'edit') expect(result.content.endsWith('}\n')).toBe(true)
+  })
+
+  it('drops only a container the removal emptied, and keeps an empty one the adopter wrote', () => {
+    const result = removeVinayaHooks(
+      file({
+        Stop: [{ hooks: [handler(logHookCommand(null, 'claude-code'))] }],
+        Notification: [],
+        Other: [{ hooks: [] }]
+      })
+    )
+    expect(edited(result)).toEqual({ hooks: { Notification: [], Other: [{ hooks: [] }] } })
+    // the hooks object the removal emptied goes, beside another key
+    expect(
+      edited(
+        removeVinayaHooks(file({ Stop: [{ hooks: [handler(TRANSCRIPT_STOP_HOOK.command)] }] }, { env: { A: '1' } }))
+      )
+    ).toEqual({ env: { A: '1' } })
+  })
+
+  it('leaves an event holding an odd value as it is and edits the others', () => {
+    const result = removeVinayaHooks(
+      file({ Odd: 'text', Stop: [{ hooks: [handler(logHookCommand(null, 'codex'))] }, 'odd group', { hooks: 3 }] })
+    )
+    expect(edited(result)).toEqual({ hooks: { Odd: 'text', Stop: ['odd group', { hooks: 3 }] } })
+  })
+
+  it('says nothing remains only for a file with no key left; a lone $schema counts only for a recorded file', () => {
+    const schemaOnly = JSON.stringify({
+      $schema: 'https://json.schemastore.org/claude-code-settings.json',
+      hooks: { Stop: [{ hooks: [handler(TRANSCRIPT_STOP_HOOK.command)] }] }
+    })
+    expect(removeVinayaHooks(schemaOnly)).toEqual({
+      kind: 'edit',
+      content: `${JSON.stringify({ $schema: 'https://json.schemastore.org/claude-code-settings.json' }, null, 2)}\n`
+    })
+    expect(removeVinayaHooks(schemaOnly, { ownedFile: true })).toEqual({ kind: 'empty' })
+  })
+
+  it('reports text that is not a JSON object as such, a zero-byte file included', () => {
+    for (const text of ['', '[]', 'not json', '"x"', 'null'])
+      expect(removeVinayaHooks(text)).toEqual({ kind: 'not-object' })
+  })
+
+  it('reports text with no Vinaya hook as unchanged', () => {
+    for (const text of [
+      '{}',
+      file({}),
+      file({ Stop: [{ hooks: [handler('./scripts/my-own-hook.sh')] }] }),
+      JSON.stringify({ permissions: { allow: ['Bash(ls)'] } }),
+      JSON.stringify({ hooks: [] })
+    ]) {
+      expect(removeVinayaHooks(text)).toEqual({ kind: 'none' })
+    }
   })
 })
