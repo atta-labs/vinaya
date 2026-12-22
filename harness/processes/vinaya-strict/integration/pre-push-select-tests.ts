@@ -27,9 +27,16 @@ import {
   verificationInputsDirty,
   writeJsonUnderGit
 } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
+import { pushBase } from '@harness/kernel/gates/ring0-hooks/pre-push/push-base.js'
 import { prePushSelection } from './pre-push-selection.js'
 import type { ReadFailure } from '@harness/kernel/connectors/git/remote-base.js'
 import { type SelectionResult, selectAffectedTestFiles } from './repository-verification.js'
+
+class UnreadableChange extends Error {
+  constructor(base: string) {
+    super(`vinaya pre-push: could not read the files changed since ${base}`)
+  }
+}
 
 function main(): void {
   const repoRoot = process.cwd()
@@ -63,7 +70,16 @@ function main(): void {
       return { selected: result.selected, readFailed: failure.failed }
     },
     affectedSince: (changed) => selectAffectedTestFiles(repoRoot, changed, { depth: 'one' }).selected,
-    full: () => prePushSelection(repoRoot)
+    full: () => {
+      // A change git cannot be read for is not "nothing changed": refuse. A repository with no base at all
+      // (a first push of one commit) keeps today's answer.
+      const base = pushBase(repoRoot)
+      if (base === null) return prePushSelection(repoRoot)
+      const failure: ReadFailure = { failed: false }
+      const result = prePushSelection(repoRoot, base, 'one', failure)
+      if (failure.failed) throw new UnreadableChange(base)
+      return result
+    }
   })
   try {
     writeJsonUnderGit(repoRoot, SELECTION_NOTE, note)
@@ -103,4 +119,10 @@ function main(): void {
   }
 }
 
-main()
+try {
+  main()
+} catch (error) {
+  if (!(error instanceof UnreadableChange)) throw error
+  process.stderr.write(`${error.message}\n`)
+  process.exitCode = 1
+}
