@@ -78,7 +78,7 @@ Work through every item below. Confirm each against reality — do not assume.
 
 - **Issues closed:** `gh issue list --state open` filtered to the tranche's issue range — confirm all task Issues are closed (auto-closed by their PRs' `Closes #N`). Flag any still open.
 
-- **Orphaned branches:** Confirm no open branches remain matching `task/<tranche>/*` — `gh api repos/{owner}/{repo}/branches | jq '.[] | select(.name | startswith("task/<tranche>"))' | .name` should return nothing. Flag any survivors (they're cleanup candidates for the Principal).
+- **Orphaned branches:** Confirm no open branches remain matching `task/<tranche>/*` — `gh api repos/{owner}/{repo}/branches | jq '.[] | select(.name | startswith("task/<tranche>")) | .name'` should return nothing. Flag any survivors (they're cleanup candidates for the Principal).
 
 ### 2. Write the retrospective
 

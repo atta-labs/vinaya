@@ -1325,6 +1325,22 @@
         },
         {
           "kind": "raw-bytes",
+          "rows": [
+            "roles/architect.md",
+            "roles/archivist.md",
+            "roles/developer.md",
+            "roles/developer/reference.md",
+            "roles/operator.md",
+            "roles/plan-reviewer.md",
+            "roles/planner.md",
+            "roles/reviewer.md",
+            "roles/security.md",
+            "roles/tranche-archivist.md"
+          ],
+          "tests": ["harness/processes/vinaya-strict/tools/doctrine/doctrine-commands.test.ts"]
+        },
+        {
+          "kind": "raw-bytes",
           "rows": ["skills/context-packets/examples/operator-start.md"],
           "tests": ["harness/processes/vinaya-strict/tests/lib/context-packet.test.ts"]
         },

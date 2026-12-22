@@ -57,7 +57,7 @@ Two carriers, one per direction:
 
 | The Principal may ask the Operator to… | The Operator may ask the Principal to… |
 |---|---|
-| Run a specific already-planned, dispatchable task (`task_start`, or the `task run` composition) | Rule on an escalation the packet addresses to the Principal |
+| Run a specific already-planned, dispatchable task (`task_start`) | Rule on an escalation the packet addresses to the Principal |
 | Read a task's grounded status (`task_status`) | Approve or merge — the ratification acts the Operator structurally cannot perform |
 | Read why that task's own pull request is red — its check results and its principal-authored review record (`task_pr_read`) | Decide what a red check or a held verdict means for the task — the Operator names what it read, and never rules on it |
 | Present a paused run's escalation packet (`task_escalation_read`) | Resolve a Principal-authority pause (round cap, repeated finding, repeated failure, time budget, confidence, reappearance) with a decision, not a retry |
