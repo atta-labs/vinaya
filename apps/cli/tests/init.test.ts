@@ -1500,7 +1500,7 @@ describe('generated pre-push hook: affected tests (#407 O4)', () => {
       'if echo "$VINAYA_CHANGED_FILES" | xargs bunx biome check --no-errors-on-unmatched --; then VINAYA_STEP=pass; else VINAYA_STEP=fail; fi'
     )
     expect(prePush).toContain('if bunx turbo typecheck --affected; then VINAYA_STEP=pass; else VINAYA_STEP=fail; fi')
-    expect(prePush).toContain('[ "$VINAYA_STEP" = pass ] || exit 1')
+    expect(prePush).toContain('[ "$VINAYA_STEP" = pass ] || { echo "vinaya pre-push: the typecheck step stopped')
     expect(prePush).toContain('bun harness/kernel/gates/ring0-hooks/pre-push/pre-push-changed-files.ts')
     expect(prePush).toContain('bun harness/processes/vinaya-strict/integration/pre-push-select-tests.ts')
     expect(prePush).not.toContain('--concurrency=1')
@@ -1654,7 +1654,7 @@ git rev-parse --git-dir 2>&1 || true
     const prePush = readFileSync(join(root, '.husky/pre-push'), 'utf-8')
     const biomeIdx = prePush.indexOf('bunx biome check')
     const modeIdx = prePush.indexOf(
-      'VINAYA_PUSH_MODE="$(bun harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts)" || exit 1'
+      'VINAYA_PUSH_MODE="$(bun harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts)" || { echo "vinaya pre-push: the push mode step stopped'
     )
     const checkIdx = prePush.indexOf('checks/check.ts --all --local')
     const storageExitIdx = prePush.indexOf('vinaya pre-push: storage push')
@@ -1701,6 +1701,13 @@ git rev-parse --git-dir 2>&1 || true
     // The hook runs the check program from source in a vendoring repository; stand in for it too.
     mkdirSync(join(root, 'harness/processes/vinaya-strict/checks'), { recursive: true })
     writeFileSync(join(root, 'harness/processes/vinaya-strict/checks/check.ts'), 'process.exit(0)\n')
+    // The changed-files step is required too (an unreadable change refuses the push); this fixture has no
+    // git repository, so a stand-in answers "nothing changed".
+    mkdirSync(join(root, 'harness/kernel/gates/ring0-hooks/pre-push'), { recursive: true })
+    writeFileSync(
+      join(root, 'harness/kernel/gates/ring0-hooks/pre-push/pre-push-changed-files.ts'),
+      'process.exit(0)\n'
+    )
     // The push-mode step is required (a failed mode read refuses the push); this
     // stand-in answers the ordinary mode so execution reaches the typecheck.
     mkdirSync(join(root, 'harness/kernel/gates/ring0-hooks/pre-push'), { recursive: true })
