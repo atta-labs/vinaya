@@ -5,7 +5,9 @@ import {
   describePublished,
   gatherBatchSnapshot,
   publishedPullRequest,
-  STOPPED_REASON
+  STOPPED_REASON,
+  stoppedWithWorkReason,
+  workLeftOf
 } from './batch-controller'
 import { compareTaskIds, decideBatch, type PauseAddressee, type TaskDisposition } from './batch-eligibility'
 import { defaultMergeStepDeps, inspectMerge, type MergeDecision } from './batch-merge'
@@ -86,6 +88,13 @@ export async function readBatchRows(
               reasons: [`Could not read merge conditions: ${error instanceof Error ? error.message : String(error)}`]
             }
           }
+        }
+        // A run that ended with its pull request open and still has work on it reads stopped, with that work as its reason.
+        const work = gathered.snapshot.tasks.find((snapshot) => snapshot.id === id)?.run.ended
+          ? workLeftOf(outcome)
+          : undefined
+        if (work !== undefined) {
+          return [{ ...row, disposition: 'stopped', reason: stoppedWithWorkReason(work) }]
         }
         const view = describePublished(
           outcome?.kind === 'merge' ? { kind: 'ready_to_merge', head: outcome.head } : outcome

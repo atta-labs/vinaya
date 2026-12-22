@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
+import { BODY_CHECKS_WORKFLOW_PATH } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
 import { principalRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import {
   decideMerge,
@@ -871,5 +872,132 @@ describe('default release pull request check', () => {
     expect(deps.isReleasePr('changeset-release/main', 'release-owner')).toBe(true)
     expect(deps.isReleasePr('changeset-release/main', 'someone-else')).toBe(false)
     expect(deps.isReleasePr(BRANCH, 'release-owner')).toBe(false)
+  })
+})
+
+describe('the work a run has left on a pull request that waits', () => {
+  const approvedFacts = reading().facts
+  const work = (over: Partial<MergeReading> = {}, factoryMode = true) => {
+    const decision = decideMerge(input({ factoryMode }, over))
+    if (decision.kind !== 'waiting') throw new Error(`expected waiting, got ${decision.kind}`)
+    return decision.work
+  }
+  const unreviewed = { facts: { ...approvedFacts, codeReview: null } }
+  const unsettled = { mergeable: 'UNKNOWN', mergeState: 'UNKNOWN' }
+  const conflicting = { mergeable: 'CONFLICTING', mergeState: 'DIRTY' }
+  const red = withChecks([checkRun('unit', { conclusion: 'FAILURE' })])
+  const running = withChecks([checkRun('unit', { status: 'IN_PROGRESS', conclusion: null })])
+  const sentBack = { unconsumedSendBack: true }
+
+  test('an unfinished review, an unanswered send-back, a conflict and red checks each name their work', () => {
+    expect(work(unreviewed)).toMatchObject({ kind: 'left', reason: expect.stringContaining('review') })
+    expect(work({ facts: { ...approvedFacts, security: 'FAIL' } })).toMatchObject({ kind: 'left' })
+    expect(work({ facts: { ...approvedFacts, gate: null } })).toMatchObject({ kind: 'left' })
+    expect(work(sentBack)).toMatchObject({ kind: 'left', reason: expect.stringContaining('send-back') })
+    expect(work(conflicting)).toMatchObject({ kind: 'left', reason: expect.stringContaining('conflicts') })
+    expect(work(red)).toMatchObject({ kind: 'left', reason: expect.stringContaining('red') })
+  })
+
+  test('an unfinished review is work also while checks run', () => {
+    expect(work({ ...unreviewed, ...running })).toMatchObject({
+      kind: 'left',
+      reason: expect.stringContaining('review')
+    })
+  })
+
+  test('running checks on an approved head leave nothing, and so do a pending required status and a running workflow', () => {
+    expect(work(running)).toEqual({ kind: 'none' })
+    expect(work(withChecks([checkRun('unit')], [{ context: 'ext', required: true, state: 'PENDING' }]))).toEqual({
+      kind: 'none'
+    })
+    const pendingWorkflow = workflowRun({ status: 'in_progress', conclusion: null })
+    expect(
+      work(withChecks([checkRun('unit', { conclusion: 'FAILURE' })], [], { workflowRuns: [pendingWorkflow] }))
+    ).toEqual({ kind: 'none' })
+  })
+
+  test('a head red only on its body checks leaves nothing, and a check the merge tolerates is not red', () => {
+    const body = checkRun('principal test plan', { conclusion: 'FAILURE', checkSuiteId: 300 })
+    const bodyRun = workflowRun({
+      id: 3,
+      name: 'Vinaya Body Checks',
+      path: BODY_CHECKS_WORKFLOW_PATH,
+      workflow_id: 33,
+      check_suite_id: 300
+    })
+    expect(work(withChecks([checkRun('unit'), body], [], { workflowRuns: [bodyRun] }))).toEqual({ kind: 'none' })
+    expect(work(withChecks([required, neverStarted], [], { mergeState: 'BLOCKED' }))).toEqual({ kind: 'none' })
+    // A failure of any other check is red, beside a body check that failed.
+    expect(
+      work(withChecks([checkRun('unit', { conclusion: 'FAILURE' }), body], [], { workflowRuns: [bodyRun] }))
+    ).toMatchObject({ kind: 'left' })
+  })
+
+  test('a failed required commit status and a failed workflow run are red', () => {
+    const status = { context: 'ext', required: true, state: 'FAILURE' }
+    expect(work(withChecks([checkRun('unit')], [status]))).toMatchObject({ kind: 'left' })
+    expect(work(withChecks([required], [], { workflowRuns: [workflowRun()] }))).toMatchObject({ kind: 'left' })
+  })
+
+  test('a head the code host has not settled, or a reading that does not match the published head, cannot tell', () => {
+    expect(work(unsettled)).toEqual({ kind: 'unknown' })
+    expect(work({ workflowRuns: null })).toEqual({ kind: 'unknown' })
+    expect(work({ head: MOVED })).toEqual({ kind: 'unknown' })
+    expect(work({ facts: { ...approvedFacts, head: MOVED, codeReview: null } })).toEqual({ kind: 'unknown' })
+    expect(work({ checks: { head: MOVED, runs: [checkRun('unit')], statuses: [] } })).toEqual({ kind: 'unknown' })
+    expect(work({ branch: 'task/plan/6' })).toEqual({ kind: 'unknown' })
+    expect(work({ rulingAfterPublication: true })).toEqual({ kind: 'unknown' })
+  })
+
+  test('with two cases at once the earlier in the order wins, either way round', () => {
+    const order: [Partial<MergeReading>, Partial<MergeReading>, string][] = [
+      [unreviewed, sentBack, 'review'],
+      [unreviewed, conflicting, 'review'],
+      [unreviewed, red, 'review'],
+      [unreviewed, unsettled, 'review'],
+      [sentBack, conflicting, 'send-back'],
+      [sentBack, red, 'send-back'],
+      [conflicting, red, 'conflicts'],
+      [red, unsettled, 'red']
+    ]
+    for (const [first, second, reason] of order) {
+      for (const merged of [
+        { ...first, ...second },
+        { ...second, ...first }
+      ]) {
+        expect(work(merged)).toMatchObject({ kind: 'left', reason: expect.stringContaining(reason) })
+      }
+    }
+    // A reading that cannot be tied to the published head says nothing about review or checks.
+    expect(work({ ...unreviewed, head: MOVED })).toEqual({ kind: 'unknown' })
+    expect(work({ ...running, ...unsettled })).toEqual({ kind: 'unknown' })
+  })
+
+  test('the answer is the same whether factory mode is on or off, and a merge or a ready decision carries none', () => {
+    expect(work(red, false)).toMatchObject({ kind: 'left' })
+    expect(decideMerge(input())).not.toHaveProperty('work')
+    expect(decideMerge(input({ factoryMode: false }))).toEqual({ kind: 'ready_to_merge', head: HEAD })
+    expect(decideMerge(input({ isReleasePr: true }))).not.toHaveProperty('work')
+  })
+
+  test('an unreadable pull request or remote cannot tell', async () => {
+    const base: MergeStepDeps = {
+      repo,
+      readFactoryMode: () => true,
+      readPrincipals: () => PRINCIPALS,
+      readReading: () => reading(),
+      readPublishedHead: () => HEAD,
+      isReleasePr: () => false,
+      merge: async () => {},
+      recordWrite: () => {}
+    }
+    expect(await stepMerge({ ...base, readReading: () => null }, 'plan', { id: '5' }, 77)).toMatchObject({
+      kind: 'waiting',
+      work: { kind: 'unknown' }
+    })
+    expect(await stepMerge({ ...base, readPublishedHead: () => null }, 'plan', { id: '5' }, 77)).toMatchObject({
+      kind: 'waiting',
+      work: { kind: 'unknown' }
+    })
   })
 })
