@@ -302,7 +302,7 @@ function options(overrides: Partial<WholeLoopOptions> = {}): WholeLoopOptions {
   return {
     caseId: developmentCase.id,
     split: 'development',
-    backend: 'standalone',
+    backend: 'engine',
     flow: 'v1',
     adapter: 'claude-code',
     attempt: 1,
@@ -321,8 +321,6 @@ const COMBINATIONS = WHOLE_LOOP_BACKENDS.flatMap((backend) =>
 describe('a whole-loop trial, end to end against a fake forge, repository and task run', () => {
   it('covers each backend with each flow it accepts, and each adapter', () =>
     expect(COMBINATIONS.map((c) => `${c.backend}/${c.flow}/${c.adapter}`)).toEqual([
-      'standalone/v1/claude-code',
-      'standalone/v1/codex',
       'engine/v1/claude-code',
       'engine/v1/codex',
       'engine/v2/claude-code',
@@ -367,7 +365,7 @@ describe('a whole-loop trial, end to end against a fake forge, repository and ta
         '--agent',
         adapter === 'claude-code' ? 'claude' : 'codex',
         '--runner',
-        backend === 'engine' ? 'vinaya-engine' : 'standalone',
+        'vinaya-engine',
         '--flow',
         flow
       ])
@@ -509,7 +507,7 @@ describe('the runner refuses to start, writing nothing', () => {
       },
       'open_trial'
     ],
-    ['v2 on the standalone backend', () => ({ backend: 'standalone', flow: 'v2' }), 'bad_option'],
+    ['the standalone backend', () => ({ backend: 'standalone' as never }), 'bad_option'],
     [
       'a sandbox without the base commit',
       (forge) => {
@@ -529,12 +527,12 @@ describe('the runner refuses to start, writing nothing', () => {
     })
   }
 
-  it('names the standalone v1-only rule in the v2 refusal', async () => {
+  it('names the one accepted backend in the refusal', async () => {
     const { deps } = harness()
-    const outcome = await runWholeLoopTrial(options({ backend: 'standalone', flow: 'v2' }), deps)
+    const outcome = await runWholeLoopTrial(options({ backend: 'standalone' as never }), deps)
     expect(outcome).toMatchObject({
       ok: false,
-      refusal: { detail: expect.stringContaining('standalone backend runs v1') }
+      refusal: { detail: expect.stringContaining('--backend must be engine') }
     })
   })
 })

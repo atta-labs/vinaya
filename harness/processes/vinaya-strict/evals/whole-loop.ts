@@ -72,7 +72,7 @@ import {
 // ── Vocabulary ──────────────────────────────────────────────────────────────
 
 export const WHOLE_LOOP_SUITE = 'whole-loop.l6'
-export const WHOLE_LOOP_BACKENDS = ['standalone', 'engine'] as const
+export const WHOLE_LOOP_BACKENDS = ['engine'] as const
 export type WholeLoopBackend = (typeof WHOLE_LOOP_BACKENDS)[number]
 export const WHOLE_LOOP_FLOWS = ['v1', 'v2'] as const
 export type WholeLoopFlow = (typeof WHOLE_LOOP_FLOWS)[number]
@@ -81,14 +81,12 @@ export type WholeLoopSplit = 'development' | 'held-out'
 
 /** Each backend's `task run --runner` value. */
 export const RUNNER_FLAG: Readonly<Record<WholeLoopBackend, string>> = {
-  standalone: 'standalone',
   engine: 'vinaya-engine'
 }
 /** Each adapter's `task run --agent` value. */
 export const AGENT_FLAG: Readonly<Record<StepOneAdapter, string>> = { 'claude-code': 'claude', codex: 'codex' }
-/** The flows each backend runs: the standalone loop runs `v1` only. */
+/** The flows each backend runs. */
 export const BACKEND_FLOWS: Readonly<Record<WholeLoopBackend, readonly WholeLoopFlow[]>> = {
-  standalone: ['v1'],
   engine: ['v1', 'v2']
 }
 
@@ -724,9 +722,8 @@ function parseOptions(options: WholeLoopOptions) {
     refuse('bad_option', `--backend must be ${WHOLE_LOOP_BACKENDS.join(' or ')}`)
   const flow = options.flow as WholeLoopFlow
   if (!WHOLE_LOOP_FLOWS.includes(flow)) refuse('bad_option', `--flow must be ${WHOLE_LOOP_FLOWS.join(' or ')}`)
-  if (!BACKEND_FLOWS[backend].includes(flow)) {
-    refuse('bad_option', `--flow ${flow} runs on the engine backend only; the standalone backend runs v1`)
-  }
+  if (!BACKEND_FLOWS[backend].includes(flow))
+    refuse('bad_option', `--flow ${flow} does not run on the ${backend} backend`)
   const adapter = options.adapter as StepOneAdapter
   if (!WHOLE_LOOP_ADAPTERS.includes(adapter))
     refuse('bad_option', `--adapter must be ${WHOLE_LOOP_ADAPTERS.join(' or ')}`)
@@ -1212,7 +1209,7 @@ export async function loadSandboxCases(
 // ── Command ─────────────────────────────────────────────────────────────────
 
 export const WHOLE_LOOP_USAGE =
-  'usage: whole-loop.ts --case <id> --split development|held-out [--held-out-approval <digest>] --backend standalone|engine --flow v1|v2 --adapter claude-code|codex --attempt <n> --sandbox <owner/name> --result <file> [--model <model>] [--project <name>]'
+  'usage: whole-loop.ts --case <id> --split development|held-out [--held-out-approval <digest>] --backend engine --flow v1|v2 --adapter claude-code|codex --attempt <n> --sandbox <owner/name> --result <file> [--model <model>] [--project <name>]'
 
 const flag = (argv: readonly string[], name: string): string | undefined => {
   const index = argv.indexOf(`--${name}`)

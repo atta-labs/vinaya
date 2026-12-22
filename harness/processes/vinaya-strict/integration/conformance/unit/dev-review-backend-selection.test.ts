@@ -1,5 +1,5 @@
 // Backend selection and rollback (evaluation program §6.20), the L2 and L3
-// evidence of cutover-gate:gate-13 on the Engine backend: with this
+// evidence of backend selection and rollback on the Engine backend: with this
 // repository's configured runner switched from vinaya-engine to standalone, a
 // new run is pinned to standalone, while each in-flight Engine run — one in
 // each of the three pause kinds, one stopped mid-Developer turn, one stopped
@@ -194,7 +194,7 @@ async function refusedOnStandalone(run: InFlightEngineRun): Promise<void> {
   expect(readTaskRunner(run.task, run.runtimeDir)).toBe('vinaya-engine')
 }
 
-describe('cutover-gate:gate-13 — backend selection and rollback on the Engine backend', () => {
+describe('backend selection and rollback on the Engine backend', () => {
   for (const agent of AGENTS) {
     for (const kind of IN_FLIGHT_KINDS) {
       it(`${kind} (${agent}): continued on the Engine after the switch, it reaches its no-switch terminal state`, async () => {
@@ -296,7 +296,7 @@ describe('cutover-gate:gate-13 — backend selection and rollback on the Engine 
   }
 })
 
-describe('cutover-gate:gate-13 — the live L6 rehearsal record', () => {
+describe('the live L6 rehearsal record', () => {
   const rehearsed = process.env.VINAYA_ROLLBACK_REHEARSAL
   it.skipIf(rehearsed === undefined)(
     'keeps the rehearsal record of a live terminate-and-restart, its restarted run on standalone',

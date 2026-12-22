@@ -67,7 +67,8 @@ export function parseCutoverGateTable(program: string): CutoverGateEntry[] {
   if (JSON.stringify(columns) !== JSON.stringify(['Gate', 'Evidence'])) {
     throw new Error(`the cutover-gate table's columns changed: ${JSON.stringify(columns)}`)
   }
-  return rows.map((line, index) => {
+  const live = rows.filter((line) => !/^[0-9]+ Retired\b/.test(cells(line)[0] ?? ''))
+  return live.map((line, index) => {
     const [gate, evidence] = cells(line) as [string, string]
     const match = /^([0-9]+) (.+)$/.exec(gate)
     if (match === null) throw new Error(`row ${index + 1} has no gate number: ${gate}`)
