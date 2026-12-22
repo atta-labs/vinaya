@@ -11,8 +11,8 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { HookMergeOp, LabelGateway, Op } from './ops.js'
+import { dirname, join } from 'node:path'
+import type { EjectHookFiles, HookMergeOp, LabelGateway, Op } from './ops.js'
 import {
   applyEject,
   applyInstall,
@@ -21,6 +21,7 @@ import {
   containedManagedBlockAbs,
   planEject,
   planInstall,
+  renderEjectDiff,
   renderInstallDiff
 } from './ops.js'
 import type { ManagedManifest } from '../config/schema/config-schema'
@@ -491,5 +492,134 @@ describe('hook-merge op', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('eject takes Vinaya out of the agents hook files', () => {
+  const empty: ManagedManifest = { version: 1, files: [], blocks: [], labels: [] }
+  // A stand-in for the process's function: a `vinaya` key is the Vinaya entry.
+  const remove: EjectHookFiles['remove'] = (text) => {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      return { kind: 'not-object' }
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { kind: 'not-object' }
+    const { vinaya, ...rest } = parsed as Record<string, unknown>
+    if (vinaya === undefined) return { kind: 'none' }
+    return Object.keys(rest).length === 0 ? { kind: 'empty' } : { kind: 'edit', content: `${JSON.stringify(rest)}\n` }
+  }
+  const hookFiles = (paths: string[]): EjectHookFiles => ({ paths, remove })
+  const CLAUDE = '.claude/settings.json'
+  const CODEX = '.codex/hooks.json'
+  const put = (root: string, path: string, text: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true })
+    writeFileSync(join(root, path), text)
+  }
+  const run = (root: string, files = hookFiles([CLAUDE, CODEX]), manifest = empty) => {
+    const plan = planEject(manifest, root, files)
+    const diff = renderEjectDiff(plan)
+    applyEject(plan, root)
+    return { plan, diff }
+  }
+  const withRoot = (fn: (root: string) => void) => {
+    const root = scratch()
+    try {
+      fn(root)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  it('deletes a file with nothing left and its folder, and edits one that holds other settings', () => {
+    withRoot((root) => {
+      put(root, CLAUDE, '{"vinaya":1}')
+      put(root, CODEX, '{"vinaya":1,"mine":2}')
+      const { diff } = run(root)
+      expect(existsSync(join(root, CLAUDE))).toBe(false)
+      expect(existsSync(join(root, '.claude'))).toBe(false)
+      expect(readFileSync(join(root, CODEX), 'utf8')).toBe('{"mine":2}\n')
+      expect(diff).toContain(`- delete ${CLAUDE}`)
+      expect(diff).toContain('- delete .claude/')
+      expect(diff).toContain(`~ remove Vinaya's hooks from ${CODEX}`)
+    })
+  })
+
+  it('keeps a folder that still holds a file or a link, and drops empty folders inside one that holds none', () => {
+    withRoot((root) => {
+      put(root, CLAUDE, '{"vinaya":1}')
+      put(root, '.claude/commands/mine.md', 'x')
+      put(root, CODEX, '{"vinaya":1}')
+      mkdirSync(join(root, '.codex/empty/deeper'), { recursive: true })
+      const { diff } = run(root)
+      expect(existsSync(join(root, '.claude/commands/mine.md'))).toBe(true)
+      expect(diff).not.toContain('- delete .claude/ (')
+      expect(existsSync(join(root, '.codex'))).toBe(false)
+      expect(diff).toContain('- delete .codex/ (')
+    })
+    withRoot((root) => {
+      put(root, CODEX, '{"vinaya":1}')
+      symlinkSync(root, join(root, '.codex/link'))
+      run(root)
+      expect(existsSync(join(root, CODEX))).toBe(false)
+      expect(existsSync(join(root, '.codex/link'))).toBe(true)
+    })
+  })
+
+  it('counts the files eject deletes itself as gone when judging a folder', () => {
+    withRoot((root) => {
+      put(root, CLAUDE, '{"vinaya":1}')
+      put(root, '.claude/hooks/track.sh', 'x')
+      const manifest: ManagedManifest = { ...empty, files: ['.claude/hooks/track.sh'] }
+      const { diff } = run(root, hookFiles([CLAUDE]), manifest)
+      expect(diff).toContain('- delete .claude/')
+      expect(existsSync(join(root, '.claude'))).toBe(false)
+    })
+  })
+
+  it('leaves a file that is not a JSON object, and a linked file holding a hook, byte for byte and names them', () => {
+    withRoot((root) => {
+      put(root, CLAUDE, '')
+      put(root, 'elsewhere.json', '{"vinaya":1}')
+      mkdirSync(join(root, '.codex'))
+      symlinkSync(join(root, 'elsewhere.json'), join(root, CODEX))
+      const { diff } = run(root)
+      expect(readFileSync(join(root, CLAUDE), 'utf8')).toBe('')
+      expect(readFileSync(join(root, 'elsewhere.json'), 'utf8')).toBe('{"vinaya":1}')
+      expect(existsSync(join(root, CODEX))).toBe(true)
+      expect(diff).toContain(`keep   ${CLAUDE} unchanged: ${CLAUDE} is not a JSON object`)
+      expect(diff).toContain(`keep   ${CODEX} unchanged: ${CODEX} is a symbolic link`)
+    })
+  })
+
+  it('does not touch a file with no Vinaya hook, and writes nothing for a plan it does not apply', () => {
+    withRoot((root) => {
+      put(root, CLAUDE, '{ "mine": 1 }')
+      put(root, CODEX, '{"vinaya":1}')
+      const plan = planEject(empty, root, hookFiles([CLAUDE, CODEX]))
+      expect(renderEjectDiff(plan)).not.toContain(CLAUDE)
+      expect(readFileSync(join(root, CODEX), 'utf8')).toBe('{"vinaya":1}')
+      applyEject(plan, root)
+      expect(readFileSync(join(root, CLAUDE), 'utf8')).toBe('{ "mine": 1 }')
+    })
+  })
+
+  it('edits a recorded whole-file settings file instead of deleting it, passing that it was owned', () => {
+    withRoot((root) => {
+      put(root, CLAUDE, '{"vinaya":1,"mine":1}')
+      const seen: boolean[] = []
+      const files: EjectHookFiles = {
+        paths: [CLAUDE],
+        remove: (text, options) => {
+          seen.push(options.ownedFile)
+          return remove(text, options)
+        }
+      }
+      const { plan } = run(root, files, { ...empty, files: [CLAUDE] })
+      expect(plan.actions.filter((a) => a.kind === 'delete-file')).toEqual([])
+      expect(readFileSync(join(root, CLAUDE), 'utf8')).toBe('{"mine":1}\n')
+      expect(seen.every(Boolean)).toBe(true)
+    })
   })
 })

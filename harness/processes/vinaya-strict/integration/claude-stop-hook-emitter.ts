@@ -275,33 +275,83 @@ export function buildCodexLogHookOps(selfHost: VendoredVinaya | null): [HookMerg
   ]
 }
 
+/** What taking Vinaya's hooks out of a settings or hooks file's text comes to. */
+export type VinayaHookRemoval =
+  | { kind: 'not-object' }
+  | { kind: 'none' }
+  | { kind: 'edit'; content: string }
+  | { kind: 'empty' }
+
+type JsonObject = Record<string, unknown>
+
+function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isVinayaCommand(handler: unknown): boolean {
+  const command = isJsonObject(handler) ? handler.command : undefined
+  return typeof command === 'string' && (command === TRANSCRIPT_STOP_HOOK.command || logHookHost(command) !== undefined)
+}
+
 /**
- * True when a settings or hooks file's text holds a hook Vinaya merges in: a
- * Log hook command for either host, or the transcript Stop hook. Text that is
- * not a JSON object with a `hooks` object holds none. `eject` names only such
- * a file as one whose Vinaya hooks it leaves in place.
+ * Takes every hook Vinaya merges in out of a settings or hooks file's text: a
+ * Log hook command for either host in any launch shape or version the Log
+ * recognizes, and the transcript Stop hook. Every other key, hook and command
+ * in the same matcher group stays. Only a container the removal itself
+ * emptied goes (a group, an event's list, the `hooks` object); an empty one
+ * the adopter wrote stays, and an event holding an odd value is left as it is.
+ *
+ * Answers `not-object` when the text is not a JSON object, `none` when it
+ * holds no Vinaya hook (nothing to write), `empty` when no key remains, and
+ * otherwise `edit` with the remaining text in the two-space layout install
+ * writes. `ownedFile` marks a file an older install recorded as wholly owned,
+ * where a lone `$schema` key also counts as nothing left.
  */
-export function carriesVinayaHook(text: string): boolean {
+export function removeVinayaHooks(text: string, options: { ownedFile?: boolean } = {}): VinayaHookRemoval {
   let settings: unknown
   try {
     settings = JSON.parse(text)
   } catch {
-    return false
+    return { kind: 'not-object' }
   }
-  if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) return false
-  const hooks = (settings as { hooks?: unknown }).hooks
-  if (typeof hooks !== 'object' || hooks === null || Array.isArray(hooks)) return false
-  for (const groups of Object.values(hooks)) {
-    if (!Array.isArray(groups)) continue
-    for (const group of groups) {
-      const handlers = (group as { hooks?: unknown } | null)?.hooks
-      if (!Array.isArray(handlers)) continue
-      for (const handler of handlers) {
-        const command = (handler as { command?: unknown } | null)?.command
-        if (typeof command !== 'string') continue
-        if (command === TRANSCRIPT_STOP_HOOK.command || logHookHost(command) !== undefined) return true
-      }
+  if (!isJsonObject(settings)) return { kind: 'not-object' }
+  const hooks = settings.hooks
+  if (!isJsonObject(hooks)) return { kind: 'none' }
+
+  let removed = 0
+  const nextHooks: JsonObject = {}
+  for (const [event, groups] of Object.entries(hooks)) {
+    if (!Array.isArray(groups)) {
+      nextHooks[event] = groups
+      continue
     }
+    const nextGroups: unknown[] = []
+    let eventRemoved = 0
+    for (const group of groups) {
+      if (!isJsonObject(group) || !Array.isArray(group.hooks)) {
+        nextGroups.push(group)
+        continue
+      }
+      const kept = group.hooks.filter((handler) => !isVinayaCommand(handler))
+      const dropped = group.hooks.length - kept.length
+      if (dropped === 0) {
+        nextGroups.push(group)
+        continue
+      }
+      eventRemoved += dropped
+      if (kept.length > 0) nextGroups.push({ ...group, hooks: kept })
+    }
+    removed += eventRemoved
+    if (eventRemoved === 0) nextHooks[event] = groups
+    else if (nextGroups.length > 0) nextHooks[event] = nextGroups
   }
-  return false
+  if (removed === 0) return { kind: 'none' }
+
+  const { hooks: _removedHooks, ...rest } = settings
+  const remaining: JsonObject = Object.keys(nextHooks).length > 0 ? { ...settings, hooks: nextHooks } : rest
+  const keys = Object.keys(remaining)
+  if (keys.length === 0 || (options.ownedFile === true && keys.length === 1 && keys[0] === '$schema')) {
+    return { kind: 'empty' }
+  }
+  return { kind: 'edit', content: `${JSON.stringify(remaining, null, 2)}\n` }
 }

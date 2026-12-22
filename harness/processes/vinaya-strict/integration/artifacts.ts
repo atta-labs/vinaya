@@ -127,8 +127,8 @@ export { BODY_CHECKS_WORKFLOW_PATH, CHECKS_WORKFLOW_PATH, REVIEW_VERDICT_WORKFLO
 
 /**
  * The agents' settings files hooks are merged into — the Claude Code
- * settings file and the Codex hooks file. Never owned, so `eject` leaves
- * them, naming each one that exists.
+ * settings file and the Codex hooks file. Never owned as a whole file, so
+ * `eject` takes only Vinaya's own hooks out of each one that exists.
  */
 export const MERGED_HOOK_PATHS: readonly string[] = [CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH]
 export const ARCHIVIST_WORKFLOW_PATH = '.github/workflows/vinaya-archivist.yml'
@@ -212,7 +212,7 @@ export function starterConfig(): VinayaConfig {
 export { ownVersion } from '../tools/own-version.js'
 // The merged-hook helpers the command line's `init` and `eject` read, through
 // this one install-artifact entry rather than a second process import each.
-export { carriesVinayaHook, holdsLogSdkSource } from './claude-stop-hook-emitter.js'
+export { holdsLogSdkSource, removeVinayaHooks } from './claude-stop-hook-emitter.js'
 
 // ---------------------------------------------------------------------------
 // Workflow files (four, all refuse-if-foreign, all vinaya-prefixed)
