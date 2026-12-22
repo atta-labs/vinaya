@@ -288,6 +288,18 @@ function findingsSchema() {
     .optional()
 }
 
+/** `council`: how many runs one investigation of a finding reads at most. A positive whole number, 20 when absent. */
+function councilSchema() {
+  const field = 'council.maxRuns'
+  const message = `${field}: must be a positive whole number`
+  return z
+    .object({
+      maxRuns: z.number({ invalid_type_error: message }).int({ message }).positive({ message }).optional()
+    })
+    .strict()
+    .optional()
+}
+
 /** The kernel's top-level keys, each the schema the composed configuration places under it. */
 export function kernelConfigFragment<
   Vendors extends Readonly<[string, ...string[]]>,
@@ -332,7 +344,9 @@ export function kernelConfigFragment<
     // (`resolveTrustAnchorLogsDestination`).
     logs: logsSchema(leaves.logEvents),
     // The thresholds `vinaya findings` judges counts against; each a positive number, a documented default when absent.
-    findings: findingsSchema()
+    findings: findingsSchema(),
+    // How many runs one `vinaya council investigate` reads at most; a positive whole number, 20 when absent.
+    council: councilSchema()
   }
 }
 
@@ -354,7 +368,8 @@ export const KERNEL_CONFIG_KEYS = [
   'runtimeDir',
   'runner',
   'logs',
-  'findings'
+  'findings',
+  'council'
 ] as const satisfies readonly (keyof WidestKernelFragment)[]
 
 /**

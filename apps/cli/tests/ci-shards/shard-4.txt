@@ -3,3 +3,4 @@ tests/studio.test.ts
 tests/engine-runner-install.test.ts
 tests/stats-command.test.ts
 tests/findings-command.test.ts
+tests/council-command.test.ts

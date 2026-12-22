@@ -96,6 +96,23 @@ describe('the findings thresholds', () => {
   })
 })
 
+describe('the council run limit', () => {
+  test('a positive whole number and an absent key are accepted', () => {
+    expect(issues({ council: { maxRuns: 5 } })).toEqual([])
+    expect(issues({ council: {} })).toEqual([])
+    expect(schema.parse({}).council).toBeUndefined()
+  })
+
+  test('zero, a fraction, text and an unknown field are refused, naming the field', () => {
+    for (const value of [0, -2, 1.5, '5']) {
+      const found = issues({ council: { maxRuns: value } })
+      expect(found).toHaveLength(1)
+      expect(found[0]).toContain('council.maxRuns')
+    }
+    expect(issues({ council: { other: 1 } })).not.toEqual([])
+  })
+})
+
 describe('the kernel configuration resolvers', () => {
   test('runtimeDir and logs resolve from the working tree, and an unattended read only when the default branch agrees', () => {
     expect(resolveRuntimeDirSetting(null)).toBeNull()

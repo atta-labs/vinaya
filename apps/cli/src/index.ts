@@ -139,6 +139,20 @@ try {
       await (await import('./commands/findings.js')).findingsCommand(args)
       break
     }
+    case 'council': {
+      const [subcommand, ...rest] = args
+      if (subcommand === 'investigate' || subcommand === 'list' || subcommand === 'show' || subcommand === 'decide') {
+        await (await import('./commands/council.js')).councilCommand(subcommand, rest)
+      } else if (subcommand === '--help' || subcommand === '-h') {
+        printGroupHelp('council')
+      } else {
+        console.error(
+          `Unknown 'council' subcommand: ${subcommand ?? '(none)'} (expected 'investigate', 'list', 'show', or 'decide')`
+        )
+        process.exit(2)
+      }
+      break
+    }
     case 'doctrine': {
       await (await import('./commands/doctrine.js')).doctrineCommand(args)
       break

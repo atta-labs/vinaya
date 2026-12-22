@@ -65,3 +65,11 @@ A decision is `accepted` or `dismissed`, stored on a proposal with a name, a rea
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:export const DECISIONS = ['accepted', 'dismissed'] as const -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/council/store.ts contains:return proposal.decisions.at(-1)?.decision ?? 'open' -->
+
+## The commands
+
+`vinaya council` (`apps/cli/src/commands/council.ts`) gives a person four commands over the investigation and the store. `investigate <finding key>` investigates the finding `vinaya findings` shows under that key and prints the stored proposal; a key that is not observed is refused by name and starts no session. `--agent <claude|codex>` and `--model <model>` choose what runs it: without `--agent` it is the agent the `dispatch.agent` key sets, else Claude Code, and without `--model` the agent's own default. The `council.maxRuns` key of `vinaya.config.json` sets how many of the newest runs are read, 20 when absent. An investigation that stores no proposal prints its reason and exits 1. `list` prints every stored proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; `show <proposal>` prints one whole. `decide <proposal> --accept|--dismiss --reason <text>` stores a decision under the repository's Git user name, and is refused without exactly one of the two flags, without a reason or without a Git user name. A decision changes no code and starts no run; `vinaya findings` shows the newest decision beside its finding.
+
+<!-- VINAYA:CLAIM: apps/cli/src/commands/council.ts contains:export async function runCouncil( -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/council.ts contains:export const DEFAULT_MAX_RUNS = 20 -->
+<!-- VINAYA:CLAIM: apps/cli/src/commands/council.ts contains:give exactly one of --accept and --dismiss -->

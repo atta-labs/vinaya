@@ -23,14 +23,37 @@ import {
   thresholdsOf
 } from '@harness/kernel/telemetry/findings-live'
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
+import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
+import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
+import { listProposalIds, proposalStatus, readProposal } from '@harness/workflow/tools/council/store'
 
 export { thresholdsOf }
+
+/** The id and decision of the newest stored council proposal of a finding. */
+export type NewestProposal = { id: string; decision: string }
+
+/** The newest stored proposal of each finding, by kind and key; a proposal that cannot be read is left out. */
+function newestProposals(runtimeDir: string): Map<string, NewestProposal> {
+  const newest = new Map<string, NewestProposal>()
+  for (const id of listProposalIds(runtimeDir)) {
+    try {
+      const proposal = readProposal(runtimeDir, id)
+      // Ids sort by time, oldest first, so a later id replaces an earlier one.
+      newest.set(`${proposal.finding.kind}\u0000${proposal.finding.key}`, { id, decision: proposalStatus(proposal) })
+    } catch {
+      // A damaged file is not a proposal of any finding.
+    }
+  }
+  return newest
+}
 export type { CoverageReport, FindingsConfig }
 
 export type FindingsDeps = {
   place: () => Promise<StatsPlace>
   /** The configured `findings` key, or `undefined` when the configuration holds none. */
   config: () => FindingsConfig | undefined
+  /** The repository's runtime folder, where council proposals are kept; absent, no proposal is shown. */
+  runtimeDir?: () => Promise<string>
   env: NodeJS.ProcessEnv
   fetch: (input: string, init?: RequestInit) => Promise<Response>
   stdout: (text: string) => void
@@ -94,7 +117,7 @@ const costText = (finding: Finding): string => {
   ].join(', ')
 }
 
-function renderFinding(finding: Finding): string {
+function renderFinding(finding: Finding, proposal: NewestProposal | undefined): string {
   const rate = finding.rate === null ? 'unknown' : `${(finding.rate * 100).toFixed(1)}%`
   const lines = [
     `${finding.kind}  ${finding.key}`,
@@ -114,6 +137,7 @@ function renderFinding(finding: Finding): string {
       `  cause: reported ${finding.causes.reported}; verified ${verified === '' ? 'none' : verified}; ${finding.causes.unverified} with none`
     )
   }
+  if (proposal !== undefined) lines.push(`  council: ${proposal.id} ${proposal.decision}`)
   lines.push(`  runs: ${finding.runIds.join(', ')}`)
   return lines.join('\n')
 }
@@ -160,6 +184,18 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   }
   const { result, thresholds, coverage } = live
 
+  // A stored proposal is shown beside its finding and never changes which findings there are.
+  let proposals = new Map<string, NewestProposal>()
+  if (deps.runtimeDir !== undefined) {
+    try {
+      proposals = newestProposals(await deps.runtimeDir())
+    } catch {
+      proposals = new Map()
+    }
+  }
+  const proposalOf = (finding: Finding): NewestProposal | undefined =>
+    proposals.get(`${finding.kind}\u0000${finding.key}`)
+
   if (flags.json) {
     deps.stdout(
       `${JSON.stringify(
@@ -169,7 +205,12 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
           status: result.status,
           thresholds,
           ...(result.status === 'findings'
-            ? { findings: result.findings }
+            ? {
+                findings: result.findings.map((finding) => {
+                  const newestProposal = proposalOf(finding)
+                  return newestProposal === undefined ? finding : { ...finding, newestProposal }
+                })
+              }
             : { findings: [], runsKept: result.runsKept, minRuns: result.minRuns }),
           coverage
         },
@@ -186,7 +227,7 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   else if (result.findings.length === 0) parts.push('No finding crossed its threshold.')
   else {
     parts.push(`${result.findings.length} findings.`)
-    for (const finding of result.findings) parts.push(renderFinding(finding))
+    for (const finding of result.findings) parts.push(renderFinding(finding, proposalOf(finding)))
   }
   parts.push(renderCoverage(coverage))
   deps.stdout(`${parts.join('\n\n')}\n`)
@@ -197,6 +238,7 @@ export async function findingsCommand(args: string[]): Promise<void> {
   process.exitCode = await runFindings(args, {
     place: () => resolveStatsPlace(),
     config: () => configProvider().loadConfig()?.findings,
+    runtimeDir: async () => runtimeDirForRepoAsync(await resolveRepo(undefined, { quiet: true })),
     env: process.env,
     fetch: (input, init) => fetch(input, init),
     stdout: (text) => {
