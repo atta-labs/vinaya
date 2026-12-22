@@ -10,7 +10,7 @@ The filter keeps a run when each field it sets matches: `project`, `processVersi
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:readonly processVersion?: string -->
 
-The thresholds are `minRuns` and one count threshold per kind (`refusals`, `pauses`, `rulings` with `rulingTasks`, `notPassed`, `categoryFindings`, `taskRounds` and `taskMinutes`). `DEFAULT_THRESHOLDS` holds the defaults.
+The thresholds are `minRuns` and one count threshold per kind (`refusals`, `pauses`, `rulings` with `rulingTasks`, `notPassed` for gate runs only, `writeRefusals` for the write path, `categoryFindings`, `taskRounds` and `taskMinutes`). `DEFAULT_THRESHOLDS` holds the defaults.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export const DEFAULT_THRESHOLDS: FindingsThresholds = { -->
 
@@ -21,7 +21,8 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 | `check-refusal` | check and refusal reason | tool calls the check refused for that reason | tool calls the check judged |
 | `pause` | pause why and reported cause | pauses with that why and cause | rounds |
 | `ruling` | ruling kind and pause cause | rulings of that kind on pauses of that cause, over at least `rulingTasks` tasks | pauses of that cause |
-| `check-not-passing` | check name | check runs where it did not pass | runs of the check |
+| `check-not-passing` | check name | gate runs where it did not pass; check runs of the pull request write path are not counted | gate runs of the check |
+| `write-refusal` | check name | times the pull request write path refused a body because the check did not pass | write-path runs of the check |
 | `finding-category` | review finding category | rounds listing the category, in runs where two or more rounds list it (open across rounds) | rounds that recorded finding categories |
 | `task-over-threshold` | work reference | rounds of the task's runs | the task itself (rounds per task) |
 | `severe-run` | run id | reverts, incidents and security-category findings | none |

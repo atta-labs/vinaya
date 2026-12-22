@@ -41,6 +41,18 @@ test('checks are measured by location and report individual results', () => {
   expect(records[1]?.attributes).toMatchObject({ [A.roundNumber]: 2, [A.checksGreen]: false })
 })
 
+test('a not-passed event carries where only when given, and a write run is its own where', () => {
+  const { handle, spans, logs, errors } = harness()
+  handle.checks.ran({ where: 'write', ran: 1, passed: 0, failed: 1, skipped: 0, failedNames: ['premise'] })
+  expect(spans.getFinishedSpans().at(-1)?.name).toBe('vinaya.checks write')
+  handle.checks.notPassed({ name: 'premise', result: 'fail', where: 'write' })
+  handle.checks.notPassed({ name: 'premise', result: 'fail' })
+  expect(errors).toEqual([])
+  const [withWhere, without] = logs.getFinishedLogRecords().slice(-2)
+  expect(withWhere?.attributes[A.checkWhere]).toBe('write')
+  expect(A.checkWhere in (without?.attributes ?? {})).toBe(false)
+})
+
 test('local, ci and rerun checks are their own spans', () => {
   const { handle, spans, errors } = harness()
   handle.checks.local({ passed: false })
