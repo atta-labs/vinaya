@@ -150,13 +150,21 @@ the two. A live Engine run in any other stage keeps its slot. A paused or publis
 capacity slot, yet its open branch still blocks its Conflicts-with siblings.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return kind === 'running' || kind === 'stopped' -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'stopped' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'stopped'; reason?: string } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.run.stopped) return task.pullRequest === 'open' ? { kind: 'running' } : { kind: 'stopped' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:if (task.run.ended && task.pullRequest === 'open') return { kind: 'published' } -->
 A task the batch dispatched whose run is unfinished and has no live process
 reads stopped. It holds its capacity slot and its conflicts as a running task
-does, and it never ends the batch. A stopped task with an open pull request
-reads and acts as it did before the stopped reading existed; a pause, a
-published round, a merge and a cancel outrank the stopped reading.
+does, and it never ends the batch. A pause, a published round, a merge and a
+cancel outrank the stopped reading.
+
+A task the batch dispatched whose pull request is open, whose Engine run is on
+this host and was not cancelled, and whose run has no live process is given to the
+merge step as a published task is: it holds no capacity slot, and its open pull
+request still blocks its Conflicts-with siblings. It reads stopped only while the
+merge step says the run still has work on the pull request (see Merge). A task
+with an open pull request and no Engine run on this host reads published, is not
+merged and is never started.
 
 Among the tasks that could start, the decision takes ascending task number
 until the free capacity is used, and a task that conflicts with one already
@@ -424,10 +432,32 @@ at once. The batch only reads: it never starts or resumes the exited run.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (disposition.kind !== 'published' || !task || !pullRequest) continue -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const pullRequest = publishedPullRequest(gathered, id) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function decideMerge(input: MergeInput): MergeDecision { -->
-After the dispatch, each tick takes every task that reads published, has a
-published round on this host and an open pull request, and asks the merge step
-about it. A task in a Developer or review round reads running and a task with a
-pause reads paused, so neither is merged.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (run?.publishedRound == null && run?.ended !== true) return undefined -->
+Each tick, before it dispatches, takes every task that reads published and has an
+open pull request, and asks the merge step about it. Such a task has a published
+round on this host, or its run ended on this host with no live process while its
+pull request is open. A task in a Developer or review round reads running and a
+task with a pause reads paused, so neither is merged. A task with an open pull
+request and no Engine run on this host is not asked about.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:export function runWorkOf( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (blockers.length > 0) return { kind: 'waiting', reasons: blockers, work: runWorkOf(input), ...carried } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:run.path === BODY_CHECKS_WORKFLOW_PATH -->
+When the merge step answers that it waits, it also says what a run still has to
+do on the pull request, judged from the same reading as the merge conditions and
+never from a second one: work left, naming it; nothing left, because a run would
+only wait; or that it cannot tell yet. In this order: a reading that does not
+describe the published head says it cannot tell. A review of the head that is not
+finished, which is the review gate, the code review or the security review not
+settled for the head, is work left, also while checks run. A send-back ruling
+with no answer is work left. A pull request conflicting with the default branch
+is work left. Red checks are work left: every run on the head has completed and
+one failed, as the runner's own watch reads it. A check of the body-checks
+workflow never counts, and a check the merge tolerates is not red. Checks still
+running, a pending required commit status or workflow run, and a head red only on
+its body checks leave nothing. A ruling newer than the approvals, a mergeability
+the code host has not settled, and a workflow run list that could not be read say
+it cannot tell yet.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.head !== publishedHead) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:(reading.mergeState !== 'CLEAN' && reading.mergeState !== 'UNSTABLE') -->
@@ -573,15 +603,31 @@ again through its normal start, once, under the dispatch lock, reading the
 liveness records again there. A live driver, recorded controller or launched
 process found then refuses the start, and a run that shows one earlier reads
 running again and starts nothing. The end of the ten minutes brings the next
-read of the code host forward. A task with an open pull request is never started
-this way. The count of waits starts again when the batch process is replaced;
-the count of starts does not (see A refused start).
+read of the code host forward. The count of waits starts again when the batch
+process is replaced; the count of starts does not (see A refused start).
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const continuesEnded = -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (stoppedNow.has(id) || holding.has(id)) continue -->
+A task whose pull request is open and whose run ended with no live process is
+merged or continued through the same path. If the merge step finds every merge
+condition holding, the batch merges it and starts no run, or reads it ready to
+merge with factory mode off. If it says the run has work left, the task reads
+stopped with that work as its reason, and after ten minutes of the batch's own
+waiting the batch starts it once through its normal start, which continues the run
+on the same pull request, with the same second reading under the dispatch lock and
+the same limit of three starts, counted together with the starts of the task
+without a pull request. If it says nothing is left, or it cannot tell yet, nothing
+is started: nothing is left resets the wait, and an answer that cannot tell yet
+neither begins nor resets it. A run that ended while it answered red checks that
+have turned green since leaves an approved green head, which the batch merges. A
+task with an open pull request is never started directly: only this continuation
+passes an open pull request.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!forgeJustRead && readDispatchClaim(deps.runtimeDir, scope, task.id) !== null) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:for (const [id, found] of reconciled) log(`restart: task ${id} was dispatched earlier; ${found}`) -->
-A task whose pull request is open reads published and is never started. A
-dispatch asked for directly reads the code host again for a task already
-claimed and starts nothing when its pull request is open or merged. The first
+A task whose pull request is open reads published and is started only by the
+continuation above. A dispatch asked for directly reads the code host again for a
+task already claimed and starts nothing when its pull request is open or merged. The first
 tick logs what it found for each task already dispatched. A batch that stopped
 after a merge and before the next dispatch starts each newly ready task once on
 restart, because the tick's own snapshot reads the merge and a repeated start
@@ -633,6 +679,11 @@ uses the saved outcomes.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:outcome.checksGreen ? 'waiting_to_merge' : 'waiting_on_ci' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-status.ts contains:const pr = publishedPullRequest(gathered, id) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:reading.facts.head === publishedHead -->
+For a task whose run ended with no live process and whose pull request is open,
+status reads the same merge answer and changes nothing: work left reads stopped
+with that work as its reason, and a pull request that meets every merge condition
+reads ready to merge.
+
 For a task with a local published round and an open pull request, status reads
 the checks and merge conditions. The checks must refer to the current published
 head. A task whose only non-passing checks are tolerated ones counts as having

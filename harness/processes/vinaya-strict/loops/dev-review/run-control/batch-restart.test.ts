@@ -10,6 +10,7 @@ import {
   type ForgeTaskReading
 } from './batch-controller'
 import { NO_RUN, type BatchRunReading } from './batch-eligibility'
+import { type MergeCheckRun, type MergeReading, type MergeStepDeps, stepMerge } from './batch-merge'
 import {
   type BatchRecord,
   batchRecordPath,
@@ -349,12 +350,12 @@ describe('a run that ended with no process left, the guards', () => {
     expect(w.launches).toEqual([])
   })
 
-  test('an open pull request reads as before and is never started', async () => {
+  test('an open pull request with no merge step to judge it is never started', async () => {
     const { w } = setUp('claude', 'dead')
     w.forge.set('1', open(11))
     const lines = await runFor(w, MINUTE_WAITS * 2)
     expect(w.launches).toEqual([])
-    expect(lines.some((line) => /^1: running$/m.test(line))).toBe(true)
+    expect(lines.some((line) => /^1: published$/m.test(line))).toBe(true)
     expect(lines.some((line) => line.includes('minutes of waiting'))).toBe(false)
   })
 })
@@ -442,5 +443,316 @@ describe('a run that keeps ending with no process left', () => {
     w.startFails.value = true
     await runFor(w, MINUTE_WAITS + 2)
     expect(readStopContinuations(runtimeDir, scope, '1')).toBe(0)
+  })
+})
+
+// --- a run that ended with its pull request open --------------------------------
+
+const HEAD = 'a'.repeat(40)
+const BRANCH = `task/${tranche}/1`
+
+function checkRun(name: string, over: Partial<MergeCheckRun> = {}): MergeCheckRun {
+  return {
+    name,
+    required: true,
+    status: 'COMPLETED',
+    conclusion: 'SUCCESS',
+    stepCount: 3,
+    checkSuiteId: 100,
+    startedAt: '2026-12-22T00:00:00Z',
+    ...over
+  }
+}
+
+/** An approved green pull request on the published head, unless a test changes it. */
+function pullRequest(over: Partial<MergeReading> = {}): MergeReading {
+  return {
+    number: 11,
+    branch: BRANCH,
+    author: 'someone',
+    head: HEAD,
+    mergeable: 'MERGEABLE',
+    mergeState: 'CLEAN',
+    facts: { head: HEAD, ci: 'green', gate: 'green', codeReview: 'APPROVE', security: 'PASS' },
+    checks: { head: HEAD, runs: [checkRun('unit')], statuses: [] },
+    workflowRuns: [],
+    unconsumedSendBack: false,
+    rulingAfterPublication: false,
+    ...over
+  }
+}
+
+const withRuns = (runs: MergeCheckRun[]): Partial<MergeReading> => ({
+  mergeState: 'UNSTABLE',
+  checks: { head: HEAD, runs, statuses: [] }
+})
+const redChecks = withRuns([checkRun('unit', { conclusion: 'FAILURE' })])
+const runningChecks = withRuns([checkRun('unit', { status: 'IN_PROGRESS', conclusion: null })])
+const unfinishedReview: Partial<MergeReading> = {
+  facts: { head: HEAD, ci: 'green', gate: null, codeReview: null, security: null }
+}
+const unsettled: Partial<MergeReading> = { head: 'b'.repeat(40) }
+
+/** The trace an Engine run leaves: a run ended by a signal records `completed`. */
+function writeTrace(issue: number, outcome: string): void {
+  const directory = join(runtimeDir, 'engine-runs', String(issue))
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, 'trace.json'), JSON.stringify({ outcome }))
+}
+
+/** The code host's pull request and the merge step over it, moved by hand. */
+function codeHost(w: ReturnType<typeof world>) {
+  const state = { reading: pullRequest(), factory: true, merged: [] as number[], reads: 0 }
+  const deps: MergeStepDeps = {
+    repo,
+    readFactoryMode: () => state.factory,
+    readPrincipals: () => [],
+    readReading: () => {
+      state.reads += 1
+      return state.reading
+    },
+    readPublishedHead: () => HEAD,
+    isReleasePr: () => false,
+    merge: async (number) => {
+      state.merged.push(number)
+      w.forge.set('1', merged(number))
+    },
+    recordWrite: () => {}
+  }
+  return { state, merge: ((task, number) => stepMerge(deps, tranche, task, number)) as BatchControllerDeps['merge'] }
+}
+
+/** Task 1 was dispatched, its run ended on this host, and its pull request is open. */
+function endedWithPullRequest(
+  agent: 'claude' | 'codex',
+  ending: 'killed' | 'signal' | 'none' | 'cancelled' = 'killed'
+) {
+  const batch = makeBatch(agent)
+  const w = world(batch)
+  w.startClock.step = 60 * 60 * 1000
+  recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+  if (ending !== 'none') unfinishedRun(101, 'dead')
+  if (ending === 'signal') writeTrace(101, 'completed')
+  if (ending === 'cancelled') writeTrace(101, 'cancelled')
+  w.forge.set('1', open(11))
+  const host = codeHost(w)
+  return { batch, w, host }
+}
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`a run that ended with its pull request open (${agent})`, () => {
+    const withWork = [
+      ['red checks', redChecks, /^1: stopped — the checks on the head are red/m],
+      ['an unfinished review', unfinishedReview, /^1: stopped — a review of the head is not finished/m]
+    ] as const
+    for (const [name, state, line] of withWork) {
+      test(`${name} read stopped, and start once after ten minutes and not before`, async () => {
+        const { w, host } = endedWithPullRequest(agent)
+        host.state.reading = pullRequest(state)
+        const early = await runFor(w, MINUTE_WAITS - 1, { merge: host.merge })
+        expect(w.launches).toEqual([])
+        expect(early.some((each) => line.test(each))).toBe(true)
+        expect(host.state.merged).toEqual([])
+        const lines = await runFor(w, MINUTE_WAITS + 2, { merge: host.merge })
+        expect(w.launches).toEqual(['101'])
+        expect(lines).toContain('dispatch 1: started (continuation 1 of 3)')
+        expect(readStopContinuations(runtimeDir, scope, '1')).toBe(1)
+      })
+    }
+
+    test('running checks that turn green give one merge and no launch', async () => {
+      const { w, host } = endedWithPullRequest(agent)
+      host.state.reading = pullRequest(runningChecks)
+      await runFor(w, MINUTE_WAITS * 2, { merge: host.merge }, (slept) => {
+        if (slept === 5) host.state.reading = pullRequest()
+      })
+      expect(host.state.merged).toEqual([11])
+      expect(w.launches).not.toContain('101')
+    })
+
+    test('running checks that turn red give a launch ten minutes after the red is read', async () => {
+      const { w, host } = endedWithPullRequest(agent)
+      host.state.reading = pullRequest(runningChecks)
+      const at: number[] = []
+      await runFor(w, MINUTE_WAITS + 9, { merge: host.merge }, (slept) => {
+        if (slept === 5) host.state.reading = pullRequest(redChecks)
+        at[slept] = w.launches.length
+      })
+      // Nothing starts while the checks run, nor in the ten minutes after the red is read.
+      expect(at.slice(0, 5 + MINUTE_WAITS - 2).every((count) => count === 0)).toBe(true)
+      expect(w.launches).toEqual(['101'])
+    })
+
+    for (const ending of ['killed', 'signal'] as const) {
+      test(`an approved green pull request is merged at once with no launch, after a run ${ending === 'killed' ? 'killed while it watched' : 'ended by a signal'}`, async () => {
+        const { w, host } = endedWithPullRequest(agent, ending)
+        await runFor(w, MINUTE_WAITS * 2, { merge: host.merge })
+        expect(host.state.merged).toEqual([11])
+        expect(w.launches).not.toContain('101')
+      })
+    }
+
+    test('with factory mode off an approved green pull request reads ready to merge and nothing starts', async () => {
+      const { w, host } = endedWithPullRequest(agent, 'signal')
+      host.state.factory = false
+      const lines = await runFor(w, MINUTE_WAITS * 2, { merge: host.merge })
+      expect(host.state.merged).toEqual([])
+      expect(w.launches).toEqual([])
+      expect(lines.join('\n')).toMatch(/^merge 1: ready to merge/m)
+    })
+
+    test('a run that ended by a signal with red checks is continued like one that was killed', async () => {
+      const { w, host } = endedWithPullRequest(agent, 'signal')
+      host.state.reading = pullRequest(redChecks)
+      await runFor(w, MINUTE_WAITS + 2, { merge: host.merge })
+      expect(w.launches).toEqual(['101'])
+    })
+
+    test('an answer that cannot tell yet neither starts the wait nor resets it', async () => {
+      const { w, host } = endedWithPullRequest(agent)
+      host.state.reading = pullRequest(redChecks)
+      const at: number[] = []
+      await runFor(w, MINUTE_WAITS + 2, { merge: host.merge }, (slept) => {
+        // The reading cannot be tied to the published head between the fifth and the fifteenth wait.
+        host.state.reading =
+          slept >= 5 && slept < 15 ? pullRequest({ ...redChecks, ...unsettled }) : pullRequest(redChecks)
+        at[slept] = w.launches.length
+      })
+      expect(at.slice(0, 15).every((count) => count === 0)).toBe(true)
+      expect(w.launches).toEqual(['101'])
+    })
+
+    test('checks still running, a head not settled and a merge a person makes start nothing', async () => {
+      const { w, host } = endedWithPullRequest(agent)
+      host.state.reading = pullRequest(runningChecks)
+      await runFor(w, MINUTE_WAITS * 2, { merge: host.merge })
+      host.state.reading = pullRequest({ mergeable: 'UNKNOWN', mergeState: 'UNKNOWN' })
+      await runFor(w, MINUTE_WAITS * 2, { merge: host.merge })
+      expect(w.launches).toEqual([])
+      // A person merges it: the batch reads it merged and starts nothing for it.
+      w.forge.set('1', merged(11))
+      await runFor(w, MINUTE_WAITS * 2, { merge: host.merge })
+      expect(w.launches).not.toContain('101')
+      expect(host.state.merged).toEqual([])
+    })
+
+    test('a live process that comes up in the wait gives no launch', async () => {
+      const { w, host } = endedWithPullRequest(agent)
+      host.state.reading = pullRequest(redChecks)
+      const lines = await runFor(
+        w,
+        MINUTE_WAITS * 3,
+        { merge: host.merge, launchedProcessAlive: (task) => w.flags.launched.has(task.id) },
+        (slept) => {
+          if (slept === 10) w.flags.launched.add('1')
+        }
+      )
+      expect(w.launches).toEqual([])
+      expect(lines).toContain('task 1: the run is live again')
+    })
+
+    test('a live run that watches its pull request reads published and never counts toward a start', async () => {
+      const { w, host } = endedWithPullRequest(agent)
+      host.state.reading = pullRequest(redChecks)
+      w.runs.set('1', { recorded: true, driverLive: true, publishedRound: 1, pause: null })
+      const lines = await runFor(w, MINUTE_WAITS * 3, { merge: host.merge })
+      expect(w.launches).toEqual([])
+      expect(lines.some((line) => /^1: published$/m.test(line))).toBe(true)
+      expect(lines.some((line) => line.includes('minutes of waiting'))).toBe(false)
+    })
+
+    test('a pause that waits for a person is not merged and not started', async () => {
+      const { w, host } = endedWithPullRequest(agent)
+      host.state.reading = pullRequest()
+      w.runs.set('1', {
+        recorded: true,
+        driverLive: false,
+        publishedRound: null,
+        pause: { reason: 'escalation', disposition: 'awaiting_ruling' }
+      })
+      await runFor(w, MINUTE_WAITS * 2, { merge: host.merge })
+      expect(w.launches).toEqual([])
+      expect(host.state.reads).toBe(0)
+    })
+
+    test('a merged pull request is neither merged again nor started', async () => {
+      const { w, host } = endedWithPullRequest(agent)
+      w.forge.set('1', merged(11))
+      await runFor(w, MINUTE_WAITS * 2, { merge: host.merge })
+      expect(w.launches).not.toContain('101')
+      expect(host.state.reads).toBe(0)
+    })
+
+    for (const ending of ['cancelled', 'none'] as const) {
+      test(`a run ${ending === 'none' ? 'with no Engine run on this host' : 'whose Engine run was cancelled'} is not merged and not started`, async () => {
+        const { w, host } = endedWithPullRequest(agent, ending)
+        host.state.reading = pullRequest(redChecks)
+        const lines = await runFor(w, MINUTE_WAITS * 2, { merge: host.merge })
+        expect(w.launches).toEqual([])
+        expect(host.state.reads).toBe(0)
+        expect(lines.some((line) => /^1: published$/m.test(line))).toBe(true)
+      })
+    }
+
+    test('a direct dispatch of the task is still refused while its pull request is open', async () => {
+      const { batch, w, host } = endedWithPullRequest(agent)
+      host.state.reading = pullRequest(redChecks)
+      const { controller } = w.process({ ...realReaders, merge: host.merge })
+      expect((await controller.dispatch(batch.tasks[0] as never)).outcome).toBe('has_run')
+      expect(w.launches).toEqual([])
+    })
+  })
+}
+
+describe('a run that ended with its pull request open, the limit of starts', () => {
+  test('starts with and without a pull request share the limit of three, then the hold a person sees', async () => {
+    const { w, host } = endedWithPullRequest('claude')
+    host.state.reading = pullRequest(redChecks)
+    const comments: string[] = []
+    const asked: string[] = []
+    const person: Partial<BatchControllerDeps> = {
+      postIssueComment: (issue, _marker, body) => {
+        comments.push(`${issue}: ${body}`)
+        return `https://example.test/issues/${issue}#issuecomment-5`
+      },
+      readCommentCreatedAt: async () => '2026-12-22T00:00:00.000Z',
+      askPerson: () => {
+        asked.push('asked')
+      }
+    }
+    const noPullRequest: ForgeTaskReading = {
+      pullRequest: 'none',
+      remoteBranch: false,
+      issueUpdatedAt: '2026-12-21T00:00:00.000Z',
+      defaultBranchCommit: 'main-1'
+    }
+    // The first start continues the run on its open pull request; the pull request is then closed, and two more follow.
+    await runFor(w, MINUTE_WAITS * 5, { merge: host.merge, ...person }, (slept) => {
+      if (slept === MINUTE_WAITS + 5) w.forge.set('1', noPullRequest)
+    })
+    expect(w.launches).toEqual(['101', '101', '101'])
+    expect(readStopContinuations(runtimeDir, scope, '1')).toBe(3)
+    await runFor(w, MINUTE_WAITS * 3, { merge: host.merge, ...person })
+    await runFor(w, 3, { merge: host.merge, ...person })
+    expect(w.launches).toHaveLength(3)
+    expect(readStartRefusal(runtimeDir, scope, '1')?.issueOnly).toBe(true)
+    expect(comments).toHaveLength(1)
+    expect(asked).toHaveLength(1)
+  })
+
+  test('a held start for a task whose pull request is open is released once the pull request is merged', async () => {
+    const { w, host } = endedWithPullRequest('claude')
+    host.state.reading = pullRequest(redChecks)
+    for (let i = 0; i < 3; i += 1) await runFor(w, MINUTE_WAITS + 2, { merge: host.merge })
+    expect(w.launches).toEqual(['101', '101', '101'])
+    // The next end with no process is the hold; it is released when the pull request is merged.
+    await runFor(w, 3, { merge: host.merge })
+    expect(readStartRefusal(runtimeDir, scope, '1')?.issueOnly).toBe(true)
+    host.state.reading = pullRequest()
+    await runFor(w, 3, { merge: host.merge })
+    expect(host.state.merged).toEqual([11])
+    expect(readStartRefusal(runtimeDir, scope, '1')).toBeNull()
+    // The merge releases the next task, which starts; task 1 is not started again.
+    expect(w.launches.filter((issue) => issue === '101')).toHaveLength(3)
   })
 })

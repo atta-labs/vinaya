@@ -1,5 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { LogHandle } from '@attalabs/vinaya-log-sdk/writer'
 import type { BatchScope } from '@harness/kernel/run-paths'
@@ -86,7 +88,13 @@ import {
   resolvePauseDisposition,
   type TaskStartDeps
 } from './start'
-import { defaultMergeStepDeps, describeMergeOutcome, type MergeStepOutcome, stepMerge } from './batch-merge'
+import {
+  defaultMergeStepDeps,
+  describeMergeOutcome,
+  type MergeDecision,
+  type MergeStepOutcome,
+  stepMerge
+} from './batch-merge'
 import {
   deriveLoopState,
   newestEnginePublication,
@@ -175,6 +183,8 @@ export type BatchControllerDeps = {
   launchedProcessAlive?: (task: BatchTask, batch: BatchRecord) => boolean
   /** Whether the task's Engine run has not ended. Absent: read this host's Engine run records. */
   engineRunInFlight?: (task: BatchTask) => boolean
+  /** Whether an Engine run of the task is on this host and was not cancelled. Absent: read this host's Engine run records. */
+  engineRunNotCancelled?: (task: BatchTask) => boolean
   /** Whether the task's driver lock names a live process. Absent: read this host's driver lock. */
   driverLockAlive?: (task: BatchTask) => boolean
   log?: (line: string) => void
@@ -220,6 +230,7 @@ type BatchReadDeps = Pick<
   | 'readCodeHostBudget'
   | 'launchedProcessAlive'
   | 'engineRunInFlight'
+  | 'engineRunNotCancelled'
   | 'driverLockAlive'
 >
 
@@ -487,9 +498,39 @@ type GatheredSnapshot = {
   inputs: ReadonlyMap<string, { issueUpdatedAt: string | null; defaultBranchCommit: string | null }>
 }
 
+/**
+ * The open pull request the merge step judges for a task: one a run published a round for, or one whose run ended on
+ * this host with no process left. A pull request with no Engine run on this host is neither.
+ */
 export function publishedPullRequest(gathered: GatheredSnapshot, id: string): number | undefined {
-  if (gathered.snapshot.tasks.find((task) => task.id === id)?.run.publishedRound == null) return undefined
+  const run = gathered.snapshot.tasks.find((task) => task.id === id)?.run
+  if (run?.publishedRound == null && run?.ended !== true) return undefined
   return gathered.openPullRequests.get(id)
+}
+
+/** The reason a stopped task's row shows when its run still has work on its open pull request. */
+export function stoppedWithWorkReason(work: string): string {
+  return `${STOPPED_REASON}: ${work}`
+}
+
+/** Whether the merge step's answer says the run of an ended task still has work on its pull request. */
+export function workLeftOf(outcome: MergeStepOutcome | MergeDecision | undefined): string | undefined {
+  return outcome?.kind === 'waiting' && outcome.work?.kind === 'left' ? outcome.work.reason : undefined
+}
+
+/**
+ * Whether an Engine run of the task is on this host and was not cancelled: it left a checkpoint or a trace, and the
+ * trace names no cancelled outcome. A run that finished its watch with a signal records a completed trace.
+ */
+export function engineRunNotCancelled(task: number, root: string = runtimeDirForThisRepo()): boolean {
+  const reading = readEngineRun(task, root)
+  const tracePath = join(reading.runDirectory, 'trace.json')
+  if (!existsSync(tracePath)) return reading.checkpoint
+  try {
+    return (JSON.parse(readFileSync(tracePath, 'utf8')) as { outcome?: unknown }).outcome !== 'cancelled'
+  } catch {
+    return true
+  }
 }
 
 /** Edges are recorded as Issue references; the eligibility decision names tasks by their task id. */
@@ -564,6 +605,7 @@ export const CONTINUATIONS_EXHAUSTED_MESSAGE = `the task's run ended with no liv
 
 function describeReconciled(run: BatchRunReading, found: string | null, reading: ForgeTaskReading): string {
   if (reading.pullRequest === 'merged') return 'its pull request is merged'
+  if (run.ended) return 'its pull request is open and its run ended with no live process'
   if (found) return found
   if (run.pause) return 'it is paused'
   if (run.publishedRound !== null) return 'it has published a round'
@@ -634,6 +676,19 @@ export async function gatherBatchSnapshot(
     const dispatchedHere = readDispatchClaim(deps.runtimeDir, scope, task.id, readOnly) !== null
     const found = reconcileRun(task, batch, deps, dispatchedHere)
     let run = found.run
+    // A dispatched task with an open pull request, an Engine run on this host that was not cancelled and no live
+    // process is given to the merge step: it merges, waits, or has work left that the batch continues.
+    if (
+      dispatchedHere &&
+      reading.pullRequest === 'open' &&
+      !run.driverLive &&
+      run.pause === null &&
+      run.publishedRound === null &&
+      (run.stopped === true ||
+        (deps.engineRunNotCancelled ?? ((named) => engineRunNotCancelled(named.issue, deps.runtimeDir)))(task))
+    ) {
+      run = { ...run, recorded: true, ended: true }
+    }
     if (dispatchedHere) reconciled.set(task.id, describeReconciled(run, found.found, reading))
     if (
       !hasRunOnThisHost(run) &&
@@ -804,6 +859,8 @@ export function describeDisposition(disposition: TaskDisposition): string {
       return `waiting for capacity (${disposition.inUse}/${disposition.capacity})`
     case 'paused':
       return `paused for the ${disposition.addressee}: ${disposition.reason}${disposition.detail ? ` — ${disposition.detail}` : ''}`
+    case 'stopped':
+      return disposition.reason ? `stopped — ${disposition.reason}` : 'stopped'
     default:
       return disposition.kind
   }
@@ -1276,7 +1333,15 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       // that read the task ready has just read the code host; a direct dispatch reads it here.
       if (!forgeJustRead && readDispatchClaim(deps.runtimeDir, scope, task.id) !== null) {
         const reading = (await deps.readForge(batch, [task])).get(task.id)
-        if (reading?.pullRequest === 'open' || reading?.pullRequest === 'merged') {
+        // Only a continuation of a run that ended on this host passes an open pull request; a direct dispatch never does.
+        const continuesEnded =
+          continuation &&
+          reading?.pullRequest === 'open' &&
+          !again.driverLive &&
+          again.pause === null &&
+          (again.stopped === true ||
+            (deps.engineRunNotCancelled ?? ((named) => engineRunNotCancelled(named.issue, deps.runtimeDir)))(task))
+        if (reading?.pullRequest === 'merged' || (reading?.pullRequest === 'open' && !continuesEnded)) {
           return { task: task.id, outcome: 'has_run' }
         }
       }
@@ -1341,6 +1406,32 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   }
 
   const byId = new Map(batch.tasks.map((task) => [task.id, task]))
+
+  /**
+   * A task whose run ended with its pull request open reads stopped, with that work as its reason, when the merge
+   * step's answer says the run still has work on it. `holding` lists the ended tasks whose answer cannot tell yet:
+   * they neither start nor reset the wait. Every other answer leaves the task read as published.
+   */
+  function readEndedTasks(
+    gathered: GatheredSnapshot,
+    decisions: readonly BatchDecision[],
+    merges: readonly { task: string; outcome: MergeStepOutcome }[]
+  ): { decisions: BatchDecision[]; holding: Set<string> } {
+    const answers = new Map(merges.map(({ task, outcome }) => [task, outcome]))
+    const holding = new Set<string>()
+    const read = decisions.map((decision): BatchDecision => {
+      const ended = gathered.snapshot.tasks.find(({ id }) => id === decision.id)?.run.ended === true
+      if (!ended || decision.disposition.kind !== 'published') return decision
+      const outcome = answers.get(decision.id)
+      const work = workLeftOf(outcome)
+      if (work !== undefined) return { id: decision.id, disposition: { kind: 'stopped', reason: work } }
+      if (outcome?.kind === 'refused' || (outcome?.kind === 'waiting' && outcome.work?.kind !== 'none')) {
+        holding.add(decision.id)
+      }
+      return decision
+    })
+    return { decisions: read, holding }
+  }
 
   function observeDecisions(
     decisions: readonly BatchDecision[],
@@ -1459,7 +1550,14 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     if (done) {
       recoverLog()
       recordSettledBatch(done)
-      return { decisions: [] as BatchDecision[], dispatched: [], merges: [], completed: done, reconciled: new Map() }
+      return {
+        decisions: [] as BatchDecision[],
+        dispatched: [],
+        merges: [],
+        completed: done,
+        reconciled: new Map(),
+        holding: new Set<string>()
+      }
     }
 
     observedStamp = Date.now()
@@ -1474,14 +1572,18 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         merges: [],
         completed: null,
         reconciled: new Map<string, string>(),
+        holding: new Set<string>(),
         readFailed: error instanceof Error ? error.message : String(error)
       }
     }
     recoverLog(gathered)
     const reconciled = gathered.reconciled
     let { decisions } = decideGathered(gathered)
-    const dispatched = await dispatchReady(decisions, [], gathered)
+    // The merge step answers first: a task whose run ended with its pull request open reads stopped when it has work left.
     const merges = await mergePublished(gathered, decisions)
+    let ended = readEndedTasks(gathered, decisions, merges)
+    decisions = ended.decisions
+    const dispatched = await dispatchReady(decisions, [], gathered)
     observeDecisions(decisions, dispatched, merges)
     // A merge call can fail after its request was sent, so any attempt that merged or was refused is followed by a
     // fresh read. Only that read releases a dependant, never the outcome of the call itself. A person's merge needs
@@ -1498,10 +1600,13 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
           merges,
           completed: null,
           reconciled,
+          holding: ended.holding,
           readFailed: error instanceof Error ? error.message : String(error)
         }
       }
       ;({ decisions } = decideGathered(gathered))
+      ended = readEndedTasks(gathered, decisions, merges)
+      decisions = ended.decisions
       dispatched.push(...(await dispatchReady(decisions, dispatched, gathered)))
       observeDecisions(decisions, dispatched, merges, true)
     }
@@ -1511,7 +1616,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     } catch (error) {
       log(`batch not completed yet: ${error instanceof Error ? error.message : String(error)}`)
     }
-    return { decisions, dispatched, merges, completed, reconciled }
+    return { decisions, dispatched, merges, completed, reconciled, holding: ended.holding }
   }
 
   /** This host's run records of every batch task, as one comparable text. A reading that only aged is no change. */
@@ -1606,7 +1711,7 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         localChange = true
       }
       waited = 0
-      const { decisions, dispatched, merges, completed, reconciled, readFailed } = await tick()
+      const { decisions, dispatched, merges, completed, reconciled, readFailed, holding } = await tick()
       tickedSinceSourceCheck = true
       if (readFailed !== undefined) {
         // Nothing was decided on this tick; the restart report waits for the first tick that reads successfully.
@@ -1702,7 +1807,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         decisions.filter(({ disposition }) => disposition.kind === 'stopped').map(({ id }) => id)
       )
       for (const id of [...stoppedTasks.keys()]) {
-        if (stoppedNow.has(id)) continue
+        // An answer that cannot tell yet neither starts the wait nor resets it.
+        if (stoppedNow.has(id) || holding.has(id)) continue
         stoppedTasks.delete(id)
         if (decisions.some(({ id: other, disposition }) => other === id && disposition.kind === 'running')) {
           log(`task ${id}: the run is live again`)

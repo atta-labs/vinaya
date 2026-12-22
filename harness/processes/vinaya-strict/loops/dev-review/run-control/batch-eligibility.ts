@@ -43,6 +43,11 @@ export type BatchRunReading = {
   driverStartedAt?: string | undefined
   /** The run's Engine checkpoint is unfinished and no process of it is alive: a run to continue, not a live one. */
   stopped?: true
+  /**
+   * The task's pull request is open, its Engine run on this host was not cancelled, and no process of it is alive: the
+   * merge step judges the pull request, as it does a published task's, and says whether the run has work left on it.
+   */
+  ended?: true
 }
 
 export const NO_RUN: BatchRunReading = { recorded: false, driverLive: false, publishedRound: null, pause: null }
@@ -66,7 +71,7 @@ export type BatchSnapshot = {
 export type TaskDisposition =
   | { kind: 'ready' }
   | { kind: 'running' }
-  | { kind: 'stopped' }
+  | { kind: 'stopped'; reason?: string }
   | { kind: 'waiting_dependency'; unmerged: string[] }
   | { kind: 'waiting_conflict'; siblings: string[] }
   | { kind: 'waiting_capacity'; inUse: number; capacity: number }
@@ -128,6 +133,9 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
   }
   if (publishedRound !== null) return { kind: 'published' }
   if (driverLive) return { kind: 'running' }
+  // A run that ended with its pull request open is judged by the merge step like a published task: it holds no slot,
+  // and its pull request keeps its conflicting siblings waiting.
+  if (task.run.ended && task.pullRequest === 'open') return { kind: 'published' }
   // A run with no live process keeps its slot and its conflict; with an open pull request it reads as it always did.
   if (task.run.stopped) return task.pullRequest === 'open' ? { kind: 'running' } : { kind: 'stopped' }
   // An open pull request with no run on this host belongs to a run elsewhere: published work, not a start.
