@@ -599,8 +599,8 @@ unfinished and none of those is alive, the task reads stopped, never running.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/process-start.ts contains:export const PROCESS_START_MARGIN_MS = 5 * 60 * 1000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/process-start.ts contains:LC_ALL: 'C' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function driverLockHoldsLiveDriver( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (continuation && removeReusedDriverLock(task) === 'replaced') return { task: task.id, outcome: 'has_run' } -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:releaseEngineReservation(runtimeDir as string, task, pid, token) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (continuation && (await removeReusedDriverLock(task)) === 'replaced') return { task: task.id, outcome: 'has_run' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:.releaseEngineReservation( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run-background.ts contains:if ((deps.startedAfterRecord ?? processStartedAfterRecord)(controller.run.pid, controller.run.startedAt)) return null -->
 A process counts as live for a run only when its process id answers and the
 process is the one that wrote the record: after a power loss or a reboot a

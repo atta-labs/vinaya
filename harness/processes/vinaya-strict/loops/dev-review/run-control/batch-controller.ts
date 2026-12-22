@@ -184,7 +184,7 @@ export type BatchControllerDeps = {
   answerPerson?: (record: PersonAnsweredRecord, scope: RecordScope) => void
   isPidAlive?: (pid: number) => boolean
   /** Removes a task's driver lock only if it still names this process id and token. Absent: no lock is removed. */
-  releaseDriverLock?: (task: number, pid: number, token: string) => void
+  releaseDriverLock?: (task: number, pid: number, token: string) => void | Promise<void>
   /** Whether a process a start claim of this task launched is still alive, by the claim's own identity check. Absent: read this host's start claims. */
   launchedProcessAlive?: (task: BatchTask, batch: BatchRecord) => boolean
   /** Whether the task's Engine run has not ended. Absent: read this host's Engine run records. */
@@ -1362,11 +1362,11 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
   }
 
   /** Removes the task's driver lock when its process id now belongs to a later process; says whether another lock took its place. */
-  function removeReusedDriverLock(task: BatchTask): 'none' | 'removed' | 'replaced' {
+  async function removeReusedDriverLock(task: BatchTask): Promise<'none' | 'removed' | 'replaced'> {
     const lock = readTokenedDriverLock(deps.runtimeDir, task.issue)
     if (!lock || lock.token === undefined || !deps.releaseDriverLock) return 'none'
     if (!isDriverPidAlive(lock.pid) || !processStartedAfterRecord(lock.pid, lock.startedAt)) return 'none'
-    deps.releaseDriverLock(task.issue, lock.pid, lock.token)
+    await deps.releaseDriverLock(task.issue, lock.pid, lock.token)
     const after = readTokenedDriverLock(deps.runtimeDir, task.issue)
     if (after && (after.pid !== lock.pid || after.token !== lock.token)) return 'replaced'
     // A lock the release did not delete still names the other program's process: the start is refused by it as before.
@@ -1402,7 +1402,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
       const choice = await deps.chooseLaunch?.(task)
       // A driver lock whose process id another program holds now would refuse the start: take it away first, only if
       // it still names the same process and token. A lock a new driver replaced it with holds the task.
-      if (continuation && removeReusedDriverLock(task) === 'replaced') return { task: task.id, outcome: 'has_run' }
+      if (continuation && (await removeReusedDriverLock(task)) === 'replaced')
+        return { task: task.id, outcome: 'has_run' }
       recordDispatchClaim(deps.runtimeDir, deps.repo, batch, task, undefined, choice)
       const result = await deps.startHandler({ tranche: batch.tranche, id: task.id }, batchCaller(batch.tranche))
       if (!result.ok) return await refuseDispatch(task, result.error.kind, result.error.message, 'returned')

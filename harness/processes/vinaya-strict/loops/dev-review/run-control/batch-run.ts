@@ -26,8 +26,7 @@ import { DISPATCH_EFFORT_LEVELS, DISPATCH_EFFORT_REFUSAL } from '../dispatch/dis
 import {
   cleanEngineRevision,
   currentEngineSource,
-  prepareDetachedEngineSource,
-  releaseEngineReservation
+  prepareDetachedEngineSource
 } from '@harness/workflow/bin/run-lifecycle.js'
 import {
   type BatchLogDelivery,
@@ -374,7 +373,14 @@ export async function runBatch(
       (line) => console.error(line),
       log?.enabled ? deliveryFor(record.id) : undefined,
       hooks.source ?? defaultBatchSource(input, record),
-      (task, pid, token) => releaseEngineReservation(runtimeDir as string, task, pid, token)
+      // Loaded when a stale lock is removed: its lock store needs `bun:sqlite`, which a Node-built CLI never loads.
+      async (task, pid, token) =>
+        (await import('@harness/workflow/bin/run-lifecycle.js')).releaseEngineReservation(
+          runtimeDir as string,
+          task,
+          pid,
+          token
+        )
     )
     return { record, exitCode: await runBatchProcess(controller) }
   } finally {
