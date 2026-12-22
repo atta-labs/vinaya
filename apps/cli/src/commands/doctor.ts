@@ -1957,7 +1957,7 @@ type FindingStep =
  * its git settings alone; the rest ask the host, the forge or the log server. One list serves both the report and
  * the local read, so the two cannot drift.
  */
-function doctorSteps(repo: RepoInfo, deps: LocalFindingDeps): FindingStep[] {
+function doctorSteps(repo: RepoInfo, localDeps: LocalFindingDeps): FindingStep[] {
   const configRead = readConfig(repo.repoRoot)
   const config = configRead.kind === 'ok' ? configRead.config : null
   let hasDrift = false
@@ -1974,7 +1974,7 @@ function doctorSteps(repo: RepoInfo, deps: LocalFindingDeps): FindingStep[] {
           findings.push(error('install', 'vinaya is not initialized in this repo — run `vinaya init`.'))
         } else {
           const manifest = configRead.config.managed
-          const hookDir = hookDirFromManifest(manifest, deps.hookDirFor(repo.repoRoot))
+          const hookDir = hookDirFromManifest(manifest, localDeps.hookDirFor(repo.repoRoot))
           const ctx: InitContext = {
             owner: repo.owner,
             repo: repo.repo,
@@ -1990,7 +1990,7 @@ function doctorSteps(repo: RepoInfo, deps: LocalFindingDeps): FindingStep[] {
           const install = diagnoseInstall(repo.repoRoot, ctx, manifest)
           findings.push(...install.findings)
           hasDrift = install.hasDrift
-          findings.push(...(await diagnoseHookRouting(repo.repoRoot, hookDir, deps.readHooksPath)))
+          findings.push(...(await diagnoseHookRouting(repo.repoRoot, hookDir, localDeps.readHooksPath)))
           findings.push(...diagnoseCustomChecks(repo.repoRoot, configRead.config))
           findings.push(...diagnoseDocOwnersHealth(repo.repoRoot))
           findings.push(diagnosePrincipals(configRead.config))
@@ -2009,7 +2009,14 @@ function doctorSteps(repo: RepoInfo, deps: LocalFindingDeps): FindingStep[] {
     { local: false, run: (d) => diagnoseTokenMetering(d) },
     { local: false, run: () => diagnoseGhReachable() },
     { local: false, run: (d) => diagnoseEnvironment(d, hasDrift) },
-    { local: false, run: async (d) => [await diagnoseBranchProtection(d, repo.owner, repo.repo)] },
+    {
+      local: false,
+      run: async (deps) => {
+        const findings: Finding[] = []
+        findings.push(await diagnoseBranchProtection(deps, repo.owner, repo.repo))
+        return findings
+      }
+    },
     { local: true, run: () => [diagnoseCodeowners(repo.repoRoot)] },
     { local: true, run: () => diagnoseTestCi(repo.repoRoot) },
     { local: false, run: (d) => diagnoseLogDestination(d) },
