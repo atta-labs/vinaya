@@ -255,7 +255,9 @@ The controller launches nothing itself. It starts a task through the task start
 handler, built with the agent and the launch chosen for that task (see Agent and
 model per task), so claims, readiness, pause dispositions and liveness checks
 stay the one implementation every start shares. The batch never continues a
-paused task: the loop resumes a task itself after a ruling.
+paused task: the loop resumes a task itself after a ruling. The one exception
+is a pause a network outage left behind, which reads as a stopped run (see
+Restart).
 
 ### A refused start
 
@@ -612,6 +614,22 @@ claim's own identity check, whatever the claim's age, while its driver lock or a
 recorded background controller names a live process. A start claim within its
 confirm window and a live driver already read running. When its Engine run is
 unfinished and none of those is alive, the task reads stopped, never running.
+
+A pause is read as a stopped run, and continued by the stopped run rule (ten
+minutes of the batch's own waiting, at most three starts, then a hold a person
+sees), only when all of these hold: this batch dispatched the task, the pause
+reason is `infrastructure`, the pause is resolved as resume or still resumes by
+itself, and no driver and no process one of its start claims launched is alive.
+This is how a network outage that ended a run reads. A usage-limit pause that is
+not resolved is left out, as is every other pause: any other reason, `stale_driver`
+included, whatever its disposition; an infrastructure pause that waits for a
+ruling, has a ruling, is resolved as cancel or cannot be read; and any pause of
+a task this batch did not dispatch. Those read paused, as before. The reading
+that replaces the pause keeps its driver start time and pause time, and its
+found line says the run has no live process. The same reading holds for Claude
+Code and Codex runs.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:function resumesWithoutPerson(run: BatchRunReading): boolean { -->
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/process-start.ts contains:export const PROCESS_START_MARGIN_MS = 5 * 60 * 1000 -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/process-start.ts contains:LC_ALL: 'C' -->

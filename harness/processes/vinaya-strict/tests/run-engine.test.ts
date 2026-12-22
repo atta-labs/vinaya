@@ -1317,6 +1317,44 @@ describe('a published pull request that falls into conflict with the default bra
     expect(driverLog).toContain('starting the re-entry')
   })
 
+  for (const agent of ['claude', 'codex'] as const) {
+    const reached = (cause: string) => () => {
+      throw Object.assign(new Error('Command failed: git ls-remote'), {
+        stderr: `fatal: unable to access 'https://example.test/r.git/': ${cause}`
+      })
+    }
+    const recordedRun = (check: () => string) => {
+      const run = publishedRun([{ state: 'OPEN', mergeable: 'CONFLICTING' }])
+      run.options.args = { task: 7, agent, dryRun: false }
+      const supervisor = 5000
+      const token = `source-outage-${agent}`
+      writeDriverLock(run.runtimeDir, 7, { pid: supervisor, token, startedAt: new Date().toISOString() })
+      run.options.revision = 'old'
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        isPidAlive: (pid) => pid === supervisor,
+        source: { token, supervisor, check }
+      }
+      return run
+    }
+
+    test(`a source tip read that cannot reach the remote hands the recorded checkpoint to the supervisor (${agent})`, async () => {
+      let reads = 0
+      const run = recordedRun(() => {
+        reads += 1
+        return reached('SSL certificate problem: self-signed certificate')()
+      })
+      expect((await runEngine(run.options)).exitCode).toBe(ENGINE_REPLACE_EXIT)
+      expect(reads).toBe(1)
+      expect(readEngineReentry(run.runtimeDir, 7)).toMatchObject({ attempt: 1, pr: 70, reason: 'conflicting' })
+    })
+
+    test(`a source tip read the remote refused still ends the run with code 2 (${agent})`, async () => {
+      const run = recordedRun(reached('The requested URL returned error: 403'))
+      expect((await runEngine(run.options)).exitCode).toBe(2)
+    })
+  }
+
   test('a failed refresh after a completed re-entry does not replenish the allowance for the next supervisor', async () => {
     const first = publishedRun([
       { state: 'OPEN', mergeable: 'CONFLICTING' },

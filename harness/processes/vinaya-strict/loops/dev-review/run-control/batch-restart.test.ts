@@ -954,3 +954,101 @@ describe('the start time of a process', () => {
     expect(processStartedAfterRecord(1, 'yesterday-ish', { runPs: start })).toBe(false)
   })
 })
+
+// --- an infrastructure pause with no process left -------------------------------
+
+type PauseReading = NonNullable<BatchRunReading['pause']>
+
+const pausedFor = (reason: string, disposition: PauseReading['disposition'], detail?: string): BatchRunReading => ({
+  recorded: true,
+  driverLive: false,
+  publishedRound: null,
+  pause: { reason, disposition, ...(detail === undefined ? {} : { detail }) } as PauseReading
+})
+
+const USAGE_LIMIT_DETAIL = "Usage limit: claude's usage limit was reached; resets Mon, at 2026-12-22T09:00:00.000Z"
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`an infrastructure pause that needs no person (${agent})`, () => {
+    for (const disposition of ['resolved_resume', 'self_resuming'] as const) {
+      for (const prState of ['none', 'open'] as const) {
+        test(`${disposition} with pull request ${prState} starts once after ten minutes`, async () => {
+          const batch = makeBatch(agent)
+          const w = world(batch)
+          recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+          w.runs.set('1', pausedFor('infrastructure', disposition))
+          w.forge.set('1', prState === 'open' ? open(11) : { pullRequest: 'none', remoteBranch: false })
+          const host = codeHost(w)
+          host.state.reading = pullRequest(redChecks)
+          const overrides = prState === 'open' ? { merge: host.merge } : {}
+          const early = await runFor(w, MINUTE_WAITS - 1, overrides)
+          expect(w.launches).toEqual([])
+          expect(early.some((line) => /^1: stopped/m.test(line))).toBe(true)
+          await runFor(w, MINUTE_WAITS + 2, overrides)
+          expect(w.launches).toEqual(['101'])
+        })
+      }
+    }
+
+    test('is held for a person after three starts', async () => {
+      const batch = makeBatch(agent)
+      const w = world(batch)
+      w.startClock.step = 60 * 60 * 1000
+      recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+      w.runs.set('1', pausedFor('infrastructure', 'resolved_resume'))
+      await runFor(w, MINUTE_WAITS * 5)
+      expect(w.launches).toEqual(['101', '101', '101'])
+      expect(readStopContinuations(runtimeDir, scope, '1')).toBe(3)
+    })
+
+    test('a live driver starts nothing', async () => {
+      const batch = makeBatch(agent)
+      const w = world(batch)
+      recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+      w.runs.set('1', { ...pausedFor('infrastructure', 'resolved_resume'), driverLive: true })
+      await runFor(w, MINUTE_WAITS * 2)
+      expect(w.launches).toEqual([])
+    })
+
+    test('a live launched process starts nothing', async () => {
+      const batch = makeBatch(agent)
+      const w = world(batch)
+      recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+      w.runs.set('1', pausedFor('infrastructure', 'resolved_resume'))
+      await runFor(w, MINUTE_WAITS * 2, { launchedProcessAlive: () => true })
+      expect(w.launches).toEqual([])
+    })
+
+    const left: [string, BatchRunReading, boolean][] = [
+      ['an infrastructure pause that waits for a ruling', pausedFor('infrastructure', 'awaiting_ruling'), true],
+      ['an infrastructure pause that has a ruling', pausedFor('infrastructure', 'ruled'), true],
+      ['an infrastructure pause resolved as cancel', pausedFor('infrastructure', 'resolved_cancel'), true],
+      ['an infrastructure pause that cannot be read', pausedFor('infrastructure', 'unreadable'), true],
+      ['an unresolved usage-limit pause', pausedFor('infrastructure', 'self_resuming', USAGE_LIMIT_DETAIL), true],
+      ['a stale_driver pause resolved as resume', pausedFor('stale_driver', 'resolved_resume'), true],
+      ['a stale_driver pause that resumes by itself', pausedFor('stale_driver', 'self_resuming'), true],
+      ['an escalation resolved as resume', pausedFor('escalation', 'resolved_resume'), true],
+      ['a max_rounds pause that resumes by itself', pausedFor('max_rounds', 'self_resuming'), true],
+      [
+        'an infrastructure pause of a task this batch did not dispatch',
+        pausedFor('infrastructure', 'resolved_resume'),
+        false
+      ]
+    ]
+    for (const [name, reading, dispatched] of left) {
+      test(`${name} starts nothing and reads as before`, async () => {
+        const batch = makeBatch(agent)
+        const w = world(batch)
+        if (dispatched) recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+        w.runs.set('1', reading)
+        await runFor(w, MINUTE_WAITS * 2)
+        expect(w.launches).toEqual([])
+        const { controller } = w.process({ ...realReaders })
+        const tick = await controller.tick()
+        expect(tick.decisions.find((decision) => decision.id === '1')?.disposition.kind).toBe(
+          reading.pause?.disposition === 'resolved_cancel' ? 'cancelled' : 'paused'
+        )
+      })
+    }
+  })
+}
