@@ -12,6 +12,7 @@ import { runsUnderAll } from '@harness/kernel/gates/checks/registry'
 import {
   bareKeyRejectedDiagnostic,
   overriddenReplacesCoreDiagnostic,
+  reasonRequiredDiagnostic,
   resolveChecks,
   type ResolvedCheck,
   type ResolverFailure,
@@ -225,7 +226,11 @@ export function duplicateIdFailures(resolved: ResolvedCheck[]): ResolverFailure[
     }
     if (reported.has(entry.name)) continue
     reported.add(entry.name)
-    failures.push({ key: entry.name, reason: 'duplicate check id — two resolved entries claim the same name' })
+    failures.push({
+      key: entry.name,
+      kind: 'duplicate',
+      reason: 'duplicate check id — two resolved entries claim the same name'
+    })
   }
   return failures
 }
@@ -261,16 +266,22 @@ function resolveForRun(configResult: ConfigLoadResult): { result: ResolveResult;
     ? resolveChecks(installedCheckRegistry(), configResult.config?.checks)
     : {
         resolved: resolveChecks(installedCheckRegistry(), undefined).resolved,
-        failures: [{ key: configResult.path, reason: `invalid \`checks\` registration — ${configResult.error}` }]
+        failures: [
+          {
+            key: configResult.path,
+            kind: 'config-load' as const,
+            reason: `invalid \`checks\` registration — ${configResult.error}`
+          }
+        ]
       }
 
   const duplicates = duplicateIdFailures(base.resolved)
   const refusals: CheckError[] = [
-    ...base.failures.map((failure) =>
-      configResult.ok
-        ? refusal(bareKeyRejectedDiagnostic(failure.key))
-        : refusal(`${failure.key}: ${failure.reason} — refusing to run any check.`)
-    ),
+    ...base.failures.map((failure) => {
+      if (failure.kind === 'bare-key') return refusal(bareKeyRejectedDiagnostic(failure.key))
+      if (failure.kind === 'missing-reason') return refusal(reasonRequiredDiagnostic(failure.key))
+      return refusal(`${failure.key}: ${failure.reason} — refusing to run any check.`)
+    }),
     ...duplicates.map((failure) => refusal(`${failure.key}: ${failure.reason} — refusing to run any check.`))
   ]
 
@@ -303,7 +314,7 @@ function substitutionNotices(resolved: ResolvedCheck[]): CheckError[] {
       schema: 1 as const,
       check: 'config',
       severity: 'warning' as const,
-      message: overriddenReplacesCoreDiagnostic(entry.name),
+      message: overriddenReplacesCoreDiagnostic(entry.name, entry.reason),
       agent_recovery_prompt: `If replacing the core check "${entry.name}" was intended, nothing to do — this is a notice, not a failure. If it was not, remove or rename that \`checks\` entry in vinaya.config.json so the core check runs again.`
     }))
 }

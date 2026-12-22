@@ -23,6 +23,8 @@ const INDEX = join(CLI_ROOT, 'src', 'index.ts')
 
 /** Derived, never hard-coded: the first core check `--all` actually selects. */
 const CORE_NAME = coreCheckRegistry().filter(runsUnderAll)[0]?.name as string
+/** The written reason an override of a core check must carry. */
+const REASON = 'this repository gates it in another pipeline'
 /** Core ids `--all` withholds because their own workflow reports them. */
 const WITHHELD = new Set(
   coreCheckRegistry()
@@ -92,7 +94,7 @@ describe('vinaya check — plan-vs-execution agreement (the flip is the resolver
     const { repo, home } = fixture({
       checks: {
         'myteam/agree': { run: './agree.sh', scope: 'full' },
-        [CORE_NAME]: { run: './override.sh', scope: 'full' }
+        [CORE_NAME]: { run: './override.sh', scope: 'full', reason: REASON }
       }
     })
     stubCheck(repo, 'agree.sh', 'myteam/agree')
@@ -155,7 +157,7 @@ describe('vinaya check — FAIL_CLOSED refuses the whole run', () => {
 
 describe('vinaya check — same-name-as-core REPLACES', () => {
   it('runs the config spec once under the core id, and the core check not at all', async () => {
-    const { repo, home } = fixture({ checks: { [CORE_NAME]: { run: './override.sh', scope: 'full' } } })
+    const { repo, home } = fixture({ checks: { [CORE_NAME]: { run: './override.sh', scope: 'full', reason: REASON } } })
     stubCheck(repo, 'override.sh', 'replacement')
 
     const run = await runCli(['check', '--all', '--json'], repo, home)
@@ -172,9 +174,59 @@ describe('vinaya check — same-name-as-core REPLACES', () => {
   }, 120000)
 })
 
+describe('vinaya check — an override of a core check needs a written reason', () => {
+  it('refuses a run for an override with no reason: exit 1, no check runs, the check and field are named', async () => {
+    const { repo, home } = fixture({ checks: { [CORE_NAME]: { run: './override.sh', scope: 'full' } } })
+    stubCheck(repo, 'override.sh', 'replacement')
+
+    const run = await runCli(['check', '--all', '--json'], repo, home)
+
+    expect(run.code).toBe(1)
+    expect(executedNames(run.stdout)).toEqual(['config'])
+    const message: string = JSON.parse(run.stdout).data.checks[0].errors[0].message
+    expect(message).toContain(`"${CORE_NAME}"`)
+    expect(message).toContain('"reason"')
+    expect(message).not.toContain('prefixing alone is not enough')
+    expect(run.stderr).not.toContain('ran replacement')
+  }, 120000)
+
+  it('a blank reason is refused the same way', async () => {
+    const { repo, home } = fixture({ checks: { [CORE_NAME]: { run: './override.sh', scope: 'full', reason: '  ' } } })
+    stubCheck(repo, 'override.sh', 'replacement')
+
+    const run = await runCli(['check', '--all'], repo, home)
+
+    expect(run.code).toBe(1)
+    expect(run.stdout).toContain('refused — no checks ran')
+  }, 120000)
+
+  it('the plan lists the refusal, keeps the core check as default and exits non-zero', async () => {
+    const { repo, home } = fixture({ checks: { [CORE_NAME]: { run: './override.sh', scope: 'full' } } })
+
+    const plan = await runCli(['check', '--plan', '--json'], repo, home)
+
+    expect(plan.code).toBe(1)
+    expect(JSON.parse(plan.stdout).checks[CORE_NAME]).toMatchObject({ state: 'default', source: 'core' })
+  }, 120000)
+
+  it('with a reason the replacement runs and every run prints the reason on one line', async () => {
+    const { repo, home } = fixture({
+      checks: { [CORE_NAME]: { run: './override.sh', scope: 'full', reason: 'line one\nline two' } }
+    })
+    stubCheck(repo, 'override.sh', 'replacement')
+
+    const run = await runCli(['check', '--all'], repo, home)
+
+    expect(run.stderr).toContain('ran replacement')
+    const line = run.stdout.split('\n').find((l) => l.includes('Reason:'))
+    expect(line).toContain('Reason: line one line two')
+    expect(line).toContain(CORE_NAME)
+  }, 120000)
+})
+
 describe('vinaya check — substitution is announced on the surface that enforces', () => {
   it('prints a notice and emits a warning finding when a core check is replaced', async () => {
-    const { repo, home } = fixture({ checks: { [CORE_NAME]: { run: './override.sh', scope: 'full' } } })
+    const { repo, home } = fixture({ checks: { [CORE_NAME]: { run: './override.sh', scope: 'full', reason: REASON } } })
     stubCheck(repo, 'override.sh', 'replacement')
 
     const run = await runCli(['check', '--all'], repo, home)

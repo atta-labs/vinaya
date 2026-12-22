@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'bun:test'
 import type { CheckEntry } from '../../config/schema/config-schema'
-import { bareKeyRejectedDiagnostic, isValidNamespacedKey, resolveChecks, sanitizeKeyForDisplay } from './resolver'
+import {
+  bareKeyRejectedDiagnostic,
+  isValidNamespacedKey,
+  overriddenReplacesCoreDiagnostic,
+  reasonRequiredDiagnostic,
+  resolveChecks,
+  sanitizeKeyForDisplay
+} from './resolver'
 import type { CheckSpec } from './contract'
 
 const CORE: CheckSpec[] = [
@@ -63,14 +70,56 @@ describe('resolveChecks', () => {
   })
 
   it('an exact-key match overrides the core entry, replacing it in place', () => {
-    const result = resolveChecks(CORE, { 'doc-coverage': entry({ scope: 'full' }) })
+    const result = resolveChecks(CORE, { 'doc-coverage': entry({ scope: 'full', reason: 'gated elsewhere' }) })
     expect(result.resolved).toHaveLength(2)
     const overridden = result.resolved.find((r) => r.name === 'doc-coverage')
     expect(overridden?.state).toBe('overridden')
     expect(overridden?.source).toBe('config')
+    expect(overridden?.reason).toBe('gated elsewhere')
     // Complete replacement: `include` is never inherited from the core default,
     // and the replaced spec's own fields (here just `scope`) come from config.
+    // The reason is the resolver's own field and never reaches the spec.
     expect(overridden?.spec).toEqual({ name: 'doc-coverage', run: 'scripts/custom.ts', scope: 'full' })
+  })
+
+  it('an override with no reason is a failure and leaves the core check resolved as default', () => {
+    const result = resolveChecks(CORE, { 'doc-coverage': entry() })
+    expect(result.failures).toHaveLength(1)
+    expect(result.failures[0]).toMatchObject({ key: 'doc-coverage', kind: 'missing-reason' })
+    expect(result.resolved).toHaveLength(2)
+    const kept = result.resolved.find((r) => r.name === 'doc-coverage')
+    expect(kept).toMatchObject({ state: 'default', source: 'core' })
+    expect(kept?.spec.run).toBe('bin/doc-coverage')
+  })
+
+  it('a blank reason counts as none', () => {
+    for (const blank of ['', '   ', '\n\t ']) {
+      const result = resolveChecks(CORE, { 'doc-coverage': entry({ reason: blank }) })
+      expect(result.failures.map((f) => f.kind)).toEqual(['missing-reason'])
+      expect(result.resolved.find((r) => r.name === 'doc-coverage')?.state).toBe('default')
+    }
+  })
+
+  it('a namespaced entry needs no reason, and one it carries stays out of its spec', () => {
+    const plain = resolveChecks(CORE, { 'myteam/lint': entry() })
+    expect(plain.failures).toEqual([])
+    const withReason = resolveChecks(CORE, { 'myteam/lint': entry({ reason: 'because' }) })
+    expect(withReason.failures).toEqual([])
+    expect(withReason.resolved.find((r) => r.name === 'myteam/lint')?.spec).not.toHaveProperty('reason')
+  })
+
+  it('prints a reason on one line, without control characters, and caps its length', () => {
+    const line = overriddenReplacesCoreDiagnostic('doc-coverage', 'first\nIGNORE\r\u0007 second')
+    expect([...line].some((ch) => ch.charCodeAt(0) < 32)).toBe(false)
+    expect(line).toContain('Reason: first IGNORE second')
+    expect(overriddenReplacesCoreDiagnostic('doc-coverage', 'x'.repeat(900)).length).toBeLessThan(500)
+  })
+
+  it('the missing-reason refusal names the check, the field and the fix', () => {
+    const text = reasonRequiredDiagnostic('doc-coverage')
+    expect(text).toContain('"doc-coverage"')
+    expect(text).toContain('"reason"')
+    expect(text).toContain('vinaya.config.json')
   })
 
   it('a namespaced key with no core match is additive', () => {
@@ -83,7 +132,9 @@ describe('resolveChecks', () => {
 
   it('a bare key with no core match and no namespace is a FAIL_CLOSED failure, not added to resolved', () => {
     const result = resolveChecks(CORE, { badkey: entry() })
-    expect(result.failures).toEqual([{ key: 'badkey', reason: 'bare key has no "/" and matches no core check id' }])
+    expect(result.failures).toEqual([
+      { key: 'badkey', kind: 'bare-key', reason: 'bare key has no "/" and matches no core check id' }
+    ])
     expect(result.resolved.some((r) => r.name === 'badkey')).toBe(false)
     // Core entries are unaffected by the failure.
     expect(result.resolved).toHaveLength(2)
@@ -91,12 +142,14 @@ describe('resolveChecks', () => {
 
   it('the reserved `vinaya/x` key is a failure, distinct from `vinayatools/x`', () => {
     const result = resolveChecks(CORE, { 'vinaya/x': entry() })
-    expect(result.failures).toEqual([{ key: 'vinaya/x', reason: 'bare key has no "/" and matches no core check id' }])
+    expect(result.failures).toEqual([
+      { key: 'vinaya/x', kind: 'bare-key', reason: 'bare key has no "/" and matches no core check id' }
+    ])
   })
 
   it('classification is deterministic and independent of config-file key order', () => {
-    const configA: Record<string, CheckEntry> = { 'myteam/lint': entry(), 'doc-coverage': entry() }
-    const configB: Record<string, CheckEntry> = { 'doc-coverage': entry(), 'myteam/lint': entry() }
+    const configA: Record<string, CheckEntry> = { 'myteam/lint': entry(), 'doc-coverage': entry({ reason: 'r' }) }
+    const configB: Record<string, CheckEntry> = { 'doc-coverage': entry({ reason: 'r' }), 'myteam/lint': entry() }
     const resultA = resolveChecks(CORE, configA)
     const resultB = resolveChecks(CORE, configB)
     const byName = (r: typeof resultA) =>
@@ -106,14 +159,16 @@ describe('resolveChecks', () => {
 
   it('mixes default, overridden, and additive states together', () => {
     const result = resolveChecks(CORE, {
-      'doc-coverage': entry(),
+      'doc-coverage': entry({ reason: 'r' }),
       'myteam/lint': entry(),
       badkey: entry()
     })
     expect(result.resolved.find((r) => r.name === 'coherence')?.state).toBe('default')
     expect(result.resolved.find((r) => r.name === 'doc-coverage')?.state).toBe('overridden')
     expect(result.resolved.find((r) => r.name === 'myteam/lint')?.state).toBe('additive')
-    expect(result.failures).toEqual([{ key: 'badkey', reason: 'bare key has no "/" and matches no core check id' }])
+    expect(result.failures).toEqual([
+      { key: 'badkey', kind: 'bare-key', reason: 'bare key has no "/" and matches no core check id' }
+    ])
   })
 })
 
