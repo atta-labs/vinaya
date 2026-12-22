@@ -149,7 +149,7 @@
         "vinaya-tokens",
         "bun <dir>/src/index.ts",
         "git stash",
-        "git merge --dry-run"
+        "git merge-tree --write-tree HEAD origin/main"
       ],
       "notRun": "named, not run: the CLI's name and invocation shape, a status read and a token read for a human, bare git stash (the doctrine forbids it), and an anti-pattern's example"
     }
