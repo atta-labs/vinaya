@@ -105,7 +105,19 @@ const REMOTE_ADDRESS = 'https://github.com/acme/widget.git'
 /** The folder the prose checks treat as the doctrine root, so none of them reads this checkout's own doctrine. */
 const FIXTURE_DOCTRINE_ROOT = 'docs'
 /** A path under the temporary folder holding the fixture; the check programs read the fixture's real path. */
-const SESSION_ENV_PREFIXES = ['VINAYA_', 'GIT_', 'CLAUDE', 'CODEX', 'ANTHROPIC_', 'OPENAI_']
+const SESSION_ENV_PREFIXES = [
+  'VINAYA_',
+  'GIT_',
+  'CLAUDE',
+  'CODEX',
+  'ANTHROPIC_',
+  'OPENAI_',
+  // A CI runner's own repository, token and run variables would point the forge reads at the real repository.
+  'GITHUB_',
+  'GH_',
+  'RUNNER_',
+  'PULL_REQUEST_'
+]
 
 /** The hook text the adopter's install writes for one hook: the same rendering `vinaya init` produces. */
 export function renderedHook(hook: HookName): string {
