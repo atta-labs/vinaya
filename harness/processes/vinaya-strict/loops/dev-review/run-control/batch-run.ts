@@ -26,7 +26,8 @@ import { DISPATCH_EFFORT_LEVELS, DISPATCH_EFFORT_REFUSAL } from '../dispatch/dis
 import {
   cleanEngineRevision,
   currentEngineSource,
-  prepareDetachedEngineSource
+  prepareDetachedEngineSource,
+  releaseEngineReservation
 } from '@harness/workflow/bin/run-lifecycle.js'
 import {
   type BatchLogDelivery,
@@ -372,7 +373,8 @@ export async function runBatch(
       { runtimeDir, repo },
       (line) => console.error(line),
       log?.enabled ? deliveryFor(record.id) : undefined,
-      hooks.source ?? defaultBatchSource(input, record)
+      hooks.source ?? defaultBatchSource(input, record),
+      (task, pid, token) => releaseEngineReservation(runtimeDir as string, task, pid, token)
     )
     return { record, exitCode: await runBatchProcess(controller) }
   } finally {

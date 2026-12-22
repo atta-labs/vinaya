@@ -596,6 +596,27 @@ recorded background controller names a live process. A start claim within its
 confirm window and a live driver already read running. When its Engine run is
 unfinished and none of those is alive, the task reads stopped, never running.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/process-start.ts contains:export const PROCESS_START_MARGIN_MS = 5 * 60 * 1000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/process-start.ts contains:LC_ALL: 'C' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export function driverLockHoldsLiveDriver( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (continuation && removeReusedDriverLock(task) === 'replaced') return { task: task.id, outcome: 'has_run' } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:releaseEngineReservation(runtimeDir as string, task, pid, token) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run-background.ts contains:if ((deps.startedAfterRecord ?? processStartedAfterRecord)(controller.run.pid, controller.run.startedAt)) return null -->
+A process counts as live for a run only when its process id answers and the
+process is the one that wrote the record: after a power loss or a reboot a
+process id is given out again, and a process that started more than five
+minutes after the driver lock or the recorded controller was written is
+another program's. The start time is read from `ps` with a fixed time zone and
+locale and compared as an instant, so a change of time zone, a clock
+corrected by up to five minutes, or a start time that cannot be read never
+reads a live driver as gone. A process id that is dead, or alive and older
+than its record, reads as before. The same reading holds for Claude Code and
+Codex runs. Before a stopped task is started again, the batch removes a driver
+lock whose process id another program holds, under the dispatch lock and
+after the second reading, only when the lock still names the same process id
+and token; a lock a new driver wrote in between holds the task and nothing
+starts. No other process is signalled.
+
 The batch waits for a stopped task: it adds up the waits its own loop makes, never
 clock time, so a computer asleep for a night counts for nothing. After ten
 minutes of that waiting, with no live process of the run seen, it starts the task
