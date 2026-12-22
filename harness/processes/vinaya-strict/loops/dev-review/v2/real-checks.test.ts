@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
-import { programSourceIn } from '../../../tools/programs'
+import { programSourceIn } from '@harness/workflow/tools/programs'
 import { AGENTS, confident, runV2, setUpWorld, tearDownWorld, TASK, type World } from './v2-world'
 
 // One run of the review loop with the real check program. The world's real runner, flow and actions judge a real
