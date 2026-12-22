@@ -77,3 +77,4 @@ The result states `runsRead`, `runsKept`, the earliest and latest start of the k
 `vinaya findings` also shows, beside a finding that has stored council proposals (`harness/processes/vinaya-strict/tools/council/council.md`), the id and the decision of the newest of them, in its text and in the `newestProposal` field of its `--json` document. A decision never changes a finding and never hides one: a finding whose proposal was dismissed is listed like any other, and `computeFindings` never reads a proposal.
 
 <!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:newestProposal -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export function computeFindings( -->

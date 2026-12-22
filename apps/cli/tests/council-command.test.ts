@@ -376,6 +376,16 @@ describe('vinaya council list, show and decide', () => {
     expect(lines[1]).toBe(`${older.id}  no-push  2026-12-01T00:00:00.000Z  cause established  dismissed`)
   })
 
+  test('a runtime folder that cannot be resolved ends list and decide with a message and exit 1', async () => {
+    const h = await harness()
+    h.deps.runtimeDir = async () => {
+      throw new Error('no remote')
+    }
+    expect(await runCouncil('list', [], h.deps)).toBe(1)
+    expect(await runCouncil('decide', ['x', '--accept', '--reason', 'r'], h.deps)).toBe(1)
+    expect(h.err.join('')).toContain('vinaya council: no remote')
+  })
+
   test('list with nothing stored says so and exits 0', async () => {
     const h = await harness()
     expect(await runCouncil('list', [], h.deps)).toBe(0)

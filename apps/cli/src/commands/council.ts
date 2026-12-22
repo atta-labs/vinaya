@@ -13,6 +13,7 @@
  * `CouncilDeps`, so a fake session and temporary folders prove every behaviour without starting an agent.
  */
 
+import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 import { spawnSync } from 'node:child_process'
 import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { configProvider } from '@harness/kernel/config/loader/config-provider.js'
@@ -41,7 +42,7 @@ import {
 
 /** How many runs one investigation reads when `council.maxRuns` is not set. */
 export const DEFAULT_MAX_RUNS = 20
-/** The time one investigation session may take. */
+/** The time one investigation session may take: thirty minutes, after which it is stopped and no proposal is stored (reason `timed_out`). */
 export const INVESTIGATION_TIMEOUT_MS = 30 * 60 * 1000
 
 /** The configuration keys the command reads. */
@@ -367,6 +368,16 @@ async function decide(args: readonly string[], deps: CouncilDeps): Promise<numbe
 
 /** Runs one subcommand and returns its exit code. */
 export async function runCouncil(subcommand: string, args: readonly string[], deps: CouncilDeps): Promise<number> {
+  try {
+    return await dispatchSubcommand(subcommand, args, deps)
+  } catch (error) {
+    // A folder or a repository that cannot be resolved ends the command with a message, never an unhandled rejection.
+    deps.stderr(`vinaya council: ${errorText(error)}\n`)
+    return 1
+  }
+}
+
+async function dispatchSubcommand(subcommand: string, args: readonly string[], deps: CouncilDeps): Promise<number> {
   switch (subcommand) {
     case 'investigate':
       return investigate(args, deps)
@@ -387,7 +398,24 @@ function git(repoRoot: string, args: string[]): string | undefined {
   return result.status === 0 ? result.stdout.trim() : undefined
 }
 
-export async function councilCommand(subcommand: string, args: string[]): Promise<void> {
+export const councilInvestigateCommand = (args: string[]): Promise<void> => councilCommand('investigate', args)
+export const councilListCommand = (args: string[]): Promise<void> => councilCommand('list', args)
+export const councilShowCommand = (args: string[]): Promise<void> => councilCommand('show', args)
+export const councilDecideCommand = (args: string[]): Promise<void> => councilCommand('decide', args)
+
+/** Each council command calls the investigation and the store directly until one chokepoint exists in `apps/cli/src/lib`. */
+export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
+  'council investigate': {
+    date: '2026-12-23',
+    callsToday: 5,
+    retiresVia: 'one council chokepoint in apps/cli/src/lib'
+  },
+  'council list': { date: '2026-12-23', callsToday: 5, retiresVia: 'one council chokepoint in apps/cli/src/lib' },
+  'council show': { date: '2026-12-23', callsToday: 5, retiresVia: 'one council chokepoint in apps/cli/src/lib' },
+  'council decide': { date: '2026-12-23', callsToday: 5, retiresVia: 'one council chokepoint in apps/cli/src/lib' }
+}
+
+async function councilCommand(subcommand: string, args: string[]): Promise<void> {
   process.exitCode = await runCouncil(subcommand, args, {
     place: () => resolveStatsPlace(),
     runtimeDir: async () => runtimeDirForRepoAsync(await resolveRepo(undefined, { quiet: true })),

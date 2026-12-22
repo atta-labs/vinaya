@@ -141,8 +141,14 @@ try {
     }
     case 'council': {
       const [subcommand, ...rest] = args
-      if (subcommand === 'investigate' || subcommand === 'list' || subcommand === 'show' || subcommand === 'decide') {
-        await (await import('./commands/council.js')).councilCommand(subcommand, rest)
+      if (subcommand === 'investigate') {
+        await (await import('./commands/council.js')).councilInvestigateCommand(rest)
+      } else if (subcommand === 'list') {
+        await (await import('./commands/council.js')).councilListCommand(rest)
+      } else if (subcommand === 'show') {
+        await (await import('./commands/council.js')).councilShowCommand(rest)
+      } else if (subcommand === 'decide') {
+        await (await import('./commands/council.js')).councilDecideCommand(rest)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('council')
       } else {

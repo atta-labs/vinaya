@@ -25,9 +25,15 @@ import {
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
+import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 import { listProposalIds, proposalStatus, readProposal } from '@harness/workflow/tools/council/store'
 
 export { thresholdsOf }
+
+/** `findings` reads the stored council proposals directly until one council chokepoint exists in `apps/cli/src/lib`. */
+export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
+  findings: { date: '2026-12-23', callsToday: 3, retiresVia: 'one council chokepoint in apps/cli/src/lib' }
+}
 
 /** The id and decision of the newest stored council proposal of a finding. */
 export type NewestProposal = { id: string; decision: string }
