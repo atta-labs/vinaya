@@ -41,7 +41,7 @@
     {
       "revision": 16,
       "date": "2026-12-23",
-      "note": "Comparison with the original loop ended; gate 13 retired. Edited in the repository, not refreshed from the source."
+      "note": "Local edit carried as program revision 17 on top of upstream revision 16: comparison with the original loop ended; gate 13 retired. Edited in the repository, not refreshed from the source."
     }
   ]
 }
