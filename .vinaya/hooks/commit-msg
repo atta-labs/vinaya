@@ -3,5 +3,5 @@
 # >>> vinaya:managed:commit-msg >>>
 # Vinaya commit-message gate. Validates the message's first line against
 # this repo's Type(scope): Description convention.
-VINAYA_HOST=hook bun harness/processes/vinaya-strict/gates/bin/commit-msg.ts "$1" "$2" || { echo "vinaya commit-msg: the commit message check step stopped this commit message — its findings are printed above; with none above it did not start, so install the dependencies and try again" >&2; exit 1; }
+VINAYA_HOST=hook bun harness/processes/vinaya-strict/gates/bin/commit-msg.ts "$1" "$2" || exit 1
 # <<< vinaya:managed:commit-msg <<<
