@@ -1,12 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import { runsUnderAll } from '@harness/kernel/gates/checks/registry'
 import {
-  CHECKS_NOT_YET_COVERED,
   CORE_CHECK_CASES,
   coverageGap,
+  ISSUE_CASES,
+  PULL_REQUEST_CASES,
   renderedHook,
   runCase,
-  type CoreCheckCase
+  runIssueCase,
+  runPullRequestCase,
+  workflowCheckCommand,
+  type CoreCheckCase,
+  type PullRequestCase
 } from './core-check-cases'
 import { coreCheckRegistry } from './registry'
 
@@ -94,37 +99,108 @@ describe('a planted fault makes the installed hook name its check; without it th
   }
 })
 
-describe('every registered check has a case or a place on the list of checks not yet covered', () => {
-  const registered = REGISTRY.map((spec) => spec.name)
+/** The run's own result line for the check, read from a case that runs a workflow command. */
+function expectRefusedByName(run: ReturnType<typeof runPullRequestCase>, testCase: PullRequestCase): void {
+  expect(run.line).not.toBeNull()
+  expect(run.line).toStartWith(`✗ ${testCase.check}:`)
+  expect(findingsMentioning(run.findings, testCase.finding, 'error').length).toBeGreaterThan(0)
+  expect(run.status).not.toBe(0)
+}
 
-  test('no registered check is left out, and no check sits in both places', () => {
-    const gap = coverageGap(registered, CASED_NAMES, CHECKS_NOT_YET_COVERED)
-    expect(gap.uncovered).toEqual([])
-    expect(gap.coveredButListed).toEqual([])
-    expect(gap.listedButUnregistered).toEqual([])
+describe('a pull request check refuses through the command its generated workflow runs; without the fault it passes', () => {
+  test('seven checks run in the suite workflow and three run by name in their own workflows', () => {
+    const suite = PULL_REQUEST_CASES.filter((testCase) => testCase.workflow === 'checks')
+    const byName = PULL_REQUEST_CASES.filter((testCase) => testCase.workflow !== 'checks')
+    expect(suite.map((testCase) => testCase.check)).toEqual([
+      'brief-shape',
+      'pr-report-density',
+      'pr-premise-reassert',
+      'closes-n',
+      'surface-scope',
+      'test-plan',
+      'evidence-fresh'
+    ])
+    expect(byName.map((testCase) => testCase.check).sort()).toEqual([
+      'body-bare-digits',
+      'principal-test-plan-wait',
+      'review-gate'
+    ])
   })
 
-  test('the list holds the fifteen core checks no hook runs, and nothing a hook runs', () => {
-    expect(CHECKS_NOT_YET_COVERED).toHaveLength(15)
-    expect(new Set(CHECKS_NOT_YET_COVERED).size).toBe(15)
-    expect([...CHECKS_NOT_YET_COVERED].sort()).toEqual(
-      registered.filter((name) => !HOOK_RUN_NAMES.includes(name)).sort()
+  test('each case takes its command from the generated workflow, which names the check or runs the whole suite', () => {
+    for (const testCase of PULL_REQUEST_CASES) {
+      const command = workflowCheckCommand(testCase.workflow, testCase.check)
+      expect(command).toContain('vinaya-check')
+      expect(command.endsWith(testCase.workflow === 'checks' ? '--all --diff-only' : ` ${testCase.check}`)).toBe(true)
+    }
+  })
+
+  test('a workflow that does not run a check has no command for it', () => {
+    expect(() => workflowCheckCommand('body-checks', 'review-gate')).toThrow('runs no command for review-gate')
+  })
+
+  for (const testCase of PULL_REQUEST_CASES) {
+    test(
+      `${testCase.check}: the ${testCase.workflow} workflow's command refuses on the fault and passes without it`,
+      () => {
+        expectRefusedByName(runPullRequestCase(testCase, 'faulty'), testCase)
+        const clean = runPullRequestCase(testCase, 'clean')
+        expect(clean.line).toStartWith(`✓ ${testCase.check}: pass`)
+        expect(findingsMentioning(clean.findings, testCase.finding, 'error')).toEqual([])
+      },
+      CASE_BUDGET_MS
     )
+  }
+})
+
+describe('an Issue check refuses through the check run an Issue write makes; without the fault it passes', () => {
+  test('five checks judge an Issue', () => {
+    expect(ISSUE_CASES.map((testCase) => testCase.check)).toEqual([
+      'issue-title-grammar',
+      'issue-objectives-numbering',
+      'issue-parts-coverage',
+      'issue-surface-globs',
+      'issue-milestone-attach'
+    ])
+  })
+
+  for (const testCase of ISSUE_CASES) {
+    test(
+      `${testCase.check}: the Issue write's check run names it on the fault and not without it`,
+      async () => {
+        const faulty = await runIssueCase(testCase, 'faulty')
+        expect(faulty.checks).toContain(testCase.check)
+        expect((faulty.messages[testCase.check] ?? []).some((message) => message.includes(testCase.finding))).toBe(true)
+        const clean = await runIssueCase(testCase, 'clean')
+        expect(clean.checks).not.toContain(testCase.check)
+      },
+      CASE_BUDGET_MS
+    )
+  }
+})
+
+describe('every registered check has a case', () => {
+  const registered = REGISTRY.map((spec) => spec.name)
+  const everyCasedName = [...CASED_NAMES, ...PULL_REQUEST_CASES.map((c) => c.check), ...ISSUE_CASES.map((c) => c.check)]
+
+  test('no registered check is left out, and no case names a check that is not registered', () => {
+    const gap = coverageGap(registered, everyCasedName)
+    expect(gap.uncovered).toEqual([])
+    expect(gap.casedButUnregistered).toEqual([])
+  })
+
+  test('no check has two cases', () => {
+    expect(new Set(everyCasedName).size).toBe(everyCasedName.length)
     expect(registered).toHaveLength(37)
   })
 
-  test('a registered check with neither a case nor a place on the list is refused by name', () => {
-    const gap = coverageGap([...registered, 'a-new-core-check'], CASED_NAMES, CHECKS_NOT_YET_COVERED)
+  test('a registered check with no case is refused by name', () => {
+    const gap = coverageGap([...registered, 'a-new-core-check'], everyCasedName)
     expect(gap.uncovered).toEqual(['a-new-core-check'])
   })
 
-  test('a listed check that gains a case must leave the list, by name', () => {
-    const gap = coverageGap(registered, [...CASED_NAMES, 'review-gate'], CHECKS_NOT_YET_COVERED)
-    expect(gap.coveredButListed).toEqual(['review-gate'])
-  })
-
-  test('a name on the list that no registered check carries is refused by name', () => {
-    const gap = coverageGap(registered, CASED_NAMES, [...CHECKS_NOT_YET_COVERED, 'a-removed-check'])
-    expect(gap.listedButUnregistered).toEqual(['a-removed-check'])
+  test('a case for a check that is not registered is refused by name', () => {
+    const gap = coverageGap(registered, [...everyCasedName, 'a-removed-check'])
+    expect(gap.casedButUnregistered).toEqual(['a-removed-check'])
   })
 })
