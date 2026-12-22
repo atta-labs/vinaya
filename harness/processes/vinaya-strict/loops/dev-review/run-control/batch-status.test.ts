@@ -7,7 +7,7 @@ import { connect, type ReadableLogRecord } from '@attalabs/vinaya-log-sdk/writer
 import { taskToolError } from '@harness/kernel/tools/catalog/task-tools'
 import { type BatchControllerDeps, createBatchController, type ForgeTaskReading } from './batch-controller'
 import { type BatchRunReading, NO_RUN } from './batch-eligibility'
-import type { MergeStepOutcome } from './batch-merge'
+import type { MergeDecision, MergeStepOutcome } from './batch-merge'
 import {
   batchRecordPath,
   readBatchRecord,
@@ -356,6 +356,47 @@ test('an open pull request after restart waits for a local published round', asy
   expect(rows[0]?.disposition).toBe('waiting_on_ci')
   expect(rows[0]?.reason).toContain('local published round')
   expect((await createBatchController(w.batch, { ...w.deps, merge: absent }).tick()).merges).toEqual([])
+})
+
+test('a run that ended with its pull request open reads stopped with its work, and ready to merge when nothing is left', async () => {
+  const tasks = [task(1), task(2), task(3), task(4)]
+  const w = world(tasks)
+  for (const each of tasks) {
+    recordDispatchClaim(root, repo, w.batch, each)
+    w.forge.set(each.id, open(10 + Number(each.id)))
+  }
+  const deps = { ...w.deps, engineRunNotCancelled: () => true }
+  const answers: Record<string, MergeDecision> = {
+    '1': { kind: 'waiting', reasons: ['x'], work: { kind: 'left', reason: 'the checks on the head are red: x' } },
+    '2': { kind: 'ready_to_merge', head },
+    '3': { kind: 'waiting', reasons: ['checks run'], work: { kind: 'none' } },
+    '4': { kind: 'waiting', reasons: ['not settled'], work: { kind: 'unknown' } }
+  }
+  const rows = await readBatchRows(w.batch, deps, (each) => answers[each.id] as MergeDecision)
+  expect(rows.map((row) => row.disposition)).toEqual(['stopped', 'ready_to_merge', 'waiting_on_ci', 'waiting_on_ci'])
+  const reason = 'the run ended with no live process; the batch continues it: the checks on the head are red: x'
+  expect(JSON.parse(renderBatchStatus(rows, true))[0]).toMatchObject({ disposition: 'stopped', reason })
+  const line = renderBatchStatus(rows, false)
+    .split('\n')
+    .find((each) => each.startsWith('1 '))
+  expect(line).toContain('stopped')
+  expect(line).toContain(reason)
+})
+
+test('a run with no Engine run on this host or a cancelled one keeps reading as before, and a live one reading published says nothing of work', async () => {
+  const tasks = [task(1), task(2)]
+  const w = world(tasks)
+  for (const each of tasks) {
+    recordDispatchClaim(root, repo, w.batch, each)
+    w.forge.set(each.id, open(10 + Number(each.id)))
+  }
+  w.runs.set('2', published)
+  const left: MergeDecision = { kind: 'waiting', reasons: ['x'], work: { kind: 'left', reason: 'red' } }
+  const rows = await readBatchRows(w.batch, { ...w.deps, engineRunNotCancelled: () => false }, (each) => {
+    if (each.id === '1') throw new Error('no local published round')
+    return left
+  })
+  expect(rows.map((row) => row.disposition)).toEqual(['waiting_on_ci', 'waiting_on_ci'])
 })
 
 test('read-only status rejects a world-writable batch directory', () => {
