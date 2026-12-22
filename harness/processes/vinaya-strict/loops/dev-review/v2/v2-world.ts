@@ -99,6 +99,11 @@ export interface Scenario {
   affectedSince?: string[]
   /** What each round-test run (1-based) reports for the head it was asked to judge; absent: the run is not wired. */
   roundTests?: (call: number, head: string) => RoundTestsResult
+  /**
+   * The check program the local checks step runs instead of the scripted stand-in, so the step judges the worktree
+   * with a real program; `gates` is then unused. Default none: the stand-in runs.
+   */
+  checkProgram?: string
   /** The gate results in turn; the last repeats. */
   gates?: Array<{ code: number; output: string }>
   /** What running a brief's named Test Plan test reports, by file and name; default a pass. Each call is recorded. */
@@ -182,6 +187,8 @@ export interface World {
   staged: StagedPullRequest | null
   /** What each ready push selected, in turn. */
   readyRuns: string[][]
+  /** The head each ready push was made for, in turn. */
+  readyHeads: string[]
   /** Pull requests the open step opened. */
   prsOpened: number
   /** Approved heads whose verdicts have been published. */
@@ -453,6 +460,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     prOpen: false,
     staged: null,
     readyRuns: [],
+    readyHeads: [],
     roundTestRuns: [],
     readyDeferrals: [],
     explicitRuns: [],
@@ -669,7 +677,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       forge,
       repository: 'attalabs/round-decisions'
     })
-    fresh.checkProgram = gateCli
+    fresh.checkProgram = scenario.checkProgram ?? gateCli
     fresh.bound = {
       ...fresh.bound,
       localGateControl: () => ({ control: 'local-gate', active: true, detail: '', remedy: '' }),
@@ -787,6 +795,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
         return owed
       },
       runReadyGate: ({ head, signal, deferTests }) => {
+        world.readyHeads.push(head)
         world.readySignals.push(signal !== undefined)
         world.readyDeferrals.push(deferTests === true)
         if (deferTests === true) {
