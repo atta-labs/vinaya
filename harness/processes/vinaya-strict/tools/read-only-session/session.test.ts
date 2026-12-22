@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadRoleContract } from '@harness/kernel/adapters/agents/manifest'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
-import { PLAN_REVIEWER_SEAT_DIR } from '../plan-review/launch'
 import {
   readOnlyEnvAllowlist,
   readOnlySessionFlow,
@@ -20,6 +19,33 @@ afterEach(() => {
 
 const ROLE = 'investigator'
 
+/** A read-only capability contract of this test's own, so the test depends on no caller's seat folder. */
+function fixtureContract(base: string) {
+  const path = join(base, 'grants.yaml')
+  writeFileSync(
+    path,
+    [
+      `role: ${ROLE}`,
+      'models: { claude: process-supplied, codex: process-supplied }',
+      'capabilities:',
+      '  read_files: allow',
+      '  run_commands: deny',
+      '  write_files: deny',
+      '  network: []',
+      '  web_fetch: deny',
+      '  web_search: deny',
+      '  subagents: deny',
+      '  plan_tool: allow',
+      '  view_image: allow',
+      'mcp_tools: {}',
+      'hooks: { background_shell: true, force_push: true, no_verify: true, default_branch_commit: true, write_scope: true }',
+      'sandbox: enabled',
+      ''
+    ].join('\n')
+  )
+  return loadRoleContract(path)
+}
+
 function request(agent: ReadOnlySessionAgent): ReadOnlySessionRequest {
   const base = mkdtempSync(join(tmpdir(), 'read-only-session-test-'))
   folders.push(base)
@@ -28,7 +54,7 @@ function request(agent: ReadOnlySessionAgent): ReadOnlySessionRequest {
   return {
     role: ROLE,
     // A contract held as a value: this role has no folder of its own.
-    contract: loadRoleContract(join(PLAN_REVIEWER_SEAT_DIR, 'grants.yaml')),
+    contract: fixtureContract(base),
     flowId: 'test-read-only-flow',
     question: 'Investigate.',
     prompt: 'Look and answer.',

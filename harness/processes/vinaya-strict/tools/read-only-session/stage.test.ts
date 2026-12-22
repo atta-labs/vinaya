@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stageRevision } from './stage'
@@ -74,6 +74,29 @@ describe('the read-only copy', () => {
       }
     })
   }
+
+  test('refuses an extra path through a symlink the commit tracks, and writes nothing outside', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'read-only-stage-outside-'))
+    const other = mkdtempSync(join(tmpdir(), 'read-only-stage-linked-'))
+    try {
+      execFileSync('git', ['init', '-q', other])
+      symlinkSync(outside, join(other, 'link'))
+      writeFileSync(join(other, 'f.txt'), 'x')
+      const g = (...a: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', other, ...a], {
+          encoding: 'utf8'
+        }).trim()
+      g('add', '.')
+      g('commit', '-q', '-m', 'link')
+      expect(() => stageRevision(other, g('rev-parse', 'HEAD'), tmpdir(), [{ path: 'link/x.md', text: 'x' }])).toThrow(
+        /symbolic link/
+      )
+      expect(existsSync(join(outside, 'x.md'))).toBe(false)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+      rmSync(other, { recursive: true, force: true })
+    }
+  })
 
   test('refuses the same extra path twice', () => {
     expect(() =>

@@ -56,6 +56,18 @@ function extraDestination(dir: string, path: string): string {
   if (!destination.startsWith(dir + sep)) {
     throw new Error(`extra file ${JSON.stringify(path)} climbs out of the copy`)
   }
+  // A symlink the commit tracks must never carry an extra file out of the copy: refuse any link on the way.
+  let walked = dir
+  for (const part of path.split(/[\\/]/).slice(0, -1)) {
+    walked = join(walked, part)
+    let link = false
+    try {
+      link = lstatSync(walked).isSymbolicLink()
+    } catch {
+      break
+    }
+    if (link) throw new Error(`extra file ${JSON.stringify(path)} passes through a symbolic link`)
+  }
   return destination
 }
 
@@ -72,7 +84,7 @@ export function stageRevision(
 ): StagedRevision {
   // A revision is a full object id: anything else, an option included, is never handed to git.
   if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error(`cannot stage revision ${revision}: not a full commit id`)
-  const root = mkdtempSync(join(parent, 'plan-review-round-'))
+  const root = mkdtempSync(join(parent, 'read-only-session-'))
   const dir = join(root, 'code')
   const remove = (): void => {
     if (!existsSync(root)) return
