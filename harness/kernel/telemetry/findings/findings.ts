@@ -308,8 +308,7 @@ function specs(t: FindingsThresholds): readonly Spec[] {
       per: 'round',
       noDenominator: 'no run behind the finding recorded its round count',
       threshold: { name: 'pauses', value: t.pauses },
-      keysOf: (run) =>
-        (figureValue(run.pauseEntries) ?? []).filter((e) => e.why !== UNKNOWN && e.cause !== UNKNOWN).map(pauseKey),
+      keysOf: (run) => (figureValue(run.pauseEntries) ?? []).filter((e) => e.why !== UNKNOWN).map(pauseKey),
       contribution: (run, key) => {
         const entries = figureValue(run.pauseEntries)
         if (entries === null && run.pauses > 0) return { count: null, denominator: null }
