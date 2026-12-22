@@ -18,6 +18,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { Readable, Writable } from 'node:stream'
 
 import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-tools-server'
+import { forgeOutageRefusal } from '../actions/developer-dev-tools-context'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { repairPlan, repairPreservesScope } from '@harness/workflow/tools/task-contract/plan-repair'
@@ -469,7 +470,10 @@ export function withV2DevTools(
      * The body checks the pull request's opening will run, run when the body is staged: a body they refuse is
      * refused now, in the Developer's own turn, rather than after both reviewers approved.
      */
-    validateBody?: (title: string, body: string) => Promise<{ ok: true } | { ok: false; reason: string; code?: string }>
+    validateBody?: (
+      title: string,
+      body: string
+    ) => Promise<{ ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }>
     /**
      * The trusted ready-tests policy (the default branch's `prePush.readyTests`): when it opts in, a publish on the
      * run's own open pull request is a driver-owned repair push, marked so the hook defers its selected tests to
@@ -608,6 +612,12 @@ export function withV2DevTools(
     openPullRequest: async (title, body) => {
       if (openPr() !== null) return base.openPullRequest(title, body)
       const validated = options.validateBody ? await options.validateBody(title, body) : { ok: true as const }
+      if (!validated.ok && validated.outage === true)
+        return forgeOutageRefusal(
+          'pr-body',
+          `the staged pull-request body could not be checked: ${validated.reason}`,
+          'not_started'
+        )
       if (!validated.ok) {
         return {
           ok: false,

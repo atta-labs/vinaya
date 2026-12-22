@@ -115,6 +115,8 @@ export type MarkerComment = {
   author: string | null
   /** The comment's own address on the forge, when the read carried one — optional, so a hand-built fixture never has to invent a url it does not need. */
   url?: string | null
+  /** When the comment was created (`createdAt` over GraphQL, `created_at` over REST), when the read carried it. */
+  createdAt?: string | null
 }
 
 /**
@@ -125,9 +127,14 @@ export type MarkerComment = {
  */
 export function markerComments(raw: string): MarkerComment[] {
   const parsed = JSON.parse(raw) as {
-    comments: { body: string; author?: { login?: string } | null; url?: string | null }[]
+    comments: { body: string; author?: { login?: string } | null; url?: string | null; createdAt?: string | null }[]
   }
-  return parsed.comments.map((c) => ({ body: c.body, author: c.author?.login ?? null, url: c.url ?? null }))
+  return parsed.comments.map((c) => ({
+    body: c.body,
+    author: c.author?.login ?? null,
+    url: c.url ?? null,
+    ...(typeof c.createdAt === 'string' ? { createdAt: c.createdAt } : {})
+  }))
 }
 
 /** Both of GitHub's separately counted budgets refused one read: nothing can be read until the earlier reset. */
@@ -178,7 +185,65 @@ export function readThroughEitherBudget<T>(
 }
 
 function restRowToMarkerComment(row: RestComment): MarkerComment {
-  return { body: row.body ?? '', author: row.user?.login ?? null, url: row.html_url ?? null }
+  return {
+    body: row.body ?? '',
+    author: row.user?.login ?? null,
+    url: row.html_url ?? null,
+    ...(typeof row.created_at === 'string' ? { createdAt: row.created_at } : {})
+  }
+}
+
+/** The newest ruling ordinal as the pause saw it, and the newest now: a ruling is "after the pause" when the second is greater. */
+export type RulingOrdinalsAround = { atPause: number; newest: number }
+
+/**
+ * Pure: the newest principal ruling ordinal among the comments created at or before `pausedAtMs`, and among all of
+ * them. A comment whose creation time cannot be read counts as created at or before the pause, so it never resumes a
+ * pause by being read later; a pause time that cannot be read leaves every comment at or before it.
+ */
+export function rulingOrdinalsAround(
+  comments: readonly MarkerComment[],
+  allowlist: readonly string[],
+  ref: number,
+  pausedAtMs: number
+): RulingOrdinalsAround {
+  const createdAfterPause = (c: MarkerComment): boolean => {
+    if (!Number.isFinite(pausedAtMs) || typeof c.createdAt !== 'string') return false
+    const created = Date.parse(c.createdAt)
+    return Number.isFinite(created) && created > pausedAtMs
+  }
+  return {
+    atPause: newestPrincipalRulingOrdinal(
+      comments.filter((c) => !createdAfterPause(c)),
+      allowlist,
+      ref
+    ),
+    newest: newestPrincipalRulingOrdinal(comments, allowlist, ref)
+  }
+}
+
+/** The conversation comments of a pull request or the task Issue with their creation times, through whichever budget is not spent. */
+export function readTimedComments(target: { pr: number } | { issue: number }): MarkerComment[] {
+  const number = 'pr' in target ? target.pr : target.issue
+  const subject = 'pr' in target ? `PR #${number}` : `Issue #${number}`
+  return readThroughEitherBudget(
+    `${subject}'s comments`,
+    {
+      viaGraphql: () =>
+        markerComments(sh('gh', ['pr' in target ? 'pr' : 'issue', 'view', String(number), '--json', 'comments'])),
+      viaRest: () => readRestCommentRows(number, subject).map(restRowToMarkerComment)
+    },
+    'REST'
+  )
+}
+
+/** The ruling ordinals of a pull request or the task Issue around the time of a pause. */
+export function fetchRulingOrdinalsAround(
+  target: { pr: number } | { issue: number },
+  pausedAt: string
+): RulingOrdinalsAround {
+  const number = 'pr' in target ? target.pr : target.issue
+  return rulingOrdinalsAround(readTimedComments(target), principalAllowlist(), number, Date.parse(pausedAt))
 }
 
 /** A pull request's conversation comments, through the GraphQL budget or, when that refuses on a rate limit, the REST one. */

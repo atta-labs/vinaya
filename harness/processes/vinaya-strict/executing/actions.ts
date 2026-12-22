@@ -61,6 +61,7 @@ import {
   DispatchSandboxRefused,
   driverDecidedPauseEvents,
   engineRateLimitPauseDetail,
+  FORGE_OUTAGE_PAUSE_DETAIL,
   MAX_GATE_STALLED_TURNS,
   pollUntil,
   renderDeveloperRoundComment
@@ -185,7 +186,9 @@ import {
   isInBriefQuestionRejection,
   isWidenNotNeededRejection,
   offersWidenSurface,
+  newestRoundRefusalIsOutage,
   newestRoundRefusalWaitsForReset,
+  roundWaitsSpent,
   rulingRequestPaths,
   WIDEN_NOT_NEEDED_FAILURE,
   routeBlocker,
@@ -1021,7 +1024,7 @@ const loopIdOf = (state: LoopState): string => state.config.loopId
 // --- the Developer's turn result ----------------------------------------------
 
 type Judged =
-  | { ok: true; result: DeveloperTurnResult; recover?: boolean; rateLimit?: boolean }
+  | { ok: true; result: DeveloperTurnResult; recover?: boolean; rateLimit?: boolean; forgeOutage?: boolean }
   | { ok: false; failures: string[] }
 
 /** The `in:` globs of the task's frozen brief Surface; none when the brief cannot be read, which covers no path. */
@@ -1075,6 +1078,7 @@ function judgeTurn(
   const failures: string[] = []
   let recover = false
   let rateLimit = false
+  let forgeOutage = false
   if (
     result.status === 'needs_ruling' &&
     offersWidenSurface(result.rulingRequest.decisions) &&
@@ -1089,12 +1093,15 @@ function judgeTurn(
       {
         capped: tallyRefusals(receipts).capped,
         repairTried: repairFindingRecorded(receipts, round),
-        rateLimited: newestRoundRefusalWaitsForReset(receipts, round)
+        rateLimited: newestRoundRefusalWaitsForReset(receipts, round),
+        outage: newestRoundRefusalIsOutage(receipts, round),
+        waitsSpent: roundWaitsSpent(receipts, round)
       }
     )
     if (route.route === 'refuse') failures.push(route.failure)
     recover = route.route === 'recover'
     rateLimit = route.route === 'rate_limit'
+    forgeOutage = route.route === 'forge_outage'
   }
   if (result.status === 'completed') {
     if (round === 1 && result.addressedFindingIds.length > 0)
@@ -1123,7 +1130,13 @@ function judgeTurn(
   }
   return failures.length > 0
     ? { ok: false, failures }
-    : { ok: true, result, ...(recover ? { recover } : {}), ...(rateLimit ? { rateLimit } : {}) }
+    : {
+        ok: true,
+        result,
+        ...(recover ? { recover } : {}),
+        ...(rateLimit ? { rateLimit } : {}),
+        ...(forgeOutage ? { forgeOutage } : {})
+      }
 }
 
 /**
@@ -2316,6 +2329,13 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
       undefined,
       { forgeRateLimited: true }
     )
+  }
+  if (judged.forgeOutage === true && judged.result.status === 'blocked') {
+    // The code host did not answer a call the Developer made: the pause waits five minutes and continues with no
+    // ruling once the host answers, and it spends none of the task's infrastructure retries.
+    return pause('infrastructure', 'developer_forge_outage', FORGE_OUTAGE_PAUSE_DETAIL, undefined, undefined, {
+      forgeOutage: true
+    })
   }
   if (judged.recover === true && judged.result.status === 'blocked')
     return pause(

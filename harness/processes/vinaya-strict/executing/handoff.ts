@@ -15,6 +15,7 @@ import {
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
+  isForgeOutagePauseDetail,
   isRateLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   spendsInfrastructureRetry
@@ -202,11 +203,12 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
         request.reason === 'stale_driver' ||
         (run.inputRecovery === true && isInputChangePause(request.reason)) ||
         (request.reason === 'infrastructure' &&
+          !isForgeOutagePauseDetail(request.detail) &&
           (request.error === undefined || spendsInfrastructureRetry(request.error)))
       const infrastructureRetries = spends ? prior + 1 : prior
       let escalation: EscalationRecord | null = null
       let rulingOrdinal: number | undefined
-      const automaticRateLimit = isRateLimitPauseDetail(request.detail)
+      const automaticRateLimit = isRateLimitPauseDetail(request.detail) || isForgeOutagePauseDetail(request.detail)
       // The records come first, escalation then pause, before anything is posted. A ruling resolves only an
       // escalation that has its record, and the versions it binds are forge reads, so a failed attempt is retried
       // before the pause goes ahead without one, and the failure is reported rather than dropped.

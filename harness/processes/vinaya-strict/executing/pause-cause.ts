@@ -13,6 +13,8 @@ export interface PauseCauseFacts {
   error?: unknown
   /** True when the forge's rate limit refused a call the site made, as the site's own result states it. */
   forgeRateLimited?: boolean
+  /** True when the code host did not answer a call the site made, as the site's own result states it. */
+  forgeOutage?: boolean
   /** True when the default branch is red, as the CI read states it. */
   defaultBranchRed?: boolean
 }
@@ -40,6 +42,7 @@ export function takeHandoffCause(loopId: string): PauseCause | undefined {
 export function pauseCauseOf(facts: PauseCauseFacts): PauseCause {
   if (facts.defaultBranchRed === true) return 'ci-main-red'
   if (facts.forgeRateLimited === true) return 'forge-rate-limit'
+  if (facts.forgeOutage === true) return 'forge-timeout'
   const { error } = facts
   if (error instanceof DispatchSignInRefused) return 'sign-in-refused'
   if (error instanceof DispatchUsageLimit) return 'usage-limit'

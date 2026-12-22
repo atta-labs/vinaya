@@ -74,9 +74,11 @@ import {
   fetchNewestRulingAuthor,
   fetchNewestRulingOrdinal,
   fetchPrBody,
+  fetchRulingOrdinalsAround,
   fetchRulings,
   findOpenPrForBranch,
   reconcileLaunch,
+  type RulingOrdinalsAround,
   taskFromPrBody,
   type LaunchReconciliation,
   type ReconcileLaunchDeps
@@ -120,7 +122,8 @@ import {
 import {
   isUsageLimitPauseDetail,
   isGitHubRateLimitError,
-  isRateLimitPauseDetail,
+  isForgeOutagePauseDetail,
+  isSelfResumingPauseDetail,
   engineUsageLimitWaitMs,
   engineRateLimitWaitMs,
   MAX_INFRASTRUCTURE_RETRIES,
@@ -629,6 +632,11 @@ export interface ResumeDeps {
   fetchNewestIssueRulingAuthor: (issue: number) => string | null
   /** The pull request's own state: the halted watch ends once a pause's pull request is merged or closed. */
   fetchPrState: (pr: number) => PrOpenState
+  /**
+   * The newest ruling ordinal among the comments created at or before a time, and among all of them, read from the
+   * pull request or the task Issue. Read only by a watch that writes a missing escalation record; absent, it never is.
+   */
+  fetchRulingOrdinalsAround?: (target: { pr: number } | { issue: number }, pausedAt: string) => RulingOrdinalsAround
   /** The live driver holding the task's lock, or null. */
   liveDriver: (root: string, task: number) => LockHolder | null
   /** The infrastructure retries the control store holds for the task; `null` when it cannot be read. */
@@ -653,6 +661,7 @@ export const liveResumeDeps: ResumeDeps = {
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingAuthor,
   fetchNewestIssueRulingAuthor,
+  fetchRulingOrdinalsAround,
   fetchPrState,
   liveDriver: (root, task) => {
     const lock = readDriverLock(root, task)
@@ -699,8 +708,29 @@ export const abortableSleep = (ms: number, stop: AbortSignal): Promise<void> =>
     stop.addEventListener('abort', done)
   })
 
+/** The brief, objectives and policy versions as they read now: what a late escalation record binds, apart from the ruling ordinal. */
+export type LateEscalationVersions = {
+  briefHash: string | null
+  objectivesVersion: string | null
+  policyDigest: string
+}
+
+/** What a watch needs to write the escalation record a pause raised during a code host outage lacks. */
+export interface LateEscalation {
+  /** The versions as they read now; a read that fails is tried again at the next poll. */
+  versions: () => LateEscalationVersions
+  /**
+   * Writes the record under the id the writer returns, bound to the ruling ordinal the pause saw, and stores that
+   * id in the held pause and in its accepted result together, keeping a pull request bound since. Returns the held
+   * pause as stored; a failure is tried again at the next poll.
+   */
+  write: (held: PauseState, versions: LateEscalationVersions, rulingOrdinal: number) => PauseState
+}
+
 export interface RulingWatch {
   deps: ResumeDeps
+  /** Writes a missing escalation record once the code host answers; absent, a pause without a record is watched as it always was. */
+  lateEscalation?: LateEscalation
   /** The task's bound GitHub repository, in owner/name form. */
   rateLimitRepository?: string
   /** Finds the task's pull request across all states for a rate-limit pause. */
@@ -857,12 +887,14 @@ export async function watchForRuling(
   narrate: (line: string) => void = () => {}
 ): Promise<WatchResult> {
   const { deps } = watch
-  const held = deps.readPauseState(root, task)
-  if (held === null) return { kind: 'stopped' }
-  const isRateLimit = isRateLimitPauseDetail(held.detail)
+  const first = deps.readPauseState(root, task)
+  if (first === null) return { kind: 'stopped' }
+  let held: PauseState = first
+  const isRateLimit = isSelfResumingPauseDetail(held.detail)
+  const isOutage = isForgeOutagePauseDetail(held.detail)
   if (isRateLimit && held.escalationId === undefined)
     return { kind: 'refused', message: 'the forge rate-limit pause has no durable escalation to resolve' }
-  const escalationId = escalationIdOf(held)
+  let escalationId = escalationIdOf(held)
   const tolerate = <T>(read: () => T, fallback: T): T => {
     try {
       return read()
@@ -879,7 +911,11 @@ export async function watchForRuling(
     const started = now()
     waitMs = engineRateLimitWaitMs(rateLimitResetFromDetail(held.detail), started)
     rateLimitDeadline = started + waitMs
-    narrate(`GitHub rate limit: waiting until ${new Date(rateLimitDeadline).toISOString()} before resuming`)
+    narrate(
+      isOutage
+        ? `GitHub did not answer: waiting until ${new Date(rateLimitDeadline).toISOString()} before resuming`
+        : `GitHub rate limit: waiting until ${new Date(rateLimitDeadline).toISOString()} before resuming`
+    )
   } else if (isUsageLimit) {
     const limitedAgent = usageLimitAgentFromDetail(held.detail)
     if (limitedAgent !== null && held.agent !== undefined && limitedAgent !== held.agent) {
@@ -896,7 +932,7 @@ export async function watchForRuling(
     if (isUsageLimit && waitMs > 0)
       narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
     const escalationPr = escalationPrOf(held)
-    const resumeTag = isRateLimit ? 'rate-limit-reset' : 'usage-limit-reset'
+    const resumeTag = isOutage ? 'forge-outage-reset' : isRateLimit ? 'rate-limit-reset' : 'usage-limit-reset'
     const authority = {
       authenticatedBy: 'driver-self',
       authenticatedFrom: `${escalationPr ?? `issue-${task}`}-${resumeTag}`
@@ -1130,11 +1166,16 @@ export async function watchForRuling(
       return { kind: 'stopped' }
     }
   }
+  // A pause raised while the code host was down has no escalation record. Its natural id may belong to an earlier
+  // pause at the same head, whose record and resolution this pause must never read, so nothing is read under it: the
+  // watch writes the record once the host answers, under the id the writer returns.
+  const late = watch.lateEscalation
+  const readAround = deps.fetchRulingOrdinalsAround
+  let recordPending = late !== undefined && readAround !== undefined && held.escalationId === undefined
   // A ruling "newer than the pause" is measured from the ordinal the escalation was raised under.
-  let baseline: number | null = tolerate(
-    () => deps.readEscalationRecord(task, escalationId)?.rulingOrdinal ?? null,
-    null
-  )
+  let baseline: number | null = recordPending
+    ? null
+    : tolerate(() => deps.readEscalationRecord(task, escalationId)?.rulingOrdinal ?? null, null)
   // The first forge read is due at once; each later one waits as long as the last or twice as long, up to the ceiling.
   let forgeWaitMs = watch.pollMs
   let sinceForgeReadMs = forgeWaitMs
@@ -1166,7 +1207,7 @@ export async function watchForRuling(
         }`
       )
     }
-    const resolution = tolerate(() => deps.readResolution(task, escalationId), null)
+    const resolution = recordPending ? null : tolerate(() => deps.readResolution(task, escalationId), null)
     if (resolution?.decision === 'cancel') return { kind: 'cancelled' }
     if (isOwnResume(resolution)) return { kind: 'ruled', escalationId }
     if (resolution !== null) return { kind: 'consumed' }
@@ -1200,7 +1241,29 @@ export async function watchForRuling(
       if (state === 'CLOSED') ended = { kind: 'ended', state: 'closed', pr }
     }
     if (ended !== null) return ended
-    const newest = forgeRead(() => rulingOrdinalOf(deps, held, task), null)
+    let newest: number | null
+    if (recordPending && late !== undefined && readAround !== undefined) {
+      // The ordinal the record binds comes from the rulings created at or before the pause; the newest ruling is
+      // compared in the same poll, so one posted before the record existed still resumes the run.
+      const pausedAt = held.pausedAt
+      const pr = escalationPrOf(held)
+      const around = forgeRead(() => readAround(pr === null ? { issue: task } : { pr }, pausedAt), null)
+      const versions = around === null ? null : tolerate(() => late.versions(), null)
+      newest = null
+      if (around !== null && versions !== null) {
+        try {
+          held = late.write(held, versions, around.atPause)
+          escalationId = escalationIdOf(held)
+          recordPending = false
+          baseline = around.atPause
+          newest = around.newest
+        } catch (error) {
+          narrate(
+            `the escalation record could not be written: ${error instanceof Error ? error.message : String(error)}; trying again`
+          )
+        }
+      }
+    } else newest = forgeRead(() => rulingOrdinalOf(deps, held, task), null)
     if (rateLimited) forgeWaitMs = Math.max(RULING_FORGE_WAIT_CEILING_MS, watch.pollMs)
     if (newest !== null) {
       baseline ??= newest

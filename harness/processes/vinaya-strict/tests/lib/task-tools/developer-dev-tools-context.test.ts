@@ -444,3 +444,64 @@ describe('the declared gates of each tool', () => {
       expect(DEVELOPER_TOOL_GATES[tool]).toBeUndefined()
   })
 })
+
+describe('a code host outage', () => {
+  const outageText = 'pr-body: could not read the Issue comments\ngh: Service Unavailable (HTTP 503)'
+  it('a body gate refusal that shows only an outage waits for the code host', async () => {
+    const ctx = createDeveloperDevToolContext(
+      deps({ validatePrBody: () => ({ ok: false, reason: outageText, code: 'body-check', outage: true }) })
+    )
+    for (const res of [await ctx.openPullRequest('t', 'body'), await ctx.updatePullRequestBody('body')]) {
+      expect(res.ok).toBe(false)
+      if (!res.ok)
+        expect(res.error).toMatchObject({
+          check: 'pr-body-gate',
+          errorClass: 'dependency_unavailable',
+          retryDisposition: 'after_reset',
+          effectState: 'not_started'
+        })
+    }
+  })
+  it('a body refusal not marked as an outage keeps its refusal', async () => {
+    const ctx = createDeveloperDevToolContext(deps({ validatePrBody: () => ({ ok: false, reason: outageText }) }))
+    const res = await ctx.openPullRequest('t', 'body')
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error.retryDisposition).toBe('same_attempt')
+  })
+  it('a thrown error whose own text shows an outage waits, with the effect state the tool had', async () => {
+    const ctx = createDeveloperDevToolContext(
+      deps({
+        commitAndPush: async () => {
+          throw new Error(
+            "git exit 128: fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 503"
+          )
+        }
+      })
+    )
+    const res = await ctx.publishChanges('Fix(cli): a valid header')
+    expect(res.ok).toBe(false)
+    if (!res.ok)
+      expect(res.error).toMatchObject({
+        errorClass: 'dependency_unavailable',
+        retryDisposition: 'after_reset',
+        effectState: 'uncertain'
+      })
+  })
+  it('any other thrown error keeps its present answer', async () => {
+    const ctx = createDeveloperDevToolContext(
+      deps({
+        commitAndPush: async () => {
+          throw new Error('disk full; the fixture returned HTTP 503 yesterday')
+        }
+      })
+    )
+    const res = await ctx.publishChanges('Fix(cli): a valid header')
+    expect(res.ok).toBe(false)
+    if (!res.ok)
+      expect(res.error).toMatchObject({
+        errorClass: 'internal',
+        retryDisposition: 'new_attempt',
+        effectState: 'uncertain'
+      })
+  })
+})

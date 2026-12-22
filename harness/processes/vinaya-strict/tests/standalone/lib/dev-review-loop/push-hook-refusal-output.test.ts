@@ -108,3 +108,83 @@ describe('boundedPushOutput', () => {
     expect(out.split('\n').length).toBe(40)
   })
 })
+
+describe('pushBranchClassified and the code host outage', () => {
+  const finding = (check: string, message: string): string =>
+    JSON.stringify({ schema: 1, check, severity: 'error', message })
+  const OUTAGE =
+    'could not read the Issue comments: `gh api repos/o/r/issues/7/comments` failed\ngh: Service Unavailable (HTTP 503)'
+  /** A pre-push hook that prints `stdout` and `stderr` the way the checks step does, then refuses. */
+  const hookPrinting = (stdout: string, stderr: string): string =>
+    `#!/bin/sh\ncat <<'OUT'\n${stdout}\nOUT\ncat >&2 <<'ERR'\n${stderr}\nERR\nexit 1\n`
+  const refusalOf = (hook: string): { output: string; outage: boolean } => {
+    const { work } = repoWithRemote(hook)
+    const err = caught(() => pushBranchClassified(work, 'task/x/1')) as unknown as {
+      name: string
+      output: string
+      outage: boolean
+    }
+    expect(err.name).toBe('PushHookRefusal')
+    return err
+  }
+
+  it('marks a checks step whose every blocking finding is an outage', () => {
+    const err = refusalOf(
+      hookPrinting(
+        `✗ task-issue-comments: fail (12ms)\n    error: ${OUTAGE.split('\n').join(' ')}`,
+        finding('task-issue-comments', OUTAGE)
+      )
+    )
+    expect(err.outage).toBe(true)
+  })
+
+  it('marks a push mode step that could not read the pull requests because of one', () => {
+    const err = refusalOf(
+      hookPrinting(
+        '',
+        'vinaya pre-push: refused — a storage push runs no tests, so it must first confirm that no pull request is open for task/x/1, and that read failed: Command failed: gh pr list --head task/x/1\ngh: Service Unavailable (HTTP 503)'
+      )
+    )
+    expect(err.outage).toBe(true)
+  })
+
+  it('does not mark the same output with a real finding beside the outage', () => {
+    const err = refusalOf(
+      hookPrinting(
+        '✗ task-issue-comments: fail (12ms)\n✗ body-bare-digits: fail (3ms)',
+        `${finding('task-issue-comments', OUTAGE)}\n${finding('body-bare-digits', 'a bare number in the body')}`
+      )
+    )
+    expect(err.outage).toBe(false)
+  })
+
+  it('does not mark an output with a failed test step, whatever else it shows', () => {
+    const err = refusalOf(
+      hookPrinting(
+        '✗ task-issue-comments: fail (12ms)\n(fail) widget > renders the title',
+        finding('task-issue-comments', OUTAGE)
+      )
+    )
+    expect(err.outage).toBe(false)
+  })
+
+  it('leaves an advisory check out, so an advisory outage beside a real finding is no outage', () => {
+    const err = refusalOf(
+      hookPrinting(
+        '✗ body-bare-digits: fail (3ms)\n✗ task-issue-comments: fail (12ms) — advisory',
+        `${finding('body-bare-digits', 'a bare number in the body')}\n${finding('task-issue-comments', OUTAGE)}`
+      )
+    )
+    expect(err.outage).toBe(false)
+  })
+
+  it('does not mark an output that carries the rate-limit wording', () => {
+    const err = refusalOf(
+      hookPrinting(
+        '✗ task-issue-comments: fail (12ms)',
+        finding('task-issue-comments', `${OUTAGE}\nGraphQL: API rate limit exceeded for user ID 1.`)
+      )
+    )
+    expect(err.outage).toBe(false)
+  })
+})
