@@ -25,33 +25,14 @@ import {
 import { resolveStatsPlace, type StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import { resolveRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
 import { runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
-import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
-import { listProposalIds, proposalStatus, readProposal } from '@harness/workflow/tools/council/store'
 
 export { thresholdsOf }
-
-/** `findings` reads the stored council proposals directly until one council chokepoint exists in `apps/cli/src/lib`. */
-export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  findings: { date: '2026-12-23', callsToday: 3, retiresVia: 'one council chokepoint in apps/cli/src/lib' }
-}
 
 /** The id and decision of the newest stored council proposal of a finding. */
 export type NewestProposal = { id: string; decision: string }
 
-/** The newest stored proposal of each finding, by kind and key; a proposal that cannot be read is left out. */
-function newestProposals(runtimeDir: string): Map<string, NewestProposal> {
-  const newest = new Map<string, NewestProposal>()
-  for (const id of listProposalIds(runtimeDir)) {
-    try {
-      const proposal = readProposal(runtimeDir, id)
-      // Ids sort by time, oldest first, so a later id replaces an earlier one.
-      newest.set(`${proposal.finding.kind}\u0000${proposal.finding.key}`, { id, decision: proposalStatus(proposal) })
-    } catch {
-      // A damaged file is not a proposal of any finding.
-    }
-  }
-  return newest
-}
+/** Reads the newest stored proposal of each finding, keyed `<kind>\0<key>`, from the runtime folder; the program's entry supplies it. */
+export type NewestProposalsReader = (runtimeDir: string) => Map<string, NewestProposal>
 export type { CoverageReport, FindingsConfig }
 
 export type FindingsDeps = {
@@ -60,6 +41,8 @@ export type FindingsDeps = {
   config: () => FindingsConfig | undefined
   /** The repository's runtime folder, where council proposals are kept; absent, no proposal is shown. */
   runtimeDir?: () => Promise<string>
+  /** Reads the stored proposals; absent, none is shown. */
+  newestProposals?: NewestProposalsReader
   env: NodeJS.ProcessEnv
   fetch: (input: string, init?: RequestInit) => Promise<Response>
   stdout: (text: string) => void
@@ -192,9 +175,9 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
 
   // A stored proposal is shown beside its finding and never changes which findings there are.
   let proposals = new Map<string, NewestProposal>()
-  if (deps.runtimeDir !== undefined) {
+  if (deps.runtimeDir !== undefined && deps.newestProposals !== undefined) {
     try {
-      proposals = newestProposals(await deps.runtimeDir())
+      proposals = deps.newestProposals(await deps.runtimeDir())
     } catch {
       proposals = new Map()
     }
@@ -240,8 +223,9 @@ export async function runFindings(args: readonly string[], deps: FindingsDeps): 
   return 0
 }
 
-export async function findingsCommand(args: string[]): Promise<void> {
+export async function findingsCommand(args: string[], newestProposals?: NewestProposalsReader): Promise<void> {
   process.exitCode = await runFindings(args, {
+    ...(newestProposals === undefined ? {} : { newestProposals }),
     place: () => resolveStatsPlace(),
     config: () => configProvider().loadConfig()?.findings,
     runtimeDir: async () => runtimeDirForRepoAsync(await resolveRepo(undefined, { quiet: true })),

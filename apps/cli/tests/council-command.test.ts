@@ -12,7 +12,7 @@ import type { StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 import type { ReadOnlySessionFacts } from '@harness/workflow/tools/read-only-session/session'
 import type { InvestigationSession } from '@harness/workflow/tools/council/investigate'
 import { decideProposal, listProposalIds, readProposal, storeProposal } from '@harness/workflow/tools/council/store'
-import { type CouncilConfig, type CouncilDeps, runCouncil } from '../src/commands/council'
+import { type CouncilConfig, type CouncilDeps, runCouncil } from '@harness/workflow/tools/council/command'
 import { runFindings } from '../src/commands/findings'
 
 const root = mkdtempSync(join(tmpdir(), 'council-command-'))
