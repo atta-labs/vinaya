@@ -1369,7 +1369,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     deps.releaseDriverLock(task.issue, lock.pid, lock.token)
     const after = readTokenedDriverLock(deps.runtimeDir, task.issue)
     if (after && (after.pid !== lock.pid || after.token !== lock.token)) return 'replaced'
-    return 'removed'
+    // A lock the release did not delete still names the other program's process: the start is refused by it as before.
+    return after ? 'none' : 'removed'
   }
 
   async function dispatchOnce(task: BatchTask, forgeJustRead: boolean, continuation = false): Promise<DispatchOutcome> {
