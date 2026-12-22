@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { checkPremises, parsePremiseBlock } from './premise-check'
+import { checkPremises, parsePremiseBlock, premiseBlockText } from './premise-check'
 
 describe('parsePremiseBlock', () => {
   it('parses bold-inline header + bullet lines', () => {
@@ -64,6 +64,59 @@ this is not a bullet
 - src/a.ts CONTAINS: foo
 `
     expect(parsePremiseBlock(body)).toEqual([{ kind: 'contains', path: 'src/a.ts', value: 'foo' }])
+  })
+})
+
+describe('parsePremiseBlock — backticks and the brief form', () => {
+  const one = { kind: 'contains', path: 'src/a.ts', value: 'foo' }
+  const parse = (line: string) => parsePremiseBlock(`**Premise:**\n${line}\n`)
+
+  it('reads the brief form: path and text in backticks, no colon', () => {
+    expect(parse('- `src/a.ts` contains `foo`')).toEqual([one])
+  })
+
+  it('reads the colon form with a backticked value, a backticked path, or both', () => {
+    expect(parse('- src/a.ts contains: `foo`')).toEqual([one])
+    expect(parse('- `src/a.ts` contains: foo')).toEqual([one])
+    expect(parse('- `src/a.ts` contains: `foo`')).toEqual([one])
+  })
+
+  it('reads a plain colon pin exactly as before', () => {
+    expect(parse('- src/a.ts contains: foo')).toEqual([one])
+  })
+
+  it('keeps backticks inside a value', () => {
+    expect(parse('- `src/a.ts` contains `a `b` c`')).toEqual([{ ...one, value: 'a `b` c' }])
+    expect(parse('- src/a.ts contains: a `b` c')).toEqual([{ ...one, value: 'a `b` c' }])
+  })
+
+  it('keeps a value that is only backticks', () => {
+    expect(parse('- src/a.ts contains: ``')).toEqual([{ ...one, value: '``' }])
+  })
+
+  it('reads absent and sha256 pins in the brief form', () => {
+    expect(parse('- `src/a.ts` absent `foo`')).toEqual([{ ...one, kind: 'absent' }])
+    expect(parse('- src/a.ts sha256: `abc`')).toEqual([{ ...one, kind: 'sha256', value: 'abc' }])
+  })
+
+  it('never reads a prose bullet or a half-backticked no-colon line as a pin', () => {
+    expect(parse('- this contains a bug')).toEqual([])
+    expect(parse('- `src/a.ts` contains foo')).toEqual([])
+    expect(parse('- src/a.ts contains `foo`')).toEqual([])
+    expect(parse('- after #5: `src/a.ts` contains `foo`')).toEqual([])
+  })
+
+  it('a false pin fails in either form, and an absent pin whose bare text is present fails', () => {
+    const files = (p: string) => (p === 'src/a.ts' ? 'export const bar = 1' : null)
+    expect(checkPremises(parse('- `src/a.ts` contains `foo`'), files).pass).toBe(false)
+    expect(checkPremises(parse('- src/a.ts contains: `foo`'), files).pass).toBe(false)
+    expect(checkPremises(parse('- `src/a.ts` contains `bar`'), files).pass).toBe(true)
+    expect(checkPremises(parse('- `src/a.ts` absent `bar`'), files).pass).toBe(false)
+  })
+
+  it('premiseBlockText ends the block where the parser does', () => {
+    const body = '**Premise:**\n- `a.ts` contains `x`\n- prose bullet\n'
+    expect(premiseBlockText(body)).toBe('**Premise:**\n- `a.ts` contains `x`')
   })
 })
 

@@ -986,6 +986,7 @@ export async function collectBodyCheckErrors(
     changedFiles: null,
     defaultTimeoutMs: 30_000,
     callerEnv,
+    where: 'write',
     localOnly: false,
     excludeChecks:
       prNumber === undefined
@@ -1089,7 +1090,8 @@ export async function runIssueChecks(input: {
     diffOnly: false,
     changedFiles: null,
     defaultTimeoutMs: 30_000,
-    callerEnv
+    callerEnv,
+    where: 'write'
   })
 
   const errors = outcomes.filter((o) => o.status === 'fail' || o.status === 'error').flatMap((o) => o.errors)

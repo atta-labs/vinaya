@@ -311,6 +311,8 @@ const PREMISE_HEADER = /^premise\s*:?$/i
 // (group 3) alone, or "sha256:" survives masking as its own digit-bearing
 // token.
 const PREMISE_BULLET = /^\s*[-*]\s*(\S+)\s+(contains|absent|sha256)\s*:\s*(.+)$/di
+// The brief's no-colon form (path and value both in backticks): the same line rule `parsePremiseBlock` reads.
+const PREMISE_BULLET_BRIEF = /^\s*[-*]\s*`([^`]+)`\s+(contains|absent|sha256)\s+`(.+)`\s*$/di
 
 /** Mirrors `anchored-region.ts`'s `AnchorField` literal — not imported to keep this file's premise grammar self-contained per the doc above. */
 function premiseBlockBounds(body: string): { start: number; end: number } {
@@ -334,7 +336,9 @@ function blankPremiseValues(body: string): string {
       continue
     }
     if (raw.trim() === '') break
-    const m = PREMISE_BULLET.exec(raw) as (RegExpExecArray & { indices: Array<[number, number]> }) | null
+    const m = (PREMISE_BULLET.exec(raw) ?? PREMISE_BULLET_BRIEF.exec(raw)) as
+      | (RegExpExecArray & { indices: Array<[number, number]> })
+      | null
     if (!m) break
     // Blanks from the KIND match onward (not just the value) — see the
     // `sha256` note above.

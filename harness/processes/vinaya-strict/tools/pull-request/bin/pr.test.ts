@@ -387,4 +387,41 @@ describe('vinaya pr create --validate-only — refuses a Premise about the PR’
     expect(r.status).toBe(0)
     expect(r.stdout).toContain('PASS')
   })
+
+  it('opens a body whose backticked path and text are on the base, in the brief form', () => {
+    initRepoWithBase()
+    const bodyPath = join(cwd, 'pr-body.md')
+    writeFileSync(
+      bodyPath,
+      ['**Premise:**', '- `base.ts` contains `BASE_SYMBOL`', '', '## Summary', '', 'no bare digits here.'].join('\n')
+    )
+    const r = runCli(['pr', 'create', '--validate-only', '--body-file', bodyPath, '--title', 'Feat: x'], { cwd })
+    expect(r.status).toBe(0)
+  })
+
+  it('opens a body whose plain path and backticked text are on the base, in the colon form', () => {
+    initRepoWithBase()
+    const bodyPath = join(cwd, 'pr-body.md')
+    writeFileSync(
+      bodyPath,
+      ['**Premise:**', '- base.ts contains: `BASE_SYMBOL`', '', '## Summary', '', 'no bare digits here.'].join('\n')
+    )
+    const r = runCli(['pr', 'create', '--validate-only', '--body-file', bodyPath, '--title', 'Feat: x'], { cwd })
+    expect(r.status).toBe(0)
+  })
+
+  it('still refuses a backticked pin whose text the base lacks', () => {
+    initRepoWithBase()
+    const bodyPath = join(cwd, 'pr-body.md')
+    writeFileSync(
+      bodyPath,
+      ['**Premise:**', '- `base.ts` contains `HEAD_ONLY_SYMBOL`', '', '## Summary', '', 'no bare digits here.'].join(
+        '\n'
+      )
+    )
+    const r = runCli(['pr', 'create', '--validate-only', '--body-file', bodyPath, '--title', 'Feat: x'], { cwd })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('pr-premise-own-additions')
+    expect(r.stderr).toContain('HEAD_ONLY_SYMBOL')
+  })
 })

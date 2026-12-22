@@ -2639,3 +2639,23 @@ describe('the importer rule reads the live Issue text for an edit only', () => {
     expect(created).toEqual([])
   }, 60000)
 })
+
+describe('the forge write path records its check runs with where write', () => {
+  it('passes where write from both of its runChecks calls, never from the environment', () => {
+    const source = readFileSync(
+      join(import.meta.dir, '..', '..', 'tools', 'task-contract', 'forge', 'forge-write.ts'),
+      'utf8'
+    )
+    const calls = source.split('await runChecks(specs, {').slice(1)
+    expect(calls.length).toBe(2)
+    for (const call of calls) {
+      // The options object closes at the first line that is only `  })`; comments are dropped so a mention
+      // of the value in prose cannot satisfy the check, and the value must be its own top-level option.
+      const options = call
+        .slice(0, call.search(/^ {2}\}\)$/m))
+        .split('\n')
+        .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+      expect(options.filter((line) => /^ {4}where: 'write',?$/.test(line))).toHaveLength(1)
+    }
+  })
+})

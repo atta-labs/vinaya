@@ -12,6 +12,7 @@ export type FindingKind =
   | 'pause'
   | 'ruling'
   | 'check-not-passing'
+  | 'write-refusal'
   | 'finding-category'
   | 'task-over-threshold'
   | 'severe-run'
@@ -42,6 +43,8 @@ export type FindingsThresholds = {
   readonly rulingTasks: number
   /** A check not passing needs this many not-passed results across runs. */
   readonly notPassed: number
+  /** A write refusal needs this many refusals of one check by the forge write path across runs. */
+  readonly writeRefusals: number
   /** A finding category needs this many rounds listing it, in runs where two or more rounds list it. */
   readonly categoryFindings: number
   /** A task is over when one of its runs reached more rounds than this, or its runs together ran longer than `taskMinutes`. */
@@ -56,6 +59,7 @@ export const DEFAULT_THRESHOLDS: FindingsThresholds = {
   rulings: 3,
   rulingTasks: 2,
   notPassed: 3,
+  writeRefusals: 3,
   categoryFindings: 3,
   taskRounds: 5,
   taskMinutes: 120
@@ -363,6 +367,21 @@ function specs(t: FindingsThresholds): readonly Spec[] {
       detail: (key, count, runs) => `${key} did not pass ${count} time(s) in ${runs} run(s)`
     },
     {
+      kind: 'write-refusal',
+      per: 'write-path run of the check',
+      noDenominator: 'no run behind the finding recorded how often the write path ran the check',
+      threshold: { name: 'writeRefusals', value: t.writeRefusals },
+      keysOf: (run) => Object.keys(figureValue(run.checkJudged) ?? {}),
+      contribution: (run, key) => {
+        const judged = judgedOf(run, key)
+        const refused = figureValue(judged?.writeRefused)
+        if (judged === undefined || refused === null) return { count: null, denominator: null }
+        return { count: refused, denominator: figureValue(judged.writeRuns) }
+      },
+      reaches: (count) => count >= t.writeRefusals,
+      detail: (key, count, runs) => `${key} refused a write ${count} time(s) in ${runs} run(s)`
+    },
+    {
       kind: 'finding-category',
       per: 'round that recorded findings',
       noDenominator: 'no round behind the finding recorded its finding categories',
@@ -547,6 +566,7 @@ const KIND_ORDER: readonly FindingKind[] = [
   'pause',
   'ruling',
   'check-not-passing',
+  'write-refusal',
   'finding-category',
   'task-over-threshold'
 ]

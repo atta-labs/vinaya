@@ -45,6 +45,8 @@ const judged = (extra: Partial<CheckJudged> = {}): CheckJudged => ({
   refusalReasons: known({}),
   checkRuns: known(4),
   notPassed: known(0),
+  writeRuns: known(0),
+  writeRefused: known(0),
   ...extra
 })
 
@@ -139,6 +141,26 @@ describe('computeFindings', () => {
     expect(finding?.count).toBe(3)
     expect(finding?.denominator).toEqual(known(6))
     expect(finding?.rate).toBe(0.5)
+  })
+
+  test('write-path refusals are a write-refusal finding, never a check-not-passing one, and their runs hold the cost', () => {
+    const r = (id: string) =>
+      run(id, {
+        rounds: known(3),
+        checkJudged: known({
+          premise: judged({ notPassed: known(0), checkRuns: known(0), writeRefused: known(2), writeRuns: known(4) })
+        })
+      })
+    const out = findingsOf(computeFindings([r('a'), r('b'), run('c')], {}, thresholds))
+    expect(out.filter((f) => f.kind === 'check-not-passing')).toEqual([])
+    const finding = out.find((f) => f.kind === 'write-refusal')
+    expect(finding?.key).toBe('write-refusal:premise')
+    expect(finding?.count).toBe(4)
+    expect(finding?.denominator).toEqual(known(8))
+    expect(finding?.rate).toBe(0.5)
+    expect(finding?.threshold).toEqual({ name: 'writeRefusals', value: 3 })
+    expect(finding?.runIds).toEqual(['a', 'b'])
+    expect(finding?.cost.rounds).toEqual(known(6))
   })
 
   test('a finding category open across rounds counts rounds, per round that recorded findings', () => {

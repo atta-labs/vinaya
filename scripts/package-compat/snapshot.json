@@ -763,7 +763,7 @@
             "ChangeReverted": ["type ChangeReverted = Independent & { reason?: string; };"],
             "ChangeSaved": ["type ChangeSaved = { branch?: string; commit?: string; };"],
             "CheckNotPassed": [
-              "type CheckNotPassed = { name: string; version?: string; result: string; reason?: string; };"
+              "type CheckNotPassed = { name: string; version?: string; result: string; reason?: string; /** Where the run that judged the check happened; `write` for the forge write path. */ where?: 'hook' | 'local' | 'push' | 'ci' | 'write'; };"
             ],
             "CheckableRecord": [
               "type CheckableRecord = Pick<OtelRecord, 'kind' | 'name' | 'attributes' | 'resource'>;"
@@ -773,7 +773,7 @@
             ],
             "ChecksLocal": ["type ChecksLocal = Times & { passed: boolean; };"],
             "ChecksRan": [
-              "type ChecksRan = Times & { where: 'hook' | 'local' | 'push' | 'ci'; ran: number; passed: number; failed: number; skipped: number; failedNames: readonly string[]; /** The name of every check that ran, passed or not. */ ranNames?: readonly string[]; };"
+              "type ChecksRan = Times & { where: 'hook' | 'local' | 'push' | 'ci' | 'write'; ran: number; passed: number; failed: number; skipped: number; failedNames: readonly string[]; /** The name of every check that ran, passed or not. */ ranNames?: readonly string[]; };"
             ],
             "ChecksRead": ["type ChecksRead = { round?: number; green: boolean; };"],
             "ChecksRerun": ["type ChecksRerun = Times & { failed: number; affected: number; total: number; };"],
@@ -1990,14 +1990,14 @@
             "ChangeReverted": ["type ChangeReverted = Independent & { reason?: string; };"],
             "ChangeSaved": ["type ChangeSaved = { branch?: string; commit?: string; };"],
             "CheckNotPassed": [
-              "type CheckNotPassed = { name: string; version?: string; result: string; reason?: string; };"
+              "type CheckNotPassed = { name: string; version?: string; result: string; reason?: string; /** Where the run that judged the check happened; `write` for the forge write path. */ where?: 'hook' | 'local' | 'push' | 'ci' | 'write'; };"
             ],
             "ChecksCi": [
               "type ChecksCi = Times & { result: 'green' | 'red' | 'pending' | 'skipped'; failing?: readonly string[]; waitMs?: number; };"
             ],
             "ChecksLocal": ["type ChecksLocal = Times & { passed: boolean; };"],
             "ChecksRan": [
-              "type ChecksRan = Times & { where: 'hook' | 'local' | 'push' | 'ci'; ran: number; passed: number; failed: number; skipped: number; failedNames: readonly string[]; /** The name of every check that ran, passed or not. */ ranNames?: readonly string[]; };"
+              "type ChecksRan = Times & { where: 'hook' | 'local' | 'push' | 'ci' | 'write'; ran: number; passed: number; failed: number; skipped: number; failedNames: readonly string[]; /** The name of every check that ran, passed or not. */ ranNames?: readonly string[]; };"
             ],
             "ChecksRead": ["type ChecksRead = { round?: number; green: boolean; };"],
             "ChecksRerun": ["type ChecksRerun = Times & { failed: number; affected: number; total: number; };"],
