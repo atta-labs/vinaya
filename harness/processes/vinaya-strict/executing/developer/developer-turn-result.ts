@@ -453,6 +453,9 @@ export function newestRoundRefusalWaitsForReset(receipts: readonly RefusalReceip
 /** The rate-limit refusals one review round takes before its blocker claim stops routing to the self-resuming wait. */
 export const MAX_RATE_LIMIT_WAITS_PER_ROUND = 20
 
+const PRE_PUSH_HOOK_CHECK = 'pre-push-hook'
+const COMMIT_GATE_CHECKS: ReadonlySet<string> = new Set(['commit-header', 'commit-hook'])
+
 export const CONSECUTIVE_REFUSAL_LIMIT = 3
 export const TOTAL_REFUSAL_LIMIT = 20
 
@@ -463,16 +466,30 @@ export function tallyRefusals(receipts: readonly RefusalReceipt[]): RefusalTally
   const seen = new Set<string>()
   let consecutive = 0
   let total = 0
+  // Commit-gate refusals inside the current run of consecutive refusals.
+  let commitGateRefusals = 0
   for (const receipt of receipts) {
     if (seen.has(receipt.id)) continue
     seen.add(receipt.id)
     // A refusal that waits for the code host's rate limit to reset is the host's, not the Developer's: it is neither
-    // a refusal nor a success, so it counts nothing and resets nothing.
-    if (receipt.disposition === AFTER_RESET_DISPOSITION) continue
-    if (receipt.kind === 'tool_success') consecutive = 0
-    else {
+    // a refusal nor a success, so it counts nothing and resets nothing. A publish refused at its push hook got past
+    // its commit gates, so the commit-gate refusals of the current run leave the consecutive count (the total keeps
+    // them); this holds whatever the hook's output says, since reaching the hook proves the commit passed.
+    if (receipt.disposition === AFTER_RESET_DISPOSITION) {
+      if (receipt.tool === 'publish_changes' && receipt.check === PRE_PUSH_HOOK_CHECK) {
+        consecutive -= commitGateRefusals
+        commitGateRefusals = 0
+      }
+      continue
+    }
+    if (receipt.kind === 'tool_success') {
+      consecutive = 0
+      commitGateRefusals = 0
+    } else {
       consecutive += 1
       total += 1
+      if (receipt.tool === 'publish_changes' && receipt.check !== undefined && COMMIT_GATE_CHECKS.has(receipt.check))
+        commitGateRefusals += 1
     }
   }
   const cause =
