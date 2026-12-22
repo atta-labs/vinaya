@@ -469,6 +469,18 @@ describe('body-bare-digits — task vinaya-adopter-portability-v1 2 (Issue #232)
     expect(checkBareDigits(body).violations).toEqual([])
   })
 
+  it("exempts a brief-form pin's digit-bearing text, path and text in backticks with no colon", () => {
+    const body = ['**Premise:**', '- `some/file.ts` contains `retries = 3`', '- `a.ts` absent `Capability 7`'].join(
+      '\n'
+    )
+    expect(checkBareDigits(body).violations).toEqual([])
+  })
+
+  it('does NOT exempt a digit-bearing bullet that is not a pin after a brief-form block ends', () => {
+    const body = ['**Premise:**', '- `a.ts` contains `x`', '- 500 known regressions untriaged'].join('\n')
+    expect(violationLines(body)).toEqual([3])
+  })
+
   it('does NOT exempt a digit outside the pin value on the same line — only the value is blanked', () => {
     // path/kind are unaffected by the carve-out; a digit placed there (an
     // unrealistic pin, but the boundary the carve-out draws) still flags.

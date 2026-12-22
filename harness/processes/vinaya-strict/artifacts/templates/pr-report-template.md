@@ -44,7 +44,7 @@ Closes #[N]
 
 <!-- VINAYA:PREMISE:START -->
 **Premise:**
-- [path/the/premise/rests/on.ts] contains: [a literal substring true on the default branch AND after your change — never the brief's original pre-fix pin, never text only your diff adds]
+- `[path/the/premise/rests/on.ts]` contains `[a literal substring true on the default branch AND after your change — never the brief's original pre-fix pin, never text only your diff adds]`
 <!-- VINAYA:PREMISE:END -->
 
 [Omit this whole section — anchors and all — only when §4 of the brief had no real code surface (a Tier 0 doc-only or planning-only change). Any brief with a `Premise:` block gets a fresh one here; do not rely on the brief's original block as a substitute — that block lives on the Issue's `vinaya:brief:v1` comment, never in this body, and the re-check reads this anchored section, not that comment.]

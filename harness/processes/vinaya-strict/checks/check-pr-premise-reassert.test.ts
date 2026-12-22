@@ -39,6 +39,24 @@ describe('reassertPrBodyPremise', () => {
     expect(result?.errors[0]?.message).toContain('src/thing.ts')
   })
 
+  it('O3: a brief-form pin (path and text in backticks, no colon) that holds passes, and one the file lacks fails', () => {
+    const files = fixtureReader({ 'src/thing.ts': 'export function thing() {}\n' })
+    const holds = ['**Premise:**', '- `src/thing.ts` contains `export function thing`', ''].join('\n')
+    expect(reassertPrBodyPremise(holds, files)?.pass).toBe(true)
+    const lacks = ['**Premise:**', '- `src/thing.ts` contains `export function gone`', ''].join('\n')
+    const result = reassertPrBodyPremise(lacks, files)
+    expect(result?.pass).toBe(false)
+    expect(result?.errors).toHaveLength(1)
+  })
+
+  it('O3: a colon-form pin with a backticked value that holds passes, and one the file lacks fails', () => {
+    const files = fixtureReader({ 'src/thing.ts': 'export function thing() {}\n' })
+    const holds = ['**Premise:**', '- src/thing.ts contains: `export function thing`', ''].join('\n')
+    expect(reassertPrBodyPremise(holds, files)?.pass).toBe(true)
+    const lacks = ['**Premise:**', '- src/thing.ts contains: `export function gone`', ''].join('\n')
+    expect(reassertPrBodyPremise(lacks, files)?.pass).toBe(false)
+  })
+
   it('a `sha256` pin against a path that does not exist on disk fails, not silently', () => {
     const body = ['**Premise:**', '- does/not/exist.ts sha256: deadbeef', ''].join('\n')
     const result = reassertPrBodyPremise(body, fixtureReader({}))
