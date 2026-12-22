@@ -49,6 +49,7 @@ import {
 import { writePersonAnswered, writePersonAsked } from '@harness/kernel/log/outside-log.js'
 import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import {
+  isForgeOutagePauseDetail,
   isRateLimitPauseDetail,
   isUsageLimitPauseDetail,
   loadLoopState,
@@ -244,9 +245,11 @@ export function renderPauseComment(
     '',
     isHostRepairPause(reason)
       ? `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, start the task again, or resume with:`
-      : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
-        ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
-        : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this --resume command only when that process has stopped:',
+      : isForgeOutagePauseDetail(detail)
+        ? 'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; resume with this command only when that process has stopped:'
+        : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
+          ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
+          : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this --resume command only when that process has stopped:',
     '',
     '```',
     resume,
@@ -401,6 +404,25 @@ export function renderNoPushStopComment(
     ].join('\n')
   }
   // A GitHub rate limit needs no ruling: the pause says so and names the resume.
+  if (isForgeOutagePauseDetail(detail)) {
+    return [
+      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      '',
+      'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
+      'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; continue it with this command only when that process has stopped:',
+      '',
+      '```',
+      noPushResumeCommandFor(
+        task,
+        branch,
+        invocation?.agent,
+        invocation?.model,
+        invocation?.runner,
+        invocation?.effort
+      ),
+      '```'
+    ].join('\n')
+  }
   if (isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)) {
     return [
       `The dev-review-loop paused: ${reason} — ${detail}.`,

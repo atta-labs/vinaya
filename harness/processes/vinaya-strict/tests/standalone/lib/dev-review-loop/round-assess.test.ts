@@ -23,6 +23,10 @@ import {
   DispatchSandboxRefused,
   DispatchSignInRefused,
   GitHubKeptAnswering,
+  bodyErrorsAreOutage,
+  FORGE_OUTAGE_PAUSE_DETAIL,
+  isForgeOutagePauseDetail,
+  isGitHubOutageText,
   isGitHubConnectionFailure,
   isGitHubRateLimitError,
   isRateLimitPauseDetail,
@@ -379,5 +383,64 @@ describe('isGitHubConnectionFailure — no response from GitHub, read from the e
     const err = new GitHubKeptAnswering(new Error('error connecting to api.github.com'))
     expect(isGitHubConnectionFailure(err)).toBe(false)
     expect(spendsInfrastructureRetry(err)).toBe(true)
+  })
+})
+
+describe('isGitHubOutageText — the code host was not reached or answered with a server error', () => {
+  it('accepts the shapes gh and git print for an answered server error', () => {
+    expect(isGitHubOutageText('gh: Service Unavailable (HTTP 503)')).toBe(true)
+    expect(isGitHubOutageText('HTTP 502: Bad Gateway (https://api.github.com/repos/o/r/issues/7/comments)')).toBe(true)
+    expect(
+      isGitHubOutageText("fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 503")
+    ).toBe(true)
+  })
+
+  it('accepts a refused connection, also after the words a caller put before it on the same line', () => {
+    expect(isGitHubOutageText('error connecting to api.github.com')).toBe(true)
+    expect(
+      isGitHubOutageText(
+        "push failed: git exit 128: fatal: unable to access 'https://github.com/o/r.git/': Could not resolve host: github.com"
+      )
+    ).toBe(true)
+  })
+
+  it('reads a check message whose first line has the check prefix and the failed command, and whose second has the gh line', () => {
+    const message =
+      'task-issue-comments: could not read the Issue comments: `gh api repos/o/r/issues/7/comments` failed\ngh: Service Unavailable (HTTP 503)'
+    expect(isGitHubOutageText(message)).toBe(true)
+    expect(isGitHubOutageText('step threw: gh: Bad Gateway (HTTP 502) — reconcile any effect')).toBe(true)
+  })
+
+  it('rejects an HTTP 404, a rate limit and a sentence that only mentions 503', () => {
+    expect(isGitHubOutageText('gh: Not Found (HTTP 404)')).toBe(false)
+    expect(isGitHubOutageText('HTTP 403: API rate limit exceeded for user ID 1 (https://api.github.com/graphql)')).toBe(
+      false
+    )
+    expect(isGitHubOutageText('the fixture returns HTTP 503 for the unavailable case and 502 for the other one')).toBe(
+      false
+    )
+    expect(isGitHubOutageText('Fix the body: it mentions error 503 twice')).toBe(false)
+  })
+
+  it('leaves the connection helper as it was: an answered 5xx is still no connection failure', () => {
+    expect(isGitHubConnectionFailure(new Error('gh: Service Unavailable (HTTP 503)'))).toBe(false)
+  })
+})
+
+describe('bodyErrorsAreOutage', () => {
+  const outage = { group: 'body-check', message: 'could not read\ngh: Service Unavailable (HTTP 503)' }
+  it('is an outage only when every error is a body-check error that shows one', () => {
+    expect(bodyErrorsAreOutage([outage])).toBe(true)
+    expect(bodyErrorsAreOutage([outage, { group: 'bare-digits', message: 'digits' }])).toBe(false)
+    expect(bodyErrorsAreOutage([{ group: 'forge-write', message: outage.message }])).toBe(false)
+    expect(bodyErrorsAreOutage([])).toBe(false)
+  })
+})
+
+describe('the outage pause detail', () => {
+  it('is its own detail and names no limit', () => {
+    expect(isForgeOutagePauseDetail(FORGE_OUTAGE_PAUSE_DETAIL)).toBe(true)
+    expect(isRateLimitPauseDetail(FORGE_OUTAGE_PAUSE_DETAIL)).toBe(false)
+    expect(FORGE_OUTAGE_PAUSE_DETAIL).not.toMatch(/limit/i)
   })
 })

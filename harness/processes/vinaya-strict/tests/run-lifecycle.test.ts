@@ -51,6 +51,7 @@ import { batchRecordPath, recordBatch, recordBatchCompletion } from '../loops/de
 import type { MergeStepOutcome } from '../loops/dev-review/run-control/batch-merge'
 import {
   engineRateLimitPauseDetail,
+  FORGE_OUTAGE_PAUSE_DETAIL,
   MAX_INFRASTRUCTURE_RETRIES,
   RATE_LIMIT_FALLBACK_WAIT_MS,
   usageLimitAgentFromDetail
@@ -101,6 +102,7 @@ import {
   watchPublishedPullRequest,
   batchHoldsTask,
   type PublishedWatch,
+  type LateEscalation,
   type RecoveryDeps,
   type ResumeDeps,
   type RulingWatch,
@@ -2402,6 +2404,20 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     expect(run.rulingReads()).toBe(0)
   })
 
+  test('an outage pause resumes after five minutes once the forge read answers, and claims nothing before', async () => {
+    const run = await watchLimit(FORGE_OUTAGE_PAUSE_DETAIL, {
+      prState: [new Error('gh: Service Unavailable (HTTP 503)'), 'OPEN']
+    })
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+    expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${WAIT_PR}-forge-outage-reset` }])
+    expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBe(RATE_LIMIT_FALLBACK_WAIT_MS)
+    expect(run.narrated[0]).toBe(
+      `GitHub did not answer: waiting until ${new Date(NOW + RATE_LIMIT_FALLBACK_WAIT_MS).toISOString()} before resuming`
+    )
+    expect(run.narrated.some((line) => line.includes('Service Unavailable'))).toBe(true)
+    expect(run.rulingReads()).toBe(0)
+  })
+
   test('a cancel during a forge rate-limit wait ends it within one slice', async () => {
     const run = await watchLimit(engineRateLimitPauseDetail('REST', null), {
       onSleep: (scene) => {
@@ -3379,4 +3395,169 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
       }
     })
   })
+})
+
+describe('the ruling watch writes the escalation record a pause raised during an outage lacks', () => {
+  const LATE_TASK = 61
+  const LATE_PR = 610
+  const PAUSED_AT = '2026-12-22T10:00:00.000Z'
+  const NATURAL = `${LATE_TASK}-2-abc`
+
+  for (const agent of ['claude', 'codex'] as const) {
+    interface Scene {
+      /** What each forge read of the rulings answers, in turn; the last answer repeats. */
+      around: Array<{ atPause: number; newest: number } | Error>
+      /** Failures the writer throws before it writes. */
+      writeFails: number
+      /** The resolution an earlier pause at the same head left under the natural id. */
+      earlier: ResolutionRecord | null
+      withWriter: boolean
+    }
+
+    async function watchLate(change: Partial<Scene> = {}, abortAfterPolls = 12) {
+      const scene: Scene = {
+        around: [{ atPause: 1, newest: 2 }],
+        writeFails: 0,
+        earlier: null,
+        withWriter: true,
+        ...change
+      }
+      let held: PauseState = {
+        task: LATE_TASK,
+        round: 2,
+        head: 'abc',
+        branch: `task/issue-${LATE_TASK}`,
+        prNumber: LATE_PR,
+        boundAt: '2026-12-22T10:05:00.000Z',
+        reason: 'escalation',
+        pausedAt: PAUSED_AT,
+        agent,
+        detail: 'the Developer asks for a ruling',
+        acceptedResult: {
+          status: 'needs_ruling',
+          task: LATE_TASK,
+          round: 2,
+          head: 'abc',
+          question: 'q',
+          decisions: ['stop_task'],
+          summary: 's'
+        }
+      }
+      const reads: string[] = []
+      const writes: Array<{ ordinal: number; brief: string | null }> = []
+      const claims: Array<{ id: string; pr: number | null; from: string }> = []
+      let around = 0
+      const deps: ResumeDeps = {
+        ...liveResumeDeps,
+        infrastructureRetries: () => 0,
+        readPauseState: () => held,
+        readEscalationRecord: (_t, id) => {
+          reads.push(`record:${id}`)
+          return null
+        },
+        readResolution: (_t, id) => {
+          reads.push(`resolution:${id}`)
+          return id === NATURAL ? scene.earlier : null
+        },
+        resolveEscalation: (_t, id, pr, _d, _by, from) => {
+          claims.push({ id, pr, from })
+          return { escalation: {} as EscalationRecord, resolution: {} as ResolutionRecord, epoch: 1 }
+        },
+        fetchPrState: () => 'OPEN',
+        fetchNewestRulingOrdinal: () => {
+          reads.push('ordinal')
+          return 0
+        },
+        fetchNewestIssueRulingOrdinal: () => {
+          reads.push('ordinal')
+          return 0
+        },
+        fetchNewestRulingAuthor: () => 'principal-1',
+        fetchNewestIssueRulingAuthor: () => 'principal-1',
+        fetchRulingOrdinalsAround: () => {
+          const next = scene.around[Math.min(around++, scene.around.length - 1)]!
+          if (next instanceof Error) throw next
+          return next
+        }
+      }
+      const late: LateEscalation = {
+        versions: () => ({ briefHash: 'brief-now', objectivesVersion: 'objectives-now', policyDigest: 'policy-now' }),
+        write: (current, versions, ordinal) => {
+          if (scene.writeFails > 0) {
+            scene.writeFails -= 1
+            throw new Error('the control store is busy')
+          }
+          writes.push({ ordinal, brief: versions.briefHash })
+          held = {
+            ...current,
+            escalationId: `${NATURAL}-2`,
+            ...(current.acceptedResult
+              ? { acceptedResult: { ...current.acceptedResult, escalationId: `${NATURAL}-2` } }
+              : {})
+          }
+          return held
+        }
+      }
+      const stop = new AbortController()
+      let polls = 0
+      const watch: RulingWatch = {
+        deps,
+        ...(scene.withWriter ? { lateEscalation: late } : {}),
+        pollMs: 1,
+        now: () => Date.now(),
+        sleep: async (ms) => {
+          if (ms === 1 && ++polls > abortAfterPolls) stop.abort()
+        }
+      }
+      const narrated: string[] = []
+      const result = await watchForRuling(fixtureDir('late-record-'), LATE_TASK, watch, stop.signal, (line) =>
+        narrated.push(line)
+      )
+      return { result, reads, writes, claims, held: () => held, narrated }
+    }
+
+    test(`${agent}: a pause without a record gets one when the host answers, and a ruling posted before that read resumes it`, async () => {
+      const run = await watchLate()
+      expect(run.result).toEqual({ kind: 'ruled', escalationId: `${NATURAL}-2` })
+      // Versions as they read now; the ordinal of the rulings at or before the pause.
+      expect(run.writes).toEqual([{ ordinal: 1, brief: 'brief-now' }])
+      expect(run.held().escalationId).toBe(`${NATURAL}-2`)
+      expect(run.held().acceptedResult?.escalationId).toBe(`${NATURAL}-2`)
+      // A pull request bound since stays bound: the ruling is read from, and claimed on, the task Issue.
+      expect(run.held().boundAt).toBeDefined()
+      expect(run.claims).toEqual([{ id: `${NATURAL}-2`, pr: null, from: `issue-${LATE_TASK}-2` }])
+    })
+
+    test(`${agent}: a ruling created at or before the pause does not resume it, also beside an earlier pause's resolution at the same head`, async () => {
+      const earlier = { decision: 'resume', authenticatedBy: 'principal', authenticatedFrom: '1-1' } as ResolutionRecord
+      const run = await watchLate({ around: [{ atPause: 2, newest: 2 }], earlier })
+      expect(run.result).toEqual({ kind: 'stopped' })
+      expect(run.writes).toHaveLength(1)
+      expect(run.claims).toEqual([])
+      // Nothing was read under the natural id before the record existed.
+      const before = run.reads.slice(
+        0,
+        run.reads.findIndex((line) => line.endsWith(`${NATURAL}-2`))
+      )
+      expect(before.filter((line) => line.endsWith(NATURAL))).toEqual([])
+    })
+
+    test(`${agent}: a failed read or write is tried again at the next poll and never ends the watch`, async () => {
+      const run = await watchLate({
+        around: [new Error('gh: Service Unavailable (HTTP 503)'), { atPause: 1, newest: 2 }],
+        writeFails: 1
+      })
+      expect(run.result).toEqual({ kind: 'ruled', escalationId: `${NATURAL}-2` })
+      expect(run.writes).toHaveLength(1)
+      expect(run.narrated.some((line) => line.includes('Service Unavailable'))).toBe(true)
+      expect(run.narrated.some((line) => line.includes('the control store is busy'))).toBe(true)
+    })
+
+    test(`${agent}: a watch given no writer behaves as it always did`, async () => {
+      const run = await watchLate({ withWriter: false })
+      expect(run.writes).toEqual([])
+      expect(run.held().escalationId).toBeUndefined()
+      expect(run.reads).toContain(`resolution:${NATURAL}`)
+    })
+  }
 })

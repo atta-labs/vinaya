@@ -26,13 +26,19 @@ import {
   type PublicationCheckInput,
   validateCommitHeader
 } from '../standalone/dev-review-loop/developer-publication.js'
-import { devToolError, type DevPullRequestView, type DevToolResult } from '@harness/kernel/tools/dev-tools-server.js'
+import { isGitHubOutageText } from '../standalone/dev-review-loop/round-assess.js'
+import {
+  devToolError,
+  type DevPullRequestView,
+  type DevToolRefusal,
+  type DevToolResult
+} from '@harness/kernel/tools/dev-tools-server.js'
 import { addEvidenceSection, realEvidenceBlock } from '@harness/workflow/tools/pr-report/evidence-section.js'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import type { FetchDocumentationInput, FetchDocumentationResult } from '@harness/kernel/tools/fetch-documentation.js'
 
 /** A validation verdict for a PR body — the driver's own PR-body gate, injected so the loop supplies the real one. */
-export type BodyValidation = { ok: true } | { ok: false; reason: string; code?: string }
+export type BodyValidation = { ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }
 
 /**
  * The irreducible side effects the gate-backed context delegates to. Each is a
@@ -73,6 +79,29 @@ export const DEVELOPER_TOOL_GATES: Readonly<Record<string, readonly string[]>> =
   update_pull_request_body: ['pr-body-gate']
 }
 
+/**
+ * The refusal of a call the code host's outage stopped — it could not be reached or answered with a server error.
+ * It waits for the host like a rate limit does (`after_reset`): the tally counts it as neither a refusal nor a
+ * success, and the Developer changes nothing and reports blocked with `tooling_unavailable`.
+ */
+export function forgeOutageRefusal(
+  check: string,
+  output: string,
+  effectState: DevToolRefusal['effectState']
+): { ok: false; error: DevToolRefusal } {
+  return {
+    ok: false,
+    error: devToolError(
+      'dependency_unavailable',
+      'after_reset',
+      effectState,
+      check,
+      output,
+      'The code host did not answer. Change nothing and report blocked with tooling_unavailable; the run waits and continues once the code host answers.'
+    )
+  }
+}
+
 /** A structured refusal, as a failed `DevToolResult`. */
 function refuse<T>(check: string, output: string, fix: string, reason?: string): DevToolResult<T> {
   const error = devToolError('policy_refusal', 'same_attempt', 'not_started', check, output, fix, reason)
@@ -93,6 +122,8 @@ async function guard<T>(
     return await run()
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
+    // An error whose own text shows the code host's outage waits for the host; the effect state stays as the tool had it.
+    if (isGitHubOutageText(message)) return forgeOutageRefusal(check, message, effectState)
     return {
       ok: false,
       error: devToolError(
@@ -170,6 +201,7 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevTo
           const body = addEvidenceSection(submittedBody)
           const validated = await deps.validatePrBody(body, title)
           if (!validated.ok) {
+            if (validated.outage === true) return forgeOutageRefusal('pr-body-gate', validated.reason, 'not_started')
             return refuse(
               'pr-body-gate',
               validated.reason,
@@ -186,6 +218,7 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevTo
           const body = addEvidenceSection(submittedBody, await liveEvidenceBlock())
           const validated = await deps.validatePrBody(body)
           if (!validated.ok) {
+            if (validated.outage === true) return forgeOutageRefusal('pr-body-gate', validated.reason, 'not_started')
             return refuse(
               'pr-body-gate',
               validated.reason,

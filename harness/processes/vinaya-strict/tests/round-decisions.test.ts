@@ -43,14 +43,19 @@ import {
   type TaskInput
 } from '../executing/actions'
 import { initialLoopState } from '../tools/dev-review-policy/types'
-import { engineRateLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import {
+  engineRateLimitPauseDetail,
+  FORGE_OUTAGE_PAUSE_DETAIL
+} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import {
   isInBriefQuestionRejection,
   isWidenNotNeededRejection,
   offersWidenSurface,
   rulingRequestPaths,
   WIDEN_NOT_NEEDED_FAILURE,
+  newestRoundRefusalIsOutage,
   newestRoundRefusalWaitsForReset,
+  roundWaitsSpent,
   routeBlocker,
   tallyRefusals,
   type RefusalReceipt,
@@ -1311,6 +1316,59 @@ describe('a refusal that waits for the code host rate limit', () => {
     })
     expect(paused[0]).toMatchObject({ reason: 'infrastructure' })
     expect(paused[0]?.detail).toBe(engineRateLimitPauseDetail('GraphQL', null))
+  })
+
+  const outage = (id: string, round = 1): RefusalReceipt =>
+    refused(id, {
+      disposition: 'after_reset',
+      round,
+      check: 'pr-body-gate',
+      errorClass: 'dependency_unavailable'
+    })
+
+  for (const agent of AGENTS) {
+    test(`${agent}: three outage refusals and a blocked turn give one infrastructure pause that names the outage`, async () => {
+      const receipts = [outage('a'), outage('b'), outage('c')]
+      expect(tallyRefusals(receipts)).toMatchObject({ consecutive: 0, total: 0, capped: false })
+      expect(newestRoundRefusalIsOutage(receipts, 1)).toBe(true)
+      const paused = await validate(receipts, () => {
+        throw new Error('no rate-limit read is made for an outage')
+      })
+      expect(paused).toHaveLength(1)
+      expect(paused[0]).toMatchObject({
+        reason: 'infrastructure',
+        detail: FORGE_OUTAGE_PAUSE_DETAIL,
+        cause: 'forge-timeout'
+      })
+    })
+
+    test(`${agent}: two outages and one real refusal count one`, () => {
+      expect(tallyRefusals([outage('a'), outage('b'), refused('c')])).toMatchObject({ consecutive: 1, total: 1 })
+      expect(newestRoundRefusalIsOutage([outage('a'), refused('b', { round: 1 })], 1)).toBe(false)
+      // A rate limit is no outage: its error class is the policy refusal's.
+      expect(newestRoundRefusalIsOutage([limited('a')], 1)).toBe(false)
+    })
+
+    test(`${agent}: twenty-one waits give an escalation that is not the refusal bound and add no receipt`, async () => {
+      const receipts = Array.from({ length: 21 }, (_, i) => outage(`w${i}`))
+      expect(roundWaitsSpent(receipts, 1)).toBe(true)
+      expect(roundWaitsSpent(receipts.slice(1), 1)).toBe(false)
+      const facts = { capped: false, repairTried: false, rateLimited: false, waitsSpent: true }
+      expect(routeBlocker('tooling_unavailable', 'unknown', facts).route).toBe('pause')
+      // Three real refusals still win over a spent wait.
+      expect(routeBlocker('tooling_unavailable', 'unknown', { ...facts, capped: true }).route).toBe('pause')
+      const paused = await validate(receipts, () => '{}')
+      expect(paused).toHaveLength(1)
+      expect(paused[0]).not.toMatchObject({ detail: FORGE_OUTAGE_PAUSE_DETAIL })
+      expect(String(paused[0]?.detail)).not.toContain('refusals reached the')
+    })
+  }
+
+  test('an outage claim is routed apart from a rate limit, and only while within the wait bound', () => {
+    const facts = { capped: false, repairTried: false, rateLimited: true }
+    expect(routeBlocker('tooling_unavailable', 'unknown', { ...facts, outage: true }).route).toBe('forge_outage')
+    expect(routeBlocker('tooling_unavailable', 'unknown', facts).route).toBe('rate_limit')
+    expect(routeBlocker('tooling_unavailable', 'unknown', { ...facts, outage: true, capped: true }).route).toBe('pause')
   })
 
   const header = (id: string) => refused(id, { round: 1, check: 'commit-header' })

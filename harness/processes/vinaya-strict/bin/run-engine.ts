@@ -88,9 +88,10 @@ import {
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
   DispatchUsageLimit,
+  bodyErrorsAreOutage,
   engineRateLimitPauseDetail,
   isGitHubRateLimitError,
-  isRateLimitPauseDetail,
+  isSelfResumingPauseDetail,
   isUsageLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   usageLimitPauseDetail
@@ -265,6 +266,7 @@ import {
   writeEngineReentry,
   type PublishedWatch,
   type RecoveryDeps,
+  type LateEscalation,
   type ResumeDeps,
   type RulingWatch
 } from './run-lifecycle'
@@ -278,12 +280,16 @@ import {
 import {
   clearDriverLock,
   escalationIdFor,
+  escalationPrOf,
   isDriverPidAlive,
   readDriverLock,
   readResolutionRecord,
   PAUSE_REASON_PROFILE,
   pauseStatePath,
-  readPauseState
+  readPauseState,
+  writeEscalationRecord,
+  writePauseState,
+  type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { formatStageLine, type Stage, type StageChange } from '../tools/follow-view'
@@ -2247,7 +2253,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         },
         generation: () => legGeneration(),
         // A cached PR has not passed the default-base check. Bind rate-limit escalation to the task Issue.
-        prNumber: (detail) => (isRateLimitPauseDetail(detail) ? null : prNumber > 0 ? prNumber : openPullRequest()),
+        prNumber: (detail) => (isSelfResumingPauseDetail(detail) ? null : prNumber > 0 ? prNumber : openPullRequest()),
         versions: () => {
           if (!taskForHandoff?.inputVersions) throw new Error('no input versions are wired for this run')
           return taskForHandoff.inputVersions()
@@ -3153,7 +3159,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         break
       options.onRunHalted?.()
       const held = readPauseState(options.runtimeDir, args.task)
-      if (!isRateLimitPauseDetail(held?.detail)) narrate('the run is halted; watching for a newer ruling or a cancel')
+      if (!isSelfResumingPauseDetail(held?.detail))
+        narrate('the run is halted; watching for a newer ruling or a cancel')
       const heldReason = held?.reason
       const watched = await watchForRuling(options.runtimeDir, args.task, lifecycle.watch, stopWatching.signal, narrate)
       // A pause raised by a moved review input is continued on the inputs as they read now, whether the driver
@@ -3437,8 +3444,58 @@ export function refusalReceiptOf(
       : {
           check: outcome.check,
           disposition: outcome.retryDisposition,
+          errorClass: outcome.errorClass,
           ...(outcome.reason === undefined ? {} : { reason: outcome.reason })
         })
+  }
+}
+
+/**
+ * What the post-halt watch uses to write the escalation record a pause raised while the code host was down lacks:
+ * the brief, objectives and policy versions as they read now, and the record written under the id the writer returns,
+ * that id stored in the held pause and in its accepted result together. A pull request bound since stays bound.
+ */
+export function liveLateEscalation(input: {
+  runtimeDir: string
+  loopId: string
+  agent: string
+  inputVersions: TaskInput['inputVersions']
+  /** The control store the record is written to; the live one when absent. */
+  store?: Parameters<typeof writeEscalationRecord>[1]
+}): LateEscalation {
+  return {
+    versions: () => {
+      if (!input.inputVersions) throw new Error('no input versions are wired for this run')
+      const { briefHash, objectivesVersion, policyDigest } = input.inputVersions()
+      return { briefHash, objectivesVersion, policyDigest }
+    },
+    write: (held, versions, rulingOrdinal) => {
+      const record = writeEscalationRecord(
+        {
+          task: held.task,
+          round: held.round,
+          head: held.head,
+          branch: held.branch,
+          pr: escalationPrOf(held),
+          runId: input.loopId,
+          agent: held.agent ?? input.agent,
+          reason: held.reason,
+          detail: held.detail,
+          ...versions,
+          rulingOrdinal
+        },
+        input.store
+      )
+      const stored: PauseState = {
+        ...held,
+        escalationId: record.escalationId,
+        ...(held.acceptedResult
+          ? { acceptedResult: { ...held.acceptedResult, escalationId: record.escalationId } }
+          : {})
+      }
+      writePauseState(input.runtimeDir, stored)
+      return stored
+    }
   }
 }
 
@@ -5221,7 +5278,8 @@ async function runLive(
           : {
               ok: false,
               reason: errors.map((e) => `${e.check}: ${e.message}`).join('; '),
-              code: prBodyRefusalCode(errors)
+              code: prBodyRefusalCode(errors),
+              ...(bodyErrorsAreOutage(errors) ? { outage: true } : {})
             }
       }
     })
@@ -5269,6 +5327,13 @@ async function runLive(
       },
       watch: {
         deps: liveResumeDeps,
+        // A pause raised while the code host was down gets its escalation record from this watch once the host answers.
+        lateEscalation: liveLateEscalation({
+          runtimeDir,
+          loopId,
+          agent: args.agent,
+          inputVersions: taskInput.inputVersions
+        }),
         ...(repository === null ? {} : { rateLimitRepository: repository }),
         pollMs: rulingPollMs(),
         sleep: abortableSleep,

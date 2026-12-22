@@ -16,6 +16,8 @@ describe('pauseCauseOf', () => {
     ).toBe('usage-limit')
     expect(pauseCauseOf({ error: new Error('API rate limit already exceeded for user ID 1') })).toBe('forge-rate-limit')
     expect(pauseCauseOf({ forgeRateLimited: true })).toBe('forge-rate-limit')
+    // A code host that did not answer a call the site made is a forge timeout, never a rate limit.
+    expect(pauseCauseOf({ forgeOutage: true })).toBe('forge-timeout')
     expect(pauseCauseOf({ error: connectionFailure('connect timed out') })).toBe('forge-timeout')
     expect(pauseCauseOf({ defaultBranchRed: true, error: new Error('x') })).toBe('ci-main-red')
     expect(pauseCauseOf({ error: new LaunchContinuityLost('session gone') })).toBe('agent-launch-failed')

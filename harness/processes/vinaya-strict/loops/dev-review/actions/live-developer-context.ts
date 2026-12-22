@@ -36,7 +36,12 @@ import type { LoopDeps } from '../standalone/dev-review-loop.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
 import { devToolError, type DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import { isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
-import { createDeveloperDevToolContext, type DeveloperDevToolDeps } from './developer-dev-tools-context.js'
+import {
+  createDeveloperDevToolContext,
+  type DeveloperDevToolDeps,
+  forgeOutageRefusal
+} from './developer-dev-tools-context.js'
+import { bodyErrorsAreOutage } from '../standalone/dev-review-loop/round-assess.js'
 import { createFetchDocumentationTool } from '@harness/kernel/tools/fetch-documentation.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
@@ -125,7 +130,7 @@ export type PushBranch = (worktreePath: string, branch: string, lease?: string) 
 type PushTaskBranchInput = Parameters<LoopDeps['pushTaskBranch']>[0]
 type PushTaskBranchWithLeaseInput = Parameters<LoopDeps['pushTaskBranchWithLease']>[0]
 type PushOperation = 'branch-push' | 'branch-lease-push'
-type PushFailure = { ok: false; refusal: string; hook: boolean; lease: boolean; uncertain?: boolean }
+type PushFailure = { ok: false; refusal: string; hook: boolean; lease: boolean; uncertain?: boolean; outage?: boolean }
 
 /** Engine-only transport and authority. Both callbacks name the controller's repository. */
 export type EnginePublication = {
@@ -548,7 +553,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   // A refused push: the pre-push hook's own text goes back to the
   // Developer; any other refusal (a Broker refusal, a git failure) is
   // raised, as it always was.
-  const pushRefused = (push: { refusal: string; hook: boolean; lease?: boolean }) => {
+  const pushRefused = (push: { refusal: string; hook: boolean; lease?: boolean; outage?: boolean }) => {
     if (params.enginePublication && push.lease) {
       return {
         ok: false as const,
@@ -567,6 +572,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     // The hook's own text decides it: a refusal that carries the code host's rate-limit wording waits for the reset
     // and is never counted against the Developer; any other refusal keeps its fix-and-retry disposition.
     const rateLimited = isGithubRateLimitError(push.refusal)
+    // A refusal the hook's whole output showed to be only the code host's outage waits for the host as well, and the
+    // tally counts it as neither a refusal nor a success.
+    if (!rateLimited && push.outage === true) return forgeOutageRefusal('pre-push-hook', push.refusal, 'not_committed')
     return {
       ok: false as const,
       error: devToolError(
@@ -991,7 +999,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         : {
             ok: false,
             reason: errors.map((e) => `${e.check}: ${e.message}`).join('; '),
-            code: errors[0]?.group ?? 'other'
+            code: errors[0]?.group ?? 'other',
+            ...(bodyErrorsAreOutage(errors) ? { outage: true } : {})
           }
     },
     openPullRequest: async (title, body) => {
@@ -1404,7 +1413,11 @@ function refusalMessage(output: string): string {
 }
 
 export class PushHookRefusal extends Error {
-  constructor(readonly output: string) {
+  constructor(
+    readonly output: string,
+    /** Whether the hook's whole output showed that only the code host's outage refused the push. */
+    readonly outage = false
+  ) {
     super(refusalMessage(output))
     this.name = 'PushHookRefusal'
   }
@@ -1517,9 +1530,11 @@ export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' 
 export function defaultPushTaskBranch(
   input: PushTaskBranchInput,
   pushBranch: PushBranch
-): { ok: true } | { ok: false; refusal: string; hook: boolean } {
+): { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean } {
   const result = pushTaskBranchThroughBroker(input, pushBranch, 'branch-push')
-  return result.ok ? { ok: true } : { ok: false, refusal: result.refusal, hook: result.hook }
+  return result.ok
+    ? { ok: true }
+    : { ok: false, refusal: result.refusal, hook: result.hook, ...(result.outage ? { outage: true } : {}) }
 }
 
 /**
@@ -1697,6 +1712,7 @@ function pushTaskBranchThroughBroker(
       refusal: message.trim() || 'the push was refused with no captured output',
       hook: err instanceof PushHookRefusal,
       lease: err instanceof LeasePushRejected,
+      ...(err instanceof PushHookRefusal && err.outage ? { outage: true } : {}),
       ...(engine && (transportUncertain || err instanceof EffectRetryRefusedError) ? { uncertain: true } : {})
     }
   }
