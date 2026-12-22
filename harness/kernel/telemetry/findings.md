@@ -1,6 +1,13 @@
 # Findings — what the run summaries show repeating
 
-`computeFindings(summaries, filter, thresholds)` in `harness/kernel/telemetry/findings/findings.ts` reads `RunSummary` values (`harness/kernel/telemetry/statistics/summary.ts`, described in `harness/kernel/telemetry/statistics.md`) and returns findings. It is a pure function: no I/O, no clock. It reads no folder and no server, so it does not depend on where the records were read; a run reaches it once, by its trace id, as the statistics layer stores it. Collecting the summaries and printing the findings are another module's work.
+`computeFindings(summaries, filter, thresholds)` in `harness/kernel/telemetry/findings/findings.ts` reads `RunSummary` values (`harness/kernel/telemetry/statistics/summary.ts`, described in `harness/kernel/telemetry/statistics.md`) and returns findings. It is a pure function: no I/O, no clock. It reads no folder and no server, so it does not depend on where the records were read; a run reaches it once, by its trace id, as the statistics layer stores it. Collecting the summaries is the work of `readFindings` in `harness/kernel/telemetry/findings-live.ts`, which returns the result, the thresholds, the coverage, the summaries it judged and, when one could be read, the Log server access; printing the findings is `vinaya findings`' work. The module names a read credential's variables and never its value.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings-live.ts contains:clean = clean.split(value).join(`$${name}`) -->
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings-live.ts contains:export async function readFindings(options: FindingsLiveOptions): Promise<FindingsLive> { -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings-live.ts contains:readonly server?: CollectServer -->
+
+Three reasons keep a Log server from being read, each named in the coverage: `logs.readHeaders` is not set, a variable it references is not set, or the read failed.
 
 A finding is observed, never a cause or a fix. It states what the summaries hold: a count, the population the count is judged against when that population is known, and the runs behind it. It never says that anything improved or got worse; a count that falls while its rate rises states both numbers and no verdict.
 
