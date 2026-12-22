@@ -1,22 +1,22 @@
 {
   "sourceUrl": "https://linear.app/attalabs/document/tech-spec-developer-review-evaluation-program-768283062392",
   "sourceDocumentId": "535a4392-b658-4c92-835a-4b8f2d2830d4",
-  "revision": 16,
+  "revision": 17,
   "retrieved": "2026-12-07",
   "chunks": [
     {
       "commentId": 7489193826,
-      "bytes": 51932,
-      "sha256": "40bdd594ce7a7927e497a3e264518f4027d8e6dd23271ba50c51fe0a4433dd61"
+      "bytes": 52563,
+      "sha256": "2af3e6100e58f365206468a4e543c42cfd773fb38dcebd95c52445d89fca3a06"
     },
     {
       "commentId": 7489194924,
-      "bytes": 49944,
-      "sha256": "e59e3071af222ca9b206901ed91b2e67599a2c8a73f00fc3c4c7d2b0eed29f7d"
+      "bytes": 50029,
+      "sha256": "ad3ec50ca04c61a2d85f941b866cdee2738647ce7507b916c0f5c14933919df2"
     }
   ],
-  "totalBytes": 101876,
-  "sha256": "b4e54d251e2f643d0e6b6f2c82b248ed9feb565f19c613950633953738ced34b",
+  "totalBytes": 102592,
+  "sha256": "5bf7279dcc768e0b9615d278bb5c687d2d2ade2d307df76f76610b3ff9894ce3",
   "documents": {
     "Tech spec — Developer-review on Atta Engine": {
       "path": "harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md",
@@ -36,5 +36,12 @@
     "normativeSource": "The source document stays normative.",
     "repositoryCopy": "The repository copy is never an independent authority.",
     "refreshPolicy": "The mirror changes only through an explicit source-refresh task."
-  }
+  },
+  "localRevisions": [
+    {
+      "revision": 17,
+      "date": "2026-12-23",
+      "note": "Comparison with the original loop ended; gate 13 retired. Edited in the repository, not refreshed from the source."
+    }
+  ]
 }
