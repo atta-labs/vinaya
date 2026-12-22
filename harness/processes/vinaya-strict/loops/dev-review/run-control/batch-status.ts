@@ -4,7 +4,8 @@ import {
   describeDisposition,
   describePublished,
   gatherBatchSnapshot,
-  publishedPullRequest
+  publishedPullRequest,
+  STOPPED_REASON
 } from './batch-controller'
 import { compareTaskIds, decideBatch, type PauseAddressee, type TaskDisposition } from './batch-eligibility'
 import { defaultMergeStepDeps, inspectMerge, type MergeDecision } from './batch-merge'
@@ -106,6 +107,8 @@ export async function readBatchRows(
       case 'waiting_conflict':
       case 'waiting_capacity':
         return [{ ...row, disposition: disposition.kind, reason: describeDisposition(disposition) }]
+      case 'stopped':
+        return [{ ...row, disposition: 'stopped', reason: STOPPED_REASON }]
       case 'cancelled':
         return [{ ...row, disposition: 'cancelled', reason: cancelReason(gathered.cancelCauses.get(id)) }]
       default:
@@ -120,6 +123,7 @@ function cancelReason(cause: 'pause_resolved_as_cancel' | 'issue_closed_as_not_p
 
 const labels: Record<BatchStatusRow['disposition'], string> = {
   running: 'running',
+  stopped: 'stopped',
   waiting_dependency: 'waiting on dependency',
   waiting_conflict: 'waiting on conflict',
   waiting_capacity: 'waiting on capacity',

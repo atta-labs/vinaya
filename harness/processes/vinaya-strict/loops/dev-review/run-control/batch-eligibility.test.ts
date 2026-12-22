@@ -106,6 +106,36 @@ describe('batch eligibility', () => {
     expect(result['2']).toEqual({ kind: 'ready' })
   })
 
+  test('a stopped task holds its slot and its conflict, and never counts as ready', () => {
+    const stopped = run({ stopped: true })
+    const result = kinds({
+      capacity: 1,
+      tasks: [task('1', { run: stopped }), task('2', { conflictsWith: ['1'] }), task('3')]
+    })
+    expect(result['1']).toEqual({ kind: 'stopped' })
+    expect(result['2']).toEqual({ kind: 'waiting_conflict', siblings: ['1'] })
+    expect(result['3']).toEqual({ kind: 'waiting_capacity', inUse: 1, capacity: 1 })
+  })
+
+  test('a stopped run reads as before beside a pause, a published round, a merge, a cancel or an open pull request', () => {
+    const pause = { reason: 'escalation' as const, detail: 'needs a ruling', disposition: 'awaiting_ruling' as const }
+    const result = kinds({
+      capacity: 5,
+      tasks: [
+        task('1', { run: run({ stopped: true, pause }) }),
+        task('2', { run: run({ stopped: true, publishedRound: 1 }) }),
+        task('3', { pullRequest: 'merged', run: run({ stopped: true }) }),
+        task('4', { cancelled: true, run: run({ stopped: true }) }),
+        task('5', { pullRequest: 'open', run: run({ stopped: true }) })
+      ]
+    })
+    expect(result['1']).toMatchObject({ kind: 'paused', addressee: 'principal' })
+    expect(result['2']).toEqual({ kind: 'published' })
+    expect(result['3']).toEqual({ kind: 'merged' })
+    expect(result['4']).toEqual({ kind: 'cancelled' })
+    expect(result['5']).toEqual({ kind: 'running' })
+  })
+
   test('a paused task names its addressee, frees its slot and still blocks conflicting siblings', () => {
     const paused = run({
       pause: { reason: 'escalation', detail: 'needs a ruling', disposition: 'awaiting_ruling' }

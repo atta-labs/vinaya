@@ -71,6 +71,26 @@ function world(tasks: BatchTask[], runtimeDir = root) {
   return { batch, deps, forge, runs, cancelled, actions }
 }
 
+test('a stopped task reads stopped with its reason, in the table and in JSON', async () => {
+  const w = world([task(1), task(2)])
+  w.runs.set('1', { ...NO_RUN, recorded: true, stopped: true })
+  const rows = await readBatchRows(w.batch, w.deps, () => ({ kind: 'waiting', reasons: [] }))
+  const reason = 'the run ended with no live process; the batch continues it'
+  expect(JSON.parse(renderBatchStatus(rows, true))[0]).toEqual({
+    task: '1',
+    issue: 101,
+    agent: 'codex',
+    model: 'default',
+    disposition: 'stopped',
+    reason
+  })
+  const stoppedLine = renderBatchStatus(rows, false)
+    .split('\n')
+    .find((line) => line.startsWith('1 '))
+  expect(stoppedLine).toContain('stopped')
+  expect(stoppedLine).toContain(reason)
+})
+
 test('table and JSON describe each batch task using the same snapshot and PR checks', async () => {
   const w = world([
     task(1),
