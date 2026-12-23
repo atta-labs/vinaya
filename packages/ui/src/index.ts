@@ -7,6 +7,7 @@
 // picture and its mock engine), `@vinaya/mission-control`, which a server imports, and Statistics' React-free data
 // (its filters, its picture and its mock), `@vinaya/statistics`.
 
+export * from './brain'
 export * from './components'
 export * from './footer'
 export * from './lib/color-scheme'
