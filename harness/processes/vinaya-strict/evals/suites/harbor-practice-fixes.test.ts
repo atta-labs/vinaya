@@ -693,10 +693,7 @@ describe("a change trial's publishing instruction and its pull request", () => {
     expect(loop).toContain('\nexport function publishingInstructionLine(): string {\n')
     expect(
       readFileSync(
-        join(
-          REPOSITORY_ROOT,
-          'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-prompts.ts'
-        ),
+        join(REPOSITORY_ROOT, 'harness/processes/vinaya-strict/executing/developer-prompt.ts'),
         'utf8'
       ).match(/publishingInstructionLine\(\)/g)?.length
     ).toBeGreaterThan(1)

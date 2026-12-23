@@ -24,7 +24,7 @@ import { guardedSpawnSync } from '@harness/kernel/gates/checks/guarded-spawn.js'
 import { PushHookRefusal } from '../../actions/live-developer-context.js'
 import { pushTraceProof } from '../../actions/live-developer-context.js'
 import { LeasePushRejected } from '../../actions/live-developer-context.js'
-import type { LoopDeps } from './driver-deps.js'
+import type { PushTaskBranchInput } from '../../actions/engine-developer-operations.js'
 import { defaultPushTaskBranch as sharedDefaultPushTaskBranch } from '../../actions/live-developer-context.js'
 import { defaultPushTaskBranchWithLease as sharedDefaultPushTaskBranchWithLease } from '../../actions/live-developer-context.js'
 import type { AgentVendor } from '../../dispatch/dispatch.js'
@@ -470,7 +470,7 @@ export function pushBranchClassified(
  * operation (`defaultPushTaskBranch`, shared with the Engine runner).
  */
 export function defaultPushTaskBranch(
-  input: Parameters<LoopDeps['pushTaskBranch']>[0]
+  input: PushTaskBranchInput
 ): { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean } {
   return sharedDefaultPushTaskBranch(input, pushBranchClassified)
 }
@@ -482,7 +482,7 @@ export function defaultPushTaskBranch(
  * the Engine runner).
  */
 export function defaultPushTaskBranchWithLease(
-  input: Parameters<LoopDeps['pushTaskBranchWithLease']>[0]
+  input: PushTaskBranchInput & { expectedRemoteHead: string }
 ): { ok: true } | { ok: false; refusal: string; hook: boolean; lease: boolean; outage?: boolean } {
   return sharedDefaultPushTaskBranchWithLease(input, pushBranchClassified)
 }

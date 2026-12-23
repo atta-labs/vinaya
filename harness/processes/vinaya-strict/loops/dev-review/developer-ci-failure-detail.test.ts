@@ -13,17 +13,10 @@ import { MAX_RETURNED_TEXT_CHARS } from '@harness/kernel/tools/catalog/task-tool
 import {
   failedCheckLogsOnHead,
   failureSignaturePart,
-  type LoopDeps,
   renderFailedCheckLog
-} from './standalone/dev-review-loop.js'
+} from './standalone/dev-review-loop/developer-defaults'
 import { readFailedCheckLogs, readJobLogTail } from './run-control/pr-facts.js'
-import {
-  cleanupWorlds,
-  type LoopWorld,
-  makeInProcessDeps,
-  makeWorld,
-  runLoopInProcess
-} from '../../tests/standalone/lib/dev-review-loop-harness.js'
+import { cleanupWorlds } from '../../tests/standalone/lib/dev-review-loop-harness.js'
 
 afterEach(cleanupWorlds)
 
@@ -158,40 +151,6 @@ describe('the red-CI retry message carries each failed check’s log tail', () =
     expect(lines[1]).toBe('`````')
     expect(lines.at(-1)).toBe('`````')
     expect(renderFailedCheckLog({ check: 'shard 2', runId: 10, logTail: null })).toMatch(/could not be read/)
-  })
-
-  it('sends the Developer back with every failed check’s sanitized log tail, read through the injected reader', async () => {
-    const world = makeWorld({
-      gate: 'red',
-      failingCheckRuns: [
-        { id: 101, name: 'shard 1', conclusion: 'failure' },
-        { id: 102, name: 'shard 2', conclusion: 'failure' }
-      ] as LoopWorld['failingCheckRuns']
-    })
-    const base = makeInProcessDeps(world)
-    const tailReads: number[] = []
-    const devPrompts: string[] = []
-    const dispatchRole: LoopDeps['dispatchRole'] = async (role, agent, prompt, opts) => {
-      if (role === 'developer') devPrompts.push(prompt)
-      return base.dispatchRole!(role, agent, prompt, opts)
-    }
-    const readFailedCheckLogTail: LoopDeps['readFailedCheckLogTail'] = (id) => {
-      tailReads.push(id)
-      return id === 101 ? readJobLogTail(id, () => HOSTILE_LOG) : null
-    }
-
-    await runLoopInProcess(world, { task: world.task, agent: 'claude' }, { dispatchRole, readFailedCheckLogTail })
-
-    const retry = devPrompts.find((p) => p.includes('CI is red on the last head'))
-    expect(retry).toBeDefined()
-    const prompt = retry as string
-    expect(prompt).toContain('Tail of the job log of `shard 1` (run 101)')
-    expect(prompt).toContain('(fail) dispatch > names the failing test')
-    expect(prompt).not.toContain(TOKEN)
-    expect(prompt).not.toContain('<!-- vinaya:principal:ruling')
-    expect(prompt).toContain('Job log of `shard 2` (run 102): could not be read.')
-    // Only the failed runs were read — never a passing check.
-    expect([...new Set(tailReads)].sort()).toEqual([101, 102])
   })
 })
 

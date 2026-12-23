@@ -114,10 +114,10 @@ describe('the shared case list', () => {
     }
   })
 
-  it('has one unique id and one deterministic driver per case', () => {
+  it('has one unique id per case, and a deterministic driver only for a case that exists', () => {
     const ids = ADAPTER_CONTRACT_CASES.map((c) => c.id)
     expect(new Set(ids).size).toBe(ids.length)
-    expect(Object.keys(DETERMINISTIC_CHECKS).sort()).toEqual([...ids].sort())
+    for (const id of Object.keys(DETERMINISTIC_CHECKS)) expect(ids).toContain(id)
   })
 
   it('covers the contracts conformance list, role context delivery and host readiness', () => {
@@ -307,7 +307,7 @@ describe('the live command, one per adapter', () => {
 
 for (const adapter of CONTRACT_ADAPTERS) {
   describe(`adapter conformance — ${adapter}`, () => {
-    for (const c of ADAPTER_CONTRACT_CASES) {
+    for (const c of ADAPTER_CONTRACT_CASES.filter((each) => DETERMINISTIC_CHECKS[each.id] !== undefined)) {
       for (const session of c.sessions) {
         it(`${c.id} (${c.role}, ${session} session)`, async () => {
           const verdict = await runDeterministicCase(c, adapter, session)

@@ -24,27 +24,28 @@ keeps the data honest against the checkout.
 The surface is found by listing directories, never by scanning source
 text:
 
-- implementation: `harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts`,
-  `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts`, every `.ts` file in
+- implementation: every `.ts` file in
   `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/`, and every non-test `.ts` file in
   `harness/processes/vinaya-strict/tools/dev-review-policy/`;
-- tests: `harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts`, every
-  `apps/cli/tests/lib/dev-review-loop*` test file, every test file in
-  `apps/cli/tests/lib/dev-review-loop/`, and the `*.test.ts` files beside
-  the policy layer in `harness/processes/vinaya-strict/tools/dev-review-policy/`.
+- tests: every `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop*`
+  test file, every test file in
+  `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/` and
+  `harness/processes/vinaya-strict/tests/lib/dev-review-loop/`, and the
+  `*.test.ts` files beside the policy layer in
+  `harness/processes/vinaya-strict/tools/dev-review-policy/`.
 
-With the retired policy barrel removed, the baseline records **14 implementation
-modules and 26 test files**, listed by path in the fixture's `baseline`
-block. Two files on the surface are neither: `fakes.ts`, the policy
+The original loop's command, its collecting module and the modules only it
+ran are deleted, so the baseline records the **12 implementation modules and
+11 test files** of the original baseline that still exist, listed by path in
+the fixture's `baseline` block. Two files on the surface are neither: `fakes.ts`, the policy
 layer's test fakes, and `dev-review-loop-harness.ts`, the in-process
 harness. They are declared as support files, each with a reason.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:expect(implementation).toEqual(expectedImpl) -->
-One module and its test landed after the baseline: the driver-side
-publication of each Developer turn (`developer-publication.ts`). They are
-recorded under `addedSinceBaseline` and classified from loop.md's
-existing "Publishing each Developer turn" section, so the checkout now
-holds 16 modules and 27 test files. The test fails when a file appears or
+Files that landed after the baseline, such as the driver-side publication
+of each Developer turn (`developer-publication.ts`) and its test, are
+recorded under `addedSinceBaseline`, so the checkout now holds 25 modules
+and 26 test files. The test fails when a file appears or
 disappears without a matching entry, so the baseline can never drift
 silently.
 
@@ -61,12 +62,9 @@ source moved from the file the Developer wrote to the structured output
 the CLI returns.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:const excluded = new Set(inv.exclusions.filter((e) => e.reason.trim().length > 0).map((e) => e.path)) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"path": "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop-real-process-debt.test.ts", -->
 Every surface file is either cited by at least one invariant (as a
 source or as a test) or listed under `exclusions` with a concrete reason
-why it encodes no loop behavior.
-`dev-review-loop-real-process-debt.test.ts` is a ratchet over another test
-file's source text; the policy re-export barrel has been removed. An invariant may also cite a file outside the
+why it encodes no loop behavior. An invariant may also cite a file outside the
 surface, such as `dispatch.ts` for the Documentation read-gate and
 reviewer permissions, where the behavior is actually decided there.
 
@@ -164,13 +162,12 @@ doctrine that contradicts the controller, the policy or another rule is
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/engine-guarantees.test.ts contains:describe('INV-054: the two reviewers fan out from one dispatch and join before any verdict is held', () => { -->
 Every `product-guarantee` names at least one test that proves it without
 running the original loop, and the architecture test fails, naming each
-guarantee, when one does not. Whether a test runs the original loop is read
+guarantee, when one does not. The original loop is deleted, and the check
+stays so no guarantee leans on it again. Whether a test runs the loop is read
 from its imports, never from its folder: a test runs it when it imports one of
-the loop's entry points (its command, its loop function, its watching driver,
-the in-process harness that drives it, the subprocess helpers that spawn it, or
-the scenario adapter that runs it), when a test-side helper it imports does,
-or when it spawns the loop's command. A type-only import runs nothing, and a
-test of a shared function in the `standalone` folder is valid proof. A
+the in-process harness's loop runners, when a test-side helper it imports
+does, or when it spawns the loop's command. A type-only import runs nothing,
+and a test of a shared function in the `standalone` folder is valid proof. A
 guarantee no other Engine test proved is proved in
 `harness/processes/vinaya-strict/tests/engine-guarantees.test.ts`, on the
 Engine's own Flow, actions and stored corpus runs.
@@ -182,11 +179,36 @@ Engine's own Flow, actions and stored corpus runs.
 An entry that described only the original loop stops being a product
 guarantee and is kept as retired: it is reclassified `implementation-accident`
 in `implementation` scope, and its `retired` field records the classification
-and scope it had and why it stopped. Two entries are retired. `INV-098`
-describes the original loop's own command, and `INV-107` its restart onto
-new source, which the register already limited to that loop. The architecture
-test fails when a retired entry is still a product guarantee or gives no
-reason.
+and scope it had and why it stopped. One entry is retired: `INV-107`, the
+original loop's restart onto new source, which the register already limited
+to that loop. The architecture test fails when a retired entry is still a
+product guarantee or gives no reason.
+
+### Removed with the original loop
+
+When the original loop was deleted, the entries that described only its own
+code went with it. None was a product guarantee, and every product guarantee
+kept a test that runs without the loop. The removed entries:
+
+- the command's own shape and argument parsing (`INV-097`, `INV-098`), its
+  resume model override (`INV-030`, ruling `AMB-04`) and its direct resume
+  and cancel authentication (`INV-080`, `INV-081`, `INV-084`);
+- the loop function's round orchestration: the reviewer-isolation cleanup
+  (`INV-055`), the mid-round manifest re-check (`INV-064`), the CI reading
+  before reviewers (`INV-074`), the replay-attach retry seed (`INV-083`), the
+  pause-phase order (`INV-095`), the crash catch (`INV-110`), the controller
+  prompts' doctrine path (`INV-155`) and the test-failure re-ask (`INV-156`);
+- the CI gate's poll budget (`INV-073`, ruling `AMB-10`), the watching
+  driver's resume rules (`INV-085`, ruling `AMB-11`; `INV-091`), the
+  stale-driver check's exit (`INV-105`, `INV-115`), and the publication base
+  check and missing-worktree path of the deleted turn context (`INV-034`,
+  `INV-040`);
+- the loop's structure entries: its injectable dependencies (`INV-117`), its
+  module split (`INV-119`) and its run-count note (`INV-142`).
+
+Their defects (`DEF-05`, `DEF-08`, `DEF-14`, `DEF-16` to `DEF-22`, `DEF-24`,
+`DEF-45`, `DEF-46`, `DEF-52`) went with them, since the code each one names
+no longer exists.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts contains:const retired = register.invariants.filter((i) => i.retired !== undefined) -->
 The scenario corpus is generated output, so its guarantee map keeps a retired
@@ -250,22 +272,13 @@ doctrine section it contradicts, or the weakness it demonstrates. Both
 registers' sizes are stated under "Register counts" below. The most
 consequential defects are:
 
-- `--resume` and `--cancel` accept the mere presence of a ruling;
-- a resolution is consumed before the one-driver lock check;
-- reviewer isolation is cleaned up while a sibling reviewer is still
-  running;
 - reviewer candidate immutability rests on same-uid permission bits;
-- cited finding ids are discarded in favor of positional ids;
-- the conflict prompt instructs a push that the driver's own publication
-  preconditions refuse;
-- reviewers can be dispatched on a head whose CI never passed the gate;
+- findings keep positional ids across rounds;
 - the below-50 extra developer turn is re-granted after a restart;
-- once the infrastructure retry bound is spent, a bare `--resume` needs a
-  Principal ruling, where the design asks for an Operator-remediation pause
-  (`INV-084`, `DEF-52`).
+- a corrupt pause record reads as absent.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"id": "INV-162", -->
-`INV-145` to `INV-162`, with `DEF-35` to `DEF-51`, record a study of the role
+The entries from `INV-145` to `INV-162`, with `DEF-35` to `DEF-51`, record a study of the role
 doctrine against the code and a study of how single-fix Issues degenerated.
 They cover the doctrine the agents read, the Issue write gate and the brief
 the controller renders, which the register held almost nothing about. All are
@@ -275,9 +288,7 @@ Documentation source exists, accepts only Test plan lines the Developer can
 run, prints the conflict warning the doctrine describes and grades only
 content a gate checks; the documentation-claim binding check runs where the
 doctrine says; a rendered brief carries no instruction a tool refuses; both
-agent adapters are refused the same commands; a prompt names the installed
-command, never a repository path; and a reported test failure is checked by
-the controller. The `reference-process`-scope ones are fixed in the doctrine:
+agent adapters are refused the same commands. The `reference-process`-scope ones are fixed in the doctrine:
 a reviewer's blocking severities come from policy, and every severity it
 names rests on a check that runs and sits on its role's scale; reviewer and
 Developer instructions describe the loop and the controller that run them;
@@ -287,16 +298,15 @@ defect: the role doctrine's rule lines grew from 248 to 437 in eight weeks
 while the registered checks stayed at 38, and a rule with no check behind it is a
 smell, never a guarantee.
 
-The **ambiguity register** (`ambiguities`) holds thirteen questions, each ruled by
+The **ambiguity register** (`ambiguities`) holds ten questions, each ruled by
 the Principal: the entry's `rulingStatus` is `ruled` and its `ruling` field
 holds the ruling. Among them:
 
 - exit precedence when several exits apply: the most severe wins;
 - what counts as a reappearance: any resolved finding re-reported as open or
   with no state;
-- whether stale-driver pauses resume unattended: they do, within a retry bound;
-- whether CI that is stuck pending, or absent entirely, is a developer
-  failure or an infrastructure pause: neither is the developer's fault;
+- whether a commit-hook refusal is a send-back to the developer or an
+  infrastructure pause: a send-back, at once, with the hook's output;
 - whether a reviewer with no verified candidate should pause the round: it
   re-stages and retries, and never runs unisolated.
 
@@ -328,11 +338,7 @@ pinned, and the entries they touched:
   (`INV-076`, `INV-086`, `INV-106`) and the automatic-recovery entries
   (`INV-023`, `INV-057`, `INV-109`, `INV-140`, `INV-144`) keep their
   classification with reasons stating it; `INV-163`'s host-repair pause is the
-  Operator-remediation pause. `INV-084` changed classification: past the
-  retry bound the standalone path asks for a Principal ruling where revision
-  17 asks for Operator remediation and says infrastructure is never a stop for
-  the Principal, so it is now a `named-defect` (`DEF-52`). The rulings
-  `AMB-10` and `AMB-11` already agree with the three-way split.
+  Operator-remediation pause.
 - **Cutover gates 16 and 17** (section 16.18). Gate 16 requires the Engine
   path to resume and run through the Engine's public start and resume with
   Vinaya's injected executor; the self-driven watcher and round sequence
@@ -367,23 +373,23 @@ when a row here differs, is missing, or names a count it does not compute.
 
 | Count | Value |
 | -- | -- |
-| invariants | 164 |
-| invariants retired | 2 |
+| invariants | 140 |
+| invariants retired | 1 |
 | invariants classified product-guarantee | 80 |
-| invariants classified implementation-accident | 12 |
-| invariants classified named-defect | 52 |
+| invariants classified implementation-accident | 5 |
+| invariants classified named-defect | 38 |
 | invariants classified advisory | 7 |
-| invariants classified principal-ruling-required | 13 |
-| invariants in product scope | 138 |
-| invariants in reference-process scope | 10 |
-| invariants in implementation scope | 16 |
-| defects | 52 |
-| defects open | 38 |
-| defects fixed | 14 |
-| defects in product scope | 41 |
+| invariants classified principal-ruling-required | 10 |
+| invariants in product scope | 123 |
+| invariants in reference-process scope | 9 |
+| invariants in implementation scope | 8 |
+| defects | 38 |
+| defects open | 25 |
+| defects fixed | 13 |
+| defects in product scope | 29 |
 | defects in reference-process scope | 8 |
-| defects in implementation scope | 3 |
-| ambiguities | 13 |
+| defects in implementation scope | 1 |
+| ambiguities | 10 |
 
 ## Changing the map
 

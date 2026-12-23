@@ -1,12 +1,9 @@
 /**
- * `dev-review-loop`'s round-assessment-glue concern — the generic wait/detect/route helpers a round uses
+ * The round-assessment-glue concern — the generic wait/detect/route helpers a round uses
  * around `@attalabs/process-vinaya`'s `assessRound` (the ENTIRE policy; this
  * module never re-implements a stop condition or a round-outcome decision):
  * the round marker comment, diff-stat parsing, dispatch/resume escalation,
- * polling, durable-log-line waiting, and completion-event routing. Moved
- * out of `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts` verbatim; `dev-review-loop.ts`
- * stays the composition root, re-exporting every name below under the same
- * path it always had.
+ * polling, durable-log-line waiting, and completion-event routing.
  */
 
 import type {
@@ -35,7 +32,7 @@ import { COMMENT_MARKER_PREFIX_CURRENT } from '@harness/workflow/tools/legacy-ma
 
 // --- round marker comment ---------------------------------------------------
 
-/** The round marker itself, `<!-- vinaya:developer:round-<n> -->` — `review-status.ts`'s `parseDeveloperRoundMarker` matches it, or its retired spelling, anywhere in a comment body; posted first by `postMarkedComment` (`dev-review-loop.ts`'s `postDeveloperRoundComment`), the same convention every other driver-posted marked comment in this file already uses. */
+/** The round marker itself, `<!-- vinaya:developer:round-<n> -->` — `review-status.ts`'s `parseDeveloperRoundMarker` matches it, or its retired spelling, anywhere in a comment body; posted first by `postMarkedComment` (the driver's `postDeveloperRoundComment`), the same convention every other driver-posted marked comment in this file already uses. */
 export function developerRoundMarker(roundNum: number): string {
   return `<!-- ${COMMENT_MARKER_PREFIX_CURRENT}:developer:round-${roundNum} -->`
 }
@@ -95,12 +92,6 @@ export function defangReportedCommand(command: string): string {
     .replace(/VERDICT:/gi, (m) => `${m.slice(0, -1)} :`)
 }
 
-export function parseShortstat(stat: string): { filesChanged: number; insertions: number; deletions: number } {
-  const m = /(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/.exec(stat)
-  if (!m) return { filesChanged: 0, insertions: 0, deletions: 0 }
-  return { filesChanged: Number(m[1] ?? 0), insertions: Number(m[2] ?? 0), deletions: Number(m[3] ?? 0) }
-}
-
 /** Thrown when a round's resume attempt fails for a vendor whose previous round succeeded — Section 10's own stop-and-escalate, never a fallback to a fresh session. */
 export class DevReviewLoopResumeError extends Error {}
 
@@ -120,7 +111,7 @@ export class DispatchSignInRefused extends Error {
     subject: string
   ) {
     super(
-      `devReviewLoop: ${subject} could not sign in — ${vendor} refused the dispatch (authentication-failed) ` +
+      `${subject} could not sign in — ${vendor} refused the dispatch (authentication-failed) ` +
         `before any session started, so no work was lost. Sign ${vendor} in on this host; the next run or ` +
         '`--resume` starts a fresh session.'
     )
@@ -139,7 +130,7 @@ export class DispatchUsageLimit extends Error {
     public readonly limit: UsageLimit,
     public readonly subject: string
   ) {
-    super(`devReviewLoop: ${subject} stopped — ${limit.agent}'s usage limit was reached: ${limit.message}`)
+    super(`${subject} stopped — ${limit.agent}'s usage limit was reached: ${limit.message}`)
     this.name = 'DispatchUsageLimit'
   }
 }
@@ -159,7 +150,7 @@ export class DispatchSandboxRefused extends Error {
     subject: string
   ) {
     super(
-      `devReviewLoop: ${subject} was not started — ${refusal.agent}'s sandbox could not run a probe command on this ` +
+      `${subject} was not started — ${refusal.agent}'s sandbox could not run a probe command on this ` +
         'host, so the dispatch was refused before any session started and no work was lost. Repair the host, then ' +
         `start the task again. The probe's own error: ${refusal.error}`
     )
@@ -360,12 +351,6 @@ export function isSelfResumingPauseDetail(detail: string | undefined): boolean {
   return isRateLimitPauseDetail(detail) || isForgeOutagePauseDetail(detail)
 }
 
-/** How often the loop checks whether GitHub is reachable again while it waits out a connection failure. */
-export const GITHUB_REACHABILITY_INTERVAL_MS = 30_000
-
-/** How many times in a row one round re-runs a step that failed to connect while GitHub answered the very first reachability check, before it pauses. */
-export const MAX_ANSWERED_CONNECTION_RETRIES = 2
-
 /** The rate-limit wording GitHub's REST and GraphQL APIs use, primary and secondary — nothing that merely mentions GitHub matches. */
 const GITHUB_RATE_LIMIT_WORDING = /api rate limit (?:already )?exceeded|secondary rate limit|rate limit exceeded/i
 
@@ -381,12 +366,6 @@ export function isGitHubRateLimitError(err: unknown): boolean {
   const stderr = (err as { stderr?: unknown }).stderr
   return GITHUB_RATE_LIMIT_WORDING.test(`${err.message}\n${stderr === undefined ? '' : String(stderr)}`)
 }
-
-/** How many rate-limit waits in a row, with no round progress between them, the loop makes before it pauses. */
-export const MAX_CONSECUTIVE_RATE_LIMIT_WAITS = 2
-
-/** How many times the watching driver resumes one round by itself after a rate-limit pause; past this the pause stays and a plain resume clears it. */
-export const MAX_AUTOMATIC_RATE_LIMIT_RESUMES = 2
 
 /** The wait when GitHub reports no reset time (a secondary limit does not): a few minutes. */
 export const RATE_LIMIT_FALLBACK_WAIT_MS = 5 * 60 * 1000
@@ -459,13 +438,6 @@ export function parseBudgetMarker(logTail: string | null): BudgetMarker | null {
   }
 }
 
-/**
- * The line an aggregate job prints when a job it `needs` did not succeed — its
- * only failure is that upstream result. Matched with the result word itself,
- * so the job log's echo of the step's own script (`$result`) never counts.
- */
-const UPSTREAM_NEEDS_MARKER = /vinaya-needs: a required job ended [a-z_]+/
-
 /** The GraphQL API's own rate-limit wording, as `gh` prints it — names which budget a refusal spent. */
 const GRAPHQL_RATE_LIMIT_LINE = 'GraphQL: API rate limit'
 
@@ -489,33 +461,6 @@ export function jobRateLimitReset(logTail: string | null): number | null {
   if (logTail?.includes(GRAPHQL_RATE_LIMIT_LINE)) return marker.graphql.reset
   if (marker.exhausted === 'none') return null
   return marker[marker.exhausted].reset
-}
-
-/**
- * A red gate that is a rate limit and nothing else: every failed job in it is
- * rate-limited (`isRateLimitedJobLog`), or is an aggregate job whose only
- * failure is an upstream `needs` result, and at least one is rate-limited. A
- * failed workflow-run entry is no job and has no log, so the jobs it holds
- * cover it. Returns the reset to wait for — the latest any rate-limited job's
- * marker names, `null` when none names one — or `null` itself when the red
- * holds any other failure, which then goes to the Developer as it stands.
- */
-export function assessRateLimitedRed(
-  failureLogs: readonly { logTail: string | null }[]
-): { resetEpochSeconds: number | null } | null {
-  let limited = 0
-  let reset: number | null = null
-  for (const log of failureLogs) {
-    if (isRateLimitedJobLog(log.logTail)) {
-      limited += 1
-      const jobReset = jobRateLimitReset(log.logTail)
-      if (jobReset !== null && (reset === null || jobReset > reset)) reset = jobReset
-      continue
-    }
-    if (log.logTail !== null && UPSTREAM_NEEDS_MARKER.test(log.logTail)) continue
-    return null
-  }
-  return limited > 0 ? { resetEpochSeconds: reset } : null
 }
 
 /**
@@ -555,7 +500,7 @@ export function engineRateLimitWaitMs(resetEpochSeconds: number | null, nowMs: n
 }
 
 /**
- * Ruling 986-1: the developer dispatch-success history one `devReviewLoop` run
+ * Ruling 986-1: the developer dispatch-success history one run
  * keeps so a resume failure can be classified correctly. Two independent
  * facts, from the SAME latched state so they can never drift:
  *
@@ -629,11 +574,11 @@ export async function assertDispatchOrEscalate(
       ? 'after succeeding last round'
       : "on the session's first resume — its own fresh dispatch earlier this round succeeded, but the resume did not"
     throw new DevReviewLoopResumeError(
-      `devReviewLoop: ${vendor}'s resume failed this round (${handle.failureReason}) ${sinceClause} — ` +
+      `${vendor}'s resume failed this round (${handle.failureReason}) ${sinceClause} — ` +
         `stop-and-escalate severity:product, vendor: ${vendor}. Never falling back to a fresh developer session (Principal ruling, 2026-09-04).`
     )
   }
-  throw new Error(`devReviewLoop: dispatching ${vendor} failed (${handle.failureReason}).`)
+  throw new Error(`dispatching ${vendor} failed (${handle.failureReason}).`)
 }
 
 /**
@@ -977,47 +922,6 @@ export function driverDecidedPauseEvents(
 }
 
 /**
- * `paused`/`journal_finalized` for a genuinely UNCAUGHT error — the
- * `finally`-adjacent catch wrapping the whole round loop in
- * `dev-review-loop.ts`.
- * Deliberately NOT `driverDecidedPauseEvents`: that helper also logs its
- * own `round_ended` with a hardcoded `outcome: 'changes_requested'` and
- * bumps `journal_finalized.rounds` by one, both correct only when the
- * CURRENT round never reached its own real `round_ended` at all. An
- * uncaught error can just as easily strike AFTER a genuine `round_ended`
- * already logged a real outcome (a crash between `round_ended` and the
- * (deferred) `journal_finalized` — precisely `publishRound` throwing after
- * a green round, the shape O9's `journalFinalized` signal exists to
- * detect) — reusing `driverDecidedPauseEvents` there would silently
- * overwrite that real, already-true outcome with a fabricated one and
- * double-count the round. This helper never touches `round_ended` at all:
- * it closes the journal with whatever `state.rounds` ALREADY holds,
- * honest about a run that ended with no clean decision either way.
- */
-export function driverCrashEvents(
-  loopId: string,
-  state: LoopState,
-  round: number,
-  head: string
-): DevReviewLoopEventInput[] {
-  const envelope = { kind: 'dev_review_loop' as const, payload: {} }
-  return [
-    { ...envelope, loop_id: loopId, event: 'paused', round, reason: 'principal_item', reason_code: 'infrastructure' },
-    {
-      ...envelope,
-      loop_id: loopId,
-      event: 'journal_finalized',
-      rounds: state.rounds.length,
-      total_wall_ms: state.totalWallMs,
-      time_to_green_ms: null,
-      files_changed_total: state.totalFilesChanged,
-      final_head: head,
-      result: 'stopped'
-    }
-  ]
-}
-
-/**
  * The class of a thrown value, for `driver_exited.error_class`: the error's
  * own string `code` when it has one, else its constructor name — never its
  * message or stack, which can carry a path or a secret. A value that is not
@@ -1090,18 +994,6 @@ export function usageLimitResetFromDetail(detail: string | undefined): number | 
 export function usageLimitAgentFromDetail(detail: string | undefined): string | null {
   if (!isUsageLimitPauseDetail(detail)) return null
   return /^Usage limit: (\S+?)'s usage limit/.exec(detail ?? '')?.[1] ?? null
-}
-
-/**
- * How long the watching driver waits before resuming a usage-limit pause:
- * until the reset plus the same slack a GitHub rate limit gets. `null` when
- * the reset is missing or more than six hours away — the pause stays for the Principal.
- */
-export function usageLimitWaitMs(resetAtMs: number | null, nowMs: number): number | null {
-  if (resetAtMs === null) return null
-  const until = resetAtMs - nowMs
-  if (until > MAX_USAGE_LIMIT_AUTO_WAIT_MS) return null
-  return Math.max(0, until) + RATE_LIMIT_RESET_SLACK_MS
 }
 
 /**

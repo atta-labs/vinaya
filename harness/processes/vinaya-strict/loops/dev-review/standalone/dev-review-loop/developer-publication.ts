@@ -12,7 +12,7 @@
  * pre-publication checks — so it is exercised directly by unit tests and by
  * the in-process loop harness, never shelling out. The governed commit, push
  * and pull-request open themselves (the one part that holds a credential) are
- * the driver's own `LoopDeps` closures in `dev-review-loop.ts`, faked
+ * the driver's own `LoopDeps` closures in the driver, faked
  * wholesale by the harness exactly as `publishRound`/`createTaskWorktree`
  * already are.
  */

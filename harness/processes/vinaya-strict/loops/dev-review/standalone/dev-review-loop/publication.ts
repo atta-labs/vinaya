@@ -1,10 +1,8 @@
 /**
- * `dev-review-loop`'s publication concern — posting a round's already-held verdicts and published marker to the
+ * The publication concern — posting a round's already-held verdicts and published marker to the
  * forge, idempotently, with a policy self-check before either verdict counts
  * as publishable (O3: a reviewer's own APPROVE/PASS never overrides the
- * evaluator). Moved out of `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts` verbatim;
- * `dev-review-loop.ts` stays the composition root, re-exporting every name
- * below under the same path it always had.
+ * evaluator).
  */
 
 import type { Journal } from '@harness/workflow/tools/dev-review-policy/types'

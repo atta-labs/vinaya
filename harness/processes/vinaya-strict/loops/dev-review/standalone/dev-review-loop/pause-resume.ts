@@ -1,9 +1,6 @@
 /**
- * `dev-review-loop`'s pause-and-resume concern — rendering and idempotently posting the pause comment,
- * durable pause state for `--resume`, and the one-driver-per-task pid lock.
- * Moved out of `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts` verbatim;
- * `dev-review-loop.ts` stays the composition root, re-exporting every name
- * below under the same path it always had.
+ * The pause-and-resume concern — rendering and idempotently posting the pause comment,
+ * durable pause state for a task's resume, and the one-driver-per-task pid lock.
  */
 
 import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
@@ -74,7 +71,7 @@ function pauseRetryEnvOverride(name: string, fallback: number): number {
   return Number.isFinite(n) && n >= 0 ? n : fallback
 }
 
-/** Blocking, in-process sleep — the same `Atomics.wait` idiom `dev-review-loop/gate-reading.ts`'s own `sleepSyncMs` (and `dispatch.ts`'s) already use, restated here rather than imported across a module boundary (this file's own module doc: moved out of `dev-review-loop.ts` verbatim, kept self-contained). */
+/** Blocking, in-process sleep — the same `Atomics.wait` idiom `dev-review-loop/gate-reading.ts`'s own `sleepSyncMs` (and `dispatch.ts`'s) already use, restated here rather than imported across a module boundary (this file's own module doc: moved out of the driver verbatim, kept self-contained). */
 function sleepSyncMs(ms: number): void {
   if (ms <= 0) return
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -213,7 +210,7 @@ export function pauseMarker(reason: PauseReason): string {
  * computed for them at the call site, so they rendered with none in
  * practice even though this renderer never special-cased them). Which
  * reasons carry a real, non-empty `detail` today is the CALL SITE's own
- * concern (`dev-review-loop.ts`'s `describeConfidencePauseDetail`/
+ * concern (the driver's `describeConfidencePauseDetail`/
  * `deriveVerdictPauseDetail`, and every driver-decided pause's own inline
  * `detail:` field) — this function renders whatever it is handed.
  */
@@ -473,7 +470,7 @@ export function renderNoPushStopComment(
  * case above), and more once `postWithRetry`/`reconcileRetry` actually
  * retried. `posted` is `false` whenever the comment never landed — whether
  * every retry attempt was exhausted, or the failure happened before any
- * retry loop ran at all. The caller (`dev-review-loop.ts`'s
+ * retry loop ran at all. The caller (the driver's
  * `logPauseCommentRetryIfNotable`) logs a durable `infrastructure_retry`
  * event whenever `posted` is `false`, or `attempts > 1` — never for the
  * genuinely boring case (`posted: true`, `attempts <= 1`) — and never lets
@@ -931,7 +928,7 @@ export type RecoveredLoopState = {
  * budgets or authorize progression" true even here, since absence is read
  * as "nothing to recover FROM CONTROL STORE," never as license to zero a
  * value some other mechanism already recovered. `'corrupt'` is surfaced,
- * never silently downgraded to `'absent'` — the caller (`dev-review-loop.ts`)
+ * never silently downgraded to `'absent'` — the caller (the driver)
  * refuses to guess past it rather than risk resetting real budgets.
  */
 export function recoverLoopState(
@@ -959,7 +956,7 @@ export function recoverLoopState(
 
 /**
  * One guard at the driver's entry, so a double-paste of
- * `dev-review-loop --task <n>` doesn't start a second developer/reviewer
+ * `vinaya task run` doesn't start a second developer/reviewer
  * pair against the same outbox. Deliberately NOT a lease or a timestamp
  * expiry — those are for a future cross-machine design, not this guard's —
  * liveness is a plain `process.kill(pid, 0)` probe, so a crashed driver's
@@ -970,10 +967,10 @@ export function recoverLoopState(
  * per-acquisition identifier, never derived from the pid alone: a bare
  * `pid === process.pid` match is not proof of ownership — if the OS
  * reissues a crashed driver's exact pid to a fresh, unrelated
- * `devReviewLoop` invocation for the SAME task, that pid would match this
- * new, genuinely different run too. `token` is what `devReviewLoop`'s own
+ * run for the SAME task, that pid would match this
+ * new, genuinely different run too. `token` is what a run's own
  * entry gate actually checks alongside the pid before treating a lock as
- * "mine already, no need to re-acquire" (`dev-review-loop.ts`). Optional
+ * "mine already, no need to re-acquire". Optional
  * so a lock file written before this field existed still parses — read
  * back as `undefined`, which the entry gate treats as "not proven mine,"
  * never as a match.
@@ -1609,36 +1606,6 @@ export function resolveEscalation(
     )
   }
   return { escalation: escalation.value, resolution: outcome.record, epoch: acquired.epoch }
-}
-
-/**
- * The ordinary start's continuation of a host-repair pause recorded before
- * any pull request existed (a pause on a pull request is resolved by
- * `--resume`'s own entry): records the pause's `resume` resolution once, as
- * the driver's own no-ruling recovery, so the same packet is never consumed
- * twice. `true` only when this call recorded it; a resolution already
- * recorded, an escalation with no durable record, or any other pause reads
- * `false`. Best-effort, like every other pause bookkeeping write: a store
- * failure is reported on stderr and never stops the start it belongs to.
- */
-export function consumeHostRepairPauseOnStart(
-  root: string,
-  task: number,
-  storeDeps: ControlStoreDeps = defaultControlStoreDeps(controlStoreRoot)
-): boolean {
-  const held = readPauseState(root, task)
-  if (!held || held.prNumber !== null || !isHostRepairPause(held.reason)) return false
-  const escalationId = held.escalationId ?? escalationIdFor(task, held.round, held.head)
-  try {
-    resolveEscalation(task, escalationId, null, 'resume', 'driver-self', `issue-${task}-host-repaired`, storeDeps)
-    return true
-  } catch (err) {
-    if (err instanceof ReplayedResolutionError || err instanceof StaleEscalationError) return false
-    printDriverLockLine(
-      `task ${task}'s ${held.reason} pause could not record its resolution — ${err instanceof Error ? err.message : String(err)}; continuing`
-    )
-    return false
-  }
 }
 
 /** The durable resolution record for `(task, escalationId)`, or `null` — never thrown. */

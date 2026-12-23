@@ -31,7 +31,7 @@ import {
 // What today's review loop sends its Developer each round, built from the same exported functions
 // (`renderDeveloperDoctrineBlock`, `publishingInstructionLine`, `turnResultInstruction`, the context-packet
 // builders, `renderConflictPrompt`) and, where the loop builds a block in a closure no caller can reach (`issueRulingsBlock`,
-// `keptWorkNote`, `resumeContextBlock`, the review-findings prompt of `dev-review-loop.ts`), the same text.
+// `keptWorkNote`, `resumeContextBlock`, the review-findings prompt of the driver), the same text.
 // The facts come from `DeveloperPromptFacts`, so a test supplies them without reaching the forge.
 
 /** What the prompt is made of, read when the Developer's step starts. */

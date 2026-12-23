@@ -20,14 +20,6 @@ import { spawnSync } from 'node:child_process'
 import { firstErrorLine } from '../../actions/live-developer-context.js'
 import { readFileSync } from 'node:fs'
 
-export function defaultRepoRoot(): string {
-  return sh('git', ['rev-parse', '--show-toplevel'])
-}
-
-export function defaultGitRevParseOriginMain(): string {
-  return sh('git', ['rev-parse', 'origin/main'])
-}
-
 export function defaultGitIsAncestor(ancestor: string, descendant: string): boolean {
   try {
     const args = ['merge-base', '--is-ancestor', ancestor, descendant]
@@ -47,43 +39,6 @@ export function defaultGitMergeBase(head: string): Promise<string> {
   return resolveMergeBase(head).finally(() => clearGitReadMemo('merge-base resolution'))
 }
 
-export function defaultGitFetch(sha: string): void {
-  try {
-    execFileSync('git', ['fetch', '--quiet', 'origin', sha], { stdio: ['ignore', 'ignore', 'ignore'] })
-  } catch {
-    // Non-fatal — the object may already be local; the diff below is the real test.
-  } finally {
-    clearGitReadMemo('git fetch')
-  }
-}
-
-export function defaultGitDiffShortstat(base: string, head: string): string {
-  try {
-    return sh('git', ['diff', `${base}...${head}`, '--shortstat'])
-  } catch {
-    return ''
-  }
-}
-
-/**
- * O2: the direct `git diff --unified=0` between the previous round's head and
- * the current head — a two-endpoint diff (`from to`, not `from...head`), the
- * net content difference between the two heads themselves, which is what
- * "the changed lines between the two round heads" means (Traps to avoid).
- * `null` on any git failure, so the caller leaves the unchanged-line rule
- * inactive rather than treating an unreadable diff as "nothing changed."
- */
-export function defaultGitUnifiedDiff(from: string, to: string): string | null {
-  try {
-    return execFileSync('git', ['diff', '--unified=0', from, to], {
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024
-    })
-  } catch {
-    return null
-  }
-}
-
 // --- the agent-configuration security scan -----------
 
 /** The scanner subprocess's wall-time ceiling — a stuck scanner is reported `failed` (a timeout), never a pause the loop waits on. */
@@ -91,22 +46,6 @@ export const SECURITY_SCAN_TIMEOUT_MS = 120_000
 
 /** The scanner subprocess's output-buffer cap, so a runaway scanner can never flood the driver's memory (the prompt itself is capped separately, tighter, by `capSecurityScanOutput`). */
 export const SECURITY_SCAN_MAX_BUFFER_BYTES = 8 * 1024 * 1024
-
-/** The pull request's changed paths, `git diff --name-only <base>...<head>` (the PR's own diff against its merge base). `[]` on any git failure — the scan is then `not_applicable` rather than run against paths that could not be read. */
-export function defaultGitChangedPaths(base: string, head: string): readonly string[] {
-  try {
-    const out = execFileSync('git', ['diff', '--name-only', `${base}...${head}`], {
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024
-    })
-    return out
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-  } catch {
-    return []
-  }
-}
 
 /** `execFileSync`'s captured stream, as a string — a `Buffer` (the default) or an already-decoded string. */
 export function scanStreamToString(stream: Buffer | string | null | undefined): string {
@@ -277,7 +216,7 @@ export function assertValidLoopEvent(e: DevReviewLoopEventInput): void {
   const issue = parsed.error.issues[0]
   const field = issue && issue.path.length > 0 ? issue.path.join('.') : '(root)'
   throw new Error(
-    `devReviewLoop: refusing to emit a "${e.event}" event — field \`${field}\` ${issue?.message ?? 'fails its own schema'}.`
+    `refusing to emit a "${e.event}" event — field \`${field}\` ${issue?.message ?? 'fails its own schema'}.`
   )
 }
 

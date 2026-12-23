@@ -1,19 +1,15 @@
 /**
- * `dev-review-loop`'s developer-dispatch-and-branch-polling concern
+ * The developer-dispatch-and-branch-polling concern the Engine's runner shares
  * — every forge read that resolves
  * WHAT the loop is working on and WHO said so with authority: the task
  * Issue's title/branch/objectives/rulings, principal-authored markers
  * (rulings, developer stops, objectives edits), and open-PR/branch lookup.
- * Moved out of `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts` verbatim; `dev-review-loop.ts`
- * stays the composition root, re-exporting every name below under the same
- * path it always had.
  */
 
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { hostname as osHostname, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
-  defaultIsPidAlive,
   normalizeOutcome,
   type NormalizedOutcome,
   type OutcomeSignals
@@ -54,14 +50,10 @@ import {
   type VinayaConfig
 } from '@harness/workflow/integration/config/compose.js'
 import {
-  type AgentVendor,
-  getProcessSnapshot,
   type LaunchRecord,
   matchesCapturedIdentity,
   type ParsedLaunch,
-  type ProcessSnapshot,
-  readLaunchRecord,
-  terminateChildWithGrace
+  type ProcessSnapshot
 } from '../../dispatch/dispatch.js'
 import {
   describeInactiveControls,
@@ -70,7 +62,7 @@ import {
 } from '@harness/kernel/gates/enforcement-controls.js'
 import { hookRoutingRepairLine, repairLocalGateControl } from '@harness/kernel/gates/local-gate-control.js'
 import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
-import { ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
+import { runPath } from '@harness/kernel/run-paths.js'
 import { documentationSourcePath, parseIssueDocumentation } from '@harness/kernel/issue-documentation.js'
 import type { TaskStartFacts } from '@harness/workflow/tools/dev-review-policy/types'
 import { resolveParentBranch, sh } from './gate-reading.js'
@@ -323,7 +315,7 @@ const POLICY_READ_ATTEMPTS = 2
  * which read the real policy, refused both verdicts on a policy-digest
  * mismatch, and a clean review could not merge. So a failed read is retried
  * (`POLICY_READ_ATTEMPTS`) and, if it still fails, this THROWS naming the
- * read's own error — the throw propagates to `dev-review-loop.ts`'s widened
+ * read's own error — the throw propagates to the driver's widened
  * setup-phase `try` (O6), which turns it into a decided `pause(infrastructure)`
  * naming that error, never an uncaught exit and never a dispatched reviewer, so
  * a later resume casts verdicts under the repository's real policy. A missing
@@ -822,7 +814,7 @@ export function fetchIssueLabels(issueNumber: number): string[] {
 /**
  * The reviewer prompt's `OBJECTIVES:` fact is the Issue's objectives, never
  * `fetchFrozenBrief`'s ENTIRE brief text (every section — Context, Technical
- * dependencies, stop conditions, all of it), as `renderReviewerPrompt`'s own
+ * dependencies, stop conditions, all of it), as the reviewer prompt's own
  * doc comment says. This reads the Issue's `## Objectives` section only,
  * directly off its body (never the frozen brief comment) — the current
  * objectives, nothing else, matching the facts-only contract
@@ -1469,19 +1461,6 @@ export function findOpenPrForBranch(branch: string): PrRef | null {
   }
 }
 
-/**
- * O9: thrown by the round-1-entry check when the
- * developer's very first turn ends with no branch on the remote AND a
- * refusal/escalation posted on the task Issue (`fetchDeveloperStop`) — the
- * caller catches this and ends the loop at once, never entering the
- * pull-request poll (there is nothing to poll for: no push ever happened).
- */
-export class DeveloperStopSignal extends Error {
-  constructor(public readonly detail: string) {
-    super(`devReviewLoop: developer posted a stop before any push: ${detail}`)
-  }
-}
-
 export function withPromptFile<T>(prompt: string, fn: (promptFile: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), 'vinaya-dev-review-loop-prompt-'))
   const promptFile = join(dir, 'prompt.md')
@@ -1669,7 +1648,7 @@ export type ReconcileLaunchDeps = {
   hostname: () => string
   /** O3: a live snapshot of `pid`'s current identity (parent pid, start time, command), or `null` when no process answers there at all. Injected so the pure reconciler stays testable without a real process — `classifyChildLiveness` is the pure logic that reads it. */
   getProcessSnapshot: (pid: number) => ProcessSnapshot | null
-  /** Terminates an abandoned child by pid — `recoverDeveloperLaunch`'s reap step calls THIS, never `dispatch.ts`'s `terminateChildWithGrace` directly, so the reap step itself has a test seam: a test can inject a spy here and assert the orphan was actually reaped, without sending a real OS signal. */
+  /** Terminates an abandoned child by pid — the Engine's reap step (`bin/run-lifecycle.ts`) calls THIS, never `dispatch.ts`'s `terminateChildWithGrace` directly, so the reap step itself has a test seam: a test can inject a spy here and assert the orphan was actually reaped, without sending a real OS signal. */
   terminateChild: (pid: number) => void
   /** This controller's own process id. A launch whose recorded dispatcher is this very process, with no child pid on record, is not still running: the process that would be running it is the one now reconciling it. Injected so the pure reconciler stays testable; compared exactly, never against "some live pid". */
   selfPid: () => number
@@ -1762,7 +1741,7 @@ function outcomeSignalsFor(record: LaunchRecord, artifactsPresent: boolean): Out
  *   - A child pid on record is probed by identity (`classifyChildLiveness`):
  *     ended only when no process of this launch answers there
  *     (`'not-ours'`). An `'orphaned'` child is still alive until
- *     `recoverDeveloperLaunch` has reaped it, so it has not ended.
+ *     the Engine has reaped it, so it has not ended.
  *   - No child pid and a terminal record: the dispatcher reached its own
  *     failure or completion path, so nothing it launched is still running.
  *   - No child pid and a record still `'launched'` (a dispatcher stopped
@@ -1795,7 +1774,7 @@ export function freshDispatchLogLine(recon: { record: LaunchRecord; outcome: Nor
 /**
  * Pure (O3): reconcile a prior launch — live, finished, or uncertain — into
  * one disposition, from its parsed record plus injected pid-liveness. Never
- * reads disk or probes a process itself; `recoverDeveloperLaunch` below is the
+ * reads disk or probes a process itself; the Engine's start (`bin/run-lifecycle.ts`) is the
  * disk-and-pid-reading wrapper. See `LaunchReconciliation` for the six
  * dispositions and when each is reached.
  */
@@ -1826,7 +1805,7 @@ export function reconcileLaunch(
   // spawning a duplicate. An `'orphaned'` child — alive, but reparented to
   // init because its own driver died without reaching its shutdown path —
   // falls through to the SAME finished/resume/pause path below as a `null`
-  // childPid always did; `recoverDeveloperLaunch` reaps it before this
+  // childPid always did; the Engine's start reaps it before this
   // function is ever called, so by the time execution reaches here an
   // orphan already reads as gone.
   if (classifyChildLiveness(record, deps) === 'live') {
@@ -1856,55 +1835,12 @@ export function reconcileLaunch(
   return { kind: 'pause', reason: 'infrastructure', detail: decision.detail }
 }
 
-/** Thrown by the driver's resume seam when `recoverDeveloperLaunch` returns a `pause` (a required session is gone) or a `live` prior launch (a second worker must never race the first) — caught by the loop's own outer handler and turned into the decided `pause{reason:'infrastructure'}` every thrown driver-path failure already becomes (`harness/processes/vinaya-strict/loops/dev-review/loop.md`), so no new pause plumbing is added. */
+/** A developer launch whose continuity is lost — a required session gone, or a prior launch still live (a second worker must never race the first); `pauseCauseOf` names its pause `agent-launch-failed`. */
 export class LaunchContinuityLost extends Error {
   constructor(public readonly detail: string) {
-    super(`devReviewLoop: cannot continue the developer's launch: ${detail}`)
+    super(`cannot continue the developer's launch: ${detail}`)
     this.name = 'LaunchContinuityLost'
   }
-}
-
-/** The real pid-liveness + hostname + process-snapshot deps `recoverDeveloperLaunch` uses by default — internal, not part of the module's public surface (a test injects its own). */
-function defaultReconcileLaunchDeps(): ReconcileLaunchDeps {
-  return {
-    isPidAlive: defaultIsPidAlive,
-    hostname: () => osHostname(),
-    getProcessSnapshot,
-    terminateChild: terminateChildWithGrace,
-    selfPid: () => process.pid
-  }
-}
-
-/**
- * O3: reconcile the developer's prior launch for `task` before the loop
- * continues — the disk-and-pid-reading wrapper over `reconcileLaunch`, always
- * with `requireContinuity: true` (the developer's session continuity is
- * required; a reviewer's is not, and no reviewer path calls this). Reads the
- * launch record `dispatch.ts` durably wrote, keyed by the same
- * repo+role+vendor+task scope the resume record already used.
- */
-export function recoverDeveloperLaunch(
-  task: number,
-  agent: AgentVendor,
-  repo: { owner: string; repo: string } | null,
-  opts: { artifactsPresent?: boolean } = {},
-  deps: ReconcileLaunchDeps = defaultReconcileLaunchDeps()
-): LaunchReconciliation {
-  const parsed = readLaunchRecord('developer', agent, repo, task)
-  // O2: an abandoned child — still alive, confirmed by
-  // identity, but no longer parented to the driver that spawned it — is
-  // reaped HERE, before the disposition below is computed, so it never
-  // survives to race whatever worker this reconciliation is about to hand
-  // continuity to (the duplicate-worker guard's entire point — Traps to
-  // avoid). Once reaped, `reconcileLaunch`'s own liveness check reads it as
-  // gone, exactly like any other finished launch; a genuinely `'live'` or
-  // `'not-ours'` child is left untouched here.
-  if (parsed.status === 'ok' && parsed.record.childPid !== null) {
-    if (classifyChildLiveness(parsed.record, deps) === 'orphaned') {
-      deps.terminateChild(parsed.record.childPid)
-    }
-  }
-  return reconcileLaunch(parsed, { requireContinuity: true, artifactsPresent: opts.artifactsPresent }, deps)
 }
 
 /**
@@ -1934,31 +1870,6 @@ export function readDeveloperModelRuns(root: string, task: number): DeveloperMod
   } catch {
     return []
   }
-}
-
-export function writeDeveloperModelRuns(root: string, task: number, runs: readonly DeveloperModelRun[]): void {
-  const path = runPath(root, task, { area: 'task', file: DEVELOPER_MODELS_FILE })
-  ensureRunDir(dirname(path), root)
-  writeFileSync(path, JSON.stringify(runs), 'utf8')
-}
-
-/**
- * Fold one Developer dispatch into the run list. The same model as the last run
- * extends it; a different one starts a new run at this round. The first run of
- * a task always begins at round 1, whatever round the record was first written
- * in — the turns before it ran on that same model.
- */
-export function recordDeveloperModelRun(
-  runs: readonly DeveloperModelRun[],
-  model: string,
-  round: number
-): DeveloperModelRun[] {
-  const last = runs[runs.length - 1]
-  if (last === undefined) return [{ model, firstRound: 1, lastRound: round }]
-  if (last.model === model) {
-    return [...runs.slice(0, -1), { ...last, lastRound: Math.max(last.lastRound, round) }]
-  }
-  return [...runs, { model, firstRound: round, lastRound: round }]
 }
 
 /**

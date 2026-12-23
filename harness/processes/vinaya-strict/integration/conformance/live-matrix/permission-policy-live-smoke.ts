@@ -99,10 +99,7 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const CLI_ROOT = join(import.meta.dir, '../../../../../../apps/cli')
-const INDEX = join(CLI_ROOT, 'src', 'index.ts')
 const LIVE_MODEL = 'claude-haiku-4-5-20251001'
 
 function tempDir(prefix: string): string {

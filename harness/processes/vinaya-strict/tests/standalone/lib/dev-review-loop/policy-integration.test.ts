@@ -1,15 +1,13 @@
 /**
  * A loop-published verdict agrees with the merge gate: it binds to the review policy, the objectives version and
- * the newest ruling, and a policy the loop cannot read pauses the loop without casting a verdict.
+ * the newest ruling, and a policy that cannot be read is retried, then refused, never silently replaced.
  */
 
-import { afterEach, describe, expect, it } from 'bun:test'
-import { readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { describe, expect, it } from 'bun:test'
 import {
   parseObjectivesEditComment,
   reviewPolicyForLoop
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
 import {
   deriveCodeReviewVerdict,
   renderCodeReviewComment,
@@ -25,16 +23,8 @@ import {
 } from '@harness/workflow/tools/task-contract/objectives'
 import { policyDigest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { checkReviewGate } from '@harness/workflow/tools/review-gate'
-import { cleanupWorlds, controlDir as ipControlDir, makeWorld, runLoopInProcess } from '../dev-review-loop-harness.js'
-import { DEFAULT_POLICY_DIGEST, tempDirs as sharedTempDirs } from './driver-test-support.js'
 
-const tempDirs = sharedTempDirs
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-// Issue #709: the in-process harness owns its own temp dirs (its world's
-// runtimeDir/repoRoot/logDir) — clean them after every test too.
-afterEach(cleanupWorlds)
+const DEFAULT_POLICY_DIGEST = policyDigest(DEFAULT_REVIEW_POLICY)
 
 /**
  * O1's own acceptance test: the version the loop's `resolveIssueObjectives`
@@ -543,65 +533,5 @@ describe('reviewPolicyForLoop (issue #945) — retries a failed read, then throw
     // read itself succeeded, so it is never retried.
     expect(() => reviewPolicyForLoop(load)).toThrow(/not one of/)
     expect(reads).toBe(1)
-  })
-})
-describe('devReviewLoop — a failed policy read pauses infrastructure and casts no verdict (issue #945, O1/O3)', () => {
-  it('retries the read, then pauses infrastructure naming the error, dispatching no reviewer or developer', async () => {
-    const world = makeWorld()
-    let loadCalls = 0
-    // The REAL loop policy reader (`reviewPolicyForLoop`) over a forge read that
-    // always fails — so the loop runs the genuine retry-then-throw path.
-    const result = await runLoopInProcess(
-      world,
-      { task: world.task, agent: 'claude' },
-      {
-        reviewPolicy: () =>
-          reviewPolicyForLoop(() => {
-            loadCalls += 1
-            throw new Error('gh: API rate limit exceeded (HTTP 403)')
-          })
-      }
-    )
-
-    expect(result.finalDecision).toMatchObject({ type: 'pause', reason: 'infrastructure' })
-    // The read was retried before the loop gave up (O1).
-    expect(loadCalls).toBe(2)
-    // No verdict was cast: neither reviewer, nor even the developer, was ever
-    // dispatched — the failed read stops the round during setup (O1).
-    expect(world.dispatchCountByRole['code-reviewer'] ?? 0).toBe(0)
-    expect(world.dispatchCountByRole.security ?? 0).toBe(0)
-    expect(world.dispatchCountByRole.developer ?? 0).toBe(0)
-
-    // The pause record and its comment name the failed read, so the Principal
-    // can tell a forge outage from a policy problem (O3).
-    const pauseState = JSON.parse(readFileSync(join(ipControlDir(world), 'pause-state.json'), 'utf8')) as Record<
-      string,
-      unknown
-    >
-    expect(pauseState.reason).toBe('infrastructure')
-    expect(String(pauseState.detail)).toMatch(/review policy/)
-    const pauseComment = world.postedComments.find((c) => /vinaya:loop:paused:infrastructure/.test(c.body))
-    expect(pauseComment).toBeDefined()
-    expect(pauseComment!.body).toMatch(/review policy/)
-    // Nothing resembling a verdict was ever posted.
-    expect(world.postedComments.some((c) => /^VERDICT:/m.test(c.body))).toBe(false)
-  })
-
-  it('a null read (missing / policy-less config) does not stop the round — the loop runs under the defaults (O2)', async () => {
-    const world = makeWorld()
-    const result = await runLoopInProcess(
-      world,
-      { task: world.task, agent: 'claude' },
-      {
-        // The real loop policy reader over a config that resolves to null (a
-        // missing file, or one present without a reviewPolicy): the defaults path,
-        // which publishes exactly as a clean round always has — the failed-read
-        // pause is reached ONLY by a genuine read failure, never by an absent config.
-        reviewPolicy: () => reviewPolicyForLoop(() => null)
-      }
-    )
-    expect(result.finalDecision.type).toBe('publish')
-    expect(world.dispatchCountByRole['code-reviewer'] ?? 0).toBeGreaterThanOrEqual(1)
-    expect(world.dispatchCountByRole.security ?? 0).toBeGreaterThanOrEqual(1)
   })
 })

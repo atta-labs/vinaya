@@ -9,7 +9,7 @@
  *
  * The driver pid record (merged as `a52619e9`) and the pause/
  * effect-marker shapes both live as private state in
- * `dev-review-loop.ts` — this file re-reads those exact same on-disk paths
+ * the driver — this file re-reads those exact same on-disk paths
  * and JSON shapes rather than exporting new surface from that file (out of
  * this task's Surface).
  *
@@ -83,14 +83,7 @@ import {
   type PauseDisposition,
   type StartRecord
 } from './start.js'
-import {
-  GH_STATUS_READ_TIMEOUT_MS,
-  MAX_GH_STATUS_OUTPUT_BYTES,
-  readTaskPrFacts,
-  sanitizeForgeText,
-  type TaskPrFacts,
-  type TaskPrRead
-} from './pr-facts.js'
+import { readTaskPrFacts, sanitizeForgeText, type TaskPrFacts, type TaskPrRead } from './pr-facts.js'
 import { getProcessSnapshot, type ProcessSnapshot } from '../dispatch/dispatch.js'
 import { describeUsageLimitPause } from '../standalone/dev-review-loop/round-assess.js'
 
@@ -255,7 +248,7 @@ function principalAllowlist(): string[] {
   return resolveTrustedPrincipals()
 }
 
-/** True iff the Issue carries a principal-authored, frozen `vinaya:brief:v<k>` comment (either spelling) — the same resolver `dev-review-loop.ts`'s own `fetchFrozenBrief` uses, read here for its presence rather than its content. */
+/** True iff the Issue carries a principal-authored, frozen `vinaya:brief:v<k>` comment (either spelling) — the same resolver the driver's own `fetchFrozenBrief` uses, read here for its presence rather than its content. */
 function hasFrozenBrief(issue: number, allowlist: readonly string[]): boolean {
   return resolveNewestFrozenBrief(fetchIssueComments(issue), allowlist as string[]) !== null
 }
@@ -284,7 +277,7 @@ export function readDriverLock(root: string, task: number): DriverLock | null {
   }
 }
 
-/** Same signal-0 liveness idiom `dev-review-loop.ts`'s own `isDriverPidAlive` uses — sends no real signal, throws iff the pid is gone. */
+/** Same signal-0 liveness idiom the driver's own `isDriverPidAlive` uses — sends no real signal, throws iff the pid is gone. */
 function isDriverPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)

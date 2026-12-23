@@ -377,7 +377,7 @@ export type DispatchOpts = {
    * writes to the terminal (`writeLifecycle`) and every rendered agent-event
    * line is ALSO mirrored, plainly (no ANSI), to this path — the driver's
    * own role-prefixed stream, appended across relaunches. The caller
-   * (`dev-review-loop.ts`) resolves this once per loop run, from the same
+   * (the driver) resolves this once per loop run, from the same
    * `~/.vinaya/loops/<owner>-<repo>/<issue>.log` convention
    * `loop-log.ts` names.
    */
@@ -386,7 +386,7 @@ export type DispatchOpts = {
    * O1/O2: the child's own working
    * directory — never set before this, which meant every dispatched
    * role's shell ran from wherever THIS process's own `cwd` happened to be,
-   * not from any content this task actually names. `dev-review-loop.ts`'s
+   * not from any content this task actually names. the driver's
    * reviewer dispatch is the first caller to pass one (a per-reviewer
    * scratch copy of the round's shared, read-only candidate — see
    * `dev-review-loop/reviewer-isolation.ts`); every other caller omits it,
@@ -440,7 +440,7 @@ export type DispatchOpts = {
   /**
    * The objectives/brief/ruling/policy identity
    * this attempt is being judged against, when the caller already resolved
-   * one (`dev-review-loop.ts`'s own `ReviewInputManifest`, for a reviewer
+   * one (the driver's own `ReviewInputManifest`, for a reviewer
    * dispatch) — threaded straight into every line this call logs
    * (`meta.input_versions`). Omitted by every caller with no such identity
    * to give (the generic launcher never resolves one itself) — those lines
@@ -457,7 +457,7 @@ export type DispatchOpts = {
   /**
    * The configuration directories the task's own Surface opens for this
    * agent, relative to the worktree (`surfaceOpenedAgentConfigPaths`,
-   * `dev-review-loop.ts`) — resolved once per round from the same
+   * the driver) — resolved once per round from the same
    * `resolveTaskSurface` read, and passed only for the `developer` role.
    * Honoured only for a `developer` dispatch with a `cwd`: the driver
    * resolves them against that worktree (`resolveOpenedAgentConfigPaths`),
@@ -1957,7 +1957,7 @@ export type WriteAccessScope =
  * `realpathSync(p)` throws on the whole, not-yet-existing path and falls back
  * to it RAW, unresolved. `writeAccessHookScript`'s own live comparison, below,
  * resolves the opposite way: `realpathSync(path.dirname(filePath))` (the
- * PARENT, which does exist — `dev-review-loop.ts`'s `dispatchDeveloper` calls
+ * PARENT, which does exist — the driver's `dispatchDeveloper` calls
  * `ensureRunDir` on it before this dispatch ever runs) joined with the
  * basename. A `runtimeDir` that traverses a symlinked ancestor (`/var` →
  * `/private/var`, this reference's own documented example) would make the two
@@ -2191,7 +2191,7 @@ export function writeAccessHookScript(dir: string): string {
  * **This call's own directory is scoped by `role`.** Keyed by task/PR scope
  * alone, `dir` would hold a single `settings.json` (and the hook scripts and
  * per-run files beside it) shared by EVERY role dispatched for the same
- * task. `dev-review-loop.ts` dispatches its code-reviewer and security roles
+ * task. the driver dispatches its code-reviewer and security roles
  * CONCURRENTLY (`Promise.all`), each calling this function with a DIFFERENT
  * `role` — whichever call's `writeFileSync` landed last would win for
  * BOTH already-spawned `claude --settings <path>` processes, since both
@@ -3389,7 +3389,7 @@ function pidAliveHere(pid: number): boolean {
   }
 }
 
-/** Blocking, in-process sleep — the same `Atomics.wait` idiom `dev-review-loop/gate-reading.ts`'s own `sleepSyncMs` already uses, restated here rather than imported across that module boundary (its own doc comment: moved out of `dev-review-loop.ts` verbatim, kept self-contained). */
+/** Blocking, in-process sleep — the same `Atomics.wait` idiom `dev-review-loop/gate-reading.ts`'s own `sleepSyncMs` already uses, restated here rather than imported across that module boundary (its own doc comment: moved out of the driver verbatim, kept self-contained). */
 function sleepSyncMs(ms: number): void {
   if (ms <= 0) return
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -4726,7 +4726,7 @@ export async function dispatchRole(
     : null
   // Round 3 Principal ruling: the driver now creates the task worktree,
   // outside any sandbox, before every Developer dispatch — round 1 included
-  // (`dev-review-loop.ts`'s `createTaskWorktree`) — so `opts.cwd` is always
+  // (the driver's `createTaskWorktree`) — so `opts.cwd` is always
   // the real worktree here, never the repo root a round-1 bootstrap used to
   // fall back to. A linked worktree's `.git` resolves into the repository's
   // git common dir, which git itself writes on an ordinary `status`/`commit`

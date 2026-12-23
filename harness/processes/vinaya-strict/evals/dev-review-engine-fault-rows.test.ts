@@ -17,7 +17,7 @@ import {
 import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/standalone/dev-review-loop/round-assess.js'
 import { taskEscalationReadHandler } from '../loops/dev-review/run-control/handlers.js'
 import { readEscalationPacket, readTaskLoopStateObserved } from '../loops/dev-review/run-control/read.js'
-import type { Observation } from '../integration/conformance/unit/dev-review-current-loop-adapter.js'
+import type { Observation } from '../tests/dev-review-engine-loop-adapter.js'
 import {
   CONTROLLER_SECRETS,
   ENGINE_SCENARIO_DRIVERS,

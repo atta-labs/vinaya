@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,9 +28,16 @@ import {
   type ReconcileLaunchDeps,
   renderDeveloperDoctrineBlock,
   TaskWorktreeDivergedError,
-  retryOnConfigLock
+  retryOnConfigLock,
+  rulingsAfterNewestBrief,
+  type MarkerComment,
+  branchLookupsAfterStart,
+  developerBranchAndTitleFor,
+  issueStartWithLabels,
+  ownRepoPrForBranch,
+  withDeveloperModelsLine
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { ownChangesRangeBase } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
+import { ownChangesRangeBase } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/git-defaults'
 import type { LaunchRecord, ParsedLaunch } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
 
 // task-run-v1 task 15, O1: `developerBranchFor` derives `task/issue-<n>` for
@@ -1185,5 +1192,185 @@ describe('rulingOrdinalsAround — the newest ruling as the pause saw it and as 
     expect(
       rulingOrdinalsAround([{ ...ruling(9, '2026-12-23T00:00:00Z'), author: 'someone' }], allowlist, 7, PAUSED)
     ).toEqual({ atPause: 0, newest: 0 })
+  })
+})
+
+describe('rulingsAfterNewestBrief — which Issue rulings count', () => {
+  const principal = 'principal-1'
+  const comment = (body: string, author: string | null = principal): MarkerComment => ({ body, author })
+  const ruling = (n: number, text: string, author: string | null = principal) =>
+    comment(`<!-- vinaya:principal:ruling:7-${n} -->\n${text}`, author)
+  const brief = (v: number) => comment(`<!-- vinaya:brief:v${v} -->\nBrief hash: ab\nBody ${v}`)
+
+  it('delivers the rulings posted after the brief, in comment order', () => {
+    expect(rulingsAfterNewestBrief([brief(1), ruling(1, 'one'), ruling(2, 'two')], [principal])).toEqual(['one', 'two'])
+  })
+
+  it('leaves out a ruling posted before a superseding brief', () => {
+    const comments = [brief(1), ruling(1, 'old'), brief(2), ruling(2, 'new')]
+    expect(rulingsAfterNewestBrief(comments, [principal])).toEqual(['new'])
+    expect(rulingsAfterNewestBrief([brief(1), ruling(1, 'old'), brief(2)], [principal])).toEqual([])
+  })
+
+  it('leaves out a ruling from a non-principal', () => {
+    expect(rulingsAfterNewestBrief([brief(1), ruling(1, 'forged', 'someone-else')], [principal])).toEqual([])
+  })
+
+  it('gives no ruling when the Issue carries none', () => {
+    expect(rulingsAfterNewestBrief([brief(1), comment('just a note')], [principal])).toEqual([])
+  })
+})
+
+describe('withDeveloperModelsLine — the pull request body names each Developer model by its rounds', () => {
+  it('withDeveloperModelsLine edits only the header line and treats model names literally', () => {
+    const body = ['**For:** old', '', '## Brief', '', '**For:** [model] copy'].join('\n')
+    const runs = [
+      { model: 'a$&b', firstRound: 1, lastRound: 2 },
+      { model: 'codex', firstRound: 3, lastRound: 3 }
+    ]
+    const out = withDeveloperModelsLine(body, runs)
+    expect(out).toBe(
+      ['**For:** a$&b (rounds `1`–`2`), codex (round `3` on)', '', '## Brief', '', '**For:** [model] copy'].join('\n')
+    )
+    expect(withDeveloperModelsLine(body, [])).toBe(body)
+  })
+})
+
+describe('the one start read gives the branch on its own', () => {
+  it('derives the task branch from the one start read alone, with no second labels read', () => {
+    const task = 9001
+    const startRead = {
+      title: `[dev-review-loop-v1] ${task} \u2014 test task`,
+      url: `https://github.com/acme/repo/issues/${task}`,
+      labels: [{ name: 'vinaya/tranche:x' }],
+      milestone: null,
+      body: ''
+    }
+    const read = issueStartWithLabels(task, () => startRead)
+    const lookups = branchLookupsAfterStart(
+      read,
+      () => 'unused',
+      () => {
+        throw new Error('the labels read must not run after a successful start read')
+      }
+    )
+    expect(developerBranchAndTitleFor(task, lookups.fetchTitle, lookups.fetchLabels).branch).toBe(
+      `task/dev-review-loop-v1/${task}`
+    )
+  })
+})
+
+describe('ownRepoPrForBranch — the bind and the attach only ever take this repository’s own pull request', () => {
+  it('refuses a fork’s pull request from a head ref of the same name, and takes the one from this repository', () => {
+    const branch = 'task/issue-1165'
+    expect(ownRepoPrForBranch([{ number: 9, headRefName: branch, isCrossRepository: true }], branch)).toBeNull()
+    expect(
+      ownRepoPrForBranch(
+        [
+          { number: 9, headRefName: branch, isCrossRepository: true },
+          { number: 10, headRefName: branch, isCrossRepository: false }
+        ],
+        branch
+      )
+    ).toEqual({ number: 10, branch })
+    expect(
+      ownRepoPrForBranch([{ number: 11, headRefName: 'task/issue-1', isCrossRepository: false }], branch)
+    ).toBeNull()
+  })
+})
+
+describe('createTaskWorktree — a fresh host resumes the remote task branch (real git, two clones of a bare remote)', () => {
+  const GIT_ENV = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@t',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@t'
+  }
+  const git = (cwd: string, ...args: string[]): string => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV })
+    if (r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const TASK_BRANCH = 'task/resume-v1/1'
+  const hostDirs: string[] = []
+  afterEach(() => {
+    for (const d of hostDirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  })
+
+  /** A bare remote, plus host A (which pushes the task branch with two commits) and a fresh host B. */
+  function twoHosts(): { remote: string; hostA: string; hostB: string; taskHead: string } {
+    const root = mkdtempSync(join(tmpdir(), 'resume-worktree-'))
+    hostDirs.push(root)
+    const remote = join(root, 'remote.git')
+    const hostA = join(root, 'a')
+    const hostB = join(root, 'b')
+    git(root, 'init', '--bare', '--initial-branch=main', remote)
+    git(root, 'clone', '--quiet', remote, hostA)
+    writeFileSync(join(hostA, 'f.txt'), 'base\n')
+    git(hostA, 'add', '.')
+    git(hostA, 'commit', '-q', '-m', 'base')
+    git(hostA, 'push', '-q', 'origin', 'HEAD:refs/heads/main')
+    git(hostA, 'checkout', '-q', '-b', TASK_BRANCH)
+    for (const n of ['one', 'two']) {
+      writeFileSync(join(hostA, `${n}.txt`), `${n}\n`)
+      git(hostA, 'add', '.')
+      git(hostA, 'commit', '-q', '-m', n)
+    }
+    git(hostA, 'push', '-q', 'origin', `HEAD:refs/heads/${TASK_BRANCH}`)
+    const taskHead = git(hostA, 'rev-parse', 'HEAD')
+    git(root, 'clone', '--quiet', remote, hostB)
+    return { remote, hostA, hostB, taskHead }
+  }
+
+  async function inHost<T>(
+    dir: string,
+    run: (
+      fn: typeof import('@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js').createTaskWorktree
+    ) => T
+  ): Promise<T> {
+    const { createTaskWorktree } = await import(
+      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
+    )
+    const previous = process.cwd()
+    process.chdir(dir)
+    try {
+      return run(createTaskWorktree)
+    } finally {
+      process.chdir(previous)
+    }
+  }
+
+  it('starts the worktree at the remote task head and keeps its commits, never pushing a replacement', async () => {
+    const { remote, hostB, taskHead } = twoHosts()
+    await inHost(hostB, (create) => create(TASK_BRANCH))
+    expect(git(join(hostB, '.worktrees', TASK_BRANCH), 'rev-parse', 'HEAD')).toBe(taskHead)
+    expect(git(remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(taskHead)
+    expect(git(join(hostB, '.worktrees', TASK_BRANCH), 'rev-parse', '--abbrev-ref', '@{u}')).toBe(
+      `origin/${TASK_BRANCH}`
+    )
+  })
+
+  it('a new task with no remote branch starts from the fetched default branch and creates the remote branch there', async () => {
+    const { remote, hostB } = twoHosts()
+    git(remote, 'branch', '-D', TASK_BRANCH)
+    const main = git(remote, 'rev-parse', 'refs/heads/main')
+    await inHost(hostB, (create) => create(TASK_BRANCH))
+    expect(git(join(hostB, '.worktrees', TASK_BRANCH), 'rev-parse', 'HEAD')).toBe(main)
+    expect(git(remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(main)
+  })
+
+  it('refuses a local branch at another head, leaving the remote task branch untouched', async () => {
+    const { remote, hostB, taskHead } = twoHosts()
+    git(hostB, 'branch', TASK_BRANCH, 'origin/main')
+    await expect(inHost(hostB, (create) => create(TASK_BRANCH))).rejects.toThrow(/reconcile them/)
+    expect(git(remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(taskHead)
+  })
+
+  it('refuses when the remote cannot be read, creating nothing', async () => {
+    const { remote, hostB } = twoHosts()
+    rmSync(remote, { recursive: true, force: true })
+    await expect(inHost(hostB, (create) => create(TASK_BRANCH))).rejects.toThrow()
+    expect(existsSync(join(hostB, '.worktrees', TASK_BRANCH))).toBe(false)
   })
 })

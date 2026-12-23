@@ -32,10 +32,7 @@ import { CONFIDENCE_REASON_MAX_LENGTH } from '@harness/kernel/log/schema'
 import {
   BLOCKER_KINDS,
   DEVELOPER_TURN_RESULT_SCHEMA_VERSION,
-  type DeveloperTurnResult,
-  type DeveloperTurnSchemaContext,
-  parseDeveloperTurnResult,
-  semanticErrors
+  type DeveloperTurnResult
 } from '@harness/workflow/executing/developer/developer-turn-result.js'
 import { runPath } from '@harness/kernel/run-paths.js'
 import { decideStop } from './stop-decision.js'
@@ -225,87 +222,6 @@ export function isControlCharacter(char: string): boolean {
   return code <= 0x1f || code === 0x7f
 }
 
-/** The longest `reportedChecks[].command` the controller accepts — a command line, not a log. */
-export const REPORTED_CHECK_COMMAND_MAX_LENGTH = 300
-
-/** What the controller judges one result against — every field the driver's own, none the agent's. */
-export type TurnResultControllerContext = {
-  round: number
-  /** Every finding id this round's handoff carried — `addressedFindingIds` may name only these. */
-  knownFindingIds: readonly string[]
-  /** This dispatch handed the Developer findings to answer, so a `completed` result must name at least one. */
-  requireAddressedFindings: boolean
-  documentation: DeliveredDocumentation
-}
-
-export type ControllerVerdict = { ok: true; result: DeveloperTurnResult } | { ok: false; failures: string[] }
-
-/**
- * The controller's whole acceptance check. The adapter's value must exist and
- * match the schema; then the schema module's semantic rules run against this
- * turn's context, and the round, handoff and documentation rules below run on
- * top. Only `ok: true` is ever recorded as accepted.
- */
-export function judgeTurnOutput(
-  output: DeveloperTurnOutput | undefined,
-  context: TurnResultControllerContext
-): ControllerVerdict {
-  if (output === undefined || output.adapter === null) {
-    return {
-      ok: false,
-      failures: ['turnResult: this dispatch requested no native structured output, so it delivered no turn result']
-    }
-  }
-  if (output.event === null) {
-    return { ok: false, failures: ['turnResult: the turn ended without a structured result'] }
-  }
-  const required = context.documentation.sources
-  const shaped = parseDeveloperTurnResult(output.raw, {
-    knownFindingIds: context.knownFindingIds,
-    requiredSources: required
-  })
-  if (!shaped.ok) return { ok: false, failures: shaped.errors }
-  const result = shaped.result
-  const failures = semanticErrors(result, {
-    knownFindingIds: context.knownFindingIds,
-    requiredSources: required,
-    permissibleDecisions: PERMISSIBLE_RULING_DECISIONS
-  })
-  if (result.status === 'completed') {
-    if (context.round === 1 && result.addressedFindingIds.length > 0) {
-      failures.push('addressedFindingIds: must be empty in round 1 — no review has handed over findings yet')
-    }
-    if (context.requireAddressedFindings && result.addressedFindingIds.length === 0) {
-      failures.push('addressedFindingIds: required — name the finding ids from this handoff that this turn addressed')
-    }
-    // The driver posts these commands in a comment under its own identity, so
-    // one must stay a single plain line: a newline or control character could
-    // break out of its code span and forge gate grammar in a trusted comment.
-    for (const check of result.reportedChecks ?? []) {
-      if ([...check.command].some(isControlCharacter)) {
-        failures.push('reportedChecks: a command must be one line, with no newline or control character')
-      } else if (check.command.length > REPORTED_CHECK_COMMAND_MAX_LENGTH) {
-        failures.push(`reportedChecks: a command must be at most ${REPORTED_CHECK_COMMAND_MAX_LENGTH} characters`)
-      }
-    }
-  }
-  const delivered = new Set(required.map(normalizeSourceIdentity))
-  const counted = new Set(context.documentation.countedReads.map(normalizeSourceIdentity))
-  for (const use of result.sourceUses ?? []) {
-    const identity = normalizeSourceIdentity(use.source)
-    if (!delivered.has(identity)) {
-      failures.push(`sourceUses: ${use.source} is not a required source of this brief`)
-    } else if (result.status === 'completed' && !counted.has(identity)) {
-      // Every required source, a repository one included: a citation counts
-      // only behind a receipt the controller recorded, never the agent's word.
-      failures.push(
-        `sourceUses: ${use.source} has no delivery receipt the controller recorded — a page counts once read with the fetch_documentation tool; a citation of a source never delivered is not accepted`
-      )
-    }
-  }
-  return failures.length > 0 ? { ok: false, failures } : { ok: true, result }
-}
-
 /**
  * The instruction every Developer dispatch carries: what the turn ends with.
  * It asks for a short explanation of the confidence figure, never for the
@@ -339,12 +255,6 @@ export function turnResultCorrectionPrompt(
       : 'This round handed over no finding ids.',
     'Report a corrected turn result as your structured output. Change, commit or publish nothing for this — it is not a new turn of work.'
   ].join('\n\n')
-}
-
-/** A rejected attempt's value as recorded: the result when it at least matched the schema, else `null`. */
-export function schemaValidTurnResult(raw: unknown, context: DeveloperTurnSchemaContext): DeveloperTurnResult | null {
-  const shaped = parseDeveloperTurnResult(raw, context)
-  return shaped.ok ? shaped.result : null
 }
 
 // --- records ----------------------------------------------------------------
@@ -411,16 +321,6 @@ export function writeTurnResultRecord(root: string, task: number, record: TurnRe
   writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
 }
 
-function acceptedCompleted(
-  records: readonly TurnResultRecord[]
-): Extract<DeveloperTurnResult, { status: 'completed' }>[] {
-  const out: Extract<DeveloperTurnResult, { status: 'completed' }>[] = []
-  for (const r of records) {
-    if (r.outcome === 'accepted' && r.result?.status === 'completed') out.push(r.result)
-  }
-  return out
-}
-
 /**
  * The round's confidence: the newest accepted result's, when it is
  * `completed`; `'absent'` otherwise — never made up. The explanation is cut
@@ -432,29 +332,6 @@ export function confidenceFromRecords(records: readonly TurnResultRecord[]): Con
   if (newest?.result?.status !== 'completed') return 'absent'
   const reason = newest.result.confidenceExplanation.trim().slice(0, CONFIDENCE_REASON_MAX_LENGTH)
   return reason ? { value: newest.result.confidence, reason } : { value: newest.result.confidence }
-}
-
-/** Every finding id the round's accepted `completed` results addressed, first-cited order, once each. */
-export function addressedFindingIdsFromRecords(records: readonly TurnResultRecord[]): string[] {
-  const ids: string[] = []
-  for (const result of acceptedCompleted(records)) {
-    for (const id of result.addressedFindingIds) if (!ids.includes(id)) ids.push(id)
-  }
-  return ids
-}
-
-/** The newest accepted `completed` result's own `sourceUses` — the citations the reviewers are shown; `null` when there is none. */
-export function sourceUsesFromRecords(records: readonly TurnResultRecord[]): { source: string; use: string }[] | null {
-  const completed = acceptedCompleted(records)
-  return completed[completed.length - 1]?.sourceUses ?? null
-}
-
-/** The newest accepted `completed` result's own `reportedChecks` — agent-reported context, `[]` when none. */
-export function reportedChecksFromRecords(
-  records: readonly TurnResultRecord[]
-): { command: string; outcome: 'pass' | 'fail' }[] {
-  const completed = acceptedCompleted(records)
-  return completed[completed.length - 1]?.reportedChecks ?? []
 }
 
 // --- the typed pause --------------------------------------------------------

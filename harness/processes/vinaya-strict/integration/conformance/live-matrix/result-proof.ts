@@ -16,7 +16,7 @@
  *  - Codex: `--output-schema <file>` under `exec --json` and `exec resume --json`.
  *
  * The result is read by the production adapter readers and judged by the
- * production controller (`dev-review-loop/turn-result.ts`) — no Stop hook
+ * production controller (`validateDeveloperTurnResult`) — no Stop hook
  * takes part in accepting, rejecting or selecting it.
  *
  * The cases: a first session and a resumed one (same provider session, a fresh
@@ -47,10 +47,10 @@ import {
   type DeveloperTurnContext,
   type DeveloperTurnResult,
   developerTurnResultJsonSchema,
-  parseDeveloperTurnResult
+  parseDeveloperTurnResult,
+  validateDeveloperTurnResult
 } from '@harness/workflow/executing/developer/developer-turn-result.js'
 import {
-  judgeTurnOutput,
   PERMISSIBLE_RULING_DECISIONS,
   readClaudeTurnOutput,
   readCodexTurnOutput,
@@ -130,21 +130,12 @@ export function driverVerdict(read: TurnRead, context: DeveloperTurnContext): Dr
   if (read.event === null) return { crossed: false, reason: 'the stream carried no structured result' }
   const shaped = parseDeveloperTurnResult(read.raw, context)
   if (!shaped.ok) return { crossed: false, reason: `refused at the adapter (schema): ${shaped.errors.join('; ')}` }
-  // The production judge reads it: a round past the first (the proof's
-  // findings come from a review), and the proof's required source declared
-  // read — the proof sessions fetch nothing, so it supplies the receipt.
-  const judged = judgeTurnOutput(
-    { adapter: 'claude --json-schema', raw: read.raw, event: read.event },
-    {
-      round: 2,
-      knownFindingIds: context.knownFindingIds,
-      requireAddressedFindings: false,
-      documentation: { sources: context.requiredSources, countedReads: context.requiredSources }
-    }
-  )
+  // The production judge reads it: the shape, then the semantic rules against
+  // the proof's own findings and required source.
+  const judged = validateDeveloperTurnResult(read.raw, context)
   return judged.ok
     ? { crossed: true, result: shaped.result, accepted: true }
-    : { crossed: true, result: shaped.result, accepted: false, errors: judged.failures }
+    : { crossed: true, result: shaped.result, accepted: false, errors: judged.errors }
 }
 
 /** What a case requires of its outcome. */

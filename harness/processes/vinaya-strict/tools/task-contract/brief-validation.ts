@@ -1224,7 +1224,7 @@ export type FrozenBriefCandidate = { body: string; author: string | null }
 export type ResolvedFrozenBrief<C extends FrozenBriefCandidate> = C & { version: number; content: string }
 
 /**
- * The single resolver every reader of "the frozen brief" uses: the loop (`dev-review-loop.ts`'s
+ * The single resolver every reader of "the frozen brief" uses: the loop (the driver's
  * `fetchFrozenBrief`), the objectives reader built on top of it, and
  * `check-brief-shape.ts`'s own Issue-comment read all call this instead of
  * each independently re-deriving "which comment is the frozen brief" — a

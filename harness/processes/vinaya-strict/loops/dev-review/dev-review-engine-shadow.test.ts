@@ -6,7 +6,7 @@ import { takeDriverLock } from '../../bin/run-lifecycle'
 import { runDirectory, type Agent } from '../../bin/run-engine'
 import { shadowRecordPath, type ShadowRecord } from '../../executing/shadow'
 import { readDriverLock } from './standalone/dev-review-loop/pause-resume'
-import type { Observation } from '../../integration/conformance/unit/dev-review-current-loop-adapter'
+import type { Observation } from '../../tests/dev-review-engine-loop-adapter'
 import {
   ENGINE_SCENARIO_DRIVERS,
   ENGINE_SCENARIO_TASK,

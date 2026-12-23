@@ -8,11 +8,16 @@
  * file is the standalone loop's.
  */
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import { parse } from 'yaml'
 import { budgetMarkerStep } from '@harness/workflow/integration/artifacts'
 import {
   assertDispatchOrEscalate,
-  assessRateLimitedRed,
+  describeUsageLimitPause,
+  DispatchUsageLimit,
+  usageLimitPauseDetail,
   isRateLimitedJobLog,
   jobRateLimitReset,
   parseBudgetMarker,
@@ -35,7 +40,11 @@ import {
   rateLimitWaitMs,
   spendsInfrastructureRetry
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess'
-import type { DispatchHandle } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
+import type { DispatchHandle, UsageLimit } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
+import {
+  renderNoPushStopComment,
+  renderPauseComment
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume'
 
 function failedHandle(failureReason: DispatchHandle['failureReason']): DispatchHandle {
   return { exitCode: 1, durationMs: 1, usage: null, resumeId: null, timedOut: false, failureReason }
@@ -245,52 +254,6 @@ describe('the budget marker a failed CI job prints', () => {
   })
 })
 
-describe('assessRateLimitedRed — a red that is a rate limit and nothing else', () => {
-  const aggregate = tail(
-    'A required job did not succeed: failure',
-    'vinaya-needs: a required job ended failure',
-    marker('none')
-  )
-
-  it('every failed job rate-limited, plus an aggregate failing only on its needs, is a rate-limited red at the latest reset', () => {
-    expect(
-      assessRateLimitedRed([
-        { logTail: tail('(fail) x', marker('core', 1_760_000_100)) },
-        { logTail: tail('GraphQL: API rate limit exceeded', marker('none', 1, 1_760_000_700)) },
-        { logTail: aggregate }
-      ])
-    ).toEqual({ resetEpochSeconds: 1_760_000_700 })
-  })
-
-  it('a rate-limited job with no marker line waits the fallback', () => {
-    expect(assessRateLimitedRed([{ logTail: tail('API rate limit exceeded') }])).toEqual({ resetEpochSeconds: null })
-  })
-
-  it('any failed job that is not rate-limited makes it an ordinary red', () => {
-    expect(
-      assessRateLimitedRed([
-        { logTail: tail('(fail) x', marker('core')) },
-        { logTail: tail('(fail) y', marker('none')) }
-      ])
-    ).toBeNull()
-    expect(assessRateLimitedRed([{ logTail: tail('(fail) x', marker('core')) }, { logTail: null }])).toBeNull()
-  })
-
-  it('an aggregate alone, or no failed job at all, is no rate-limited red', () => {
-    expect(assessRateLimitedRed([{ logTail: aggregate }])).toBeNull()
-    expect(assessRateLimitedRed([])).toBeNull()
-  })
-
-  it('the echoed needs script, with no result word, does not cover a failure', () => {
-    expect(
-      assessRateLimitedRed([
-        { logTail: tail('(fail) x', marker('core')) },
-        { logTail: tail('echo "vinaya-needs: a required job ended $result"', 'boom') }
-      ])
-    ).toBeNull()
-  })
-})
-
 describe('isGitHubConnectionFailure — no response from GitHub, read from the error’s own cause', () => {
   const withStderr = (message: string, stderr: string) => Object.assign(new Error(message), { stderr })
 
@@ -442,5 +405,103 @@ describe('the outage pause detail', () => {
     expect(isForgeOutagePauseDetail(FORGE_OUTAGE_PAUSE_DETAIL)).toBe(true)
     expect(isRateLimitPauseDetail(FORGE_OUTAGE_PAUSE_DETAIL)).toBe(false)
     expect(FORGE_OUTAGE_PAUSE_DETAIL).not.toMatch(/limit/i)
+  })
+})
+
+const RATE_LIMIT_NOW_MS = 1_000_000_000_000
+const HOUR_MS = 60 * 60 * 1000
+const CODEX_LIMIT_MESSAGE =
+  "You've hit your usage limit. Upgrade to Pro (<link>), visit <link> to purchase more credits or try again at 5:55 PM."
+const limitAt = (resetAtMs: number | null): UsageLimit => ({
+  agent: 'codex',
+  message: CODEX_LIMIT_MESSAGE,
+  resetAtMs
+})
+
+describe('an agent usage limit — a stop condition with a reset, never a crash', () => {
+  it('a limited dispatch handle throws a usage-limit stop that spends no infrastructure retry', async () => {
+    const limit = limitAt(RATE_LIMIT_NOW_MS + HOUR_MS)
+    const handle: DispatchHandle = {
+      exitCode: 1,
+      durationMs: 5,
+      usage: null,
+      resumeId: null,
+      timedOut: false,
+      failureReason: 'usage-limit',
+      usageLimit: limit
+    }
+    const err = await assertDispatchOrEscalate(handle, 'codex', true, true, 'the developer').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(DispatchUsageLimit)
+    expect(spendsInfrastructureRetry(err)).toBe(false)
+    expect(spendsInfrastructureRetry(new Error('boom'))).toBe(true)
+  })
+
+  it('the pause detail names the agent, the limit, the local reset and whether it resumes by itself', () => {
+    const near = usageLimitPauseDetail(limitAt(RATE_LIMIT_NOW_MS + HOUR_MS), RATE_LIMIT_NOW_MS)
+    expect(near).toContain("codex's usage limit was reached")
+    expect(near).toContain(new Date(RATE_LIMIT_NOW_MS + HOUR_MS).toISOString())
+    expect(near).toContain('resumes by itself after the reset')
+    expect(near).toContain(CODEX_LIMIT_MESSAGE)
+    const far = usageLimitPauseDetail(limitAt(RATE_LIMIT_NOW_MS + 7 * HOUR_MS), RATE_LIMIT_NOW_MS)
+    expect(far).toContain('does not resume by itself')
+    expect(usageLimitPauseDetail(limitAt(null), RATE_LIMIT_NOW_MS)).toContain('no reset time was given')
+    expect(describeUsageLimitPause(near)).toMatch(
+      /^usage limit \(codex\), resets \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(UTC[+-]\d{2}:\d{2}\)$/
+    )
+    expect(describeUsageLimitPause(usageLimitPauseDetail(limitAt(null), 0))).toBe(
+      'usage limit (codex), no reset time given'
+    )
+  })
+
+  it('both pause comments, on the pull request and on the Issue, ask for no ruling and name the continuing command', () => {
+    const detail = usageLimitPauseDetail(limitAt(RATE_LIMIT_NOW_MS + HOUR_MS), RATE_LIMIT_NOW_MS)
+    const onPr = renderPauseComment(7, 'infrastructure', detail, { agent: 'codex' }, 1184)
+    expect(onPr).toContain('usage limit was reached')
+    expect(onPr).toContain('No Principal ruling is needed')
+    expect(onPr).toContain('vinaya task run --issue 1184 --agent codex --runner vinaya-engine')
+    const onIssue = renderNoPushStopComment(1184, 'task/issue-1184', 'infrastructure', detail, { agent: 'codex' })
+    expect(onIssue).toContain('usage limit was reached')
+    expect(onIssue).toContain('No Principal ruling is needed')
+    expect(onIssue).toContain('--agent codex')
+  })
+})
+
+describe('every CI job ends with the failure-only budget step', () => {
+  const ROOT = join(import.meta.dir, '..', '..', '..', '..', '..', '..', '..')
+  const STEP = "Report this job's GitHub token budget"
+  // The temporary limits step may follow the budget step; it is judged by its own test.
+  const LIMITS_STEP = "Print the limits of this job's GitHub reads"
+  for (const file of [
+    'ci.yml',
+    'vinaya-checks.yml',
+    'vinaya-body-checks.yml',
+    'vinaya-review.yml',
+    'vinaya-review-verdict.yml',
+    'vinaya-archivist.yml'
+  ]) {
+    it(`${file}: every job's last step runs only on failure and never fails the job again`, () => {
+      const workflow = parse(readFileSync(join(ROOT, '.github', 'workflows', file), 'utf8')) as {
+        jobs: Record<
+          string,
+          { steps: Array<{ name?: string; if?: string; run?: string; env?: Record<string, string> }> }
+        >
+      }
+      for (const [job, { steps }] of Object.entries(workflow.jobs)) {
+        const budgetSteps = steps.filter((step) => step.name !== LIMITS_STEP)
+        const last = budgetSteps[budgetSteps.length - 1]!
+        expect(`${job}: ${last.name}`).toBe(`${job}: ${STEP}`)
+        expect(last.if).toBe('failure()')
+        expect(last.run).toContain('gh api rate_limit')
+        expect(last.run?.trimEnd().endsWith('|| true')).toBe(true)
+        // The one job that holds no forge credential by design reads no budget.
+        if (!(file === 'ci.yml' && job === 'test-cli-config-anchor'))
+          expect(last.env?.GH_TOKEN).toBe('${{ secrets.GITHUB_TOKEN }}')
+      }
+    })
+  }
+
+  it("ci.yml's aggregate job names an upstream failure on its own line", () => {
+    const text = readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')
+    expect(text).toContain('echo "vinaya-needs: a required job ended $result"')
   })
 })

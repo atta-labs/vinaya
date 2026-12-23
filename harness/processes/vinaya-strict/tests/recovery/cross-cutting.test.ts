@@ -1,5 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { describe, expect, test } from 'bun:test'
+import { existsSync, readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
@@ -11,12 +11,6 @@ import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { checkpointFile, createWorld, expectCleanRun, leg, TASK, threadOf } from './engine-recovery-world'
 import { readEffectiveResumedState, readExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
-import {
-  cleanupWorlds,
-  makeInProcessDeps,
-  makeWorld,
-  runLoopInProcess
-} from '../standalone/lib/dev-review-loop-harness'
 import { ALL_RUNNERS, ENGINE_RUNNERS } from './runners'
 
 // Recovery cases that cross launch, checkpoint, broker and test-storage boundaries.
@@ -171,53 +165,5 @@ describe.each(ALL_RUNNERS)('%s test storage', () => {
       expect(existsSync(result.dir)).toBe(false)
       expect(existsSync(makeFixtureDir(live, 'next-run-'))).toBe(true)
     }
-  })
-})
-
-describe.each(['standalone'] as const)('%s launch recovery', () => {
-  afterAll(cleanupWorlds)
-  test('a Developer launch that ended before binding its session dispatches fresh', async () => {
-    const world = makeWorld({ developerPushed: true, gate: 'red' })
-    const sessions = join(world.runtimeDir, 'tasks-execution', String(world.task), 'sessions')
-    mkdirSync(sessions, { recursive: true })
-    writeFileSync(
-      join(sessions, 'developer-claude.json'),
-      JSON.stringify({
-        runId: 'unbound-attempt',
-        role: 'developer',
-        agent: 'claude',
-        repo: { owner: 'owner', repo: 'repo' },
-        task: world.task,
-        pr: null,
-        round: 1,
-        attempt: 1,
-        effectId: 'unbound-developer',
-        dispatcherPid: 0,
-        childPid: null,
-        childStartedAt: null,
-        childCommand: null,
-        host: hostname(),
-        startedAt: '2026-01-01T00:00:00Z',
-        status: 'interrupted',
-        resumeId: null,
-        boundAt: null,
-        finishedAt: '2026-01-01T00:00:01Z',
-        failureReason: 'unbound'
-      })
-    )
-    const base = makeInProcessDeps(world)
-    const resumes: Array<string | undefined> = []
-    const result = await runLoopInProcess(world, undefined, {
-      dispatchRole: async (role, agent, prompt, opts) => {
-        if (role === 'developer') {
-          resumes.push(opts.resumeId)
-          world.gate = 'green'
-        }
-        return base.dispatchRole!(role, agent, prompt, opts)
-      }
-    })
-    expect(result.finalDecision.type).toBe('publish')
-    expect(resumes).toEqual([undefined])
-    expect(readFileSync(loopLogPathFor(null, world.task, world.runtimeDir), 'utf8')).toContain('launch_ended_unbound:')
   })
 })

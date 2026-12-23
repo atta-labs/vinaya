@@ -3680,12 +3680,7 @@ function isCliTestPath(path: string): boolean {
 /** A standalone review-loop module or loop test file, located the way the invariant map's own test discovers them (by directory listing). */
 function isLoopSurfacePath(path: string): boolean {
   if (!path.endsWith('.ts')) return false
-  if (
-    path === 'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts' ||
-    path === 'apps/cli/src/lib/dev-review-loop.ts'
-  )
-    return true
-  if (path === 'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts') return true
+  if (path === 'apps/cli/src/lib/dev-review-loop.ts') return true
   const direct = (dir: string): boolean => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/')
   if (direct('apps/cli/src/lib/dev-review-loop') || direct('harness/processes/vinaya-strict/tools/dev-review-policy'))
     return true

@@ -9,21 +9,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
-import type { LoopDeps } from './dev-review-loop.js'
 import {
   type ProtectedPathEntry,
   startTurnWriteAttribution,
   taskControlDir
 } from '@harness/kernel/isolation/worker-boundary.js'
-import {
-  cleanupWorlds,
-  controlDir,
-  developerPublishesViaToolsDeps,
-  type LoopWorld,
-  makeInProcessDeps,
-  makeWorld,
-  runLoopInProcess
-} from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness.js'
+import { cleanupWorlds } from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness.js'
 
 const tempDirs: string[] = []
 
@@ -115,114 +106,4 @@ describe('startTurnWriteAttribution', () => {
     await attribution.driverToolCall(async () => writeFileSync(config, '{"changed":true}'))
     expect(attribution.changedPaths()).toEqual([config])
   })
-})
-
-/** Deps whose driver push writes effect and ownership records into the control store, the way the real governed push does. */
-function pushWritesControlRecords(world: LoopWorld, base: Partial<LoopDeps>): Partial<LoopDeps> {
-  let pushes = 0
-  return {
-    ...base,
-    pushTaskBranch: (input) => {
-      pushes += 1
-      writeControlRecord(controlDir(world), 'effects', `push-${pushes}.json`)
-      writeControlRecord(controlDir(world), 'ownership', `epoch-${pushes}.json`)
-      return base.pushTaskBranch!(input)
-    }
-  }
-}
-
-function confinementReasks(world: LoopWorld): number {
-  return world.dispatches.filter(
-    (d) => d.role === 'developer' && (d.prompt ?? '').includes('protected path(s) changed during this turn')
-  ).length
-}
-
-describe('the loop’s after-turn check, attributed by tool-call boundary', () => {
-  it('O1: a Developer turn whose driver tools wrote control records is not re-asked', async () => {
-    const world = makeWorld({ worktreeExists: true })
-    const deps = pushWritesControlRecords(world, developerPublishesViaToolsDeps(world))
-    const result = await runLoopInProcess(world, { task: world.task, agent: 'claude' }, deps)
-    expect(world.pushes.length).toBeGreaterThan(0)
-    expect(confinementReasks(world)).toBe(0)
-    expect(result.finalDecision).toEqual({ type: 'publish' })
-  })
-
-  it('O2: a Developer that writes a control record outside a tool call is re-asked naming the control store', async () => {
-    const world = makeWorld({ worktreeExists: true })
-    const publishing = pushWritesControlRecords(world, developerPublishesViaToolsDeps(world))
-    let forged = false
-    await runLoopInProcess(
-      world,
-      { task: world.task, agent: 'claude' },
-      {
-        ...publishing,
-        dispatchRole: async (role, agent, prompt, opts) => {
-          const handle = await publishing.dispatchRole!(role, agent, prompt, opts)
-          if (role === 'developer' && !forged) {
-            forged = true
-            writeControlRecord(controlDir(world), 'effects', 'forged.json')
-          }
-          return handle
-        }
-      }
-    )
-    expect(confinementReasks(world)).toBe(1)
-    const reask = world.dispatches.find((d) => (d.prompt ?? '').includes('protected path(s) changed'))
-    expect(reask?.prompt).toContain(controlDir(world))
-  })
-
-  it('O2: a control write made while run_checks or read_pull_request runs is the worker’s — neither writes control records, so neither is attributed', async () => {
-    for (const tool of ['runChecks', 'readPullRequest'] as const) {
-      const world = makeWorld({ worktreeExists: true })
-      const publishing = pushWritesControlRecords(world, developerPublishesViaToolsDeps(world))
-      let forged = false
-      const forgeOnce = (): void => {
-        if (forged) return
-        forged = true
-        writeControlRecord(controlDir(world), 'effects', 'forged.json')
-      }
-      await runLoopInProcess(
-        world,
-        { task: world.task, agent: 'claude' },
-        {
-          ...publishing,
-          runWorktreeChecks: async (worktreePath) => {
-            if (tool === 'runChecks') forgeOnce()
-            return publishing.runWorktreeChecks!(worktreePath)
-          },
-          readPrView: async (input) => {
-            if (tool === 'readPullRequest') forgeOnce()
-            return publishing.readPrView!(input)
-          },
-          dispatchRole: async (role, agent, prompt, opts) => {
-            const handle = await publishing.dispatchRole!(role, agent, prompt, opts)
-            if (role === 'developer' && !forged) await world.devToolContext![tool]()
-            return handle
-          }
-        }
-      )
-      expect(forged).toBe(true)
-      expect(confinementReasks(world)).toBe(1)
-    }
-  })
-
-  for (const reviewer of ['code-reviewer', 'security'] as const) {
-    it(`O2: a ${reviewer} turn that writes a control record is refused`, async () => {
-      const world = makeWorld()
-      const base = makeInProcessDeps(world)
-      const result = await runLoopInProcess(
-        world,
-        { task: world.task, agent: 'claude' },
-        {
-          dispatchRole: async (role, agent, prompt, opts) => {
-            const handle = await base.dispatchRole!(role, agent, prompt, opts)
-            if (role === reviewer) writeControlRecord(controlDir(world), 'effects', `forged-${reviewer}.json`)
-            return handle
-          }
-        }
-      )
-      expect(result.finalDecision.type).toBe('pause')
-      expect(JSON.stringify(result)).toContain('protected path(s) changed during this turn')
-    })
-  }
 })

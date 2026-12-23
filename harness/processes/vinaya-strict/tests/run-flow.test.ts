@@ -24,7 +24,7 @@ import { publishRound } from '../loops/dev-review/standalone/dev-review-loop/pub
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import { enforcementControlsActive } from '@harness/kernel/gates/enforcement-controls'
 import { probeAgentSandbox } from '@harness/kernel/adapters/agents/sandbox-probe'
-import { handoffFindings } from '../loops/dev-review/standalone/dev-review-loop'
+import { handoffFindings } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
 import { runCliChecks } from '@harness/kernel/gates/checks/run-checks'
 import { validateDeveloperTurnResult } from '../executing/developer/developer-turn-result'
 import { classifyReviewOutcome } from '../executing/code-reviewer/review-result'

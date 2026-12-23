@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   consequentialFindings,
@@ -13,7 +13,7 @@ import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/
 import { defaultControlStoreDeps, readManifest } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { DispatchHandle } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
 import type { CompletedReview, ReviewResult } from '@harness/workflow/executing/code-reviewer/review-result'
-import { defaultRunSecurityScanSubprocess } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
+import { defaultRunSecurityScanSubprocess } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/git-defaults'
 import {
   AGENT_CONFIG_GLOBS,
   buildManifestRecord,
@@ -37,7 +37,6 @@ import {
   relocateStagedPrBodyFinding,
   persistManifestRecord,
   renderReviewerDispatchPrompt,
-  renderReviewerPrompt,
   ReviewerResultRejected,
   roleDoctrinePieces,
   SECURITY_SCAN_OUTPUT_MAX_CHARS,
@@ -48,17 +47,6 @@ import {
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { renderRoundTestsSection, type RecordedRoundTests } from '@harness/workflow/executing/actions'
 import { reviewerCandidateInputPaths } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
-import type { LoopDeps } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
-import {
-  cleanupWorlds,
-  makeInProcessDeps,
-  makeWorld,
-  roundDir,
-  runDriverLoopInProcess,
-  taskRunDir,
-  type LoopWorld,
-  type RoleOutcome
-} from '../dev-review-loop-harness'
 import type {
   ReviewerPromptFacts,
   ReviewerPromptPiece,
@@ -306,7 +294,7 @@ describe('buildManifestRecord / persistManifestRecord — the parent-built store
 
 // --- the banned-framing lint reads driver text only (#736, O1/O2) ----------
 
-describe('renderReviewerPrompt — the banned-framing lint checks only the text the driver writes', () => {
+describe('the reviewer prompt — the banned-framing lint checks only the text the driver writes', () => {
   const MANIFEST: ReviewInputManifest = {
     headSha: 'a'.repeat(40),
     baseSha: 'e'.repeat(40),
@@ -401,29 +389,6 @@ describe('renderReviewerPrompt — the banned-framing lint checks only the text 
   it('never lets two fixed strings either side of a held-out fact read as one banned phrase', () => {
     const split: ReviewerPromptPiece[] = [{ driver: 'the developer ' }, { fact: 'O1' }, { driver: 'says' }]
     expect(lintReviewerPrompt(driverAuthoredPromptText(split))).toEqual([])
-  })
-
-  it('renders the same prompt text it always did — labels, blank lines and ruling numbering unchanged', () => {
-    expect(renderReviewerPrompt({ ...FACTS, rulings: ['First ruling.', 'Second ruling.'] })).toBe(
-      [
-        'OBJECTIVES:',
-        'O1. Do the thing.',
-        '',
-        'RULINGS ON THIS PR:',
-        '1. First ruling.',
-        '2. Second ruling.',
-        '',
-        `HEAD: ${'a'.repeat(40)}`,
-        'CI: green',
-        `BRIEF REVISION: ${'f'.repeat(40)}`
-      ].join('\n')
-    )
-  })
-
-  it("keeps the driver's own fallbacks for a task with no objectives and no rulings", () => {
-    const rendered = renderReviewerPrompt({ ...FACTS, objectives: '   ', resolvedObjectives: [] })
-    expect(rendered).toContain('OBJECTIVES:\n(none found on the Issue)')
-    expect(rendered).toContain('RULINGS ON THIS PR:\n(none)')
   })
 })
 
@@ -1413,97 +1378,5 @@ describe('defaultRunSecurityScanSubprocess — the real runner isolates the scan
       else process.env.GITHUB_TOKEN = priorGithub
       rmSync(target, { recursive: true, force: true })
     }
-  })
-})
-
-// --- a reviewer-phase pause waits for, and keeps, the sibling reviewer's result ---
-
-describe('devReviewLoop — a confinement pause raised while the sibling reviewer is still running', () => {
-  afterEach(cleanupWorlds)
-
-  const REQUEST_CHANGES_REVIEWER: RoleOutcome = {
-    findings: 'BLOCKER|apps/cli/src/lib/x.ts:12|the sibling reviewer finding',
-    report: 'BRIEF_CONFORMANCE: yes\nSPEC_CONFORMANCE: yes\nSCOPE: small\nTESTS: pass\nDOCS: n/a\n',
-    objectives: 'O1|MET|done.\n',
-    sessionId: 'rev-session-sibling'
-  }
-
-  /**
-   * Finish order is controlled, never timed: the security reviewer's first
-   * turn prints a credential shape and returns; the code reviewer's first turn does not finish until the
-   * security turn has returned and the event loop has turned once more —
-   * by then the security role's after-turn check has already thrown. The
-   * resumed run's reviewer turns are clean.
-   */
-  function siblingStillRunningDeps(world: LoopWorld): {
-    deps: Partial<LoopDeps>
-    order: string[]
-  } {
-    const base = makeInProcessDeps(world)
-    const order: string[] = []
-    let securityReturned: () => void = () => {}
-    const securityHasReturned = new Promise<void>((resolve) => {
-      securityReturned = resolve
-    })
-    const calls: Record<string, number> = {}
-    const dispatchRole: LoopDeps['dispatchRole'] = async (role, agent, prompt, opts) => {
-      calls[role] = (calls[role] ?? 0) + 1
-      if (role === 'security' && calls[role] === 1) {
-        const result = await base.dispatchRole!(role, agent, prompt, opts)
-        // A credential shape in this turn's own raw output trips only this
-        // role's check — a protected-path write would trip the sibling too.
-        const tee = join(taskRunDir(world), 'output', `${result.effectId}.log`)
-        mkdirSync(dirname(tee), { recursive: true })
-        writeFileSync(tee, `printed ${['ghp', 'a'.repeat(36)].join('_')}\n`, 'utf8')
-        order.push('security-returned')
-        securityReturned()
-        return result
-      }
-      if (role === 'code-reviewer' && calls[role] === 1) {
-        await securityHasReturned
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        world.roleOutcomes[opts.round ?? 1] = {
-          ...world.roleOutcomes[opts.round ?? 1],
-          reviewer: REQUEST_CHANGES_REVIEWER
-        }
-        const result = await base.dispatchRole!(role, agent, prompt, opts)
-        order.push('reviewer-finished')
-        return result
-      }
-      // The resumed run's reviews are clean. Structured reviewer results
-      // carry no reviewer-authored finding ids, so there is no resend.
-      if (role === 'code-reviewer' && calls[role] > 1) delete world.roleOutcomes[opts.round ?? 1]?.reviewer
-      order.push(`${role}-dispatched`)
-      return base.dispatchRole!(role, agent, prompt, opts)
-    }
-    return { deps: { dispatchRole }, order }
-  }
-
-  it('waits for the sibling, keeps its findings, and the automatic infrastructure resume reviews the same head — never a Developer turn', async () => {
-    const world = makeWorld()
-    const { deps, order } = siblingStillRunningDeps(world)
-
-    const result = await runDriverLoopInProcess(world, { task: world.task, agent: 'claude' }, deps)
-
-    // The round waited: the sibling finished after the security failure and
-    // before the pause; the resume then dispatched only the two reviewers.
-    expect(order).toEqual([
-      'developer-dispatched',
-      'security-returned',
-      'reviewer-finished',
-      // the resumed run: a fresh review of the same head
-      'code-reviewer-dispatched',
-      'security-dispatched'
-    ])
-    expect(world.dispatchCountByRole.developer).toBe(1)
-    expect(world.dispatches.filter((d) => d.role !== 'developer').every((d) => d.round === 1)).toBe(true)
-    expect(result.finalDecision.type).toBe('publish')
-
-    // The pause named the security violation; the sibling's verdict is kept.
-    const pause = world.postedComments.find((c) => c.marker === '<!-- vinaya:loop:paused:infrastructure -->')
-    expect(pause?.body).toContain("security's turn failed the after-turn confinement check")
-    const kept = readFileSync(join(roundDir(world, 1), 'reviewer-kept-on-pause.md'), 'utf8')
-    expect(kept).toContain('the sibling reviewer finding')
-    expect(kept).toMatch(/REQUEST CHANGES/)
   })
 })

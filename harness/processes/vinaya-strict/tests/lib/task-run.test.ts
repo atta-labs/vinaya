@@ -11,8 +11,7 @@
  * `assembleAndRenderBrief`/`postMarkedComment`/`resolveDispatchRole` rather
  * than hitting a real forge).
  *
- * A genuine end-to-end CLI-subprocess proof (mirroring
- * `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-test-support.ts`'s fake-`claude`/fake-`gh`
+ * A genuine end-to-end CLI-subprocess proof (a fake-`claude`/fake-`gh`
  * fixture) is not reachable for the fresh-task path here: `prepareTask`
  * always renders first (its own doc comment), and that render
  * (`assembleAndRenderBrief` -> `createForgeSource`/`fetchOpenIssuesByLabel`)

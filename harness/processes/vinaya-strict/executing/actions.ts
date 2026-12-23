@@ -2285,7 +2285,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     if (correcting) {
       const rejection = new DeveloperTurnResultPause(
         'rejected',
-        // Worded as the standalone loop words it: the rejected turn and its one correction.
+        // Names the rejected turn and its one correction.
         `the Developer's turn result was rejected twice in round ${round} (attempt 1: ${(answered.failures ?? []).join('; ')}; attempt 2: ${judged.failures.join('; ')})`
       )
       return pause(rejection.pauseReason, rejection.reasonCode, rejection.message, rejection)
@@ -2795,7 +2795,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
   return out(FORWARD, 'hold', { type: 'hold' })
 }
 
-/** Why a moved review input paused the round, worded as the standalone loop words each. */
+/** Why a moved review input paused the round, one wording per input. */
 function inputsChangedDetail(
   task: TaskInput,
   reason: PauseReason,

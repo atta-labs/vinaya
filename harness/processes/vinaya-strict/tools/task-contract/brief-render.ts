@@ -709,7 +709,7 @@ function renderSection4(facts: BriefFacts): string {
 /**
  * O2 : Step 0 runs as-written from the Developer's own working directory,
  * which IS the task worktree the driver created — it neither creates nor even
- * ENTERS one. The driver (`dev-review-loop.ts`'s `createTaskWorktree`) creates
+ * ENTERS one. The driver (`createTaskWorktree`) creates
  * `.worktrees/<branch>` and pushes the branch to the remote, FROM that
  * worktree, before the first Developer dispatch ever runs — outside any
  * sandbox, so neither vendor's own filesystem confinement (which denies
@@ -725,7 +725,7 @@ function renderSection5(facts: BriefFacts): string {
   // Never names the shipped check's or the authoring repository's own
   // fuller derivation as a literal command the Developer runs — the driver
   // runs both itself, from its own unsandboxed process, and stages the
-  // result (`dev-review-loop.ts`'s `dispatchDeveloperOnce`); naming the
+  // result (the Engine's Developer dispatch); naming the
   // invocation here would read as an instruction to re-run it inside the
   // Developer's own sandbox, where either script's own `gh` call fails
   // (`isolation.md` §4a).
