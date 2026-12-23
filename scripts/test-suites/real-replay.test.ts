@@ -2,7 +2,7 @@
  * The chain on this repository's own history: five real changes, each replayed as a new commit on top of the commit
  * the committed read record was taken at (`fixtures/read-record-350fe961d.json.gz`, the default branch's
  * `Record test reads (Linux)` artifact of that commit), through `loadSelectionInputs` and `selectTests` with the
- * Linux platform. Each case pins the selected set (`fixtures/real-replay-pins.json`), pins the static selection's
+ * Linux platform. Each case pins the selected set (`fixtures/real-replay-pins.json.gz`, whose lists name the folders of the recorded commit, some of which have since moved), pins the static selection's
  * count of the same change, and gets the same set from the local push caller and the CI caller.
  *
  * Every one of the five changes is an ancestor of the record's commit, so its diff is already part of that commit.
@@ -27,37 +27,9 @@ const REPO_ROOT = join(import.meta.dir, '../..')
 const RECORD = JSON.parse(
   gunzipSync(readFileSync(join(import.meta.dir, 'fixtures/read-record-350fe961d.json.gz'))).toString('utf8')
 ) as ReadRecord
-const PINS = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/real-replay-pins.json'), 'utf8')) as Record<
-  string,
-  { selected: string[]; staticCount: number }
->
-/**
- * The committed record is of a commit that kept the driver modules and their tests in folders since renamed, so the
- * replayed selection names them by their old folders. The pins name them by the folders the checkout holds now: each
- * replayed path is read through this table before it is compared.
- */
-const OLD_FOLDER = 'standalone'
-const PROCESS = 'harness/processes/vinaya-strict'
-const RENAMED_FOLDERS: readonly (readonly [string, string])[] = [
-  [`${PROCESS}/loops/dev-review/${OLD_FOLDER}/dev-review-loop/`, `${PROCESS}/loops/dev-review/driver/`],
-  [`${PROCESS}/loops/dev-review/${OLD_FOLDER}/bin/`, `${PROCESS}/loops/dev-review/driver/bin/`],
-  [
-    `${PROCESS}/loops/dev-review/${OLD_FOLDER}/after-turn-attribution.test.ts`,
-    `${PROCESS}/tests/driver/after-turn-attribution.test.ts`
-  ],
-  [`${PROCESS}/tests/${OLD_FOLDER}/lib/dev-review-loop/`, `${PROCESS}/tests/driver/`],
-  [`${PROCESS}/tests/${OLD_FOLDER}/lib/`, `${PROCESS}/tests/driver/`],
-  [`${PROCESS}/tests/${OLD_FOLDER}/conformance/`, `${PROCESS}/tests/driver/`]
-]
-function asRenamed(paths: string[]): string[] {
-  return paths
-    .map((path) => {
-      for (const [from, to] of RENAMED_FOLDERS) if (path.startsWith(from)) return `${to}${path.slice(from.length)}`
-      return path
-    })
-    .sort()
-}
-
+const PINS = JSON.parse(
+  gunzipSync(readFileSync(join(import.meta.dir, 'fixtures/real-replay-pins.json.gz'))).toString('utf8')
+) as Record<string, { selected: string[]; staticCount: number }>
 const CHANGES = ['ccaf6e717', 'c943bc67f', '30fb6efbc', '4044a489f', '3aca29afb'] as const
 const reach = () => ({ record: RECORD, reason: 'the committed default-branch record of 350fe961d' })
 
@@ -180,11 +152,11 @@ describe('five real changes replayed onto the record’s commit', () => {
         reach,
         platform: 'linux'
       })
-      const selected = asRenamed(plannedTests(selectTests(input)))
+      const selected = plannedTests(selectTests(input))
       const pin = PINS[change] as { selected: string[]; staticCount: number }
       expect(selected).toEqual(pin.selected)
       // The static selection of the same change: what the plan would be with no record.
       expect(plannedTests(selectTests({ ...input, records: null })).length).toBe(pin.staticCount)
-      expect(asRenamed(pushPlanned(head))).toEqual(selected)
+      expect(pushPlanned(head)).toEqual(selected)
     }, 120_000)
 })

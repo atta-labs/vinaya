@@ -267,7 +267,7 @@
       "kind": "fixture",
       "paths": [
         "scripts/test-suites/fixtures/read-record-350fe961d.json.gz",
-        "scripts/test-suites/fixtures/real-replay-pins.json"
+        "scripts/test-suites/fixtures/real-replay-pins.json.gz"
       ],
       "readers": [
         {
