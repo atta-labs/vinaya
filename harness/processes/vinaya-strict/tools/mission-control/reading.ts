@@ -122,7 +122,9 @@ function whoAndCommand(task: TaskPicture, state: TaskState): { whoActs: string; 
     case 'closed':
       return { whoActs: NO_ONE, command: null }
     case 'presumed_dead':
-      return { whoActs: PRINCIPAL, command: pr === null ? null : `vinaya dev-review-loop --resume ${pr}` }
+      // The Log holds no agent or branch to build the Engine's continue command from; `vinaya task status` reads
+      // the task's own run and prints that exact command.
+      return { whoActs: PRINCIPAL, command: pr === null ? null : 'vinaya task status' }
     default:
       return { whoActs: PRINCIPAL, command: pr === null ? null : `vinaya pr rule ${pr} --file <ruling.md>` }
   }
