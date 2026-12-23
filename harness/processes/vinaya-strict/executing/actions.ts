@@ -885,6 +885,21 @@ function refuseThrough(
   return { exitCode: 1, stdout: request.detail, refused: true }
 }
 
+/**
+ * The worktree's head, or its merge base with main, alone: what a Log line names, without the diff `worktreeStats`
+ * also reads. Unknown when git cannot say.
+ */
+export function worktreeCommit(worktreePath: string, which: 'head' | 'baseHead'): string {
+  const git = (...args: string[]) =>
+    runGit(worktreePath, args, () => execFileSync('git', args, { cwd: worktreePath, encoding: 'utf8' }).trim())
+  try {
+    const head = git('rev-parse', 'HEAD')
+    return which === 'head' ? head : git('merge-base', 'origin/main', head)
+  } catch {
+    return 'unknown'
+  }
+}
+
 /** The round's statistics at the worktree's head against its merge base with main; unknown values when git cannot say. */
 export function worktreeStats(worktreePath: string, wallMs: number): RoundStats {
   // Through the round's git read memo: every Log line reads the head and its base, so a round asks them often.
