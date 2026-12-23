@@ -132,6 +132,24 @@ describe('the full schedule of this repository', () => {
     expect(build).toContain('scripts/package-compat/package-compat.test.ts')
   })
 
+  test('a job that checks out the whole history never cuts it with a depth-limited fetch', () => {
+    const workflow = parse(readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
+      jobs: Record<string, { steps?: { uses?: string; run?: string; with?: Record<string, unknown> }[] }>
+    }
+    const whole = Object.entries(workflow.jobs).filter(([, job]) =>
+      job.steps?.some((s) => s.uses?.startsWith('actions/checkout@') && s.with?.['fetch-depth'] === 0)
+    )
+    const fetches = whole.flatMap(([name, job]) =>
+      (job.steps ?? [])
+        .flatMap((s) => (s.run ?? '').split('\n'))
+        .filter((line) => /\bgit fetch\b/.test(line))
+        .map((line) => `${name}: ${line.trim()}`)
+    )
+    // Both test jobs fetch the base commit; a depth on that fetch turns the whole clone shallow at it.
+    expect(fetches.filter((line) => line.includes('$FILE_RULE_BASE'))).toHaveLength(2)
+    expect(fetches.filter((line) => /--(depth|deepen|shallow-)/.test(line))).toEqual([])
+  })
+
   test('Vitest suites and other owners run in the shared job; CLI, kernel and process Bun tests in the shards', () => {
     for (const entry of schedule.accounting) {
       const t = view.tests.find((x) => x.id === entry.test) as TestIdentity
