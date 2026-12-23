@@ -37,8 +37,8 @@ import {
   developerBranchFor as realDeveloperBranchFor,
   fetchPrBody as realFetchPrBody,
   taskFromPrBody as realTaskFromPrBody
-} from '../standalone/dev-review-loop/developer-dispatch.js'
-import { isDriverPidAlive as realIsDriverPidAlive } from '../standalone/dev-review-loop/pause-resume.js'
+} from '../driver/developer-dispatch.js'
+import { isDriverPidAlive as realIsDriverPidAlive } from '../driver/pause-resume.js'
 import { GLOBAL_VINAYA_HOME } from '@harness/workflow/integration/config/compose.js'
 import {
   DRIVER_LOCK_FILENAME,

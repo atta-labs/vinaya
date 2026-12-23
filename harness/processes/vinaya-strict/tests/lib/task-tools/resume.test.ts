@@ -28,8 +28,8 @@ import {
   readPauseState,
   resolveEscalation,
   writePauseState
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import { writeTurnResultRecord } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
+} from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
+import { writeTurnResultRecord } from '@harness/workflow/loops/dev-review/driver/turn-result.js'
 import { readEscalationPacket } from '@harness/workflow/loops/dev-review/run-control/read.js'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log'
 import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/local-copy-fixture'
@@ -438,7 +438,7 @@ describe('task_resume handler', () => {
     writeEscalationFixture({ pr: null })
     const copy = isolatedLocalCopy()
     try {
-      const asker = join(import.meta.dir, '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.ts')
+      const asker = join(import.meta.dir, '../../../loops/dev-review/driver/pause-resume.ts')
       const outside = join(import.meta.dir, '../../../../../kernel/log/outside-log.ts')
       const script = `import { personQuestionKey } from ${JSON.stringify(asker)}
 import { writePersonAsked } from ${JSON.stringify(outside)}

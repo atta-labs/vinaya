@@ -13,10 +13,7 @@ import {
   readIssueComments
 } from '@harness/kernel/adapters/code-host/github/forge-read'
 import { fetchIssueComments } from '@harness/workflow/tools/task-contract/dispatch-task'
-import {
-  fetchFrozenBrief,
-  resolveIssueObjectives
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import { fetchFrozenBrief, resolveIssueObjectives } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
 import { fetchForgeIssueContext } from '@harness/workflow/tools/task-contract/forge/forge-write'
 
 const COUNT = 250

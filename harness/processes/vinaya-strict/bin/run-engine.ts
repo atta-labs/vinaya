@@ -95,7 +95,7 @@ import {
   isUsageLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   usageLimitPauseDetail
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/round-assess'
 import {
   mirrorExecutionRoundOnCommit,
   readEffectiveResumedStateFrom
@@ -145,7 +145,7 @@ import {
   rerunFailedWorkflowJobs,
   resolveHead,
   resolveParentBranch
-} from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
+} from '../loops/dev-review/driver/gate-reading'
 import {
   beginAgentTurn,
   clearGitReadMemo,
@@ -165,8 +165,8 @@ import {
   type IssueStartRead,
   issueStartWithLabels,
   developerBranchFor
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { publishRound } from '../loops/dev-review/standalone/dev-review-loop/publication'
+} from '../loops/dev-review/driver/developer-dispatch'
+import { publishRound } from '../loops/dev-review/driver/publication'
 import {
   createWorkerBoundary,
   startTurnWriteAttribution,
@@ -276,7 +276,7 @@ import {
   recordWatchedChangeEnded,
   taskRunId,
   writeRunLifecycleEvent
-} from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+} from '../loops/dev-review/driver/driver-lifecycle'
 import {
   clearDriverLock,
   escalationIdFor,
@@ -290,7 +290,7 @@ import {
   writeEscalationRecord,
   writePauseState,
   type PauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { formatStageLine, type Stage, type StageChange } from '../tools/follow-view'
 import { defaultTaskSweepAsyncDeps, sweepModernTasksAsync } from '../loops/dev-review/run-control/task-sweep'
@@ -311,7 +311,7 @@ import {
 } from '@harness/kernel/adapters/agents/agent-stream'
 import { CLI_ENTRY_ENV } from '../tools/cli-entry'
 import { cliEntryFor, processFolderFor, programFile, programSourceIn } from '../tools/programs'
-import { pollMergeableState } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
+import { pollMergeableState } from '../loops/dev-review/driver/gate-reading'
 import { developerTurnResultJsonSchema } from '../executing/developer/developer-turn-result'
 import {
   getProcessSnapshot,
@@ -365,10 +365,7 @@ import {
   type EngineDeveloperOperations,
   engineDeveloperOperations
 } from '../loops/dev-review/actions/engine-developer-operations'
-import {
-  pushBranchClassified,
-  worktreeCheckEnv
-} from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { pushBranchClassified, worktreeCheckEnv } from '../loops/dev-review/driver/developer-defaults'
 import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import {
   checkTaskDispatchReadiness,
@@ -389,15 +386,15 @@ import {
   resolveIssueObjectives,
   reviewPolicyForLoop,
   freshDispatchLogLine
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { principalAllowlist } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+} from '../loops/dev-review/driver/developer-dispatch'
+import { principalAllowlist } from '../loops/dev-review/driver/developer-dispatch'
 import {
   ENGINE_FORGE_RETRY_MAX_ATTEMPTS,
   classifyDriverError,
   decideStop,
   uncaughtErrorDetail
-} from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
-import { fetchLoopHistory } from '../loops/dev-review/standalone/dev-review-loop/journal-history'
+} from '../loops/dev-review/driver/stop-decision'
+import { fetchLoopHistory } from '../loops/dev-review/driver/journal-history'
 import { readSecretScan, type SecretScanResult } from '../loops/dev-review/bin/review-post'
 import {
   buildVerdictFromReview,
@@ -406,16 +403,16 @@ import {
   heldVerdictPath,
   latestHeldCleanVerdict,
   persistManifestRecord
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+} from '../loops/dev-review/driver/reviewer-dispatch'
 import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
 import {
   defaultGitWorktreeUntrackedPaths,
   defaultPatchIdOf,
   ownChangesRangeBase
-} from '../loops/dev-review/standalone/dev-review-loop/git-defaults'
+} from '../loops/dev-review/driver/git-defaults'
 import { parseReviewResult, type ReviewResult } from '../executing/code-reviewer/review-result'
-import type { ReviewerPromptFacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import type { ReviewerPromptFacts } from '../loops/dev-review/driver/reviewer-dispatch'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { ghPullRequestView } from '../executing/pull-request-env'
@@ -483,7 +480,7 @@ import {
   type MidRunPlanRepairDeps,
   type ToolPlanRepair
 } from '../loops/dev-review/v2/flow-v2-live'
-import { readUnpushedWorkDetail, type UnpushedWork } from '../loops/dev-review/standalone/dev-review-loop/unpushed-work'
+import { readUnpushedWorkDetail, type UnpushedWork } from '../loops/dev-review/driver/unpushed-work'
 import { hookRoutingRepairLine, repairLocalGateControl } from '@harness/kernel/gates/local-gate-control'
 import {
   createShadowRecorder,

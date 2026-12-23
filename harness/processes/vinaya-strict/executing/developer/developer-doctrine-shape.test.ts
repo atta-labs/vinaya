@@ -14,7 +14,7 @@ import {
   assembleDeveloperDoctrine,
   DEVELOPER_CHECKLIST_HEADINGS,
   extractDeveloperSection
-} from '../../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+} from '../../loops/dev-review/driver/developer-dispatch'
 
 /**
  * The shape of the Developer doctrine that the dispatch driver and the

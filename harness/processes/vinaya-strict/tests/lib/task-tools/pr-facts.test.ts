@@ -5,7 +5,7 @@ import {
   readFailedCheckExcerpt,
   renderFailureExcerpt
 } from '@harness/workflow/loops/dev-review/run-control/pr-facts'
-import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 
 const stamp = (line: string) => `2026-10-28T03:14:15.1234567Z ${line}`
 const ESC = String.fromCharCode(27)

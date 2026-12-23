@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  classifyChildLiveness,
-  reconcileLaunch,
-  type ReconcileLaunchDeps
-} from './standalone/dev-review-loop/developer-dispatch'
+import { classifyChildLiveness, reconcileLaunch, type ReconcileLaunchDeps } from './driver/developer-dispatch'
 import type { LaunchRecord, ParsedLaunch, ProcessSnapshot } from './dispatch/dispatch'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -545,14 +541,7 @@ describe("the Engine's re-run recovery (O2, Issue #605, code review, MAJOR) — 
       const strictRoot = join(CLI_ROOT, '..', '..', 'harness', 'processes', 'vinaya-strict')
       const runLifecycleLib = join(strictRoot, 'bin', 'run-lifecycle.ts')
       const typesLib = join(strictRoot, 'tools', 'dev-review-policy', 'types.ts')
-      const journalHistoryLib = join(
-        strictRoot,
-        'loops',
-        'dev-review',
-        'standalone',
-        'dev-review-loop',
-        'journal-history.ts'
-      )
+      const journalHistoryLib = join(strictRoot, 'loops', 'dev-review', 'driver', 'journal-history.ts')
       const reaperScript = join(cwd, 'reap-attempt.ts')
       const resultPath = join(cwd, 'result.json')
       writeFileSync(

@@ -7,12 +7,12 @@ import {
   reviewerCandidateInputPaths,
   writeReviewerCandidateInputs,
   type ReviewerCandidateInputPaths
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
+} from '../loops/dev-review/driver/reviewer-isolation'
 import {
   buildPriorRoundFindingsText,
   renderReviewerDispatchPrompt,
   type ReviewerPromptFacts
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+} from '../loops/dev-review/driver/reviewer-dispatch'
 
 /**
  * The input one review step judges: an immutable, staged copy of the judged

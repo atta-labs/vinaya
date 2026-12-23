@@ -4,7 +4,7 @@
  * not-ready fresh start answers with. A leaf module: it loads neither the Engine runner nor an agent package, so
  * the start path (`start.ts`, `task-run.ts`) and the run's own readiness step (`executing/actions.ts`) read one copy.
  */
-import { isGitHubConnectionFailure } from '../standalone/dev-review-loop/round-assess.js'
+import { isGitHubConnectionFailure } from '../driver/round-assess.js'
 
 /**
  * Whether a not-ready readiness result failed only because a forge read did not complete: every blocking JSON

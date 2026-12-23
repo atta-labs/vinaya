@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRunControl, type SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loopLogPathFor, narrateDriverEvent } from '@harness/kernel/log/client/loop-log'
-import { cleanupWorlds } from './standalone/lib/dev-review-loop-harness'
+import { cleanupWorlds } from './driver/dev-review-loop-harness'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import {

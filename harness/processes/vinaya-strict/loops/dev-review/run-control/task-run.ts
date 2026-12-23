@@ -44,7 +44,7 @@ import { type AgentVendor, type DispatchEffort, terminateChildWithGrace } from '
 import {
   developerBranchFor as realDeveloperBranchFor,
   findOpenPrForBranch as realFindOpenPrForBranch
-} from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/developer-dispatch.js'
 import {
   acceptedScopeResultOf,
   effortForRun,
@@ -58,12 +58,12 @@ import {
   readEscalationRecord,
   readPauseState,
   resolveEscalation
-} from '../standalone/dev-review-loop/pause-resume.js'
-import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
-import { checkTaskDispatchReadiness as realCheckTaskDispatchReadiness } from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/pause-resume.js'
+import { runtimeDir } from '../driver/reviewer-dispatch.js'
+import { checkTaskDispatchReadiness as realCheckTaskDispatchReadiness } from '../driver/developer-dispatch.js'
 import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
 import { rulingRequestPaths } from '@harness/workflow/executing/developer/developer-turn-result.js'
-import { readTurnResultRecords, type TurnResultRecord } from '../standalone/dev-review-loop/turn-result.js'
+import { readTurnResultRecords, type TurnResultRecord } from '../driver/turn-result.js'
 import { markProcessUnattended, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
   assignIssueAtRunStart as realAssignIssueAtRunStart,

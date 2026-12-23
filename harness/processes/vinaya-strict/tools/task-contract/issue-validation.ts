@@ -3677,12 +3677,17 @@ function isCliTestPath(path: string): boolean {
   return !segments.includes('node_modules') && !segments.includes('dist')
 }
 
-/** A standalone review-loop module or loop test file, located the way the invariant map's own test discovers them (by directory listing). */
+/** A review-loop driver module or loop test file, located the way the invariant map's own test discovers them (by directory listing). */
 function isLoopSurfacePath(path: string): boolean {
   if (!path.endsWith('.ts')) return false
   if (path === 'apps/cli/src/lib/dev-review-loop.ts') return true
   const direct = (dir: string): boolean => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/')
-  if (direct('apps/cli/src/lib/dev-review-loop') || direct('harness/processes/vinaya-strict/tools/dev-review-policy'))
+  if (
+    direct('apps/cli/src/lib/dev-review-loop') ||
+    direct('harness/processes/vinaya-strict/loops/dev-review/driver') ||
+    direct('harness/processes/vinaya-strict/tests/driver') ||
+    direct('harness/processes/vinaya-strict/tools/dev-review-policy')
+  )
     return true
   if (direct('apps/cli/tests/lib/dev-review-loop')) return true
   return direct('apps/cli/tests/lib') && path.slice('apps/cli/tests/lib/'.length).startsWith('dev-review-loop')

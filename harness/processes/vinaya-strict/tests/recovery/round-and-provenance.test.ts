@@ -16,9 +16,9 @@ import {
   writeEffect,
   writeExecutionRoundMirror
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { clearDriverLock } from '../../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { verdictJudgmentDigest } from '../../loops/dev-review/standalone/dev-review-loop/publication'
-import { controlStoreRootFor } from '../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import { clearDriverLock } from '../../loops/dev-review/driver/pause-resume'
+import { verdictJudgmentDigest } from '../../loops/dev-review/driver/publication'
+import { controlStoreRootFor } from '../../loops/dev-review/driver/reviewer-dispatch'
 import {
   encodeExecutionRound,
   readAgentProvenance,

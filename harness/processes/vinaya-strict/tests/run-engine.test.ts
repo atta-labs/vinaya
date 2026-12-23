@@ -9,11 +9,8 @@ import {
   transcriptLine
 } from './lib/dispatch/dispatch-fixtures'
 import { readDispatchUsage, recordUsage } from '../loops/dev-review/dispatch/dispatch'
-import { PAUSE_REASON_PROFILE } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import {
-  rateLimitResetFromDetail,
-  usageLimitPauseDetail
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { PAUSE_REASON_PROFILE } from '../loops/dev-review/driver/pause-resume'
+import { rateLimitResetFromDetail, usageLimitPauseDetail } from '../loops/dev-review/driver/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
 import {
   createStageNarrator,
@@ -66,7 +63,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '@attalabs/vinaya-engine'
 import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { failedCheckLogsOnHead } from '../loops/dev-review/driver/developer-defaults'
 import { gitObjectReader, prepareSources } from '@harness/kernel/tools/source-provider'
 import {
   manifestDigest,
@@ -119,7 +116,7 @@ import {
   type TaskInput,
   withDeveloperContext
 } from '../executing/actions'
-import { heldVerdictPath, writeHeldVerdict } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import { heldVerdictPath, writeHeldVerdict } from '../loops/dev-review/driver/reviewer-dispatch'
 import {
   ciRedReentryBoundDetail,
   fetchCiConclusion,
@@ -127,11 +124,8 @@ import {
   fetchFailingCheckRuns,
   MAX_AUTOMATIC_CONFLICT_REENTRIES,
   RemoteBranchAbsentError
-} from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
-import {
-  findOpenPrForBranch,
-  rulingNamesEscalation
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+} from '../loops/dev-review/driver/gate-reading'
+import { findOpenPrForBranch, rulingNamesEscalation } from '../loops/dev-review/driver/developer-dispatch'
 import {
   pauseStatePath,
   readDriverLock,
@@ -143,7 +137,7 @@ import {
   writeDriverLock,
   writeEscalationRecord,
   writePauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
@@ -312,7 +306,7 @@ test('a supervisor that dies before its child registers cannot leave live setup 
   expect(readDriverLock(runtime, 7)).toMatchObject({ pid, token: 'startup' })
 })
 import { stagedPullRequestStore } from '../loops/dev-review/v2/flow-v2-live'
-import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
+import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/driver/stop-decision'
 import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'
 import { createDispatchCapabilityTable } from '@harness/kernel/tools/host/dev-tools-host'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'

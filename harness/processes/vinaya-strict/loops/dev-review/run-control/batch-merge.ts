@@ -19,13 +19,13 @@ import { recordForgeWritten } from '@harness/workflow/tools/task-contract/forge/
 import { parseRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { unconsumedSendBackOf } from '../review-gate-input'
-import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
+import { markerComments } from '../driver/developer-dispatch.js'
 import type { BatchTask } from './batch-record'
 import {
   FAILED_WORKFLOW_CONCLUSIONS,
   latestMechanicalWorkflowRuns,
   type RestWorkflowRun
-} from '../standalone/dev-review-loop/gate-reading.js'
+} from '../driver/gate-reading.js'
 import { type PrComment, readTaskPrFacts, type TaskPrFacts } from './pr-facts'
 
 /**

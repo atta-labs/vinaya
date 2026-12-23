@@ -11,8 +11,8 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 
 import { TASK_NEXT_ACTIONS, TASK_TOOL_NAMES } from '@harness/kernel/tools/catalog/task-tools'
-import { escalationIdFor } from '../standalone/dev-review-loop/pause-resume'
-import { MAX_INFRASTRUCTURE_RETRIES } from '../standalone/dev-review-loop/round-assess'
+import { escalationIdFor } from '../driver/pause-resume'
+import { MAX_INFRASTRUCTURE_RETRIES } from '../driver/round-assess'
 import { taskPrReadHandler } from './pr-read'
 import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import {

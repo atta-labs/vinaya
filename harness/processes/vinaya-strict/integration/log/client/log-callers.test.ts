@@ -35,20 +35,17 @@ import ts from 'typescript'
 const REPO_ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..', '..', '..', '..')
 const SINK_PATH = 'harness/kernel/log/log-sink.ts'
 const DISPATCH_PATH = 'harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts'
-const DEV_REVIEW_LOOP_CANCEL_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/cancel.ts'
+const DEV_REVIEW_LOOP_CANCEL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/cancel.ts'
 const DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-lifecycle.ts'
+  'harness/processes/vinaya-strict/loops/dev-review/driver/driver-lifecycle.ts'
 const DEV_REVIEW_LOOP_REVIEWER_DISPATCH_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.ts'
-const DEV_REVIEW_LOOP_PUBLICATION_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts'
+  'harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-dispatch.ts'
+const DEV_REVIEW_LOOP_PUBLICATION_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/publication.ts'
 const DEV_REVIEW_BATCH_CONTROLLER_PATH =
   'harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts'
-const DEV_REVIEW_LOOP_PAUSE_RESUME_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts'
+const DEV_REVIEW_LOOP_PAUSE_RESUME_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts'
 const DEV_REVIEW_LOOP_JOURNAL_HISTORY_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/journal-history.ts'
+  'harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts'
 const LOG_SYNC_FOLDER_SOURCE_PATH = 'harness/kernel/log/client/log-sync-folder-source.ts'
 const TASK_TOOLS_RESUME_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/resume.ts'
 const TASK_TOOLS_CANCEL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/cancel.ts'
@@ -288,7 +285,7 @@ function sourceFiles(dir: string, prefix: string): [string, string][] {
 }
 
 /** The standalone driver's own source, moved out of `apps/cli/src` into the process. */
-const STANDALONE_DRIVER_SRC = 'harness/processes/vinaya-strict/loops/dev-review/standalone'
+const STANDALONE_DRIVER_SRC = 'harness/processes/vinaya-strict/loops/dev-review/driver'
 
 /** The run control, dispatch, task-contract, emitter and artifact source, moved out of `apps/cli/src` into the process. */
 const MOVED_SRC_FOLDERS = [
@@ -1464,7 +1461,7 @@ describe('a red required-CI read in the Log', () => {
   // test selector keys on that graph, and a static import here would pull this file into unrelated pushes.
   const load = async () => {
     const base = join(REPO_ROOT, 'harness/processes/vinaya-strict')
-    const lifecycle = await import(join(base, 'loops/dev-review/standalone/dev-review-loop/driver-lifecycle.ts'))
+    const lifecycle = await import(join(base, 'loops/dev-review/driver/driver-lifecycle.ts'))
     const world = await import(join(base, 'tests/run-lifecycle-world.ts'))
     return {
       writeRunLifecycleEvent: lifecycle.writeRunLifecycleEvent as (...args: unknown[]) => boolean,

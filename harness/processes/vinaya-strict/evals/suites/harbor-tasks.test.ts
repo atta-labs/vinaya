@@ -66,11 +66,8 @@ import {
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type { SpawnFn } from '@attalabs/vinaya-engine'
-import { renderDeveloperDoctrineBlock } from '../../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import {
-  joinReviewerPromptPieces,
-  roleDoctrinePieces
-} from '../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import { renderDeveloperDoctrineBlock } from '../../loops/dev-review/driver/developer-dispatch'
+import { joinReviewerPromptPieces, roleDoctrinePieces } from '../../loops/dev-review/driver/reviewer-dispatch'
 import { ENGINE_DEV_TOOLS_SERVER } from '../engine-role-step'
 import { HARBOR_TRIAL_BACKENDS, type HarborCaseFile, harborTrialCommand, runHarborTrial } from '../harbor-trial'
 import type { NeutralCase } from '@harness/kernel/evals/neutral-case'

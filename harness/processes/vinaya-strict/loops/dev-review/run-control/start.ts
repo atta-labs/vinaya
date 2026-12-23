@@ -145,7 +145,7 @@ import {
   readEscalationRecord,
   readPauseState,
   rulingAuthenticatesResume
-} from '../standalone/dev-review-loop/pause-resume.js'
+} from '../driver/pause-resume.js'
 import {
   checkTaskDispatchReadiness,
   developerBranchFor,
@@ -154,7 +154,7 @@ import {
   fetchNewestRulingOrdinal,
   fetchRulings,
   findOpenPrForBranch
-} from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/developer-dispatch.js'
 import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { repoRoot as gitRepoRoot } from '@harness/kernel/connectors/git/diff-evidence.js'

@@ -28,8 +28,8 @@ import {
 } from '@harness/workflow/bin/run-engine'
 import { recordedBeyondSurfacePaths } from '@harness/workflow/tools/task-contract/issue-validation'
 import { stripVinayaEnv } from '../dispatch/dispatch-fixtures'
-import { pushBranchClassified } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
-import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { pushBranchClassified } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
+import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 import {
   attributeDriverToolCalls,
   commitAndPushPrompt,

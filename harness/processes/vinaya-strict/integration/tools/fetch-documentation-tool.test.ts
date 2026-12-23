@@ -57,7 +57,7 @@ import {
   taskControlDir
 } from '@harness/kernel/isolation/worker-boundary.js'
 import { vinayaToolGrantPolicy, vinayaWorkerBoundaryPolicies } from '../policies/vinaya-policies.js'
-import { cleanupWorlds } from '../../tests/standalone/lib/dev-review-loop-harness.js'
+import { cleanupWorlds } from '../../tests/driver/dev-review-loop-harness.js'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 const { protectedPathsForTurn } = createWorkerBoundary(vinayaWorkerBoundaryPolicies())

@@ -31,10 +31,7 @@ import {
   startProcessRun
 } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
-import {
-  readClaudeTurnOutput,
-  readCodexTurnOutput
-} from '../../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { readClaudeTurnOutput, readCodexTurnOutput } from '../../loops/dev-review/driver/turn-result'
 
 export const READ_ONLY_SESSION_AGENTS = ['claude-code', 'codex'] as const
 export type ReadOnlySessionAgent = (typeof READ_ONLY_SESSION_AGENTS)[number]

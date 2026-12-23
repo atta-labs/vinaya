@@ -29,13 +29,13 @@ import {
   writePersonAnswered,
   writePersonAsked
 } from '@harness/kernel/log/outside-log.js'
-import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
+import { markerComments } from '../driver/developer-dispatch.js'
 import {
   describeUsageLimitPause,
   isGitHubConnectionFailure,
   isGitHubRateLimitError,
   rateLimitWaitMs
-} from '../standalone/dev-review-loop/round-assess.js'
+} from '../driver/round-assess.js'
 import type { CallerContext } from '@harness/workflow/integration/server'
 import {
   type BatchDecision,
@@ -78,7 +78,7 @@ import {
   pauseMarker,
   readPauseState,
   sanitizePublicPauseDetail
-} from '../standalone/dev-review-loop/pause-resume.js'
+} from '../driver/pause-resume.js'
 import { engineRunInFlight, readEngineRun } from './task-run-engine'
 import {
   claimLaunchIsAlive,

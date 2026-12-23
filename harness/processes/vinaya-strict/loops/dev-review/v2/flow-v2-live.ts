@@ -226,12 +226,8 @@ import {
   type TestRunCache,
   truncateAgentOutput
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
-import { defaultReadDefaultBranchTip } from '../standalone/dev-review-loop/git-defaults'
-import {
-  dependencyInputsDigestOf,
-  readInstalledInputs,
-  recordInstalledInputs
-} from '../standalone/dev-review-loop/developer-defaults'
+import { defaultReadDefaultBranchTip } from '../driver/git-defaults'
+import { dependencyInputsDigestOf, readInstalledInputs, recordInstalledInputs } from '../driver/developer-defaults'
 import { readPostedReviewVerdicts, readUnconsumedSendBack } from '../review-gate-input'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host'
 import {

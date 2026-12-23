@@ -7,14 +7,11 @@ import {
   renderContextPacket,
   type EvidenceEntry
 } from '../tools/task-contract/context-packet'
-import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
-import { renderDeveloperDoctrineBlock } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { renderConflictPrompt } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
+import { publishingInstructionLine } from '../loops/dev-review/driver/driver-helpers'
+import { renderDeveloperDoctrineBlock } from '../loops/dev-review/driver/developer-dispatch'
+import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
 import { commitAndPushPrompt } from '../loops/dev-review/actions/live-developer-context'
-import {
-  turnResultCorrectionPrompt,
-  turnResultInstruction
-} from '../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { turnResultCorrectionPrompt, turnResultInstruction } from '../loops/dev-review/driver/turn-result'
 import {
   failedRoundTest,
   type RoundTestAttempt,

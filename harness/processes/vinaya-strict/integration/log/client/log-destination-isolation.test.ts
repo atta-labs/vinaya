@@ -244,7 +244,7 @@ const MOVED_TESTS = [
   'harness/processes/vinaya-strict/loops/dev-review/dispatch/unattended-publication.test.ts',
   'harness/processes/vinaya-strict/loops/dev-review/dispatch/usage-observation.test.ts',
   'harness/processes/vinaya-strict/loops/dev-review/reconcile-launch.test.ts',
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/after-turn-attribution.test.ts',
+  'harness/processes/vinaya-strict/tests/driver/after-turn-attribution.test.ts',
   'harness/processes/vinaya-strict/retrospecting/bin/archive.test.ts',
   'harness/processes/vinaya-strict/tools/follow-view.test.ts',
   'harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.test.ts',

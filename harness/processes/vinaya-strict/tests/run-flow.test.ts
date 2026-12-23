@@ -19,12 +19,12 @@ import {
   createTaskWorktree,
   fetchSourceRevision,
   findOpenPrForBranch
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { publishRound } from '../loops/dev-review/standalone/dev-review-loop/publication'
-import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
+} from '../loops/dev-review/driver/developer-dispatch'
+import { publishRound } from '../loops/dev-review/driver/publication'
+import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
 import { enforcementControlsActive } from '@harness/kernel/gates/enforcement-controls'
 import { probeAgentSandbox } from '@harness/kernel/adapters/agents/sandbox-probe'
-import { handoffFindings } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { handoffFindings } from '../loops/dev-review/driver/developer-defaults'
 import { runCliChecks } from '@harness/kernel/gates/checks/run-checks'
 import { validateDeveloperTurnResult } from '../executing/developer/developer-turn-result'
 import { classifyReviewOutcome } from '../executing/code-reviewer/review-result'

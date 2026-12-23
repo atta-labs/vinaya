@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { writeDriverLock } from '../standalone/dev-review-loop/pause-resume'
+import { writeDriverLock } from '../driver/pause-resume'
 import { engineRunNote, runnerReadingFor } from './task-status'
 import { cancelledCheckpointIn, runTask, type RunTaskDeps } from './task-run'
 import {

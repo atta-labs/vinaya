@@ -56,11 +56,7 @@ import {
   type ProcessSnapshot,
   terminateChildWithGrace
 } from '../dispatch/dispatch.js'
-import {
-  fenceStartedEffectsAsUncertain,
-  isDriverPidAlive,
-  readDriverLock
-} from '../standalone/dev-review-loop/pause-resume.js'
+import { fenceStartedEffectsAsUncertain, isDriverPidAlive, readDriverLock } from '../driver/pause-resume.js'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { processStartedAfterRecord } from './process-start.js'
 import { defaultRunTaskDeps, resolveIssueForRunTask, type RunTaskInput } from './task-run.js'
