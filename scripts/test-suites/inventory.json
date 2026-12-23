@@ -1438,6 +1438,7 @@
             "harness/processes/vinaya-strict/loops/dev-review/v2/v2-flow.eval.test.ts",
             "harness/processes/vinaya-strict/loops/dev-review/v2/v2-round-flow.test.ts",
             "harness/processes/vinaya-strict/tests/completion.test.ts",
+            "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts",
             "harness/processes/vinaya-strict/tests/fault-injection.test.ts",
             "harness/processes/vinaya-strict/tests/forge-gates.test.ts",
             "harness/processes/vinaya-strict/tests/replay.test.ts",
