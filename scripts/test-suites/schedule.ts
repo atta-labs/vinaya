@@ -79,6 +79,7 @@ import {
   TEST_TEMP_ROOT_ENV,
   type TestTempRun
 } from '../../harness/kernel/conformance/unit/test-temp.js'
+import { resolveRealDeveloperDir } from '../../harness/kernel/isolation/confinement.js'
 import { ROUND_TEST_FILE_CONCURRENCY } from '../../harness/processes/vinaya-strict/loops/dev-review/v2/round-test-lock.js'
 import type { RoundTestAttempt } from '../../harness/processes/vinaya-strict/executing/actions.js'
 import { type CiFileRuling, type RuleEnvironment, type RerunFile, ruleFailingFiles } from './file-rule.js'
@@ -742,6 +743,22 @@ export function testConcurrency(env: Readonly<Record<string, string | undefined>
   return value
 }
 
+/**
+ * The runners' `PATH` with the real `git` ahead of macOS's `/usr/bin/git`. That file is Apple's `xcrun` wrapper: it
+ * finds and starts the real program on every call, several times the cost of `git` itself, and the suites start `git`
+ * thousands of times. The developer tools folder goes right before the first `/usr/bin` entry, so every entry already
+ * ahead of it keeps winning. The path is returned as it came when it names no `/usr/bin`, already names the folder
+ * ahead of it, or there is no developer folder, as on Linux.
+ */
+export function realGitPath(path: string | undefined, developerDir: string | null): string | undefined {
+  if (path === undefined || developerDir === null) return path
+  const entries = path.split(delimiter)
+  const wrapper = entries.indexOf('/usr/bin')
+  const tools = join(developerDir, 'usr', 'bin')
+  if (wrapper === -1 || entries.slice(0, wrapper).includes(tools)) return path
+  return [...entries.slice(0, wrapper), tools, ...entries.slice(wrapper)].join(delimiter)
+}
+
 /** The repository id a scheduler's own test-temp run root is filed under: the id this repository's fixtures use. */
 export const SCHEDULE_TEST_TEMP_REPO_ID = 'vinaya'
 
@@ -947,7 +964,12 @@ export async function runGroups(
   const capture = concurrency > 1
   const baseEnv = options.env ?? process.env
   const testTemp = runTestTempRoot(baseEnv, options.createTestTempRoot)
-  const runnerEnv: NodeJS.ProcessEnv = { ...baseEnv, [TEST_TEMP_ROOT_ENV]: testTemp.root }
+  const path = realGitPath(baseEnv.PATH, resolveRealDeveloperDir())
+  const runnerEnv: NodeJS.ProcessEnv = {
+    ...baseEnv,
+    ...(path !== undefined ? { PATH: path } : {}),
+    [TEST_TEMP_ROOT_ENV]: testTemp.root
+  }
   let dir: string
   try {
     dir = mkdtempSync(join(tmpdir(), 'vinaya-schedule-'))
