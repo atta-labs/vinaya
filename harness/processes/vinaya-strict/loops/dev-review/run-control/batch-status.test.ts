@@ -7,14 +7,15 @@ import { connect, type ReadableLogRecord } from '@attalabs/vinaya-log-sdk/writer
 import { taskToolError } from '@harness/kernel/tools/catalog/task-tools'
 import { type BatchControllerDeps, createBatchController, type ForgeTaskReading } from './batch-controller'
 import { type BatchRunReading, NO_RUN } from './batch-eligibility'
-import type { MergeStepOutcome } from './batch-merge'
+import type { MergeDecision, MergeStepOutcome } from './batch-merge'
 import {
   batchRecordPath,
   readBatchRecord,
   type BatchTask,
   recordBatch,
   recordBatchLogTransition,
-  recordDispatchClaim
+  recordDispatchClaim,
+  recordStartRefusal
 } from './batch-record'
 import { readBatchRows, renderBatchStatus } from './batch-status'
 import { batchLogRecordExists } from './batch-run'
@@ -69,6 +70,26 @@ function world(tasks: BatchTask[], runtimeDir = root) {
   }
   return { batch, deps, forge, runs, cancelled, actions }
 }
+
+test('a stopped task reads stopped with its reason, in the table and in JSON', async () => {
+  const w = world([task(1), task(2)])
+  w.runs.set('1', { ...NO_RUN, recorded: true, stopped: true })
+  const rows = await readBatchRows(w.batch, w.deps, () => ({ kind: 'waiting', reasons: [] }))
+  const reason = 'the run ended with no live process; the batch continues it'
+  expect(JSON.parse(renderBatchStatus(rows, true))[0]).toEqual({
+    task: '1',
+    issue: 101,
+    agent: 'codex',
+    model: 'default',
+    disposition: 'stopped',
+    reason
+  })
+  const stoppedLine = renderBatchStatus(rows, false)
+    .split('\n')
+    .find((line) => line.startsWith('1 '))
+  expect(stoppedLine).toContain('stopped')
+  expect(stoppedLine).toContain(reason)
+})
 
 test('table and JSON describe each batch task using the same snapshot and PR checks', async () => {
   const w = world([
@@ -335,6 +356,47 @@ test('an open pull request after restart waits for a local published round', asy
   expect(rows[0]?.disposition).toBe('waiting_on_ci')
   expect(rows[0]?.reason).toContain('local published round')
   expect((await createBatchController(w.batch, { ...w.deps, merge: absent }).tick()).merges).toEqual([])
+})
+
+test('a run that ended with its pull request open reads stopped with its work, and ready to merge when nothing is left', async () => {
+  const tasks = [task(1), task(2), task(3), task(4)]
+  const w = world(tasks)
+  for (const each of tasks) {
+    recordDispatchClaim(root, repo, w.batch, each)
+    w.forge.set(each.id, open(10 + Number(each.id)))
+  }
+  const deps = { ...w.deps, engineRunNotCancelled: () => true }
+  const answers: Record<string, MergeDecision> = {
+    '1': { kind: 'waiting', reasons: ['x'], work: { kind: 'left', reason: 'the checks on the head are red: x' } },
+    '2': { kind: 'ready_to_merge', head },
+    '3': { kind: 'waiting', reasons: ['checks run'], work: { kind: 'none' } },
+    '4': { kind: 'waiting', reasons: ['not settled'], work: { kind: 'unknown' } }
+  }
+  const rows = await readBatchRows(w.batch, deps, (each) => answers[each.id] as MergeDecision)
+  expect(rows.map((row) => row.disposition)).toEqual(['stopped', 'ready_to_merge', 'waiting_on_ci', 'waiting_on_ci'])
+  const reason = 'the run ended with no live process; the batch continues it: the checks on the head are red: x'
+  expect(JSON.parse(renderBatchStatus(rows, true))[0]).toMatchObject({ disposition: 'stopped', reason })
+  const line = renderBatchStatus(rows, false)
+    .split('\n')
+    .find((each) => each.startsWith('1 '))
+  expect(line).toContain('stopped')
+  expect(line).toContain(reason)
+})
+
+test('a run with no Engine run on this host or a cancelled one keeps reading as before, and a live one reading published says nothing of work', async () => {
+  const tasks = [task(1), task(2)]
+  const w = world(tasks)
+  for (const each of tasks) {
+    recordDispatchClaim(root, repo, w.batch, each)
+    w.forge.set(each.id, open(10 + Number(each.id)))
+  }
+  w.runs.set('2', published)
+  const left: MergeDecision = { kind: 'waiting', reasons: ['x'], work: { kind: 'left', reason: 'red' } }
+  const rows = await readBatchRows(w.batch, { ...w.deps, engineRunNotCancelled: () => false }, (each) => {
+    if (each.id === '1') throw new Error('no local published round')
+    return left
+  })
+  expect(rows.map((row) => row.disposition)).toEqual(['waiting_on_ci', 'waiting_on_ci'])
 })
 
 test('read-only status rejects a world-writable batch directory', () => {
@@ -780,4 +842,66 @@ test('a refused task start writes one refusal event without recording a dispatch
   } finally {
     await log.shutdown()
   }
+})
+
+const REFUSED_AT = '2026-12-20T00:00:00.000Z'
+
+test('a start refused for a reason only a change clears reads paused for the Principal, in the table and the JSON rows', async () => {
+  const w = world([task(1), task(2), task(3)])
+  const scope = { batch: tranche, repo }
+  recordStartRefusal(root, scope, {
+    task: '1',
+    class: 'needs_change',
+    message: 'the Issue premises no longer hold\nsecond line of stderr',
+    refusedAt: REFUSED_AT,
+    consecutive: 0,
+    inputs: { issueUpdatedAt: null, defaultBranchCommit: null, checkoutDigest: '' }
+  })
+  recordStartRefusal(root, scope, {
+    task: '2',
+    class: 'transient',
+    message: 'gh: API rate limit exceeded',
+    refusedAt: REFUSED_AT,
+    consecutive: 0,
+    retryAt: '2999-01-01T00:00:00.000Z'
+  })
+  const rows = await readBatchRows(w.batch, w.deps, () => ({ kind: 'ready_to_merge', head }))
+  expect(JSON.parse(renderBatchStatus(rows, true))).toEqual([
+    {
+      task: '1',
+      issue: 101,
+      agent: 'codex',
+      model: 'default',
+      disposition: 'paused',
+      reason: 'escalation — the Issue premises no longer hold second line of stderr',
+      addressee: 'principal'
+    },
+    { task: '2', issue: 102, agent: 'codex', model: 'default', disposition: 'ready_to_dispatch' },
+    { task: '3', issue: 103, agent: 'codex', model: 'default', disposition: 'ready_to_dispatch' }
+  ])
+  const line = renderBatchStatus(rows, false)
+    .split('\n')
+    .find((row) => row.startsWith('1 '))
+  expect(line).toContain('paused')
+  expect(line).toContain('principal')
+  expect(line).toContain('escalation — the Issue premises no longer hold second line of stderr')
+})
+
+test('a refused start whose Issue changed since it was refused reads ready to dispatch', async () => {
+  const w = world([task(1)])
+  recordStartRefusal(
+    root,
+    { batch: tranche, repo },
+    {
+      task: '1',
+      class: 'needs_change',
+      message: 'the Issue premises no longer hold',
+      refusedAt: REFUSED_AT,
+      consecutive: 0,
+      inputs: { issueUpdatedAt: '2026-12-19T00:00:00.000Z', defaultBranchCommit: null, checkoutDigest: '' }
+    }
+  )
+  w.forge.set('1', { pullRequest: 'none', remoteBranch: false, issueUpdatedAt: '2026-12-19T00:00:01.000Z' })
+  const rows = await readBatchRows(w.batch, w.deps, () => ({ kind: 'ready_to_merge', head }))
+  expect(rows.map(({ disposition }) => disposition)).toEqual(['ready_to_dispatch'])
 })

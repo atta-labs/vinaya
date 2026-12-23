@@ -1,4 +1,6 @@
 import type { PublicationRefusal } from './git-defaults.js'
+import { isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
+import { isGitHubOutageText } from './round-assess.js'
 import type { VerdictObservation } from '@harness/workflow/tools/dev-review-policy/types'
 import type { recoverLoopState } from './pause-resume.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
@@ -345,6 +347,51 @@ export function boundedPushOutput(output: string, mode: 'failing' | 'tail'): str
     .join('\n')
 }
 
+/** The marker line of the push mode step's refusal, ahead of the reason it names. */
+const PUSH_MODE_READ_FAILED = /vinaya pre-push: refused — .*that read failed:/
+
+/** The hook's human line for a check that did not pass: `✗ <name>: <status> (<ms>)`, with ` — advisory` after it for an advisory check. */
+const HOOK_CHECK_FAILURE_LINE = /^\s*✗ (\S+): (fail|error|timeout)\b(.*)$/
+
+/**
+ * Whether a refused push's whole output shows that only the code host's outage stopped it, judged before the output
+ * is cut down for the Developer (the cut keeps failing lines and drops the `gh:` line that names the status). It is
+ * an outage when the push mode step could not read the pull requests because of one, or when the checks step stopped
+ * the push and every blocking finding is one: the hook prints each finding as one JSON line on standard error, which
+ * holds the whole message, and a failed check's mark line under a cross, where a message breaks over several lines.
+ * A check whose mark line says advisory blocks nothing. A failed test, lint or typecheck step, a finding of any other
+ * kind and an output that carries the rate-limit wording are never one.
+ */
+export function pushHookRefusalIsOutage(output: string): boolean {
+  if (isGithubRateLimitError(output)) return false
+  const lines = output.split('\n')
+  const modeAt = lines.findIndex((line) => PUSH_MODE_READ_FAILED.test(line))
+  if (modeAt >= 0) return isGitHubOutageText(lines.slice(modeAt).join('\n'))
+  const blocking = new Set<string>()
+  for (const line of lines) {
+    const failed = HOOK_CHECK_FAILURE_LINE.exec(line)
+    if (failed && !/— advisory\s*$/.test(line)) blocking.add(failed[1] as string)
+    else if (!failed && FAILING_TEST_LINE.test(line)) return false
+  }
+  if (blocking.size === 0) return false
+  const messages = new Map<string, string[]>()
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('{')) continue
+    try {
+      const finding = JSON.parse(trimmed) as { check?: unknown; message?: unknown }
+      if (typeof finding.check === 'string' && typeof finding.message === 'string' && blocking.has(finding.check))
+        messages.set(finding.check, [...(messages.get(finding.check) ?? []), finding.message])
+    } catch {
+      // A line that is not a finding names nothing.
+    }
+  }
+  return [...blocking].every((name) => {
+    const found = messages.get(name) ?? []
+    return found.length > 0 && found.every((message) => isGitHubOutageText(message))
+  })
+}
+
 /**
  * Runs `git push` for the task branch from its worktree under a trace2 event
  * file. A push the repository's own pre-push hook refused throws
@@ -391,7 +438,7 @@ export function pushBranchClassified(
     const output = `${String(raw.stdout ?? '')}\n${String(raw.stderr ?? '')}`.trim()
     const trace = existsSync(tracePath) ? readFileSync(tracePath, 'utf8') : ''
     if (engine ? pushTraceProof(tracePath) === 'refused' : traceHasRefusingHook(trace, new Set(['pre-push']))) {
-      throw new PushHookRefusal(boundedPushOutput(output, 'failing'))
+      throw new PushHookRefusal(boundedPushOutput(output, 'failing'), pushHookRefusalIsOutage(output))
     }
     const statusLines = String(raw.stdout ?? '').split('\n')
     const rejected = engine
@@ -424,7 +471,7 @@ export function pushBranchClassified(
  */
 export function defaultPushTaskBranch(
   input: Parameters<LoopDeps['pushTaskBranch']>[0]
-): { ok: true } | { ok: false; refusal: string; hook: boolean } {
+): { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean } {
   return sharedDefaultPushTaskBranch(input, pushBranchClassified)
 }
 
@@ -436,7 +483,7 @@ export function defaultPushTaskBranch(
  */
 export function defaultPushTaskBranchWithLease(
   input: Parameters<LoopDeps['pushTaskBranchWithLease']>[0]
-): { ok: true } | { ok: false; refusal: string; hook: boolean; lease: boolean } {
+): { ok: true } | { ok: false; refusal: string; hook: boolean; lease: boolean; outage?: boolean } {
   return sharedDefaultPushTaskBranchWithLease(input, pushBranchClassified)
 }
 

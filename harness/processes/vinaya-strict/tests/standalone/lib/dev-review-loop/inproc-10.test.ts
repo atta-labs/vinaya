@@ -391,7 +391,7 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
     expectOneEnd(world, 'closed')
   })
 
-  it('ends the driver on --cancel’s own resolution, consumed while it watches — the same single-consumption escalation record `cancelDevReviewLoop` writes', async () => {
+  it('ends the driver on --cancel’s own resolution, consumed while it watches — the same single-consumption escalation record `cancelPausedTask` writes', async () => {
     const world = makeEscalationWorld()
 
     const result = await runDriverLoopInProcess(
@@ -402,7 +402,7 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
         sleep: async (ms) => {
           // Stand in for a separate `vinaya dev-review-loop --cancel <pr>`
           // process: it authenticates against a posted ruling (out of this
-          // test's own scope — `cancelDevReviewLoop` covers that
+          // test's own scope — `cancelPausedTask` covers that
           // separately) and consumes THIS pause's own escalation via the
           // SAME `resolveEscalation` call, decision `'cancel'`.
           const held = readPauseState(world.runtimeDir, world.task)
@@ -826,10 +826,10 @@ describe('an agent usage limit — a stop condition with a reset, never a crash'
 
   it('both pause comments, on the pull request and on the Issue, ask for no ruling and name the continuing command', () => {
     const detail = usageLimitPauseDetail(limitAt(RATE_LIMIT_NOW_MS + HOUR_MS), RATE_LIMIT_NOW_MS)
-    const onPr = renderPauseComment(7, 'infrastructure', detail, { agent: 'codex' })
+    const onPr = renderPauseComment(7, 'infrastructure', detail, { agent: 'codex' }, 1184)
     expect(onPr).toContain('usage limit was reached')
     expect(onPr).toContain('No Principal ruling is needed')
-    expect(onPr).toContain('vinaya-dev-review-loop --resume 7 --agent codex')
+    expect(onPr).toContain('vinaya task run --issue 1184 --agent codex --runner vinaya-engine')
     const onIssue = renderNoPushStopComment(1184, 'task/issue-1184', 'infrastructure', detail, { agent: 'codex' })
     expect(onIssue).toContain('usage limit was reached')
     expect(onIssue).toContain('No Principal ruling is needed')

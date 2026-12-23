@@ -8,7 +8,8 @@ import { objectivesVersion } from '../tools/task-contract/objectives'
 import type { SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
-import { defaultRebaseOntoDefaultTip, publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop'
+import { defaultRebaseOntoDefaultTip } from '../loops/dev-review/standalone/dev-review-loop/git-defaults'
+import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
 import {
   CI_PARENT_WAIT_MAX_MS,
   CI_PARENT_WAIT_POLL_MS,
@@ -19,7 +20,8 @@ import { pauseMarker, readPauseState } from '../loops/dev-review/standalone/dev-
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import { turnResultInstruction } from '../loops/dev-review/standalone/dev-review-loop/turn-result'
 import { engineLiveDevToolsContext, liveTaskInput, runEngine, type Agent, type EngineForge } from '../bin/run-engine'
-import { createActions } from '../executing/actions'
+import { createActions, gatePollOf, type TaskInput } from '../executing/actions'
+import { defaultDeps, defaultSleep } from '../loops/dev-review/standalone/dev-review-loop/runtime-defaults'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 import { keepLogLocal, SCENARIO_ENV_KEYS, testForge, useRuntimeDir } from './round-fakes'
@@ -890,7 +892,8 @@ for (const agent of AGENTS) {
         recordLaunch: () => 'test-run',
         completeLaunch: () => {},
         ...(guard.readContinuation ? { readContinuation: guard.readContinuation } : {}),
-        ...(guard.readScopeBoundary ? { readScopeBoundary: guard.readScopeBoundary } : {}),
+        // Always stubbed: the Engine's default reads the live default branch through the code host.
+        readScopeBoundary: guard.readScopeBoundary ?? (() => 'refuse' as const),
         branch: 'task/t/8',
         worktreePath: repo.root,
         task: 8,
@@ -965,6 +968,47 @@ for (const agent of AGENTS) {
       expect(world.pushes).toEqual([])
     })
 
+    test('the scope boundary case never calls the code host, even when a gh on the path would answer record', async () => {
+      const binDir = fixtureDir('forge-gates-gh-stub-')
+      roots.push(binDir)
+      const callLog = join(binDir, 'calls.log')
+      const stub = join(binDir, 'gh')
+      const record = Buffer.from('{"scopeBoundary":"record"}').toString('base64')
+      writeFileSync(stub, `#!/bin/sh\necho "$@" >> '${callLog}'\nprintf '%s' '${record}'\n`, { mode: 0o755 })
+      const savedPath = process.env.PATH
+      const savedRepository = process.env.GITHUB_REPOSITORY
+      try {
+        process.env.GITHUB_REPOSITORY = 'owner/name'
+        process.env.PATH = `${binDir}:${savedPath ?? ''}`
+        const repo = drifted(false)
+        const { live, world, leases } = context(repo, {
+          readContinuation: () => ({ rulingId: '7-2', kind: 'continue' }),
+          mainDrift: []
+        })
+        await live.beginTurn()
+        const published = await live.context.publishChanges('Fix(cli): The task change')
+        expect(published.ok).toBe(false)
+        if (!published.ok) {
+          expect(published.error.check).toBe('scope-boundary')
+          expect(published.error.output).toContain(WORKFLOW)
+        }
+        expect(leases).toEqual([])
+        expect(world.pushes).toEqual([])
+        let calls = ''
+        try {
+          calls = readFileSync(callLog, 'utf8')
+        } catch {
+          // No log file: the stub was never called.
+        }
+        expect(calls).toBe('')
+      } finally {
+        if (savedPath === undefined) delete process.env.PATH
+        else process.env.PATH = savedPath
+        if (savedRepository === undefined) delete process.env.GITHUB_REPOSITORY
+        else process.env.GITHUB_REPOSITORY = savedRepository
+      }
+    })
+
     test('the Broker refuses the protected workflow path before any push under refuse and under record alike', async () => {
       for (const mode of ['refuse', 'record'] as const) {
         const repo = drifted(false)
@@ -1006,3 +1050,28 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+describe("the forge gates' poll limits", () => {
+  test('a task with no poll budget of its own polls 120 times, 15 seconds apart, the limits the original loop reads', () => {
+    const names = ['VINAYA_DEV_REVIEW_LOOP_GATE_POLL_MAX_ATTEMPTS', 'VINAYA_DEV_REVIEW_LOOP_GATE_POLL_INTERVAL_MS']
+    const saved = names.map((name) => process.env[name])
+    for (const name of names) delete process.env[name]
+    let poll: ReturnType<typeof gatePollOf>
+    let loop: ReturnType<typeof defaultDeps>
+    try {
+      poll = gatePollOf({} as TaskInput)
+      loop = defaultDeps()
+    } finally {
+      names.forEach((name, i) => {
+        if (saved[i] === undefined) delete process.env[name]
+        else process.env[name] = saved[i]
+      })
+    }
+    expect(poll.gatePollMaxAttempts).toBe(120)
+    expect(poll.gatePollIntervalMs).toBe(15_000)
+    expect(poll.gatePollMaxAttempts).toBe(loop.gatePollMaxAttempts)
+    expect(poll.gatePollIntervalMs).toBe(loop.gatePollIntervalMs)
+    expect(poll.sleep).toBe(defaultSleep)
+    expect(poll.sleep).toBe(loop.sleep)
+  })
+})

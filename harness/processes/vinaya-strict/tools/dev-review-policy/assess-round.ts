@@ -159,6 +159,11 @@ function gateResultReadEvent(
   return { ...loopEventEnvelope(state), event: 'gate_result_read', round, head, green, ...confidenceFields }
 }
 
+/** The Log's finding category, as the `verdicts_read` event's own finding names it. */
+type ReviewFindingCategory = NonNullable<
+  NonNullable<Extract<DevReviewLoopEventInput, { event: 'verdicts_read' }>['findings']>[number]['category']
+>
+
 /**
  * `FindingObservation` → `ReviewFindingSchema`
  * field-for-field, snake_cased at this boundary the same way every other
@@ -179,6 +184,7 @@ function toReviewFinding(f: VerdictObservation['findings'][number]): {
   confidence?: number
   confidence_scale?: string
   confidence_source?: string
+  category?: ReviewFindingCategory
 } {
   return {
     id: f.id,
@@ -191,7 +197,8 @@ function toReviewFinding(f: VerdictObservation['findings'][number]): {
     ...(f.policyTreatment !== undefined ? { policy_treatment: f.policyTreatment } : {}),
     ...(f.confidence !== undefined ? { confidence: f.confidence } : {}),
     ...(f.confidenceScale !== undefined ? { confidence_scale: f.confidenceScale } : {}),
-    ...(f.confidenceSource !== undefined ? { confidence_source: f.confidenceSource } : {})
+    ...(f.confidenceSource !== undefined ? { confidence_source: f.confidenceSource } : {}),
+    ...(f.category !== undefined ? { category: f.category as ReviewFindingCategory } : {})
   }
 }
 

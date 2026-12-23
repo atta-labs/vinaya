@@ -5,7 +5,7 @@ import { emitEvent, runSpanRef, type WriterCore, wholeSpan } from './attributes.
 type Times = { startTime?: TimeInput; endTime?: TimeInput }
 
 export type ChecksRan = Times & {
-  where: 'hook' | 'local' | 'push' | 'ci'
+  where: 'hook' | 'local' | 'push' | 'ci' | 'write'
   ran: number
   passed: number
   failed: number
@@ -21,8 +21,23 @@ export type ChecksCi = Times & {
   waitMs?: number
 }
 export type ChecksRerun = Times & { failed: number; affected: number; total: number }
-export type CheckNotPassed = { name: string; version?: string; result: string; reason?: string }
+export type CheckNotPassed = {
+  name: string
+  version?: string
+  result: string
+  reason?: string
+  /** Where the run that judged the check happened; `write` for the forge write path. */
+  where?: 'hook' | 'local' | 'push' | 'ci' | 'write'
+}
 export type ChecksRead = { round?: number; green: boolean }
+/** One tool call the checks judged: which tool, which checks judged it, and, when refused, the check and its reason. */
+export type ToolJudged = {
+  round?: number
+  tool: string
+  judgedBy: readonly string[]
+  refusedBy?: string
+  refusalReason?: string
+}
 
 const underRound = (core: WriterCore) => core.current.round ?? runSpanRef(core)
 
@@ -88,7 +103,24 @@ export function notPassed(core: WriterCore, d: CheckNotPassed): void {
       [A.checkName]: d.name,
       [A.checkVersion]: d.version,
       [A.result]: d.result,
-      [A.reason]: d.reason
+      [A.reason]: d.reason,
+      [A.checkWhere]: d.where
+    },
+    underRound(core)
+  )
+}
+
+/** One `vinaya.tool.judged` event: the round, the tool, the checks that judged the call and, if refused, who and why. */
+export function judged(core: WriterCore, d: ToolJudged): void {
+  emitEvent(
+    core,
+    E.toolJudged,
+    {
+      [A.roundNumber]: d.round ?? core.moment.round,
+      [A.toolName]: d.tool,
+      [A.toolJudgedBy]: [...d.judgedBy],
+      [A.toolRefusedBy]: d.refusedBy,
+      [A.toolRefusalReason]: d.refusedBy === undefined ? undefined : d.refusalReason
     },
     underRound(core)
   )

@@ -103,6 +103,8 @@ export type DevToolRefusal = {
   output: string
   /** The one concrete thing to do about it. */
   fix: string
+  /** Why the gate refused, from the check's own reason list; only `commit-header`, `pr-body` and `pr-body-gate` carry one, and a reader counts its absence as `unknown`. */
+  reason?: string
 }
 
 /** Why a call's per-dispatch capability was refused. */
@@ -148,6 +150,7 @@ export type DevToolOutcomeObservation = {
         errorClass: DevToolRefusal['errorClass']
         check: string
         retryDisposition: DevToolRefusal['retryDisposition']
+        reason?: string
       }
 }
 
@@ -238,9 +241,10 @@ export function devToolError(
   effectState: DevToolRefusal['effectState'],
   check: string,
   output: string,
-  fix: string
+  fix: string,
+  reason?: string
 ): DevToolRefusal {
-  return { errorClass, retryDisposition, effectState, check, output, fix }
+  return { errorClass, retryDisposition, effectState, check, output, fix, ...(reason === undefined ? {} : { reason }) }
 }
 
 function refusal(check: string, output: string, fix: string): { ok: false; error: DevToolRefusal } {
@@ -292,7 +296,8 @@ export async function dispatchDevTool(
               ok: false,
               errorClass: result.error.errorClass,
               check: result.error.check,
-              retryDisposition: result.error.retryDisposition
+              retryDisposition: result.error.retryDisposition,
+              ...(result.error.reason === undefined ? {} : { reason: result.error.reason })
             }
       })
     } catch {

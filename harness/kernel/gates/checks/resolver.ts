@@ -25,10 +25,19 @@ export type ResolvedCheck = {
   state: ResolutionState
   source: 'core' | 'config'
   spec: CheckSpec
+  /** The written reason of an `overridden` entry; absent for every other state. */
+  reason?: string
 }
+
+/**
+ * Which refusal a failure is, so each caller prints the text for that kind and
+ * never tells an adopter to rename a check that only needs a reason.
+ */
+export type ResolverFailureKind = 'bare-key' | 'missing-reason' | 'duplicate' | 'config-load'
 
 export type ResolverFailure = {
   key: string
+  kind: ResolverFailureKind
   reason: string
 }
 
@@ -76,20 +85,28 @@ export function resolveChecks(core: CheckSpec[], configChecks: Record<string, Ch
 
   for (const [key, entry] of Object.entries(configChecks)) {
     const coreIndex = indexByName.get(key)
+    // The reason is the resolver's own field: a check spec holds only what a core check may hold.
+    const { reason, ...specFields } = entry
     if (coreIndex !== undefined) {
+      if (reason === undefined || reason.trim() === '') {
+        // Refused: the core check stays in the set, so the plan still lists it and the refused run never swaps it.
+        failures.push({ key, kind: 'missing-reason', reason: 'replaces a core check without a written "reason"' })
+        continue
+      }
       resolved[coreIndex] = {
         name: key,
         state: 'overridden',
         source: 'config',
-        spec: { name: key, ...entry }
+        spec: { name: key, ...specFields },
+        reason
       }
       continue
     }
     if (isValidNamespacedKey(key)) {
-      resolved.push({ name: key, state: 'additive', source: 'config', spec: { name: key, ...entry } })
+      resolved.push({ name: key, state: 'additive', source: 'config', spec: { name: key, ...specFields } })
       continue
     }
-    failures.push({ key, reason: 'bare key has no "/" and matches no core check id' })
+    failures.push({ key, kind: 'bare-key', reason: 'bare key has no "/" and matches no core check id' })
   }
 
   return { resolved, failures }
@@ -127,8 +144,26 @@ export function sanitizeKeyForDisplay(key: string): string {
   return stripped.length > MAX_KEY_DISPLAY_LENGTH ? `${stripped.slice(0, MAX_KEY_DISPLAY_LENGTH)}…` : stripped
 }
 
-export function overriddenReplacesCoreDiagnostic(name: string): string {
-  return `check "${sanitizeKeyForDisplay(name)}" shares its name with a core check — it REPLACES that core check. The core check does not run.`
+const MAX_REASON_DISPLAY_LENGTH = 200
+
+/** An adopter-written reason as one printable line: control characters become spaces, runs of spaces collapse, the length is capped. */
+export function sanitizeReasonForDisplay(reason: string): string {
+  const isControl = (code: number) =>
+    code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029
+  const spaced = Array.from(reason, (ch) => (isControl(ch.charCodeAt(0)) ? ' ' : ch)).join('')
+  const oneLine = spaced.replace(/ +/g, ' ').trim()
+  return oneLine.length > MAX_REASON_DISPLAY_LENGTH ? `${oneLine.slice(0, MAX_REASON_DISPLAY_LENGTH)}…` : oneLine
+}
+
+export function overriddenReplacesCoreDiagnostic(name: string, reason?: string): string {
+  const base = `check "${sanitizeKeyForDisplay(name)}" shares its name with a core check — it REPLACES that core check. The core check does not run.`
+  return reason === undefined ? base : `${base} Reason: ${sanitizeReasonForDisplay(reason)}`
+}
+
+/** The refusal for an entry that replaces a core check with no written reason (absent or blank): names the check, the field and the fix. */
+export function reasonRequiredDiagnostic(name: string): string {
+  const shown = sanitizeKeyForDisplay(name)
+  return `check "${shown}" replaces a core check but has no "reason" — it is REFUSED, and \`vinaya-check\` refuses the whole run rather than executing a partial ruleset. Add a non-blank "reason" to the \`checks\` entry "${shown}" in vinaya.config.json, saying why the core check is replaced, e.g. "reason": "this repository gates it in another pipeline".`
 }
 
 /**

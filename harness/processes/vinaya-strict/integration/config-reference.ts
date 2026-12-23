@@ -68,7 +68,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     type: 'Record<string, CheckEntry> (optional)',
     semantics: [
       'Custom-check registration, keyed by check name. Each entry produces the exact same `CheckSpec` shape the built-in registry does — no field either side can carry that the other cannot.',
-      'A key that exactly matches a core check id is an **override attempt** (replaces the core check, contract-validated, fail-closed if malformed); any other key must be namespaced `<yourname>/<id>` (exactly one `/`, both segments `[a-z0-9][a-z0-9-]*`, the `vinaya` prefix reserved). A bare key matching no core id is a config error.',
+      'A key that exactly matches a core check id is an **override** (replaces the core check, contract-validated, fail-closed if malformed, and refused unless the entry carries a written `reason`); any other key must be namespaced `<yourname>/<id>` (exactly one `/`, both segments `[a-z0-9][a-z0-9-]*`, the `vinaya` prefix reserved). A bare key matching no core id is a config error.',
       'Globs (`include`) are permitted for scoping; conditionals (`if`/`unless`/`except`) are never part of this grammar. Registered from a repo-local `vinaya.config.json` only — a global `~/.vinaya/config.json`’s `checks` key is stripped at load time with a loud stderr warning, never resolved.'
     ],
     example: `{
@@ -159,6 +159,15 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       "A label only: it changes nothing about how the check runs or how a run's exit code is computed. Same no-privileged-field discipline as `principalOwed`/`validates` — a config-registered check declares this exactly like the core `doc-coverage-push`, `quoted-command`, `doctrine-portability` and `workspace-escape` checks do."
     ],
     example: `{ "advisory": true }`
+  },
+  {
+    key: 'checks.reason',
+    type: 'string (optional)',
+    semantics: [
+      'Why an entry replaces a core check. Required, and non-blank, on an entry whose key is a core check id: without it `vinaya-check` refuses the whole run before any check starts — at commit, at push and in CI alike — naming the check, the missing field and the fix, `vinaya doctor` reports an error, and `vinaya-check --plan` lists the entry among the failures and exits non-zero. With it, the replacement runs and every run names the replaced check and prints the reason on one line, control characters removed and the length capped.',
+      'Never part of the check itself: it is read by the resolver alone. A namespaced check that replaces nothing needs none.'
+    ],
+    example: `{ "reason": "this repository gates it in another pipeline" }`
   },
   {
     key: 'checks.env',
@@ -1034,11 +1043,11 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
   },
   {
     key: 'runner',
-    type: '"standalone" | "vinaya-engine" | "atta-engine" (optional)',
+    type: '"vinaya-engine" | "atta-engine" (optional)',
     semantics: [
-      'Selects the task runner. The default is `vinaya-engine`: an absent key runs the Engine. `atta-engine`, the Engine runner’s earlier name, is still accepted and read as `vinaya-engine`, here, in the flag and in a recorded run. Any other value is refused at config load. `task run --runner <name>` overrides this setting for one invocation, so `standalone` stays selectable by this key and by that flag.',
-      'vinaya-engine starts the Engine runner as a Bun subprocess with the resolved task, agent and model, so it needs Bun on the PATH. The published package carries the Engine runner as a built program, `dist/programs/run-engine.js`, beside a copy of the process files it loads under `dist/vinaya-strict`; a checkout of this repository starts the runner’s source file. When the Engine runner file is absent or Bun is not on the PATH, the run is refused with one message naming the cause, before the Issue is assigned or a runner recorded: it names `--runner standalone`, or, for a flow other than `v1`, says that flow needs the Engine. No run continues on the standalone runner by itself. The Engine Log reaches the same configured destination the standalone loop uses, a server included.',
-      'Each run records the runner it actually used, and status, resume and cancel follow that record rather than this key. A run with no recorded runner, started before runs recorded one, is a standalone run, whatever this key now names.'
+      'Names the task runner, and the Engine is the only one. An absent key runs the Engine. `atta-engine`, the Engine runner’s earlier name, is still accepted and read as `vinaya-engine`, here, in the flag and in a recorded run. `standalone` is refused at config load, and by `task run --runner standalone` before the Issue is assigned or any file is written, with a message saying the standalone runner was removed and that deleting the `runner` setting or the `--runner` flag runs the task on the Engine. Any other value is refused at config load too.',
+      'vinaya-engine starts the Engine runner as a Bun subprocess with the resolved task, agent and model, so it needs Bun on the PATH. The published package carries the Engine runner as a built program, `dist/programs/run-engine.js`, beside a copy of the process files it loads under `dist/vinaya-strict`; a checkout of this repository starts the runner’s source file. When the Engine runner file is absent or Bun is not on the PATH, the run is refused with one message naming the cause and what to install, before the Issue is assigned or a runner recorded; no other runner is offered. The Engine Log reaches the configured destination, a server included.',
+      'Each run records the runner it used. A run with no recorded runner, or a record that cannot be read, is an Engine run for start, status, resume, cancel and switch. A run whose record names the removed standalone runner is refused by start, resume and switch with a message naming the task and saying its run cannot be continued; `task status` still lists it and says the same, and nothing rewrites the record.'
     ],
     example: `{ "runner": "vinaya-engine" }`
   },
@@ -1064,6 +1073,25 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     }
   }
 }`
+  },
+  {
+    key: 'findings',
+    type: 'object (optional)',
+    semantics: [
+      'The thresholds `vinaya findings` judges counts against. Each field is optional and must be a positive number; zero, a negative number or a non-number is refused when the configuration loads, naming the field.',
+      '`minRuns` is the fewest runs the filters must keep before any finding is returned (5 when absent). `count` is how many occurrences a repeated refusal, pause, ruling, check not passing or finding category needs (3 when absent). `rounds` is the round count above which a task is over (5 when absent). `minutes` is the total run minutes above which a task is over (120 when absent).',
+      'Read from the working tree by the command, which only reads and never writes the configuration.'
+    ],
+    example: `{ "findings": { "minRuns": 10, "count": 5, "rounds": 6, "minutes": 180 } }`
+  },
+  {
+    key: 'council',
+    type: 'object (optional)',
+    semantics: [
+      'The `council` key sets how many runs one `vinaya council investigate` reads. `maxRuns` is the most runs, newest first, whose Log records one investigation hands to the agent; it must be a positive whole number (20 when absent). Zero, a fraction, a negative number or text is refused when the configuration loads, naming the field.',
+      'Read from the working tree by the command, which only reads and never writes the configuration.'
+    ],
+    example: `{ "council": { "maxRuns": 10 } }`
   }
 ] as const
 

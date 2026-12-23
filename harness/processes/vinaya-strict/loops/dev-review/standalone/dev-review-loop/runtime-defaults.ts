@@ -217,6 +217,14 @@ export function gatePollEnvOverride(name: string, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback
 }
 
+/** The forge gates' poll limits: 120 polls 15 seconds apart, unless the environment overrides them (`gatePollEnvOverride`). */
+export function gatePollLimits(): { gatePollMaxAttempts: number; gatePollIntervalMs: number } {
+  return {
+    gatePollMaxAttempts: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_GATE_POLL_MAX_ATTEMPTS', 120),
+    gatePollIntervalMs: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_GATE_POLL_INTERVAL_MS', 15_000)
+  }
+}
+
 /** O7: `git pull --ff-only origin main` — the exact update `checkStaleDriver` re-execs from. `--ff-only` refuses rather than fabricating a merge commit on a base this driver never touches directly. */
 export function defaultPullDefaultBranch(): { ok: true } | { ok: false; reason: string } {
   try {
@@ -310,7 +318,7 @@ export async function defaultRunEvidenceReport(
  */
 export const IN_FLIGHT_SHUTDOWN_ROLES = ['developer', 'code-reviewer', 'security'] as const
 
-/** Shared by `LoopDeps.terminateInFlightLaunchesOnShutdown`'s own default AND `cancelDevReviewLoop`'s (O3) — the identical role loop, never a second copy that could drift from it. */
+/** Shared by `LoopDeps.terminateInFlightLaunchesOnShutdown`'s own default AND `cancelPausedTask`'s (O3) — the identical role loop, never a second copy that could drift from it. */
 export function defaultTerminateInFlightLaunchesOnShutdown(
   task: number,
   agent: AgentVendor,
@@ -391,8 +399,7 @@ export function defaultDeps(): LoopDeps {
     // Unset in every real invocation, so production behavior is unchanged.
     prPollMaxAttempts: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_PR_POLL_MAX_ATTEMPTS', 120),
     prPollIntervalMs: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_PR_POLL_INTERVAL_MS', 15_000),
-    gatePollMaxAttempts: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_GATE_POLL_MAX_ATTEMPTS', 120),
-    gatePollIntervalMs: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_GATE_POLL_INTERVAL_MS', 15_000),
+    ...gatePollLimits(),
     readWorktreeHead,
     readUnpushedWorkDetail,
     readWorktreeBranch: defaultReadWorktreeBranch,

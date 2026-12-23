@@ -22,7 +22,7 @@ import { controlStoreRootFor, heldVerdictPath } from '../loops/dev-review/standa
 import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import { readUnpushedWorkDetail } from '../loops/dev-review/standalone/dev-review-loop/unpushed-work'
-import { defaultDeps } from '../loops/dev-review/standalone/dev-review-loop'
+import { engineDeveloperOperations } from '../loops/dev-review/actions/engine-developer-operations'
 import {
   liveTaskInput,
   readUnpublishedWork,
@@ -43,14 +43,19 @@ import {
   type TaskInput
 } from '../executing/actions'
 import { initialLoopState } from '../tools/dev-review-policy/types'
-import { engineRateLimitPauseDetail } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import {
+  engineRateLimitPauseDetail,
+  FORGE_OUTAGE_PAUSE_DETAIL
+} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import {
   isInBriefQuestionRejection,
   isWidenNotNeededRejection,
   offersWidenSurface,
   rulingRequestPaths,
   WIDEN_NOT_NEEDED_FAILURE,
+  newestRoundRefusalIsOutage,
   newestRoundRefusalWaitsForReset,
+  roundWaitsSpent,
   routeBlocker,
   tallyRefusals,
   type RefusalReceipt,
@@ -512,8 +517,8 @@ function camelize(value: unknown): unknown {
 const records = (observed: Observed, node: string) =>
   observed.steps.filter((step) => step.node === node).map((step) => JSON.parse(step.stdout) as Record<string, any>)
 
-test("the standalone loop's unpushed-work dependency is the shared reader itself", () => {
-  expect(defaultDeps().readUnpushedWorkDetail).toBe(readUnpushedWorkDetail)
+test("the Engine's unpushed-work operation is the shared reader itself", () => {
+  expect(engineDeveloperOperations().readUnpushedWorkDetail).toBe(readUnpushedWorkDetail)
 })
 
 test('the Engine runner reads unpushed work with the standalone reader, and nothing for a worktree that is gone', () => {
@@ -1311,6 +1316,108 @@ describe('a refusal that waits for the code host rate limit', () => {
     })
     expect(paused[0]).toMatchObject({ reason: 'infrastructure' })
     expect(paused[0]?.detail).toBe(engineRateLimitPauseDetail('GraphQL', null))
+  })
+
+  const outage = (id: string, round = 1): RefusalReceipt =>
+    refused(id, {
+      disposition: 'after_reset',
+      round,
+      check: 'pr-body-gate',
+      errorClass: 'dependency_unavailable'
+    })
+
+  for (const agent of AGENTS) {
+    test(`${agent}: three outage refusals and a blocked turn give one infrastructure pause that names the outage`, async () => {
+      const receipts = [outage('a'), outage('b'), outage('c')]
+      expect(tallyRefusals(receipts)).toMatchObject({ consecutive: 0, total: 0, capped: false })
+      expect(newestRoundRefusalIsOutage(receipts, 1)).toBe(true)
+      const paused = await validate(receipts, () => {
+        throw new Error('no rate-limit read is made for an outage')
+      })
+      expect(paused).toHaveLength(1)
+      expect(paused[0]).toMatchObject({
+        reason: 'infrastructure',
+        detail: FORGE_OUTAGE_PAUSE_DETAIL,
+        cause: 'forge-timeout'
+      })
+    })
+
+    test(`${agent}: two outages and one real refusal count one`, () => {
+      expect(tallyRefusals([outage('a'), outage('b'), refused('c')])).toMatchObject({ consecutive: 1, total: 1 })
+      expect(newestRoundRefusalIsOutage([outage('a'), refused('b', { round: 1 })], 1)).toBe(false)
+      // A rate limit is no outage: its error class is the policy refusal's.
+      expect(newestRoundRefusalIsOutage([limited('a')], 1)).toBe(false)
+    })
+
+    test(`${agent}: twenty-one waits give an escalation that is not the refusal bound and add no receipt`, async () => {
+      const receipts = Array.from({ length: 21 }, (_, i) => outage(`w${i}`))
+      expect(roundWaitsSpent(receipts, 1)).toBe(true)
+      expect(roundWaitsSpent(receipts.slice(1), 1)).toBe(false)
+      const facts = { capped: false, repairTried: false, rateLimited: false, waitsSpent: true }
+      expect(routeBlocker('tooling_unavailable', 'unknown', facts).route).toBe('pause')
+      // Three real refusals still win over a spent wait.
+      expect(routeBlocker('tooling_unavailable', 'unknown', { ...facts, capped: true }).route).toBe('pause')
+      const paused = await validate(receipts, () => '{}')
+      expect(paused).toHaveLength(1)
+      expect(paused[0]).not.toMatchObject({ detail: FORGE_OUTAGE_PAUSE_DETAIL })
+      expect(String(paused[0]?.detail)).not.toContain('refusals reached the')
+    })
+  }
+
+  test('an outage claim is routed apart from a rate limit, and only while within the wait bound', () => {
+    const facts = { capped: false, repairTried: false, rateLimited: true }
+    expect(routeBlocker('tooling_unavailable', 'unknown', { ...facts, outage: true }).route).toBe('forge_outage')
+    expect(routeBlocker('tooling_unavailable', 'unknown', facts).route).toBe('rate_limit')
+    expect(routeBlocker('tooling_unavailable', 'unknown', { ...facts, outage: true, capped: true }).route).toBe('pause')
+  })
+
+  const header = (id: string) => refused(id, { round: 1, check: 'commit-header' })
+  const hook = (id: string) => refused(id, { round: 1, check: 'commit-hook' })
+  const pushFinding = (id: string) => refused(id, { round: 1, check: 'pre-push-hook', disposition: 'same_attempt' })
+
+  test('a rate-limited push takes the commit refusals before it out of the consecutive count, not the total', () => {
+    // The live order: one header refusal, two hook refusals, then the push held by the rate limit.
+    const live = [header('a'), hook('b'), hook('c'), limited('d')]
+    expect(tallyRefusals(live)).toMatchObject({ consecutive: 0, total: 3, capped: false })
+    // Refusals recorded without a stored round or reason read the same.
+    expect(
+      tallyRefusals([header('a'), hook('b'), hook('c'), limited('d')].map(({ round: _r, ...r }) => r)).capped
+    ).toBe(false)
+    // Subtracted, not zeroed: a push-hook finding before them keeps its count.
+    expect(tallyRefusals([pushFinding('p'), hook('b'), hook('c'), limited('d')])).toMatchObject({
+      consecutive: 1,
+      total: 3
+    })
+  })
+
+  test('a Developer that keeps failing is still stopped at three in a row', () => {
+    expect(tallyRefusals([header('a'), hook('b'), hook('c')]).capped).toBe(true)
+    expect(tallyRefusals([pushFinding('a'), pushFinding('b'), pushFinding('c'), limited('d')]).capped).toBe(true)
+    expect(tallyRefusals([hook('a'), limited('b'), header('c'), hook('d'), hook('e')]).capped).toBe(true)
+    expect(tallyRefusals([hook('a'), limited('b'), header('c'), hook('d')]).capped).toBe(false)
+    // The set-aside refusals keep counting toward the twenty a task may have.
+    const spent = Array.from({ length: 19 }, (_, i) => hook(`h${i}`)).flatMap((r, i) =>
+      i % 2 === 0 ? [r, limited(`l${i}`)] : [r]
+    )
+    expect(tallyRefusals([...spent, header('z')]).total).toBe(20)
+    // A rate-limited receipt of another tool, or one with no check, clears nothing.
+    expect(
+      tallyRefusals([hook('a'), hook('b'), refused('c', { disposition: 'after_reset', tool: 'other' })]).consecutive
+    ).toBe(2)
+    expect(tallyRefusals([hook('a'), hook('b'), refused('c', { disposition: 'after_reset' })]).consecutive).toBe(2)
+  })
+
+  test('the live order pauses once for the infrastructure, never for the refusal bound', async () => {
+    const reply = JSON.stringify({ resources: { graphql: { remaining: 0, reset: 1_800_000_000 } } })
+    const paused = await validate([header('a'), hook('b'), hook('c'), limited('d')], () => reply)
+    expect(paused).toHaveLength(1)
+    expect(paused[0]).toMatchObject({ reason: 'infrastructure' })
+    expect(paused[0]?.detail).toBe(engineRateLimitPauseDetail('GraphQL', 1_800_000_000))
+  })
+
+  test('twenty-one rate-limited pushes in a round do not take the wait', () => {
+    const many = [header('a'), ...Array.from({ length: 21 }, (_, i) => limited(`m${i}`))]
+    expect(newestRoundRefusalWaitsForReset(many, 1)).toBe(false)
   })
 
   test('a tooling_unavailable turn after an ordinary refusal is still refused, not paused', async () => {

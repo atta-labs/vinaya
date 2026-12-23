@@ -15,7 +15,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test'
 import {
-  cancelDevReviewLoop,
+  cancelPausedTask,
   type DriverWatchDeps,
   type LoopDeps,
   type LoopInput,
@@ -85,8 +85,8 @@ function strandingWorld(): { world: LoopWorld; limit: { active: boolean }; deps:
   return { world, limit, deps }
 }
 
-/** `runTask`'s deps, every forge read answered by the world and the loop itself the real watching driver on it. */
-function runTaskDeps(world: LoopWorld, deps: Partial<LoopDeps>, watch: Partial<DriverWatchDeps> = {}): RunTaskDeps {
+/** `runTask`'s deps, every forge read answered by the world; the Engine is never reached, as `runTask` refuses first. */
+function runTaskDeps(world: LoopWorld, deps: Partial<LoopDeps>): RunTaskDeps {
   return {
     prepareTask: async () => {
       throw new Error('unused: a backlog task')
@@ -111,11 +111,19 @@ function runTaskDeps(world: LoopWorld, deps: Partial<LoopDeps>, watch: Partial<D
     },
     hasPauseState: (task) => readPauseState(world.runtimeDir, task) !== null,
     resolveModelForDispatch: () => undefined,
-    devReviewLoop: (input) => runDriverLoopInProcess(world, input, deps, watch),
-    resolveRepo: async () => null,
-    assignIssue: () => {},
-    // The standalone runner, whatever runner the repository's own config names.
-    runnerConfig: () => ({ runner: 'standalone' })
+    assignIssue: () => {
+      throw new Error('unused: the start is refused before the Issue is assigned')
+    },
+    // The Engine, whatever runner the repository's own config names.
+    runnerConfig: () => ({}),
+    engine: {
+      scriptPath: () => '/engine/run-engine.ts',
+      exists: () => true,
+      findBun: () => '/usr/bin/bun',
+      spawn: async () => {
+        throw new Error('unused: the Engine never starts here')
+      }
+    }
   }
 }
 
@@ -146,7 +154,7 @@ async function expectContinuedToRoundTwo(world: LoopWorld, held: PauseState): Pr
 }
 
 describe('a rate-limit pause recorded before the pull request existed', () => {
-  it('continues through `task run` once the pull request is open: bound to it, then on to a real round 2', async () => {
+  it('continues through its pull request once one is open: bound to it, then on to a real round 2', async () => {
     const { world, limit, deps } = strandingWorld()
 
     // 1. The rate limit pauses round 1 before the driver knows of a pull request.
@@ -159,8 +167,8 @@ describe('a rate-limit pause recorded before the pull request existed', () => {
     world.prOpened = true
     limit.active = false
 
-    // 3. `task run`.
-    const result = await runTask({ issue: world.task, agent: 'claude' }, runTaskDeps(world, deps))
+    // 3. The program's own resume through the pull request opened since.
+    const result = await runDriverLoopInProcess(world, { resumePr: world.prNumber, agent: 'claude' } as LoopInput, deps)
 
     // A real round 2: round 1's blocker went to the Developer, round 2's
     // reviewers approved, and round 2 is what published.
@@ -197,7 +205,10 @@ describe('a rate-limit pause recorded before the pull request existed', () => {
       if (role === 'developer') prompts.push(prompt)
       return deps.dispatchRole!(role, agent, prompt, opts)
     }
-    await runTask({ issue: world.task, agent: 'claude' }, runTaskDeps(world, { ...deps, dispatchRole }))
+    await runDriverLoopInProcess(world, { resumePr: world.prNumber, agent: 'claude' } as LoopInput, {
+      ...deps,
+      dispatchRole
+    })
 
     await expectContinuedToRoundTwo(world, held)
     expect(prompts.some((p) => p.includes('Principal ruling on this pause:\n\n1. Prefer the fallback path.'))).toBe(
@@ -224,7 +235,7 @@ describe('a rate-limit pause recorded before the pull request existed', () => {
           world.prOpened = true
           limit.active = false
           try {
-            await runTask({ issue: world.task, agent: 'claude' }, runTaskDeps(world, deps, { sleep: async () => {} }))
+            await runTask({ issue: world.task, agent: 'claude' }, runTaskDeps(world, deps))
           } catch (err) {
             taskRun.refusal = err instanceof Error ? err.message : String(err)
           }
@@ -454,7 +465,7 @@ describe('a pause whose escalation has no durable record — every refusal names
 
   function cancelInProcess(world: LoopWorld, cancelPr: number) {
     return withWorldEnv(world, () =>
-      cancelDevReviewLoop(
+      cancelPausedTask(
         { cancelPr, agent: 'claude' },
         {
           fetchPrBody: () => world.prBody,
@@ -510,7 +521,7 @@ describe('a pause whose escalation has no durable record — every refusal names
     const world = makeWorld({ developerPushed: true, prOpened: true })
     pauseOnPr(world, { prNumber: null, head: 'unknown' })
     await expect(cancelInProcess(world, world.prNumber + 1)).rejects.toThrow(
-      `cancel it with \`vinaya-dev-review-loop --cancel ${world.prNumber}\``
+      `cancel it with the Operator's \`task_cancel\` for PR #${world.prNumber}.`
     )
     expect(readPauseState(world.runtimeDir, world.task)?.prNumber).toBeNull()
   })

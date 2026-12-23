@@ -70,8 +70,8 @@ export const REGISTRY_OWNERS = [
 ] as const
 export type RegistryOwner = (typeof REGISTRY_OWNERS)[number]
 
-/** "Standalone and Engine, on identical inputs." */
-export const BACKENDS = ['standalone', 'engine'] as const
+/** The one backend the registry measures: the Engine. */
+export const BACKENDS = ['engine'] as const
 export type Backend = (typeof BACKENDS)[number]
 
 /** "Every affected change, scheduled live run, pre-release or canary." */
@@ -414,7 +414,11 @@ function requiredField<K extends RequiredField>(key: K, input: unknown, path: st
     case 'grader':
       return grader(input, path) as RequiredFields[K]
     case 'backends':
-      return nonEmptyList(input, path, (v, p) => oneOf(v, p, BACKENDS)) as RequiredFields[K]
+      return nonEmptyList(input, path, (v, p) => {
+        if (v === 'standalone')
+          refuse('unknown_value', p, `${p} names the standalone backend, which the registry no longer knows`)
+        return oneOf(v, p, BACKENDS)
+      }) as RequiredFields[K]
     case 'cadence':
       return nonEmptyList(input, path, (v, p) => oneOf(v, p, CADENCES)) as RequiredFields[K]
   }

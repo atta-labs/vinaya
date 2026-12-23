@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import {
@@ -13,6 +13,7 @@ import {
 } from '@harness/workflow/loops/dev-review/run-control/read.js'
 import type { TaskStatusRow } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
 import { START_CLAIM_REPORTING_WINDOW_MS } from '@harness/workflow/loops/dev-review/run-control/start.js'
+import { taskRunnerRecordPath } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
 
 const TASK = 558
 
@@ -331,7 +332,8 @@ describe('readEscalationPacket', () => {
     })
     expect(packet?.requestedAuthority).toBe('operator')
     expect(packet?.permittedNextActions.length).toBeGreaterThan(0)
-    expect(packet?.permittedNextActions.at(-1)).toContain('vinaya-dev-review-loop --resume 900')
+    expect(packet?.permittedNextActions.at(-1)).toContain('run-engine.ts --resume 900 --agent claude')
+    expect(packet?.permittedNextActions.join('\n')).not.toContain('dev-review-loop')
   })
 
   it('reports a pause that has no pull request as having none, and names the continuation that exists for it', () => {
@@ -339,8 +341,24 @@ describe('readEscalationPacket', () => {
     writePause(root, TASK, { round: 1, reason: 'escalation', prNumber: null })
     const packet = readEscalationPacket(root, TASK)
     expect(packet?.inputs?.prNumber).toBeNull()
-    expect(packet?.permittedNextActions.at(-1)).toContain(`vinaya task run --issue ${TASK}`)
+    expect(packet?.permittedNextActions.at(-1)).toContain(`run-engine.ts --task ${TASK} --agent claude`)
     expect(packet?.permittedNextActions.at(-1)).not.toContain('--resume')
+  })
+
+  it('names no command for a task recorded on the removed runner, saying its run cannot be continued', () => {
+    const root = tempDir()
+    writePause(root, TASK, { round: 1, reason: 'escalation', prNumber: 900 })
+    const path = taskRunnerRecordPath(TASK, root)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(
+      path,
+      `${JSON.stringify({ schemaVersion: 1, runner: 'standalone', recordedAt: '2026-01-01T00:00:00.000Z' })}\n`
+    )
+    const last = readEscalationPacket(root, TASK)?.permittedNextActions.at(-1)
+    expect(last).toContain(`task ${TASK}`)
+    expect(last).toContain('cannot be continued')
+    expect(last).not.toContain('run-engine.ts')
+    expect(last).not.toContain('dev-review-loop')
   })
 
   it.each([-1, 0])(
@@ -353,7 +371,7 @@ describe('readEscalationPacket', () => {
       // The exact string that used to reach an Operator, and `gh` as
       // `gh pr view -1` → "unknown shorthand flag: '1' in -1".
       expect(packet?.permittedNextActions.at(-1)).not.toContain(`--resume ${sentinel}`)
-      expect(packet?.permittedNextActions.at(-1)).toContain(`vinaya task run --issue ${TASK}`)
+      expect(packet?.permittedNextActions.at(-1)).toContain(`run-engine.ts --task ${TASK} --agent claude`)
     }
   )
 
@@ -363,6 +381,29 @@ describe('readEscalationPacket', () => {
     writePublishedRound(root, TASK, 2)
     const packet = readEscalationPacket(root, TASK)
     expect(packet?.freshness).toBe('stale')
+  })
+
+  it('grades a pause stale once the run finished after it, and fresh when the log ends at the pause', () => {
+    const root = tempDir()
+    writePause(root, TASK, { round: 1, reason: 'infrastructure' })
+    const logPath = join(taskDir(root, TASK), 'output', 'driver.log')
+    mkdirSync(join(taskDir(root, TASK), 'output'), { recursive: true })
+    writeFileSync(
+      logPath,
+      '2026-09-10T00:00:01.000Z  driver exited (paused, pause(infrastructure)); driver lock cleared\n',
+      'utf8'
+    )
+    expect(readEscalationPacket(root, TASK)?.freshness).toBe('fresh')
+    writeFileSync(
+      logPath,
+      [
+        '2026-09-10T00:00:01.000Z  driver exited (paused, pause(infrastructure)); driver lock cleared',
+        '2026-09-10T00:05:00.000Z  PR #9 was merged; ending',
+        '2026-09-10T00:05:01.000Z  driver exited (finished, publish); driver lock cleared'
+      ].join('\n') + '\n',
+      'utf8'
+    )
+    expect(readEscalationPacket(root, TASK)?.freshness).toBe('stale')
   })
 
   it('carries the last round’s held verdict lines as evidence when present', () => {

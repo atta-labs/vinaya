@@ -136,6 +136,8 @@ import {
   changedInputReaders,
   diffTestIdentities,
   edgeCovers,
+  type SettledChange,
+  settledChange,
   stableHash,
   stableJson,
   validateInventory
@@ -2854,6 +2856,27 @@ function selectChange(input: SelectTestsInput): ChangePlan {
   const leftOutFiles = new Map<string, { path: string; rule: RecordLeftOutRule; detail: string }[]>()
   const leaveOut = (test: string, path: string, rule: RecordLeftOutRule, detail: string) =>
     leftOutFiles.set(test, [...(leftOutFiles.get(test) ?? []), { path, rule, detail }])
+  const settledChanges = new Map<string, SettledChange | null>()
+  /** The readers a declaration settles for a modified input, when the change stays inside what it declares. */
+  const settledOf = (path: string): SettledChange | null => {
+    if (!settledChanges.has(path))
+      settledChanges.set(
+        path,
+        headView.settled?.some((entry) => entry.input === path)
+          ? settledChange(
+              headView,
+              { path, before: repo.read(base, path), after: repo.read(head, path) },
+              policy.parsers ?? {}
+            )
+          : null
+      )
+    return settledChanges.get(path) ?? null
+  }
+  /** Whether any declared edge over the path, on either side, names the test as a reader: a byte-level reader stays selected whatever part changed. */
+  const readsBytes = (test: string, path: string): boolean =>
+    [headInputs, baseInputs].some((view) =>
+      view?.edges.some((edge) => edgeCovers(edge, path) && edge.readers.includes(test))
+    )
   const recordRead = new Set<string>()
   if (decided.size > 0) {
     const independentReasons = new Map<string, PlanReason[]>()
@@ -2878,6 +2901,16 @@ function selectChange(input: SelectTestsInput): ChangePlan {
               'manifest-dependency-lists',
               'Bun opened the workspace manifest only to load modules, and only dependency lists changed'
             )
+            continue
+          }
+          const settled = settledOf(change.path)
+          if (
+            settled &&
+            !settled.readers.has(test) &&
+            !readsBytes(test, change.path) &&
+            !keptAtFileLevel(test, index)
+          ) {
+            leaveOut(test, change.path, settled.rule, settled.detail)
             continue
           }
           if (narrowable(test, change.path)) {

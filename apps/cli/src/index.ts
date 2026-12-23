@@ -8,9 +8,11 @@ import { printJson } from '@harness/kernel/effects/envelope.js'
 import { ensureGhOnPath } from '@harness/kernel/adapters/code-host/github/gh-path.js'
 import {
   installServices,
+  newestProposals,
   readBatchStatus,
   registerOperationRecord,
   runBatch,
+  runCouncil,
   runVibeReview,
   runVibeShip
 } from '@harness/workflow/integration/cli-services.js'
@@ -133,6 +135,30 @@ try {
     }
     case 'stats': {
       await (await import('./commands/stats.js')).statsCommand(args)
+      break
+    }
+    case 'findings': {
+      await (await import('./commands/findings.js')).findingsCommand(args, newestProposals)
+      break
+    }
+    case 'council': {
+      const [subcommand, ...rest] = args
+      if (subcommand === 'investigate') {
+        await (await import('./commands/council.js')).councilInvestigateCommand(rest, runCouncil)
+      } else if (subcommand === 'list') {
+        await (await import('./commands/council.js')).councilListCommand(rest, runCouncil)
+      } else if (subcommand === 'show') {
+        await (await import('./commands/council.js')).councilShowCommand(rest, runCouncil)
+      } else if (subcommand === 'decide') {
+        await (await import('./commands/council.js')).councilDecideCommand(rest, runCouncil)
+      } else if (subcommand === '--help' || subcommand === '-h') {
+        printGroupHelp('council')
+      } else {
+        console.error(
+          `Unknown 'council' subcommand: ${subcommand ?? '(none)'} (expected 'investigate', 'list', 'show', or 'decide')`
+        )
+        process.exit(2)
+      }
       break
     }
     case 'doctrine': {

@@ -38,7 +38,25 @@ export type EdgeKind =
   | 'provider'
 
 /** The formats a semantic or parsed-keys reader's input is parsed in. */
-export type InputFormat = 'json' | 'toml' | 'bun-lock' | 'text'
+export type InputFormat = 'json' | 'yaml' | 'toml' | 'bun-lock' | 'text'
+
+/**
+ * An input whose recorded readers a declaration settles: a change confined to the declared domain reaches only the
+ * readers the declaration names (and any test that reads the input's bytes through another edge), and every other
+ * test whose record holds the input is left out.
+ *
+ * `keys` — the input is parsed in `format` and the domain is these dotted key paths; `prose` — the input is a
+ * document and the domain is its paragraph and list text.
+ */
+export type SettledInput = {
+  id: string
+  /** Repository-relative file. */
+  input: string
+  format?: InputFormat
+  domain: { keys: string[] } | 'prose'
+  /** Tests that read what the domain holds, or the digest or hash the whole file feeds. */
+  readers: string[]
+}
 
 /** Governance policy: what must run or hold whatever changed — never a dependency. */
 export type PolicyDeclaration = {
@@ -135,6 +153,8 @@ export type InventoryView = {
   edges: ResolvedEdge[]
   unknowns: UnknownScope[]
   policies: PolicyDeclaration[]
+  /** Inputs whose recorded readers a declaration settles; absent when the revision declares none. */
+  settled?: SettledInput[]
   problems: InventoryProblem[]
 }
 
@@ -317,7 +337,12 @@ export type PlanRecords = {
 }
 
 /** Why a record let a changed file go by one test: the changed names its imports never reach, or the safe rule. */
-export type RecordLeftOutRule = 'unreached-names' | 'unentered-bodies' | 'manifest-dependency-lists'
+export type RecordLeftOutRule =
+  | 'unreached-names'
+  | 'unentered-bodies'
+  | 'manifest-dependency-lists'
+  | 'declared-keys'
+  | 'prose-only'
 
 /** A test the recorded reads left out, with one reason per changed file it read. */
 export type RecordLeftOut = {

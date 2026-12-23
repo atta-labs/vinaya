@@ -429,6 +429,15 @@ describe('the record reading — O2, eight states', () => {
     expect(dead.attentionSince).toBe(dead.lastSign + PRESUMED_DEAD_AFTER_MS)
   })
 
+  it('a silent task with a pull request names a command the Engine answers, never the removed runner', async () => {
+    const quiet = startRun(12)
+    quiet.log.change.opened({ change: '14' })
+    quiet.log.round.started({ number: 1 })
+    const dead = only(tick(await readRun(quiet.runId), T0 + 30 * MIN).picture)
+    expect(dead).toMatchObject({ state: 'presumed_dead', whoActs: 'the Principal', command: 'vinaya task status' })
+    expect(dead.command).not.toContain('dev-review-loop')
+  })
+
   it("merged and closed come from the loop's own change records and nothing else", async () => {
     const merged = startRun(11)
     merged.log.change.opened({ change: '70' })

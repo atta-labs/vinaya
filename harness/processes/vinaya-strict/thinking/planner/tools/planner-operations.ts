@@ -450,6 +450,113 @@ export async function editIssue(
   )
 }
 
+const CHECK_STALE_RECORD = 'plan-review-record'
+
+/** The tools that bring a task's review record current again, in the order they run. */
+const RECORD_REPAIR_TOOLS = '`plan_draft_from_issues`, `plan_review_start`, `plan_approve` and `plan_publish`'
+
+/**
+ * Warnings for an edit that would turn a published task's current review record
+ * stale: the edited task's own, and that of each related task its record names
+ * whose own current record names the edited Issue. The edited text is the live
+ * Issue with the edit applied (the title and body the edit sets, the labels it
+ * leaves). Only a record that is current now and stale after the edit warns;
+ * a record that is missing or already stale has its own story in
+ * `plan_review_status`. A read that fails is a warning, never a refusal, and
+ * the edit is never changed.
+ */
+function staleRecordWarnings(
+  forge: PlannerForge,
+  issue: number | null,
+  edit: { title: string | null; body: string | null; labels: string[] }
+): CheckError[] {
+  if (issue === null || !Number.isInteger(issue)) return []
+  const warn = (message: string, recovery: string) => makeCheckError(CHECK_STALE_RECORD, message, recovery, 'warning')
+  try {
+    const principals = forge.principals()
+    const comments = forge.readComments(issue)
+    const liveIssue = forge.readIssue(issue)
+    const live = issueTextOf(liveIssue)
+    const edited: IssueText = {
+      title: edit.title ?? live.title,
+      body: edit.body ?? live.body,
+      labels: edit.labels
+    }
+    const record = newestPlanReviewRecord(comments, principals)
+    if (record === null) return []
+    const questionVersion = PLAN_REVIEW_QUESTION_VERSION
+    const texts = new Map<number, IssueText>()
+    const textOf = (n: number): IssueText => {
+      const known = texts.get(n)
+      if (known !== undefined) return known
+      const text = issueTextOf(forge.readIssue(n))
+      texts.set(n, text)
+      return text
+    }
+    texts.set(issue, live)
+    // The texts a record names, as they are live now and as they would be after the edit.
+    const judge = (recordComments: RecordComment[], own: number, withEdit: boolean): RecordState => {
+      const named = newestPlanReviewRecord(recordComments, principals)?.related ?? []
+      const related = new Map<number, IssueText>()
+      for (const r of named) {
+        try {
+          related.set(r.issue, r.issue === issue && withEdit ? edited : textOf(r.issue))
+        } catch {
+          // left out: the reader names it as a related task it could not compare
+        }
+      }
+      const ownText = own === issue ? (withEdit ? edited : live) : textOf(own)
+      return judgePlanReviewRecord({ comments: recordComments, principals, live: ownText, related, questionVersion })
+    }
+    const out: CheckError[] = []
+    if (judge(comments, issue, false).state === 'current') {
+      const after = judge(comments, issue, true)
+      if (after.state === 'stale') {
+        out.push(
+          warn(
+            `this edit makes the review record of Issue #${issue} stale: it changes ${after.changed.map(describeRecordChange).join('; ')}. No new run of the task can start until its review record is current again.`,
+            `Bring it current again with ${RECORD_REPAIR_TOOLS}.`
+          )
+        )
+      }
+    }
+    for (const r of record.related) {
+      let relatedComments: RecordComment[]
+      try {
+        relatedComments = forge.readComments(r.issue)
+      } catch (err) {
+        out.push(
+          warn(
+            `the review record of related Issue #${r.issue} could not be checked against this edit: ${errorText(err)}`,
+            'Check the forge connection; the edit goes ahead.'
+          )
+        )
+        continue
+      }
+      const relatedRecord = newestPlanReviewRecord(relatedComments, principals)
+      if (relatedRecord === null || !relatedRecord.related.some((x) => x.issue === issue)) continue
+      if (judge(relatedComments, r.issue, false).state !== 'current') continue
+      const after = judge(relatedComments, r.issue, true)
+      if (after.state === 'stale') {
+        out.push(
+          warn(
+            `this edit makes the review record of related Issue #${r.issue} stale: it changes ${after.changed.map(describeRecordChange).join('; ')}. No new run of that task can start until its review record is current again.`,
+            `Bring it current again with ${RECORD_REPAIR_TOOLS}.`
+          )
+        )
+      }
+    }
+    return out
+  } catch (err) {
+    return [
+      warn(
+        `the review record of Issue #${issue} could not be checked against this edit, so it may turn stale: ${errorText(err)}`,
+        'Check the forge connection; the edit goes ahead. Read the record with `plan_review_status` afterwards.'
+      )
+    ]
+  }
+}
+
 /** The edit once its body is located — shared with the objectives edit, which writes a body it built itself. */
 async function editLocated(
   input: {
@@ -488,7 +595,9 @@ async function editLocated(
     ])
     if (!g.ok) return g
     renderSkipped = g.renderSkipped
-    warnings = g.warnings
+    const staleWarnings = staleRecordWarnings(forge, parseIssueNumberFromRef(issueRef), { title, body, labels })
+    for (const w of staleWarnings) io.warning?.(w)
+    warnings = [...g.warnings, ...staleWarnings]
   }
 
   if (input.validateOnly) return { ok: true, written: false, url: '', renderSkipped, warnings }

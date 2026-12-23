@@ -27,23 +27,20 @@ import {
 } from '@harness/kernel/conformance/unit/test-temp'
 import { TEST_TEMP_REPO_ID } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import type { Agent } from '../bin/run-engine'
-import type { Observation } from '../integration/conformance/unit/dev-review-current-loop-adapter'
-import type { EngineScenarioRun } from './dev-review-engine-loop-adapter'
+import type { EngineScenarioRun, Observation } from './dev-review-engine-loop-adapter'
 
-// The two adapters load the whole Engine and standalone loop; they are imported only when a run is computed, so a
-// process that only reads the store (or its unit test's child processes) never loads them.
+// The adapter loads the whole Engine; it is imported only when a run is computed, so a process that only reads the
+// store (or its unit test's child processes) never loads it.
 const engineAdapter = () => import('./dev-review-engine-loop-adapter')
-const standaloneAdapter = () => import('../integration/conformance/unit/dev-review-current-loop-adapter')
 
 /**
  * The engine corpus store: one cross-process, content-addressed record of each corpus scenario's run, so the tests
  * that read the corpus (the architecture exit gate, the Log replay, the Engine shadow suite and the fault rows) run
  * each scenario once per content key and share it.
  *
- * An entry is one scenario's run on one runner (the Engine for one agent, or the standalone loop), taken with one
- * kind of Log sink: its observation, and for an Engine run a copy of the scenario's whole ended root (its repository,
- * runtime folder and stub login) taken before the adapter's cleanup. Its key covers the scenario, the runner, the
- * agent, the sink kind, and a digest of every source file a run can execute: the working-tree path and bytes of every
+ * An entry is one scenario's run on the Engine for one agent, taken with one kind of Log sink: its observation, and
+ * a copy of the scenario's whole ended root (its repository, runtime folder and stub login) taken before the
+ * adapter's cleanup. Its key covers the scenario, the agent, the sink kind, and a digest of every source file a run can execute: the working-tree path and bytes of every
  * tracked and untracked (not ignored) file under `harness/kernel`, `harness/processes/vinaya-strict` and `packages`,
  * plus `bun.lock` and every `package.json`, so an uncommitted edit changes the key too.
  *
@@ -59,7 +56,7 @@ const standaloneAdapter = () => import('../integration/conformance/unit/dev-revi
  */
 
 /** Bumped whenever an entry's layout or meaning changes, so an older entry is never read as a newer one. */
-const STORE_VERSION = 1
+const STORE_VERSION = 2
 const ENTRY_PREFIX = 'engine-corpus-'
 const ENTRY_FILE = 'entry.json'
 const FILES_DIR = 'files'
@@ -76,9 +73,6 @@ export const SOURCE_PATHSPECS = [
   ':(glob)**/package.json'
 ] as const
 
-/** The runner a stored run went through. */
-export type CorpusRunner = 'engine' | 'standalone'
-
 /** A Log sink a corpus run is given, named by its kind: runs with different kinds are different entries. */
 export interface CorpusSink {
   kind: string
@@ -88,9 +82,8 @@ export interface CorpusSink {
 /** What a stored entry identifies. */
 export interface CorpusKeyParts {
   scenario: string
-  runner: CorpusRunner
-  /** The Engine run's agent; null for a standalone run. */
-  agent: Agent | null
+  /** The Engine run's agent. */
+  agent: Agent
   /** `none` for a run given no sink. */
   sink: string
   sources: string
@@ -103,7 +96,6 @@ export function corpusKey(parts: CorpusKeyParts): string {
       JSON.stringify({
         version: STORE_VERSION,
         scenario: parts.scenario,
-        runner: parts.runner,
         agent: parts.agent,
         sink: parts.sink,
         sources: parts.sources
@@ -374,7 +366,6 @@ export async function storedEngineScenario(
   if (ENGINE_SCENARIO_DRIVERS[id] === undefined) throw new Error(`${id} is not a corpus scenario`)
   const key = corpusKey({
     scenario: id,
-    runner: 'engine',
     agent,
     sink: sinkKind(options.sink),
     sources: processSourceDigest()
@@ -396,26 +387,5 @@ export async function storedEngineScenario(
       removeTree(join(root, '..'))
     }
   }
-  return run.observation
-}
-
-/** A corpus scenario's standalone run, from the store: run at most once per content key and sink kind. */
-export async function storedStandaloneScenario(
-  id: string,
-  options: { sink?: CorpusSink } = {},
-  store: CorpusStoreOptions = defaultStoreOptions()
-): Promise<Observation> {
-  const key = corpusKey({
-    scenario: id,
-    runner: 'standalone',
-    agent: null,
-    sink: sinkKind(options.sink),
-    sources: processSourceDigest()
-  })
-  const { runStandaloneScenario } = await standaloneAdapter()
-  const run = await obtainEntry(store, key, async () => ({
-    observation: await runStandaloneScenario(id, options.sink?.deps),
-    folderModes: null
-  }))
   return run.observation
 }

@@ -15,6 +15,7 @@ import {
   type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
+  isForgeOutagePauseDetail,
   isRateLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   spendsInfrastructureRetry
@@ -181,7 +182,9 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       // The run-ended `paused` reads the cause noted here, so a pause the handoff halts names the cause its site holds.
       noteHandoffCause(
         loopId,
-        request.reason === 'infrastructure' ? (request.cause ?? pauseCauseOf({ error: request.error })) : undefined
+        request.reason === 'infrastructure'
+          ? pauseCauseOf({ error: request.error, ...(request.cause === undefined ? {} : { siteCause: request.cause }) })
+          : undefined
       )
       const pr = run.prNumber(request.detail)
       let generation: number | null = null
@@ -202,11 +205,12 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
         request.reason === 'stale_driver' ||
         (run.inputRecovery === true && isInputChangePause(request.reason)) ||
         (request.reason === 'infrastructure' &&
+          !isForgeOutagePauseDetail(request.detail) &&
           (request.error === undefined || spendsInfrastructureRetry(request.error)))
       const infrastructureRetries = spends ? prior + 1 : prior
       let escalation: EscalationRecord | null = null
       let rulingOrdinal: number | undefined
-      const automaticRateLimit = isRateLimitPauseDetail(request.detail)
+      const automaticRateLimit = isRateLimitPauseDetail(request.detail) || isForgeOutagePauseDetail(request.detail)
       // The records come first, escalation then pause, before anything is posted. A ruling resolves only an
       // escalation that has its record, and the versions it binds are forge reads, so a failed attempt is retried
       // before the pause goes ahead without one, and the failure is reported rather than dropped.
@@ -270,13 +274,12 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
           infrastructureRetries,
           ...(accepted ? { acceptedResult: accepted } : {})
         })
-        // An Engine run continues through `task run --runner vinaya-engine`, with or without a pull request.
+        // A run continues through `task run`, with or without a pull request.
         const invocation = {
           agent: run.agent,
           ...(run.model ? { model: run.model } : {}),
           ...(run.effort ? { effort: run.effort } : {}),
-          runner: 'vinaya-engine' as const,
-          resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, 'vinaya-engine', run.effort)
+          resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, run.effort)
         }
         const commentDetail =
           automaticRateLimit && escalation !== null

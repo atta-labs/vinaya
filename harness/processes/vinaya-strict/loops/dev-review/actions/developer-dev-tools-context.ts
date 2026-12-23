@@ -26,13 +26,19 @@ import {
   type PublicationCheckInput,
   validateCommitHeader
 } from '../standalone/dev-review-loop/developer-publication.js'
-import { devToolError, type DevPullRequestView, type DevToolResult } from '@harness/kernel/tools/dev-tools-server.js'
+import { isGitHubOutageText } from '../standalone/dev-review-loop/round-assess.js'
+import {
+  devToolError,
+  type DevPullRequestView,
+  type DevToolRefusal,
+  type DevToolResult
+} from '@harness/kernel/tools/dev-tools-server.js'
 import { addEvidenceSection, realEvidenceBlock } from '@harness/workflow/tools/pr-report/evidence-section.js'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import type { FetchDocumentationInput, FetchDocumentationResult } from '@harness/kernel/tools/fetch-documentation.js'
 
 /** A validation verdict for a PR body — the driver's own PR-body gate, injected so the loop supplies the real one. */
-export type BodyValidation = { ok: true } | { ok: false; reason: string }
+export type BodyValidation = { ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }
 
 /**
  * The irreducible side effects the gate-backed context delegates to. Each is a
@@ -62,9 +68,43 @@ export type DeveloperDevToolDeps = {
   onPublicationAttempt?: (result: DevToolResult<unknown>) => void
 }
 
+/**
+ * The gates each Developer tool runs before it acts, in the order it runs them. A tool that runs no gate is absent.
+ * A refusal this factory returns names one of its tool's gates here; a refusal from an injected closure (the commit,
+ * push and pre-push hooks, an unavailable fetch) or from the tool server's input check names a check this list does not.
+ */
+export const DEVELOPER_TOOL_GATES: Readonly<Record<string, readonly string[]>> = {
+  publish_changes: ['commit-header', 'publication-preconditions'],
+  open_pull_request: ['pr-body-gate'],
+  update_pull_request_body: ['pr-body-gate']
+}
+
+/**
+ * The refusal of a call the code host's outage stopped — it could not be reached or answered with a server error.
+ * It waits for the host like a rate limit does (`after_reset`): the tally counts it as neither a refusal nor a
+ * success, and the Developer changes nothing and reports blocked with `tooling_unavailable`.
+ */
+export function forgeOutageRefusal(
+  check: string,
+  output: string,
+  effectState: DevToolRefusal['effectState']
+): { ok: false; error: DevToolRefusal } {
+  return {
+    ok: false,
+    error: devToolError(
+      'dependency_unavailable',
+      'after_reset',
+      effectState,
+      check,
+      output,
+      'The code host did not answer. Change nothing and report blocked with tooling_unavailable; the run waits and continues once the code host answers.'
+    )
+  }
+}
+
 /** A structured refusal, as a failed `DevToolResult`. */
-function refuse<T>(check: string, output: string, fix: string): DevToolResult<T> {
-  const error = devToolError('policy_refusal', 'same_attempt', 'not_started', check, output, fix)
+function refuse<T>(check: string, output: string, fix: string, reason?: string): DevToolResult<T> {
+  const error = devToolError('policy_refusal', 'same_attempt', 'not_started', check, output, fix, reason)
   return { ok: false, error }
 }
 
@@ -82,6 +122,8 @@ async function guard<T>(
     return await run()
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
+    // An error whose own text shows the code host's outage waits for the host; the effect state stays as the tool had it.
+    if (isGitHubOutageText(message)) return forgeOutageRefusal(check, message, effectState)
     return {
       ok: false,
       error: devToolError(
@@ -130,7 +172,8 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevTo
             return refuse(
               'commit-header',
               validated.reason,
-              'Rewrite the header as a single `Type(scope): Description` line.'
+              'Rewrite the header as a single `Type(scope): Description` line.',
+              validated.code
             )
           }
           const preconditions = checkPublicationPreconditions(await deps.readPublicationCheckInput())
@@ -158,7 +201,13 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevTo
           const body = addEvidenceSection(submittedBody)
           const validated = await deps.validatePrBody(body, title)
           if (!validated.ok) {
-            return refuse('pr-body-gate', validated.reason, 'Fix the PR body to satisfy the body gate, then reopen.')
+            if (validated.outage === true) return forgeOutageRefusal('pr-body-gate', validated.reason, 'not_started')
+            return refuse(
+              'pr-body-gate',
+              validated.reason,
+              'Fix the PR body to satisfy the body gate, then reopen.',
+              validated.code
+            )
           }
           return effect('open_pull_request', () => deps.openPullRequest(title, body))
         })
@@ -169,10 +218,12 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevTo
           const body = addEvidenceSection(submittedBody, await liveEvidenceBlock())
           const validated = await deps.validatePrBody(body)
           if (!validated.ok) {
+            if (validated.outage === true) return forgeOutageRefusal('pr-body-gate', validated.reason, 'not_started')
             return refuse(
               'pr-body-gate',
               validated.reason,
-              'Fix the PR body to satisfy the body gate, then update again.'
+              'Fix the PR body to satisfy the body gate, then update again.',
+              validated.code
             )
           }
           return effect('update_pull_request_body', () => deps.updatePullRequestBody(body))

@@ -221,16 +221,60 @@ export interface GeneratedOutputHistory {
   bytes(rev: string, path: string): Buffer | null
   /** Every file path `rev` tracks, in git's own order, or `null` when it cannot be read. */
   trackedPaths?(rev: string): string[] | null
+  /**
+   * The mode and object id of every file `rev` tracks, by path, from one read: links stay, a submodule and a name that
+   * is no valid UTF-8 are left out, and `null` means the list could not be read or holds an object id of no known length.
+   */
+  treeEntries?(rev: string): Map<string, TreeEntry> | null
 }
 
-export function createGitHistory(cwd: string): GeneratedOutputHistory {
-  const run = (args: string[]): Buffer | null => {
-    try {
-      return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 })
-    } catch {
-      return null
-    }
+/** Starts one git process in `cwd` and answers its output, or `null` when it fails; tests inject a counting stand-in. */
+export type GitStarter = (args: string[], cwd: string) => Buffer | null
+
+const startGit: GitStarter = (args, cwd) => {
+  try {
+    return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 })
+  } catch {
+    return null
   }
+}
+
+/** The files of an `ls-tree -r -z` listing: each entry splits at its first tab, because a name may hold a tab. */
+function parseTreeEntries(listing: Buffer): Map<string, TreeEntry> | null {
+  const entries = new Map<string, TreeEntry>()
+  let at = 0
+  while (at < listing.length) {
+    const found = listing.indexOf(0, at)
+    const end = found < 0 ? listing.length : found
+    const item = listing.subarray(at, end)
+    at = end + 1
+    if (item.length === 0) continue
+    const tab = item.indexOf(9)
+    const head = tab < 0 ? null : /^(\d{6}) (\w+) ([0-9a-f]+)$/.exec(item.subarray(0, tab).toString('latin1'))
+    if (head === null) return null
+    const [, mode, type, oid] = head as unknown as [string, string, string, string]
+    // A submodule is no file of the tree, so a file at its path stays reported.
+    if (type !== 'blob') continue
+    if (oid.length !== 40 && oid.length !== 64) return null
+    const nameBytes = item.subarray(tab + 1)
+    const name = nameBytes.toString('utf8')
+    // A name that does not survive decoding and encoding again would match through replacement characters.
+    if (!Buffer.from(name, 'utf8').equals(nameBytes)) continue
+    entries.set(name, { mode, oid })
+  }
+  return entries
+}
+
+/** The object id git gives a blob of these bytes, computed here: `blob`, a space, the length, a zero byte, the raw bytes. */
+function blobId(bytes: Buffer, idLength: number): string {
+  return createHash(idLength === 64 ? 'sha256' : 'sha1')
+    .update(`blob ${bytes.length}\0`)
+    .update(bytes)
+    .digest('hex')
+}
+
+export function createGitHistory(cwd: string, start: GitStarter = startGit): GeneratedOutputHistory {
+  const run = (args: string[]): Buffer | null => start(args, cwd)
   return {
     listCommits(base, head) {
       const list = run(['rev-list', '--reverse', '--topo-order', `${base}..${head}`])
@@ -266,6 +310,10 @@ export function createGitHistory(cwd: string): GeneratedOutputHistory {
     trackedPaths(rev) {
       const out = run(['ls-tree', '-r', '-z', '--name-only', rev])
       return out === null ? null : out.toString('utf8').split('\0').filter(Boolean)
+    },
+    treeEntries(rev) {
+      const out = run(['ls-tree', '-r', '-z', rev])
+      return out === null ? null : parseTreeEntries(out)
     }
   }
 }
@@ -300,6 +348,8 @@ export type GeneratorContext = {
   extractTree: (destination: string) => void
   /** Every path the pinned tree tracks, or `null` when git cannot say; the extracted tree holds no git folder to ask. */
   trackedPaths?: () => string[] | null
+  /** The mode and object id of every file the pinned tree tracks, from one git read, or `null` when git cannot say. */
+  pinnedEntries?: () => Map<string, TreeEntry> | null
   /** Replaces the `bun` program run over an extracted tree; tests inject a counting stand-in. */
   runProgram?: (cwd: string, args: string[], timeoutMs: number) => { ok: boolean; output: string }
   /** Said by the generator once it knows whether its trigger fired. */
@@ -329,13 +379,18 @@ export function mergeBaseOf(cwd: string, trustedRef: string, rev: string): strin
 }
 
 /** A context over the repository at `cwd`: `rev` is the pinned tree a generator reads, `base` the merged default-branch commit. */
-export function gitGeneratorContext(cwd: string, rev: string, base: string | null): GeneratorContext {
-  const history = createGitHistory(cwd)
+export function gitGeneratorContext(
+  cwd: string,
+  rev: string,
+  base: string | null,
+  history: GeneratedOutputHistory = createGitHistory(cwd)
+): GeneratorContext {
   return {
     readBase: (path) => (base === null ? null : history.bytes(base, path)),
     changedSinceBase: () => (base === null ? null : history.changedPaths(rev, base)),
     trigger: () => {},
     trackedPaths: () => history.trackedPaths?.(rev) ?? null,
+    pinnedEntries: () => history.treeEntries?.(rev) ?? null,
     extractTree: (destination) => {
       mkdirSync(destination, { recursive: true })
       const archive = execFileSync('git', ['archive', '--format=tar', rev], {
@@ -444,8 +499,14 @@ function assertNoEscapingLinks(tree: string): void {
   walk(tree)
 }
 
-/** The paths whose bytes the program changed, found by comparing the extracted tree with the pinned one, never from the program's own report. */
-function changedAgainstPinned(tree: string, readAt: (path: string) => Buffer | null): string[] {
+/**
+ * The paths whose bytes the program changed, found by comparing the extracted tree with the pinned one, never from the
+ * program's own report. The pinned tree's file list is read once; each file on disk is compared by the object id of its
+ * raw bytes, computed here, and a deleted file, a link and a change of mode alone are not reported.
+ */
+function changedAgainstPinned(tree: string, context: GeneratorContext): string[] {
+  const pinned = context.pinnedEntries?.() ?? null
+  if (pinned === null) throw new Error('the file list of the pinned tree could not be read')
   const changed: string[] = []
   const walk = (folder: string): void => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
@@ -454,8 +515,8 @@ function changedAgainstPinned(tree: string, readAt: (path: string) => Buffer | n
       if (entry.isDirectory()) {
         if (!(folder === tree && WALK_SKIPPED.has(entry.name))) walk(abs)
       } else if (entry.isFile()) {
-        const pinned = readAt(rel)
-        if (pinned === null || !pinned.equals(readFileSync(abs))) changed.push(rel)
+        const at = pinned.get(rel)
+        if (at === undefined || blobId(readFileSync(abs), at.oid.length) !== at.oid) changed.push(rel)
       } else if (!entry.isSymbolicLink()) changed.push(rel)
     }
   }
@@ -494,7 +555,7 @@ function processVersionOutputs(readAt: (path: string) => Buffer | null, context:
 const isTrackedConfigFile = (path: string): boolean => /(^|\/)vinaya\.config[^/]*\.json$/.test(path)
 
 /** The configuration golden, rendered by the tree's own renderer over the pinned tree's tracked configuration paths. */
-function configGoldenOutputs(readAt: (path: string) => Buffer | null, scratch: string, context: GeneratorContext) {
+function configGoldenOutputs(scratch: string, context: GeneratorContext) {
   const tracked = context.trackedPaths?.() ?? null
   if (tracked === null) {
     context.trigger(false, 'the tracked paths of the pinned tree could not be read')
@@ -510,7 +571,7 @@ function configGoldenOutputs(readAt: (path: string) => Buffer | null, scratch: s
   const run = (context.runProgram ?? runBun)(tree, args, CONFIG_GOLDEN_TIMEOUT_MS)
   if (!run.ok) throw new Error(`the configuration golden writer failed: ${run.output.slice(-2000)}`)
   assertNoEscapingLinks(tree)
-  const changed = changedAgainstPinned(tree, readAt)
+  const changed = changedAgainstPinned(tree, context)
   const stray = changed.filter((path) => path !== CONFIG_GOLDEN_SNAPSHOT_REL)
   if (stray.length > 0) throw new Error(`the configuration golden writer changed ${stray.join(', ')}`)
   return readOutputs(tree, [CONFIG_GOLDEN_SNAPSHOT_REL])
@@ -573,7 +634,7 @@ function managedFilesOutputs(readAt: (path: string) => Buffer | null, scratch: s
   if (!result.ok) throw new Error(`the managed-file regeneration refused: ${result.reason ?? 'no reason given'}`)
   // The program's own list is no authority: the changed set is what differs from the pinned tree.
   assertNoEscapingLinks(tree)
-  const changed = changedAgainstPinned(tree, readAt)
+  const changed = changedAgainstPinned(tree, context)
   const forbidden = changed.filter(
     (path) => MANAGED_WRITES_FORBIDDEN.includes(path) || path === '.git' || path.startsWith('.git/')
   )
@@ -635,7 +696,7 @@ export function runBuiltInGenerator(
     if (id === 'managed-files') return observed(managedFilesOutputs(readAt, scratch, observing))
     if (id === 'process-version') return observed(processVersionOutputs(readAt, observing))
     if (id === 'package-compat-snapshot') return observed(packageSnapshotOutputs(readAt, scratch, observing))
-    if (id === 'config-golden') return observed(configGoldenOutputs(readAt, scratch, observing))
+    if (id === 'config-golden') return observed(configGoldenOutputs(scratch, observing))
     if (id === 'loop-scenario-baseline') {
       const corpus = readAt(CORPUS_REL)
       if (corpus === null) return { ok: false, reason: `\`${CORPUS_REL}\` is not in the pinned tree` }
@@ -727,6 +788,8 @@ export type VerifyGeneratedOutputsInput = {
   scratchParent?: string
   /** The context a generator reads beyond the parent tree: the default branch's merged tip over `parent`. */
   context?: (parent: string) => GeneratorContext
+  /** Told how each generated commit's proof ended and how long it took. */
+  onStep?: GeneratedOutputListener
 }
 
 /** A regular file at `path` in `sha`: mode 100644, or 100755 only where the parent already held it executable. */
@@ -821,6 +884,7 @@ export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): Veri
     lineage.has(path) ? (lineage.get(path) as string | null) : (history.entry(input.base, path)?.oid ?? null)
   for (const commit of commits) {
     if (generatedCommitTrailer(commit.message) === null) continue
+    const proofStarted = Date.now()
     const proof = proveGeneratedCommit({
       commit,
       config: input.config,
@@ -830,14 +894,26 @@ export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): Veri
       ...(input.scratchParent ? { scratchParent: input.scratchParent } : {}),
       ...(input.context ? { context: input.context } : {})
     })
+    const proofEnded = (broke: string | null): void =>
+      tell(input.onStep, {
+        step: 'proof',
+        generator: proof.ok ? proof.id : (generatedCommitTrailer(commit.message) ?? 'unknown'),
+        sha: commit.sha,
+        result: proof.ok && broke === null ? 'proven' : 'refused',
+        detail: proof.ok ? broke : proof.reason,
+        elapsedMs: Date.now() - proofStarted
+      })
     if (!proof.ok) {
+      proofEnded(null)
       refuse(commit.sha, proof.reason)
       for (const path of proof.allowed ?? Object.values(input.config).flat()) tainted.add(path as string)
       continue
     }
+    let broke: string | null = null
     for (const path of proof.changed) {
       const atParent = history.entry(proof.parent, path)?.oid ?? null
       if (atParent !== lineageOf(path)) {
+        broke ??= `\`${path}\` was changed before the generated commit`
         refuse(commit.sha, `\`${path}\` was changed before the generated commit`)
         tainted.add(path)
         continue
@@ -845,6 +921,7 @@ export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): Veri
       lineage.set(path, history.entry(commit.sha, path)?.oid ?? null)
       extended.add(path)
     }
+    proofEnded(broke)
   }
   for (const path of extended) {
     if (tainted.has(path)) continue
@@ -862,8 +939,52 @@ export type GeneratedCommitOutcome =
   | { ok: true; committed: GeneratedOutputEvidence | null }
   | { ok: false; reason: string }
 
+/** How one generator's run ended: a new commit, output already current, nothing to do, or a refusal. */
+export type GeneratorEnding = 'committed' | 'current' | 'nothing' | 'refused'
+
+/**
+ * One step of the regeneration or of a repeated proof, told to an optional listener. The listener only watches: it
+ * never changes a commit, an exemption or a refusal, and a listener that throws is ignored where it is called.
+ */
+export type GeneratedOutputStep =
+  | { step: 'start'; generators: GeneratorId[] }
+  | {
+      step: 'generator'
+      generator: GeneratorId
+      ending: GeneratorEnding
+      /** The new commit for `committed`, the trigger's reason for `nothing`, the refusal for `refused`. */
+      detail: string | null
+      /** The whole time of both passes, their cleanup and the commit step. */
+      elapsedMs: number
+    }
+  | {
+      step: 'proof'
+      /** The generator the commit's trailer names. */
+      generator: string
+      sha: string
+      result: 'proven' | 'refused'
+      /** The refusal for `refused`. */
+      detail: string | null
+      elapsedMs: number
+    }
+
+/** Told each step as it happens; written for a driver log, so it must be quick and synchronous. */
+export type GeneratedOutputListener = (step: GeneratedOutputStep) => void
+
+/** Tells the listener, ignoring whatever it throws: watching changes nothing. */
+function tell(listener: GeneratedOutputListener | undefined, step: GeneratedOutputStep): void {
+  if (listener === undefined) return
+  try {
+    listener(step)
+  } catch {
+    // A line that cannot be written changes no commit, exemption, refusal or push.
+  }
+}
+
 export type ProduceGeneratedCommitInput = {
   worktree: string
+  /** Told when the regeneration starts, how each generator ended and each repeated proof of a recorded tip commit. */
+  onStep?: GeneratedOutputListener
   /** The pinned task commit the generators run over. */
   commit: string
   config: GeneratedOutputsConfig
@@ -952,17 +1073,27 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
       mkdirSync(dirname(join(input.worktree, path)), { recursive: true })
       writeFileSync(join(input.worktree, path), bytes)
     })
+  tell(input.onStep, { step: 'start', generators: GENERATOR_ORDER.filter((id) => input.config[id]) })
   // A crash between the generated commit and its evidence leaves a valid commit with no record: record it
   // now from the same proof, so a restart neither duplicates the commit nor leaves it unauthorized.
   if (input.recorded) {
     const tip = history.listCommits(`${input.commit}~1`, input.commit)?.[0]
     if (tip && generatedCommitTrailer(tip.message) !== null && !input.recorded().some((e) => e.sha === tip.sha)) {
+      const proofStarted = Date.now()
       const proof = proveGeneratedCommit({
         commit: tip,
         config: input.config,
         history,
         ...(input.scratchParent ? { scratchParent: input.scratchParent } : {}),
         ...(input.context ? { context: input.context } : {})
+      })
+      tell(input.onStep, {
+        step: 'proof',
+        generator: proof.ok ? proof.id : (generatedCommitTrailer(tip.message) ?? 'unknown'),
+        sha: tip.sha,
+        result: proof.ok ? 'proven' : 'refused',
+        detail: proof.ok ? null : proof.reason,
+        elapsedMs: Date.now() - proofStarted
       })
       if (proof.ok)
         input.recordEvidence({
@@ -981,6 +1112,14 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
     const paths = input.config[id]
     if (!paths) continue
     const parent = pinned
+    const began = Date.now()
+    let observed: GeneratorObservation | null = null
+    const ended = (ending: GeneratorEnding, detail: string | null): void =>
+      tell(input.onStep, { step: 'generator', generator: id, ending, detail, elapsedMs: Date.now() - began })
+    const refused = (reason: string): GeneratedCommitOutcome => {
+      ended('refused', reason)
+      return { ok: false, reason }
+    }
     const proof = proveDeterministicOutput(
       id,
       (path) => history.bytes(parent, path),
@@ -988,26 +1127,30 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
       input.impl,
       input.context?.(parent),
       paths,
-      input.recordObservation
+      (observation) => {
+        observed = observation
+        input.recordObservation?.(observation)
+      }
     )
-    if (!proof.ok) return { ok: false, reason: proof.reason }
+    if (!proof.ok) return refused(proof.reason)
     const outside = [...proof.outputs.keys()].filter((path) => !paths.includes(path))
     if (outside.length > 0)
-      return {
-        ok: false,
-        reason: `generator \`${id}\` writes ${outside.join(', ')}, which the default branch's configuration does not list`
-      }
+      return refused(
+        `generator \`${id}\` writes ${outside.join(', ')}, which the default branch's configuration does not list`
+      )
     const changed = [...proof.outputs].filter(([path, bytes]) => history.bytes(parent, path)?.equals(bytes) !== true)
-    if (changed.length === 0) continue
+    if (changed.length === 0) {
+      const seen = observed as GeneratorObservation | null
+      if (seen !== null && !seen.triggered) ended('nothing', seen.reason)
+      else ended('current', null)
+      continue
+    }
     const changedPaths = changed.map(([path]) => path).sort()
     let dirty: string
     try {
       dirty = git(['status', '--porcelain', '-z', '--', ...changedPaths])
     } catch (err) {
-      return {
-        ok: false,
-        reason: `the worktree status could not be read: ${err instanceof Error ? err.message : String(err)}`
-      }
+      return refused(`the worktree status could not be read: ${err instanceof Error ? err.message : String(err)}`)
     }
     // A path a crash left already holding the generated bytes is committed
     // from the same proof; any other uncommitted content is the Developer's.
@@ -1030,10 +1173,9 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
         return mine === undefined || onDisk === null || !onDisk.equals(mine)
       })
     if (foreign.length > 0)
-      return {
-        ok: false,
-        reason: `uncommitted changes at output path(s) ${foreign.join(', ')} are preserved; commit or discard them`
-      }
+      return refused(
+        `uncommitted changes at output path(s) ${foreign.join(', ')} are preserved; commit or discard them`
+      )
     try {
       for (const [path, bytes] of changed) write(path, bytes)
       git(['add', '--', ...changedPaths])
@@ -1063,25 +1205,22 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
       } catch {
         // The paths stay as written; the next call sees them as dirty and refuses, preserving them.
       }
-      return {
-        ok: false,
-        reason: `the generated commit was refused: ${err instanceof Error ? err.message : String(err)}`
-      }
+      return refused(`the generated commit was refused: ${err instanceof Error ? err.message : String(err)}`)
     }
     const sha = git(['rev-parse', 'HEAD']).trim()
     const bad = badGeneratedCommit(git, history, sha, parent, changed)
     if (bad !== null) {
       const stuck = removeGeneratedCommit(git, history, input.worktree, parent, changedPaths)
-      return {
-        ok: false,
-        reason: `generated-output refusal: the commit for generator \`${id}\` ${bad}${
+      return refused(
+        `generated-output refusal: the commit for generator \`${id}\` ${bad}${
           stuck === null ? '' : `; removing it failed and it stays on the branch: ${stuck}`
         }`
-      }
+      )
     }
     committed = { sha, parent, generator: id, paths: changedPaths }
     pinned = sha
     input.recordEvidence(committed)
+    ended('committed', sha)
   }
   return { ok: true, committed }
 }
@@ -1219,6 +1358,8 @@ export function verifyBranchGeneratedOutputs(input: {
   runProgram?: GeneratorContext['runProgram']
   /** The moment (epoch milliseconds) the replay must end by; a program started later, or running past it, is refused. */
   deadlineMs?: number
+  /** Told how each generated commit's proof ended and how long it took. */
+  onStep?: GeneratedOutputListener
 }): VerifiedGeneratedOutputs {
   const none: VerifiedGeneratedOutputs = { exempt: new Set(), refusals: [] }
   const history = createGitHistory(input.cwd)
@@ -1256,6 +1397,7 @@ export function verifyBranchGeneratedOutputs(input: {
         : {})
     }),
     ...(input.evidence ? { evidence: input.evidence } : {}),
-    ...(input.scratchParent ? { scratchParent: input.scratchParent } : {})
+    ...(input.scratchParent ? { scratchParent: input.scratchParent } : {}),
+    ...(input.onStep ? { onStep: input.onStep } : {})
   })
 }

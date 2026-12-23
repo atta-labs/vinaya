@@ -38,6 +38,7 @@ import {
   TEST_TEMP_ROOT_ENV,
   type TestTempRun
 } from '../../harness/kernel/conformance/unit/test-temp.ts'
+import { resolveRealDeveloperDir } from '../../harness/kernel/isolation/confinement.ts'
 import { ROUND_TEST_FILE_CONCURRENCY } from '../../harness/processes/vinaya-strict/loops/dev-review/v2/round-test-lock.ts'
 import { type InventoryView, readTestInventory } from './inventory-check.ts'
 import {
@@ -55,10 +56,12 @@ import {
   GROUP_TIME_LIMIT_MS,
   type GroupOutcome,
   groupOutcomeOf,
+  largestFilesFirst,
   OUTPUT_DRAIN_MS,
   outsideCallTests,
   type RunnerStart,
   readShardLists,
+  realGitPath,
   ruleScheduledFailures,
   runGroups,
   runnerCommand,
@@ -129,6 +132,24 @@ describe('the full schedule of this repository', () => {
     expect(build).toContain('scripts/test-suites/schedule.test.ts')
     expect(build).toContain('scripts/test-suites/staged-driver-move.test.ts')
     expect(build).toContain('scripts/package-compat/package-compat.test.ts')
+  })
+
+  test('a job that checks out the whole history never cuts it with a depth-limited fetch', () => {
+    const workflow = parse(readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
+      jobs: Record<string, { steps?: { uses?: string; run?: string; with?: Record<string, unknown> }[] }>
+    }
+    const whole = Object.entries(workflow.jobs).filter(([, job]) =>
+      job.steps?.some((s) => s.uses?.startsWith('actions/checkout@') && s.with?.['fetch-depth'] === 0)
+    )
+    const fetches = whole.flatMap(([name, job]) =>
+      (job.steps ?? [])
+        .flatMap((s) => (s.run ?? '').split('\n'))
+        .filter((line) => /\bgit fetch\b/.test(line))
+        .map((line) => `${name}: ${line.trim()}`)
+    )
+    // Both test jobs fetch the base commit; a depth on that fetch turns the whole clone shallow at it.
+    expect(fetches.filter((line) => line.includes('$FILE_RULE_BASE'))).toHaveLength(2)
+    expect(fetches.filter((line) => /--(depth|deepen|shallow-)/.test(line))).toEqual([])
   })
 
   test('Vitest suites and other owners run in the shared job; CLI, kernel and process Bun tests in the shards', () => {
@@ -399,6 +420,109 @@ describe('report parsing', () => {
 const scratch: string[] = []
 afterAll(() => {
   for (const dir of scratch) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('largest files first', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'schedule-sizes-')))
+  scratch.push(root)
+  const sizes: Record<string, number> = {
+    'pkg/big.test.ts': 300,
+    'pkg/a.test.ts': 100,
+    'pkg/b.test.ts': 100,
+    'pkg/pair-1.test.ts': 60,
+    'pkg/pair-2.test.ts': 70
+  }
+  for (const [file, bytes] of Object.entries(sizes)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true })
+    writeFileSync(join(root, file), 'x'.repeat(bytes))
+  }
+  const group = (id: string, tests: string[]): NativeGroup => ({
+    id,
+    suite: 'pkg',
+    owner: '@fx/pkg',
+    kind: 'workspace',
+    runner: 'bun',
+    cwd: 'pkg',
+    preload: null,
+    environment: {},
+    configuration: 'default',
+    scope: 'files',
+    reason: null,
+    tests,
+    args: tests.map((t) => `./${t.slice('pkg/'.length)}`),
+    exclude: []
+  })
+  // Given in path order, as the grouping forms them; `gone` is listed but not in the checkout.
+  const given = [
+    group('pkg@default#1of5', ['pkg/a.test.ts']),
+    group('pkg@default#2of5', ['pkg/b.test.ts']),
+    group('pkg@default#3of5', ['pkg/big.test.ts']),
+    group('pkg@default#4of5', ['pkg/gone.test.ts']),
+    group('pkg@default#5of5', ['pkg/pair-1.test.ts', 'pkg/pair-2.test.ts'])
+  ]
+  const snapshot = structuredClone(given)
+  const ordered = largestFilesFirst(root, given)
+
+  test('puts larger files first, a group of several files by their summed size, equal sizes by path, a missing file last', () => {
+    expect(ordered.map((g) => g.tests)).toEqual([
+      ['pkg/big.test.ts'],
+      ['pkg/pair-1.test.ts', 'pkg/pair-2.test.ts'],
+      ['pkg/a.test.ts'],
+      ['pkg/b.test.ts'],
+      ['pkg/gone.test.ts']
+    ])
+  })
+
+  test('returns the same groups, each once and unchanged, and leaves the given list as it was', () => {
+    expect(ordered.length).toBe(given.length)
+    for (const g of given) expect(ordered.filter((o) => o === g).length).toBe(1)
+    expect(given).toEqual(snapshot)
+    expect([...ordered].sort((a, b) => (a.id < b.id ? -1 : 1))).toEqual(snapshot)
+  })
+
+  test('equal sizes keep the same order whichever order they are given in', () => {
+    const reversed = largestFilesFirst(root, [...given].reverse())
+    expect(reversed.map((g) => g.id)).toEqual(ordered.map((g) => g.id))
+  })
+})
+
+describe('the command line lists and runs each place largest file first', () => {
+  const dryRun = spawnSync('bun', [join(REPO_ROOT, 'scripts/test-suites/schedule.ts'), '--dry-run', '--full'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8'
+  })
+  const json = spawnSync('bun', [join(REPO_ROOT, 'scripts/test-suites/schedule.ts'), '--json', '--full'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024
+  })
+  const listed = new Map<string, string[]>()
+  for (const line of dryRun.stdout.split('\n').filter(Boolean)) {
+    const [place, , , , test] = line.split('\t') as [string, string, string, string, string]
+    listed.set(place, [...(listed.get(place) ?? []), test])
+  }
+  const sizeOf = (test: string) => statSync(join(REPO_ROOT, test), { throwIfNoEntry: false })?.size ?? 0
+  const { schedule } = fullSchedule()
+
+  test('every place of the real dry run is in order of size on disk, ties by path, and holds the schedule’s tests', () => {
+    expect(dryRun.status).toBe(0)
+    expect([...listed.keys()].sort()).toEqual(Object.keys(schedule.placements).sort())
+    for (const [place, tests] of listed) {
+      for (let i = 1; i < tests.length; i++) {
+        const [before, after] = [tests[i - 1] as string, tests[i] as string]
+        expect(sizeOf(before) > sizeOf(after) || (sizeOf(before) === sizeOf(after) && before <= after)).toBe(true)
+      }
+      const scheduled = (schedule.placements[place as keyof typeof schedule.placements] ?? []).flatMap((g) => g.tests)
+      expect([...tests].sort()).toEqual([...scheduled].sort())
+    }
+  })
+
+  test('the JSON schedule holds each place’s groups in the same order as the dry run', () => {
+    expect(json.status).toBe(0)
+    const parsed = JSON.parse(json.stdout) as { placements: Record<string, NativeGroup[]> }
+    for (const [place, groups] of Object.entries(parsed.placements))
+      expect(groups.flatMap((g) => g.tests)).toEqual(listed.get(place) ?? [])
+  })
 })
 
 /** A repository with one Bun and one Vitest suite, each holding a relocated sibling whose path contains the other's. */
@@ -1316,6 +1440,23 @@ describe("each run's own test-temp root", () => {
   })
 })
 
+describe('the real git a runner finds ahead of the macOS wrapper', () => {
+  const tools = '/Developer/usr/bin'
+
+  test('the developer tools folder goes right before /usr/bin and keeps every earlier entry first', () => {
+    expect(realGitPath('/a:/opt/homebrew/bin:/usr/bin:/bin', '/Developer')).toBe(
+      `/a:/opt/homebrew/bin:${tools}:/usr/bin:/bin`
+    )
+  })
+
+  test('the path stays as it came with no developer folder, no /usr/bin, or the folder already ahead', () => {
+    expect(realGitPath('/a:/usr/bin', null)).toBe('/a:/usr/bin')
+    expect(realGitPath('/real/bin', '/Developer')).toBe('/real/bin')
+    expect(realGitPath(`${tools}:/usr/bin`, '/Developer')).toBe(`${tools}:/usr/bin`)
+    expect(realGitPath(undefined, '/Developer')).toBeUndefined()
+  })
+})
+
 describe('the gh stand-in a runner finds first on its PATH', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'schedule-gh-guard-')))
   scratch.push(root)
@@ -1385,6 +1526,18 @@ describe('the gh stand-in a runner finds first on its PATH', () => {
     const result = await run('pkg/tests/quiet.test.ts', new Set())
     expect(result.failedRunners).toEqual([])
     expect(result.problems).toEqual([])
+  })
+
+  test('a runner starts with the real git ahead of the macOS wrapper', async () => {
+    const paths: (string | undefined)[] = []
+    const spawn: RunnerStart = async (_command, opts) => {
+      paths.push(opts.env.PATH)
+      return { status: 0, signal: null, timedOut: false, output: null }
+    }
+    const id = 'pkg/tests/quiet.test.ts'
+    const path = '/real/bin:/usr/bin:/bin'
+    await runGroups(root, plan(id), { log: () => {}, spawn, env: { PATH: path }, outsideCall: new Set([id]) })
+    expect(paths).toEqual([realGitPath(path, resolveRealDeveloperDir())])
   })
 
   test('a listed test runs without the stand-in; an unlisted one gets it prepended to the starting PATH', async () => {

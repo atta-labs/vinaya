@@ -45,13 +45,27 @@ import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { resolveNewestFrozenBrief } from '@harness/workflow/tools/task-contract/brief-validation'
 import { taskPhaseLabel } from '@harness/workflow/tools/task-phase-history'
 import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
-import { resolveTrustedPrincipals, type TaskRunner } from '@harness/workflow/integration/config/compose.js'
-import { readAdviceTaskRunner, readEngineRun, readTaskRunner, type EngineRunReading } from './task-run-engine.js'
+import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
+import { REMOVED_RUNNER } from '@harness/kernel/config/schema/config-schema.js'
+import {
+  type EngineRunReading,
+  type RecordedRunner,
+  readEngineRun,
+  readTaskRunner,
+  removedRunnerRefusalText
+} from './task-run-engine.js'
 import { noPushResumeCommandFor } from '../standalone/dev-review-loop/pause-resume.js'
-import { findOpenPrForBranch, runtimeDir } from '../standalone/dev-review-loop.js'
+import { findOpenPrForBranch } from '../standalone/dev-review-loop/developer-dispatch.js'
+import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
 import { DRIVER_LOCK_FILENAME, runPath, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { loopLogPathFor, loopsRoot, type LoopLogRepo } from '@harness/kernel/log/client/loop-log.js'
-import { newestStage, OVER_TYPICAL_MARK, PAUSED_STAGE_ACTOR, STAGES } from '@harness/workflow/tools/follow-view.js'
+import {
+  newestStage,
+  OVER_TYPICAL_MARK,
+  parseDriverLogLine,
+  PAUSED_STAGE_ACTOR,
+  STAGES
+} from '@harness/workflow/tools/follow-view.js'
 import { confidenceFromRecords, readTurnResultRecords } from '../standalone/dev-review-loop/turn-result.js'
 import {
   phaseHistoryLookup,
@@ -516,6 +530,42 @@ export function pauseSuperseded(pause: { round: number; pausedAt: string }, publ
   )
 }
 
+/**
+ * A pause is also over once its run finished: the task's driver log records, written after the pause, the driver's
+ * exit with reason `finished` or its pull request's merge. Only those two endings count — an exit that paused, an error
+ * exit, a cancel and a stage line leave the pause live — and the times are compared, so an older run's finish never
+ * hides a newer pause. The pause record is never rewritten (it carries the retry budget); this reads the log once.
+ * An unreadable log, or a pause time that does not parse, is no finish.
+ */
+export function runFinishedAfterPause(root: string, task: number, pausedAt: string): boolean {
+  const pausedMs = Date.parse(pausedAt)
+  if (Number.isNaN(pausedMs)) return false
+  const raw = readIfExists(loopLogPathFor(null, task, root))
+  if (!raw) return false
+  for (const text of raw.split('\n')) {
+    const line = parseDriverLogLine(text)
+    if (line.kind !== 'runner' || line.at <= pausedMs) continue
+    if (
+      line.text.startsWith('driver exited (finished,') ||
+      /^PR #\d+ was merged; ending$/.test(line.text) ||
+      line.text === 'the pull request was merged while the run was halted; ending'
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+/** Whether the pause on record is history: a later publication (see {@link pauseSuperseded}) or a run that finished after it. */
+export function pauseOver(
+  root: string,
+  task: number,
+  pause: { round: number; pausedAt: string },
+  publication: Publication | null
+): boolean {
+  return pauseSuperseded(pause, publication) || runFinishedAfterPause(root, task, pause.pausedAt)
+}
+
 // --- a start that was accepted, before its driver is confirmed --------------
 
 /**
@@ -799,7 +849,7 @@ export function deriveLoopState(
 
   const publication = newestPublication(root, task)
   const pause = readPauseState(root, task)
-  if (pause && !pauseSuperseded(pause, publication)) {
+  if (pause && !pauseOver(root, task, pause, publication)) {
     return { kind: 'paused', reason: pause.reason, detail: pause.detail, round: pause.round }
   }
   if (publication !== null) return { kind: 'published', round: publication.round }
@@ -816,24 +866,16 @@ function claimPostdatesLock(claimStartedAt: string, lockStartedAt: string): bool
   return Number.isFinite(claimAt) && Number.isFinite(lockAt) && claimAt > lockAt
 }
 
-/** `vinaya dev-review-loop --resume <pr>` — the exact string `renderPauseComment`/`task run` already print, rendered fresh from the pr number rather than duplicated as a literal in each caller. */
-export function resumeCommandFor(prNumber: number, agent?: string, model?: string, effort?: string): string {
-  return `vinaya-dev-review-loop --resume ${prNumber}${agent ? ` --agent ${agent}` : ''}${model ? ` --model ${model}` : ''}${effort ? ` --effort ${effort}` : ''}`
-}
-
 /**
- * The command that continues a paused task with a pull request, chosen by the runner the task runs on: an Engine run
- * continues through `vinaya task run … --runner vinaya-engine`, which the standalone `--resume` would not reach;
- * a standalone run through `resumeCommandFor`.
+ * The command that continues a paused task, with or without a pull request: `vinaya task run` for the task, in the
+ * address form its branch takes, with the agent, model and effort its pause holds — the same command its pause
+ * comment printed.
  */
 export function continueCommandFor(
-  runner: TaskRunner,
-  task: { issue: number; branch: string; prNumber: number },
+  task: { issue: number; branch: string },
   pause?: { agent?: string; model?: string; effort?: string } | null
 ): string {
-  return runner === 'vinaya-engine'
-    ? noPushResumeCommandFor(task.issue, task.branch, pause?.agent, pause?.model, 'vinaya-engine', pause?.effort)
-    : resumeCommandFor(task.prNumber, pause?.agent, pause?.model, pause?.effort)
+  return noPushResumeCommandFor(task.issue, task.branch, pause?.agent, pause?.model, pause?.effort)
 }
 
 // --- O2: last round's verdict lines ---------------------------------------
@@ -1117,13 +1159,20 @@ export type TaskStatusRow = {
    * is not paused.
    */
   pauseDisposition: PauseDisposition | null
-  /** The runner the task's run recorded; absent reads as the standalone runner. */
-  runner?: TaskRunner
-  /** For an Engine run, its run directory, checkpoint and driver lock, read by path; null for a standalone run. */
+  /** The runner the task's run belongs to: the Engine, unless its record names the removed runner; absent, the Engine. */
+  runner?: RecordedRunner
+  /** For an Engine run, its run directory, checkpoint and driver lock, read by path; null for a run of the removed runner. */
   engine?: EngineRunReading | null
 }
 
-/** The runner a task's run recorded, and for an Engine run what its own run directory holds. */
+/** For a task whose record names the removed runner, the refusal start, resume and switch give it; otherwise empty. */
+export function removedRunnerNote(row: Pick<TaskStatusRow, 'issue' | 'runner'>): string {
+  return row.runner === REMOVED_RUNNER
+    ? ` · ${removedRunnerRefusalText({ code: 'recorded_on_removed_runner', task: row.issue })}`
+    : ''
+}
+
+/** The runner a task's run belongs to, and for an Engine run what its own run directory holds. */
 export function runnerReadingFor(issue: number, root: string): Pick<TaskStatusRow, 'runner' | 'engine'> {
   const runner = readTaskRunner(issue, root)
   return { runner, engine: runner === 'vinaya-engine' ? readEngineRun(issue, root) : null }
@@ -1438,7 +1487,7 @@ function cellsFor(row: TaskStatusRow): string[] {
     `[${row.tranche}] ${row.id}`,
     `#${row.issue}`,
     row.pr ? `#${row.pr.number}` : NO_VALUE,
-    `${renderStateText(row.state, row.pauseDisposition)}${engineRunNote(row.engine)}`,
+    `${renderStateText(row.state, row.pauseDisposition)}${engineRunNote(row.engine)}${removedRunnerNote(row)}`,
     row.round === null ? NO_VALUE : String(row.round),
     phaseCell(row),
     inPhaseCell(row),
@@ -1962,17 +2011,15 @@ export function gatherSingleTaskStatus(tranche: string, id: string): SingleTaskS
   const root = runtimeDir()
   const verdictLines = lastRoundVerdictLines(root, ref.issue)
   const pause = readPauseState(root, ref.issue)
-  // The continue command names the runner the task runs on: an Engine run continues through `vinaya task run`, which
-  // the standalone loop's `--resume` refuses.
+  // A paused task continues through `vinaya task run`; a task its record says ran on the removed runner has no
+  // continue command, and its row says why.
   const resumeCommand =
-    row.state.kind === 'paused' && row.pr
+    row.state.kind === 'paused' && row.pr && row.runner !== REMOVED_RUNNER
       ? continueCommandFor(
-          readAdviceTaskRunner(ref.issue, root),
           {
             issue: ref.issue,
             branch:
-              pause?.branch ?? (ref.kind === 'tranche' ? `task/${ref.tranche}/${ref.id}` : `task/issue-${ref.issue}`),
-            prNumber: row.pr.number
+              pause?.branch ?? (ref.kind === 'tranche' ? `task/${ref.tranche}/${ref.id}` : `task/issue-${ref.issue}`)
           },
           pause
         )

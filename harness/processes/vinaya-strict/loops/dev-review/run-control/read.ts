@@ -34,7 +34,6 @@ import type {
 } from '@harness/kernel/tools/catalog/task-tools'
 import {
   escalationIdFor,
-  noPushResumeCommandFor,
   PAUSE_REASON_PROFILE,
   readEscalationRecord,
   readPauseState,
@@ -45,9 +44,8 @@ import {
   lastRoundVerdictLines,
   newestPublication,
   newestPublishedRound,
-  pauseSuperseded,
+  pauseOver,
   readStartClaim,
-  resumeCommandFor,
   type RoundVerdictLines,
   type TaskAddress,
   type TaskLoopState,
@@ -55,7 +53,7 @@ import {
 } from './task-status.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { widenSurfaceContinuationFor } from './task-run.js'
-import { engineContinuationCommand, readTaskRunner } from './task-run-engine.js'
+import { engineContinuationCommand, removedRunnerRefusal } from './task-run-engine.js'
 import { describeUsageLimitPause } from '../standalone/dev-review-loop/round-assess.js'
 
 // --- Observed<T> -------------------------------------------------------------
@@ -211,7 +209,7 @@ export function readEscalationPacket(root: string, task: number): TaskEscalation
   const pause: PauseState | null = readPauseState(root, task)
   if (!pause) return null
 
-  const freshness: Freshness = pauseSuperseded(pause, newestPublication(root, task)) ? 'stale' : 'fresh'
+  const freshness: Freshness = pauseOver(root, task, pause, newestPublication(root, task)) ? 'stale' : 'fresh'
 
   const verdictLines: RoundVerdictLines | null = lastRoundVerdictLines(root, task)
   const profile = PAUSE_REASON_PROFILE[pause.reason]
@@ -236,34 +234,23 @@ export function readEscalationPacket(root: string, task: number): TaskEscalation
         : { round: verdictLines.round, reviewer: verdictLines.reviewer, security: verdictLines.security },
     attemptedRecovery: profile.attemptedRecovery,
     requestedAuthority: profile.requestedAuthority,
-    // A pause with no pull request has no `--resume <pr>` to name: naming one
-    // anyway is how the `-1` sentinel used to reach a reader as `vinaya
-    // dev-review-loop --resume -1`. `vinaya task run` is the continuation that
-    // exists for it, in whichever of its two address forms this task's own
-    // branch says it takes — `noPushResumeCommandFor`'s single builder
-    // (`pause-resume.ts`), the same one that pause's Issue comment prints and
-    // `task_resume`'s launcher spawns, so none of the three can disagree.
-    // A pre-pull-request escalation whose Developer asked for `widen_surface`
+    // The Engine continues a pause through its pull request when there is one, else the task's checkpoint, the same
+    // continuation `task_resume` launches. A pre-pull-request escalation whose Developer asked for `widen_surface`
     // names the one Planner command that continues it — supersede with the
     // widened Surface, gate, start — ahead of the plain restart, which would
     // freeze the next Developer on the same narrow brief.
     permittedNextActions: [
       ...profile.nextActions,
       ...(widenSurface === null ? [] : [`To widen the Surface the Developer asked for (Planner): ${widenSurface}`]),
-      // An Engine run continues on the Engine runner, which the standalone commands refuse.
-      `Or run: ${
-        readTaskRunner(pause.task, root) === 'vinaya-engine'
-          ? engineContinuationCommand({
-              issue: pause.task,
-              pr: pause.prNumber,
-              agent: pause.agent === 'codex' ? 'codex' : 'claude',
-              ...(pause.model ? { model: pause.model } : {}),
-              ...(pause.effort ? { effort: pause.effort } : {})
-            })
-          : pause.prNumber === null
-            ? noPushResumeCommandFor(pause.task, pause.branch, pause.agent, pause.model, undefined, pause.effort)
-            : resumeCommandFor(pause.prNumber, undefined, undefined, pause.effort)
-      }`
+      // The run continues on the Engine runner; a run its record says ran on the removed runner has no continuation.
+      removedRunnerRefusal(pause.task, root) ??
+        `Or run: ${engineContinuationCommand({
+          issue: pause.task,
+          pr: pause.prNumber,
+          agent: pause.agent === 'codex' ? 'codex' : 'claude',
+          ...(pause.model ? { model: pause.model } : {}),
+          ...(pause.effort ? { effort: pause.effort } : {})
+        })}`
     ],
     runIdentity: escalation ? { runId: escalation.runId, pid: escalation.pid, host: escalation.host } : null,
     inputVersions: escalation

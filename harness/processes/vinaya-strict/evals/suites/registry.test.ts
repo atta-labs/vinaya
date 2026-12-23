@@ -79,7 +79,7 @@ function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
       adversarial: { notApplicable: 'Inputs reach it already validated.' }
     },
     grader: { kinds: ['code'], detail: 'The returned decision.' },
-    backends: ['standalone', 'engine'],
+    backends: ['engine'],
     decisionRule: 'Deterministic 100%.',
     cadence: ['every-affected-change'],
     migrationGate: '§14 for module 6.11.',
@@ -370,6 +370,9 @@ describe('component row validation', () => {
   it('refuses an owner, backend, cadence or grader kind outside the program’s vocabulary', () => {
     refusedWith(validateComponentRow(row({ owner: 'engine-runtime' }), catalog), 'unknown_value', 'owner')
     refusedWith(validateComponentRow(row({ backends: ['langgraph'] }), catalog), 'unknown_value', 'backends[0]')
+    const standalone = validateComponentRow(row({ backends: ['standalone', 'engine'] }), catalog)
+    refusedWith(standalone, 'unknown_value', 'backends[0]')
+    expect(JSON.stringify(standalone)).toContain('standalone backend')
     refusedWith(validateComponentRow(row({ cadence: ['weekly'] }), catalog), 'unknown_value', 'cadence[0]')
     refusedWith(
       validateComponentRow(row({ grader: { kinds: ['vibes'], detail: 'x' } }), catalog),

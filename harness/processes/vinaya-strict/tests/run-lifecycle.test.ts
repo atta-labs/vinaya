@@ -7,8 +7,8 @@ import { recordedHandoff } from './handoff-fakes'
 import { handoffHaltReason } from '../executing/log-events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { testForge } from './round-fakes'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { hostname } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { hostname, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
@@ -47,8 +47,11 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { runPath } from '@harness/kernel/run-paths'
+import { batchRecordPath, recordBatch, recordBatchCompletion } from '../loops/dev-review/run-control/batch-record'
+import type { MergeStepOutcome } from '../loops/dev-review/run-control/batch-merge'
 import {
   engineRateLimitPauseDetail,
+  FORGE_OUTAGE_PAUSE_DETAIL,
   MAX_INFRASTRUCTURE_RETRIES,
   RATE_LIMIT_FALLBACK_WAIT_MS,
   usageLimitAgentFromDetail
@@ -70,6 +73,10 @@ import {
   cleanEngineRevision,
   createChildReaper,
   currentEngineSource,
+  isRemoteUnreachable,
+  markRemoteTimeout,
+  SOURCE_RETRY_BOUND_MS,
+  SOURCE_RETRY_WAIT_MS,
   prepareDetachedEngineSource,
   ENGINE_REPLACE_EXIT,
   ENGINE_STARTUP_RATE_LIMIT_EXIT,
@@ -93,6 +100,9 @@ import {
   USAGE_LIMIT_WAIT_SLICE_MS,
   watchForRuling,
   watchPublishedPullRequest,
+  batchHoldsTask,
+  type PublishedWatch,
+  type LateEscalation,
   type RecoveryDeps,
   type ResumeDeps,
   type RulingWatch,
@@ -1537,6 +1547,127 @@ describe('body checks: a red head only the pull request body can fix is watched'
   })
 })
 
+describe('a run no batch holds merges its own published pull request', () => {
+  const watchOf = (states: Array<'OPEN' | 'MERGED'>, mergeStep?: PublishedWatch['mergeStep']) => {
+    let read = -1
+    return {
+      fetchPrState: () => states[Math.min(++read, states.length - 1)]!,
+      fetchMergeableState: () => 'MERGEABLE' as const,
+      ...(mergeStep ? { mergeStep } : {}),
+      pollMs: 0,
+      sleep: async () => {}
+    }
+  }
+
+  test('calls the merge step while open, ends merged on the poll after it merged, and narrates a reason once until it changes', async () => {
+    const outcomes: MergeStepOutcome[] = [
+      { kind: 'waiting', reasons: ['the review gate is not green'] },
+      { kind: 'waiting', reasons: ['the review gate is not green'] },
+      { kind: 'waiting', reasons: ['a required check is pending'] },
+      { kind: 'merged', head: 'h1' }
+    ]
+    let calls = 0
+    const lines: string[] = []
+    const read = await watchPublishedPullRequest(
+      500,
+      watchOf(['OPEN', 'OPEN', 'OPEN', 'OPEN', 'MERGED'], async () => outcomes[calls++]!),
+      new AbortController().signal,
+      (l) => lines.push(l)
+    )
+    expect(read).toBe('merged')
+    expect(calls).toBe(4)
+    expect(lines).toEqual([
+      'PR #500: not mergeable yet: the review gate is not green',
+      'PR #500: not mergeable yet: a required check is pending',
+      'PR #500: merged at h1'
+    ])
+  })
+
+  test('a merge step that throws is narrated and never ends the watch', async () => {
+    const lines: string[] = []
+    const read = await watchPublishedPullRequest(
+      501,
+      watchOf(['OPEN', 'MERGED'], async () => {
+        throw new Error('boom')
+      }),
+      new AbortController().signal,
+      (l) => lines.push(l)
+    )
+    expect(read).toBe('merged')
+    expect(lines).toEqual(['PR #501: merge refused: boom'])
+  })
+
+  test('with no merge step the watch merges nothing and narrates nothing', async () => {
+    const lines: string[] = []
+    const read = await watchPublishedPullRequest(
+      502,
+      watchOf(['OPEN', 'OPEN', 'MERGED']),
+      new AbortController().signal,
+      (l) => lines.push(l)
+    )
+    expect(read).toBe('merged')
+    expect(lines).toEqual([])
+  })
+
+  test('a conflicting pull request is never offered to the merge step', async () => {
+    let calls = 0
+    const watch = {
+      ...watchOf(['OPEN', 'OPEN'], async () => {
+        calls += 1
+        return { kind: 'merged' as const, head: 'h' }
+      }),
+      fetchMergeableState: () => 'CONFLICTING' as const
+    }
+    expect(await watchPublishedPullRequest(503, watch, new AbortController().signal)).toBe('conflicting')
+    expect(calls).toBe(0)
+  })
+
+  describe('whether a batch holds the task', () => {
+    const repo = { owner: 'acme', repo: 'widgets' }
+    const identity = { tranche: 'plan', agent: 'claude' as const, capacity: 1 }
+    const tasks = [{ id: '1', issue: 41, dependsOn: [], conflictsWith: [] }]
+    const input = (runtimeDir: string, branch = 'task/plan/1', issue = 41) => ({ runtimeDir, repo, branch, issue })
+    const freshRuntime = () => realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-held-')))
+
+    test('a record listing the Issue with no completed record holds it; a completed record releases it', () => {
+      const runtimeDir = freshRuntime()
+      try {
+        const record = recordBatch(runtimeDir, repo, identity, tasks)
+        expect(batchHoldsTask(input(runtimeDir))).toBe(true)
+        expect(batchHoldsTask(input(runtimeDir, 'task/plan/2', 99))).toBe(false)
+        recordBatchCompletion(runtimeDir, repo, record, [
+          { id: '1', issue: 41, outcome: { kind: 'merged', pullRequest: 5 }, rulings: 0 }
+        ])
+        expect(batchHoldsTask(input(runtimeDir))).toBe(false)
+      } finally {
+        rmSync(runtimeDir, { recursive: true, force: true })
+      }
+    })
+
+    test('no record leaves the task unheld, and an unreadable record holds it', () => {
+      const runtimeDir = freshRuntime()
+      try {
+        expect(batchHoldsTask(input(runtimeDir))).toBe(false)
+        recordBatch(runtimeDir, repo, identity, tasks)
+        writeFileSync(batchRecordPath(runtimeDir, { batch: 'plan', repo }), '{ not json')
+        expect(batchHoldsTask(input(runtimeDir))).toBe(true)
+      } finally {
+        rmSync(runtimeDir, { recursive: true, force: true })
+      }
+    })
+
+    test('a single-Issue branch is never held', () => {
+      const runtimeDir = freshRuntime()
+      try {
+        recordBatch(runtimeDir, repo, { ...identity, tranche: 'issue-7' }, [{ ...tasks[0]!, issue: 7 }])
+        expect(batchHoldsTask(input(runtimeDir, 'task/issue-7', 7))).toBe(false)
+      } finally {
+        rmSync(runtimeDir, { recursive: true, force: true })
+      }
+    })
+  })
+})
+
 describe('a watched pull request that ends is recorded on the run', () => {
   const where = { runId: 'run-1', repository: 'atta-labs/vinaya' }
   const watchOf = (states: Array<'OPEN' | 'MERGED' | 'CLOSED'>) => {
@@ -2270,6 +2401,20 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
     expect(run.narrated).toEqual([
       `GitHub rate limit: waiting until ${new Date(NOW + wait).toISOString()} before resuming`
     ])
+    expect(run.rulingReads()).toBe(0)
+  })
+
+  test('an outage pause resumes after five minutes once the forge read answers, and claims nothing before', async () => {
+    const run = await watchLimit(FORGE_OUTAGE_PAUSE_DETAIL, {
+      prState: [new Error('gh: Service Unavailable (HTTP 503)'), 'OPEN']
+    })
+    expect(run.result).toEqual({ kind: 'recovered', escalationId: ESCALATION })
+    expect(run.claims).toEqual([{ decision: 'resume', by: 'driver-self', from: `${WAIT_PR}-forge-outage-reset` }])
+    expect(run.sleeps.reduce((total, slept) => total + slept, 0)).toBe(RATE_LIMIT_FALLBACK_WAIT_MS)
+    expect(run.narrated[0]).toBe(
+      `GitHub did not answer: waiting until ${new Date(NOW + RATE_LIMIT_FALLBACK_WAIT_MS).toISOString()} before resuming`
+    )
+    expect(run.narrated.some((line) => line.includes('Service Unavailable'))).toBe(true)
     expect(run.rulingReads()).toBe(0)
   })
 
@@ -3119,4 +3264,300 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
     expect(childCrashed({ code: null, signal: 'SIGKILL' })).toBe(true)
     expect(childCrashed({ code: 2, signal: null })).toBe(false)
   })
+
+  describe('while the remote cannot be reached', () => {
+    const gitFailure = (stderr: string): Error => Object.assign(new Error(`Command failed: git\n${stderr}`), { stderr })
+    const unreachable = gitFailure(
+      "fatal: unable to access 'https://example.test/r.git/': SSL certificate problem: self-signed"
+    )
+
+    test('a failed name lookup, a refused connection, a certificate failure and a timed-out tip read are unreachable', () => {
+      for (const cause of [
+        'Could not resolve host: example.test',
+        'Failed to connect to example.test port 443 after 10 ms: Connection refused',
+        'SSL certificate problem: unable to get local issuer certificate'
+      ])
+        expect(isRemoteUnreachable(gitFailure(`fatal: unable to access 'https://example.test/r.git/': ${cause}`))).toBe(
+          true
+        )
+      for (const args of [['ls-remote'], ['-c', 'x=y', 'fetch']]) {
+        const timedOut = markRemoteTimeout(
+          Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+          args
+        )
+        expect(isRemoteUnreachable(timedOut)).toBe(true)
+      }
+    })
+
+    test('an access refusal, a missing repository, a dirty checkout and a timed-out local git command are not', () => {
+      for (const failure of [
+        gitFailure("fatal: unable to access 'https://example.test/r.git/': The requested URL returned error: 403"),
+        gitFailure("remote: Repository not found.\nfatal: repository 'https://example.test/r.git/' not found"),
+        gitFailure("fatal: Authentication failed for 'https://example.test/r.git/'"),
+        new Error('the Engine source checkout is dirty: "a.ts"'),
+        markRemoteTimeout(Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' }), ['status'])
+      ])
+        expect(isRemoteUnreachable(failure)).toBe(false)
+      expect(isRemoteUnreachable('text')).toBe(false)
+    })
+
+    const replacing = () => {
+      const run = fake({
+        exits: [
+          { code: ENGINE_REPLACE_EXIT, signal: null },
+          { code: 0, signal: null }
+        ]
+      })
+      const slept: number[] = []
+      run.deps.sourceWait = {
+        sleep: async (ms) => {
+          slept.push(ms)
+        }
+      }
+      return { run, slept }
+    }
+
+    test('waits 30 seconds per try, then starts the next child with no restart spent', async () => {
+      const { run, slept } = replacing()
+      let reads = 0
+      run.deps.prepareChild = async (replace, waitForRemote) => {
+        if (!replace) return false
+        await waitForRemote(() => {
+          if (++reads <= 12) throw unreachable
+          return null
+        })
+        return true
+      }
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 0 })
+      expect(slept).toEqual(Array(12).fill(SOURCE_RETRY_WAIT_MS))
+      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(2)
+      expect(run.calls).not.toContain('record')
+      expect(run.calls.filter((call) => call.startsWith('say:the remote'))).toHaveLength(2)
+    })
+
+    test('stops at 30 minutes of waiting with the original reason', async () => {
+      const { run, slept } = replacing()
+      run.deps.prepareChild = async (replace, waitForRemote) => {
+        if (replace)
+          await waitForRemote(() => {
+            throw unreachable
+          })
+        return replace
+      }
+      const result = await superviseEngine(run.deps)
+      expect(result).toMatchObject({ outcome: 'refresh_failed', exitCode: 2, restarts: 0 })
+      expect(slept).toHaveLength(SOURCE_RETRY_BOUND_MS / SOURCE_RETRY_WAIT_MS)
+      expect(
+        run.calls.some(
+          (call) => call.includes('Engine source refresh failed') && call.includes('SSL certificate problem')
+        )
+      ).toBe(true)
+      expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+    })
+
+    test('any other failure stops at once, with no wait', async () => {
+      const { run, slept } = replacing()
+      run.deps.prepareChild = async (replace, waitForRemote) => {
+        if (replace)
+          await waitForRemote(() => {
+            throw gitFailure(
+              "fatal: unable to access 'https://example.test/r.git/': The requested URL returned error: 403"
+            )
+          })
+        return replace
+      }
+      expect(await superviseEngine(run.deps)).toMatchObject({ outcome: 'refresh_failed', exitCode: 2 })
+      expect(slept).toEqual([])
+    })
+
+    test('a task cancel or a stop signal during the wait ends as cancelled, with no launch', async () => {
+      for (const mode of ['cancel', 'signal'] as const) {
+        let cancelled = false
+        const stop = new AbortController()
+        const run = fake({ exits: [{ code: ENGINE_REPLACE_EXIT, signal: null }], cancelled: () => cancelled })
+        run.deps.sourceWait = {
+          signal: stop.signal,
+          sleep: async () => {
+            if (mode === 'cancel') cancelled = true
+            else stop.abort()
+          }
+        }
+        run.deps.prepareChild = async (replace, waitForRemote) => {
+          if (replace)
+            await waitForRemote(() => {
+              throw unreachable
+            })
+          return replace
+        }
+        expect(await superviseEngine(run.deps)).toEqual({ outcome: 'cancelled', exitCode: 130, restarts: 0 })
+        expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
+        expect(run.calls).not.toContain('record')
+      }
+    })
+  })
+})
+
+describe('the ruling watch writes the escalation record a pause raised during an outage lacks', () => {
+  const LATE_TASK = 61
+  const LATE_PR = 610
+  const PAUSED_AT = '2026-12-22T10:00:00.000Z'
+  const NATURAL = `${LATE_TASK}-2-abc`
+
+  for (const agent of ['claude', 'codex'] as const) {
+    interface Scene {
+      /** What each forge read of the rulings answers, in turn; the last answer repeats. */
+      around: Array<{ atPause: number; newest: number } | Error>
+      /** Failures the writer throws before it writes. */
+      writeFails: number
+      /** The resolution an earlier pause at the same head left under the natural id. */
+      earlier: ResolutionRecord | null
+      withWriter: boolean
+    }
+
+    async function watchLate(change: Partial<Scene> = {}, abortAfterPolls = 12) {
+      const scene: Scene = {
+        around: [{ atPause: 1, newest: 2 }],
+        writeFails: 0,
+        earlier: null,
+        withWriter: true,
+        ...change
+      }
+      let held: PauseState = {
+        task: LATE_TASK,
+        round: 2,
+        head: 'abc',
+        branch: `task/issue-${LATE_TASK}`,
+        prNumber: LATE_PR,
+        boundAt: '2026-12-22T10:05:00.000Z',
+        reason: 'escalation',
+        pausedAt: PAUSED_AT,
+        agent,
+        detail: 'the Developer asks for a ruling',
+        acceptedResult: {
+          status: 'needs_ruling',
+          task: LATE_TASK,
+          round: 2,
+          head: 'abc',
+          question: 'q',
+          decisions: ['stop_task'],
+          summary: 's'
+        }
+      }
+      const reads: string[] = []
+      const writes: Array<{ ordinal: number; brief: string | null }> = []
+      const claims: Array<{ id: string; pr: number | null; from: string }> = []
+      let around = 0
+      const deps: ResumeDeps = {
+        ...liveResumeDeps,
+        infrastructureRetries: () => 0,
+        readPauseState: () => held,
+        readEscalationRecord: (_t, id) => {
+          reads.push(`record:${id}`)
+          return null
+        },
+        readResolution: (_t, id) => {
+          reads.push(`resolution:${id}`)
+          return id === NATURAL ? scene.earlier : null
+        },
+        resolveEscalation: (_t, id, pr, _d, _by, from) => {
+          claims.push({ id, pr, from })
+          return { escalation: {} as EscalationRecord, resolution: {} as ResolutionRecord, epoch: 1 }
+        },
+        fetchPrState: () => 'OPEN',
+        fetchNewestRulingOrdinal: () => {
+          reads.push('ordinal')
+          return 0
+        },
+        fetchNewestIssueRulingOrdinal: () => {
+          reads.push('ordinal')
+          return 0
+        },
+        fetchNewestRulingAuthor: () => 'principal-1',
+        fetchNewestIssueRulingAuthor: () => 'principal-1',
+        fetchRulingOrdinalsAround: () => {
+          const next = scene.around[Math.min(around++, scene.around.length - 1)]!
+          if (next instanceof Error) throw next
+          return next
+        }
+      }
+      const late: LateEscalation = {
+        versions: () => ({ briefHash: 'brief-now', objectivesVersion: 'objectives-now', policyDigest: 'policy-now' }),
+        write: (current, versions, ordinal) => {
+          if (scene.writeFails > 0) {
+            scene.writeFails -= 1
+            throw new Error('the control store is busy')
+          }
+          writes.push({ ordinal, brief: versions.briefHash })
+          held = {
+            ...current,
+            escalationId: `${NATURAL}-2`,
+            ...(current.acceptedResult
+              ? { acceptedResult: { ...current.acceptedResult, escalationId: `${NATURAL}-2` } }
+              : {})
+          }
+          return held
+        }
+      }
+      const stop = new AbortController()
+      let polls = 0
+      const watch: RulingWatch = {
+        deps,
+        ...(scene.withWriter ? { lateEscalation: late } : {}),
+        pollMs: 1,
+        now: () => Date.now(),
+        sleep: async (ms) => {
+          if (ms === 1 && ++polls > abortAfterPolls) stop.abort()
+        }
+      }
+      const narrated: string[] = []
+      const result = await watchForRuling(fixtureDir('late-record-'), LATE_TASK, watch, stop.signal, (line) =>
+        narrated.push(line)
+      )
+      return { result, reads, writes, claims, held: () => held, narrated }
+    }
+
+    test(`${agent}: a pause without a record gets one when the host answers, and a ruling posted before that read resumes it`, async () => {
+      const run = await watchLate()
+      expect(run.result).toEqual({ kind: 'ruled', escalationId: `${NATURAL}-2` })
+      // Versions as they read now; the ordinal of the rulings at or before the pause.
+      expect(run.writes).toEqual([{ ordinal: 1, brief: 'brief-now' }])
+      expect(run.held().escalationId).toBe(`${NATURAL}-2`)
+      expect(run.held().acceptedResult?.escalationId).toBe(`${NATURAL}-2`)
+      // A pull request bound since stays bound: the ruling is read from, and claimed on, the task Issue.
+      expect(run.held().boundAt).toBeDefined()
+      expect(run.claims).toEqual([{ id: `${NATURAL}-2`, pr: null, from: `issue-${LATE_TASK}-2` }])
+    })
+
+    test(`${agent}: a ruling created at or before the pause does not resume it, also beside an earlier pause's resolution at the same head`, async () => {
+      const earlier = { decision: 'resume', authenticatedBy: 'principal', authenticatedFrom: '1-1' } as ResolutionRecord
+      const run = await watchLate({ around: [{ atPause: 2, newest: 2 }], earlier })
+      expect(run.result).toEqual({ kind: 'stopped' })
+      expect(run.writes).toHaveLength(1)
+      expect(run.claims).toEqual([])
+      // Nothing was read under the natural id before the record existed.
+      const before = run.reads.slice(
+        0,
+        run.reads.findIndex((line) => line.endsWith(`${NATURAL}-2`))
+      )
+      expect(before.filter((line) => line.endsWith(NATURAL))).toEqual([])
+    })
+
+    test(`${agent}: a failed read or write is tried again at the next poll and never ends the watch`, async () => {
+      const run = await watchLate({
+        around: [new Error('gh: Service Unavailable (HTTP 503)'), { atPause: 1, newest: 2 }],
+        writeFails: 1
+      })
+      expect(run.result).toEqual({ kind: 'ruled', escalationId: `${NATURAL}-2` })
+      expect(run.writes).toHaveLength(1)
+      expect(run.narrated.some((line) => line.includes('Service Unavailable'))).toBe(true)
+      expect(run.narrated.some((line) => line.includes('the control store is busy'))).toBe(true)
+    })
+
+    test(`${agent}: a watch given no writer behaves as it always did`, async () => {
+      const run = await watchLate({ withWriter: false })
+      expect(run.writes).toEqual([])
+      expect(run.held().escalationId).toBeUndefined()
+      expect(run.reads).toContain(`resolution:${NATURAL}`)
+    })
+  }
 })

@@ -15,7 +15,15 @@ import {
   usageLimitPauseDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine, STAGES } from '../tools/follow-view'
-import { createStageNarrator, stageOfPause, V2_NODE_STAGES } from '../bin/run-engine'
+import {
+  createStageNarrator,
+  prBodyRefusalCode,
+  readResumeRulingKind,
+  recordDeveloperOutcome,
+  refusalReceiptOf,
+  stageOfPause,
+  V2_NODE_STAGES
+} from '../bin/run-engine'
 import { ENGINE_REPLACE_EXIT, ENGINE_STARTUP_RATE_LIMIT_EXIT } from '../bin/run-lifecycle'
 import {
   PROCESS as V2_PROCESS,
@@ -58,7 +66,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '@attalabs/vinaya-engine'
 import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop'
+import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
 import { gitObjectReader, prepareSources } from '@harness/kernel/tools/source-provider'
 import {
   manifestDigest,
@@ -86,6 +94,8 @@ import { developerPrompt } from '../executing/developer-prompt'
 import { type DeveloperTurnResult, validateDeveloperTurnResult } from '../executing/developer/developer-turn-result'
 import {
   AGENT_EXIT_EVENT,
+  appendRefusalReceipt,
+  readRefusalReceipts,
   createRoleLaunchers,
   MAX_EXTERNAL_RERUNS_PER_HEAD,
   recordedRerunLedger,
@@ -181,6 +191,7 @@ import {
   retryingForge,
   remoteHeadOf,
   liveForge,
+  liveLateEscalation,
   type EngineForge,
   liveDeveloperFacts,
   liveRecovery,
@@ -1307,6 +1318,44 @@ describe('a published pull request that falls into conflict with the default bra
     expect(driverLog).toContain('starting the re-entry')
   })
 
+  for (const agent of ['claude', 'codex'] as const) {
+    const reached = (cause: string) => () => {
+      throw Object.assign(new Error('Command failed: git ls-remote'), {
+        stderr: `fatal: unable to access 'https://example.test/r.git/': ${cause}`
+      })
+    }
+    const recordedRun = (check: () => string) => {
+      const run = publishedRun([{ state: 'OPEN', mergeable: 'CONFLICTING' }])
+      run.options.args = { task: 7, agent, dryRun: false }
+      const supervisor = 5000
+      const token = `source-outage-${agent}`
+      writeDriverLock(run.runtimeDir, 7, { pid: supervisor, token, startedAt: new Date().toISOString() })
+      run.options.revision = 'old'
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        isPidAlive: (pid) => pid === supervisor,
+        source: { token, supervisor, check }
+      }
+      return run
+    }
+
+    test(`a source tip read that cannot reach the remote hands the recorded checkpoint to the supervisor (${agent})`, async () => {
+      let reads = 0
+      const run = recordedRun(() => {
+        reads += 1
+        return reached('SSL certificate problem: self-signed certificate')()
+      })
+      expect((await runEngine(run.options)).exitCode).toBe(ENGINE_REPLACE_EXIT)
+      expect(reads).toBe(1)
+      expect(readEngineReentry(run.runtimeDir, 7)).toMatchObject({ attempt: 1, pr: 70, reason: 'conflicting' })
+    })
+
+    test(`a source tip read the remote refused still ends the run with code 2 (${agent})`, async () => {
+      const run = recordedRun(reached('The requested URL returned error: 403'))
+      expect((await runEngine(run.options)).exitCode).toBe(2)
+    })
+  }
+
   test('a failed refresh after a completed re-entry does not replenish the allowance for the next supervisor', async () => {
     const first = publishedRun([
       { state: 'OPEN', mergeable: 'CONFLICTING' },
@@ -1524,6 +1573,89 @@ describe('a replacement child returns to the pause its predecessor held', () => 
     expect(spawns(run.calls)).toEqual([])
     expect(readPauseState(first.runtimeDir, 7)?.escalationId).toBe('esc-held')
   })
+
+  for (const agent of ['claude', 'codex'] as const)
+    test(`a run whose version reads failed at the pause writes the record when the host answers, and continues on the ruling on ${agent}`, async () => {
+      const first = await heldWorld(agent)
+      const recorded = readPauseState(first.runtimeDir, 7)!
+      // The version reads failed at the pause, so it was held with no escalation record.
+      writePauseState(first.runtimeDir, {
+        ...recorded,
+        escalationId: undefined,
+        pausedAt: '2026-12-22T10:00:00.000Z',
+        acceptedResult: {
+          status: 'needs_ruling',
+          task: 7,
+          round: 2,
+          head: 'abc',
+          question: 'q',
+          decisions: ['stop_task'],
+          summary: 's'
+        }
+      })
+      const store = defaultControlStoreDeps(() => first.runtimeDir)
+      const claims: string[] = []
+      let outage = true
+      let polls = 0
+      const run = replacement(first.runtimeDir, agent)
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        watch: {
+          deps: {
+            ...liveResumeDeps,
+            readEscalationRecord: (task, id) => readEscalationRecord(task, id, store),
+            readResolution: (task, id) => readResolutionRecord(task, id, store),
+            resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
+              claims.push(`${escalationId}:${from}`)
+              return {
+                escalation: {} as never,
+                resolution: { decision, authenticatedBy: by, authenticatedFrom: from } as never,
+                epoch: 1
+              }
+            },
+            fetchPrState: () => 'OPEN',
+            fetchNewestRulingAuthor: () => 'principal-1',
+            fetchRulingOrdinalsAround: () => {
+              if (outage) throw new Error('gh: Service Unavailable (HTTP 503)')
+              // A ruling was posted before the record could be written: it is newer than the pause.
+              return { atPause: 0, newest: 1 }
+            }
+          },
+          lateEscalation: liveLateEscalation({
+            runtimeDir: first.runtimeDir,
+            loopId: 'late-run',
+            agent,
+            inputVersions: () => ({
+              briefHash: 'brief-now',
+              objectivesVersion: 'objectives-now',
+              rulingOrdinal: 99,
+              policyDigest: 'policy-now'
+            }),
+            store
+          }),
+          pollMs: 1,
+          now: () => 0,
+          sleep: async () => {
+            polls += 1
+            expect(spawns(run.calls)).toEqual([])
+            if (polls === 2) outage = false
+          }
+        }
+      }
+      expect((await runEngine(run.options)).exitCode).toBe(0)
+      const held = readPauseState(first.runtimeDir, 7)
+      const id = held?.escalationId
+      if (!id) throw new Error('the watch stored no escalation id in the held pause')
+      expect(held?.acceptedResult?.escalationId).toBe(id)
+      expect(claims).toEqual([`${id}:410-1`])
+      expect(readEscalationRecord(7, id, store)).toMatchObject({
+        pr: 410,
+        briefHash: 'brief-now',
+        objectivesVersion: 'objectives-now',
+        // The ordinal of the rulings at or before the pause, never the one the version read answered.
+        rulingOrdinal: 0
+      })
+    })
 
   test('an unreadable or mismatched pause record is refused with no turn and is left untouched', async () => {
     const first = await heldWorld('claude')
@@ -3946,6 +4078,43 @@ describe('a lost Engine child is replaced by one fresh execution of the same tas
     })
   }
 
+  test('superviseLive refuses a source checkout that is not clean before it takes the driver reservation', async () => {
+    const checkout = fixtureDir('dirty-checkout-')
+    const dir = fixtureDir('dirty-runtime-')
+    const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8', stdio: 'pipe' })
+    git('init', '-q', '-b', 'stable')
+    mkdirSync(join(checkout, 'harness/processes/vinaya-strict/bin'), { recursive: true })
+    writeFileSync(join(checkout, file), 'process.exit(0)\n')
+    git('add', '.')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-q', '-m', 'fixture')
+    writeFileSync(join(checkout, file), 'process.exit(1)\n')
+    // Another live process holds the task's reservation: a start that took its own reservation first would
+    // stop on that holder, and one that reads the checkout first stops on the file and leaves the holder as it is.
+    const heldBy = { pid: process.ppid, token: 'held-elsewhere', startedAt: new Date().toISOString() }
+    writeDriverLock(dir, 98_743, heldBy)
+    const written: string[] = []
+    const realWrite = process.stderr.write.bind(process.stderr)
+    process.stderr.write = ((chunk: string | Uint8Array) => {
+      written.push(String(chunk))
+      return true
+    }) as typeof process.stderr.write
+    let code: number
+    try {
+      code = await superviseLive({ ...original, task: 98_743 }, dir, {
+        scriptPath: join(checkout, file),
+        source: { root: checkout, origin: checkout }
+      })
+    } finally {
+      process.stderr.write = realWrite
+    }
+    expect(code).toBe(2)
+    const stop = written.find((line) => line.startsWith('run-engine: '))
+    expect(stop).toContain(file)
+    expect(stop).not.toContain('refuses to start')
+    expect(readDriverLock(dir, 98_743)).toMatchObject(heldBy)
+  })
+
   test('a lost child of a task that already completed is not restarted', async () => {
     let spawned = 0
     const result = await superviseEngine({
@@ -4042,5 +4211,202 @@ describe('the shared per-head rerun count survives re-execution', () => {
     expect(rerunsSpent([], 'h1', { runId: 7, runAttempt: 3 })).toBe(2)
     expect(rerunsSpent([intent({})], 'h1', { runId: 7, runAttempt: 1 })).toBe(1)
     expect(rerunsSpent([intent({ runId: 8 })], 'h1', { runId: 7, runAttempt: 2 })).toBe(2)
+  })
+})
+
+describe('the ruling kind a resume records in the Log', () => {
+  const pause = { task: 8, round: 1, head: 'h', escalationId: 'esc-1' }
+  const resolution = (over: Record<string, unknown> = {}) => ({
+    escalationId: 'esc-1',
+    decision: 'resume',
+    authenticatedBy: 'daniboomerang',
+    authenticatedFrom: '7-2',
+    ...over
+  })
+  const read = (
+    resolved: Record<string, unknown> | null,
+    kind: () => string | null = () => 'send-back',
+    held: unknown = pause
+  ) =>
+    readResumeRulingKind('/runtime', 8, {
+      readPause: (() => held) as never,
+      readResolution: (() => resolved) as never,
+      readRulingKind: kind as never
+    })
+
+  test('a resume by a send-back ruling reads send-back, scope kinds included', () => {
+    expect(read(resolution())).toBe('send-back')
+    expect(read(resolution(), () => 'widen-surface')).toBe('widen-surface')
+  })
+
+  test('an untyped marker reads unknown', () => {
+    expect(read(resolution(), () => 'untyped')).toBe('unknown')
+  })
+
+  test('a malformed marker reads other', () => {
+    expect(read(resolution(), () => 'malformed')).toBe('other')
+  })
+
+  test('an unreadable or ambiguous comment reads unknown and does not throw', () => {
+    expect(read(resolution(), () => null)).toBe('unknown')
+    expect(
+      read(resolution(), () => {
+        throw new Error('forge refused')
+      })
+    ).toBe('unknown')
+  })
+
+  test('a driver resume reads none', () => {
+    expect(read(resolution({ authenticatedBy: 'driver-self' }))).toBeNull()
+    expect(read(resolution({ authenticatedFrom: '7-usage-limit-reset' }))).toBeNull()
+    expect(read(resolution({ decision: 'cancel' }))).toBeNull()
+    expect(read(null)).toBeNull()
+    expect(read(resolution(), () => 'send-back', null)).toBeNull()
+  })
+})
+
+describe('the Developer refusal ledger stores each refusal reason', () => {
+  const ledger = () => join(fixtureDir('refusal-ledger-'), 'developer-refusals', '1.jsonl')
+
+  test('a refused call stores its check id and reason, and the reason is read back', () => {
+    const path = ledger()
+    const receipt = {
+      id: 'a',
+      kind: 'tool_refusal' as const,
+      tool: 'publish_changes',
+      check: 'commit-header',
+      disposition: 'same_attempt',
+      reason: 'too-long',
+      round: 1
+    }
+    appendRefusalReceipt(path, receipt)
+    expect(readRefusalReceipts(path)).toEqual([receipt])
+  })
+
+  test('the observation becomes a receipt carrying the refusal reason next to its check', () => {
+    expect(
+      refusalReceiptOf(
+        {
+          callId: 'c1',
+          tool: 'open_pull_request',
+          outcome: {
+            ok: false,
+            errorClass: 'policy_refusal',
+            check: 'pr-body',
+            retryDisposition: 'same_attempt',
+            reason: 'bare-digits'
+          }
+        },
+        2
+      )
+    ).toEqual({
+      id: 'c1',
+      kind: 'tool_refusal',
+      tool: 'open_pull_request',
+      round: 2,
+      check: 'pr-body',
+      disposition: 'same_attempt',
+      // The error class is kept, so a code host outage is told from a rate limit when a blocked turn is routed.
+      errorClass: 'policy_refusal',
+      reason: 'bare-digits'
+    })
+    const noReason = refusalReceiptOf(
+      {
+        callId: 'c2',
+        tool: 'run_checks',
+        outcome: { ok: false, errorClass: 'invalid_input', check: 'tool-input', retryDisposition: 'same_attempt' }
+      },
+      1
+    )
+    expect('reason' in noReason).toBe(false)
+  })
+
+  describe('each observed Developer call writes one judged event', () => {
+    const refused = {
+      callId: 'j1',
+      tool: 'publish_changes',
+      outcome: {
+        ok: false as const,
+        errorClass: 'policy_refusal' as const,
+        check: 'commit-header',
+        retryDisposition: 'same_attempt' as const,
+        reason: 'too-long'
+      }
+    }
+    const run = (log: (event: unknown) => void, observation: Parameters<typeof recordDeveloperOutcome>[0]) => {
+      const path = ledger()
+      const narrated: string[] = []
+      recordDeveloperOutcome(observation, {
+        ledgerPath: path,
+        round: 3,
+        loopId: 'loop-j',
+        log,
+        narrate: (line) => narrated.push(line)
+      })
+      return { path, narrated }
+    }
+
+    test('a refused call writes its round, tool, judging checks, refusing check and reason once', () => {
+      const events: unknown[] = []
+      run((event) => events.push(event), refused)
+      expect(events).toEqual([
+        {
+          kind: 'dev_review_loop',
+          payload: {},
+          loop_id: 'loop-j',
+          event: 'tool_judged',
+          round: 3,
+          tool: 'publish_changes',
+          judged_by: ['commit-header'],
+          refused_by: 'commit-header',
+          refusal_reason: 'too-long'
+        }
+      ])
+    })
+
+    test('an accepted call writes every declared gate and no refusal', () => {
+      const events: unknown[] = []
+      run((event) => events.push(event), { callId: 'j2', tool: 'publish_changes', outcome: { ok: true } })
+      expect(events).toEqual([
+        expect.objectContaining({
+          event: 'tool_judged',
+          tool: 'publish_changes',
+          judged_by: ['commit-header', 'publication-preconditions']
+        })
+      ])
+      expect('refused_by' in (events[0] as object)).toBe(false)
+    })
+
+    test('a sink that throws is narrated and leaves the ledger line the same as without the event', () => {
+      const withSink = run(() => {
+        throw new Error('sink down')
+      }, refused)
+      const withoutEvent = run(() => {}, refused)
+      expect(withSink.narrated).toEqual(['could not write a publish_changes tool_judged event: sink down'])
+      expect(withoutEvent.narrated).toEqual([])
+      expect(readRefusalReceipts(withSink.path)).toEqual(readRefusalReceipts(withoutEvent.path))
+      expect(readRefusalReceipts(withSink.path)).toHaveLength(1)
+    })
+  })
+
+  test('a body refusal takes the group of its first failing error, else other', () => {
+    expect(prBodyRefusalCode([{ group: 'bare-digits' }, { group: 'body-check' }])).toBe('bare-digits')
+    expect(prBodyRefusalCode([])).toBe('other')
+  })
+
+  test('a line written before the reason existed still reads, and ids still dedupe', () => {
+    const path = ledger()
+    mkdirSync(join(path, '..'), { recursive: true })
+    writeFileSync(
+      path,
+      `${JSON.stringify({ id: 'old', kind: 'tool_refusal', tool: 'open_pull_request', check: 'pr-body-gate', disposition: 'same_attempt', round: 1 })}\n`,
+      'utf8'
+    )
+    appendRefusalReceipt(path, { id: 'old', kind: 'tool_refusal', check: 'pr-body-gate', reason: 'bare-digits' })
+    appendRefusalReceipt(path, { id: 'new', kind: 'tool_refusal', check: 'pr-body-gate', reason: 'bare-digits' })
+    const read = readRefusalReceipts(path)
+    expect(read.map((r) => r.id)).toEqual(['old', 'new'])
+    expect(read[0]?.reason).toBeUndefined()
+    expect(read[1]?.reason).toBe('bare-digits')
   })
 })

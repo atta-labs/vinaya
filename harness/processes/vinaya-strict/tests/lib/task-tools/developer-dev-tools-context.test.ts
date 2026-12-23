@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  DEVELOPER_TOOL_GATES,
   type DeveloperDevToolDeps,
   createDeveloperDevToolContext
 } from '@harness/workflow/loops/dev-review/actions/developer-dev-tools-context.js'
@@ -69,11 +70,18 @@ describe('publishChanges gates', () => {
     if (!res.ok)
       expect(res.error).toMatchObject({
         check: 'commit-header',
+        reason: 'format',
         errorClass: 'policy_refusal',
         retryDisposition: 'same_attempt',
         effectState: 'not_started'
       })
     expect(committed).toBe(false)
+  })
+  it('a too-long commit header refusal carries the too-long reason', async () => {
+    const ctx = createDeveloperDevToolContext(deps())
+    const res = await ctx.publishChanges(`Feat(cli): ${'x'.repeat(70)}`)
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error).toMatchObject({ check: 'commit-header', reason: 'too-long' })
   })
   it('refuses when a publication precondition fails, before any commit', async () => {
     let committed = false
@@ -95,6 +103,7 @@ describe('publishChanges gates', () => {
         retryDisposition: 'same_attempt',
         effectState: 'not_started'
       })
+    if (!res.ok) expect('reason' in res.error).toBe(false)
     expect(committed).toBe(false)
   })
   it('publishes after a mid-turn merge of the default branch', async () => {
@@ -211,7 +220,7 @@ describe('PR-body gate', () => {
     let opened = false
     const ctx = createDeveloperDevToolContext(
       deps({
-        validatePrBody: () => ({ ok: false, reason: 'missing Closes #N' }),
+        validatePrBody: () => ({ ok: false, reason: 'missing Closes #N', code: 'bare-digits' }),
         openPullRequest: async () => {
           opened = true
           return { ok: true, result: { prNumber: 1 } }
@@ -223,6 +232,7 @@ describe('PR-body gate', () => {
     if (!res.ok)
       expect(res.error).toMatchObject({
         check: 'pr-body-gate',
+        reason: 'bare-digits',
         errorClass: 'policy_refusal',
         retryDisposition: 'same_attempt',
         effectState: 'not_started'
@@ -230,12 +240,15 @@ describe('PR-body gate', () => {
     expect(opened).toBe(false)
   })
   it('update_pull_request_body refuses a body the gate rejects, before writing', async () => {
-    const ctx = createDeveloperDevToolContext(deps({ validatePrBody: () => ({ ok: false, reason: 'bad' }) }))
+    const ctx = createDeveloperDevToolContext(
+      deps({ validatePrBody: () => ({ ok: false, reason: 'bad', code: 'bare-digits' }) })
+    )
     const res = await ctx.updatePullRequestBody('bad body')
     expect(res.ok).toBe(false)
     if (!res.ok)
       expect(res.error).toMatchObject({
         check: 'pr-body-gate',
+        reason: 'bare-digits',
         errorClass: 'policy_refusal',
         retryDisposition: 'same_attempt',
         effectState: 'not_started'
@@ -405,5 +418,90 @@ describe('read-only tools pass through', () => {
     const res = await ctx.runChecks()
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.error.check).toBe('run_checks')
+  })
+})
+
+describe('the declared gates of each tool', () => {
+  it('every gate a refusal of the tool names is in its declared list, in the order the tool runs them', async () => {
+    const ctx = createDeveloperDevToolContext(
+      deps({
+        validatePrBody: () => ({ ok: false, reason: 'bad body' }),
+        readPublicationCheckInput: () => ({ ...PASSING_PRECHECK, worktreeBranch: 'some-other-branch' })
+      })
+    )
+    const checkOf = (res: { ok: boolean; error?: { check: string } }): string =>
+      res.ok ? '' : (res.error?.check ?? '')
+    const header = checkOf(await ctx.publishChanges('not a conventional header'))
+    const preconditions = checkOf(await ctx.publishChanges('Fix(cli): a valid header'))
+    const open = checkOf(await ctx.openPullRequest('t', 'body'))
+    const update = checkOf(await ctx.updatePullRequestBody('body'))
+    expect(DEVELOPER_TOOL_GATES.publish_changes).toEqual([header, preconditions])
+    expect(DEVELOPER_TOOL_GATES.open_pull_request).toEqual([open])
+    expect(DEVELOPER_TOOL_GATES.update_pull_request_body).toEqual([update])
+  })
+  it('a tool that runs no gate declares none', () => {
+    for (const tool of ['refresh_evidence', 'read_pull_request', 'run_checks', 'fetch_documentation'])
+      expect(DEVELOPER_TOOL_GATES[tool]).toBeUndefined()
+  })
+})
+
+describe('a code host outage', () => {
+  const outageText = 'pr-body: could not read the Issue comments\ngh: Service Unavailable (HTTP 503)'
+  it('a body gate refusal that shows only an outage waits for the code host', async () => {
+    const ctx = createDeveloperDevToolContext(
+      deps({ validatePrBody: () => ({ ok: false, reason: outageText, code: 'body-check', outage: true }) })
+    )
+    for (const res of [await ctx.openPullRequest('t', 'body'), await ctx.updatePullRequestBody('body')]) {
+      expect(res.ok).toBe(false)
+      if (!res.ok)
+        expect(res.error).toMatchObject({
+          check: 'pr-body-gate',
+          errorClass: 'dependency_unavailable',
+          retryDisposition: 'after_reset',
+          effectState: 'not_started'
+        })
+    }
+  })
+  it('a body refusal not marked as an outage keeps its refusal', async () => {
+    const ctx = createDeveloperDevToolContext(deps({ validatePrBody: () => ({ ok: false, reason: outageText }) }))
+    const res = await ctx.openPullRequest('t', 'body')
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.error.retryDisposition).toBe('same_attempt')
+  })
+  it('a thrown error whose own text shows an outage waits, with the effect state the tool had', async () => {
+    const ctx = createDeveloperDevToolContext(
+      deps({
+        commitAndPush: async () => {
+          throw new Error(
+            "git exit 128: fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 503"
+          )
+        }
+      })
+    )
+    const res = await ctx.publishChanges('Fix(cli): a valid header')
+    expect(res.ok).toBe(false)
+    if (!res.ok)
+      expect(res.error).toMatchObject({
+        errorClass: 'dependency_unavailable',
+        retryDisposition: 'after_reset',
+        effectState: 'uncertain'
+      })
+  })
+  it('any other thrown error keeps its present answer', async () => {
+    const ctx = createDeveloperDevToolContext(
+      deps({
+        commitAndPush: async () => {
+          throw new Error('disk full; the fixture returned HTTP 503 yesterday')
+        }
+      })
+    )
+    const res = await ctx.publishChanges('Fix(cli): a valid header')
+    expect(res.ok).toBe(false)
+    if (!res.ok)
+      expect(res.error).toMatchObject({
+        errorClass: 'internal',
+        retryDisposition: 'new_attempt',
+        effectState: 'uncertain'
+      })
   })
 })

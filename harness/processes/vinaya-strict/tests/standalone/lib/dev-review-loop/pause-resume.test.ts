@@ -14,8 +14,11 @@ import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/type
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { recordTaskRunner } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
+import { dirname, join } from 'node:path'
+import {
+  recordTaskRunner,
+  taskRunnerRecordPath
+} from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
 import {
   acquireOwnership,
   type ControlStoreDeps,
@@ -40,9 +43,11 @@ import {
 import { MAX_AUTOMATIC_CONFLICT_REENTRIES } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/gate-reading'
 import type { DispatchHandle } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
 import { storedEvents, storedSpans } from '@harness/kernel/gates/checks/runner/local-copy-probe'
-import { MAX_INFRASTRUCTURE_RETRIES } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess'
+import {
+  FORGE_OUTAGE_PAUSE_DETAIL,
+  MAX_INFRASTRUCTURE_RETRIES
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess'
 import { readEscalationPacket } from '@harness/workflow/loops/dev-review/run-control/read'
-import { type RunTaskDeps, runTask } from '@harness/workflow/loops/dev-review/run-control/task-run'
 import { LINUX_SANDBOX_ALLOW_UNIX_SOCKETS_ENV } from '@harness/kernel/isolation/confinement'
 import {
   cleanupWorlds,
@@ -119,10 +124,6 @@ describe('automatic-recovery missing-escalation guidance', () => {
       expect(missingEscalationNextStep(staleDriverPause, undefined, root)).toContain(
         'Continue it with `vinaya task run x 1 --runner vinaya-engine`'
       )
-      recordTaskRunner(TASK, 'standalone', root)
-      expect(missingEscalationNextStep(staleDriverPause, undefined, root)).toContain(
-        'Continue it with `vinaya task run x 1 --runner standalone`'
-      )
       recordTaskRunner(TASK, 'vinaya-engine', root)
       expect(missingEscalationNextStep(staleDriverPause, undefined, root)).toContain(
         'Continue it with `vinaya task run x 1 --runner vinaya-engine`'
@@ -132,7 +133,7 @@ describe('automatic-recovery missing-escalation guidance', () => {
     }
   })
 
-  it('names the runner read for the task in the host-repair line', () => {
+  it('names the Engine in the host-repair line', () => {
     const root = mkdtempSync(join(tmpdir(), 'pause-resume-advice-'))
     try {
       const held = {
@@ -141,8 +142,24 @@ describe('automatic-recovery missing-escalation guidance', () => {
         reason: 'sandbox_refused' as const
       }
       expect(missingEscalationNextStep(held, undefined, root)).toContain('--runner vinaya-engine`')
-      recordTaskRunner(TASK, 'standalone', root)
-      expect(missingEscalationNextStep(held, undefined, root)).toContain('--runner standalone`')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('says a task recorded on the removed runner cannot be continued, naming no command', () => {
+    const root = mkdtempSync(join(tmpdir(), 'pause-resume-advice-'))
+    try {
+      const path = taskRunnerRecordPath(TASK, root)
+      mkdirSync(dirname(path), { recursive: true })
+      const record = `${JSON.stringify({ schemaVersion: 1, runner: 'standalone', recordedAt: '2026-01-01T00:00:00.000Z' })}\n`
+      writeFileSync(path, record)
+      const step = missingEscalationNextStep(staleDriverPause, undefined, root)
+      expect(step).toContain(`task ${TASK}`)
+      expect(step).toContain('cannot be continued')
+      expect(step).not.toContain('--runner')
+      expect(step).not.toContain('dev-review-loop')
+      expect(readFileSync(path, 'utf8')).toBe(record)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -219,10 +236,11 @@ const ALL_PAUSE_REASONS = Object.keys(PAUSE_REASON_PROFILE) as PauseReason[]
 
 describe('renderPauseComment (pure) — O1: every pause reason renders its detail, none renders an empty body', () => {
   it.each(ALL_PAUSE_REASONS)('reason %s carries a passed detail into the rendered comment', (reason) => {
-    const body = renderPauseComment(42, reason, 'a concrete, observed fact about this pause')
+    const body = renderPauseComment(42, reason, 'a concrete, observed fact about this pause', { agent: 'claude' }, 42)
     expect(body).toContain(reason)
     expect(body).toContain('a concrete, observed fact about this pause')
-    expect(body).toContain('vinaya-dev-review-loop --resume 42')
+    expect(body).toContain('vinaya task run --issue 42 --agent claude --runner vinaya-engine')
+    expect(body).not.toContain('dev-review-loop --resume')
   })
 
   it.each(ALL_PAUSE_REASONS)(
@@ -246,12 +264,36 @@ describe('renderPauseComment (pure) — O1: every pause reason renders its detai
     )
   })
 
-  it('renders the exact vendor and model required to resume the same execution path', () => {
-    const body = renderPauseComment(682, 'infrastructure', undefined, {
-      agent: 'codex',
-      model: 'gpt-5.6-terra'
-    })
-    expect(body).toContain('vinaya-dev-review-loop --resume 682 --agent codex --model gpt-5.6-terra')
+  it('renders the exact vendor and model required to resume the same execution path, as an Engine command', () => {
+    const body = renderPauseComment(
+      682,
+      'infrastructure',
+      undefined,
+      { agent: 'codex', model: 'gpt-5.6-terra', branch: 'task/unattended-run-v1/22' },
+      785
+    )
+    expect(body).toContain(
+      'vinaya task run unattended-run-v1 22 --agent codex --model gpt-5.6-terra --runner vinaya-engine'
+    )
+    expect(body).not.toContain('dev-review-loop --resume')
+  })
+
+  it('names `vinaya task run` for the task when the pause knows no branch, and never the standalone program', () => {
+    const body = renderPauseComment(682, 'escalation', 'a decision is needed', { agent: 'claude' }, 785)
+    expect(body).toContain('vinaya task run --issue 785 --agent claude --runner vinaya-engine')
+    expect(body).not.toContain('dev-review-loop --resume')
+  })
+
+  it('says an outage pause needs no ruling and names no limit that resets', () => {
+    for (const body of [
+      renderPauseComment(682, 'infrastructure', FORGE_OUTAGE_PAUSE_DETAIL),
+      renderNoPushStopComment(631, 'task/issue-631', 'infrastructure', FORGE_OUTAGE_PAUSE_DETAIL)
+    ]) {
+      expect(body).toContain('No Principal ruling is needed')
+      expect(body).toContain('waits five minutes')
+      expect(body).not.toMatch(/limit/i)
+      expect(body).not.toContain('A Principal ruling is needed')
+    }
   })
 
   it('says a running loop picks up a ruling and reserves --resume for a stopped process', () => {
@@ -330,9 +372,16 @@ describe('renderNoPushStopComment (pure) — the no-PR-yet variant carries detai
     const printed = body.split('\n').find((l) => l.startsWith('vinaya task run')) ?? ''
     // The payload survives as DATA — one shell-quoted argument — never as a
     // command separator and a pipe the reader's shell would act on.
-    expect(printed).toBe("vinaya task run '; echo pwned | sh' 22 --runner standalone")
+    expect(printed).toBe("vinaya task run '; echo pwned | sh' 22 --runner vinaya-engine")
     // And it is exactly the argv the launcher spawns, not a weaker rendering.
-    expect(noPushResumeArgv(781, hostile)).toEqual(['task', 'run', '; echo pwned | sh', '22', '--runner', 'standalone'])
+    expect(noPushResumeArgv(781, hostile)).toEqual([
+      'task',
+      'run',
+      '; echo pwned | sh',
+      '22',
+      '--runner',
+      'vinaya-engine'
+    ])
   })
 })
 
@@ -390,9 +439,9 @@ describe('noPushResumeCommandFor / noPushResumeArgv — the address form comes f
     // runs for any tranche carrying whitespace — the same single-builder claim
     // the module documents, broken by the rendering step rather than the argv.
     const argv = noPushResumeArgv(781, 'task/two words/22', 'claude')
-    expect(argv).toEqual(['task', 'run', 'two words', '22', '--agent', 'claude', '--runner', 'standalone'])
+    expect(argv).toEqual(['task', 'run', 'two words', '22', '--agent', 'claude', '--runner', 'vinaya-engine'])
     expect(noPushResumeCommandFor(781, 'task/two words/22', 'claude')).toBe(
-      "vinaya task run 'two words' 22 --agent claude --runner standalone"
+      "vinaya task run 'two words' 22 --agent claude --runner vinaya-engine"
     )
   })
 
@@ -401,28 +450,28 @@ describe('noPushResumeCommandFor / noPushResumeArgv — the address form comes f
   })
 
   it('addresses a backlog task by its Issue number', () => {
-    expect(noPushResumeCommandFor(781, 'task/issue-781')).toBe('vinaya task run --issue 781 --runner standalone')
+    expect(noPushResumeCommandFor(781, 'task/issue-781')).toBe('vinaya task run --issue 781 --runner vinaya-engine')
     expect(noPushResumeCommandFor(781, 'task/issue-781', 'claude')).toBe(
-      'vinaya task run --issue 781 --agent claude --runner standalone'
+      'vinaya task run --issue 781 --agent claude --runner vinaya-engine'
     )
     expect(noPushResumeCommandFor(781, 'task/issue-781', 'codex', 'gpt-5.6-terra')).toBe(
-      'vinaya task run --issue 781 --agent codex --model gpt-5.6-terra --runner standalone'
+      'vinaya task run --issue 781 --agent codex --model gpt-5.6-terra --runner vinaya-engine'
     )
   })
 
   it('addresses a tranche task by tranche and ordinal, never by `--issue`', () => {
     expect(noPushResumeCommandFor(781, 'task/unattended-run-v1/22')).toBe(
-      'vinaya task run unattended-run-v1 22 --runner standalone'
+      'vinaya task run unattended-run-v1 22 --runner vinaya-engine'
     )
     expect(noPushResumeCommandFor(781, 'task/unattended-run-v1/22', 'claude', 'opus')).toBe(
-      'vinaya task run unattended-run-v1 22 --agent claude --model opus --runner standalone'
+      'vinaya task run unattended-run-v1 22 --agent claude --model opus --runner vinaya-engine'
     )
   })
 
   it('falls back to the Issue form for a branch that parses as neither shape', () => {
     // The only address derivable from a task number alone — better than
     // emitting a malformed tranche pair from an unrecognized branch.
-    expect(noPushResumeCommandFor(781, 'not-a-task-branch')).toBe('vinaya task run --issue 781 --runner standalone')
+    expect(noPushResumeCommandFor(781, 'not-a-task-branch')).toBe('vinaya task run --issue 781 --runner vinaya-engine')
   })
 
   it('renders exactly the argv the launcher spawns, so the printed command and the launch cannot diverge', () => {
@@ -434,7 +483,7 @@ describe('noPushResumeCommandFor / noPushResumeArgv — the address form comes f
       '--agent',
       'claude',
       '--runner',
-      'standalone'
+      'vinaya-engine'
     ])
     expect(`vinaya ${noPushResumeArgv(781, 'task/unattended-run-v1/22', 'claude').join(' ')}`).toBe(
       noPushResumeCommandFor(781, 'task/unattended-run-v1/22', 'claude')
@@ -899,43 +948,13 @@ describe('a sandbox capability refusal pauses once for the Operator and is never
     })
   })
 
-  it('once the host is repaired, `task run` continues a pause recorded before any pull request and records its resolution once', async () => {
+  it('once the host is repaired, a fresh start continues a pause recorded before any pull request and records its resolution once', async () => {
     const world = makeWorld()
     await runLoopInProcess(world, { task: world.task, agent: 'claude' }, sandboxRefused(world))
     const held = readPauseState(world.runtimeDir, world.task)!
     expect(held.prNumber).toBeNull()
     expect(existsSync(join(taskRunDir(world), 'driver.pid.json'))).toBe(false)
-    const deps = makeInProcessDeps(world)
-    const runTaskDeps: RunTaskDeps = {
-      prepareTask: async () => {
-        throw new Error('unused: a backlog task')
-      },
-      prepareIssueTask: async ({ issue }) => ({
-        issue,
-        brief: world.frozenBrief,
-        commentUrl: 'https://example/brief',
-        version: 1
-      }),
-      assembleAndRenderBrief: async () => {
-        throw new Error('unused: a backlog task')
-      },
-      assembleAndRenderBriefForIssue: async () => {
-        throw new Error('unused: the brief is not frozen twice')
-      },
-      developerBranchFor: () => world.branch,
-      findOpenPrForBranch: (branch) => deps.findOpenPrForBranch!(branch),
-      isDriverAlive: () => false,
-      hasPauseState: (task) => readPauseState(world.runtimeDir, task) !== null,
-      resolveModelForDispatch: () => undefined,
-      devReviewLoop: (input) => runDriverLoopInProcess(world, input),
-      resolveRepo: async () => null,
-      assignIssue: () => {},
-      // The standalone runner, whatever runner the repository's own config names.
-      runnerConfig: () => ({ runner: 'standalone' })
-    }
-
-    const result = await withWorldEnv(world, () => runTask({ issue: world.task, agent: 'claude' }, runTaskDeps))
-
+    const result = await runDriverLoopInProcess(world, { task: world.task, agent: 'claude' })
     expect(result.finalDecision?.type).toBe('publish')
     expect(world.rulings).toEqual([])
     const resolution = await withWorldEnv(world, () => readResolutionRecord(world.task, held.escalationId!))
@@ -1607,7 +1626,7 @@ describe('effort — held across every way a run continues', () => {
   })
 
   it('every printed resume command carries --effort', () => {
-    expect(noPushResumeArgv(7, 'task/issue-7', 'claude', 'opus', 'standalone', 'high')).toEqual([
+    expect(noPushResumeArgv(7, 'task/issue-7', 'claude', 'opus', 'high')).toEqual([
       'task',
       'run',
       '--issue',
@@ -1619,17 +1638,23 @@ describe('effort — held across every way a run continues', () => {
       '--effort',
       'high',
       '--runner',
-      'standalone'
+      'vinaya-engine'
     ])
-    expect(noPushResumeCommandFor(7, 'task/issue-7', 'codex', undefined, undefined, 'low')).toBe(
-      'vinaya task run --issue 7 --agent codex --effort low --runner standalone'
-    )
-    expect(renderPauseComment(682, 'infrastructure', undefined, { agent: 'codex', effort: 'high' })).toContain(
-      'vinaya-dev-review-loop --resume 682 --agent codex --effort high'
+    expect(noPushResumeCommandFor(7, 'task/issue-7', 'codex', undefined, 'low')).toBe(
+      'vinaya task run --issue 7 --agent codex --effort low --runner vinaya-engine'
     )
     expect(
+      renderPauseComment(
+        682,
+        'infrastructure',
+        undefined,
+        { agent: 'codex', effort: 'high', branch: 'task/issue-7' },
+        7
+      )
+    ).toContain('vinaya task run --issue 7 --agent codex --effort high --runner vinaya-engine')
+    expect(
       renderNoPushStopComment(631, 'task/issue-631', 'escalation', 'refused', { agent: 'claude', effort: 'xhigh' })
-    ).toContain('vinaya task run --issue 631 --agent claude --effort xhigh --runner standalone')
+    ).toContain('vinaya task run --issue 631 --agent claude --effort xhigh --runner vinaya-engine')
   })
 
   it("the driver's re-exec argv carries --effort, and none when the run names none", () => {

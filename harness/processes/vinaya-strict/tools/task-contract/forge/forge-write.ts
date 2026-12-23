@@ -84,6 +84,7 @@ import {
   checkProjectsRegistered,
   checkRationaleNamesDocs,
   checkRationaleSurfaceCoverage,
+  checkDocAckNeedsExternalPointer,
   checkSurfaceExcludesBoundDoc,
   checkSurfaceGlobsResolve,
   checkTestPlanDeveloperRunnable,
@@ -985,6 +986,7 @@ export async function collectBodyCheckErrors(
     changedFiles: null,
     defaultTimeoutMs: 30_000,
     callerEnv,
+    where: 'write',
     localOnly: false,
     excludeChecks:
       prNumber === undefined
@@ -1088,7 +1090,8 @@ export async function runIssueChecks(input: {
     diffOnly: false,
     changedFiles: null,
     defaultTimeoutMs: 30_000,
-    callerEnv
+    callerEnv,
+    where: 'write'
   })
 
   const errors = outcomes.filter((o) => o.status === 'fail' || o.status === 'error').flatMap((o) => o.errors)
@@ -1979,6 +1982,8 @@ const ISSUE_CONTENT_RECOVERY = {
     'Move the named doc pointer to a path `## Surface`\'s `in:` globs actually cover (never widen the surface just to fit the pointer — that renders an unusable brief), or drop it from "Docs to keep coherent" if this task does not really keep it coherent, then re-run `{cmd}`.',
   surfaceExcludesBoundDoc:
     'Either move the named `out:` glob so it no longer covers the bound document, or narrow the `in:` glob so it no longer reaches the doc-owners binding — the Issue cannot declare both at once. Then re-run `{cmd}`.',
+  docAckNeedsExternalPointer:
+    'A `Doc-ack:` line clears only a document outside the repository. Edit the named in-repository document in this task instead, cover it with a `## Surface` `in:` glob, and drop the `Doc-ack` instruction. Then re-run `{cmd}`.',
   rationaleSurfaceCoverage:
     'Widen the named `## Surface` `in:` directory glob to cover the Boundary path (nearest entry named above) — `## Surface` lists directories, never a file path, so widen the glob rather than adding the file path itself — or correct the path if it was mistyped, then re-run `{cmd}`.',
   objectivesRespectBoundary:
@@ -2195,6 +2200,7 @@ export function validateIssueContent(input: IssueContentInput): CheckError[] {
       'docsWithinSurface'
     ],
     [checkSurfaceExcludesBoundDoc(input.body, input.docOwnersContent).errors, 'surfaceExcludesBoundDoc'],
+    [checkDocAckNeedsExternalPointer(input.body, input.docOwnersContent).errors, 'docAckNeedsExternalPointer'],
     [
       checkRationaleSurfaceCoverage(input.body, input.issueNumber, input.briefSectionsSinceIssue).errors,
       'rationaleSurfaceCoverage'

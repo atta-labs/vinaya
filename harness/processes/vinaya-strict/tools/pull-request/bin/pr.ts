@@ -267,6 +267,23 @@ function premiseOwnAdditionsErrors(body: string, baseBranch: string, retryComman
     )
 }
 
+/** The gate group a pull request body error came from — the values of the Log contract's `pr-body` refusal list. */
+export type PrBodyErrorGroup =
+  | 'legacy-brief-marker'
+  | 'forge-write'
+  | 'bare-digits'
+  | 'premise-own-additions'
+  | 'body-check'
+
+/** A body gate error with the group that raised it. */
+export type GroupedPrBodyError = CheckError & { group: PrBodyErrorGroup }
+
+/** The error without its group — the shape the command's own refusal output keeps. */
+function omitGroup(error: CheckError | GroupedPrBodyError): CheckError {
+  const { group: _group, ...rest } = error as GroupedPrBodyError
+  return rest
+}
+
 /**
  * O1 — the ONE aggregation point `pr create`/`pr edit` both run: the
  * forge-write gates (legacy brief markers, `validateForgeWrite`'s configured
@@ -289,11 +306,15 @@ async function collectPrWriteErrors(input: {
   prNumber: number | undefined
   retryCommand: string
   checkLegacyBriefMarkers: boolean
-}): Promise<CheckError[]> {
-  const errors: CheckError[] = []
-  if (input.checkLegacyBriefMarkers) errors.push(...legacyBriefMarkerErrors(input.body, input.retryCommand))
-  errors.push(
-    ...validateForgeWrite({
+}): Promise<GroupedPrBodyError[]> {
+  const errors: GroupedPrBodyError[] = []
+  const add = (group: PrBodyErrorGroup, found: CheckError[]): void => {
+    for (const error of found) errors.push({ ...error, group })
+  }
+  if (input.checkLegacyBriefMarkers) add('legacy-brief-marker', legacyBriefMarkerErrors(input.body, input.retryCommand))
+  add(
+    'forge-write',
+    validateForgeWrite({
       body: input.body,
       title: input.title,
       sections: input.sections,
@@ -302,11 +323,11 @@ async function collectPrWriteErrors(input: {
       branch: input.branch
     })
   )
-  errors.push(...bareDigitsErrors(input.body, input.retryCommand))
+  add('bare-digits', bareDigitsErrors(input.body, input.retryCommand))
   if (input.premiseBaseBranch !== null) {
-    errors.push(...premiseOwnAdditionsErrors(input.body, input.premiseBaseBranch, input.retryCommand))
+    add('premise-own-additions', premiseOwnAdditionsErrors(input.body, input.premiseBaseBranch, input.retryCommand))
   }
-  errors.push(...(await collectBodyCheckErrors(input.body, input.branch, input.prNumber)))
+  add('body-check', await collectBodyCheckErrors(input.body, input.branch, input.prNumber))
   return errors
 }
 
@@ -322,7 +343,7 @@ export async function validatePrBodyForCreate(input: {
   changedFiles: string[]
   branch: string
   baseBranch?: string
-}): Promise<CheckError[]> {
+}): Promise<GroupedPrBodyError[]> {
   return collectPrWriteErrors({
     body: input.body,
     title: input.title,
@@ -397,7 +418,8 @@ export async function prCreateCommand(args: string[]): Promise<void> {
     retryCommand: RETRY_CREATE,
     checkLegacyBriefMarkers: true
   })
-  if (errors.length > 0) refuse(errors)
+  // The group is for the Engine's refusal reason; the command's own refusal output keeps its shape.
+  if (errors.length > 0) refuse(errors.map(omitGroup))
 
   if (validateOnly) {
     reportPass(json, 'pr create')
@@ -460,7 +482,7 @@ export async function prEditCommand(args: string[]): Promise<void> {
           retryCommand: RETRY_EDIT,
           checkLegacyBriefMarkers: false
         })
-  if (errors.length > 0) refuse(errors)
+  if (errors.length > 0) refuse(errors.map(omitGroup))
 
   if (validateOnly) {
     reportPass(json, 'pr edit')

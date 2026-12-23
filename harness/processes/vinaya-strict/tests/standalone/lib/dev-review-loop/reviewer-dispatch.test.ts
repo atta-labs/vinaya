@@ -936,6 +936,17 @@ describe('buildVerdictFromReview — deferral context (O2/O3/O4)', () => {
     ]
   })
 
+  it("a finding's category reaches its observation, and a finding without one carries none", () => {
+    const review = completedReview('reviewer', {
+      findings: [
+        { severity: 'MAJOR', file: 'a.ts', line: 1, description: 'one', category: 'scope' },
+        { severity: 'MAJOR', file: 'b.ts', line: 2, description: 'two' }
+      ]
+    })
+    const result = buildVerdictFromReview('reviewer', review, 'claude', 853, HANDLE, MANIFEST, MAJOR_POLICY, [])
+    expect(result.observation.findings.map((f) => f.category)).toEqual(['scope', undefined])
+  })
+
   it('an unchanged-line MAJOR is deferred: verdict APPROVE, recorded on the observation, absent from the comment', () => {
     const result = buildVerdictFromReview('reviewer', REVIEW, 'claude', 853, HANDLE, MANIFEST, MAJOR_POLICY, [], {
       changedLine: () => false

@@ -1,0 +1,840 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { execFileSync, spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  BATCH_COPY_PREFIX,
+  BATCH_HANDOVER_EXIT,
+  BATCH_SUPERVISOR_ENV,
+  handoverRequestPath,
+  namedBatchCopyFolder,
+  removeLeftoverBatchCopies,
+  removeLeftoversUnlessMoved,
+  superviseBatchProcesses,
+  writeHandoverRequest
+} from './batch-source-copies'
+import {
+  type BatchControllerDeps,
+  type ForgeTaskReading,
+  type PreparedHandover,
+  createBatchController,
+  runBatchProcess
+} from './batch-controller'
+import type { BatchRunReading } from './batch-eligibility'
+import { claimBatchProcess, liveBatchRefusal, readLiveBatchProcess, releaseBatchProcess } from './batch-background'
+import { recordBatch } from './batch-record'
+import { defaultBatchSource, replacementCommand } from './batch-run'
+
+const repo = { owner: 'acme', repo: 'widgets' }
+const running: BatchRunReading = { recorded: true, driverLive: true, publishedRound: null, pause: null }
+
+let scratch: string
+let runtimeDir: string
+
+beforeEach(() => {
+  scratch = mkdtempSync(join(realpathSync(tmpdir()), 'vinaya-batch-run-'))
+  runtimeDir = join(scratch, 'runtime')
+})
+
+afterEach(() => {
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+
+/** A bare remote whose default branch has one commit, a work repository that pushes to it, and a clone of it. */
+function sourceFixture() {
+  const work = join(scratch, 'work')
+  const remote = join(scratch, 'remote.git')
+  const checkout = join(scratch, 'checkout')
+  execFileSync('mkdir', ['-p', work, remote, checkout])
+  git(work, 'init', '-b', 'stable')
+  writeFileSync(join(work, 'README.md'), 'original')
+  git(work, 'add', '.')
+  const commit = () =>
+    git(work, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture')
+  commit()
+  git(remote, 'init', '--bare', '-b', 'stable')
+  git(work, 'push', remote, 'stable')
+  git(checkout, 'clone', remote, '.')
+  const first = git(checkout, 'rev-parse', 'HEAD')
+  return {
+    checkout,
+    first,
+    /** A new commit on the remote's default branch; the clone is not touched. */
+    advanceRemote: () => {
+      writeFileSync(join(work, 'README.md'), 'updated')
+      git(work, 'add', '.')
+      commit()
+      git(work, 'push', remote, 'stable')
+      return git(work, 'rev-parse', 'HEAD')
+    },
+    fastForward: () => git(checkout, 'pull', '--ff-only', 'origin', 'stable')
+  }
+}
+
+function controllerFor(
+  agent: 'claude' | 'codex',
+  source: ReturnType<typeof defaultBatchSource>,
+  lines: string[],
+  overrides: Partial<BatchControllerDeps> = {}
+) {
+  const batch = recordBatch(runtimeDir, repo, { tranche: 'published-plan', agent, capacity: 1 }, [
+    { id: '1', issue: 101, dependsOn: [], conflictsWith: [] }
+  ])
+  return createBatchController(batch, {
+    runtimeDir,
+    repo,
+    readForge: async (_, tasks) =>
+      new Map<string, ForgeTaskReading>(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])),
+    readOutsideMerged: async () => false,
+    readRun: () => running,
+    launchedProcessAlive: () => false,
+    engineRunInFlight: () => false,
+    startHandler: async () => {
+      throw new Error('no task starts in this test')
+    },
+    sleep: async () => {},
+    intervalMs: 10,
+    log: (line) => lines.push(line),
+    source,
+    ...overrides
+  })
+}
+
+/** Wraps the prepared hand-over so no replacement process starts, and records the private checkout it prepared. */
+function withFakeStart(source: ReturnType<typeof defaultBatchSource>, prepared: PreparedHandover[]) {
+  return {
+    ...source,
+    prepare: (tip: string) => {
+      const handover = source.prepare(tip)
+      if (!handover) return null
+      prepared.push(handover)
+      return { ...handover, start: async () => 7 }
+    }
+  }
+}
+
+describe('the batch source revision', () => {
+  test('a checkout that moves after the source is built leaves the running revision at the first commit', () => {
+    const fixture = sourceFixture()
+    const source = defaultBatchSource({ tranche: 'published-plan', agent: 'claude' }, { capacity: 1 }, fixture.checkout)
+    const next = fixture.advanceRemote()
+    fixture.fastForward()
+    expect(git(fixture.checkout, 'rev-parse', 'HEAD')).toBe(next)
+    expect(source.runningRevision()).toBe(fixture.first)
+    expect(source.currentTip()).toBe(next)
+  })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`a batch on ${agent} writes one source change line and prepares the new revision after its checkout moved`, async () => {
+      const fixture = sourceFixture()
+      const source = defaultBatchSource({ tranche: 'published-plan', agent }, { capacity: 1 }, fixture.checkout)
+      const next = fixture.advanceRemote()
+      fixture.fastForward()
+      const lines: string[] = []
+      const prepared: PreparedHandover[] = []
+      const controller = controllerFor(agent, withFakeStart(source, prepared), lines)
+      try {
+        expect(await runBatchProcess(controller)).toBe(7)
+        const changed = lines.filter((line) => line.includes('loop source changed'))
+        expect(changed).toHaveLength(1)
+        expect(changed[0]).toContain(fixture.first)
+        expect(changed[0]).toContain(next)
+        expect(prepared).toHaveLength(1)
+        expect(prepared[0]?.revision).toBe(next)
+      } finally {
+        for (const handover of prepared) handover.dispose()
+      }
+    })
+  }
+})
+
+describe('the batch source of a dirty checkout', () => {
+  test('a checkout dirty when the source is built keeps the batch on its source at every check', async () => {
+    const fixture = sourceFixture()
+    writeFileSync(join(fixture.checkout, 'README.md'), 'changed')
+    const source = defaultBatchSource({ tranche: 'published-plan', agent: 'claude' }, { capacity: 1 }, fixture.checkout)
+    fixture.advanceRemote()
+    // Cleaning the checkout afterwards does not start a hand-over: the dirty read was held.
+    execFileSync('git', ['checkout', '--', 'README.md'], { cwd: fixture.checkout })
+    const lines: string[] = []
+    const prepared: PreparedHandover[] = []
+    const stop = new AbortController()
+    let reads = 0
+    let sleeps = 0
+    const controller = controllerFor('claude', withFakeStart(source, prepared), lines, {
+      sleep: async () => {
+        if (++sleeps > 200) stop.abort()
+      },
+      readForge: async (_, tasks) => {
+        if (++reads >= 4) stop.abort()
+        return new Map<string, ForgeTaskReading>(
+          tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }])
+        )
+      }
+    })
+    await runBatchProcess(controller, stop.signal)
+    const refused = lines.filter((line) => line.startsWith('loop source not moved'))
+    expect(refused).toHaveLength(3)
+    for (const line of refused) expect(line).toContain('the Engine source checkout is dirty')
+    expect(lines.some((line) => line.includes('loop source changed'))).toBe(false)
+    expect(prepared).toEqual([])
+  })
+
+  test('a checkout made dirty after the source is built still hands over', async () => {
+    const fixture = sourceFixture()
+    const source = defaultBatchSource({ tranche: 'published-plan', agent: 'claude' }, { capacity: 1 }, fixture.checkout)
+    const next = fixture.advanceRemote()
+    writeFileSync(join(fixture.checkout, 'README.md'), 'changed after the run began')
+    const lines: string[] = []
+    const prepared: PreparedHandover[] = []
+    const controller = controllerFor('claude', withFakeStart(source, prepared), lines)
+    try {
+      expect(await runBatchProcess(controller)).toBe(7)
+      expect(lines.filter((line) => line.includes('loop source changed'))).toHaveLength(1)
+      expect(prepared[0]?.revision).toBe(next)
+      expect(existsSync(join(fixture.checkout, 'README.md'))).toBe(true)
+    } finally {
+      for (const handover of prepared) handover.dispose()
+    }
+  })
+})
+
+describe('the batch process record and the background start', () => {
+  const scope = { batch: 'published-plan', repo }
+  const batchId = '11111111-1111-4111-8111-111111111111'
+  const live = (pids: Record<number, { startedAt: string; command: string }>) => (pid: number) => {
+    const found = pids[pid]
+    return found ? { ppid: 1, startedAt: found.startedAt, command: found.command } : null
+  }
+  const bun = { startedAt: 'Mon Dec 21 10:00:00 2026', command: 'bun' }
+
+  test('a second start finds the first live and starts nothing', () => {
+    const snapshot = live({ 100: bun, 200: bun })
+    expect(claimBatchProcess(runtimeDir, scope, batchId, '/log', { pid: 100, ppid: 50, snapshot })).toEqual({
+      kind: 'owner',
+      moved: false
+    })
+    const second = claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 200, ppid: 50, snapshot })
+    expect(second.kind).toBe('live')
+    if (second.kind !== 'live') return
+    expect(liveBatchRefusal('published-plan', second.record)).toContain('100')
+    expect(liveBatchRefusal('published-plan', second.record)).toContain('/log')
+  })
+
+  test('a child of the recorded current process is the move onto new source', () => {
+    const snapshot = live({ 100: bun, 300: bun, 400: bun })
+    claimBatchProcess(runtimeDir, scope, batchId, '/log', { pid: 100, ppid: 50, snapshot })
+    expect(claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 300, ppid: 100, snapshot })).toEqual({
+      kind: 'owner',
+      moved: true
+    })
+    const record = readLiveBatchProcess(runtimeDir, scope, { snapshot })
+    expect(record?.first.pid).toBe(100)
+    expect(record?.current.pid).toBe(300)
+    expect(record?.logFile).toBe('/log')
+    // The moved-on parent leaves the replacement's record alone; the replacement removes it.
+    releaseBatchProcess(runtimeDir, scope, { pid: 100 })
+    expect(readLiveBatchProcess(runtimeDir, scope, { snapshot })).not.toBeNull()
+    releaseBatchProcess(runtimeDir, scope, { pid: 300 })
+    expect(readLiveBatchProcess(runtimeDir, scope, { snapshot })).toBeNull()
+    // A process that is not a child of the current one is no move.
+    claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 100, ppid: 50, snapshot })
+    expect(claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 400, ppid: 999, snapshot }).kind).toBe('live')
+  })
+
+  test('a record of ended processes, or of a pid another program now holds, is taken over', () => {
+    claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 100, ppid: 50, snapshot: live({ 100: bun }) })
+    const recycled = live({ 100: { startedAt: 'Tue Dec 22 08:00:00 2026', command: 'sleep' }, 500: bun })
+    expect(claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 500, ppid: 1, snapshot: recycled }).kind).toBe(
+      'owner'
+    )
+    expect(readLiveBatchProcess(runtimeDir, scope, { snapshot: recycled })?.first.pid).toBe(500)
+    // Nothing recorded is alive any more: a signal removed nothing, and the next start takes the record.
+    const next = live({ 600: bun })
+    expect(claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 600, ppid: 1, snapshot: next }).kind).toBe(
+      'owner'
+    )
+  })
+
+  test.each(['claude', 'codex'] as const)('the replacement command for %s names no background flag', (agent) => {
+    const { argv } = replacementCommand(
+      '/checkout',
+      'origin',
+      { tranche: 'published-plan', agent, background: true },
+      { capacity: 1, model: undefined, effort: undefined }
+    )
+    expect(argv).toContain(agent)
+    expect(argv).not.toContain('--background')
+  })
+
+  describe('with stand-in programs', () => {
+    const started: number[] = []
+    const moduleDir = import.meta.dir
+    afterEach(() => {
+      for (const pid of started.splice(0)) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // already gone
+        }
+      }
+    })
+
+    const write = (name: string, text: string) => {
+      const path = join(scratch, name)
+      writeFileSync(path, text)
+      return path
+    }
+
+    function standIn(name: string, body: string): string {
+      return write(
+        name,
+        `import { claimBatchProcess, inheritedBatchLogFile } from ${JSON.stringify(join(moduleDir, 'batch-background'))}
+const [runtimeDir] = process.argv.slice(2)
+const scope = { batch: 'published-plan', repo: { owner: 'acme', repo: 'widgets' } }
+${body}
+`
+      )
+    }
+
+    function starter(name: string, standInPath: string): string {
+      return write(
+        name,
+        `import { startBatchInBackground } from ${JSON.stringify(join(moduleDir, 'batch-background'))}
+import { launchDetached } from ${JSON.stringify(join(moduleDir, 'detached-launch'))}
+const runtimeDir = process.argv[2]
+const scope = { batch: 'published-plan', repo: { owner: 'acme', repo: 'widgets' } }
+try {
+  const handle = await startBatchInBackground(runtimeDir, scope, [], {
+    launch: (_argv, stdio) => launchDetached(process.execPath, [${JSON.stringify(standInPath)}, runtimeDir], stdio),
+    timeoutMs: 20000,
+    process: {
+      pid: process.pid,
+      ppid: process.ppid,
+      snapshot: (pid) => {
+        try {
+          process.kill(pid, 0)
+          return { ppid: 0, startedAt: null, command: null }
+        } catch {
+          return null
+        }
+      }
+    }
+  })
+  console.log(JSON.stringify(handle))
+} catch (error) {
+  console.log(JSON.stringify({ error: (error as Error).message }))
+}
+`
+      )
+    }
+
+    const run = (script: string): { pid?: number; logFile?: string; started?: boolean; error?: string } => {
+      const out = execFileSync(process.execPath, [script, runtimeDir], { encoding: 'utf8', timeout: 30_000 })
+      const result = JSON.parse(out.trim().split('\n').pop() as string)
+      if (typeof result.pid === 'number') started.push(result.pid)
+      return result
+    }
+
+    const alive = (pid: number) => {
+      try {
+        process.kill(pid, 0)
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    test('a batch started in the background outlives the starter, and a second start answers with the same handle', () => {
+      const program = standIn(
+        'running.ts',
+        `const snapshot = (pid) => { try { process.kill(pid, 0); return { ppid: 0, startedAt: null, command: null } } catch { return null } }\nclaimBatchProcess(runtimeDir, scope, '${batchId}', inheritedBatchLogFile(), { pid: process.pid, ppid: process.ppid, snapshot })\nconsole.log('batch running')\nsetTimeout(() => console.log('parent ' + process.ppid), 1500)\nsetInterval(() => {}, 1000)`
+      )
+      const script = starter('starter.ts', program)
+      const first = run(script)
+      expect(first.error).toBeUndefined()
+      expect(first.started).toBe(true)
+      expect(first.logFile).toContain('batch-process.log')
+      const pid = first.pid as number
+      expect(alive(pid)).toBe(true)
+      // The starter has exited: the batch process has no parent in the terminal that ran it.
+      const logged = () => readFileSync(first.logFile as string, 'utf8')
+      const waitUntil = Date.now() + 10_000
+      while (!logged().includes('parent ') && Date.now() < waitUntil) execFileSync('sleep', ['0.2'])
+      expect(logged()).toContain('parent 1\n')
+      const second = run(script)
+      expect(second.pid).toBe(pid)
+      expect(second.logFile).toBe(first.logFile)
+      expect(second.started).toBe(false)
+      // Stopping the first process ends it, and the next start is accepted.
+      process.kill(pid, 'SIGTERM')
+      const deadline = Date.now() + 5000
+      while (alive(pid) && Date.now() < deadline) execFileSync('sleep', ['0.1'])
+      const third = run(script)
+      expect(third.started).toBe(true)
+      expect(third.pid).not.toBe(pid)
+    }, 60_000)
+
+    test('a start that ends early gives its error text', () => {
+      const program = standIn('failing.ts', `console.error('plan does not validate: boom')\nprocess.exit(1)`)
+      const result = run(starter('starter-failing.ts', program))
+      expect(result.error).toContain('plan does not validate: boom')
+    }, 60_000)
+  })
+})
+
+describe('the record across a hand-over', () => {
+  const scope = { batch: 'published-plan', repo }
+  const batchId = '11111111-1111-4111-8111-111111111111'
+  const bun = { startedAt: 'Mon Dec 21 10:00:00 2026', command: 'bun' }
+  const live = (pids: number[]) => (pid: number) => (pids.includes(pid) ? { ppid: 1, ...bun } : null)
+
+  test('a child of the live first process takes the current place while the current process is gone', () => {
+    const everyone = live([100, 300, 400, 500, 600])
+    claimBatchProcess(runtimeDir, scope, batchId, '/log', { pid: 100, ppid: 50, snapshot: everyone })
+    claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 300, ppid: 100, snapshot: everyone })
+    // Between two processes: the first waits, the current one has ended.
+    const between = live([100, 500, 600])
+    const refused = claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 500, ppid: 1, snapshot: between })
+    expect(refused.kind).toBe('live')
+    expect(claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 600, ppid: 100, snapshot: between })).toEqual({
+      kind: 'owner',
+      moved: true
+    })
+    const record = readLiveBatchProcess(runtimeDir, scope, { snapshot: between })
+    expect(record?.first.pid).toBe(100)
+    expect(record?.current.pid).toBe(600)
+    expect(record?.logFile).toBe('/log')
+  })
+
+  test('a live current process with a gone first one is named first by its next move', () => {
+    const everyone = live([100, 300, 400])
+    claimBatchProcess(runtimeDir, scope, batchId, '/log', { pid: 100, ppid: 50, snapshot: everyone })
+    claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 300, ppid: 100, snapshot: everyone })
+    const killed = live([300, 400])
+    expect(claimBatchProcess(runtimeDir, scope, batchId, null, { pid: 400, ppid: 300, snapshot: killed }).kind).toBe(
+      'owner'
+    )
+    const record = readLiveBatchProcess(runtimeDir, scope, { snapshot: killed })
+    expect(record?.first.pid).toBe(300)
+    expect(record?.current.pid).toBe(400)
+    // A process that handed over does not remove the record.
+    releaseBatchProcess(runtimeDir, scope, { pid: 300 })
+    expect(readLiveBatchProcess(runtimeDir, scope, { snapshot: killed })).not.toBeNull()
+  })
+})
+
+describe('the leftover source copies', () => {
+  let tmp: string
+  const hour = 60 * 60 * 1000
+  beforeEach(() => {
+    tmp = join(scratch, 'tmp')
+    mkdirSync(tmp, { recursive: true })
+  })
+
+  const folder = (name: string, ageMs: number) => {
+    const path = join(tmp, name)
+    mkdirSync(join(path, 'engine-source-x'), { recursive: true })
+    const when = new Date(Date.now() - ageMs)
+    utimesSync(path, when, when)
+    return path
+  }
+
+  test('a start removes an old copy no process names and keeps everything else', () => {
+    const old = folder(`${BATCH_COPY_PREFIX}old001`, 2 * hour)
+    const named = folder(`${BATCH_COPY_PREFIX}run001`, 2 * hour)
+    const young = folder(`${BATCH_COPY_PREFIX}new001`, hour / 2)
+    const other = folder('some-other-folder', 2 * hour)
+    const target = folder('link-target', 2 * hour)
+    symlinkSync(target, join(tmp, `${BATCH_COPY_PREFIX}link001`))
+    const lines: string[] = []
+    const removed = removeLeftoverBatchCopies({
+      tmp,
+      commands: () => [`bun --config ${join('/private', named)}/engine-source-x/bunfig.toml batch run`, 'sleep 1'],
+      log: (line) => lines.push(line)
+    })
+    expect(removed).toEqual([old])
+    expect(existsSync(old)).toBe(false)
+    for (const kept of [named, young, other, target, join(tmp, `${BATCH_COPY_PREFIX}link001`)])
+      expect(existsSync(kept)).toBe(true)
+    expect(lines).toEqual([])
+  })
+
+  test('a start runs the removal after its claim, a move does not, and a failure never ends the start', () => {
+    let runs = 0
+    removeLeftoversUnlessMoved(false, () => void runs++)
+    removeLeftoversUnlessMoved(true, () => void runs++)
+    expect(runs).toBe(1)
+    expect(() =>
+      removeLeftoversUnlessMoved(false, () => {
+        throw new Error('no ps')
+      })
+    ).not.toThrow()
+  })
+
+  test('processes that cannot be read remove nothing', () => {
+    const old = folder(`${BATCH_COPY_PREFIX}old001`, 2 * hour)
+    expect(removeLeftoverBatchCopies({ tmp, commands: () => null })).toEqual([])
+    expect(existsSync(old)).toBe(true)
+  })
+
+  test('a copy that cannot be removed is one line and the others are still removed', () => {
+    const first = folder(`${BATCH_COPY_PREFIX}aaa001`, 2 * hour)
+    const second = folder(`${BATCH_COPY_PREFIX}bbb001`, 2 * hour)
+    const lines: string[] = []
+    const removed = removeLeftoverBatchCopies({
+      tmp,
+      commands: () => ['sleep 1'],
+      remove: (path) => {
+        if (path === first) throw new Error('busy')
+        rmSync(path, { recursive: true, force: true })
+      },
+      log: (line) => lines.push(line)
+    })
+    expect(removed).toEqual([second])
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('busy')
+  })
+})
+
+describe('the process that waits for the batch', () => {
+  let tmp: string
+  beforeEach(() => {
+    tmp = join(scratch, 'tmp')
+    mkdirSync(tmp, { recursive: true })
+  })
+
+  const copy = (suffix: string) => {
+    const folder = join(tmp, `${BATCH_COPY_PREFIX}${suffix}`)
+    mkdirSync(join(folder, 'engine-source-x'), { recursive: true })
+    return { folder, checkout: join(folder, 'engine-source-x'), revision: `rev-${suffix}` }
+  }
+
+  /** Stand-in processes: the Nth start runs the Nth step with its pid and the announced request path. */
+  function fakeSpawn(steps: Array<(pid: number, requestPath: string) => number>) {
+    const starts: Array<{ pid: number; env: NodeJS.ProcessEnv }> = []
+    const spawnProcess = (_argv: string[], env: NodeJS.ProcessEnv) => {
+      const pid = 9000 + starts.length
+      const step = steps[starts.length]
+      starts.push({ pid, env })
+      const child = Object.assign(new EventEmitter(), { pid, kill: () => true })
+      setTimeout(() => {
+        const requestPath = String(env[BATCH_SUPERVISOR_ENV]).split(':').slice(1).join(':')
+        child.emit('exit', step ? step(pid, requestPath) : 1)
+      }, 5)
+      return child as never
+    }
+    return { starts, spawnProcess }
+  }
+  const command = () => ({ argv: [], env: {} })
+
+  test('the last process exit code is the batch exit code, and no copy is left', async () => {
+    const [a, b, c] = [copy('aaa001'), copy('bbb001'), copy('ccc001')]
+    const fake = fakeSpawn([
+      (pid, path) => {
+        writeHandoverRequest(path, { pid, ...b })
+        return BATCH_HANDOVER_EXIT
+      },
+      (pid, path) => {
+        writeHandoverRequest(path, { pid, ...c })
+        return BATCH_HANDOVER_EXIT
+      },
+      () => 3
+    ])
+    expect(await superviseBatchProcesses(a, command, { ...fake, tmp })).toBe(3)
+    expect(fake.starts).toHaveLength(3)
+    expect(fake.starts[0]?.env[BATCH_SUPERVISOR_ENV]).toBe(`${process.pid}:${handoverRequestPath(a.folder)}`)
+    expect(fake.starts[1]?.env[BATCH_SUPERVISOR_ENV]).toBe(`${process.pid}:${handoverRequestPath(b.folder)}`)
+    expect(readdirSync(tmp)).toEqual([])
+  })
+
+  test('the reserved code with no request, a request of another process, or a folder that is no batch copy ends as failed', async () => {
+    const outside = join(scratch, 'elsewhere')
+    mkdirSync(join(outside, 'engine-source-x'), { recursive: true })
+    const cases: Array<(pid: number, path: string, next: ReturnType<typeof copy>) => void> = [
+      () => {},
+      (pid, path, next) => writeHandoverRequest(path, { pid: pid + 1, ...next }),
+      (pid, path) =>
+        writeHandoverRequest(path, { pid, folder: outside, checkout: join(outside, 'engine-source-x'), revision: 'r' }),
+      (pid, path, next) => writeHandoverRequest(path, { pid, ...next, checkout: join(tmp, 'elsewhere') })
+    ]
+    for (const [index, write] of cases.entries()) {
+      const a = copy(`aaa00${index}`)
+      const next = copy(`bbb00${index}`)
+      const fake = fakeSpawn([
+        (pid, path) => {
+          write(pid, path, next)
+          return BATCH_HANDOVER_EXIT
+        }
+      ])
+      expect(await superviseBatchProcesses(a, command, { ...fake, tmp, log: () => {} })).toBe(1)
+      expect(fake.starts).toHaveLength(1)
+      expect(existsSync(a.folder)).toBe(false)
+    }
+    expect(existsSync(outside)).toBe(true)
+  })
+
+  test('a refused request still removes the copy it names when that is a batch copy of the temporary folder', async () => {
+    const a = copy('aaa010')
+    const next = copy('bbb010')
+    const fake = fakeSpawn([
+      (pid, path) => {
+        writeHandoverRequest(path, { pid: pid + 1, ...next })
+        return BATCH_HANDOVER_EXIT
+      }
+    ])
+    expect(await superviseBatchProcesses(a, command, { ...fake, tmp, log: () => {} })).toBe(1)
+    expect(readdirSync(tmp)).toEqual([])
+    expect(namedBatchCopyFolder(join(tmp, 'missing.json'), tmp)).toBeNull()
+  })
+
+  test('a signal that arrives between two processes ends the batch and starts nothing', async () => {
+    const [a, b] = [copy('aaa001'), copy('bbb001')]
+    const fake = fakeSpawn([
+      (pid, path) => {
+        writeHandoverRequest(path, { pid, ...b })
+        queueMicrotask(() => process.emit('SIGTERM'))
+        return BATCH_HANDOVER_EXIT
+      }
+    ])
+    expect(await superviseBatchProcesses(a, command, { ...fake, tmp })).toBe(4)
+    expect(fake.starts).toHaveLength(1)
+    expect(readdirSync(tmp)).toEqual([])
+  })
+})
+
+describe('a batch that moves several times with real processes', () => {
+  const moduleDir = import.meta.dir
+  const sourceRoot = join(moduleDir, '../../../../../..')
+  const processBatchId = '22222222-2222-4222-8222-222222222222'
+  const scope = { batch: 'published-plan', repo }
+  let tmp: string
+  let out: string
+  const children: number[] = []
+
+  beforeEach(() => {
+    tmp = join(scratch, 'tmp')
+    out = join(scratch, 'out')
+    mkdirSync(tmp, { recursive: true })
+    mkdirSync(out, { recursive: true })
+  })
+  afterEach(() => {
+    const logged = existsSync(join(out, 'processes.log'))
+      ? readFileSync(join(out, 'processes.log'), 'utf8').split('\n').filter(Boolean).map(Number)
+      : []
+    for (const pid of [...logged, ...children.splice(0)]) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // already gone
+      }
+    }
+  })
+
+  /** The stand-in batch program: claims the record, then follows the default branch with the real source module. */
+  const standInProgram = `import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { claimBatchProcess, inheritedBatchLogFile, releaseBatchProcess } from ${JSON.stringify(join(moduleDir, 'batch-background'))}
+import { defaultBatchSource } from ${JSON.stringify(join(moduleDir, 'batch-run'))}
+import { BATCH_HANDOVER_EXIT } from ${JSON.stringify(join(moduleDir, 'batch-source-copies'))}
+const root = resolve(import.meta.dir, '../../..')
+const args = process.argv.slice(2)
+const agent = args[args.indexOf('--agent') + 1]
+const out = process.env.STANDIN_OUT
+const runtimeDir = process.env.STANDIN_RUNTIME
+const scope = { batch: 'published-plan', repo: { owner: 'acme', repo: 'widgets' } }
+const source = defaultBatchSource({ tranche: 'published-plan', agent }, { capacity: 1 }, root)
+const snapshot = (pid) => { try { process.kill(pid, 0); return { ppid: 0, startedAt: null, command: null } } catch { return null } }
+const claim = claimBatchProcess(runtimeDir, scope, ${JSON.stringify(processBatchId)}, inheritedBatchLogFile(), { pid: process.pid, ppid: process.ppid, snapshot })
+if (claim.kind === 'live') process.exit(2)
+appendFileSync(join(out, 'processes.log'), process.pid + '\\n')
+let exitCode
+while (exitCode === undefined) {
+  if (existsSync(join(out, 'exit'))) exitCode = Number(readFileSync(join(out, 'exit'), 'utf8'))
+  else {
+    const tip = source.currentTip()
+    if (tip !== source.runningRevision()) {
+      const next = source.prepare(tip)
+      if (next) {
+        try {
+          exitCode = await next.start()
+        } finally {
+          next.dispose()
+        }
+      }
+    } else await Bun.sleep(100)
+  }
+}
+if (exitCode !== ${BATCH_HANDOVER_EXIT}) releaseBatchProcess(runtimeDir, scope)
+process.exit(exitCode)
+`
+
+  /** A remote with the stand-in program, its clone, and a way to advance the default branch. */
+  function fixture() {
+    const work = join(scratch, 'work')
+    const remote = join(scratch, 'remote.git')
+    const checkout = join(scratch, 'checkout')
+    mkdirSync(join(work, 'apps/cli/src'), { recursive: true })
+    mkdirSync(remote)
+    mkdirSync(checkout)
+    git(work, 'init', '-b', 'stable')
+    writeFileSync(join(work, 'apps/cli/src/index.ts'), standInProgram)
+    writeFileSync(join(work, 'moves.txt'), '0')
+    git(work, 'add', '.')
+    const commit = () =>
+      git(work, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'fixture')
+    commit()
+    git(remote, 'init', '--bare', '-b', 'stable')
+    git(work, 'push', remote, 'stable')
+    git(checkout, 'clone', remote, '.')
+    let moves = 0
+    return {
+      checkout,
+      advance: () => {
+        writeFileSync(join(work, 'moves.txt'), String(++moves))
+        git(work, 'add', '.')
+        commit()
+        git(work, 'push', remote, 'stable')
+      }
+    }
+  }
+
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const pids = () =>
+    existsSync(join(out, 'processes.log'))
+      ? readFileSync(join(out, 'processes.log'), 'utf8').split('\n').filter(Boolean).map(Number)
+      : []
+  const copies = () => readdirSync(tmp).filter((name) => name.startsWith(BATCH_COPY_PREFIX))
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+  async function until(what: string, condition: () => boolean, ms = 45_000) {
+    const deadline = Date.now() + ms
+    while (!condition()) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+      await sleep(100)
+    }
+  }
+
+  function startFirst(agent: 'claude' | 'codex') {
+    const fixed = fixture()
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      TMPDIR: tmp,
+      STANDIN_OUT: out,
+      STANDIN_RUNTIME: runtimeDir
+    }
+    delete env[BATCH_SUPERVISOR_ENV]
+    const child = spawn(
+      process.execPath,
+      [
+        join(fixed.checkout, 'apps/cli/src/index.ts'),
+        'batch',
+        'run',
+        'published-plan',
+        '--agent',
+        agent,
+        '--capacity',
+        '1'
+      ],
+      { cwd: sourceRoot, env, stdio: 'ignore' }
+    )
+    if (child.pid) children.push(child.pid)
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) =>
+      child.once('exit', (code, signal) => done({ code, signal }))
+    )
+    const move = async (count: number) => {
+      fixed.advance()
+      await until(`process ${count}`, () => pids().length === count)
+    }
+    const first = async () => {
+      await until('the first process', () => pids().length === 1)
+      return pids()[0] as number
+    }
+    return { child, ended, move, first }
+  }
+
+  // The identity check by process id alone: it needs no `ps`, which a confined run may not start.
+  const snapshot = (pid: number) => (alive(pid) ? { ppid: 0, startedAt: null, command: null } : null)
+  const record = () => readLiveBatchProcess(runtimeDir, scope, { snapshot })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`on ${agent}, four moves leave two processes and one copy, and the last exit code reaches the caller`, async () => {
+      const batch = startFirst(agent)
+      const first = await batch.first()
+      for (const count of [2, 3, 4, 5]) await batch.move(count)
+      const all = pids()
+      expect(all.filter(alive)).toHaveLength(2)
+      expect(alive(first)).toBe(true)
+      expect(alive(all[4] as number)).toBe(true)
+      expect(copies()).toHaveLength(1)
+      // The record names the same first process, and a second start is refused while the batch runs.
+      expect(record()?.first.pid).toBe(first)
+      expect(record()?.current.pid).toBe(all[4])
+      expect(
+        claimBatchProcess(runtimeDir, scope, processBatchId, null, { pid: process.pid, ppid: process.ppid, snapshot })
+          .kind
+      ).toBe('live')
+      writeFileSync(join(out, 'exit'), '9')
+      expect(await batch.ended).toEqual({ code: 9, signal: null })
+      expect(pids().filter(alive)).toEqual([])
+      expect(copies()).toEqual([])
+      expect(record()).toBeNull()
+    }, 120_000)
+  }
+
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    test(`${signal} to the first process after two moves leaves no process and no copy`, async () => {
+      const batch = startFirst('claude')
+      const first = await batch.first()
+      await batch.move(2)
+      await batch.move(3)
+      process.kill(first, signal)
+      await batch.ended
+      await until('every process to end', () => pids().every((pid) => !alive(pid)))
+      expect(copies()).toEqual([])
+      expect(pids()).toHaveLength(3)
+    }, 120_000)
+  }
+
+  test('after a SIGKILL of the first process the current one waits itself and is named first', async () => {
+    const batch = startFirst('claude')
+    const first = await batch.first()
+    await batch.move(2)
+    const survivor = pids()[1] as number
+    process.kill(first, 'SIGKILL')
+    await batch.ended
+    await batch.move(3)
+    await batch.move(4)
+    const all = pids()
+    expect(all.filter(alive)).toEqual([survivor, all[3] as number])
+    expect(record()?.first.pid).toBe(survivor)
+    expect(record()?.current.pid).toBe(all[3])
+    // The survivor keeps the copy it runs from; the current process has its own.
+    expect(copies()).toHaveLength(2)
+    writeFileSync(join(out, 'exit'), '0')
+    await until('every process to end', () => all.every((pid) => !alive(pid)))
+    expect(copies()).toHaveLength(1)
+  }, 120_000)
+})

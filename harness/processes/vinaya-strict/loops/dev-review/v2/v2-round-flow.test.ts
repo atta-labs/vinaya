@@ -1336,6 +1336,110 @@ describe('CI red answered by a turn that leaves the head unchanged', () => {
   }
 })
 
+describe('CI red on an unchanged head read by the ordinary reader: one automatic rerun', () => {
+  const unchanged = (attempt: number) => (attempt === 2 ? { output: confident(90) } : undefined)
+  const failingRuns = [{ name: 'test-shard-1', id: 501 }]
+  // The first red read's own recovery reads the failed runs after one ordinary read; only the recheck's reads see them.
+  const recheckRuns =
+    (...ids: number[]) =>
+    (ciReads: number) =>
+      ciReads >= 2 ? ids : []
+  const pausedOf = (observed: Awaited<ReturnType<typeof runV2>>) =>
+    records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+  for (const agent of AGENTS) {
+    test(`the head's failed workflow runs are rerun once, the stale red is no result, and green continues (${agent})`, async () => {
+      const observed = await runV2(agent, {
+        ci: ['red', 'red', 'red', 'green'],
+        ciPolls: 4,
+        failingRuns,
+        failedWorkflowRunIds: recheckRuns(7, 8),
+        developer: unchanged
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.world.reruns).toEqual([7, 8])
+      const logged = observed.world.evidenceLogs.filter((line) => line.includes('one automatic rerun'))
+      expect(logged).toHaveLength(2)
+      expect(logged[0]).toContain(observed.world.remote)
+      expect(logged[0]).toContain('run 7')
+      expect(logged[0]).toContain('test-shard-1 (run 501)')
+    })
+
+    test(`a rerun the code host has not shown, the head still reading red to the budget, pauses naming a rerun not yet visible (${agent})`, async () => {
+      const observed = await runV2(agent, {
+        ci: ['red'],
+        ciPolls: 3,
+        failingRuns,
+        failedWorkflowRunIds: recheckRuns(7),
+        developer: unchanged
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toEqual([7])
+      const paused = pausedOf(observed)
+      expect(paused?.decision?.detail).toContain('not yet visible')
+      expect(paused?.decision?.detail).not.toContain('read red again')
+      expect(paused?.failingChecks).toEqual(['test-shard-1 (run 501)'])
+    })
+
+    test(`pending and then red after the ask is the rerun's own red result and pauses (${agent})`, async () => {
+      const observed = await runV2(agent, {
+        ci: ['red', 'red', 'pending', 'red'],
+        ciPolls: 5,
+        failingRuns,
+        failedWorkflowRunIds: recheckRuns(7),
+        developer: unchanged
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toEqual([7])
+      expect(pausedOf(observed)?.decision?.detail).toContain('read red again')
+    })
+
+    test(`pending and then green after the ask continues the round (${agent})`, async () => {
+      const observed = await runV2(agent, {
+        ci: ['red', 'red', 'pending', 'green'],
+        ciPolls: 5,
+        failingRuns,
+        failedWorkflowRunIds: recheckRuns(7),
+        developer: unchanged
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.reruns).toEqual([7])
+    })
+
+    test(`a refused rerun pauses at once naming the refusal (${agent})`, async () => {
+      const observed = await runV2(agent, {
+        ci: ['red'],
+        failingRuns,
+        failedWorkflowRunIds: recheckRuns(7),
+        developer: unchanged,
+        rerun: () => {
+          throw new Error('Cannot rerun a workflow run that is still in progress')
+        }
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toEqual([7])
+      const paused = pausedOf(observed)
+      expect(paused?.decision?.detail).toContain('Cannot rerun a workflow run that is still in progress')
+      expect(paused?.autoRerun?.refused).toContain('Cannot rerun')
+    })
+
+    test(`a poll budget spent after the ask, then a resume, never asks for the same head twice (${agent})`, async () => {
+      const observed = await runV2(agent, {
+        ci: ['red', 'red', 'red', 'green'],
+        ciPolls: 2,
+        failingRuns,
+        failedWorkflowRunIds: recheckRuns(7),
+        developer: unchanged,
+        continueAfterPause: { beforeResume: () => {} }
+      })
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.reruns).toEqual([7])
+      expect(pausedOf(observed)?.autoRerun).toMatchObject({ runIds: [7], attemptBefore: null })
+    })
+  }
+})
+
 describe('CI red with failed jobs on the head', () => {
   test('the Developer prompt carries each failed job’s failure lines, and names a job whose log was unreadable', async () => {
     const observed = await runV2('claude', {
@@ -2892,8 +2996,10 @@ for (const agent of AGENTS) {
       expect(observed.outcome).toBe('pause:infrastructure')
       expect(observed.spawns.developer).toBe(2)
       expect(observed.world.readyRuns).toHaveLength(1)
+      expect(observed.world.reruns).toEqual([1])
       const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
       expect(paused?.decision?.detail).toContain(sendBackHead)
+      expect(paused?.decision?.detail).toContain('one automatic rerun')
       expect(paused?.failingChecks).toEqual(['Test (apps/cli, shard 2) (job 11, step "Test shard 2")'])
     })
 
@@ -2911,13 +3017,15 @@ for (const agent of AGENTS) {
       })
       const head = observed.world.remote
       expect(observed.outcome).toBe('pause:infrastructure')
-      expect(observed.world.requiredCiReads).toEqual([head, head])
+      // The recheck's first red asks the one automatic rerun; the same attempt read again is not its result.
+      expect(observed.world.requiredCiReads).toEqual([head, head, head])
       expect(observed.spawns.developer).toBe(2)
       expect(observed.spawns['code-reviewer']).toBe(1)
       expect(observed.world.readyRuns).toHaveLength(1)
-      expect(observed.world.reruns).toEqual([])
+      expect(observed.world.reruns).toEqual([1])
       const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
-      expect(paused?.decision?.detail).toContain(`The Developer turn answering a red CI left the head at ${head}`)
+      expect(paused?.decision?.detail).toContain(head)
+      expect(paused?.decision?.detail).toContain('one automatic rerun')
       expect(paused?.failingChecks).toEqual(['Runner setup (job 12, step "Setup")'])
     })
 
@@ -2967,20 +3075,86 @@ for (const agent of AGENTS) {
       expect(observed.spawns.developer).toBe(2)
     })
 
-    test('a ruling of another kind asks for no rerun and the pause stays', async () => {
-      for (const kind of ['continue', 'answer', 'send-back'])
-        expect(
-          (
-            await runV2(agent, {
-              ...unchangedTurn,
-              continuation: { rulingId: '2969-4', kind },
-              requiredCi: [codeRed, codeRed]
-            })
-          ).world.reruns
-        ).toEqual([])
+    test('a ruling of another kind asks for no ruling rerun: only the one automatic rerun is asked, and the pause stays', async () => {
+      for (const kind of ['continue', 'answer', 'send-back']) {
+        const other = await runV2(agent, {
+          ...unchangedTurn,
+          continuation: { rulingId: '2969-4', kind },
+          requiredCi: [codeRed, codeRed]
+        })
+        expect(other.world.reruns).toEqual([1])
+        const record = records(other, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+        expect(record?.rulingRerun).toBeUndefined()
+        expect(record?.autoRerun).toMatchObject({ runIds: [1], attemptBefore: 1 })
+      }
       const observed = await runV2(agent, { ...unchangedTurn, continuation: null, requiredCi: [codeRed, codeRed] })
       expect(observed.outcome).toBe('pause:infrastructure')
-      expect(observed.world.reruns).toEqual([])
+      expect(observed.world.reruns).toEqual([1])
+    })
+
+    test('an unchanged red head is rerun once: the old attempt is no result, and a later green continues the round', async () => {
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        ciPolls: 6,
+        requiredCi: [codeRed, codeRed, codeRed, pendingRead, rerunGreen]
+      })
+      const head = observed.world.remote
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.world.reruns).toEqual([1])
+      expect(carries(observed)).toEqual(['carry'])
+      const logged = observed.world.evidenceLogs.filter((line) => line.includes('one automatic rerun'))
+      expect(logged).toHaveLength(1)
+      expect(logged[0]).toContain(head)
+      expect(logged[0]).toContain('run 1')
+      expect(logged[0]).toContain('Test (apps/cli, shard 2)')
+    })
+
+    test('the one automatic rerun reading red on a later attempt pauses infrastructure naming the rerun', async () => {
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        ciPolls: 4,
+        requiredCi: [codeRed, codeRed, { ...codeRed, runAttempt: 2 }]
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toEqual([1])
+      expect(observed.spawns.developer).toBe(2)
+      const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+      expect(paused?.decision?.reason).toBe('infrastructure')
+      expect(paused?.decision?.detail).toContain('one automatic rerun')
+      expect(paused?.decision?.detail).toContain('read red again')
+    })
+
+    test('a refused automatic rerun pauses at once naming the refusal and is never asked again', async () => {
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        requiredCi: [codeRed, codeRed, codeRed, codeRed],
+        rerun: () => {
+          throw new Error('Cannot rerun a workflow run that is still in progress')
+        }
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.reruns).toEqual([1])
+      const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+      expect(paused?.decision?.detail).toContain('refused the one automatic rerun')
+      expect(paused?.decision?.detail).toContain('Cannot rerun a workflow run that is still in progress')
+      expect(paused?.autoRerun?.refused).toContain('Cannot rerun')
+      expect(observed.world.evidenceLogs.join('\n')).toContain('refused the one automatic rerun of run 1')
+    })
+
+    test('a poll budget spent after the ask pauses naming the rerun, and a resume reads the recorded ask and never asks again', async () => {
+      const observed = await runV2(agent, {
+        ...unchangedTurn,
+        ciPolls: 3,
+        requiredCi: [codeRed, codeRed, pendingRead, pendingRead, pendingRead, rerunGreen],
+        continueAfterPause: { beforeResume: () => {} }
+      })
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.reruns).toEqual([1])
+      const paused = records(observed, 'prove-conflict-repair').find((r) => r.decision?.type === 'pause')
+      expect(paused?.autoRerun).toMatchObject({ runIds: [1], attemptBefore: 1 })
+      expect(paused?.rulingRerun).toBeUndefined()
     })
 
     test('a refused rerun request is named in the driver log and the pause stays', async () => {
@@ -4334,8 +4508,9 @@ for (const agent of AGENTS) {
       const head = observed.world.remote
       expect(observed.outcome).toBe('pause:infrastructure')
       expect(observed.spawns.developer).toBe(1)
-      expect(observed.world.requiredCiReads).toEqual([head])
-      expect(observed.world.ciReads).toBe(1)
+      expect(observed.world.requiredCiReads).toEqual([head, head])
+      expect(observed.world.reruns).toEqual([1])
+      expect(observed.world.ciReads).toBe(2)
       expect(observed.spawns['code-reviewer']).toBe(0)
       expect(observed.spawns['security-reviewer']).toBe(0)
       expect(observed.world.readyRuns).toEqual([])
@@ -4455,3 +4630,80 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+describe('pause cause', () => {
+  const REQUIRED_CI = { workflow: READY_CI.workflow, check: READY_CI.check }
+  /** The `paused` events a run wrote, which name the reason code and, for an infrastructure pause, the cause. */
+  const pausedEvents = (observed: Awaited<ReturnType<typeof runV2>>) =>
+    observed.rawEvents.filter((event) => event.event === 'paused')
+
+  test('an unreadable ready-tests policy names forge-unreadable, once', async () => {
+    const observed = await runV2('claude', { readyTests: 'unreadable', stagedBody: PLAN_BODY })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'forge-unreadable' })
+  })
+
+  test('an unreadable required-CI policy names forge-unreadable', async () => {
+    const observed = await runV2('claude', {
+      readyTests: { mode: 'local' },
+      requiredCiPolicy: 'unreadable',
+      stagedBody: PLAN_BODY
+    })
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'forge-unreadable' })
+  })
+
+  test('an unreadable required-CI read names forge-unreadable, once', async () => {
+    const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      stagedBody: PLAN_BODY,
+      requiredCi: [{ state: 'unreadable', detail: 'the workflow runs could not be read' }]
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'forge-unreadable' })
+  })
+
+  test('a driver with no strict required-CI reader names ci-setup-failed', async () => {
+    const observed = await runV2('claude', {
+      readyTests: { mode: 'local' },
+      requiredCiPolicy: REQUIRED_CI,
+      strictReader: false,
+      stagedBody: PLAN_BODY
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'ci-setup-failed' })
+  })
+
+  test('a queue that expired names ci-not-finished', async () => {
+    const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      stagedBody: PLAN_BODY,
+      requiredCi: [
+        {
+          state: 'stalled',
+          bound: 'queue',
+          job: 'Test (shared packages)',
+          jobId: 3,
+          url: null,
+          detail: 'the job Test (shared packages) has waited over 10 minutes for a runner'
+        }
+      ]
+    })
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'ci-not-finished' })
+  })
+
+  test('required CI still pending on an unchanged red head names ci-not-finished', async () => {
+    const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined),
+      requiredCi: [codeRed, pendingRead],
+      ciPolls: 3
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed).at(-1)).toMatchObject({ reason_code: 'infrastructure', cause: 'ci-not-finished' })
+  })
+})

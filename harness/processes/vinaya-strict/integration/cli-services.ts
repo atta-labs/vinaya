@@ -50,6 +50,14 @@ export async function runVibeShip(input: { agent: 'claude' | 'codex' } | { appro
   const { runVibeShip } = await import('../loops/dev-review/run-control/vibe-ship.js')
   return runVibeShip(input)
 }
+export async function runCouncil(subcommand: string, args: string[]) {
+  const { runCouncilLive } = await import('./council-command.js')
+  return runCouncilLive(subcommand, args)
+}
+export async function newestProposals(runtimeDir: string) {
+  const { newestProposals: read } = await import('./council-command.js')
+  return read(runtimeDir)
+}
 export async function runBatch(
   input: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runBatch>[0],
   hooks?: Parameters<typeof import('../loops/dev-review/run-control/batch-run.js').runBatch>[1]

@@ -140,11 +140,16 @@ export const COMMANDS: readonly Command[] = [
       { flag: '--agent <claude|codex>', description: 'Required agent vendor for the batch' },
       { flag: '--model <model>', description: 'Optional model for the batch' },
       { flag: '--effort <low|medium|high|xhigh>', description: 'Optional reasoning effort for the batch' },
-      { flag: '--capacity <n>', description: 'Batch capacity, defaulting to one and capped by batch.maxCapacity' }
+      { flag: '--capacity <n>', description: 'Batch capacity, defaulting to one and capped by batch.maxCapacity' },
+      {
+        flag: '--background',
+        description:
+          'Start the batch in its own session, with no parent in this terminal, and print its process id, its log file and how to stop it'
+      }
     ],
     details: [
       'Run `vinaya batch run <tranche> --agent <claude|codex>`. It prints the batch record as JSON, then keeps dispatching the tranche tasks until every task is merged, cancelled or paused. It exits 0 when all are merged, 3 when any is paused, 4 when none is paused and any is cancelled, and 1 when the batch cannot move.',
-      'An identical request returns the existing record. Different options for the same live tranche batch are refused with its batch ID.'
+      'An identical request returns the existing record. Different options for the same live tranche batch are refused with its batch ID. With `--background` the command returns once the batch is running and prints its process id and log file; while a batch process of the tranche is live, a second start in the background prints the same ones and a second start in the foreground is refused.'
     ],
     status: 'shipped'
   },
@@ -162,9 +167,9 @@ export const COMMANDS: readonly Command[] = [
     description: 'One command from a planned Issue to a reviewed pull request — exactly one developer started',
     flags: [
       {
-        flag: '--runner <standalone|vinaya-engine>',
+        flag: '--runner vinaya-engine',
         description:
-          'Override runner config for this invocation; absent uses config, whose default is vinaya-engine, which needs Bun on the PATH'
+          'Name the Engine runner for this invocation (its earlier name `atta-engine` is accepted too); absent uses config, whose only runner is vinaya-engine, which needs Bun on the PATH. `standalone` is refused: that runner was removed, and deleting the flag runs the task on the Engine'
       },
       {
         flag: '--agent <claude|codex>',
@@ -177,7 +182,7 @@ export const COMMANDS: readonly Command[] = [
       {
         flag: '--effort <level>',
         description:
-          'Reasoning effort of every agent turn of the run, one of low, medium, high or xhigh; absent, a fresh run takes medium and a continued run keeps the effort its pause holds. The vinaya-engine runner refuses it for now'
+          'Reasoning effort of every agent turn of the run, one of low, medium, high or xhigh; absent, a fresh run takes medium and a continued run keeps the effort its pause holds'
       },
       {
         flag: '--quiet',
@@ -188,26 +193,19 @@ export const COMMANDS: readonly Command[] = [
         flag: '--widen-surface <glob,...> --reason <text>',
         description:
           "Continue a pre-pull-request escalation whose Developer asked for `widen_surface`: supersede the frozen brief with the globs added to `## Surface`, record that as the escalation's resolution, grade the widened Issue through the write gate, then start the run"
-      },
-      {
-        flag: '--rollback',
-        description:
-          'Run the terminate-and-restart procedure for this task: cancel its in-flight Engine run, reconcile every prepared and uncertain effect by its identity, then start a fresh standalone run from the same frozen brief. Refuses a task whose recorded runner is not `vinaya-engine`'
       }
     ],
     details: [
-      'The vinaya-engine runner starts the Engine runner with Bun, so it needs Bun on the PATH, streams its output and returns its exit code; it is the default when config names no runner. The published package carries the Engine runner as a built program and a checkout starts its source file. When the runner file is absent or Bun is not on the PATH, the run is refused with one message naming the cause and exits 3, before it is prepared or a background controller launched, and names `--runner standalone` — or, for a flow other than v1, says that flow needs the Engine; a `--rollback` start makes no such check. Engine Log events use the local folder only; logs: false disables all Log destinations for both runners.',
-      // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run-engine.ts contains:export function crossRunnerRefusalReason(
-      "A run's runner is recorded when it starts and never changes: switching `runner` in config changes only the runner of new runs, and a run recorded on `vinaya-engine` keeps routing to the Engine for `task status`, `task_resume` and `task_cancel`. A start on a pause another runner holds is refused with a typed reason naming the recorded runner and the requested one, and so is a start on another runner's Engine run that is still in flight with no pause held — halted or stopped short of completed or cancelled.",
-      // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/backend-rollback.ts contains:export async function terminateAndRestart(
-      "`--rollback` ends the Engine run first: a held pause through the shared cancel `task_cancel` uses, which needs a Principal ruling newer than the pause as any cancel does; a run halted with no pause held has its started effects fenced; a run that already completed or was cancelled is refused, as is a driver still running with no pause held, which is never signalled; and the standalone run never starts while the Engine driver lives, a cancelled run's driver given a bounded wait to release its lock. Every started and uncertain effect is then reconciled by its identity: one the forge carries is recorded verified, one it does not carry is left for the restarted run to complete, and one the forge read cannot settle refuses the restart. Each rehearsal appends a record — task, recorded runner, action, reconciled effect identities, the restarted run's runner and terminal state — to `backend-rollback-rehearsals.jsonl` in the task's runtime directory, whether it completed, was refused or failed at a later step, and nothing removes it.",
+      'The Engine is the only runner: `task run` starts the Engine runner with Bun, so it needs Bun on the PATH, streams its output and returns its exit code. `runner` in config and `--runner` accept `vinaya-engine` and its earlier name `atta-engine`; `standalone` is refused before the Issue is assigned or any file is written, saying that runner was removed and that deleting the setting or flag runs the task on the Engine. The published package carries the Engine runner as a built program and a checkout starts its source file. When that program is absent or Bun is not on the PATH, the run is refused with one message naming the cause and what to install, and exits 3, before it is prepared or a background controller launched; no other runner is offered. Engine Log events use the local folder only; logs: false disables all Log destinations.',
+      // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run-engine.ts contains:export function removedRunnerRefusalReason(
+      'A task with no runner record, or a record that cannot be read, is an Engine task for start, `task status`, `task_resume`, `task_cancel` and `task switch`. A task whose record names the removed standalone runner is refused by start, resume and switch with a message naming the task and saying its run cannot be continued; `task status` still lists it and says the same, and the record is never rewritten.',
       // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run.ts contains:async function widenSurfaceBeforeRun(
       "`--widen-surface` is the Planner's one command for a widen-surface escalation, and refuses before any write when the held pause is not one (no pause, a pause with a pull request — whose continuation is the ruling on that pull request — or a round whose Developer asked for no `widen_surface`), when a driver is still alive for the task, when the escalation's resolution is already consumed (a replay — the Surface is never widened twice), or when the widened body fails the write gate, whose findings name the field to edit first. The escalation packet's permitted next actions name this command with the globs the Developer asked for, and `task_resume` refuses such an escalation naming it.",
       // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run.ts contains:export async function runTask(
-      "Prepares the frozen brief and resolves the task, branch and model once. The standalone runner then starts the watching driver (`runDriverLoop`, `dev-review-loop.ts`). Preparation starts no agent; the loop's own round 1 reads the frozen brief off the Issue and is the only place a developer is ever dispatched from a fresh task, so exactly one developer is started by construction.",
+      'Prepares the frozen brief and resolves the task, branch and model once, then starts the Engine (`runTaskEngine`). Preparation starts no agent; the run reads the frozen brief off the Issue and is the only place a developer is ever dispatched from a fresh task, so exactly one developer is started by construction.',
       'A brief already frozen on the Issue is reused, never re-posted — the second `task dispatch`/`task brief` call this composes around does not fail the whole run, it just skips straight to running the loop. A task whose Issue refuses preparation (a missing brief section, an unmet dispatch gate) is refused before any agent starts, with nothing posted.',
       "Refuses when the frozen brief's developer branch already has an open pull request AND a driver is still live for it — a driver that crashed or was killed leaves its PR behind, and this command is the one that revives it, in any state, pause held or not.",
-      "issue-711 O4: a pause never ends this process — it keeps running and watches the pull request, continuing on its own once a newer Principal ruling appears (or, for an `'infrastructure'`/`'stale_driver'` pause, after a bounded backoff), with no `--resume` command needed for the ordinary case. Exit and printed summary distinguish a published pull request OR a watched pause's own genuine end — merged, closed, or an operator's own `--cancel` (exit `0` either way, the PR URL) — from the one pause this process can never watch (no pull request exists yet — exit `1`, with the working `vinaya task run` command for this task's own branch to continue by hand — `<tranche> <n>` for a tranche task, `--issue <n>` for a backlog one — never a `dev-review-loop --resume` line naming a pull-request number this pause does not have), a usage/argv error (exit `2`), and any other failure (exit `3`)."
+      "The exit code is the Engine run's own; a usage or argv error exits `2` and a refusal before the Engine starts exits `3`. A pause the run cannot continue by itself names the `vinaya task run` command for this task's own branch — `<tranche> <n>` for a tranche task, `--issue <n>` for a backlog one."
     ],
     status: 'shipped'
   },
@@ -223,7 +221,7 @@ export const COMMANDS: readonly Command[] = [
     ],
     details: [
       "Refuses, changing nothing, while a driver for the task is alive, naming its pid. Otherwise moves the task's Engine checkpoint (`checkpoints.sqlite` with its `-wal` and `-shm` files) into a timestamped `switched-*` folder of the task's run directory and never deletes it; the branch, its commits and its pull request are untouched, so the next `task run` with the new agent continues the same branch on a fresh checkpoint.",
-      "Writes one driver-log line naming the from and to agent, the from and to model and the folder the checkpoint went to. On the standalone runner it changes nothing on disk and says that runner already continues a task on a new `--agent` by itself. `task run` and `run-engine --resume` still refuse an agent other than the checkpoint's, and their refusal names this command."
+      "Writes one driver-log line naming the from and to agent, the from and to model and the folder the checkpoint went to. A task recorded on the removed standalone runner is refused, changing nothing, saying its run cannot be continued. `task run` and `run-engine --resume` still refuse an agent other than the checkpoint's, and their refusal names this command."
     ],
     status: 'shipped'
   },
@@ -244,7 +242,7 @@ export const COMMANDS: readonly Command[] = [
     details: [
       'Read-only: one `gh issue list` for every open task Issue across every tranche (title/label resolved through the same `resolveTaskIssueRef` `list-tasks.ts` already uses), the open pull request per branch, and the driver pid record / pause record / publish effect markers under `<outboxRoot>/dev-review-loop/<task>/` — never a `ps` scan, never a re-parse of posted verdict comments to decide `published`.',
       "`running` names the driver's pid (its pid record); `paused` names the reason from the pause record; `published` means the newest round's reviewer and security verdict effect markers both read `posted`; `no driver` is the fallback when none of the above holds.",
-      "`vinaya task status <tranche> <n>` narrows to one task and adds the last round's held or published verdict lines (`round-<n>-reviewer.md`/`round-<n>-security.md`, whichever their outbox carries) plus the exact `vinaya-dev-review-loop --resume <pr>` command when paused."
+      "`vinaya task status <tranche> <n>` narrows to one task and adds the last round's held or published verdict lines (`round-<n>-reviewer.md`/`round-<n>-security.md`, whichever their outbox carries) plus the exact `vinaya task run` command that continues it when paused."
     ],
     status: 'shipped'
   },
@@ -311,6 +309,82 @@ export const COMMANDS: readonly Command[] = [
     details: [
       "Collects from the local copy and, when `logs.otlp.url` is set, from the Log server (read with `logs.readHeaders`) into the statistics store under the repository's runtime folder, then answers from the store, which keeps every summary it has collected.",
       'A server that cannot be reached or refuses the read credential does not stop the command: one line names the failure, and for a refused credential the variable to set, never its value; the answers come from what the store holds and the exit code is 0. A store that cannot be written exits 1, naming its folder.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'findings',
+    needs: [],
+    description:
+      "Print the findings observed in this repository's run summaries, each with its denominator and the runs behind it, then what was read to find them; read-only",
+    flags: [
+      { flag: '--json', description: 'Print the findings, thresholds and coverage as one JSON document' },
+      { flag: '--project <name>', description: 'Keep runs that name this project' },
+      { flag: '--process-version <version>', description: 'Keep runs of this process version' },
+      { flag: '--model <model>', description: 'Keep runs where any seat used this model' },
+      { flag: '--host <host>', description: 'Keep runs started on this host' },
+      { flag: '--tranche <name>', description: 'Keep runs of this tranche' },
+      { flag: '--since <date>', description: 'Keep runs started at or after this date or time' },
+      {
+        flag: '--until <date>',
+        description: 'Keep runs started at or before this date or time; a date alone means the whole day'
+      }
+    ],
+    details: [
+      "Collects from the Log's local copy and, when `logs.otlp.url` is set, from the Log server (read with `logs.readHeaders`) through the statistics layer, then computes the findings. Every finding is observed, never a diagnosis.",
+      "Read only: it never runs the forge facts sync and never writes an Issue, a comment, a Log event or a repository file; the only file it writes is the statistics layer's local summary store. The `findings` key of `vinaya.config.json` sets the thresholds.",
+      'The coverage report names each source read, a source that could not be read and why, and the time range covered.',
+      'A finding with stored council proposals also shows the id and decision of the newest one, in the text and in the `--json` document; a decision never hides or changes a finding.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'council investigate',
+    needs: [],
+    description:
+      'Investigate one finding with a fresh read-only agent session and print the stored proposal: the cause or that it is not established, its citations, what speaks against it, and the change proposed',
+    flags: [
+      { flag: '<finding key>', description: 'The key `vinaya findings` shows for the finding' },
+      {
+        flag: '--agent <claude|codex>',
+        description: 'The agent that runs the investigation; the `dispatch.agent` key, else Claude Code'
+      },
+      { flag: '--model <model>', description: "The model to run; absent, the agent's own default" }
+    ],
+    details: [
+      "Reads the findings as `vinaya findings` does, hands the agent the Log records of the newest runs behind the finding (at most `council.maxRuns`, 20 when absent) and a read-only copy of the repository, and stores one proposal under the repository's runtime folder, outside the repository.",
+      'A key that is not observed is refused by name and starts no session. An investigation that stores no proposal prints its reason and exits 1. It writes no Issue, no comment and no code, and starts no run.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'council list',
+    needs: [],
+    description:
+      'List every stored council proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; read-only',
+    details: ["Reads the proposals under the repository's runtime folder and writes nothing."],
+    status: 'shipped'
+  },
+  {
+    name: 'council show',
+    needs: [],
+    description: 'Print one stored council proposal whole, with its decisions; read-only',
+    flags: [{ flag: '<proposal>', description: 'The id `vinaya council list` shows' }],
+    status: 'shipped'
+  },
+  {
+    name: 'council decide',
+    needs: [],
+    description: 'Record that a council proposal is accepted or dismissed, with a reason, under the Git user name',
+    flags: [
+      { flag: '<proposal>', description: 'The id `vinaya council list` shows' },
+      { flag: '--accept', description: 'Accept the proposal; exactly one of --accept and --dismiss is needed' },
+      { flag: '--dismiss', description: 'Dismiss the proposal' },
+      { flag: '--reason <text>', description: 'Why; required' }
+    ],
+    details: [
+      "Stores the decision, the repository's Git user name and the date on the proposal; earlier decisions are kept and the last one counts. Refused without a Git user name. It changes no code and starts no run.",
+      'An accepted proposal is turned into work by a person, like any other.'
     ],
     status: 'shipped'
   },

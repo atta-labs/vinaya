@@ -132,7 +132,7 @@ describe('the global exit check', () => {
       })
       expect(report.kinds[kind].covered).toBeGreaterThan(0)
     }
-    expect(report.kinds['cutover-gate'].covered).toBe(16)
+    expect(report.kinds['cutover-gate'].covered).toBe(15)
     expect(report.kinds['fault-attack'].covered).toBe(56)
     expect(registry.shards.map((s) => s.shard).sort()).toEqual([...EXPECTED_SHARDS].sort())
     console.log(
@@ -222,10 +222,12 @@ describe('the global exit check', () => {
   it('counts an additional module as named, and a system-scope module without any row', () => {
     const input = real()
     const system = input.catalog.modules.filter((m) => m.scope === 'system').map((m) => m.id)
-    expect(system).toEqual(['6.18'])
-    expect(input.components.some((c) => c.row.module === '6.18' || c.row.additionalModules?.includes('6.18'))).toBe(
-      false
-    )
+    expect(system).toEqual(['6.18', '6.20'])
+    expect(
+      input.components.some(
+        (c) => ['6.18', '6.20'].includes(c.row.module) || c.row.additionalModules?.some((m) => system.includes(m))
+      )
+    ).toBe(false)
     expect(input.components.some((c) => c.row.additionalModules?.includes('6.21'))).toBe(true)
     expect(input.components.some((c) => c.row.module === '6.21')).toBe(false)
   })
@@ -253,12 +255,12 @@ describe('the global exit check', () => {
   })
 
   it('fails when a count differs from the mirror’s tables', () => {
-    expect(EXPECTED_COUNTS).toEqual({ 'cutover-gate': 16, 'fault-attack': 56 })
+    expect(EXPECTED_COUNTS).toEqual({ 'cutover-gate': 15, 'fault-attack': 56 })
     const rows = real()
     rows.components = rows.components.filter((c) => c.row.id !== 'cutover-gate:gate-17')
     rows.universes['cutover-gate'] = (universes['cutover-gate'] as string[]).filter((name) => name !== 'gate-17')
     expect(causesOf(rows)).toContain('count_mismatch')
-    expect(checkExit(rows).causes.some((c) => c.code === 'count_mismatch' && c.detail.includes('15 rows'))).toBe(true)
+    expect(checkExit(rows).causes.some((c) => c.code === 'count_mismatch' && c.detail.includes('14 rows'))).toBe(true)
     const mirror = real()
     mirror.mirrorCounts['fault-attack'] = 95
     expect(causesOf(mirror)).toEqual(['count_mismatch'])
@@ -290,7 +292,7 @@ describe('the global exit check', () => {
     const notOwedGates = ['cutover-gate:gate-1', 'cutover-gate:gate-9', 'cutover-gate:gate-16', 'cutover-gate:gate-11']
     expect(gates).toEqual({
       evidenced: 3,
-      owed: 13,
+      owed: 12,
       owedIds: registry.components
         .map(({ row }) => row.id)
         .filter((id) => id.startsWith('cutover-gate:') && !notOwedGates.includes(id))
@@ -309,13 +311,9 @@ describe('the global exit check', () => {
       'fault-attack:52-hard-budget-exhaustion-turns-rounds-invalid-output-retries'
     )
     expect(gates?.owedIds).not.toContain('cutover-gate:gate-9')
-    // Gate 13's L2 and L3 suites are proved on the Engine; what it still owes is only its live L6 rehearsal.
-    const gate13 = registry.components.find(({ row }) => row.id === 'cutover-gate:gate-13')?.row
-    expect(gate13 === undefined ? undefined : engineEvidenceOf(gate13)).toEqual({
-      state: 'live-run-owed',
-      test: 'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-backend-selection.test.ts',
-      variable: 'VINAYA_ROLLBACK_REHEARSAL'
-    })
+    // Gate 13 is retired: no row exists for it and no rehearsal is owed.
+    expect(registry.components.some(({ row }) => row.id === 'cutover-gate:gate-13')).toBe(false)
+    expect(gates?.owedIds).not.toContain('cutover-gate:gate-13')
     expect(report.kinds.port.engine).toBeUndefined()
     console.log(
       `Engine evidence — cutover-gate: ${gates?.evidenced} evidenced, ${gates?.owed} owed; fault-attack: ${faultRows?.evidenced} evidenced, ${faultRows?.owed} owed; owed to the Operator on one host: ${report.operatorOwed.length}`
@@ -327,7 +325,7 @@ describe('the global exit check', () => {
     }
     const planted = checkExit(allOwed)
     expect(planted.pass).toBe(true)
-    expect(planted.kinds['cutover-gate'].engine?.owed).toBe(16)
+    expect(planted.kinds['cutover-gate'].engine?.owed).toBe(15)
   })
 
   it('reports the Operator-owned rows as owed to the Operator on one host, never as owed Engine evidence', () => {

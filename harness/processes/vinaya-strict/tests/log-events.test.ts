@@ -36,11 +36,12 @@ import {
   type TaskInput
 } from '../executing/actions'
 import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
-import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'
+import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason, toolJudgedEvent } from '../executing/log-events'
+import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-tools-context'
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
-import { pauseCauseOf } from '../executing/pause-cause'
-import { driverDecidedPauseEvents } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { noteHandoffCause, pauseCauseOf } from '../executing/pause-cause'
+import { driverDecidedPauseEvents, isHandleEvent } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { recordedHandoff } from './handoff-fakes'
 import { writeRunLifecycleEvent } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'
@@ -76,6 +77,15 @@ describe('the log inventory', () => {
     expect(LOG_INVENTORY).toHaveLength(26)
   })
 
+  test('each loop event the inventory lists as produced is one the run handle takes', () => {
+    const produced = LOG_INVENTORY.flatMap((row) =>
+      row.family === 'dev_review_loop' && row.status === 'produced' ? row.events : []
+    )
+    expect(produced.length).toBeGreaterThan(0)
+    const untaken = produced.filter((event) => !isHandleEvent({ kind: 'dev_review_loop', event }))
+    expect(untaken).toEqual([])
+  })
+
   test('no row names an event the schemas do not have', () => {
     const known = new Set([
       ...loopEventNames.map((event) => `dev_review_loop/${event}`),
@@ -101,7 +111,7 @@ describe('the log inventory', () => {
     ])
   })
 
-  test('the deferred rows are exactly handoff resolved and the judged tool, with their exact deferral reasons', () => {
+  test('the one deferred row is handoff resolved, with its exact deferral reason; the judged tool is produced by the runner', () => {
     const deferred = LOG_INVENTORY.flatMap((row) => (row.status === 'deferred' ? [row] : []))
     expect(deferred).toEqual([
       {
@@ -110,15 +120,50 @@ describe('the log inventory', () => {
         status: 'deferred',
         reason:
           'deferred: produced once a ruling on a handed-off pause is consumed and the run continues from it; the handoff only raises the pause'
-      },
-      {
-        family: 'dev_review_loop',
-        events: ['tool_judged'],
-        status: 'deferred',
-        reason:
-          'deferred: produced once the Engine records each tool call a check judged; the Log contract names the event and converts it, and no step writes it yet'
       }
     ])
+    expect(rowsFor('dev_review_loop', 'tool_judged').map((row) => row.status)).toEqual(['produced'])
+  })
+
+  describe('toolJudgedEvent', () => {
+    const declared = DEVELOPER_TOOL_GATES.publish_changes ?? []
+    const event = (outcome: Parameters<typeof toolJudgedEvent>[3], tool = 'publish_changes', gates = declared) =>
+      toolJudgedEvent('loop-1', 2, tool, outcome, gates) as unknown as Record<string, unknown>
+
+    test('an accepted publish names every declared gate and no refusal', () => {
+      const judged = event({ ok: true })
+      expect(judged).toEqual({
+        kind: 'dev_review_loop',
+        payload: {},
+        loop_id: 'loop-1',
+        event: 'tool_judged',
+        round: 2,
+        tool: 'publish_changes',
+        judged_by: ['commit-header', 'publication-preconditions']
+      })
+      expect('refused_by' in judged || 'refusal_reason' in judged).toBe(false)
+    })
+
+    test('a commit-header refusal names the gates up to commit-header plus the check and its reason', () => {
+      expect(event({ ok: false, check: 'commit-header', reason: 'too-long' })).toMatchObject({
+        judged_by: ['commit-header'],
+        refused_by: 'commit-header',
+        refusal_reason: 'too-long'
+      })
+      expect(event({ ok: false, check: 'publication-preconditions' })).toMatchObject({
+        judged_by: ['commit-header', 'publication-preconditions'],
+        refused_by: 'publication-preconditions'
+      })
+      expect('refusal_reason' in event({ ok: false, check: 'publication-preconditions' })).toBe(false)
+    })
+
+    test('an undeclared tool-input refusal names tool-input alone, and a gate-less tool accepted names none', () => {
+      expect(event({ ok: false, check: 'tool-input' }, 'publish_changes')).toMatchObject({
+        judged_by: ['tool-input'],
+        refused_by: 'tool-input'
+      })
+      expect(event({ ok: true }, 'run_checks', DEVELOPER_TOOL_GATES.run_checks ?? [])).toMatchObject({ judged_by: [] })
+    })
   })
 
   test('the handoff rows and the infrastructure-retry row are produced by the handoff function', () => {
@@ -690,6 +735,106 @@ describe('the producers cover every end a run can come to', () => {
     expect(run.exit(context)).toEqual({ reason: 'paused', lastDecision: 'pause(confidence)' })
   })
 
+  describe('a pause decided by a step that logged no paused event', () => {
+    const decided = (reason: string) => JSON.stringify({ decision: { type: 'pause', reason }, events: [] })
+    const recordedBy = (step: string, reason: string) => ({
+      [step]: { exitCode: 1, stdout: decided(reason), stderr: '' }
+    })
+    const pausedOf = (events: LogEventInput[] | undefined) => events?.filter((event) => event.event === 'paused') ?? []
+
+    test.each(['ready-push', 'read-ci-once'])(
+      'the %s pause is written once, with the cause its handoff noted',
+      (step) => {
+        const run = producers()
+        const steps = recordedBy(step, 'infrastructure')
+        run.legStarted?.({ resumed: false, steps: {} })
+        expect(names(run.nodeCompleted?.({ nodeId: step, runId: 'r', attempt: 1, steps }))).toEqual([])
+        noteHandoffCause('loop-test', 'ci-not-finished')
+        const ended = run.runEnded?.({
+          outcome: { reason: 'paused', haltReason: handoffHaltReason('infrastructure') },
+          cancelled: false,
+          steps
+        })
+        expect(pausedOf(ended)).toHaveLength(1)
+        expect(pausedOf(ended)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'ci-not-finished' })
+      }
+    )
+
+    test('a decided pause with no noted cause records unknown, and a failed step ending is written the same way', () => {
+      const run = producers()
+      const steps = recordedBy('read-ci-once', 'infrastructure')
+      run.nodeFailed?.({ nodeId: 'read-ci-once', runId: 'r', attempt: 1, steps, error: 'x' })
+      const ended = run.runEnded?.({ outcome: { reason: 'failed', error: 'x' }, cancelled: false, steps })
+      expect(pausedOf(ended)).toHaveLength(1)
+      expect(pausedOf(ended)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'unknown' })
+    })
+
+    test('a ready push that failed its tests is written once, with no cause', () => {
+      const run = producers()
+      const steps = recordedBy('ready-push', 'ready_push_failed')
+      run.nodeCompleted?.({ nodeId: 'ready-push', runId: 'r', attempt: 1, steps })
+      noteHandoffCause('loop-test', undefined)
+      const ended = run.runEnded?.({
+        outcome: { reason: 'paused', haltReason: handoffHaltReason('ready_push_failed') },
+        cancelled: false,
+        steps
+      })
+      expect(pausedOf(ended)).toHaveLength(1)
+      expect(pausedOf(ended)[0]).toMatchObject({ reason_code: 'ready_push_failed' })
+      expect(pausedOf(ended)[0]).not.toHaveProperty('cause')
+    })
+
+    test('a pause whose step logged its own paused event is written once', () => {
+      const run = producers()
+      const own = JSON.stringify({
+        decision: { type: 'pause', reason: 'infrastructure' },
+        events: [{ kind: 'dev_review_loop', loop_id: 'loop-test', event: 'paused', payload: {} }]
+      })
+      const steps = { 'read-ci-once': { exitCode: 1, stdout: own, stderr: '' } }
+      expect(pausedOf(run.nodeCompleted?.({ nodeId: 'read-ci-once', runId: 'r', attempt: 1, steps }))).toHaveLength(1)
+      expect(
+        names(
+          run.runEnded?.({
+            outcome: { reason: 'paused', haltReason: handoffHaltReason('infrastructure') },
+            cancelled: false,
+            steps
+          })
+        )
+      ).toEqual([])
+    })
+
+    test('a resumed leg that pauses again writes again', () => {
+      const run = producers()
+      const own = JSON.stringify({
+        decision: { type: 'pause', reason: 'infrastructure' },
+        events: [{ kind: 'dev_review_loop', loop_id: 'loop-test', event: 'paused', payload: {} }]
+      })
+      run.legStarted?.({ resumed: false, steps: {} })
+      run.nodeCompleted?.({
+        nodeId: 'read-ci-once',
+        runId: 'r',
+        attempt: 1,
+        steps: { 'read-ci-once': { exitCode: 1, stdout: own, stderr: '' } }
+      })
+      // The next leg's step decides a pause and logs none: the first leg's logged event never covers it.
+      run.legStarted?.({ resumed: true, steps: {} })
+      const steps = recordedBy('ready-push', 'infrastructure')
+      run.nodeCompleted?.({ nodeId: 'ready-push', runId: 'r', attempt: 1, steps })
+      const ended = run.runEnded?.({
+        outcome: { reason: 'paused', haltReason: handoffHaltReason('infrastructure') },
+        cancelled: false,
+        steps
+      })
+      expect(pausedOf(ended)).toHaveLength(1)
+    })
+
+    test('a crash with no decided pause still records unknown', () => {
+      const run = producers()
+      const ended = run.runEnded?.({ outcome: { reason: 'failed', error: 'x' }, cancelled: false, steps: {} })
+      expect(pausedOf(ended)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'unknown' })
+    })
+  })
+
   test('a leg a handoff halted for an error ends on that pause reason', () => {
     const run = producers()
     const crashed = {
@@ -1193,6 +1338,38 @@ describe('version 1 Log compatibility', () => {
         '[{"kind":"dev_review_loop","payload":{},"loop_id":"compatibility","event":"resumed","round":3,"by":"principal"},{"kind":"dev_review_loop","payload":{},"loop_id":"compatibility","event":"cancelled","round":3,"by":"principal"}]'
       )
     }
+  })
+})
+
+describe('a resumed event carries the ruling kind', () => {
+  const producer = () => createVinayaLogProducers({ loopId: 'kind', task: 7, flow: 'v2' })
+
+  test('a leg begun with a ruling kind writes it on the resumed event', () => {
+    const events = producer().legStarted!({
+      resumed: true,
+      resumedBy: 'principal',
+      resumedRound: 2,
+      resumedRulingKind: 'send-back',
+      steps: {}
+    })
+    expect(events).toEqual([
+      {
+        kind: 'dev_review_loop',
+        payload: {},
+        loop_id: 'kind',
+        event: 'resumed',
+        round: 2,
+        by: 'principal',
+        ruling_kind: 'send-back'
+      }
+    ] as never)
+  })
+
+  test('a leg begun without one writes the event unchanged', () => {
+    const events = producer().legStarted!({ resumed: true, resumedBy: 'driver', resumedRound: 2, steps: {} })
+    expect(JSON.stringify(events)).toBe(
+      '[{"kind":"dev_review_loop","payload":{},"loop_id":"kind","event":"resumed","round":2,"by":"driver"}]'
+    )
   })
 })
 

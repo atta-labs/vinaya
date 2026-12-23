@@ -2,7 +2,7 @@ import type { LoopRunContext } from './run-context.js'
 import { taskFromPrBody } from './developer-dispatch.js'
 
 import { readPauseState } from './pause-resume.js'
-import { crossRunnerRefusal } from '../../run-control/task-run-engine.js'
+import { recordedRunnerName } from '../../run-control/task-run-engine.js'
 
 import { noPushResumeCommandFor } from './pause-resume.js'
 import { bindPauseToPullRequest } from './pause-resume.js'
@@ -97,7 +97,10 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
       )
     }
     // A pause the Engine runner recorded is the Engine's to continue, never this loop's.
-    const otherRunner = crossRunnerRefusal(closesTask, 'standalone', root)
+    const otherRunner =
+      recordedRunnerName(closesTask, root) === 'vinaya-engine'
+        ? `task ${closesTask}'s paused run was recorded on the vinaya-engine runner, and the standalone runner never continues another runner's run — resume it on vinaya-engine.`
+        : null
     if (otherRunner !== null) throw new Error(`devReviewLoop --resume: ${otherRunner}`)
     if (held.prNumber === null) {
       // A pause recorded before any pull request existed, with one open now:
@@ -109,7 +112,7 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
       const openPr = d.findOpenPrForBranch(held.branch)
       if (openPr?.number !== resumePr) {
         throw new Error(
-          `devReviewLoop --resume: task ${closesTask}'s held pause state records no pull request — it paused before one existed — and PR #${resumePr} is not the open pull request on its branch \`${held.branch}\`. Continue it with \`${openPr ? `vinaya-dev-review-loop --resume ${openPr.number}` : noPushResumeCommandFor(closesTask, held.branch, held.agent, held.model, undefined, held.effort)}\`.`
+          `devReviewLoop --resume: task ${closesTask}'s held pause state records no pull request — it paused before one existed — and PR #${resumePr} is not the open pull request on its branch \`${held.branch}\`. Continue it with \`${openPr ? `vinaya-dev-review-loop --resume ${openPr.number}` : noPushResumeCommandFor(closesTask, held.branch, held.agent, held.model, held.effort)}\`.`
         )
       }
       held = bindPauseToPullRequest(root, held, resumePr)
@@ -592,7 +595,7 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
   // value when a hook already set `'hook'` (never overwritten; see the
   // assignment's own comment) or this run is itself a child of another
   // host this process inherited. Restored unconditionally in this `finally`,
-  // the same save/restore-around-one-call discipline `cancelDevReviewLoop`
+  // the same save/restore-around-one-call discipline `cancelPausedTask`
   // already uses for `VINAYA_TASK`/`VINAYA_RUN`, so a caller that stays
   // alive past this call — a test runner, `task-tools serve`'s shared
   // process — never keeps reading `'loop'` for work this call never did.

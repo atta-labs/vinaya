@@ -5,7 +5,16 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -1307,8 +1316,32 @@ describe('the real adapter, select then run, on a fixture clone of this head', (
   }
   // A test the shared selector always plans, so every push here runs the same small native group.
   const BOUNDARY = 'apps/cli/tests/import-boundary.test.ts'
-  const INJECTED =
+  // The other file a failing push here plans: the push stops at the failing file before this one starts.
+  const PACKAGE_COMPAT = 'scripts/package-compat/package-compat.test.ts'
+  const FAILURE =
     "import { test as injectedTest } from 'bun:test'\ninjectedTest('injected failure', () => { throw new Error('injected') })\n"
+  /** The size of a file in the clone, in bytes. */
+  const sizeIn = (dir: string, file: string) => statSync(join(dir, file)).size
+  /**
+   * The injected failure, with a filler comment long enough that the failing file is the larger one of the push: its
+   * runner then starts first, and the push stops before the other file starts. The length comes from the files in the
+   * clone, so an edit to either file keeps the order.
+   */
+  const injectedFor = (dir: string) => {
+    const filler = Math.max(0, sizeIn(dir, PACKAGE_COMPAT) - sizeIn(dir, BOUNDARY) - FAILURE.length + 1)
+    return `${FAILURE}// ${'x'.repeat(filler)}\n`
+  }
+  /** The frozen plan's groups are in order of the summed size of their files in the clone, largest first, ties by path. */
+  const expectLargestFirst = (dir: string, groups: readonly NativeGroup[]) => {
+    const sized = groups.map((group) => ({
+      path: group.tests[0] ?? '',
+      bytes: group.tests.reduce((sum, test) => sum + sizeIn(dir, test), 0)
+    }))
+    for (let i = 1; i < sized.length; i++) {
+      const [before, after] = [sized[i - 1], sized[i]] as [(typeof sized)[number], (typeof sized)[number]]
+      expect(before.bytes > after.bytes || (before.bytes === after.bytes && before.path <= after.path)).toBe(true)
+    }
+  }
 
   const transcript: string[] = []
   function clone() {
@@ -1392,6 +1425,7 @@ describe('the real adapter, select then run, on a fixture clone of this head', (
     expect(green).toMatchObject({ outcome: 'passed', selectionCompleted: true, native: { completed: true } })
     const plan = green.selection?.native as NativeSelection
     expect([...(green.native?.executed ?? [])].sort()).toEqual([...plan.identities].sort())
+    expectLargestFirst(dir, plan.groups)
     expect(parseNativeRunCommand(plan.command as string)?.identities).toEqual(plan.identities)
     expect(json(dir, FAILED_TESTS_RECORD)).toMatchObject({ kind: 'passed', head: git('rev-parse', 'HEAD') })
 
@@ -1402,9 +1436,12 @@ describe('the real adapter, select then run, on a fixture clone of this head', (
     const mandatory = again.selection?.native as NativeSelection
     expect(mandatory.baseKind).toBe('since-green')
     expect([...(again.native?.executed ?? [])].sort()).toEqual([...mandatory.identities].sort())
+    expectLargestFirst(dir, mandatory.groups)
 
     // A failure: refused, the failing file named and kept as the next push's obligation.
-    appendFileSync(join(dir, BOUNDARY), INJECTED)
+    const injected = injectedFor(dir)
+    appendFileSync(join(dir, BOUNDARY), injected)
+    expect(sizeIn(dir, BOUNDARY)).toBeGreaterThan(sizeIn(dir, PACKAGE_COMPAT))
     git('commit', '-qam', 'break')
     expect(step('select').status).toBe(0)
     const refused = step('run')
@@ -1421,12 +1458,19 @@ describe('the real adapter, select then run, on a fixture clone of this head', (
       confirmed: [],
       selectionCompleted: true
     })
-    expect(json(dir, LAST_PUSH_RESULT)).toMatchObject({
+    const stopped = json(dir, LAST_PUSH_RESULT)
+    expect(stopped).toMatchObject({
       failed: [expect.stringMatching(/\/apps\/cli\/tests\/import-boundary\.test\.ts$/)]
     })
+    // The frozen plan starts with the largest file, the failing one; the smaller file comes after it, never started.
+    const stoppedPlan = stopped.selection?.native as NativeSelection
+    expectLargestFirst(dir, stoppedPlan.groups)
+    const order = stoppedPlan.groups.flatMap((g) => g.tests)
+    expect(order[0]).toBe(BOUNDARY)
+    expect(order.indexOf(PACKAGE_COMPAT)).toBeGreaterThan(0)
 
     // The repair: compared with the refused head, the failed test re-run as an obligation, green again.
-    writeFileSync(join(dir, BOUNDARY), readFileSync(join(dir, BOUNDARY), 'utf8').replace(INJECTED, ''))
+    writeFileSync(join(dir, BOUNDARY), readFileSync(join(dir, BOUNDARY), 'utf8').replace(injected, ''))
     git('commit', '-qam', 'repair')
     const repair = step('select')
     expect(repair.out).toContain('compared with rerun')

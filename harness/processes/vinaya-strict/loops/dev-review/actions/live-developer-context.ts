@@ -32,11 +32,16 @@ import {
 } from '../standalone/dev-review-loop/developer-dispatch.js'
 import { fastForwardedOntoDefaultTip, mergedMovedParent } from '../standalone/dev-review-loop/developer-publication.js'
 import { resolveHead } from '../standalone/dev-review-loop/gate-reading.js'
-import type { LoopDeps } from '../standalone/dev-review-loop.js'
+import type { EngineDeveloperOperations, PushTaskBranchInput } from './engine-developer-operations.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
 import { devToolError, type DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import { isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
-import { createDeveloperDevToolContext, type DeveloperDevToolDeps } from './developer-dev-tools-context.js'
+import {
+  createDeveloperDevToolContext,
+  type DeveloperDevToolDeps,
+  forgeOutageRefusal
+} from './developer-dev-tools-context.js'
+import { bodyErrorsAreOutage } from '../standalone/dev-review-loop/round-assess.js'
 import { createFetchDocumentationTool } from '@harness/kernel/tools/fetch-documentation.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
@@ -49,6 +54,8 @@ import {
   type RestoreGeneratedOutputsOutcome,
   verifyBranchGeneratedOutputs,
   type GeneratedCommitOutcome,
+  type GeneratedOutputListener,
+  type GeneratedOutputStep,
   type GeneratedOutputEvidence,
   type GeneratorContext,
   type GeneratedOutputsConfig
@@ -84,48 +91,12 @@ export function createLivePublicationState(publicationExpectedBase: string | nul
   }
 }
 
-/** The loop operations the live context reads; each runner supplies its own (the real ones, or a test's fakes). */
-export type LiveDeveloperContextLoopDeps = Pick<
-  LoopDeps,
-  | 'findOpenPrForBranch'
-  | 'fetchIssueTitle'
-  | 'resolveHead'
-  | 'readMergedDefaultCommit'
-  | 'gitWorktreeChangedPaths'
-  | 'readUnpushedWorkDetail'
-  | 'readWorktreeHead'
-  | 'gitMergeBase'
-  | 'readDefaultBranchTip'
-  | 'gitIsAncestor'
-  | 'resolveTaskSurface'
-  | 'readWorktreeBranch'
-  | 'buildVendoredCliIfMissing'
-  | 'gitWorktreeDiffText'
-  | 'commitWorktree'
-  | 'classifyAgainstDefaultTip'
-  | 'rebaseOntoDefaultTip'
-  | 'mergeDefaultTip'
-  | 'installWorktreeDependencies'
-  | 'pushTaskBranch'
-  | 'pushTaskBranchWithLease'
-  | 'restoreWorktreeHead'
-  | 'validatePrBodyForCreate'
-  | 'openTaskPullRequest'
-  | 'fetchPrBody'
-  | 'updatePrBody'
-  | 'refreshPrEvidence'
-  | 'readPrView'
-  | 'runWorktreeChecks'
-  | 'fetchDocumentationDeps'
->
-
 /** Runs `git push` for the task branch from its worktree, throwing `PushHookRefusal` for a refused pre-push hook and `LeasePushRejected` for a refused lease; supplied by the runner, which owns the push's output handling. */
 export type PushBranch = (worktreePath: string, branch: string, lease?: string) => void
 
-type PushTaskBranchInput = Parameters<LoopDeps['pushTaskBranch']>[0]
-type PushTaskBranchWithLeaseInput = Parameters<LoopDeps['pushTaskBranchWithLease']>[0]
+type PushTaskBranchWithLeaseInput = Parameters<EngineDeveloperOperations['pushTaskBranchWithLease']>[0]
 type PushOperation = 'branch-push' | 'branch-lease-push'
-type PushFailure = { ok: false; refusal: string; hook: boolean; lease: boolean; uncertain?: boolean }
+type PushFailure = { ok: false; refusal: string; hook: boolean; lease: boolean; uncertain?: boolean; outage?: boolean }
 
 /** Engine-only transport and authority. Both callbacks name the controller's repository. */
 export type EnginePublication = {
@@ -138,7 +109,8 @@ export type EnginePublication = {
 
 /** What the publication helpers read: the task, its branch and worktree, and the state one turn carries. */
 export type LivePublicationScope = {
-  d: LiveDeveloperContextLoopDeps
+  /** The operations the context reads; each runner supplies its own (the real ones, or a test's fakes). */
+  d: EngineDeveloperOperations
   task: number
   branch: string
   repo: { owner: string; repo: string } | null
@@ -165,12 +137,43 @@ export const generatedOutputObservationsPath = (runtimeRoot: string, task: strin
  * list and the controller's own record of what it committed.
  */
 export type GeneratedOutputControl = {
-  produce: (head: string) => GeneratedCommitOutcome
-  verify: (head: string) => ReadonlySet<string>
+  /** The optional listener is told each step; a control that takes none, or a stand-in that ignores it, stays valid. */
+  produce: (head: string, onStep?: GeneratedOutputListener) => GeneratedCommitOutcome
+  verify: (head: string, onStep?: GeneratedOutputListener) => ReadonlySet<string>
   /** Every path the default branch's configuration declares as a generated output: the loop owns these paths. */
   outputPaths?: () => ReadonlySet<string>
   /** Puts a Developer's own edit to a declared output back (a new commit, never a rewrite) before `produce` runs. */
   restore?: (head: string) => RestoreGeneratedOutputsOutcome
+}
+
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`
+
+/** The driver line for one step of the regeneration or of a repeated proof; the same words on every agent. */
+export function generatedStepWords(step: GeneratedOutputStep): string {
+  if (step.step === 'start') return `Regenerating the generated files: ${step.generators.join(', ')}`
+  if (step.step === 'generator') {
+    const took = `took ${seconds(step.elapsedMs)}`
+    if (step.ending === 'committed')
+      return `Generator ${step.generator}: made a new commit ${step.detail ?? ''}; ${took}`
+    if (step.ending === 'current') return `Generator ${step.generator}: its output is already current; ${took}`
+    if (step.ending === 'nothing') return `Generator ${step.generator}: nothing to do (${step.detail ?? ''}); ${took}`
+    return `Generator ${step.generator}: refused (${step.detail ?? ''}); ${took}`
+  }
+  const took = `took ${seconds(step.elapsedMs)}`
+  return step.result === 'proven'
+    ? `Proved generated commit ${step.sha} of generator ${step.generator} again: it holds; ${took}`
+    : `Proved generated commit ${step.sha} of generator ${step.generator} again: refused (${step.detail ?? ''}); ${took}`
+}
+
+/** A listener that writes each step as one driver line; a line that cannot be written is dropped, never raised. */
+export function driverLogListener(loopLogPath: string): GeneratedOutputListener {
+  return (step) => {
+    try {
+      appendDriverLine(loopLogPath, generatedStepWords(step))
+    } catch {
+      // The log is a view: a write that fails changes no commit, exemption, refusal or push.
+    }
+  }
 }
 
 /** The control for one task's worktree: trusted config from the default branch, evidence under the runtime root. */
@@ -223,7 +226,7 @@ export function createGeneratedOutputControl(options: {
       if (base === null) return { ok: true, restored: [] }
       return restoreGeneratedOutputs({ worktree: options.worktree, base, head, paths: [...paths], history })
     },
-    produce: (head) => {
+    produce: (head, onStep) => {
       const config = trustedConfig()
       if (config === null || Object.keys(config).length === 0) return { ok: true, committed: null }
       return produceGeneratedCommit({
@@ -231,6 +234,7 @@ export function createGeneratedOutputControl(options: {
         commit: head,
         config,
         history,
+        ...(onStep ? { onStep } : {}),
         ...(options.scratchParent ? { scratchParent: options.scratchParent } : {}),
         // The default branch's tip as merged into the candidate: the base a generator measures its trigger against.
         context: (parent) => {
@@ -256,7 +260,7 @@ export function createGeneratedOutputControl(options: {
         }
       })
     },
-    verify: (head) => {
+    verify: (head, onStep) => {
       const config = trustedConfig()
       if (config === null || Object.keys(config).length === 0) return new Set()
       for (const ref of options.trustedRefs()) {
@@ -266,6 +270,7 @@ export function createGeneratedOutputControl(options: {
           baseRef: ref,
           head,
           evidence: readEvidence(),
+          ...(onStep ? { onStep } : {}),
           ...(options.runProgram ? { runProgram: options.runProgram } : {}),
           ...(options.scratchParent ? { scratchParent: options.scratchParent } : {})
         }).exempt
@@ -548,7 +553,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   // A refused push: the pre-push hook's own text goes back to the
   // Developer; any other refusal (a Broker refusal, a git failure) is
   // raised, as it always was.
-  const pushRefused = (push: { refusal: string; hook: boolean; lease?: boolean }) => {
+  const pushRefused = (push: { refusal: string; hook: boolean; lease?: boolean; outage?: boolean }) => {
     if (params.enginePublication && push.lease) {
       return {
         ok: false as const,
@@ -567,6 +572,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     // The hook's own text decides it: a refusal that carries the code host's rate-limit wording waits for the reset
     // and is never counted against the Developer; any other refusal keeps its fix-and-retry disposition.
     const rateLimited = isGithubRateLimitError(push.refusal)
+    // A refusal the hook's whole output showed to be only the code host's outage waits for the host as well, and the
+    // tally counts it as neither a refusal nor a success.
+    if (!rateLimited && push.outage === true) return forgeOutageRefusal('pre-push-hook', push.refusal, 'not_committed')
     return {
       ok: false as const,
       error: devToolError(
@@ -797,7 +805,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
               driverUnpushedCommit = { sha: restoredHead, parent: remoteHeadBefore }
             }
           }
-          const made = params.generatedOutputs.produce(generatorInput)
+          const made = params.generatedOutputs.produce(generatorInput, driverLogListener(loopLogPath))
           if (!made.ok) {
             return {
               ok: false,
@@ -836,7 +844,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         // A path a verified generated commit accounts for entirely is the
         // controller's own output, proven by rerunning its generator; it is
         // no Developer change for the protected-path policy to refuse.
-        const generated = params.generatedOutputs ? params.generatedOutputs.verify(localHead) : new Set<string>()
+        const generated = params.generatedOutputs
+          ? params.generatedOutputs.verify(localHead, driverLogListener(loopLogPath))
+          : new Set<string>()
         if (generated.size > 0) changedPaths = changedPaths.filter((path) => !generated.has(path))
         const blocking = blockingPaths(changedPaths, surface)
         const mainDrift = new Set(classified?.mainDrift ?? [])
@@ -967,14 +977,16 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       if (bodyCredentials.length > 0) {
         return {
           ok: false,
-          reason: `credential-scan: recognized credential pattern(s): ${bodyCredentials.map((finding) => finding.pattern).join(', ')}`
+          reason: `credential-scan: recognized credential pattern(s): ${bodyCredentials.map((finding) => finding.pattern).join(', ')}`,
+          code: 'other'
         }
       }
       const changedFiles = await prChangedPaths()
       if (changedFiles === null) {
         return {
           ok: false,
-          reason: 'could not resolve the task’s changed files against its PR base'
+          reason: 'could not resolve the task’s changed files against its PR base',
+          code: 'changed-files-unreadable'
         }
       }
       const errors = await d.validatePrBodyForCreate({
@@ -988,7 +1000,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         ? { ok: true }
         : {
             ok: false,
-            reason: errors.map((e) => `${e.check}: ${e.message}`).join('; ')
+            reason: errors.map((e) => `${e.check}: ${e.message}`).join('; '),
+            code: errors[0]?.group ?? 'other',
+            ...(bodyErrorsAreOutage(errors) ? { outage: true } : {})
           }
     },
     openPullRequest: async (title, body) => {
@@ -1401,7 +1415,11 @@ function refusalMessage(output: string): string {
 }
 
 export class PushHookRefusal extends Error {
-  constructor(readonly output: string) {
+  constructor(
+    readonly output: string,
+    /** Whether the hook's whole output showed that only the code host's outage refused the push. */
+    readonly outage = false
+  ) {
     super(refusalMessage(output))
     this.name = 'PushHookRefusal'
   }
@@ -1514,9 +1532,11 @@ export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' 
 export function defaultPushTaskBranch(
   input: PushTaskBranchInput,
   pushBranch: PushBranch
-): { ok: true } | { ok: false; refusal: string; hook: boolean } {
+): { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean } {
   const result = pushTaskBranchThroughBroker(input, pushBranch, 'branch-push')
-  return result.ok ? { ok: true } : { ok: false, refusal: result.refusal, hook: result.hook }
+  return result.ok
+    ? { ok: true }
+    : { ok: false, refusal: result.refusal, hook: result.hook, ...(result.outage ? { outage: true } : {}) }
 }
 
 /**
@@ -1694,6 +1714,7 @@ function pushTaskBranchThroughBroker(
       refusal: message.trim() || 'the push was refused with no captured output',
       hook: err instanceof PushHookRefusal,
       lease: err instanceof LeasePushRejected,
+      ...(err instanceof PushHookRefusal && err.outage ? { outage: true } : {}),
       ...(engine && (transportUncertain || err instanceof EffectRetryRefusedError) ? { uncertain: true } : {})
     }
   }

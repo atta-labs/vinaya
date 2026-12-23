@@ -312,6 +312,137 @@ describe('summarizeRun: the run', () => {
   })
 })
 
+describe('summarizeRun: the evidence of pauses, rulings, finding categories and judged checks', () => {
+  const resource = { [A.hostId]: 'host-1', [A.settingsDigest]: 'sha256:set' }
+  const withResource = (records: OtelRecord[]): OtelRecord[] =>
+    records.map((r) => (r.name === E.runStarted ? { ...r, resource: { ...r.resource, ...resource } } : r))
+
+  const evidence = (): OtelRecord[] => {
+    const first = span(S.pause, 150, 160, { [A.pauseBy]: 'person', [A.rulingKind]: 'send_back' }, RUN)
+    const second = span(S.pause, 200, 210, { [A.pauseBy]: 'person' }, RUN)
+    return [
+      ...withResource(baseRun({ [A.workGroup]: 'ignored-on-span' })).map((r) =>
+        r.kind === 'started' ? { ...r, attributes: { ...r.attributes, [A.workGroup]: 'tranche-x' } } : r
+      ),
+      first,
+      event(
+        E.pauseStarted,
+        150,
+        { [A.pauseWhy]: 'needs ruling', [A.pauseCause]: 'reported-a' },
+        'started',
+        first.spanId
+      ),
+      event(E.pauseVerified, 155, { [A.pauseCause]: 'verified-a' }, 'event', first.spanId),
+      second,
+      event(E.pauseStarted, 200, {}, 'started', second.spanId),
+      event(E.reviewVerdicts, 120, {
+        [A.findingSeverities]: ['major', 'minor'],
+        [A.findingCategories]: ['correctness', 'unknown']
+      }),
+      event(E.toolJudged, 130, {
+        [A.toolJudgedBy]: ['commit-header', 'pr-body'],
+        [A.toolRefusedBy]: 'pr-body',
+        [A.toolRefusalReason]: 'bare-digits'
+      }),
+      event(E.toolJudged, 131, { [A.toolJudgedBy]: ['commit-header'] }),
+      span(S.checks, 140, 141, { [A.checksRan]: 2, [A.checksRanNames]: ['commit-header', 'pr-body'] }),
+      event(E.checkNotPassed, 141, { [A.checkName]: 'pr-body', [A.result]: 'fail' })
+    ]
+  }
+
+  test('a run with the new records summarizes to their values', () => {
+    const summary = summarizeRun(evidence())
+    expect(summary?.workGroup).toEqual({ known: true, value: 'tranche-x' })
+    expect(summary?.hostId).toEqual({ known: true, value: 'host-1' })
+    expect(summary?.settingsDigest).toEqual({ known: true, value: 'sha256:set' })
+    expect(summary?.pauseEntries).toEqual({
+      known: true,
+      value: [
+        { why: 'needs ruling', cause: 'reported-a', verifiedCause: 'verified-a' },
+        { why: 'unknown', cause: 'unknown', verifiedCause: null }
+      ]
+    })
+    expect(summary?.rulingKinds).toEqual({ known: true, value: ['send_back', 'unknown'] })
+    expect(summary?.findingCategories).toEqual({ known: true, value: ['correctness', 'unknown'] })
+    const judged = summary?.checkJudged
+    expect(judged?.known).toBe(true)
+    if (judged?.known) {
+      expect(judged.value['pr-body']).toEqual({
+        toolCalls: { known: true, value: 1 },
+        toolRefused: { known: true, value: 1 },
+        refusalReasons: { known: true, value: { 'bare-digits': 1 } },
+        checkRuns: { known: true, value: 1 },
+        notPassed: { known: true, value: 1 },
+        writeRuns: { known: true, value: 0 },
+        writeRefused: { known: true, value: 0 }
+      })
+      expect(judged.value['commit-header']?.toolCalls).toEqual({ known: true, value: 2 })
+      expect(judged.value['commit-header']?.toolRefused).toEqual({ known: true, value: 0 })
+    }
+  })
+
+  test('the same run without them reads each as unknown, never zero', () => {
+    const summary = summarizeRun(baseRun())
+    expect(summary?.workGroup?.known).toBe(false)
+    expect(summary?.hostId?.known).toBe(false)
+    expect(summary?.settingsDigest?.known).toBe(false)
+    expect(summary?.pauseEntries?.known).toBe(false)
+    expect(summary?.rulingKinds?.known).toBe(false)
+    expect(summary?.findingCategories?.known).toBe(false)
+    expect(summary?.checkJudged?.known).toBe(false)
+  })
+
+  test('a run with check runs but no judged-tool event reads the tool figures unknown', () => {
+    const records = [...baseRun(), span(S.checks, 140, 141, { [A.checksRan]: 1, [A.checksRanNames]: ['pr-body'] })]
+    const judged = summarizeRun(records)?.checkJudged
+    expect(judged?.known).toBe(true)
+    if (judged?.known) {
+      expect(judged.value['pr-body']?.toolCalls.known).toBe(false)
+      expect(judged.value['pr-body']?.toolRefused.known).toBe(false)
+      expect(judged.value['pr-body']?.refusalReasons.known).toBe(false)
+      expect(judged.value['pr-body']?.checkRuns).toEqual({ known: true, value: 1 })
+    }
+  })
+
+  test('a write-path refusal and a gate failure of one check split into writeRefused, notPassed and checkRuns', () => {
+    const records = [
+      ...baseRun(),
+      span(S.checks, 140, 141, { [A.checkWhere]: 'write', [A.checksRan]: 1, [A.checksRanNames]: ['premise'] }),
+      event(E.checkNotPassed, 141, { [A.checkName]: 'premise', [A.result]: 'fail', [A.checkWhere]: 'write' }),
+      span(S.checks, 150, 151, { [A.checkWhere]: 'local', [A.checksRan]: 1, [A.checksRanNames]: ['premise'] }),
+      event(E.checkNotPassed, 151, { [A.checkName]: 'premise', [A.result]: 'fail', [A.checkWhere]: 'local' })
+    ]
+    const summary = summarizeRun(records)
+    const judged = summary?.checkJudged
+    expect(judged?.known).toBe(true)
+    if (judged?.known) {
+      expect(judged.value.premise?.writeRefused).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.writeRuns).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.notPassed).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.checkRuns).toEqual({ known: true, value: 1 })
+    }
+    expect(summary?.notPassed.map((n) => n.where)).toEqual(['write', 'local'])
+  })
+
+  test('records with no where on any event count as not write', () => {
+    const records = [
+      ...baseRun(),
+      span(S.checks, 140, 141, { [A.checksRan]: 1, [A.checksRanNames]: ['premise'] }),
+      event(E.checkNotPassed, 141, { [A.checkName]: 'premise', [A.result]: 'fail' })
+    ]
+    const judged = summarizeRun(records)?.checkJudged
+    if (judged?.known) {
+      expect(judged.value.premise?.notPassed).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.checkRuns).toEqual({ known: true, value: 1 })
+      expect(judged.value.premise?.writeRefused).toEqual({ known: true, value: 0 })
+    } else throw new Error('expected judged')
+  })
+
+  test('the summary version is 8', () => {
+    expect(SUMMARY_VERSION).toBe(8)
+  })
+})
+
 describe('summarizeRun: seats', () => {
   const agent = (seat: string, start: number, end: number, attrs: Attrs = {}) =>
     span(`${S.agent} ${seat}`, start, end, { [A.agentName]: seat, ...attrs }, RUN)
@@ -627,6 +758,48 @@ describe('summarizeRun: rounds', () => {
     })
   })
 
+  test('a round lists one finding category per counted finding, unknown where missing or unrecorded', () => {
+    const r1 = round(1, 110, 170)
+    const both = event(
+      E.reviewVerdicts,
+      120,
+      {
+        [A.seats]: ['code-reviewer', 'security'],
+        [A.verdicts]: ['changes_requested', 'approve'],
+        [A.findingSeverities]: ['Important', 'Important', 'Minor'],
+        [A.findingSeats]: ['code-reviewer', 'code-reviewer', 'security'],
+        [A.findingCategories]: ['correctness', '', 'security']
+      },
+      'event',
+      r1.spanId
+    )
+    const again = event(
+      E.reviewVerdicts,
+      150,
+      {
+        [A.seats]: ['code-reviewer'],
+        [A.verdicts]: ['approve'],
+        [A.findingSeverities]: [],
+        [A.findingSeats]: []
+      },
+      'event',
+      r1.spanId
+    )
+    // The code-reviewer's findings are replaced by its later verdict; only the security finding is counted.
+    const replaced = summarizeRun([...baseRun(), r1, both, again])?.roundSummaries[0]
+    expect(replaced?.findingCategories).toEqual({ known: true, value: ['security'] })
+    const kept = summarizeRun([...baseRun(), r1, both])?.roundSummaries[0]
+    expect(kept?.findingCategories).toEqual({ known: true, value: ['correctness', 'unknown', 'security'] })
+    const none = event(
+      E.reviewVerdicts,
+      120,
+      { [A.seats]: ['security'], [A.verdicts]: ['approve'] },
+      'event',
+      r1.spanId
+    )
+    expect(summarizeRun([...baseRun(), r1, none])?.roundSummaries[0]?.findingCategories?.known).toBe(false)
+  })
+
   test('a round with nothing recorded reads unknown figure by figure', () => {
     const only = event(E.roundStarted, 110, { [A.roundNumber]: 2 }, 'started')
     const two = summarizeRun([...baseRun(), only])?.roundSummaries[0]
@@ -720,7 +893,7 @@ describe('summarizeRun: checks, phases and the change', () => {
       }
     })
     expect(summary?.failedNames).toEqual({ known: true, value: ['lint'] })
-    expect(summary?.notPassed).toEqual([{ name: 'lint', version: '2', result: 'failed', round: 1 }])
+    expect(summary?.notPassed).toEqual([{ name: 'lint', version: '2', result: 'failed', round: 1, where: null }])
     expect(summary?.checkTimeMs).toEqual({
       known: true,
       value: {

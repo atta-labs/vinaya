@@ -665,7 +665,9 @@
       "tests": [
         "harness/processes/vinaya-strict/tests/lib/dev-review-loop/developer-turn-result.test.ts",
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-helpers.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-helpers.test.ts",
+        "harness/processes/vinaya-strict/tests/round-decisions.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-status.test.ts"
       ],
       "loopSpec": ["The confidence rule"],
       "reason": "Deterministic driver-side validation of the CLI's own structured output; the worker only reports it, and writes no file. Revision 17 section 16.6: the completion output is DeveloperTurnResult, delivered as native structured output and validated by the controller.",
@@ -823,7 +825,11 @@
           "symbol": "routeCompletionEvents"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts",
+        "harness/processes/vinaya-strict/tests/completion.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
+      ],
       "loopSpec": ["No round-end flush"],
       "reason": "The completion claim follows the verified effect, not the decision.",
       "scope": "product"
@@ -861,7 +867,9 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-4.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-7.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-7.test.ts",
+        "harness/processes/vinaya-strict/tests/round-decisions.test.ts",
+        "harness/processes/vinaya-strict/tests/handoff.test.ts"
       ],
       "loopSpec": ["Infrastructure failures and driver-decided pauses"],
       "reason": "Revision 17 section 16.14: retries are class-specific and bounded, and section 16.11 makes a recoverable infrastructure failure an automatic-recovery pause that retries within its bound and resumes by itself. The bound is the guarantee. What the standalone path asks for once the bound is spent, a Principal ruling where section 16.11 asks for an Operator-remediation pause with no ruling, is the defect recorded on INV-084 (DEF-52).",
@@ -948,7 +956,9 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-3.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/developer-session.test.ts",
+        "harness/processes/vinaya-strict/tests/developer-prompt.test.ts"
       ],
       "loopSpec": ["Rounds"],
       "reason": "Revision 17 section 16.1, promise 8: feedback returns to the same developer session when revision is allowed; section 16.6 rebuilds authoritative state from control records, and the driver holds the session id.",
@@ -990,7 +1000,8 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-helpers.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-helpers.test.ts",
+        "harness/processes/vinaya-strict/tests/developer-prompt.test.ts"
       ],
       "loopSpec": ["The Documentation read-gate"],
       "reason": "Revision 17 section 16.6: later rounds receive a delta packet.",
@@ -1030,7 +1041,8 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-publication.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/developer-dev-tools-context.test.ts"
       ],
       "loopSpec": ["Publishing each Developer turn (both agents, only through the driver-run tools)"],
       "reason": "Pure driver-side gate inside the publish_changes tool, before the commit effect.",
@@ -1072,7 +1084,9 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-publication.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/live-developer-context.test.ts",
+        "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts"
       ],
       "loopSpec": ["Publishing each Developer turn (both agents, only through the driver-run tools)"],
       "reason": "Deterministic precondition check outside the worker. Revision 17 section 16.12: publication never refuses a path beyond the Surface; the controller rebuilds the beyond-Surface record from the branch on every body write and every landed push, replacing any record an agent wrote, and reviewers judge it from the staged pull-request body (INV-068).",
@@ -1153,7 +1167,10 @@
           "symbol": "defaultPushTaskBranch"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/live-developer-context.test.ts"
+      ],
       "loopSpec": ["Publishing each Developer turn (both agents, only through the driver-run tools)"],
       "reason": "Revision 17 section 16.12: effects are authorized, keyed and reconciled.",
       "scope": "product"
@@ -1171,7 +1188,10 @@
           "symbol": "commitAndPushPrompt"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/live-developer-context.test.ts"
+      ],
       "loopSpec": ["Publishing each Developer turn (both agents, only through the driver-run tools)"],
       "reason": "Driver-side and deterministic.",
       "scope": "product"
@@ -1189,7 +1209,10 @@
           "symbol": "publishDeveloperTurn"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/live-developer-context.test.ts"
+      ],
       "loopSpec": ["Publishing each Developer turn (both agents, only through the driver-run tools)"],
       "reason": "Promised no-op publication.",
       "scope": "product"
@@ -1225,7 +1248,11 @@
           "symbol": "publishDeveloperTurn"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/live-developer-context.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
+      ],
       "loopSpec": ["Publishing each Developer turn (both agents, only through the driver-run tools)"],
       "reason": "Publishing is the tool's own idempotent effect; the driver reconciles from the forge, never from a record.",
       "scope": "product"
@@ -1267,7 +1294,9 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-6.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-6.test.ts",
+        "harness/processes/vinaya-strict/tests/forge-gates.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
       ],
       "loopSpec": ["A conflicting head is sent back to the developer, never to a reviewer"],
       "reason": "A forge fact read by the driver.",
@@ -1484,7 +1513,12 @@
           "symbol": "dispatchReviewer"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-2.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-2.test.ts",
+        "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts",
+        "harness/processes/vinaya-strict/tests/run-flow.test.ts",
+        "packages/vinaya-engine/src/executor/graph-builder.test.ts"
+      ],
       "loopSpec": ["Rounds", "Infrastructure failures and driver-decided pauses"],
       "reason": "Revision 17 section 16.5: parallel code and security reviewer fan-out and join, a target runtime capability.",
       "scope": "product"
@@ -1588,7 +1622,11 @@
           "symbol": "buildVerdictFromReview"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
+      ],
       "loopSpec": ["Finding identities are the controller's"],
       "reason": "Finding identity is the controller's, never the reviewer's; no review is resent for it.",
       "scope": "product"
@@ -1646,7 +1684,8 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-dispatch.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-2.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-2.test.ts",
+        "harness/processes/vinaya-strict/tests/round-decisions.test.ts"
       ],
       "loopSpec": ["The review-input manifest and its equivalence"],
       "reason": "Revision 17 section 16.9: review evidence is bound to head, brief, objectives, ruling and policy.",
@@ -1665,7 +1704,12 @@
           "symbol": "devReviewLoop"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-6.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-6.test.ts",
+        "harness/processes/vinaya-strict/tests/round-decisions.test.ts",
+        "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
+      ],
       "loopSpec": ["Objectives changed mid-round", "Ruling posted mid-round"],
       "reason": "Stale evidence never becomes a verdict.",
       "scope": "product"
@@ -1935,7 +1979,10 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-7.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts",
+        "harness/processes/vinaya-strict/tests/handoff.test.ts",
+        "harness/processes/vinaya-strict/tests/run-engine.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
       ],
       "loopSpec": ["Pause and `--resume`"],
       "reason": "Revision 17 sections 16.4 and 16.11: a pause is a durable, nonterminal interrupt whose record is written before anything is reported; the run leaves it when the pause is resolved.",
@@ -1975,7 +2022,10 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/pause-resume.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-8.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-8.test.ts",
+        "harness/processes/vinaya-strict/tests/handoff.test.ts",
+        "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts",
+        "harness/processes/vinaya-strict/integration/effects/executor.test.ts"
       ],
       "loopSpec": ["Pause and `--resume`"],
       "reason": "Idempotent, reconciled effect. The detail is sanitized before it is posted (revision 17 section 16.13: sensitive content is redacted before emission).",
@@ -1996,7 +2046,8 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-7.test.ts",
-        "harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts"
+        "harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts",
+        "harness/processes/vinaya-strict/tests/resume.test.ts"
       ],
       "loopSpec": ["Pause and `--resume`", "The command"],
       "reason": "Deterministic checks against the pause record and the forge PR body.",
@@ -2057,7 +2108,10 @@
           "symbol": "devReviewLoop"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-8.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-8.test.ts",
+        "harness/processes/vinaya-strict/tests/resume.test.ts"
+      ],
       "loopSpec": ["Pause and `--resume`"],
       "reason": "Deterministic lock and concluded checks; never reads the Log.",
       "scope": "product"
@@ -2134,7 +2188,8 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/pause-resume.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-3.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-3.test.ts",
+        "harness/processes/vinaya-strict/tests/handoff.test.ts"
       ],
       "loopSpec": ["Escalation, resolution, and `--cancel`"],
       "reason": "Control record first, telemetry after. Revision 17 section 16.4: the running-to-paused transition enters a durable nonterminal interrupt, and the paused run's control state changes again when it resumes.",
@@ -2178,7 +2233,9 @@
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/pause-resume.test.ts",
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-8.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
+        "harness/processes/vinaya-strict/tests/resume.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
       ],
       "loopSpec": ["Escalation, resolution, and `--cancel`"],
       "reason": "Single consumption enforced at the storage layer.",
@@ -2194,7 +2251,7 @@
       "sources": [
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/cancel.ts",
-          "symbol": "cancelDevReviewLoop"
+          "symbol": "cancelPausedTask"
         },
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts",
@@ -2204,7 +2261,9 @@
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/pause-resume.test.ts",
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-3.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-3.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/cancel.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
       ],
       "loopSpec": ["Escalation, resolution, and `--cancel`", "Resumed/cancelled are now logged too"],
       "reason": "Revision 17 sections 16.5 and 16.12: resume never assumes a timed-out commit failed; an unacknowledged effect is uncertain and is reconciled.",
@@ -2223,7 +2282,11 @@
           "symbol": "runDriverLoop"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-10.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-10.test.ts",
+        "harness/processes/vinaya-strict/tests/resume.test.ts",
+        "harness/processes/vinaya-strict/tests/run-lifecycle.test.ts"
+      ],
       "loopSpec": ["The driver never ends on a pause"],
       "reason": "Revision 17 section 16.2: interrupts and continuation are runtime capabilities. Cutover gate 16 (section 16.18) requires the Engine path to resume through Vinaya Engine's public start and resume operations with Vinaya's injected executor, so this self-driven watcher is the oracle for the behavior, not the mechanism the Engine path keeps.",
       "scope": "product"
@@ -2290,7 +2353,12 @@
           "symbol": "persistLoopState"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-4.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-4.test.ts",
+        "harness/processes/vinaya-strict/tests/run-lifecycle.test.ts",
+        "harness/processes/vinaya-strict/tests/resume.test.ts",
+        "harness/kernel/connectors/checkpoint/control-store/local.test.ts"
+      ],
       "loopSpec": ["The loop's own recovery record"],
       "reason": "Revision 17 section 16.4: checkpoint and control state is authoritative for continuation.",
       "scope": "product"
@@ -2306,9 +2374,16 @@
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-state.ts",
           "symbol": "persistCurrentLoopState"
+        },
+        {
+          "path": "harness/processes/vinaya-strict/bin/run-engine.ts",
+          "symbol": "V2_NODE_STAGES"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/takeover-phase.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/takeover-phase.test.ts",
+        "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts"
+      ],
       "loopSpec": ["The loop's own recovery record"],
       "reason": "Status never reads an earlier run's pause under a live driver.",
       "scope": "product"
@@ -2380,8 +2455,13 @@
     },
     {
       "id": "INV-098",
-      "behavior": "The command builds one LoopInput and makes exactly one call into devReviewLoop or cancelDevReviewLoop, exiting non-zero on a pause.",
-      "classification": "product-guarantee",
+      "behavior": "The command builds one LoopInput and makes exactly one call into devReviewLoop or cancelPausedTask, exiting non-zero on a pause.",
+      "classification": "implementation-accident",
+      "retired": {
+        "classification": "product-guarantee",
+        "scope": "product",
+        "reason": "It describes the original loop's own command, which only the original loop has: a task runs only on the Engine, whose start, resume and cancel are the run-control operations the Operator and the command line share, so nothing on the Engine path keeps this behaviour to prove."
+      },
       "owner": "operator-control",
       "authority": "pure-policy",
       "scenarios": ["operator-intervention"],
@@ -2394,7 +2474,7 @@
       "tests": ["harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts"],
       "loopSpec": ["The command"],
       "reason": "Revision 17 section 16.11: Operator and CLI surfaces are transports over the same run-control operations, not separate implementations.",
-      "scope": "product"
+      "scope": "implementation"
     },
     {
       "id": "INV-099",
@@ -2419,7 +2499,9 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-6.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-6.test.ts",
+        "harness/processes/vinaya-strict/tests/flow-compiles.test.ts",
+        "harness/processes/vinaya-strict/tests/run-flow.test.ts"
       ],
       "loopSpec": ["Rounds"],
       "reason": "Revision 17 section 16.5 graph; the order is the oracle's legal transition sequence. Cutover gate 16 (section 16.18) requires the Engine path to run it through Vinaya Engine's public start and resume, never as a graph driven outside the public run-control boundary.",
@@ -2444,7 +2526,10 @@
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-4.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-4.test.ts",
+        "harness/processes/vinaya-strict/tests/round-assessment.test.ts",
+        "harness/processes/vinaya-strict/tests/run-flow.test.ts",
+        "harness/processes/vinaya-strict/tests/round-decisions.test.ts"
       ],
       "loopSpec": ["Rounds"],
       "reason": "Revision 17 sections 16.2 and 16.5: legal transitions are selected by deterministic code, and an agent node returns a typed observation, never the next node name.",
@@ -2486,7 +2571,10 @@
           "symbol": "checkPremiseAtHead"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/forge-gates.test.ts"
+      ],
       "loopSpec": ["Rounds"],
       "reason": "A deterministic re-check of the frozen input against the head.",
       "scope": "product"
@@ -2504,7 +2592,11 @@
           "symbol": "reviewPolicyForLoop"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/policy-integration.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/policy-integration.test.ts",
+        "harness/processes/vinaya-strict/tests/prepare-run.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
+      ],
       "loopSpec": ["Which severities block is repository policy"],
       "reason": "Revision 17 section 16.10: the policy digest is pinned into the run and the verdict.",
       "scope": "product"
@@ -2522,7 +2614,11 @@
           "symbol": "defaultSweepTasksAtStart"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
+        "harness/processes/vinaya-strict/tests/run-engine.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-sweep.test.ts"
+      ],
       "loopSpec": ["The sweep, at the start of every run (non-blocking and narrated as it runs)"],
       "reason": "Promised housekeeping; non-blocking and fail-open.",
       "scope": "implementation"
@@ -2576,7 +2672,12 @@
     {
       "id": "INV-107",
       "behavior": "A default-branch move touching driver-owned paths fast-forwards and re-execs the driver as --task (never --resume) with the lock handed over; a failed pull or spawn pauses stale_driver.",
-      "classification": "product-guarantee",
+      "classification": "implementation-accident",
+      "retired": {
+        "classification": "product-guarantee",
+        "scope": "implementation",
+        "reason": "It describes the original loop's restart onto new source, and the register already limited it to that loop: the Engine path pins the process version in its pinned inputs instead, so nothing on the Engine path keeps this behaviour to prove."
+      },
       "owner": "standalone-only",
       "authority": "control-state",
       "scenarios": ["restart"],
@@ -2631,7 +2732,9 @@
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts",
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-4.test.ts",
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/repository-structure.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-helpers.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-helpers.test.ts",
+        "harness/processes/vinaya-strict/tests/handoff.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
       ],
       "loopSpec": ["No round-end flush"],
       "reason": "Revision 17 section 16.14: failures are typed outcomes. The infrastructure pause it becomes is section 16.11's automatic-recovery pause, retried within its bound.",
@@ -2672,7 +2775,10 @@
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts",
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts",
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-helpers.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-helpers.test.ts",
+        "harness/processes/vinaya-strict/tests/run-engine.test.ts",
+        "harness/processes/vinaya-strict/tests/run-lifecycle.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
       ],
       "loopSpec": ["No round-end flush"],
       "reason": "Revision 17 sections 16.4 and 16.13: the Log is fail-open telemetry that observes and never decides.",
@@ -2828,7 +2934,10 @@
           "symbol": "cleanupAllReviewerIsolationArtifacts"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-2.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-2.test.ts",
+        "harness/processes/vinaya-strict/tests/prepare-run.test.ts"
+      ],
       "loopSpec": ["Where the driver's own files live"],
       "reason": "Deterministic driver housekeeping; a reviewer never inherits a crashed run's candidate.",
       "scope": "product"
@@ -2868,7 +2977,10 @@
           "symbol": "buildDeveloperDevToolContext"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-5.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/live-developer-context.test.ts"
+      ],
       "loopSpec": ["The command"],
       "reason": "The publication boundary is now explicit in the specification and exercised for later pushes, current protected changes and post-commit discovery. Revision 17 section 16.12: protected paths remain refused unless the frozen scope names them.",
       "scope": "product"
@@ -2916,7 +3028,11 @@
           "symbol": "snapshotTurnConfinement / checkTurnConfinement / developerScanTexts"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/loops/dev-review/standalone/after-turn-attribution.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/loops/dev-review/standalone/after-turn-attribution.test.ts",
+        "harness/processes/vinaya-strict/tests/run-engine.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/live-developer-context.test.ts"
+      ],
       "loopSpec": [],
       "reason": "Shipped: the after-turn check separates the driver tools' writes from the worker's. Evidence: the Developer was told it had edited records the driver's own tools had written during its turn. Revision 17 section 16.17, Outcome C: every capability handler carries authoritative actor attribution. Reclassified from `guarantee` to `product-guarantee`: the controller enforces it outside the worker and a test is its oracle, which is what `product-guarantee` means."
     },
@@ -2934,7 +3050,9 @@
         }
       ],
       "tests": [
-        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/refused-publication-wait.test.ts"
+        "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/refused-publication-wait.test.ts",
+        "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts",
+        "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts"
       ],
       "loopSpec": [],
       "reason": "Shipped: a refused publication goes straight back to the Developer. Evidence: a round idled for the whole push wait after a refusal that already named its reason. Revision 17 section 16.8: a structured refusal is a tool outcome the agent acts on. Reclassified from `guarantee` to `product-guarantee`: the controller enforces it outside the worker and a test is its oracle, which is what `product-guarantee` means."
@@ -2994,7 +3112,12 @@
           "symbol": "readFailedCheckLogs"
         }
       ],
-      "tests": ["harness/processes/vinaya-strict/loops/dev-review/developer-ci-failure-detail.test.ts"],
+      "tests": [
+        "harness/processes/vinaya-strict/loops/dev-review/developer-ci-failure-detail.test.ts",
+        "harness/processes/vinaya-strict/tests/run-engine.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/pr-facts.test.ts",
+        "harness/processes/vinaya-strict/tests/lib/task-tools/handlers.test.ts"
+      ],
       "loopSpec": [],
       "reason": "Shipped: red-CI retries and the pull-request read carry failed log tails. Evidence: a red-CI retry gave the Developer a check name and no output. Revision 17 section 16.15: the tail is controller-composed model context, so it is sanitized and redacted before it crosses, and no controller-held secret enters it. Reclassified from `guarantee` to `product-guarantee`: the controller enforces it outside the worker and a test is its oracle, which is what `product-guarantee` means."
     },

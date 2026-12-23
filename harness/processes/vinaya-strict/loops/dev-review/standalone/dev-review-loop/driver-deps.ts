@@ -458,7 +458,7 @@ export type LoopDeps = {
    */
   pushTaskBranchWithLease: (
     input: Parameters<LoopDeps['pushTaskBranch']>[0] & { expectedRemoteHead: string }
-  ) => { ok: true } | { ok: false; refusal: string; hook: boolean; lease: boolean }
+  ) => { ok: true } | { ok: false; refusal: string; hook: boolean; lease: boolean; outage?: boolean }
   /** O1/O2: the worktree's own diff text since `base`, for the after-turn credential scan. `null` when unreadable. */
   gitWorktreeDiffText: (worktreePath: string, base: string) => string | null
   /** Builds this repository's vendored CLI before the driver's commit when its ignored bin is absent; ordinary adopters are a no-op. */
@@ -495,7 +495,7 @@ export type LoopDeps = {
     agent: AgentVendor
     repo: { owner: string; repo: string } | null
     worktreePath: string
-  }) => { ok: true } | { ok: false; refusal: string; hook: boolean }
+  }) => { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean }
   /**
    * O3: opens the pull request through the Broker's governed `pr-open`
    * operation, authenticated the same way as `pushTaskBranch`, with `body` as

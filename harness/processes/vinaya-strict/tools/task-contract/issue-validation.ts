@@ -36,6 +36,7 @@ import { REGION_PREFIX_CURRENT, REGION_PREFIXES } from '../legacy-markers'
 import { checkTestPlan, extractFencedBlocks } from './brief-validation'
 import { type ClaimBinding, type ClaimVoice, evaluateClaimBindings } from '../doc-claim'
 import { DOC_OWNERS_PATH, isUrlPointer, parseDocOwners, pointerToPath } from '../doc-owners'
+import { globToRegex } from '@harness/kernel/gates/glob-to-regex'
 import { globsOverlap } from './derive-section7'
 import { DOCTRINE_PATH_PATTERN_SOURCE } from '../doctrine/doctrine-map'
 import { objectivesOf, objectivesVersion } from './objectives'
@@ -2291,6 +2292,42 @@ export function checkSurfaceExcludesBoundDoc(body: string, docOwnersContent: str
     )
   }
   return { status: errors.length > 0 ? 'fail' : 'pass', errors }
+}
+
+/**
+ * **A `Doc-ack` instruction needs a pointer outside the repository.** The
+ * doc-coverage check (`evaluateC5`, `doc-owners.ts`) accepts a `Doc-ack:` line
+ * only for a binding whose pointer is a URL; a pointer to a document in the
+ * repository is satisfied only by changing that document. An Issue that
+ * mentions `Doc-ack` while every binding its Boundary's pinned files fire
+ * points inside the repository, with at least one such binding, therefore sends
+ * the Developer to a clearance the check refuses. The pinned files come from
+ * `boundaryPinnedFiles` and are matched to binding globs with `globToRegex`,
+ * the matcher `evaluateC5` uses; Surface globs are never matched.
+ *
+ * Dormant when the manifest is absent, the Issue never mentions `Doc-ack`,
+ * no pinned file fires a binding, or any fired binding points at a URL.
+ */
+export function checkDocAckNeedsExternalPointer(body: string, docOwnersContent: string | null): IssueSectionResult {
+  if (docOwnersContent === null) return { status: 'pass', errors: [] }
+  if (!/Doc-ack/.test(body)) return { status: 'pass', errors: [] }
+
+  const { bindings } = parseDocOwners(docOwnersContent)
+  if (bindings.length === 0) return { status: 'pass', errors: [] }
+
+  const pinned = [...new Set(boundaryPinnedFiles(body))]
+  const fired: { file: string; binding: (typeof bindings)[number] }[] = []
+  for (const binding of bindings) {
+    const re = globToRegex(binding.glob)
+    for (const file of pinned) if (re.test(file)) fired.push({ file, binding })
+  }
+  if (fired.length === 0 || fired.some((f) => isUrlPointer(f.binding.pointer))) return { status: 'pass', errors: [] }
+
+  const errors = fired.map(
+    ({ file, binding }) =>
+      `issue-validation Doc-ack: the Issue mentions \`Doc-ack\`, but pinned file \`${file}\` matches ${DOC_OWNERS_PATH}:${binding.lineNum} (glob \`${binding.glob}\` → ${binding.pointer}), a document inside the repository. A \`Doc-ack:\` line acknowledges only a document outside the repository; this pointer is satisfied only by changing ${pointerToPath(binding.pointer)}.`
+  )
+  return { status: 'fail', errors }
 }
 
 /** One open task Issue, reduced to what the conflict-completeness warning needs. */

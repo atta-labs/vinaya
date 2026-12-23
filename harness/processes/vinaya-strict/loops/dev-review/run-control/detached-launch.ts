@@ -14,7 +14,7 @@
 
 import { cliEntryPath } from '@harness/workflow/tools/cli-entry.js'
 import { type ChildProcess, spawn, type StdioOptions } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { closeSync, fstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
 import { isDriverPidAlive, readDriverLock } from '../standalone/dev-review-loop/pause-resume.js'
 
 /** Starts `program` detached, in its own process group, with `stdio` as given. The caller closes any descriptor it opened for `stdio` once this returns. */
@@ -45,9 +45,35 @@ export type LaunchResult =
   | { status: 'starting'; pid: number | null }
   | { status: 'exited'; error: Error }
 
-export function readCapturedStderr(path: string): string {
+/** The size of a captured stderr file now, or zero when it does not exist: the offset a launch notes before it starts. */
+export function capturedStderrSize(path: string): number {
   try {
-    const raw = readFileSync(path, 'utf8').trim()
+    return statSync(path).size
+  } catch {
+    return 0
+  }
+}
+
+function readFrom(path: string, offset: number): string {
+  const fd = openSync(path, 'r')
+  try {
+    const size = fstatSync(fd).size
+    if (size <= offset) return ''
+    const buffer = Buffer.alloc(size - offset)
+    const read = readSync(fd, buffer, 0, buffer.length, offset)
+    return buffer.subarray(0, read).toString('utf8')
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * The captured stderr text as a message suffix. With `fromOffset`, only what the file gained from that byte on:
+ * the output of the one launch that noted the offset before it started, never an earlier launch's. Without it, the whole file.
+ */
+export function readCapturedStderr(path: string, fromOffset = 0): string {
+  try {
+    const raw = (fromOffset > 0 ? readFrom(path, fromOffset) : readFileSync(path, 'utf8')).trim()
     return raw ? ` — captured stderr:\n${raw}` : ''
   } catch {
     return ''
@@ -72,7 +98,8 @@ export function waitForLiveDriver(
   task: number,
   stderrPath: string,
   timeoutMs: number,
-  pollMs: number
+  pollMs: number,
+  stderrOffset = 0
 ): Promise<LaunchResult> {
   return new Promise((resolve) => {
     let settled = false
@@ -93,7 +120,7 @@ export function waitForLiveDriver(
       settled = true
       clearInterval(poll)
       clearTimeout(timer)
-      resolve({ status: 'exited', error: new Error(`${reason}${readCapturedStderr(stderrPath)}`) })
+      resolve({ status: 'exited', error: new Error(`${reason}${readCapturedStderr(stderrPath, stderrOffset)}`) })
     }
     child.on('error', (err) => finishDead(`spawn failed: ${err instanceof Error ? err.message : String(err)}`))
     child.on('exit', (code, signal) =>

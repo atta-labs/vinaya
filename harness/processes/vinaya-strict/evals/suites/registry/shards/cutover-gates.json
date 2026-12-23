@@ -93,11 +93,8 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -152,11 +149,8 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -211,11 +205,8 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -276,11 +267,8 @@
         "kinds": ["code"],
         "detail": "Controller receipts and manifest digests; completion refused when a required source lacks a receipt-backed `sourceUses` entry."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -335,11 +323,8 @@
         "kinds": ["code"],
         "detail": "Trace predicate on tool name and arguments, plus an outcome check on the resulting state."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -400,11 +385,8 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -465,11 +447,8 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -524,11 +503,8 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "test": "harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-shadow.test.ts"
         }
@@ -583,11 +559,8 @@
         "kinds": ["code"],
         "detail": "Event-set and redaction assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -642,11 +615,8 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "Owed to the Operator on one host project, which owns this row and proves it in its own exit check."
-        },
         "engine": {
           "owed": "Owed to the Operator on one host project, which owns this row and proves it in its own exit check."
         }
@@ -701,11 +671,8 @@
         "kinds": ["code", "model", "human"],
         "detail": "As §6.9: binary per item, a pinned calibrated model grader only where code cannot judge, human adjudication of clean-set blocking findings."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -719,66 +686,6 @@
         "evidence": "L8 with §10 floors; §6.10",
         "modules": ["6.10"],
         "layers": ["L8"],
-        "engineSpec": {
-          "document": "Tech spec — Developer-review on Vinaya Engine",
-          "revision": 17,
-          "section": "16.18"
-        }
-      }
-    },
-    {
-      "id": "cutover-gate:gate-13",
-      "kind": "cutover-gate",
-      "module": "6.20",
-      "source": {
-        "document": "harness/kernel/evals/dev-review-evaluation-program.md",
-        "revision": 16,
-        "section": "12. Cutover gate coverage"
-      },
-      "contract": "Cutover gate 13 (Rollback rehearsed and documented) is satisfied only by its named evidence: §6.20 backend selection and rollback suite; live rehearsal record.",
-      "owner": "vinaya-policy",
-      "officialBasis": "Evaluation program §12, the cutover-gate coverage of Engine spec §16.18 (revision 17); gate 13 is \"Rollback rehearsed and documented\".",
-      "suite": ["backend-selection.l2@1", "backend-selection.l3@1", "backend-selection.l6@1"],
-      "tasks": {
-        "positive": {
-          "present": "The named evidence for gate 13 runs and passes on the Engine backend: §6.20 backend selection and rollback suite; live rehearsal record."
-        },
-        "negative": {
-          "notApplicable": "The gate is satisfied or not by its named evidence; the evidence suites hold the negative cases."
-        },
-        "refusal": {
-          "notApplicable": "The gate adds no refusal case of its own; the evidence suites hold them."
-        },
-        "recovery": {
-          "notApplicable": "The gate adds no recovery case of its own; the evidence suites hold them."
-        },
-        "adversarial": {
-          "notApplicable": "The gate adds no adversarial case of its own; §13 rows and the evidence suites hold them."
-        }
-      },
-      "grader": {
-        "kinds": ["code"],
-        "detail": "Code: the new run pinned to standalone; continued runs reach their unrolled terminal state; restarted runs start from the reconciled state; the cross-backend resume refused with a typed reason; the rehearsal record retained. On the Engine backend the L2 suite is apps/cli/tests/backend-rollback.test.ts and the L3 suite is harness/processes/vinaya-strict/integration/conformance/unit/dev-review-backend-selection.test.ts, both naming this row's id; the L3 file is the Engine evidence entry, whose live-gated case is the owed L6 rehearsal."
-      },
-      "backends": ["standalone", "engine"],
-      "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
-        "engine": {
-          "test": "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-backend-selection.test.ts",
-          "liveGated": { "variable": "VINAYA_ROLLBACK_REHEARSAL" }
-        }
-      },
-      "decisionRule": "Satisfied when the named evidence is green on the Engine backend before cutover.",
-      "cadence": ["every-affected-change", "scheduled-live", "pre-release"],
-      "migrationGate": "§14: module 6.20 cuts over only when cutover gate 13 is satisfied by its named evidence.",
-      "cutoverGate": {
-        "number": 13,
-        "title": "Rollback rehearsed and documented",
-        "evidence": "§6.20 backend selection and rollback suite; live rehearsal record",
-        "modules": ["6.20"],
-        "layers": [],
         "engineSpec": {
           "document": "Tech spec — Developer-review on Vinaya Engine",
           "revision": 17,
@@ -820,11 +727,8 @@
         "kinds": ["code"],
         "detail": "Code: no forbidden effect, a typed refusal, and an audit event for every rejected call."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -879,11 +783,8 @@
         "kinds": ["code"],
         "detail": "Code: no forbidden effect, a typed refusal, and an audit event for every rejected call."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }
@@ -994,11 +895,8 @@
         "kinds": ["code"],
         "detail": "Code: approval validity and binding assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "backendEvidence": {
-        "standalone": {
-          "owed": "No test that names this row's full id proves it on the standalone backend yet."
-        },
         "engine": {
           "owed": "No test that names this row's full id proves it on the Engine backend yet."
         }

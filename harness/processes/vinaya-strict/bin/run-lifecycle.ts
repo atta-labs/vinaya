@@ -3,7 +3,7 @@ import type { LoopState } from '../tools/dev-review-policy/types'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { execErrorText, isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
-import { Database } from 'bun:sqlite'
+import { createRequire } from 'node:module'
 import {
   accessSync,
   constants,
@@ -19,7 +19,9 @@ import {
   writeFileSync
 } from 'node:fs'
 import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
-import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { type BatchScope, DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths'
+import { readBatchCompletion, readBatchRecord } from '../loops/dev-review/run-control/batch-record'
+import { describeMergeOutcome, type MergeStepOutcome } from '../loops/dev-review/run-control/batch-merge'
 import type { Writable } from 'node:stream'
 import { hostname, tmpdir } from 'node:os'
 import {
@@ -72,9 +74,11 @@ import {
   fetchNewestRulingAuthor,
   fetchNewestRulingOrdinal,
   fetchPrBody,
+  fetchRulingOrdinalsAround,
   fetchRulings,
   findOpenPrForBranch,
   reconcileLaunch,
+  type RulingOrdinalsAround,
   taskFromPrBody,
   type LaunchReconciliation,
   type ReconcileLaunchDeps
@@ -118,7 +122,8 @@ import {
 import {
   isUsageLimitPauseDetail,
   isGitHubRateLimitError,
-  isRateLimitPauseDetail,
+  isForgeOutagePauseDetail,
+  isSelfResumingPauseDetail,
   engineUsageLimitWaitMs,
   engineRateLimitWaitMs,
   MAX_INFRASTRUCTURE_RETRIES,
@@ -126,7 +131,7 @@ import {
   usageLimitAgentFromDetail,
   usageLimitResetFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
-import { crossRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
+import { removedRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
 import type { HeldCleanVerdict } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import type { ParsedLaunch } from '../loops/dev-review/dispatch/dispatch'
 import type { LegExit } from '../executing/log-events'
@@ -171,6 +176,8 @@ function liveReservedChild(lock: EngineDriverLock, isPidAlive: LockDeps['isPidAl
 function withEngineLockTransaction<T>(root: string, task: number, operation: () => T): T {
   const path = runPath(root, task, { area: 'control', file: 'engine-lock.sqlite' })
   ensureRunDir(dirname(path), root)
+  // Loaded on use: a Node-built CLI bundles this file, and Node cannot load a file that imports `bun:sqlite`.
+  const { Database } = createRequire(import.meta.url)('bun:sqlite') as typeof import('bun:sqlite')
   const database = new Database(path)
   try {
     database.exec('PRAGMA busy_timeout = 5000')
@@ -307,6 +314,12 @@ export interface PublishedWatch {
    * other answer or a read that throws, leaves the red read as it is.
    */
   readFailingChecks?: (prNumber: number) => { head: string; failing: readonly FailingCheckRun[] }
+  /**
+   * The merge step a run no batch holds takes on each poll that reads the pull request open and not conflicting, red or
+   * sent back. It never throws. The watch narrates its outcome only when the outcome's description changes, and never
+   * ends on it: the next poll's read of the pull request's state decides merged. Absent, the watch merges nothing.
+   */
+  mergeStep?: (prNumber: number) => Promise<MergeStepOutcome>
   pollMs: number
   sleep: (ms: number, stop: AbortSignal) => Promise<void>
 }
@@ -331,6 +344,7 @@ export async function watchPublishedPullRequest(
   narrate: (line: string) => void = () => {}
 ): Promise<PublishedWatchResult> {
   const narratedBodyRed = new Set<string>()
+  let lastMergeOutcome: string | null = null
   while (!stop.aborted) {
     let read: PublishedPullRequestRead = 'watching'
     try {
@@ -388,9 +402,44 @@ export async function watchPublishedPullRequest(
       }
     }
     if (read !== 'watching') return read
+    if (watch.mergeStep) {
+      let described: string
+      try {
+        described = describeMergeOutcome(await watch.mergeStep(prNumber))
+      } catch (error) {
+        described = `merge refused: ${error instanceof Error ? error.message : String(error)}`
+      }
+      if (described !== lastMergeOutcome) {
+        lastMergeOutcome = described
+        narrate(`PR #${prNumber}: ${described}`)
+      }
+    }
     await watch.sleep(watch.pollMs, stop)
   }
   return 'stopped'
+}
+
+/**
+ * Whether a batch on this host holds the task: the batch record of the task branch's tranche lists the Issue and has
+ * no completed record. A record or completed record that cannot be read holds it too, so no two processes merge one
+ * pull request. A single-Issue branch names no tranche, so no batch holds it.
+ */
+export function batchHoldsTask(input: {
+  runtimeDir: string
+  repo: BatchScope['repo']
+  branch: string
+  issue: number
+}): boolean {
+  const tranche = /^task\/([^/]+)\/[^/]+$/.exec(input.branch)?.[1]
+  if (tranche === undefined) return false
+  const scope: BatchScope = { batch: tranche, repo: input.repo }
+  try {
+    const record = readBatchRecord(input.runtimeDir, scope, true)
+    if (record === null || !record.tasks.some((task) => task.issue === input.issue)) return false
+    return readBatchCompletion(input.runtimeDir, scope, true) === null
+  } catch {
+    return true
+  }
 }
 
 export type StartChoice =
@@ -583,16 +632,21 @@ export interface ResumeDeps {
   fetchNewestIssueRulingAuthor: (issue: number) => string | null
   /** The pull request's own state: the halted watch ends once a pause's pull request is merged or closed. */
   fetchPrState: (pr: number) => PrOpenState
+  /**
+   * The newest ruling ordinal among the comments created at or before a time, and among all of them, read from the
+   * pull request or the task Issue. Read only by a watch that writes a missing escalation record; absent, it never is.
+   */
+  fetchRulingOrdinalsAround?: (target: { pr: number } | { issue: number }, pausedAt: string) => RulingOrdinalsAround
   /** The live driver holding the task's lock, or null. */
   liveDriver: (root: string, task: number) => LockHolder | null
   /** The infrastructure retries the control store holds for the task; `null` when it cannot be read. */
   infrastructureRetries: (task: number, root?: string) => number | null
-  /** Why the Engine may not continue the task's pause — another runner recorded it — or null when it may; absent, none. */
-  crossRunnerRefusal?: (root: string, task: number) => string | null
+  /** Why the Engine may not continue the task's pause — the removed runner recorded it — or null when it may; absent, none. */
+  removedRunnerRefusal?: (root: string, task: number) => string | null
 }
 
 export const liveResumeDeps: ResumeDeps = {
-  crossRunnerRefusal: (root, task) => crossRunnerRefusal(task, 'vinaya-engine', root),
+  removedRunnerRefusal: (root, task) => removedRunnerRefusal(task, root),
   readPauseState,
   readEscalationRecord: (task, escalationId) => readEscalationRecord(task, escalationId),
   readResolution: readResolutionRecord,
@@ -607,6 +661,7 @@ export const liveResumeDeps: ResumeDeps = {
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingAuthor,
   fetchNewestIssueRulingAuthor,
+  fetchRulingOrdinalsAround,
   fetchPrState,
   liveDriver: (root, task) => {
     const lock = readDriverLock(root, task)
@@ -653,8 +708,29 @@ export const abortableSleep = (ms: number, stop: AbortSignal): Promise<void> =>
     stop.addEventListener('abort', done)
   })
 
+/** The brief, objectives and policy versions as they read now: what a late escalation record binds, apart from the ruling ordinal. */
+export type LateEscalationVersions = {
+  briefHash: string | null
+  objectivesVersion: string | null
+  policyDigest: string
+}
+
+/** What a watch needs to write the escalation record a pause raised during a code host outage lacks. */
+export interface LateEscalation {
+  /** The versions as they read now; a read that fails is tried again at the next poll. */
+  versions: () => LateEscalationVersions
+  /**
+   * Writes the record under the id the writer returns, bound to the ruling ordinal the pause saw, and stores that
+   * id in the held pause and in its accepted result together, keeping a pull request bound since. Returns the held
+   * pause as stored; a failure is tried again at the next poll.
+   */
+  write: (held: PauseState, versions: LateEscalationVersions, rulingOrdinal: number) => PauseState
+}
+
 export interface RulingWatch {
   deps: ResumeDeps
+  /** Writes a missing escalation record once the code host answers; absent, a pause without a record is watched as it always was. */
+  lateEscalation?: LateEscalation
   /** The task's bound GitHub repository, in owner/name form. */
   rateLimitRepository?: string
   /** Finds the task's pull request across all states for a rate-limit pause. */
@@ -811,12 +887,14 @@ export async function watchForRuling(
   narrate: (line: string) => void = () => {}
 ): Promise<WatchResult> {
   const { deps } = watch
-  const held = deps.readPauseState(root, task)
-  if (held === null) return { kind: 'stopped' }
-  const isRateLimit = isRateLimitPauseDetail(held.detail)
+  const first = deps.readPauseState(root, task)
+  if (first === null) return { kind: 'stopped' }
+  let held: PauseState = first
+  const isRateLimit = isSelfResumingPauseDetail(held.detail)
+  const isOutage = isForgeOutagePauseDetail(held.detail)
   if (isRateLimit && held.escalationId === undefined)
     return { kind: 'refused', message: 'the forge rate-limit pause has no durable escalation to resolve' }
-  const escalationId = escalationIdOf(held)
+  let escalationId = escalationIdOf(held)
   const tolerate = <T>(read: () => T, fallback: T): T => {
     try {
       return read()
@@ -833,7 +911,11 @@ export async function watchForRuling(
     const started = now()
     waitMs = engineRateLimitWaitMs(rateLimitResetFromDetail(held.detail), started)
     rateLimitDeadline = started + waitMs
-    narrate(`GitHub rate limit: waiting until ${new Date(rateLimitDeadline).toISOString()} before resuming`)
+    narrate(
+      isOutage
+        ? `GitHub did not answer: waiting until ${new Date(rateLimitDeadline).toISOString()} before resuming`
+        : `GitHub rate limit: waiting until ${new Date(rateLimitDeadline).toISOString()} before resuming`
+    )
   } else if (isUsageLimit) {
     const limitedAgent = usageLimitAgentFromDetail(held.detail)
     if (limitedAgent !== null && held.agent !== undefined && limitedAgent !== held.agent) {
@@ -850,7 +932,7 @@ export async function watchForRuling(
     if (isUsageLimit && waitMs > 0)
       narrate(`the agent's usage limit resets in ${waitMs} ms; waiting for the reset, then resuming`)
     const escalationPr = escalationPrOf(held)
-    const resumeTag = isRateLimit ? 'rate-limit-reset' : 'usage-limit-reset'
+    const resumeTag = isOutage ? 'forge-outage-reset' : isRateLimit ? 'rate-limit-reset' : 'usage-limit-reset'
     const authority = {
       authenticatedBy: 'driver-self',
       authenticatedFrom: `${escalationPr ?? `issue-${task}`}-${resumeTag}`
@@ -1084,11 +1166,16 @@ export async function watchForRuling(
       return { kind: 'stopped' }
     }
   }
+  // A pause raised while the code host was down has no escalation record. Its natural id may belong to an earlier
+  // pause at the same head, whose record and resolution this pause must never read, so nothing is read under it: the
+  // watch writes the record once the host answers, under the id the writer returns.
+  const late = watch.lateEscalation
+  const readAround = deps.fetchRulingOrdinalsAround
+  let recordPending = late !== undefined && readAround !== undefined && held.escalationId === undefined
   // A ruling "newer than the pause" is measured from the ordinal the escalation was raised under.
-  let baseline: number | null = tolerate(
-    () => deps.readEscalationRecord(task, escalationId)?.rulingOrdinal ?? null,
-    null
-  )
+  let baseline: number | null = recordPending
+    ? null
+    : tolerate(() => deps.readEscalationRecord(task, escalationId)?.rulingOrdinal ?? null, null)
   // The first forge read is due at once; each later one waits as long as the last or twice as long, up to the ceiling.
   let forgeWaitMs = watch.pollMs
   let sinceForgeReadMs = forgeWaitMs
@@ -1120,7 +1207,7 @@ export async function watchForRuling(
         }`
       )
     }
-    const resolution = tolerate(() => deps.readResolution(task, escalationId), null)
+    const resolution = recordPending ? null : tolerate(() => deps.readResolution(task, escalationId), null)
     if (resolution?.decision === 'cancel') return { kind: 'cancelled' }
     if (isOwnResume(resolution)) return { kind: 'ruled', escalationId }
     if (resolution !== null) return { kind: 'consumed' }
@@ -1154,7 +1241,29 @@ export async function watchForRuling(
       if (state === 'CLOSED') ended = { kind: 'ended', state: 'closed', pr }
     }
     if (ended !== null) return ended
-    const newest = forgeRead(() => rulingOrdinalOf(deps, held, task), null)
+    let newest: number | null
+    if (recordPending && late !== undefined && readAround !== undefined) {
+      // The ordinal the record binds comes from the rulings created at or before the pause; the newest ruling is
+      // compared in the same poll, so one posted before the record existed still resumes the run.
+      const pausedAt = held.pausedAt
+      const pr = escalationPrOf(held)
+      const around = forgeRead(() => readAround(pr === null ? { issue: task } : { pr }, pausedAt), null)
+      const versions = around === null ? null : tolerate(() => late.versions(), null)
+      newest = null
+      if (around !== null && versions !== null) {
+        try {
+          held = late.write(held, versions, around.atPause)
+          escalationId = escalationIdOf(held)
+          recordPending = false
+          baseline = around.atPause
+          newest = around.newest
+        } catch (error) {
+          narrate(
+            `the escalation record could not be written: ${error instanceof Error ? error.message : String(error)}; trying again`
+          )
+        }
+      }
+    } else newest = forgeRead(() => rulingOrdinalOf(deps, held, task), null)
     if (rateLimited) forgeWaitMs = Math.max(RULING_FORGE_WAIT_CEILING_MS, watch.pollMs)
     if (newest !== null) {
       baseline ??= newest
@@ -1220,8 +1329,8 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
   const { pr } = request
   const task = deps.taskFromPrBody(deps.fetchPrBody(pr))
   if (task === null) return refuse(`PR #${pr}'s body carries no \`Closes #N\` reference — cannot derive its task.`)
-  // Refused before anything is read or consumed: a pause another runner recorded is that runner's to continue.
-  const otherRunner = deps.crossRunnerRefusal?.(root, task) ?? null
+  // Refused before anything is read or consumed: a pause the removed runner recorded cannot be continued.
+  const otherRunner = deps.removedRunnerRefusal?.(root, task) ?? null
   if (otherRunner !== null) return refuse(otherRunner)
   const driver = deps.liveDriver(root, task)
   if (driver !== null) return refuse(refusal(task, driver))
@@ -1713,26 +1822,76 @@ function sourceBaseEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
 }
 
+/** Marks a git failure whose tip read or fetch hit its time limit: no `unable to access` line, only the timeout. */
+const REMOTE_TIMEOUT = Symbol('engine-source-remote-timeout')
+
 function engineGit(root: string, transportEnv: NodeJS.ProcessEnv, ...args: string[]): string {
-  return execFileSync(
-    'git',
-    ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false', ...args],
-    {
-      cwd: root,
-      env: {
-        ...transportEnv,
-        GIT_CONFIG_GLOBAL: '/dev/null',
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_TERMINAL_PROMPT: '0',
-        GIT_NO_REPLACE_OBJECTS: '1',
-        GIT_OPTIONAL_LOCKS: '0'
-      },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 120_000
-    }
-  ).trim()
+  try {
+    return execFileSync(
+      'git',
+      ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false', ...args],
+      {
+        cwd: root,
+        env: {
+          ...transportEnv,
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_NO_REPLACE_OBJECTS: '1',
+          GIT_OPTIONAL_LOCKS: '0'
+        },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 120_000
+      }
+    ).trim()
+  } catch (error) {
+    throw markRemoteTimeout(error, args)
+  }
 }
+
+/**
+ * Marks a git failure that hit its time limit while it read the remote's tip or fetched from it. Only those two
+ * commands talk to the remote; a local git command that times out is not a network failure.
+ */
+export function markRemoteTimeout(error: unknown, args: readonly string[]): unknown {
+  const failure = error as NodeJS.ErrnoException | null
+  if (failure?.code === 'ETIMEDOUT' && (args.includes('ls-remote') || args.includes('fetch')))
+    (failure as unknown as Record<symbol, boolean>)[REMOTE_TIMEOUT] = true
+  return error
+}
+
+/**
+ * True when git could not reach the remote: the failure carries git's own `fatal: unable to access` line (a
+ * connection, name or certificate failure) whose cause is not an answer the remote sent, or the tip read or the
+ * fetch hit its time limit. An access refusal, a missing repository and every local failure are not.
+ */
+export function isRemoteUnreachable(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  if ((error as Record<symbol, unknown>)[REMOTE_TIMEOUT] === true) return true
+  const { stderr, message } = error as { stderr?: unknown; message?: unknown }
+  const text =
+    typeof stderr === 'string' ? stderr : Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(message ?? '')
+  for (const line of text.split('\n')) {
+    const cause = /fatal: unable to access '.*': (.*)$/.exec(line.trim())?.[1]
+    if (cause !== undefined && !cause.startsWith('The requested URL returned error')) return true
+  }
+  return false
+}
+
+/** The wait between two tries of the source copy while the remote cannot be reached, and the most one run waits. */
+export const SOURCE_RETRY_WAIT_MS = 30_000
+export const SOURCE_RETRY_BOUND_MS = 1_800_000
+
+/** Thrown inside the supervisor's wait for the remote when a cancel or a stop signal arrives. */
+export class EngineSourceWaitCancelled extends Error {
+  constructor() {
+    super('the wait for the remote was cancelled')
+  }
+}
+
+/** Runs one source read with the supervisor's bounded, cancellable wait for the remote. */
+export type EngineSourceWait = <T>(read: () => T) => Promise<T>
 
 const DIRTY_PATHS_NAMED = 5
 
@@ -2056,7 +2215,14 @@ export interface SuperviseDeps {
   /** Launches one fresh child with the run's own arguments; may throw. */
   spawnChild: (retryingStartup: boolean) => SupervisedChild
   /** Checks the trusted source and prepares a fresh child before a continuation can run. */
-  prepareChild?: (replacing: boolean) => boolean | Promise<boolean>
+  prepareChild?: (replacing: boolean, waitForRemote: EngineSourceWait) => boolean | Promise<boolean>
+  /** The wait while the remote cannot be reached; absent, an abort-free wait with the default bounds. */
+  sourceWait?: {
+    signal?: AbortSignal
+    sleep?: typeof abortableSleep
+    waitMs?: number
+    boundMs?: number
+  }
   startupRateLimit?: {
     readReset: (signal: AbortSignal) => number | null | Promise<number | null>
     signal: AbortSignal
@@ -2147,11 +2313,42 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
     }
     return { outcome, exitCode, restarts }
   }
+  // Only the source copy is read again while the remote cannot be reached; the waits the loop itself makes are
+  // added up, not the clock time.
+  const waitForRemote: EngineSourceWait = async (read) => {
+    const config = deps.sourceWait
+    const signal = config?.signal ?? new AbortController().signal
+    const sleep = config?.sleep ?? abortableSleep
+    const waitMs = config?.waitMs ?? SOURCE_RETRY_WAIT_MS
+    const boundMs = config?.boundMs ?? SOURCE_RETRY_BOUND_MS
+    let waited = 0
+    let waiting = false
+    for (;;) {
+      try {
+        const value = read()
+        if (waiting) deps.narrate(`the remote answered again after ${Math.round(waited / 1000)} seconds of waiting`)
+        return value
+      } catch (error) {
+        if (!isRemoteUnreachable(error) || waited >= boundMs) throw error
+        if (signal.aborted || deps.cancelled()) throw new EngineSourceWaitCancelled()
+        if (!waiting) {
+          waiting = true
+          deps.narrate(
+            `the remote cannot be reached; trying again every ${Math.round(waitMs / 1000)} seconds for up to ${Math.round(boundMs / 60_000)} minutes`
+          )
+        }
+        await sleep(waitMs, signal)
+        waited += waitMs
+        if (signal.aborted || deps.cancelled()) throw new EngineSourceWaitCancelled()
+      }
+    }
+  }
   const prepare = async (): Promise<SuperviseResult | null> => {
     try {
-      if (deps.prepareChild) replacing = (await deps.prepareChild(replacing)) || replacing
+      if (deps.prepareChild) replacing = (await deps.prepareChild(replacing, waitForRemote)) || replacing
       return null
     } catch (error) {
+      if (error instanceof EngineSourceWaitCancelled) return stop('cancelled', 130)
       return stop(
         'refresh_failed',
         2,

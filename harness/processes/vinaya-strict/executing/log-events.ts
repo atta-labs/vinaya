@@ -149,6 +149,37 @@ function recordedLoopState(steps: RecordedSteps): RecordedLoopState | null {
   return newest?.state ?? null
 }
 
+/** What a Developer tool call's outcome names for the Log: accepted, or refused by a check with an optional reason. */
+export type JudgedOutcome = { ok: true } | { ok: false; check: string; reason?: string }
+
+/**
+ * The `tool_judged` event of one Developer tool call: the round, the tool and the checks that judged it, in the order
+ * they ran. `declared` is the tool's own ordered gate list. An accepted call was judged by every declared gate; a
+ * refused call by the declared gates up to and including the refusing one, or by the refusing check alone when the
+ * tool does not declare it. Names, the round and the reason code only: never the call's input or output.
+ */
+export function toolJudgedEvent(
+  loopId: string,
+  round: number,
+  tool: string,
+  outcome: JudgedOutcome,
+  declared: readonly string[]
+): LogEventInput {
+  const refusedAt = outcome.ok ? -1 : declared.indexOf(outcome.check)
+  const judgedBy = outcome.ok ? declared : refusedAt >= 0 ? declared.slice(0, refusedAt + 1) : [outcome.check]
+  return {
+    kind: 'dev_review_loop',
+    payload: {},
+    loop_id: loopId,
+    event: 'tool_judged',
+    round,
+    tool,
+    judged_by: [...judgedBy],
+    ...(outcome.ok ? {} : { refused_by: outcome.check }),
+    ...(!outcome.ok && outcome.reason !== undefined ? { refusal_reason: outcome.reason } : {})
+  } as unknown as LogEventInput
+}
+
 /** Producers for one run of the Flow, with the state a run builds up across its legs. */
 export function createVinayaLogProducers(
   config: Pick<LoopConfig, 'loopId' | 'task'> & {
@@ -166,6 +197,8 @@ export function createVinayaLogProducers(
 ): LogProducers & { exit: (context: RunEndContext) => LegExit } {
   let round = 1
   let notedCause: PauseCause | undefined
+  // True once a `paused` event was logged since the leg started; decides whether a decided pause is written at the end.
+  let pausedLogged = false
   let restarting = false
   let lastDecision: string | null = null
   let finalHead: string | null = null
@@ -210,6 +243,13 @@ export function createVinayaLogProducers(
       reason_code: reasonCode,
       ...(reasonCode === 'infrastructure' ? { cause: notedCause ?? 'unknown' } : {})
     })
+
+  /** True when a step decided a pause and logged its own `paused` event this leg. */
+  const decidedPauseLogged = (): boolean => lastDecision?.startsWith('pause(') === true && pausedLogged
+
+  /** The reason code of the pause a step decided, read from the decision's name; null when no pause was decided. */
+  const decidedCodeOf = (): string | null =>
+    lastDecision?.startsWith('pause(') === true && lastDecision.endsWith(')') ? lastDecision.slice(6, -1) : null
 
   /**
    * A resumed leg starts its loop and its round again before its first event, as a restarted standalone driver
@@ -263,6 +303,7 @@ export function createVinayaLogProducers(
   const absorbed = (events: readonly DevReviewLoopEventInput[]): LogEventInput[] => {
     const logged: DevReviewLoopEventInput[] = []
     for (const event of events) {
+      if (event.event === 'paused') pausedLogged = true
       if (event.event === 'gate_result_read') finalHead = event.head
       if (event.event === 'round_ended') {
         // The highest round ended, never the number of endings: a ready push that sends the developer back ends the
@@ -333,13 +374,22 @@ export function createVinayaLogProducers(
   }
 
   return {
-    legStarted: ({ resumed, resumedBy, resumedRound }) => {
+    legStarted: ({ resumed, resumedBy, resumedRound, resumedRulingKind }) => {
       lastDecision = null
+      pausedLogged = false
       restarting = resumed
       if (config.flow === 'v2') round = config.reviewRound?.() ?? round
       // One resume per pause: whoever moved the run to this leg is named, in the round the pause was raised in,
       // whether the leg continues the checkpoint or starts a fresh run.
-      if (resumedBy !== undefined) return [loop({ event: 'resumed', round: resumedRound ?? round, by: resumedBy })]
+      if (resumedBy !== undefined)
+        return [
+          loop({
+            event: 'resumed',
+            round: resumedRound ?? round,
+            by: resumedBy,
+            ...(resumedRulingKind === undefined ? {} : { ruling_kind: resumedRulingKind })
+          })
+        ]
       return resumed ? [loop({ event: 'resumed', round, by: 'principal' })] : []
     },
     // The driver's liveness is the timed heartbeat the runner emits and its exit record; no node writes either.
@@ -385,9 +435,10 @@ export function createVinayaLogProducers(
         case 'completed':
           return []
         case 'paused': {
-          // A decided pause already wrote its own `paused`; a pause the handoff raised for an error wrote none.
-          if (lastDecision?.startsWith('pause(')) return []
-          const code = handoffCodeOf(outcome.haltReason)
+          // A decided pause whose step logged its own `paused` is written once; a decided pause whose step logged none
+          // (the ready push, the one CI read) and a pause the handoff raised for an error are written here.
+          if (decidedPauseLogged()) return []
+          const code = decidedCodeOf() ?? handoffCodeOf(outcome.haltReason)
           return code === null ? [paused('halt')] : [paused(code), ...closeJournal()]
         }
         case 'exhausted':
@@ -397,9 +448,10 @@ export function createVinayaLogProducers(
             ...closeJournal()
           ]
         default: {
-          // A decided pause already wrote its own `paused`, `round_ended` and `journal_finalized`; a crash wrote none.
-          if (lastDecision?.startsWith('pause(')) return []
-          return [paused('infrastructure'), ...closeJournal()]
+          // A decided pause whose step logged its own `paused` also wrote its `round_ended` and `journal_finalized`; a
+          // decided pause that logged none is written here by its reason, and a crash wrote none.
+          if (decidedPauseLogged()) return []
+          return [paused(decidedCodeOf() ?? 'infrastructure'), ...closeJournal()]
         }
       }
     },

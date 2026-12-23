@@ -6,26 +6,89 @@
         {
           "type": "object",
           "properties": {
-            "schemaVersion": { "type": "number", "const": 1 },
-            "role": { "type": "string", "const": "security-reviewer" },
-            "headSha": { "type": "string", "minLength": 1 },
-            "manifestDigest": { "type": "string", "minLength": 1 },
-            "summary": { "type": "string", "minLength": 1 },
-            "status": { "type": "string", "const": "completed" },
+            "schemaVersion": {
+              "type": "number",
+              "const": 1
+            },
+            "role": {
+              "type": "string",
+              "const": "security-reviewer"
+            },
+            "headSha": {
+              "type": "string",
+              "minLength": 1
+            },
+            "manifestDigest": {
+              "type": "string",
+              "minLength": 1
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1
+            },
+            "status": {
+              "type": "string",
+              "const": "completed"
+            },
             "findings": {
               "type": "array",
               "items": {
                 "type": "object",
                 "properties": {
-                  "severity": { "type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"] },
-                  "file": { "type": "string" },
-                  "line": {
-                    "anyOf": [{ "type": "integer", "minimum": 1, "maximum": 9007199254740991 }, { "type": "null" }]
+                  "severity": {
+                    "type": "string",
+                    "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
                   },
-                  "description": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
-                  "continues": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "secret-leak",
+                      "crypto-handling",
+                      "auth",
+                      "agent-tooling",
+                      "injection",
+                      "dependency-risk",
+                      "other"
+                    ]
+                  },
+                  "continues": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
                 },
-                "required": ["severity", "file", "line", "description", "continues"],
+                "required": ["severity", "file", "line", "description", "category", "continues"],
                 "additionalProperties": false
               }
             },
@@ -34,9 +97,18 @@
               "items": {
                 "type": "object",
                 "properties": {
-                  "id": { "type": "string", "minLength": 1 },
-                  "status": { "type": "string", "enum": ["MET", "NOT MET"] },
-                  "evidence": { "type": "string", "minLength": 1 }
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": ["MET", "NOT MET"]
+                  },
+                  "evidence": {
+                    "type": "string",
+                    "minLength": 1
+                  }
                 },
                 "required": ["id", "status", "evidence"],
                 "additionalProperties": false
@@ -58,12 +130,30 @@
         {
           "type": "object",
           "properties": {
-            "schemaVersion": { "type": "number", "const": 1 },
-            "role": { "type": "string", "const": "security-reviewer" },
-            "headSha": { "type": "string", "minLength": 1 },
-            "manifestDigest": { "type": "string", "minLength": 1 },
-            "summary": { "type": "string", "minLength": 1 },
-            "status": { "type": "string", "const": "blocked" },
+            "schemaVersion": {
+              "type": "number",
+              "const": 1
+            },
+            "role": {
+              "type": "string",
+              "const": "security-reviewer"
+            },
+            "headSha": {
+              "type": "string",
+              "minLength": 1
+            },
+            "manifestDigest": {
+              "type": "string",
+              "minLength": 1
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1
+            },
+            "status": {
+              "type": "string",
+              "const": "blocked"
+            },
             "blocker": {
               "type": "object",
               "properties": {
@@ -77,7 +167,10 @@
                     "scope_unclear"
                   ]
                 },
-                "detail": { "type": "string", "minLength": 1 }
+                "detail": {
+                  "type": "string",
+                  "minLength": 1
+                }
               },
               "required": ["kind", "detail"],
               "additionalProperties": false

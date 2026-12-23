@@ -19,6 +19,8 @@ export type BatchPauseReading = {
   reason: PauseReason
   detail?: string
   disposition: PauseDisposition
+  /** The batch's own held start refusal, not a loop pause: the batch starts the task again once an input changes. */
+  startRefused?: true
 }
 
 /**
@@ -39,6 +41,13 @@ export type BatchRunReading = {
   pausedAt?: string | undefined
   /** Start time of the newest driver lock on this host, when one exists. */
   driverStartedAt?: string | undefined
+  /** The run's Engine checkpoint is unfinished and no process of it is alive: a run to continue, not a live one. */
+  stopped?: true
+  /**
+   * The task's pull request is open, its Engine run on this host was not cancelled, and no process of it is alive: the
+   * merge step judges the pull request, as it does a published task's, and says whether the run has work left on it.
+   */
+  ended?: true
 }
 
 export const NO_RUN: BatchRunReading = { recorded: false, driverLive: false, publishedRound: null, pause: null }
@@ -62,10 +71,11 @@ export type BatchSnapshot = {
 export type TaskDisposition =
   | { kind: 'ready' }
   | { kind: 'running' }
+  | { kind: 'stopped'; reason?: string }
   | { kind: 'waiting_dependency'; unmerged: string[] }
   | { kind: 'waiting_conflict'; siblings: string[] }
   | { kind: 'waiting_capacity'; inUse: number; capacity: number }
-  | { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee }
+  | { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee; startRefused?: true }
   | { kind: 'published' }
   | { kind: 'merged' }
   | { kind: 'cancelled' }
@@ -113,10 +123,21 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
   if (isCancelled(task)) return { kind: 'cancelled' }
   const { pause, publishedRound, driverLive } = task.run
   if (pause) {
-    return { kind: 'paused', reason: pause.reason, detail: pause.detail, addressee: pauseAddressee(pause.disposition) }
+    return {
+      kind: 'paused',
+      reason: pause.reason,
+      detail: pause.detail,
+      addressee: pauseAddressee(pause.disposition),
+      ...(pause.startRefused ? { startRefused: true as const } : {})
+    }
   }
   if (publishedRound !== null) return { kind: 'published' }
   if (driverLive) return { kind: 'running' }
+  // A run that ended with its pull request open is judged by the merge step like a published task: it holds no slot,
+  // and its pull request keeps its conflicting siblings waiting.
+  if (task.run.ended && task.pullRequest === 'open') return { kind: 'published' }
+  // A run with no live process keeps its slot and its conflict; with an open pull request it reads as it always did.
+  if (task.run.stopped) return task.pullRequest === 'open' ? { kind: 'running' } : { kind: 'stopped' }
   // An open pull request with no run on this host belongs to a run elsewhere: published work, not a start.
   if (task.pullRequest === 'open') return { kind: 'published' }
   return null
@@ -127,7 +148,7 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
  *
  * A candidate is ready only when every Depends-on task is merged, no
  * Conflicts-with sibling occupies its collision domain, and a capacity slot is
- * free. Only running tasks hold a slot; paused and published tasks do not.
+ * free. Only running and stopped tasks hold a slot; paused and published tasks do not.
  * Candidates are taken in ascending task number, and a candidate that conflicts
  * with one already taken waits on it. The result is in ascending task number.
  */
@@ -148,7 +169,10 @@ export function decideBatch(snapshot: BatchSnapshot): BatchDecision[] {
     const disposition = settledDisposition(task)
     if (disposition) settled.set(task.id, disposition)
   }
-  const inUse = tasks.filter((task) => settled.get(task.id)?.kind === 'running').length
+  const inUse = tasks.filter((task) => {
+    const kind = settled.get(task.id)?.kind
+    return kind === 'running' || kind === 'stopped'
+  }).length
   let free = Math.max(0, snapshot.capacity - inUse)
   const taken: string[] = []
 

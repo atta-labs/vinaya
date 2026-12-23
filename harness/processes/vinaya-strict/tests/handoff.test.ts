@@ -15,6 +15,7 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import {
   DispatchSignInRefused,
+  FORGE_OUTAGE_PAUSE_DETAIL,
   MAX_INFRASTRUCTURE_RETRIES
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import {
@@ -223,6 +224,36 @@ for (const agent of ['claude', 'codex'] as const) {
         agent,
         escalationId: `${TASK}-2-abc123`
       })
+    })
+
+    test('an outage pause writes its escalation record with no forge read and spends no infrastructure retry', () => {
+      const reads: string[] = []
+      const { handoff, recorded, runtimeDir } = setup({
+        agent,
+        pr: null,
+        versions: () => {
+          reads.push('versions')
+          throw new Error('gh: Service Unavailable (HTTP 503)')
+        }
+      })
+      const result = handoff.pause({ reason: 'infrastructure', detail: FORGE_OUTAGE_PAUSE_DETAIL })
+      expect(reads).toEqual([])
+      expect(recorded.calls).toEqual([
+        'escalation:infrastructure',
+        'pause-state:infrastructure',
+        'comment:issue:infrastructure'
+      ])
+      expect(result.infrastructureRetries).toBe(0)
+      const held = readPauseState(runtimeDir, TASK)
+      expect(held).toMatchObject({
+        reason: 'infrastructure',
+        infrastructureRetries: 0,
+        detail: FORGE_OUTAGE_PAUSE_DETAIL
+      })
+      expect(held?.escalationId).toBeDefined()
+      // Any other infrastructure pause with no error still spends one.
+      const other = setup({ agent, pr: null })
+      expect(other.handoff.pause({ reason: 'infrastructure', detail: 'something else' }).infrastructureRetries).toBe(1)
     })
 
     test('an accepted needs_ruling result is bound to the pause record by task, round, head, generation and escalation', () => {

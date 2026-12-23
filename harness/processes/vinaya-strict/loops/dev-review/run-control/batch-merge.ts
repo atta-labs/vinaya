@@ -13,6 +13,7 @@ import {
   isChangesetsReleasePr,
   newestVerdictBodies
 } from '@harness/workflow/tools/review-gate'
+import { BODY_CHECKS_WORKFLOW_PATH } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
 import { fetchFromOrigin, ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
 import { recordForgeWritten } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import { parseRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
@@ -102,13 +103,19 @@ export type MergeInput = {
   isReleasePr: boolean
 }
 
+/**
+ * What a run that ended with its pull request open still has to do on it, as one reading of that pull request says:
+ * work `left`, naming it; `none`, when a run would only wait; or `unknown`, when the reading cannot tell yet.
+ */
+export type RunWork = { kind: 'left'; reason: string } | { kind: 'none' } | { kind: 'unknown' }
+
 /** Commit statuses the code host does not require that were failing or in error; the decision let them through and names each. */
 export type MergeWarnings = { warnings?: string[] }
 
 export type MergeDecision =
   | ({ kind: 'merge'; head: string } & MergeWarnings)
   | ({ kind: 'ready_to_merge'; head: string } & MergeWarnings)
-  | ({ kind: 'waiting'; reasons: string[]; checksGreen?: true } & MergeWarnings)
+  | ({ kind: 'waiting'; reasons: string[]; checksGreen?: true; work?: RunWork } & MergeWarnings)
   | { kind: 'never'; reason: string }
 
 const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
@@ -223,6 +230,57 @@ export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeI
   return blockers
 }
 
+/**
+ * Why the head's checks are red the way the runner's own watch reads it: every run on the head has completed and one
+ * failed. A check of the body-checks workflow never counts, and a check the merge tolerates is not red. `null` while
+ * a run is still going, when no check is reported, or when none failed.
+ */
+function redChecksReason(reading: MergeReading, publishedHead: string): string | null {
+  const workflowRuns = reading.workflowRuns ?? []
+  const bodySuites = new Set(
+    workflowRuns
+      .filter((run) => run.path === BODY_CHECKS_WORKFLOW_PATH && typeof run.check_suite_id === 'number')
+      .map((run) => run.check_suite_id)
+  )
+  const runs = reading.checks.runs.filter((run) => run.checkSuiteId === null || !bodySuites.has(run.checkSuiteId))
+  if (runs.length === 0) return null
+  const running =
+    runs.some((run) => run.status !== 'COMPLETED') ||
+    reading.checks.statuses.some(
+      (status) => status.required && (status.state === 'PENDING' || status.state === 'EXPECTED')
+    ) ||
+    latestMechanicalWorkflowRuns(workflowRuns).some((run) => run.status !== 'completed')
+  if (running) return null
+  const blockers = mergeChecksBlockers({ ...reading.checks, runs }, workflowRuns, publishedHead)
+  return blockers.length > 0 ? blockers.join('; ') : null
+}
+
+/**
+ * What a run that ended with its pull request open still has to do on it, from the same reading the decision judges.
+ * The review comes before the checks: a review not finished is work even while checks run. A reading that does not
+ * describe the published head, or cannot be completed, says `unknown`, and so does a ruling newer than the approvals.
+ */
+export function runWorkOf({ reading, publishedHead, expectedBranch }: MergeInput): RunWork {
+  const left = (reason: string): RunWork => ({ kind: 'left', reason })
+  if (
+    reading.branch !== expectedBranch ||
+    reading.head !== publishedHead ||
+    reading.facts.head !== publishedHead ||
+    reading.checks.head !== publishedHead
+  )
+    return { kind: 'unknown' }
+  const { facts } = reading
+  if (facts.gate !== 'green' || facts.codeReview !== 'APPROVE' || facts.security !== 'PASS')
+    return left('a review of the head is not finished')
+  if (reading.unconsumedSendBack) return left('a send-back ruling has no answer')
+  if (reading.rulingAfterPublication) return { kind: 'unknown' }
+  if (reading.mergeable === 'CONFLICTING') return left('the pull request conflicts with the default branch')
+  if (reading.workflowRuns === null) return { kind: 'unknown' }
+  const red = redChecksReason(reading, publishedHead)
+  if (red !== null) return left(`the checks on the head are red: ${red}`)
+  return reading.mergeable === 'UNKNOWN' || reading.mergeState === 'UNKNOWN' ? { kind: 'unknown' } : { kind: 'none' }
+}
+
 /** The merge decision. The release pull request is never merged; factory mode off shows a clean task as ready to merge. */
 export function decideMerge(input: MergeInput): MergeDecision {
   if (input.isReleasePr)
@@ -230,19 +288,30 @@ export function decideMerge(input: MergeInput): MergeDecision {
   const blockers = mergeBlockers(input)
   const warnings = mergeCommitStatusWarnings(input.reading.checks)
   const carried = warnings.length > 0 ? { warnings } : {}
-  if (blockers.length > 0) return { kind: 'waiting', reasons: blockers, ...carried }
+  if (blockers.length > 0) return { kind: 'waiting', reasons: blockers, work: runWorkOf(input), ...carried }
   return { kind: input.factoryMode ? 'merge' : 'ready_to_merge', head: input.publishedHead, ...carried }
 }
 
 // --- reading the pull request ---------------------------------------------------
 
-/** Whether a Principal ruling comment follows the newest approval comment of either review role. Comments are in posting order. */
+/** The ruling kinds that only resume, continue or answer the run: they change neither what the approvals judged nor whether the task should merge. */
+const OPERATIONAL_RULING_KINDS: readonly string[] = ['rerun', 'continue', 'answer']
+
+/**
+ * Whether a Principal ruling comment follows the newest approval comment of either review role. Comments are in posting order.
+ * A ruling of kind `rerun`, `continue` or `answer` does not count; every other kind, and an untyped or malformed marker, does.
+ */
 export function rulingFollowsPublication(comments: readonly PrComment[], principals: readonly string[]): boolean {
   const verified = comments.filter((comment) => isPrincipal(comment.author, principals as string[]))
   const posted = newestVerdictBodies(comments, principals)
   const indexOf = (body: string | null): number => (body === null ? -1 : verified.map((c) => c.body).lastIndexOf(body))
   const publication = Math.max(indexOf(posted.reviewer), indexOf(posted.security))
-  const ruling = verified.map((c) => parseRulingMarker(c.body.split('\n')[0] ?? '') !== null).lastIndexOf(true)
+  const ruling = verified
+    .map((c) => {
+      const marker = parseRulingMarker(c.body.split('\n')[0] ?? '')
+      return marker !== null && !OPERATIONAL_RULING_KINDS.includes(marker.kind)
+    })
+    .lastIndexOf(true)
   return ruling > publication
 }
 
@@ -515,7 +584,7 @@ export async function mergePullRequest(repo: BatchScope['repo'], pr: number, hea
 export type MergeStepOutcome =
   | ({ kind: 'merged'; head: string; recordError?: string } & MergeWarnings)
   | ({ kind: 'ready_to_merge'; head: string } & MergeWarnings)
-  | ({ kind: 'waiting'; reasons: string[]; checksGreen?: true } & MergeWarnings)
+  | ({ kind: 'waiting'; reasons: string[]; checksGreen?: true; work?: RunWork } & MergeWarnings)
   | { kind: 'never'; reason: string }
   | { kind: 'refused'; message: string }
 
@@ -561,17 +630,26 @@ export function inspectMerge(
   tranche: string,
   task: Pick<BatchTask, 'id'>,
   pr: number,
-  factoryMode: boolean
+  factoryMode: boolean,
+  expectedHeadBranch?: string
 ): MergeDecision {
-  const expectedBranch = `task/${tranche}/${task.id}`
+  const expectedBranch = expectedHeadBranch ?? `task/${tranche}/${task.id}`
   const reading = deps.readReading(pr, deps.readPrincipals())
   if (reading === null) {
-    return { kind: 'waiting', reasons: ['the pull request could not be read; read again next tick'] }
+    return {
+      kind: 'waiting',
+      reasons: ['the pull request could not be read; read again next tick'],
+      work: { kind: 'unknown' }
+    }
   }
   const isReleasePr = deps.isReleasePr(reading.branch, reading.author)
   const publishedHead = deps.readPublishedHead(expectedBranch)
   if (publishedHead === null && !isReleasePr) {
-    return { kind: 'waiting', reasons: ['the published head could not be read from the remote; read again next tick'] }
+    return {
+      kind: 'waiting',
+      reasons: ['the published head could not be read from the remote; read again next tick'],
+      work: { kind: 'unknown' }
+    }
   }
   const decision = decideMerge({
     reading,
@@ -593,10 +671,11 @@ export async function stepMerge(
   deps: MergeStepDeps,
   tranche: string,
   task: Pick<BatchTask, 'id'>,
-  pr: number
+  pr: number,
+  expectedHeadBranch?: string
 ): Promise<MergeStepOutcome> {
   try {
-    const decision = inspectMerge(deps, tranche, task, pr, deps.readFactoryMode())
+    const decision = inspectMerge(deps, tranche, task, pr, deps.readFactoryMode(), expectedHeadBranch)
     if (decision.kind !== 'merge') return decision
     const carried = decision.warnings === undefined ? {} : { warnings: decision.warnings }
     await deps.merge(pr, decision.head)

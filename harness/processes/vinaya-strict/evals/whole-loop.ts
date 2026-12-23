@@ -31,7 +31,7 @@
  *     the tokens the run's Log reported. A held-out case is printed by its id
  *     alone, and its verdicts carry no reason.
  *
- * Every forge and process step is a port (`WholeLoopDeps`), so the whole
+ * Every forge and process step is a port (`WholeLoopPorts`), so the whole
  * runner is driven in tests by a fake forge, a local repository and a fake
  * task run.
  */
@@ -72,7 +72,7 @@ import {
 // ── Vocabulary ──────────────────────────────────────────────────────────────
 
 export const WHOLE_LOOP_SUITE = 'whole-loop.l6'
-export const WHOLE_LOOP_BACKENDS = ['standalone', 'engine'] as const
+export const WHOLE_LOOP_BACKENDS = ['engine'] as const
 export type WholeLoopBackend = (typeof WHOLE_LOOP_BACKENDS)[number]
 export const WHOLE_LOOP_FLOWS = ['v1', 'v2'] as const
 export type WholeLoopFlow = (typeof WHOLE_LOOP_FLOWS)[number]
@@ -81,14 +81,12 @@ export type WholeLoopSplit = 'development' | 'held-out'
 
 /** Each backend's `task run --runner` value. */
 export const RUNNER_FLAG: Readonly<Record<WholeLoopBackend, string>> = {
-  standalone: 'standalone',
   engine: 'vinaya-engine'
 }
 /** Each adapter's `task run --agent` value. */
 export const AGENT_FLAG: Readonly<Record<StepOneAdapter, string>> = { 'claude-code': 'claude', codex: 'codex' }
-/** The flows each backend runs: the standalone loop runs `v1` only. */
+/** The flows each backend runs. */
 export const BACKEND_FLOWS: Readonly<Record<WholeLoopBackend, readonly WholeLoopFlow[]>> = {
-  standalone: ['v1'],
   engine: ['v1', 'v2']
 }
 
@@ -206,7 +204,7 @@ export interface HiddenTestRequest {
   timeoutMs: number
 }
 
-export interface WholeLoopDeps {
+export interface WholeLoopPorts {
   forge: WholeLoopForge
   /** The git URL the trial clone fetches the sandbox from. */
   remoteUrl(repo: string): string
@@ -724,9 +722,8 @@ function parseOptions(options: WholeLoopOptions) {
     refuse('bad_option', `--backend must be ${WHOLE_LOOP_BACKENDS.join(' or ')}`)
   const flow = options.flow as WholeLoopFlow
   if (!WHOLE_LOOP_FLOWS.includes(flow)) refuse('bad_option', `--flow must be ${WHOLE_LOOP_FLOWS.join(' or ')}`)
-  if (!BACKEND_FLOWS[backend].includes(flow)) {
-    refuse('bad_option', `--flow ${flow} runs on the engine backend only; the standalone backend runs v1`)
-  }
+  if (!BACKEND_FLOWS[backend].includes(flow))
+    refuse('bad_option', `--flow ${flow} does not run on the ${backend} backend`)
   const adapter = options.adapter as StepOneAdapter
   if (!WHOLE_LOOP_ADAPTERS.includes(adapter))
     refuse('bad_option', `--adapter must be ${WHOLE_LOOP_ADAPTERS.join(' or ')}`)
@@ -739,7 +736,7 @@ function parseOptions(options: WholeLoopOptions) {
 }
 
 /** The refusals that read and never write: options, the sandbox's identity and state, and the case. */
-async function preflight(options: WholeLoopOptions, deps: WholeLoopDeps) {
+async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
   const parsed = parseOptions(options)
   const sandbox = options.sandbox
   if (sandbox.toLowerCase() === PROTECTED_REPOSITORY) {
@@ -817,7 +814,7 @@ export function cloneIsolation(clone: string, baseCommit: string): string | null
 /** Waits for the run to end, stopping it at a ruling pause or at its deadline. */
 async function awaitRun(
   handle: TaskRunHandle,
-  deps: WholeLoopDeps,
+  deps: WholeLoopPorts,
   sandbox: string,
   issue: number,
   branch: string,
@@ -846,7 +843,7 @@ async function awaitRun(
 
 /** Reads the pull request until its checks settle or the wait runs out. */
 async function settledPullRequest(
-  deps: WholeLoopDeps,
+  deps: WholeLoopPorts,
   sandbox: string,
   branch: string,
   settleMs: number,
@@ -866,7 +863,7 @@ async function settledPullRequest(
 export const CURRENT_TREE_CLI = resolve(import.meta.dir, '../../../../apps/cli/src/index.ts')
 
 /** Runs one whole-loop trial and writes its result, or refuses before any forge write. */
-export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLoopDeps): Promise<WholeLoopOutcome> {
+export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLoopPorts): Promise<WholeLoopOutcome> {
   let prepared: Awaited<ReturnType<typeof preflight>>
   try {
     prepared = await preflight(options, deps)
@@ -1173,7 +1170,7 @@ export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): P
 }
 
 /** The production ports: the forge through `gh`, the sandbox over SSH, the committed cases and freeze record. */
-export function productionWholeLoopDeps(): WholeLoopDeps {
+export function productionWholeLoopPorts(): WholeLoopPorts {
   return {
     forge: GH_FORGE,
     remoteUrl: (repo) => `git@github.com:${repo}.git`,
@@ -1212,7 +1209,7 @@ export async function loadSandboxCases(
 // ── Command ─────────────────────────────────────────────────────────────────
 
 export const WHOLE_LOOP_USAGE =
-  'usage: whole-loop.ts --case <id> --split development|held-out [--held-out-approval <digest>] --backend standalone|engine --flow v1|v2 --adapter claude-code|codex --attempt <n> --sandbox <owner/name> --result <file> [--model <model>] [--project <name>]'
+  'usage: whole-loop.ts --case <id> --split development|held-out [--held-out-approval <digest>] --backend engine --flow v1|v2 --adapter claude-code|codex --attempt <n> --sandbox <owner/name> --result <file> [--model <model>] [--project <name>]'
 
 const flag = (argv: readonly string[], name: string): string | undefined => {
   const index = argv.indexOf(`--${name}`)
@@ -1220,7 +1217,7 @@ const flag = (argv: readonly string[], name: string): string | undefined => {
 }
 
 /** The command entry: exit 0 when the trial recorded its result, 2 on a refusal. */
-export async function wholeLoopCommand(argv: readonly string[], deps?: WholeLoopDeps): Promise<number> {
+export async function wholeLoopCommand(argv: readonly string[], deps?: WholeLoopPorts): Promise<number> {
   const required = ['case', 'split', 'backend', 'flow', 'adapter', 'attempt', 'sandbox', 'result'] as const
   const missing = required.filter((name) => flag(argv, name) === undefined)
   if (missing.length > 0) {
@@ -1228,7 +1225,7 @@ export async function wholeLoopCommand(argv: readonly string[], deps?: WholeLoop
     return 2
   }
   const sandbox = flag(argv, 'sandbox') as string
-  const ports = deps ?? productionWholeLoopDeps()
+  const ports = deps ?? productionWholeLoopPorts()
   const model = flag(argv, 'model')
   const project = flag(argv, 'project')
   const approval = flag(argv, 'held-out-approval')

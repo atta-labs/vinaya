@@ -2,7 +2,7 @@
  * In-process conversions, slice 3 (Issue #709, O2): escalation pause, an
  * escalation record's durability, `--cancel`'s refusal paths and its
  * logged completion event, and a genuine round-2 developer resume —
- * driven through `devReviewLoop()`/`cancelDevReviewLoop()` directly rather
+ * driven through `devReviewLoop()`/`cancelPausedTask()` directly rather
  * than a spawned CLI process. See `dev-review-loop-harness.ts` for the
  * shared `LoopWorld`/`runLoopInProcess` machinery this file builds on.
  */
@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  cancelDevReviewLoop,
+  cancelPausedTask,
   taskFromPrBody,
   type LoopDeps
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
@@ -52,10 +52,10 @@ function escalationRecordPath(world: LoopWorld, round: number, head: string): st
   return join(ipControlDir(world), 'escalation', `${world.task}-${round}-${head}.json`)
 }
 
-/** `cancelDevReviewLoop` in-process against `world` — every dep wired to the same world fields `makeInProcessDeps` uses for `devReviewLoop`, so a cancel sees exactly the ruling/PR-body state a resume would. */
+/** `cancelPausedTask` in-process against `world` — every dep wired to the same world fields `makeInProcessDeps` uses for `devReviewLoop`, so a cancel sees exactly the ruling/PR-body state a resume would. */
 function cancelInProcess(world: LoopWorld, agent: 'claude' | 'codex' = 'claude') {
   return withWorldEnv(world, () =>
-    cancelDevReviewLoop(
+    cancelPausedTask(
       { cancelPr: world.prNumber, agent },
       {
         fetchPrBody: () => world.prBody,
@@ -142,7 +142,7 @@ describe('devReviewLoop — resolveEscalation’s WrongTargetResolutionError/Sta
     record.pr = 999
     writeFileSync(recordPath, JSON.stringify(record))
 
-    // Thrown by `resolveEscalation` itself, before `cancelDevReviewLoop`
+    // Thrown by `resolveEscalation` itself, before `cancelPausedTask`
     // ever reaches its own final `log()` call — safe here regardless of
     // cancel ordering.
     await expect(cancelInProcess(world)).rejects.toThrow(/names PR 999, not PR \d+/)
@@ -258,6 +258,7 @@ describe('devReviewLoop — round 1 blocked, round 2 genuinely resumes', () => {
       {
         id: 'F1',
         severity: 'BLOCKER',
+        category: 'unknown',
         seat: 'code-reviewer',
         location: 'smoke.ts:1',
         description: 'deliberate round-1 blocker to force a real round 2',

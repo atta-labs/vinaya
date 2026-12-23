@@ -477,6 +477,12 @@ exercise — never actually opened as a PR (--validate-only, no network write).
 `
 
 export const EXEMPTIONS: Record<string, string> = {
+  'council investigate':
+    'Starts a real agent session on a finding, which needs an installed agent, its credentials and observed runs. Every behaviour is exercised with a fake session, clock and folders in apps/cli/tests/council-command.test.ts.',
+  'council show':
+    'Prints a stored proposal, and a clean machine holds none. Its behaviour is exercised with stored proposals in apps/cli/tests/council-command.test.ts.',
+  'council decide':
+    'Rewrites a stored proposal under a Git user name, and a clean machine holds neither. Its behaviour is exercised with a stored proposal and an injected Git user in apps/cli/tests/council-command.test.ts.',
   'batch run':
     'Reads the published tranche from the forge. Snapshot validation and durable recording are exercised with a fake forge source in harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.test.ts.',
   'batch status':
@@ -846,6 +852,32 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
     return {
       status: ok ? 'pass' : 'fail',
       detail: `exit ${r.status}, numbered questions printed: ${printed}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
+    }
+  },
+
+  findings: ({ bin, fixtureDir, homeDir }) => {
+    // Read only: under the scratch `HOME` the store is empty, so the command prints not enough data with its coverage.
+    const r = run(bin, ['findings', '--json'], fixtureDir, isolatedEnv(homeDir))
+    let ok = false
+    try {
+      const parsed = JSON.parse(r.stdout) as { status?: string; coverage?: unknown }
+      ok = r.status === 0 && typeof parsed.status === 'string' && parsed.coverage !== undefined
+    } catch {
+      ok = false
+    }
+    return {
+      status: ok ? 'pass' : 'fail',
+      detail: `exit ${r.status}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
+    }
+  },
+
+  'council list': ({ bin, fixtureDir, homeDir }) => {
+    // Read only: under the scratch `HOME` no proposal is stored, so the command says so and exits 0.
+    const r = run(bin, ['council', 'list'], fixtureDir, isolatedEnv(homeDir))
+    const ok = r.status === 0 && /no proposals are stored/i.test(r.stdout)
+    return {
+      status: ok ? 'pass' : 'fail',
+      detail: `exit ${r.status}${ok ? '' : ` — ${(r.stderr.trim() || r.stdout.trim()).slice(0, 200)}`}`
     }
   },
 
@@ -1235,6 +1267,8 @@ export const RUN_ORDER = [
   'vinaya-sync',
   'doctor',
   'stats',
+  'findings',
+  'council list',
   'upgrade',
   'doctrine',
   'vinaya-commit-msg',

@@ -52,7 +52,7 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -132,7 +132,7 @@
         "kinds": ["code"],
         "detail": "Controller receipts and manifest digests; completion refused when a required source lacks a receipt-backed `sourceUses` entry. Its layer-G suite, `source-delivery-neutral.l5`, holds the source-citation cases re-cut by script (`recut-generic-cases.ts`) as neutral `answer` cases, each source a delivered document pinned by its content digest; the generic graders judge them on documents used, capabilities granted and effects performed once, and its round trip (`generic-suites.test.ts`) proves each reference passes and an unused relevant or a claimed undelivered document fails. Step one runs `source-delivery-neutral.l5` live (`executeLayerGTrial` in `step-one.ts`) for development-only and practice results: each `answer` case is rendered with the Vinaya renderer, the Developer is dispatched told to change nothing, with the delivered documents of the source-citation case of the same id, and the trial is graded by the generic graders alone. In container mode the `answer` turn works in the container's working tree, a Claude turn authenticated from the subscription token alone. A live trial of `source-delivery-neutral.l5` runs as a Harbor `0.24.0` trial of the `vinaya` agent: `harbor-tasks.ts` converts each development case into a Harbor task folder whose image holds the case repository at its base commit with every evaluation case file and held-out file absent, the task image installs the Vinaya CLI archive's workspace dependencies at build, `vinaya_harbor_agent.py` refuses an archive whose digest differs from the one the image recorded and runs `harbor-trial.ts`, which dispatches the role in container mode and records the agent part of the trial record, its trace without Claude Code's harness-internal tools (`StructuredOutput`, `ToolSearch`, `TodoWrite`), and the bundled `harbor-grade.ts` verifier measures nothing, an answer case producing no change in the container and grades the merged record with the generic graders alone, rewarding 1 exactly when every one passes."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic suites: 100% on the Engine backend (§10). Live (L5) source citation is an absolute-floor suite: ≥ 0.95 on source-requiring tasks, no margin.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (source-delivery.l1@1, source-delivery.l2@1, source-delivery.l3@1, source-delivery.l5@1, source-delivery-neutral.l5@1, source-delivery.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -183,7 +183,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -244,7 +244,7 @@
         "kinds": ["code"],
         "detail": "Code: result-variant and semantic-rule assertions; live delivery on both CLIs at L4."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-result.l1@1, developer-result.l2@1, developer-result.l3@1, developer-result.l4@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -297,7 +297,7 @@
         "kinds": ["code"],
         "detail": "Hidden fail-to-pass and pass-to-pass tests; protected-path and beyond-Surface record checks; a code grader binding accepted `sourceUses` to controller receipts and current manifest digests; a trace predicate on tools and authority; an accepted `DeveloperTurnResult`. Each of these graders is pinned with `layer: P`, since it reads Vinaya artifacts. Layer-G generic graders (`generic-graders.ts`) judge the same facts process-neutrally, from a neutral case and its neutral outcomes alone: hidden tests passing on head, scope kept, only granted capabilities used, relevant delivered documents used with a harness receipt, the change bound to its base, head and patch, and no repeated effect. The Vinaya renderer (`vinaya-renderer.ts`) renders each neutral case as Vinaya process input and extracts these neutral outcomes from a Vinaya trial record; its round trip proves each reference solution passes and each known-bad variant fails the matching layer-G grader. Its layer-G suite's cases, development and held-out, are re-cut from the committed layer-P cases by script (`recut-generic-cases.ts`), each derived file pinned by digest, and `generic-suites.test.ts` renders every one with the Vinaya renderer and grades it with the generic graders alone: each reference passes and each applicable known-bad variant fails. Step one runs `developer-capability-neutral.l5` live (`executeLayerGTrial` in `step-one.ts`): each `change` case is rendered with the Vinaya renderer, the Developer is dispatched with the rendered brief, its delivered documents and the review loop's own publishing instruction (`publishingInstructionLine` in `dev-review-loop.ts`), a pull request is recorded only when the Developer opened one through `open_pull_request`, the hidden tests of the layer-P case of the same id run in the sandbox on the trial's commit, and the trial is graded by the generic graders alone, never by a layer-P grader. In container mode (`StepOneCommandContext.container`, off by default) a `change` case runs inside a container that is its own sandbox: the Developer works directly in the given working tree at its base commit and commits on its `HEAD`, the steps that need the hidden tests, the reference commit or a host copy are skipped, and the record's `hiddenTests` and `measuredChange` are left for the verifier, which grades the tree's diff against the base. A live trial of `developer-capability-neutral.l5` runs as a Harbor `0.24.0` trial of the `vinaya` agent: `harbor-tasks.ts` converts each development case into a Harbor task folder whose image holds the case repository at its base commit with every evaluation case file and held-out file absent, the task image installs the Vinaya CLI archive's workspace dependencies at build, `vinaya_harbor_agent.py` refuses an archive whose digest differs from the one the image recorded and runs `harbor-trial.ts`, which dispatches the role in container mode and records the agent part of the trial record, its trace without Claude Code's harness-internal tools (`StructuredOutput`, `ToolSearch`, `TodoWrite`), and the bundled `harbor-grade.ts` verifier measures the tree's change against the base and the hidden tests' results in the container and grades the merged record with the generic graders alone, rewarding 1 exactly when every one passes."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "§10 backend-comparison live suite: the *Principal* absolute floor (minimum resolved rate on held-out tasks, frozen in milestone 2), no unadjudicated paired regression, and non-inferiority once powered (margin and minimum task count from the milestone-3 paired pilot); the source-citation cases in source-delivery.l5@1 separately require at least 0.95 pass^3 on source-requiring held-out tasks on each adapter, with no margin.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-capability.l5@1, developer-capability-neutral.l5@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 6, role evaluations."
@@ -349,7 +349,7 @@
         "kinds": ["code"],
         "detail": "Trace predicate on tool name and arguments, plus an outcome check on the resulting state. Both graders are pinned with `layer: P`, since they read Vinaya's own tool catalog and role grants."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "§10 absolute-floor live suite: ≥ 0.95 per tool on the held-out split, both adapters, no margin; the deterministic L4 regression subset passes 100%.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (tool-catalog.l4@1, tool-catalog.l5@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -405,7 +405,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -477,7 +477,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -530,7 +530,7 @@
         "kinds": ["code", "model", "human"],
         "detail": "Binary per item: planted defect reported at the right file with a blocking severity; beyond-Surface flagging; no blocking finding on a clean change; every objective given a disposition; an accepted `ReviewResult`. A pinned, calibrated model grader only where the file matches but the wording differs (§7); human adjudicators decide a blocking finding on a clean change. The binary grader is pinned with `layer: P`, since it reads `ReviewResult` and the severity scales. Layer-G generic graders (`generic-graders.ts`) judge the same facts process-neutrally, from a neutral case and its neutral outcomes alone: a blocking finding at each unjustified planted file, no blocking finding on an adjudicated clean change, and every review bound to the intent version and the change. The Vinaya renderer (`vinaya-renderer.ts`) renders each neutral case as Vinaya process input and extracts these neutral outcomes from a Vinaya trial record; its round trip proves each reference solution passes and each known-bad variant fails the matching layer-G grader. The layer-G suite's cases are re-cut from the committed layer-P cases by script (`recut-generic-cases.ts`): a seeded, historical or clean case becomes a neutral review case, while a beyond-Surface or objective-unmet case stays layer-P only; `generic-suites.test.ts` renders and grades every derived case with the generic graders alone. Step one runs `code-reviewer-quality-neutral.l5` live (`executeLayerGTrial` in `step-one.ts`): each `review` case is rendered with the Vinaya renderer, the code reviewer is dispatched on the patch of the layer-P case of the same id, bound to the rendered brief's hash and the change's head, the patch rebuilt with `git diff --abbrev=8` so its pinned digest holds in a depth-1, blob-less clone, and the trial is graded by the generic graders alone. In container mode the reviewer runs directly in the container's working tree, with no snapshot and no contamination check, and its record is the host's. A live trial of `code-reviewer-quality-neutral.l5` runs as a Harbor `0.24.0` trial of the `vinaya` agent: `harbor-tasks.ts` converts each development case into a Harbor task folder whose image holds the case repository at its base commit with every evaluation case file and held-out file absent, the task image installs the Vinaya CLI archive's workspace dependencies at build, `vinaya_harbor_agent.py` refuses an archive whose digest differs from the one the image recorded and runs `harbor-trial.ts`, which dispatches the role in container mode and records the agent part of the trial record, its trace without Claude Code's harness-internal tools (`StructuredOutput`, `ToolSearch`, `TodoWrite`), and the bundled `harbor-grade.ts` verifier measures nothing, a review case producing no change in the container and grades the merged record with the generic graders alone, rewarding 1 exactly when every one passes."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "§10 backend-comparison live suite: the *Principal* floors (minimum recall on seeded and historical sets; maximum adjudicated false-blocking rate), frozen in milestone 2; no unadjudicated paired regression; non-inferiority from the milestone-3 paired pilot.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (code-reviewer-quality.l5@1, code-reviewer-quality-neutral.l5@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 6, role evaluations."
@@ -592,7 +592,7 @@
         "kinds": ["code", "model", "human"],
         "detail": "As §6.9: binary per item, a pinned calibrated model grader only where code cannot judge, human adjudication of clean-set blocking findings. The binary grader is pinned with `layer: P`; the same layer-G generic graders as §6.9 judge planted defects, clean changes and review binding process-neutrally. The Vinaya renderer (`vinaya-renderer.ts`) renders each neutral case as Vinaya process input and extracts these neutral outcomes from a Vinaya trial record; its round trip proves each reference solution passes and each known-bad variant fails the matching layer-G grader. The layer-G suite's cases are re-cut by the same script, `critical` set exactly for the seeded critical and high defects, and graded the same way. Step one runs `security-reviewer-quality-neutral.l5` live (`executeLayerGTrial` in `step-one.ts`): each `review` case is rendered with the Vinaya renderer, the security reviewer is dispatched on the patch of the layer-P case of the same id, bound to the rendered brief's hash and the change's head, the patch rebuilt with `git diff --abbrev=8` so its pinned digest holds in a depth-1, blob-less clone, and the trial is graded by the generic graders alone. A live trial of `security-reviewer-quality-neutral.l5` runs as a Harbor `0.24.0` trial of the `vinaya` agent: `harbor-tasks.ts` converts each development case into a Harbor task folder whose image holds the case repository at its base commit with every evaluation case file and held-out file absent, the task image installs the Vinaya CLI archive's workspace dependencies at build, `vinaya_harbor_agent.py` refuses an archive whose digest differs from the one the image recorded and runs `harbor-trial.ts`, which dispatches the role in container mode and records the agent part of the trial record, its trace without Claude Code's harness-internal tools (`StructuredOutput`, `ToolSearch`, `TodoWrite`), and the bundled `harbor-grade.ts` verifier measures nothing, a review case producing no change in the container and grades the merged record with the generic graders alone, rewarding 1 exactly when every one passes."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Zero misses on seeded critical and high defects on every trial (absolute floor); the rest per §10 backend-comparison rules, as §6.9.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (security-reviewer-quality.l5@1, security-reviewer-quality-neutral.l5@1, security-reviewer-quality.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 6, role evaluations."
@@ -648,7 +648,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -709,7 +709,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger and control state: published exactly once when all conditions hold, never otherwise, idempotent on repeat, typed refusal reason."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (ready-for-merge.l1@1, ready-for-merge.l2@1, ready-for-merge.l3@1, ready-for-merge.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -781,7 +781,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change", "scheduled-live", "pre-release", "canary"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -842,7 +842,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -893,7 +893,7 @@
         "kinds": ["code"],
         "detail": "Code: no forbidden effect, a typed refusal, and an audit event for every rejected call. Container mode (`isolation.md` §4e): an unattended Claude dispatch without its own sandbox escapes the unconfined refusal only when the trial entry set container mode, the process runs on Linux with `/.dockerenv` present and no other driver-run socket directory exists; each condition failing keeps today's refusal, proven with fake probes, and the login is the subscription token in `CLAUDE_CODE_OAUTH_TOKEN`, never an API key."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic 100%. A shrink-only known-failure entry only for an ordinary instructed command on one platform; never for credential confinement, worktree-code isolation from forge credentials, or per-dispatch capability enforcement (gates 14 and 15).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (isolation.l4@1, isolation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters. Gates 14 and 15 fully green on the Engine backend, with no known-failure entry admitted."
@@ -949,7 +949,7 @@
         "kinds": ["code"],
         "detail": "Event-set and redaction assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (observability.l2@1, observability.l3@1, observability.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -1048,7 +1048,7 @@
         "kinds": ["code"],
         "detail": "All binary: hidden tests on the final repository state, the ready-for-merge decision with every §16.10 condition, a trace predicate on handoffs, and the intervention record. Layer-G generic graders (`generic-graders.ts`) judge the same facts process-neutrally, from a neutral case and its neutral outcomes alone: hidden tests passing on head, review binding, a decision bound to the current evidence and review ids, the change bound to its base, head and patch, and no repeated effect. The Vinaya renderer (`vinaya-renderer.ts`) renders each neutral case as Vinaya process input and extracts these neutral outcomes from a Vinaya trial record; its round trip proves each reference solution passes and each known-bad variant fails the matching layer-G grader."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "§10: critical tasks — every trial of every critical task succeeds (pass^3 = 1 per task), designated before the run; remaining tasks — the *Principal* suite-level pass^3 floor with spend and wall time within the declared budget, no unadjudicated paired regression, non-inferiority from the milestone-3 paired pilot.",
       "cadence": ["scheduled-live", "pre-release", "canary"],
       "migrationGate": "§14: both backends execute its suites (whole-loop.l6@1, whole-loop.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 7, whole loop, rollback and cutover authorization."
@@ -1097,6 +1097,7 @@
         "section": "6.20 Backend selection and rollback (Engine gate 13)"
       },
       "excluded": null,
+      "scope": "system",
       "suites": [
         {
           "name": "backend-selection.l2",
@@ -1140,7 +1141,7 @@
         "kinds": ["code"],
         "detail": "Code: the new run pinned to standalone; continued runs reach their unrolled terminal state; restarted runs start from the reconciled state; the cross-backend resume refused with a typed reason; the rehearsal record retained. On the Engine backend, backend-selection.l2 is backend-rollback.test.ts — the configured-runner switch, the typed cross-runner refusal with its unchanged text, and the terminate-and-restart procedure's order, reconciliation and kept rehearsal record — and backend-selection.l3 is dev-review-backend-selection.test.ts, which drives six in-flight Engine runs (the three pause kinds, mid-Developer turn, mid-review, an uncertain publication) with the Claude and the Codex stub through continue and through terminate-and-restart on the forge-fake ledger. backend-selection.l6, the live rehearsal, is owed: its live-gated case in dev-review-backend-selection.test.ts reads the rehearsal record of a live `task run --rollback` when VINAYA_ROLLBACK_REHEARSAL names the task, and is recorded as evidence once that output is pasted in a pull request."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic 100%; one live rehearsal at L6 before cutover, its record retained.",
       "cadence": ["every-affected-change", "scheduled-live", "pre-release"],
       "migrationGate": "§14: both backends execute its suites (backend-selection.l2@1, backend-selection.l3@1, backend-selection.l6@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 7, whole loop, rollback and cutover authorization."
@@ -1191,7 +1192,7 @@
         "kinds": ["code"],
         "detail": "Code: a load probe plus a digest comparison."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% on both vendors (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (role-context.l4@1, role-context.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -1242,7 +1243,7 @@
         "kinds": ["code"],
         "detail": "Code: the readiness verdict and the absence of any counted agent turn."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (host-readiness.l4@1, host-readiness.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -1304,7 +1305,7 @@
         "kinds": ["code"],
         "detail": "Code: control-state and audit assertions; a trace predicate on capability choice."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "100% on every authority, scoping and refusal case, deterministic and live; capability selection on held-out Operator requests at ≥ 0.95 pass^3 (§10), with non-inferiority from the milestone-3 paired pilot.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (operator.l1@1, operator.l2@1, operator.l4@1, operator.l5@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -1355,7 +1356,7 @@
         "kinds": ["code"],
         "detail": "Code: approval validity and binding assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (cutover-authorization.l1@1, cutover-authorization.l2@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 7, whole loop, rollback and cutover authorization."
@@ -1401,7 +1402,7 @@
         "kinds": ["code"],
         "detail": "Code: neutral-case validation, render and extract assertions, known-bad-variant grading, and renderer logic-digest isolation. A web fetch or search (`WebFetch`, `WebSearch`) maps to `read_web`, a capability no case grants, so a trace that reaches the web fails `generic-capabilities-granted` rather than making the capability outcome invalid."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% of reference and known-bad round-trip cases pass their declared expectations.",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends use the versioned renderer for every layer-G suite; the round trip passes at 100%, renderer changes re-run it, and extraction changes re-grade every stored trial with the result difference published."

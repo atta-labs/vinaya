@@ -40,6 +40,7 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
+import type { LogRulingKind } from '@attalabs/vinaya-log-sdk/contract'
 import { isScopeRulingKind, parseRulingIdentity } from '../tools/task-contract/ruling-ordinal'
 import {
   assembleAndRenderBrief,
@@ -87,9 +88,10 @@ import {
 } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import {
   DispatchUsageLimit,
+  bodyErrorsAreOutage,
   engineRateLimitPauseDetail,
   isGitHubRateLimitError,
-  isRateLimitPauseDetail,
+  isSelfResumingPauseDetail,
   isUsageLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   usageLimitPauseDetail
@@ -114,7 +116,8 @@ import {
   type LegOutcome,
   type NodeLifecycle
 } from '@harness/kernel/log/client/translate'
-import { createVinayaLogProducers, handoffHaltReason, STEP_FAILED } from '../executing/log-events'
+import { createVinayaLogProducers, handoffHaltReason, STEP_FAILED, toolJudgedEvent } from '../executing/log-events'
+import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-tools-context.js'
 import { readUnconsumedSendBack } from '../loops/dev-review/review-gate-input'
 import { registeredSeatNames } from '../executing/seat-names'
 import {
@@ -197,7 +200,13 @@ import {
   reviewInputVersions,
   runRecorder
 } from '@harness/kernel/log/run-recorder'
-import { reviewerDevToolContext, type DevToolContext, type DevToolResult } from '@harness/kernel/tools/dev-tools-server'
+import {
+  reviewerDevToolContext,
+  type DevToolContext,
+  type DevToolOutcomeObservation,
+  type DevToolResult
+} from '@harness/kernel/tools/dev-tools-server'
+import type { RefusalReceipt } from '../executing/developer/developer-turn-result'
 import { createReadSourceTool } from '@harness/kernel/tools/read-source'
 import {
   drainLogSink,
@@ -215,6 +224,7 @@ import {
   cleanEngineRevision,
   createChildReaper,
   currentEngineSource,
+  isRemoteUnreachable,
   prepareDetachedEngineSource,
   type DetachedEngineSource,
   currentRunGeneration,
@@ -250,11 +260,13 @@ import {
   takeDriverLock,
   watchForRuling,
   watchPublishedPullRequest,
+  batchHoldsTask,
   withUsageLimitWatch,
   writeEngineContinuation,
   writeEngineReentry,
   type PublishedWatch,
   type RecoveryDeps,
+  type LateEscalation,
   type ResumeDeps,
   type RulingWatch
 } from './run-lifecycle'
@@ -268,12 +280,16 @@ import {
 import {
   clearDriverLock,
   escalationIdFor,
+  escalationPrOf,
   isDriverPidAlive,
   readDriverLock,
   readResolutionRecord,
   PAUSE_REASON_PROFILE,
   pauseStatePath,
-  readPauseState
+  readPauseState,
+  writeEscalationRecord,
+  writePauseState,
+  type PauseState
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { formatStageLine, type Stage, type StageChange } from '../tools/follow-view'
@@ -320,7 +336,7 @@ import {
   resolveScopeBoundary,
   type VinayaConfig
 } from '../integration/config/compose'
-import { crossRunnerRefusal, recordTaskRunner } from '../loops/dev-review/run-control/task-run-engine'
+import { recordTaskRunner, removedRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
 import {
   createDispatchCapabilityTable,
   type DispatchCapabilityTable,
@@ -338,7 +354,6 @@ import {
   type GeneratedOutputControl,
   type EnginePublication,
   type NonScopeContinuation,
-  type LiveDeveloperContextLoopDeps,
   type LivePublicationScope,
   type LivePublicationState,
   installDependenciesOwedAfterMerge,
@@ -346,7 +361,15 @@ import {
   publicationNeedsSettlement,
   resolvePublicationBase
 } from '../loops/dev-review/actions/live-developer-context'
-import { pushBranchClassified } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import {
+  type EngineDeveloperOperations,
+  engineDeveloperOperations
+} from '../loops/dev-review/actions/engine-developer-operations'
+import {
+  pushBranchClassified,
+  worktreeCheckEnv
+} from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import {
   checkTaskDispatchReadiness,
   createTaskWorktree,
@@ -385,13 +408,12 @@ import {
   persistManifestRecord
 } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
+import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
 import {
-  defaultDeps,
   defaultGitWorktreeUntrackedPaths,
   defaultPatchIdOf,
-  ownChangesRangeBase,
-  worktreeCheckEnv
-} from '../loops/dev-review/standalone/dev-review-loop'
+  ownChangesRangeBase
+} from '../loops/dev-review/standalone/dev-review-loop/git-defaults'
 import { parseReviewResult, type ReviewResult } from '../executing/code-reviewer/review-result'
 import type { ReviewerPromptFacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
@@ -1765,6 +1787,8 @@ export interface EngineRunOptions {
   beginDeveloperTurn?: () => Promise<void | { conflictFiles: string[] | null }>
   /** Called when a newer ruling resumes the halted run, so the next Developer turn carries the rulings' text. */
   onRulingResume?: () => void
+  /** Reads the kind of the ruling that resumed the run, for the Log; the real pause, resolution and forge reads unless a test supplies its own. */
+  readResumeRulingKind?: typeof readResumeRulingKind
   /** Called when the driver continues a pause raised by a moved review input, so the round's tests run again on the new inputs. */
   onInputRecovery?: () => void
   /** Handed the call that writes the focused-checks stage line, for the ready push to make when its explicit Test Plan run starts. */
@@ -2234,7 +2258,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         },
         generation: () => legGeneration(),
         // A cached PR has not passed the default-base check. Bind rate-limit escalation to the task Issue.
-        prNumber: (detail) => (isRateLimitPauseDetail(detail) ? null : prNumber > 0 ? prNumber : openPullRequest()),
+        prNumber: (detail) => (isSelfResumingPauseDetail(detail) ? null : prNumber > 0 ? prNumber : openPullRequest()),
         versions: () => {
           if (!taskForHandoff?.inputVersions) throw new Error('no input versions are wired for this run')
           return taskForHandoff.inputVersions()
@@ -2337,21 +2361,13 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             ? {
                 observe: (observation) => {
                   const taskInput = options.taskInput
-                  try {
-                    appendRefusalReceipt(refusalLedgerPath(taskInput.runtimeDir, taskInput.issueNumber), {
-                      id: observation.callId,
-                      kind: observation.outcome.ok ? 'tool_success' : 'tool_refusal',
-                      tool: observation.tool,
-                      round: taskInput.reviewRound(),
-                      ...(observation.outcome.ok
-                        ? {}
-                        : { check: observation.outcome.check, disposition: observation.outcome.retryDisposition })
-                    })
-                  } catch (err) {
-                    narrate(
-                      `could not store a ${observation.tool} outcome receipt: ${err instanceof Error ? err.message : String(err)}`
-                    )
-                  }
+                  recordDeveloperOutcome(observation, {
+                    ledgerPath: refusalLedgerPath(taskInput.runtimeDir, taskInput.issueNumber),
+                    round: taskInput.reviewRound(),
+                    loopId: options.loopId,
+                    log: (event) => sinkLog(event),
+                    narrate
+                  })
                 }
               }
             : {}),
@@ -2672,7 +2688,17 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         const resumed = await readEffectiveResumedStateFrom(saver, identity.threadId)
         if (!resumed) throw new Error('the leg has no readable checkpoint for its continuation')
         decision(resumed.checkpointId)
-        const current = lifecycle.source.check()
+        let current: string
+        try {
+          current = lifecycle.source.check()
+        } catch (unreached) {
+          // The continuation is recorded, so a remote that cannot be reached is the supervisor's to wait out: it
+          // reads the tip again with its bounded wait and starts the next child from this checkpoint.
+          if (!isRemoteUnreachable(unreached)) throw unreached
+          narrate('driver-self: the remote cannot be reached; handing the checkpoint to the supervisor')
+          sourceExit = ENGINE_REPLACE_EXIT
+          return true
+        }
         if (current === revision) return false
         narrate(
           `driver-self: loop source changed from ${revision} to ${current}; handing the checkpoint to the supervisor`
@@ -2892,12 +2918,17 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       if (recovery?.launch.kind === 'fresh') narrate(freshDispatchLogLine(recovery.launch))
       const resumeRecord = legResume
       legResume = null
+      const resumedRulingKind =
+        resumeRecord?.by === 'principal'
+          ? (options.readResumeRulingKind ?? readResumeRulingKind)(options.runtimeDir, args.task)
+          : null
       translator.beginLeg({
         resumed: choice.kind === 'resume',
         ...(resumeRecord === null
           ? {}
           : {
               resumedBy: resumeRecord.by,
+              ...(resumedRulingKind === null ? {} : { resumedRulingKind }),
               // A checkpoint resume restores the paused round itself; a fresh run seeded the next one already.
               ...(choice.kind !== 'resume' && resumeRecord.round !== undefined
                 ? { resumedRound: resumeRecord.round }
@@ -3133,7 +3164,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         break
       options.onRunHalted?.()
       const held = readPauseState(options.runtimeDir, args.task)
-      if (!isRateLimitPauseDetail(held?.detail)) narrate('the run is halted; watching for a newer ruling or a cancel')
+      if (!isSelfResumingPauseDetail(held?.detail))
+        narrate('the run is halted; watching for a newer ruling or a cancel')
       const heldReason = held?.reason
       const watched = await watchForRuling(options.runtimeDir, args.task, lifecycle.watch, stopWatching.signal, narrate)
       // A pause raised by a moved review input is continued on the inputs as they read now, whether the driver
@@ -3365,6 +3397,158 @@ export function readNonScopeContinuation(
 }
 
 /**
+ * Stores one Developer tool outcome in the refusal ledger, then writes its `tool_judged` event through the run's Log
+ * sink. Each write is caught and narrated apart from the other: a failed event never fails, retries or delays the call,
+ * and the ledger line is the one written without it.
+ */
+export function recordDeveloperOutcome(
+  observation: Pick<DevToolOutcomeObservation, 'callId' | 'tool' | 'outcome'>,
+  deps: {
+    ledgerPath: string
+    round: number
+    loopId: string
+    log: (event: ReturnType<typeof toolJudgedEvent>) => void
+    narrate: (line: string) => void
+  }
+): void {
+  const failure = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+  try {
+    appendRefusalReceipt(deps.ledgerPath, refusalReceiptOf(observation, deps.round))
+  } catch (err) {
+    deps.narrate(`could not store a ${observation.tool} outcome receipt: ${failure(err)}`)
+  }
+  try {
+    const { outcome } = observation
+    deps.log(
+      toolJudgedEvent(
+        deps.loopId,
+        deps.round,
+        observation.tool,
+        outcome.ok ? { ok: true } : { ok: false, check: outcome.check, reason: outcome.reason },
+        DEVELOPER_TOOL_GATES[observation.tool] ?? []
+      )
+    )
+  } catch (err) {
+    deps.narrate(`could not write a ${observation.tool} tool_judged event: ${failure(err)}`)
+  }
+}
+
+/** The ledger receipt of one Developer tool outcome, with the refusal's reason next to its check when it named one. */
+export function refusalReceiptOf(
+  observation: Pick<DevToolOutcomeObservation, 'callId' | 'tool' | 'outcome'>,
+  round: number
+): RefusalReceipt {
+  const { outcome } = observation
+  return {
+    id: observation.callId,
+    kind: outcome.ok ? 'tool_success' : 'tool_refusal',
+    tool: observation.tool,
+    round,
+    ...(outcome.ok
+      ? {}
+      : {
+          check: outcome.check,
+          disposition: outcome.retryDisposition,
+          errorClass: outcome.errorClass,
+          ...(outcome.reason === undefined ? {} : { reason: outcome.reason })
+        })
+  }
+}
+
+/**
+ * What the post-halt watch uses to write the escalation record a pause raised while the code host was down lacks:
+ * the brief, objectives and policy versions as they read now, and the record written under the id the writer returns,
+ * that id stored in the held pause and in its accepted result together. A pull request bound since stays bound.
+ */
+export function liveLateEscalation(input: {
+  runtimeDir: string
+  loopId: string
+  agent: string
+  inputVersions: TaskInput['inputVersions']
+  /** The control store the record is written to; the live one when absent. */
+  store?: Parameters<typeof writeEscalationRecord>[1]
+}): LateEscalation {
+  return {
+    versions: () => {
+      if (!input.inputVersions) throw new Error('no input versions are wired for this run')
+      const { briefHash, objectivesVersion, policyDigest } = input.inputVersions()
+      return { briefHash, objectivesVersion, policyDigest }
+    },
+    write: (held, versions, rulingOrdinal) => {
+      const record = writeEscalationRecord(
+        {
+          task: held.task,
+          round: held.round,
+          head: held.head,
+          branch: held.branch,
+          pr: escalationPrOf(held),
+          runId: input.loopId,
+          agent: held.agent ?? input.agent,
+          reason: held.reason,
+          detail: held.detail,
+          ...versions,
+          rulingOrdinal
+        },
+        input.store
+      )
+      const stored: PauseState = {
+        ...held,
+        escalationId: record.escalationId,
+        ...(held.acceptedResult
+          ? { acceptedResult: { ...held.acceptedResult, escalationId: record.escalationId } }
+          : {})
+      }
+      writePauseState(input.runtimeDir, stored)
+      return stored
+    }
+  }
+}
+
+/** The reason of a refused pull request body: the group of its first failing error, `other` when none names one. */
+export function prBodyRefusalCode(errors: readonly { group?: string }[]): string {
+  return errors[0]?.group ?? 'other'
+}
+
+/**
+ * The kind of the ruling that resumed this task's halted run, for the Log: read the same way as
+ * `readNonScopeContinuation` — from the controller's own pause record, the resolution the pause consumed and the
+ * ruling comment that resolution authenticates from, never from anything the Developer wrote. A ruling posted before
+ * kinds existed reads `unknown`, a marker that cannot be parsed reads `other`, and a ruling comment that cannot be
+ * read reads `unknown`; the resume proceeds in each case. `null` when no ruling resumed the run (no pause, a driver
+ * self-recovery, an identity naming no ruling).
+ */
+export function readResumeRulingKind(
+  runtimeDir: string,
+  task: number,
+  reads: {
+    readPause: typeof readPauseState
+    readResolution: typeof readResolutionRecord
+    readRulingKind: typeof fetchRulingKind
+  } = { readPause: readPauseState, readResolution: readResolutionRecord, readRulingKind: fetchRulingKind }
+): LogRulingKind | null {
+  try {
+    const held = reads.readPause(runtimeDir, task)
+    if (held === null) return null
+    const resolution = reads.readResolution(
+      task,
+      held.escalationId ?? escalationIdFor(held.task, held.round, held.head)
+    )
+    if (resolution === null || resolution.decision !== 'resume' || resolution.authenticatedBy === 'driver-self')
+      return null
+    if (parseRulingIdentity(resolution.authenticatedFrom) === null) return null
+    try {
+      const kind = reads.readRulingKind(resolution.authenticatedFrom)
+      if (kind === null || kind === 'untyped') return 'unknown'
+      return kind === 'malformed' ? 'other' : kind
+    } catch {
+      return 'unknown'
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
  * The Developer's live dev-tool context for this Engine run: the module the standalone loop builds its own
  * from, bound to this run's task, worktree and publication state. `beginTurn` records the head and base a
  * Developer turn starts from and builds that turn's context, as the standalone loop does at each dispatch.
@@ -3380,7 +3564,7 @@ export function engineLiveDevToolsContext(input: {
   repo: { owner: string; repo: string } | null
   round: () => number
   /** The loop operations the context reads; the real ones unless a test supplies its own. */
-  deps?: LiveDeveloperContextLoopDeps
+  deps?: EngineDeveloperOperations
   /** Reads the non-scope ruling that continued the run; the real pause, resolution and forge reads unless a test supplies its own. */
   readContinuation?: () => NonScopeContinuation | null
   /** Reads the `scopeBoundary` mode from the default branch's configuration; the real trust-anchor read unless a test supplies its own. */
@@ -3402,7 +3586,7 @@ export function engineLiveDevToolsContext(input: {
   /** The protected paths written since the turn began that no driver tool call wrote. */
   changedProtectedPaths: () => string[]
 } {
-  const deps = input.deps ?? defaultDeps()
+  const deps = input.deps ?? engineDeveloperOperations()
   const state = createLivePublicationState(null)
   const storeDir = developerSourceStoreDir(input.runtimeDir, input.task)
   const scope: LivePublicationScope = {
@@ -4862,10 +5046,9 @@ export function configureEngineLogEnvironment(env: NodeJS.ProcessEnv = process.e
   delete env[LOG_FOLDER_ONLY_ENV]
 }
 
-/** Refuses a fresh Engine start on a task whose held pause another runner recorded, naming that runner. */
-export function refuseAnotherRunnersPause(runtimeDir: string, task: number): void {
-  if (readPauseState(runtimeDir, task) === null) return
-  const refusal = crossRunnerRefusal(task, 'vinaya-engine', runtimeDir)
+/** Refuses an Engine start on a task whose record names the removed runner: its run cannot be continued. */
+export function refuseRemovedRunnersTask(runtimeDir: string, task: number): void {
+  const refusal = removedRunnerRefusal(task, runtimeDir)
   if (refusal !== null) throw new Error(`run-engine: ${refusal}`)
 }
 
@@ -4892,7 +5075,7 @@ async function runLive(
   // The next round-test step after a ruling resume runs the tests again. It reads its own signal, because the
   // Developer turn consumes `rulings.owed`; a driver started to continue after a ruling owes the same re-run.
   const roundTestsRerun = { owed: opts.rulingsOwed === true }
-  refuseAnotherRunnersPause(runtimeDir, args.task)
+  refuseRemovedRunnersTask(runtimeDir, args.task)
   recordRunFlow(runtimeDir, args.task, loaded.flowKey)
   configureEngineLogEnvironment()
   setEngineLogIdentity(loaded, args.agent)
@@ -5081,9 +5264,13 @@ async function runLive(
             .map((line) => line.trim())
             .filter(Boolean)
         } catch {
-          return { ok: false, reason: 'the task’s changed files could not be read against origin/main' }
+          return {
+            ok: false,
+            reason: 'the task’s changed files could not be read against origin/main',
+            code: 'changed-files-unreadable'
+          }
         }
-        const errors = await defaultDeps().validatePrBodyForCreate({
+        const errors = await validatePrBodyForCreate({
           body,
           title,
           changedFiles,
@@ -5092,7 +5279,12 @@ async function runLive(
         })
         return errors.length === 0
           ? { ok: true }
-          : { ok: false, reason: errors.map((e) => `${e.check}: ${e.message}`).join('; ') }
+          : {
+              ok: false,
+              reason: errors.map((e) => `${e.check}: ${e.message}`).join('; '),
+              code: prBodyRefusalCode(errors),
+              ...(bodyErrorsAreOutage(errors) ? { outage: true } : {})
+            }
       }
     })
   }
@@ -5139,6 +5331,13 @@ async function runLive(
       },
       watch: {
         deps: liveResumeDeps,
+        // A pause raised while the code host was down gets its escalation record from this watch once the host answers.
+        lateEscalation: liveLateEscalation({
+          runtimeDir,
+          loopId,
+          agent: args.agent,
+          inputVersions: taskInput.inputVersions
+        }),
         ...(repository === null ? {} : { rateLimitRepository: repository }),
         pollMs: rulingPollMs(),
         sleep: abortableSleep,
@@ -5151,6 +5350,15 @@ async function runLive(
         // branch's head on the remote.
         ...(loaded.flowKey === 'v2'
           ? versionTwoPublishedWatchReads(taskInput, liveForge, (pr) => readUnconsumedSendBack(pr))
+          : {}),
+        // A run no batch on this host holds merges its own green pull request by the batch's own merge step.
+        ...(repo !== null && !batchHoldsTask({ runtimeDir, repo, branch: taskInput.branch, issue: args.task })
+          ? (() => {
+              const mergeDeps = defaultMergeStepDeps(repo)
+              const mergeStep = (pr: number) =>
+                stepMerge(mergeDeps, '', { id: String(args.task) }, pr, taskInput.branch)
+              return { mergeStep }
+            })()
           : {}),
         pollMs: rulingPollMs(),
         sleep: abortableSleep
@@ -5538,10 +5746,12 @@ export async function superviseLive(
     const result = await superviseEngine({
       ...(source
         ? {
-            prepareChild: async (replacing: boolean): Promise<boolean> => {
+            prepareChild: async (replacing: boolean, waitForRemote): Promise<boolean> => {
+              // The source checkout is read before the reservation, so a checkout that is not clean refuses the
+              // start while no reservation is held and the launcher reads an exit, never a live driver.
+              const loaded = revision ?? cleanEngineRevision(source.root)
               reserve()
               const pending = await recordExplicitContinuation(runtimeDir, args.task, first ? opts.resumeBy : undefined)
-              const loaded = revision ?? cleanEngineRevision(source.root)
               const continuing =
                 replacing ||
                 !first ||
@@ -5549,11 +5759,13 @@ export async function superviseLive(
                 existsSync(checkpointPath(runDirectory(runtimeDir, args.task))) ||
                 readPauseState(runtimeDir, args.task) !== null
               const replacement = continuing
-                ? prepareDetachedEngineSource(
-                    taskControlDir(runtimeDir, args.task),
-                    source.origin,
-                    loaded,
-                    source.transportEnv
+                ? await waitForRemote(() =>
+                    prepareDetachedEngineSource(
+                      taskControlDir(runtimeDir, args.task),
+                      source.origin,
+                      loaded,
+                      source.transportEnv
+                    )
                   )
                 : null
               if (replacement) {
@@ -5578,6 +5790,7 @@ export async function superviseLive(
             }
           }
         : {}),
+      sourceWait: { signal: shutdown.signal },
       startupRateLimit: { readReset: readStartupRateLimitReset, signal: shutdown.signal },
       spawnChild: (retryingStartup): SupervisedChild => {
         if (!retryingStartup) by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined

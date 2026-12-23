@@ -1,9 +1,9 @@
 /**
  * `runTask`'s Sizing verification story is composition, not re-derivation:
- * `prepareTask` and `devReviewLoop` are each already exhaustively covered by
- * their own suites (`dispatch-task.test.ts`, `dev-review-loop.test.ts`) —
+ * `prepareTask` and the Engine runner are each already covered by their own
+ * suites (`dispatch-task.test.ts`, `task-run-engine.test.ts`) —
  * this file never re-proves either one's internals. It proves the ONE thing
- * `runTask` itself owns: it calls `prepareTask` then `devReviewLoop`, exactly
+ * `runTask` itself owns: it calls `prepareTask` then starts the Engine, exactly
  * once each on the fresh-task path, in that order, with the right arguments,
  * and it implements the three O3 refusals — using the exact same
  * fully-injected-deps discipline `dispatch-task.test.ts` already established
@@ -24,10 +24,14 @@
  */
 
 import { describe, expect, it, spyOn } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { crossRunnerRefusalReason, recordTaskRunner } from '../../loops/dev-review/run-control/task-run-engine.js'
+import { dirname, join } from 'node:path'
+import {
+  type EngineRunnerDeps,
+  removedRunnerRefusalReason,
+  taskRunnerRecordPath
+} from '../../loops/dev-review/run-control/task-run-engine.js'
 import type { ResolutionRecord } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import {
   describeModelResolution,
@@ -50,7 +54,6 @@ import {
 } from '../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import type { TurnResultRecord } from '../../loops/dev-review/standalone/dev-review-loop/turn-result.js'
 import { DispatchTaskError, prepareTask, type PrepareTaskDeps } from '../../tools/task-contract/dispatch-task.js'
-import type { LoopResult } from '../../loops/dev-review/standalone/dev-review-loop.js'
 
 function neverCalled(name: string) {
   return (...args: unknown[]) => {
@@ -58,7 +61,36 @@ function neverCalled(name: string) {
   }
 }
 
-const PUBLISH_RESULT: LoopResult = { finalDecision: { type: 'publish' }, prNumber: 999, task: 427 }
+/** What the Engine was started with, read back off the argv `runTask` spawned. */
+type EngineStart = { task: number; agent: string; model?: string; effort?: string; flow?: string }
+
+/**
+ * An Engine stand-in: answers its own lookups, reads each start's argv back into an `EngineStart` and hands it to
+ * `onStart`, whose number is the run's exit code.
+ */
+function engineStart(onStart: (start: EngineStart) => number | Promise<number> = () => 0): EngineRunnerDeps {
+  return {
+    scriptPath: () => '/engine/run-engine.ts',
+    exists: () => true,
+    findBun: () => '/usr/local/bin/bun',
+    spawn: async (argv) => {
+      const flag = (name: string) => {
+        const at = argv.indexOf(name)
+        return at === -1 ? undefined : argv[at + 1]
+      }
+      const start: EngineStart = { task: Number(flag('--task')), agent: flag('--agent') as string }
+      for (const [key, name] of [
+        ['model', '--model'],
+        ['effort', '--effort'],
+        ['flow', '--flow']
+      ] as const) {
+        const value = flag(name)
+        if (value !== undefined) start[key] = value
+      }
+      return onStart(start)
+    }
+  }
+}
 
 function deps(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
   return {
@@ -75,10 +107,8 @@ function deps(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
     // case that must still refuse. The dead-lock takeover tests below
     // override this to `false` explicitly.
     isDriverAlive: () => true,
-    // issue-711 O5: defaults to `false` — every EXISTING test in this file
-    // models a task that was never paused, so the `{task: issue}` dispatch
-    // path must stay unchanged for all of them. The redirect-to-`--resume`
-    // tests below override this to `true` explicitly.
+    // Defaults to `false`: every test in this file models a task that was
+    // never paused unless it says otherwise.
     hasPauseState: () => false,
     // Not `neverCalled`: `runTask` always calls this right after the Issue
     // is resolved (O1) — every existing test in this file exercises a
@@ -86,19 +116,18 @@ function deps(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
     // default, no explicit model) is the correct default for all of them;
     // the dedicated model-resolution tests below override it.
     resolveModelForDispatch: () => undefined,
-    devReviewLoop: neverCalled('devReviewLoop') as unknown as RunTaskDeps['devReviewLoop'],
-    // Not `neverCalled`: `runTask` always calls this once `devReviewLoop`
-    // resolves (to build `prUrl`), so every test that reaches that point
-    // needs a real, non-throwing default — `null` mirrors the production
-    // fallback for an unresolvable repo, same as `resolvePrUrl`'s own
-    // `.catch(() => null)`.
-    resolveRepo: async () => null,
+    // An Engine that must not start unless a test says so.
+    engine: engineStart(() => {
+      throw new Error('the Engine should not have been started')
+    }),
+    // No runner record unless a test says so: an Engine task.
+    removedRunnerRefusalReason: () => null,
     // Not `neverCalled`: `runTask` calls this on every run that passes the
     // live-driver refusal; the refusal tests below override it to prove a
     // refused run never touches the Issue.
     assignIssue: () => {},
-    // The standalone runner, whatever runner the repository's own config names.
-    runnerConfig: () => ({ runner: 'standalone' }),
+    // The Engine, whatever runner the repository's own config names.
+    runnerConfig: () => ({}),
     ...overrides
   }
 }
@@ -177,19 +206,19 @@ describe('runTask — a new run needs a current review record; a run already sta
         assembleAndRenderBrief: async () => BRIEF,
         developerBranchFor: () => 'task/t/1',
         findOpenPrForBranch: () => null,
-        devReviewLoop: async () => {
-          calls.push('devReviewLoop')
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async () => {
+          calls.push('engine')
+          return 0
+        })
       })
     )
-    expect(calls).toEqual(['devReviewLoop'])
+    expect(calls).toEqual(['engine'])
     expect(result.branch).toBe('task/t/1')
   })
 })
 
 describe('runTask — O1: fresh task, one developer started', () => {
-  it('calls prepareTask, then developerBranchFor/findOpenPrForBranch off the resolved Issue, then devReviewLoop exactly once with { task: issue, agent }', async () => {
+  it('calls prepareTask, then developerBranchFor/findOpenPrForBranch off the resolved Issue, then the Engine exactly once with { task: issue, agent }', async () => {
     const calls: string[] = []
     const result = await runTask(
       { tranche: 'task-run-v1', n: 2, agent: 'claude' },
@@ -218,16 +247,23 @@ describe('runTask — O1: fresh task, one developer started', () => {
           calls.push('assignIssue')
           expect(issueNumber).toBe(480)
         },
-        devReviewLoop: async (input) => {
-          calls.push('devReviewLoop')
-          expect(input).toEqual({ task: 480, agent: 'claude' })
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async (input) => {
+          calls.push('engine')
+          expect(input).toEqual({ task: 480, agent: 'claude', effort: 'medium' })
+          return 0
+        })
       })
     )
 
-    expect(calls).toEqual(['prepareTask', 'developerBranchFor', 'findOpenPrForBranch', 'assignIssue', 'devReviewLoop'])
-    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/task-run-v1/2', effort: 'medium' })
+    expect(calls).toEqual(['prepareTask', 'developerBranchFor', 'findOpenPrForBranch', 'assignIssue', 'engine'])
+    expect(result).toEqual({
+      exitCode: 0,
+      task: 480,
+      branch: 'task/task-run-v1/2',
+      prUrl: null,
+      prNumber: null,
+      finalDecision: null
+    })
   })
 
   it('never passes --agent-shaped data into prepareTask (Traps to avoid) — prepareTask only ever sees { tranche, n }', async () => {
@@ -241,61 +277,127 @@ describe('runTask — O1: fresh task, one developer started', () => {
         },
         developerBranchFor: () => 'task/t/1',
         findOpenPrForBranch: () => null,
-        devReviewLoop: async () => PUBLISH_RESULT
+        engine: engineStart()
       })
     )
     expect(Object.keys(sawInput as object).sort()).toEqual(['n', 'tranche'])
   })
 
-  it('propagates whatever devReviewLoop returns (publish or pause) unchanged, plus prUrl', async () => {
-    const pauseResult: LoopResult = { finalDecision: { type: 'pause', reason: 'max_rounds' }, prNumber: 5, task: 1 }
+  it("returns the Engine run's own exit code unchanged", async () => {
     const result = await runTask(
       { tranche: 't', n: 1, agent: 'codex' },
       deps({
         prepareTask: async () => ({ issue: 1, brief: '', commentUrl: '', version: 1 }),
         developerBranchFor: () => 'task/t/1',
         findOpenPrForBranch: () => null,
-        devReviewLoop: async () => pauseResult
+        engine: engineStart(() => 17)
       })
     )
-    expect(result).toEqual({ ...pauseResult, prUrl: null, branch: 'task/t/1', effort: 'medium' })
-  })
-
-  it('prUrl is the real https://github.com/<owner>/<repo>/pull/<n> URL when the repo resolves', async () => {
-    const result = await runTask(
-      { tranche: 't', n: 1, agent: 'claude' },
-      deps({
-        prepareTask: async () => ({ issue: 1, brief: '', commentUrl: '', version: 1 }),
-        developerBranchFor: () => 'task/t/1',
-        findOpenPrForBranch: () => null,
-        devReviewLoop: async () => PUBLISH_RESULT,
-        resolveRepo: async () => ({ owner: 'acme', repo: 'widget' })
-      })
-    )
-    expect(result.prUrl).toBe(`https://github.com/acme/widget/pull/${PUBLISH_RESULT.prNumber}`)
-  })
-
-  it('prUrl is null, never thrown, when resolveRepo rejects', async () => {
-    const result = await runTask(
-      { tranche: 't', n: 1, agent: 'claude' },
-      deps({
-        prepareTask: async () => ({ issue: 1, brief: '', commentUrl: '', version: 1 }),
-        developerBranchFor: () => 'task/t/1',
-        findOpenPrForBranch: () => null,
-        devReviewLoop: async () => PUBLISH_RESULT,
-        resolveRepo: async () => {
-          throw new Error('git remote get-url origin failed')
-        }
-      })
-    )
-    expect(result.prUrl).toBeNull()
+    expect(result).toMatchObject({ exitCode: 17, task: 1, branch: 'task/t/1' })
   })
 })
 
-describe('runTask — O1 (issue-661): model resolution reaches devReviewLoop', () => {
+describe('runTask — the Engine is the only runner', () => {
+  const prepared = {
+    prepareTask: async () => ({ issue: 480, brief: '', commentUrl: '', version: 1 }),
+    developerBranchFor: () => 'task/t/1',
+    findOpenPrForBranch: () => null
+  }
+
+  it('refuses `--runner standalone` before the Issue is resolved, assigned or anything recorded', async () => {
+    const calls: string[] = []
+    const err = await runTask(
+      { tranche: 't', n: 1, agent: 'claude', runner: 'standalone' },
+      deps({
+        prepareTask: async () => {
+          calls.push('prepareTask')
+          return { issue: 480, brief: '', commentUrl: '', version: 1 }
+        },
+        assignIssue: () => void calls.push('assignIssue'),
+        recordRunner: () => void calls.push('recordRunner')
+      })
+    ).catch((e: Error) => e)
+    expect((err as Error).message).toContain('standalone runner was removed')
+    expect((err as Error).message).toContain('runs on the Engine')
+    expect(calls).toEqual([])
+  })
+
+  it('refuses a `runner` setting naming the removed runner the same way', async () => {
+    const calls: string[] = []
+    await expect(
+      runTask(
+        { tranche: 't', n: 1, agent: 'claude' },
+        deps({
+          runnerConfig: () => ({ runner: 'standalone' }) as never,
+          prepareTask: async () => {
+            calls.push('prepareTask')
+            return { issue: 480, brief: '', commentUrl: '', version: 1 }
+          }
+        })
+      )
+    ).rejects.toThrow('standalone runner was removed')
+    expect(calls).toEqual([])
+  })
+
+  it('refuses a task whose record names the removed runner, naming it, before the Issue is assigned', async () => {
+    const calls: string[] = []
+    const err = await runTask(
+      { tranche: 't', n: 1, agent: 'claude' },
+      deps({
+        ...prepared,
+        removedRunnerRefusalReason: (issue) => ({ code: 'recorded_on_removed_runner', task: issue }),
+        assignIssue: () => void calls.push('assignIssue'),
+        recordRunner: () => void calls.push('recordRunner')
+      })
+    ).catch((e: Error) => e)
+    expect((err as Error).message).toBe(
+      "runTask: task 480's run was recorded on the standalone runner, which was removed, so its run cannot be continued."
+    )
+    expect(calls).toEqual([])
+  })
+
+  it('reads the record from disk by default, and leaves it as it is', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'task-run-removed-'))
+    try {
+      const path = taskRunnerRecordPath(480, root)
+      mkdirSync(dirname(path), { recursive: true })
+      const record = `${JSON.stringify({ schemaVersion: 1, runner: 'standalone', recordedAt: '2026-01-01T00:00:00.000Z' })}\n`
+      writeFileSync(path, record)
+      await expect(
+        runTask(
+          { tranche: 't', n: 1, agent: 'claude' },
+          deps({ ...prepared, removedRunnerRefusalReason: (issue) => removedRunnerRefusalReason(issue, root) })
+        )
+      ).rejects.toThrow('cannot be continued')
+      expect(readFileSync(path, 'utf8')).toBe(record)
+      // A task with no record is an Engine task.
+      expect(removedRunnerRefusalReason(481, root)).toBeNull()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses an Engine that cannot start naming the cause and what to install, offering no other runner', async () => {
+    const calls: string[] = []
+    const err = await runTask(
+      { tranche: 't', n: 1, agent: 'claude' },
+      deps({
+        ...prepared,
+        assignIssue: () => void calls.push('assignIssue'),
+        engine: { ...engineStart(), findBun: () => null }
+      })
+    ).catch((e: Error) => e)
+    expect((err as Error).message).toContain('Bun is not on the PATH')
+    expect((err as Error).message).toContain('install Bun')
+    expect((err as Error).message).not.toContain('--runner')
+    expect(calls).toEqual([])
+  })
+})
+
+describe('runTask — O1 (issue-661): model resolution reaches the Engine', () => {
   it("an explicit --model wins outright — passed straight through as the resolver's explicitModel argument", async () => {
     let sawExplicit: string | undefined
-    let sawDevReviewLoopInput: unknown
+    let sawEngineStart: unknown
     await runTask(
       { tranche: 't', n: 1, agent: 'claude', model: 'claude-opus-5' },
       deps({
@@ -308,18 +410,18 @@ describe('runTask — O1 (issue-661): model resolution reaches devReviewLoop', (
           sawExplicit = explicitModel
           return explicitModel
         },
-        devReviewLoop: async (input) => {
-          sawDevReviewLoopInput = input
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async (input) => {
+          sawEngineStart = input
+          return 0
+        })
       })
     )
     expect(sawExplicit).toBe('claude-opus-5')
-    expect(sawDevReviewLoopInput).toEqual({ task: 480, agent: 'claude', model: 'claude-opus-5' })
+    expect(sawEngineStart).toEqual({ task: 480, agent: 'claude', model: 'claude-opus-5', effort: 'medium' })
   })
 
-  it("no explicit model — the Issue's suggested-agent-class resolution (fake resolver) reaches devReviewLoop", async () => {
-    let sawDevReviewLoopInput: unknown
+  it("no explicit model — the Issue's suggested-agent-class resolution (fake resolver) reaches the Engine", async () => {
+    let sawEngineStart: unknown
     await runTask(
       { tranche: 't', n: 1, agent: 'claude' },
       deps({
@@ -330,17 +432,17 @@ describe('runTask — O1 (issue-661): model resolution reaches devReviewLoop', (
           expect(explicitModel).toBeUndefined()
           return 'sonnet'
         },
-        devReviewLoop: async (input) => {
-          sawDevReviewLoopInput = input
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async (input) => {
+          sawEngineStart = input
+          return 0
+        })
       })
     )
-    expect(sawDevReviewLoopInput).toEqual({ task: 480, agent: 'claude', model: 'sonnet' })
+    expect(sawEngineStart).toEqual({ task: 480, agent: 'claude', model: 'sonnet', effort: 'medium' })
   })
 
-  it('no explicit model and no class mapping — devReviewLoop is called with no model field at all (vendor default)', async () => {
-    let sawDevReviewLoopInput: unknown
+  it('no explicit model and no class mapping — the Engine is called with no model field at all (vendor default)', async () => {
+    let sawEngineStart: unknown
     await runTask(
       { tranche: 't', n: 1, agent: 'codex' },
       deps({
@@ -348,14 +450,14 @@ describe('runTask — O1 (issue-661): model resolution reaches devReviewLoop', (
         developerBranchFor: () => 'task/t/1',
         findOpenPrForBranch: () => null,
         resolveModelForDispatch: () => undefined,
-        devReviewLoop: async (input) => {
-          sawDevReviewLoopInput = input
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async (input) => {
+          sawEngineStart = input
+          return 0
+        })
       })
     )
-    expect(sawDevReviewLoopInput).toEqual({ task: 480, agent: 'codex' })
-    expect('model' in (sawDevReviewLoopInput as object)).toBe(false)
+    expect(sawEngineStart).toEqual({ task: 480, agent: 'codex', effort: 'medium' })
+    expect('model' in (sawEngineStart as object)).toBe(false)
   })
 })
 
@@ -380,10 +482,10 @@ describe("describeModelResolution (issue-661, O1) — the driver's first log lin
 // backlog Issue with no tranche runs through `prepareIssueTask`/
 // `assembleAndRenderBriefForIssue` rather than `prepareTask`/
 // `assembleAndRenderBrief`, never both, and every other step (branch
-// derivation, the open-PR guard, the one `devReviewLoop` call) is
+// derivation, the open-PR guard, the one `the Engine` call) is
 // unchanged code shared with the tranche path already proven above.
 describe('runTask — O1 (task-run-v1 21, #541): a backlog Issue runs the identical unattended path off --issue', () => {
-  it('calls prepareIssueTask (never prepareTask), then developerBranchFor/findOpenPrForBranch off the resolved Issue, then devReviewLoop exactly once', async () => {
+  it('calls prepareIssueTask (never prepareTask), then developerBranchFor/findOpenPrForBranch off the resolved Issue, then the Engine exactly once', async () => {
     const calls: string[] = []
     const result = await runTask(
       { issue: 541, agent: 'claude' },
@@ -408,19 +510,19 @@ describe('runTask — O1 (task-run-v1 21, #541): a backlog Issue runs the identi
           expect(branch).toBe('task/issue-541')
           return null
         },
-        devReviewLoop: async (input) => {
-          calls.push('devReviewLoop')
-          expect(input).toEqual({ task: 541, agent: 'claude' })
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async (input) => {
+          calls.push('engine')
+          expect(input).toEqual({ task: 541, agent: 'claude', effort: 'medium' })
+          return 0
+        })
       })
     )
 
-    expect(calls).toEqual(['prepareIssueTask', 'developerBranchFor', 'findOpenPrForBranch', 'devReviewLoop'])
-    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/issue-541', effort: 'medium' })
+    expect(calls).toEqual(['prepareIssueTask', 'developerBranchFor', 'findOpenPrForBranch', 'engine'])
+    expect(result).toMatchObject({ exitCode: 0, task: 541, branch: 'task/issue-541' })
   })
 
-  it('on an "already dispatched" refusal, re-resolves the Issue via assembleAndRenderBriefForIssue (read-only) and still calls devReviewLoop once', async () => {
+  it('on an "already dispatched" refusal, re-resolves the Issue via assembleAndRenderBriefForIssue (read-only) and still calls the Engine once', async () => {
     const calls: string[] = []
     const result = await runTask(
       { issue: 541, agent: 'claude' },
@@ -436,19 +538,19 @@ describe('runTask — O1 (task-run-v1 21, #541): a backlog Issue runs the identi
         },
         developerBranchFor: () => 'task/issue-541',
         findOpenPrForBranch: () => null,
-        devReviewLoop: async (input) => {
-          calls.push('devReviewLoop')
-          expect(input).toEqual({ task: 541, agent: 'claude' })
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async (input) => {
+          calls.push('engine')
+          expect(input).toEqual({ task: 541, agent: 'claude', effort: 'medium' })
+          return 0
+        })
       })
     )
 
-    expect(calls).toEqual(['prepareIssueTask', 'assembleAndRenderBriefForIssue', 'devReviewLoop'])
-    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/issue-541', effort: 'medium' })
+    expect(calls).toEqual(['prepareIssueTask', 'assembleAndRenderBriefForIssue', 'engine'])
+    expect(result).toMatchObject({ exitCode: 0, task: 541, branch: 'task/issue-541' })
   })
 
-  it('an open developer pull request refuses a second start on the --issue path too, never calling devReviewLoop', async () => {
+  it('an open developer pull request refuses a second start on the --issue path too, never calling the Engine', async () => {
     let loopCalled = false
     await expect(
       runTask(
@@ -460,17 +562,17 @@ describe('runTask — O1 (task-run-v1 21, #541): a backlog Issue runs the identi
             expect(branch).toBe('task/issue-541')
             return { number: 601, branch }
           },
-          devReviewLoop: async () => {
+          engine: engineStart(async () => {
             loopCalled = true
-            return PUBLISH_RESULT
-          }
+            return 0
+          })
         })
       )
     ).rejects.toThrow(RunTaskError)
     expect(loopCalled).toBe(false)
   })
 
-  it('propagates a refused preparation unchanged, calling neither assembleAndRenderBriefForIssue nor devReviewLoop', async () => {
+  it('propagates a refused preparation unchanged, calling neither assembleAndRenderBriefForIssue nor the Engine', async () => {
     await expect(
       runTask(
         { issue: 541, agent: 'claude' },
@@ -485,7 +587,7 @@ describe('runTask — O1 (task-run-v1 21, #541): a backlog Issue runs the identi
 })
 
 describe('runTask — O3: already-frozen brief is reused, not re-posted', () => {
-  it('on an "already dispatched" refusal, re-resolves the Issue via assembleAndRenderBrief (read-only) and still calls devReviewLoop once — never re-posting', async () => {
+  it('on an "already dispatched" refusal, re-resolves the Issue via assembleAndRenderBrief (read-only) and still calls the Engine once — never re-posting', async () => {
     const calls: string[] = []
     const result = await runTask(
       { tranche: 'task-run-v1', n: 2, agent: 'claude' },
@@ -505,16 +607,16 @@ describe('runTask — O3: already-frozen brief is reused, not re-posted', () => 
           return 'task/task-run-v1/2'
         },
         findOpenPrForBranch: () => null,
-        devReviewLoop: async (input) => {
-          calls.push('devReviewLoop')
-          expect(input).toEqual({ task: 480, agent: 'claude' })
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async (input) => {
+          calls.push('engine')
+          expect(input).toEqual({ task: 480, agent: 'claude', effort: 'medium' })
+          return 0
+        })
       })
     )
 
-    expect(calls).toEqual(['prepareTask', 'assembleAndRenderBrief', 'devReviewLoop'])
-    expect(result).toEqual({ ...PUBLISH_RESULT, prUrl: null, branch: 'task/task-run-v1/2', effort: 'medium' })
+    expect(calls).toEqual(['prepareTask', 'assembleAndRenderBrief', 'engine'])
+    expect(result).toMatchObject({ exitCode: 0, branch: 'task/task-run-v1/2' })
   })
 
   it('fails clearly (never starts the loop) when the already-dispatched re-resolution itself cannot derive the Issue', async () => {
@@ -527,10 +629,10 @@ describe('runTask — O3: already-frozen brief is reused, not re-posted', () => 
             throw new DispatchTaskError('Task 3 in tranche `t` is already dispatched — see some-url')
           },
           assembleAndRenderBrief: async () => ({ ok: false, missing: ['could not resolve owner/repo'] }),
-          devReviewLoop: async () => {
+          engine: engineStart(async () => {
             loopCalled = true
-            return PUBLISH_RESULT
-          }
+            return 0
+          })
         })
       )
     ).rejects.toThrow(/already dispatched, but re-resolving its Issue number failed/)
@@ -539,7 +641,7 @@ describe('runTask — O3: already-frozen brief is reused, not re-posted', () => 
 })
 
 describe('runTask — O3: a refused preparation refuses before any agent starts', () => {
-  it('propagates a render-refusal DispatchTaskError unchanged, calling neither assembleAndRenderBrief nor devReviewLoop', async () => {
+  it('propagates a render-refusal DispatchTaskError unchanged, calling neither assembleAndRenderBrief nor the Engine', async () => {
     await expect(
       runTask(
         { tranche: 't', n: 9, agent: 'claude' },
@@ -568,7 +670,7 @@ describe('runTask — O3: a refused preparation refuses before any agent starts'
 })
 
 describe('runTask — O3: an open developer pull request refuses a second start', () => {
-  it('refuses before calling devReviewLoop when the derived developer branch already has an open PR', async () => {
+  it('refuses before calling the Engine when the derived developer branch already has an open PR', async () => {
     let loopCalled = false
     await expect(
       runTask(
@@ -581,10 +683,10 @@ describe('runTask — O3: an open developer pull request refuses a second start'
             return { number: 501, branch }
           },
           assignIssue: neverCalled('assignIssue'),
-          devReviewLoop: async () => {
+          engine: engineStart(async () => {
             loopCalled = true
-            return PUBLISH_RESULT
-          }
+            return 0
+          })
         })
       )
     ).rejects.toThrow(RunTaskError)
@@ -617,10 +719,10 @@ describe('runTask — O3: an open developer pull request refuses a second start'
           developerBranchFor: () => 'task/task-run-v1/2',
           findOpenPrForBranch: () => ({ number: 501, branch: 'task/task-run-v1/2' }),
           assignIssue: neverCalled('assignIssue'),
-          devReviewLoop: async () => {
+          engine: engineStart(async () => {
             loopCalled = true
-            return PUBLISH_RESULT
-          }
+            return 0
+          })
         })
       )
     ).rejects.toThrow(RunTaskError)
@@ -643,13 +745,13 @@ describe('runTask — the Issue is assigned when the run starts', () => {
         assignIssue: (issueNumber) => {
           calls.push(`assignIssue:${issueNumber}`)
         },
-        devReviewLoop: async () => {
-          calls.push('devReviewLoop')
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async () => {
+          calls.push('engine')
+          return 0
+        })
       })
     )
-    expect(calls).toEqual(['assignIssue:480', 'devReviewLoop'])
+    expect(calls).toEqual(['assignIssue:480', 'engine'])
   })
 
   it('assigns on a dead-lock takeover of an open pull request, before the loop resumes it', async () => {
@@ -664,13 +766,13 @@ describe('runTask — the Issue is assigned when the run starts', () => {
         assignIssue: () => {
           calls.push('assignIssue')
         },
-        devReviewLoop: async () => {
-          calls.push('devReviewLoop')
-          return PUBLISH_RESULT
-        }
+        engine: engineStart(async () => {
+          calls.push('engine')
+          return 0
+        })
       })
     )
-    expect(calls).toEqual(['assignIssue', 'devReviewLoop'])
+    expect(calls).toEqual(['assignIssue', 'engine'])
   })
 })
 
@@ -701,15 +803,15 @@ describe('runTask — delayed model resolution and assignment finish before the 
             await later(undefined)
             calls.push('assign:done')
           },
-          devReviewLoop: async (input) => {
+          engine: engineStart(async (input) => {
             calls.push('loop')
             loopInput = input
-            return PUBLISH_RESULT
-          }
+            return 0
+          })
         })
       )
       expect(calls).toEqual(['model:start', 'model:done', 'branch', 'assign:start', 'assign:done', 'loop'])
-      expect(loopInput).toEqual({ task: 480, agent, model: 'resolved-model' })
+      expect(loopInput).toEqual({ task: 480, agent, model: 'resolved-model', effort: 'medium' })
     })
 
     it(`${agent}: a failed model resolution starts nothing, assigns nothing`, async () => {
@@ -727,45 +829,20 @@ describe('runTask — delayed model resolution and assignment finish before the 
             assignIssue: async () => {
               started = true
             },
-            devReviewLoop: async () => {
+            engine: engineStart(async () => {
               started = true
-              return PUBLISH_RESULT
-            }
+              return 0
+            })
           })
         )
       ).rejects.toThrow('tracker down')
       expect(started).toBe(false)
     })
   }
-
-  it('a rollback standalone start awaits the delayed assignment before its loop', async () => {
-    const calls: string[] = []
-    await runTask(
-      { tranche: 't', n: 1, agent: 'claude', rollback: true },
-      deps({
-        prepareTask: async () => ({ issue: 480, brief: '', commentUrl: '', version: 1 }),
-        developerBranchFor: () => 'task/t/1',
-        findOpenPrForBranch: () => null,
-        assignIssue: async () => {
-          await later(undefined)
-          calls.push('assign')
-        },
-        backendRollback: (async (issue: number, wiring: { startStandalone: (task: number) => Promise<unknown> }) => {
-          await wiring.startStandalone(issue)
-          return {}
-        }) as unknown as RunTaskDeps['backendRollback'],
-        devReviewLoop: async () => {
-          calls.push('loop')
-          return PUBLISH_RESULT
-        }
-      })
-    ).catch(() => undefined)
-    expect(calls).toEqual(['assign', 'loop'])
-  })
 })
 
 describe('runTask — O5: a dead driver lock is taken over, never refused', () => {
-  it('a dead lock with an open PR and no pause state is taken over — devReviewLoop runs, nothing thrown', async () => {
+  it('a dead lock with an open PR and no pause state is taken over — the Engine runs, nothing thrown', async () => {
     let loopCalled = false
     const result = await runTask(
       { tranche: 'task-run-v1', n: 2, agent: 'claude' },
@@ -778,15 +855,15 @@ describe('runTask — O5: a dead driver lock is taken over, never refused', () =
         // dead — `isDriverAlive` false is the ONLY fact that changes here
         // from the still-refuses fixtures above.
         isDriverAlive: () => false,
-        devReviewLoop: async (input) => {
+        engine: engineStart(async (input) => {
           loopCalled = true
-          expect(input).toEqual({ task: 480, agent: 'claude' })
-          return PUBLISH_RESULT
-        }
+          expect(input).toEqual({ task: 480, agent: 'claude', effort: 'medium' })
+          return 0
+        })
       })
     )
     expect(loopCalled).toBe(true)
-    expect(result.finalDecision).toEqual({ type: 'publish' })
+    expect(result.exitCode).toBe(0)
   })
 
   it('the --issue path takes over a dead lock identically — never calling isDriverAlive before an open PR is even found', async () => {
@@ -803,15 +880,15 @@ describe('runTask — O5: a dead driver lock is taken over, never refused', () =
           expect(task).toBe(583)
           return false
         },
-        devReviewLoop: async () => {
+        engine: engineStart(async () => {
           loopCalled = true
-          return { finalDecision: { type: 'publish' }, prNumber: 701, task: 583 }
-        }
+          return 0
+        })
       })
     )
     expect(isDriverAliveCalled).toBe(true)
     expect(loopCalled).toBe(true)
-    expect(result.prNumber).toBe(701)
+    expect(result.exitCode).toBe(0)
   })
 
   it('no open PR at all never even asks isDriverAlive — the dead-lock check is only meaningful once a PR exists to take over', async () => {
@@ -826,40 +903,17 @@ describe('runTask — O5: a dead driver lock is taken over, never refused', () =
           isDriverAliveCalled = true
           return true
         },
-        devReviewLoop: async () => PUBLISH_RESULT
+        engine: engineStart()
       })
     )
     expect(isDriverAliveCalled).toBe(false)
-    expect(result.finalDecision).toEqual({ type: 'publish' })
+    expect(result.exitCode).toBe(0)
   })
 })
 
-describe('runTask — issue-711 O5: a paused pull request continues from the newest ruling, never a fresh attach', () => {
-  it('an open PR with a held pause state calls devReviewLoop with { resumePr }, not { task }', async () => {
-    let loopCalled = false
-    const result = await runTask(
-      { tranche: 'task-run-v1', n: 2, agent: 'claude' },
-      deps({
-        prepareTask: async () => ({ issue: 480, brief: '', commentUrl: '', version: 1 }),
-        developerBranchFor: () => 'task/task-run-v1/2',
-        findOpenPrForBranch: () => ({ number: 501, branch: 'task/task-run-v1/2' }),
-        isDriverAlive: () => false,
-        hasPauseState: (task) => {
-          expect(task).toBe(480)
-          return true
-        },
-        devReviewLoop: async (input) => {
-          loopCalled = true
-          expect(input).toEqual({ resumePr: 501, agent: 'claude' })
-          return { finalDecision: { type: 'publish' }, prNumber: 501, task: 480 }
-        }
-      })
-    )
-    expect(loopCalled).toBe(true)
-    expect(result.prNumber).toBe(501)
-  })
-
-  it('carries an explicit --model through onto the { resumePr } call, exactly like the { task } path', async () => {
+describe('runTask — a paused task with an open pull request continues on the Engine', () => {
+  it('starts the Engine on the task, which continues the pause itself, with the agent and model the run names', async () => {
+    let started: EngineStart | undefined
     const result = await runTask(
       { tranche: 'task-run-v1', n: 2, agent: 'claude', model: 'opus' },
       deps({
@@ -869,53 +923,14 @@ describe('runTask — issue-711 O5: a paused pull request continues from the new
         isDriverAlive: () => false,
         hasPauseState: () => true,
         resolveModelForDispatch: (_agent, _issue, explicitModel) => explicitModel,
-        devReviewLoop: async (input) => {
-          expect(input).toEqual({ resumePr: 501, agent: 'claude', model: 'opus' })
-          return { finalDecision: { type: 'publish' }, prNumber: 501, task: 480 }
-        }
+        engine: engineStart(async (input) => {
+          started = input
+          return 0
+        })
       })
     )
-    expect(result.prNumber).toBe(501)
-  })
-
-  it('no open PR at all never even asks hasPauseState — a pause is always posted against an already-open PR', async () => {
-    let hasPauseStateCalled = false
-    const result = await runTask(
-      { tranche: 'task-run-v1', n: 2, agent: 'claude' },
-      deps({
-        prepareTask: async () => ({ issue: 480, brief: '', commentUrl: '', version: 1 }),
-        developerBranchFor: () => 'task/task-run-v1/2',
-        findOpenPrForBranch: () => null,
-        hasPauseState: () => {
-          hasPauseStateCalled = true
-          return true
-        },
-        devReviewLoop: async (input) => {
-          expect(input).toEqual({ task: 480, agent: 'claude' })
-          return PUBLISH_RESULT
-        }
-      })
-    )
-    expect(hasPauseStateCalled).toBe(false)
-    expect(result.finalDecision).toEqual({ type: 'publish' })
-  })
-
-  it('an open PR with no pause state ever recorded still takes the ordinary { task } attach path', async () => {
-    const result = await runTask(
-      { tranche: 'task-run-v1', n: 2, agent: 'claude' },
-      deps({
-        prepareTask: async () => ({ issue: 480, brief: '', commentUrl: '', version: 1 }),
-        developerBranchFor: () => 'task/task-run-v1/2',
-        findOpenPrForBranch: () => ({ number: 501, branch: 'task/task-run-v1/2' }),
-        isDriverAlive: () => false,
-        hasPauseState: () => false,
-        devReviewLoop: async (input) => {
-          expect(input).toEqual({ task: 480, agent: 'claude' })
-          return { finalDecision: { type: 'publish' }, prNumber: 501, task: 480 }
-        }
-      })
-    )
-    expect(result.prNumber).toBe(501)
+    expect(started).toEqual({ task: 480, agent: 'claude', model: 'opus', effort: 'medium' })
+    expect(result.exitCode).toBe(0)
   })
 })
 
@@ -1009,11 +1024,11 @@ describe('runTask — --widen-surface continues a pre-pull-request widen-surface
       developerBranchFor: () => 'task/t-v1/10',
       findOpenPrForBranch: () => null,
       isDriverAlive: () => false,
-      devReviewLoop: async (input) => {
+      engine: engineStart(async (input) => {
         calls.push('start')
-        expect(input).toEqual({ task: 1245, agent: 'claude' })
-        return { finalDecision: { type: 'publish' }, prNumber: 1300, task: 1245 }
-      },
+        expect(input).toEqual({ task: 1245, agent: 'claude', effort: 'medium' })
+        return 0
+      }),
       widen,
       ...rest
     })
@@ -1110,7 +1125,7 @@ describe('runTask — --widen-surface continues a pre-pull-request widen-surface
       })
     )
     await expect(run).rejects.toThrow(
-      "runTask: task 10 in tranche `t-v1`'s pause (reason `escalation`, round 1) is not a widen-surface escalation — the round's accepted Developer result asks for no `widen_surface` decision. Continue it with `vinaya task run t-v1 10 --agent claude --runner standalone` once its own ruling is settled."
+      "runTask: task 10 in tranche `t-v1`'s pause (reason `escalation`, round 1) is not a widen-surface escalation — the round's accepted Developer result asks for no `widen_surface` decision. Continue it with `vinaya task run t-v1 10 --agent claude --runner vinaya-engine` once its own ruling is settled."
     )
     expect(calls).toEqual([])
   })
@@ -1153,8 +1168,7 @@ describe('runTask — --widen-surface continues a pre-pull-request widen-surface
     const engineFacts = (pause: PauseState): WidenSurfaceFacts => ({
       ...WIDEN_FACTS,
       pause,
-      turnResults: [],
-      runner: 'vinaya-engine'
+      turnResults: []
     })
     const engineInput = { ...INPUT, agent, runner: 'vinaya-engine' as const }
 
@@ -1163,7 +1177,7 @@ describe('runTask — --widen-surface continues a pre-pull-request widen-surface
         kind: 'request',
         globs: ['harness/processes/vinaya-strict/integration']
       })
-      expect(widenSurfaceCommandFor(1245, 'task/t-v1/10', ['a/b'], agent, undefined, undefined, 'vinaya-engine')).toBe(
+      expect(widenSurfaceCommandFor(1245, 'task/t-v1/10', ['a/b'], agent)).toBe(
         `vinaya task run t-v1 10 --runner vinaya-engine --widen-surface a/b --reason '<why the Surface widens>' --agent ${agent}`
       )
     })
@@ -1188,7 +1202,7 @@ describe('runTask — --widen-surface continues a pre-pull-request widen-surface
         engineInput,
         widenDeps(calls, {
           widen: { readFacts: () => engineFacts(ENGINE_PAUSE) },
-          crossRunnerRefusalReason: () => null
+          removedRunnerRefusalReason: () => null
         })
       )
       expect(issue).toBe(1245)
@@ -1242,43 +1256,35 @@ describe('runTask — --widen-surface continues a pre-pull-request widen-surface
       expect(calls).toEqual([])
     })
 
-    it('refuses a pause another runner recorded before superseding anything', async () => {
+    it('refuses `--runner standalone` before superseding anything', async () => {
       const calls: string[] = []
       const run = runTask(
-        { ...INPUT, agent, runner: 'standalone' as const },
-        widenDeps(calls, {
-          widen: { readFacts: () => engineFacts(ENGINE_PAUSE) },
-          crossRunnerRefusalReason: (task, requested) => ({
-            code: 'recorded_on_another_runner',
-            task,
-            recorded: 'vinaya-engine',
-            requested
-          })
-        })
+        { ...INPUT, agent, runner: 'standalone' },
+        widenDeps(calls, { widen: { readFacts: () => engineFacts(ENGINE_PAUSE) } })
       )
-      await expect(run).rejects.toThrow('recorded on the vinaya-engine runner')
+      await expect(run).rejects.toThrow('standalone runner was removed')
       expect(calls).toEqual([])
     })
 
-    it('detects an Engine pause on the standalone runner through the real readers, on disk', async () => {
+    it('refuses a task recorded on the removed runner through the real reader, on disk, before superseding anything', async () => {
       const root = mkdtempSync(join(tmpdir(), 'widen-real-runner-'))
       try {
         writePauseState(root, ENGINE_PAUSE)
-        recordTaskRunner(1245, 'vinaya-engine', root)
+        const path = taskRunnerRecordPath(1245, root)
+        mkdirSync(dirname(path), { recursive: true })
+        const record = `${JSON.stringify({ schemaVersion: 1, runner: 'standalone', recordedAt: '2026-01-01T00:00:00.000Z' })}\n`
+        writeFileSync(path, record)
         const calls: string[] = []
         const run = runTask(
-          { ...INPUT, agent, runner: 'standalone' as const },
+          { ...INPUT, agent },
           widenDeps(calls, {
             widen: { readFacts: () => engineFacts(readPauseState(root, 1245) as PauseState) },
-            crossRunnerRefusalReason: (task, requested) => crossRunnerRefusalReason(task, requested, root)
+            removedRunnerRefusalReason: (task) => removedRunnerRefusalReason(task, root)
           })
         )
-        await expect(run).rejects.toThrow('recorded on the vinaya-engine runner')
+        await expect(run).rejects.toThrow("task 1245's run was recorded on the standalone runner")
         expect(calls).toEqual([])
-        // The same record names the Engine runner in the command the packet shows.
-        expect(widenSurfaceContinuationFor(root, readPauseState(root, 1245) as PauseState)).toContain(
-          '--runner vinaya-engine'
-        )
+        expect(readFileSync(path, 'utf8')).toBe(record)
       } finally {
         rmSync(root, { recursive: true, force: true })
       }
@@ -1443,10 +1449,10 @@ describe('widenSurfaceRequestOf / widenSurfaceCommandFor', () => {
 
   it('renders the address form the branch takes, quoting what a shell would split', () => {
     expect(widenSurfaceCommandFor(77, 'task/issue-77', [], 'codex', 'gpt-5')).toBe(
-      "vinaya task run --issue 77 --runner standalone --widen-surface '<glob,...>' --reason '<why the Surface widens>' --agent codex --model gpt-5"
+      "vinaya task run --issue 77 --runner vinaya-engine --widen-surface '<glob,...>' --reason '<why the Surface widens>' --agent codex --model gpt-5"
     )
     expect(widenSurfaceCommandFor(77, 'task/t-v1/3', ['a/b', 'c/**'])).toBe(
-      "vinaya task run t-v1 3 --runner standalone --widen-surface a/b,c/** --reason '<why the Surface widens>'"
+      "vinaya task run t-v1 3 --runner vinaya-engine --widen-surface a/b,c/** --reason '<why the Surface widens>'"
     )
   })
 })

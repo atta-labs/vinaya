@@ -22,6 +22,7 @@ import {
   logDestinationTargetFrom,
   otlpAddressTargetFrom,
   probeLogDestinationServer,
+  readLocalFindings,
   readLogServerDigestReal,
   runDoctor,
   urlForDisplay,
@@ -504,7 +505,7 @@ describe('vinaya doctor — never mutates', () => {
   it('still surfaces the override diagnostic, now stating the core check is replaced', async () => {
     await runInit(['--yes'], initDeps())
     const cfg = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
-    cfg.checks = { 'doc-coverage': { run: 'scripts/vinaya-checks/mine.ts', scope: 'full' } }
+    cfg.checks = { 'doc-coverage': { run: 'scripts/vinaya-checks/mine.ts', scope: 'full', reason: 'gated elsewhere' } }
     writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify(cfg, null, 2)}\n`)
     mkdirSync(join(root, 'scripts', 'vinaya-checks'), { recursive: true })
     writeFileSync(join(root, 'scripts', 'vinaya-checks', 'mine.ts'), '#!/usr/bin/env bun\n')
@@ -515,6 +516,21 @@ describe('vinaya doctor — never mutates', () => {
     expect(hit?.severity).toBe('warn')
     expect(hit?.message).toContain('doc-coverage')
     expect(hit?.message).toContain('The core check does not run')
+    expect(hit?.message).toContain('Reason: gated elsewhere')
+  })
+
+  it('reports an error naming the reason field for a core check replaced without one', async () => {
+    await runInit(['--yes'], initDeps())
+    const cfg = JSON.parse(readFileSync(join(root, CONFIG_PATH), 'utf-8'))
+    cfg.checks = { 'doc-coverage': { run: 'scripts/vinaya-checks/mine.ts', scope: 'full' } }
+    writeFileSync(join(root, CONFIG_PATH), `${JSON.stringify(cfg, null, 2)}\n`)
+
+    const report = await runDoctorJson()
+    expect(report.healthy).toBe(false)
+    const hit = report.findings.find((f) => f.check === 'checks' && f.message.includes('"reason"'))
+    expect(hit?.severity).toBe('error')
+    expect(hit?.message).toContain('doc-coverage')
+    expect(hit?.message).not.toContain('prefixing alone is not enough')
   })
 
   it('reports "not initialized" on a repo that never ran init, and still writes nothing', async () => {
@@ -2543,5 +2559,28 @@ describe("vinaya doctor — the dispatch's own sandbox probe (agent-sandbox)", (
   it('runs no probe when the deps name none', async () => {
     await runInit(['--yes'], initDeps())
     expect((await runDoctorJson()).findings.filter((f) => f.check === 'agent-sandbox')).toHaveLength(0)
+  })
+})
+
+describe('readLocalFindings', () => {
+  it('reads the repository findings in doctor order, with no forge, log server or host probe', async () => {
+    await runInit(['--yes'], initDeps())
+    const full = (await runDoctorJson()).findings
+    const local = await readLocalFindings(
+      { repoRoot: root, owner: 'acme', repo: 'widget' },
+      { hookDirFor: () => '.husky', readHooksPath: async () => null }
+    )
+    const machine = new Set(['environment', 'branch-protection', 'log-destination', 'gh'])
+    expect(local.length).toBeGreaterThan(0)
+    expect(local.some((f) => machine.has(f.check))).toBe(false)
+    // Every local finding is one doctor prints, in the order doctor prints it.
+    let at = 0
+    for (const f of local) {
+      const next = full.findIndex(
+        (g, i) => i >= at && g.check === f.check && g.severity === f.severity && g.message === f.message
+      )
+      expect(next).toBeGreaterThanOrEqual(0)
+      at = next + 1
+    }
   })
 })

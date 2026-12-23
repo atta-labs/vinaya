@@ -8,10 +8,13 @@ type BatchRunInput = {
   model?: string | undefined
   effort?: string | undefined
   capacity?: number
+  background?: boolean
 }
 
+type BatchHandle = { pid: number; logFile: string | null; started: boolean }
+
 const USAGE =
-  'Usage: vinaya batch run <tranche> --agent <claude|codex> [--model <model>] [--effort <low|medium|high|xhigh>] [--capacity <n>]'
+  'Usage: vinaya batch run <tranche> --agent <claude|codex> [--model <model>] [--effort <low|medium|high|xhigh>] [--capacity <n>] [--background]'
 
 function parseBatchArgs(args: string[]): BatchRunInput {
   const { values, positionals } = parseArgs({
@@ -21,7 +24,8 @@ function parseBatchArgs(args: string[]): BatchRunInput {
       agent: { type: 'string' },
       model: { type: 'string' },
       effort: { type: 'string' },
-      capacity: { type: 'string' }
+      capacity: { type: 'string' },
+      background: { type: 'boolean' }
     }
   })
   const [tranche] = positionals
@@ -41,12 +45,33 @@ function parseBatchArgs(args: string[]): BatchRunInput {
   ) {
     throw new Error('--capacity requires a positive integer.')
   }
-  return { tranche, agent, model, effort, ...(capacity === undefined ? {} : { capacity }) }
+  return {
+    tranche,
+    agent,
+    model,
+    effort,
+    ...(capacity === undefined ? {} : { capacity }),
+    ...(values.background === true ? { background: true } : {})
+  }
+}
+
+function printHandle(handle: BatchHandle): void {
+  console.log(`${handle.started ? 'Batch running in the background' : 'Batch already running'}: process ${handle.pid}`)
+  if (handle.logFile === null) {
+    console.log('Log file: none (it runs in a terminal)')
+  } else {
+    console.log(`Log file: ${handle.logFile}`)
+    console.log(`Follow the log: tail -f ${handle.logFile}`)
+  }
+  console.log(`Stop the batch: kill ${handle.pid}`)
 }
 
 export async function batchRunCommand(
   args: string[],
-  runBatch: (input: BatchRunInput, hooks: { onRecord: (record: unknown) => void }) => Promise<{ exitCode: number }>
+  runBatch: (
+    input: BatchRunInput,
+    hooks: { onRecord: (record: unknown) => void; onBackground: (handle: BatchHandle) => void }
+  ) => Promise<{ exitCode: number }>
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     console.log(USAGE)
@@ -61,7 +86,20 @@ export async function batchRunCommand(
     process.exitCode = 2
     return
   }
-  const { exitCode } = await runBatch(input, { onRecord: (record) => console.log(JSON.stringify(record, null, 2)) })
+  if (input.background) {
+    try {
+      const { exitCode } = await runBatch(input, { onRecord: () => undefined, onBackground: printHandle })
+      process.exitCode = exitCode
+    } catch (error) {
+      console.error(`vinaya batch run: ${error instanceof Error ? error.message : String(error)}`)
+      process.exitCode = 1
+    }
+    return
+  }
+  const { exitCode } = await runBatch(input, {
+    onRecord: (record) => console.log(JSON.stringify(record, null, 2)),
+    onBackground: printHandle
+  })
   process.exitCode = exitCode
 }
 

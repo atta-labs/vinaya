@@ -1,7 +1,8 @@
 /**
  * The real handler behind the catalog's `task_cancel` binding. It delegates
- * the entire authenticated consumption to the EXISTING `cancelDevReviewLoop`
- * (`dev-review-loop.ts`) unchanged: authentication from a fresh Principal
+ * the entire authenticated consumption to `cancelPausedTask`
+ * (`dev-review-loop/cancel.ts`), the one function that cancels a paused
+ * task: authentication from a fresh Principal
  * ruling read off the run's own PR — or, for a pause recorded before any pull
  * request existed, off the task Issue where that pause's own comment was
  * posted and where the only ruling answering it can be (same parser, same
@@ -32,7 +33,8 @@ import {
   type TaskToolRef
 } from '@harness/kernel/tools/catalog/task-tools'
 import { type AgentVendor, isAgentVendor } from '../dispatch/dispatch.js'
-import { cancelDevReviewLoop, type CancelInput, type CancelResult, runtimeDir } from '../standalone/dev-review-loop.js'
+import { cancelPausedTask, type CancelInput, type CancelResult } from '../standalone/dev-review-loop/cancel.js'
+import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
   CodeHostBudgetsSpentError,
@@ -56,7 +58,7 @@ import {
   WrongTargetResolutionError
 } from '../standalone/dev-review-loop/pause-resume.js'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log.js'
-import { readTaskRunner } from './task-run-engine.js'
+import { type RecordedRunner, readTaskRunner } from './task-run-engine.js'
 import { resolveIssueForRef, type TaskToolCallResult } from './handlers.js'
 import { readEscalationPacket } from './read.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
@@ -77,12 +79,12 @@ export type TaskCancelDeps = {
   /** The Issue-target ruling readers, for a pause recorded before any pull request existed — whose ruling was posted on the task Issue, the only place it could be. Same parser, same principal allowlist as their pull-request siblings above (`developer-dispatch.ts`'s own `fetchIssueRulings`). */
   fetchIssueRulings: (issue: number) => string[]
   fetchNewestIssueRulingOrdinal: (issue: number) => number
-  cancelDevReviewLoop: (input: CancelInput) => Promise<CancelResult>
+  cancelPausedTask: (input: CancelInput) => Promise<CancelResult>
   hostname: () => string
   /** Writes this handler's command record through the run's Log handle — injectable so a fixture can capture it without writing the machine's own local copy. */
   record: (record: CommandRecord, scope: RecordScope) => void
-  /** The runner the task's run recorded (`readTaskRunner`); absent, the standalone runner. */
-  runner?: (task: number, root: string) => 'standalone' | 'vinaya-engine'
+  /** The runner the task's run belongs to (`readTaskRunner`); absent, the Engine. */
+  runner?: (task: number, root: string) => RecordedRunner
   isPidAlive?: (pid: number) => boolean
   sleep?: (ms: number) => Promise<void>
   /** How long a live Engine run gets to see the cancel in its ruling watch and end. */
@@ -100,7 +102,7 @@ export const defaultTaskCancelDeps: TaskCancelDeps = {
   fetchNewestRulingOrdinal,
   fetchIssueRulings,
   fetchNewestIssueRulingOrdinal,
-  cancelDevReviewLoop: (input) => cancelDevReviewLoop(input),
+  cancelPausedTask: (input) => cancelPausedTask(input),
   hostname: osHostname,
   record: writeCommand,
   runner: readTaskRunner,
@@ -216,7 +218,7 @@ export function createTaskCancelHandler(
     // must postdate that, exactly the inequality `compareManifest`'s own
     // `binding.rulingOrdinal` uses for "a new ruling landed." When no durable
     // escalation record exists yet to compare against, this falls back to
-    // the plain any-ruling check — `cancelDevReviewLoop`'s own
+    // the plain any-ruling check — `cancelPausedTask`'s own
     // `resolveEscalation` call below refuses that case on its own terms
     // (`StaleEscalationError`) regardless of what this gate decides.
     let rulings: string[]
@@ -265,12 +267,12 @@ export function createTaskCancelHandler(
     appendRoleLine(loopLogPathFor(null, issue, root), 'operator', `task_cancel requested: ${parsed.data.reason}`)
 
     try {
-      // An Engine run is cancelled by the same cancel as a standalone one; a live Engine run then ends on its own.
+      // The cancel resolves the held pause; a live Engine run then sees it and ends on its own.
       const engineLock =
-        (deps.runner ?? (() => 'standalone'))(issue, root) === 'vinaya-engine' ? readDriverLock(root, issue) : null
+        (deps.runner ?? (() => 'vinaya-engine'))(issue, root) === 'vinaya-engine' ? readDriverLock(root, issue) : null
       const liveEngine =
         engineLock !== null && (deps.isPidAlive ?? isDriverPidAlive)(engineLock.pid) ? engineLock : null
-      const result = await deps.cancelDevReviewLoop(
+      const result = await deps.cancelPausedTask(
         escalationPr === null ? { cancelTask: issue, agent } : { cancelPr: escalationPr, agent }
       )
       const engineStopped = liveEngine === null ? true : await awaitEngineStop(deps, issue, root, liveEngine)

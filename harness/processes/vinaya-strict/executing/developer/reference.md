@@ -365,7 +365,7 @@ These are failures the Developer actively avoids. Several come from real inciden
 
 **Editing docs to match broken implementations.** The implementation is broken; the doc is correct. Fix the implementation.
 
-**Force-pushing without verifying merge will work (manual path).** Test with `git merge --dry-run` or open the PR first to see if there are conflicts.
+**Force-pushing without verifying merge will work (manual path).** Test with `git merge-tree --write-tree HEAD origin/main` or open the PR first to see if there are conflicts.
 
 **Pre-push verification that omits production build (manual path).** A dev-mode typecheck can pass while the production build fails under stricter resolution (e.g. a frozen-lockfile install). Run the production build too, where the repo has one.
 

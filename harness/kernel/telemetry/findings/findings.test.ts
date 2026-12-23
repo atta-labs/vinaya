@@ -1,0 +1,378 @@
+import { describe, expect, test } from 'bun:test'
+import { type CheckJudged, known, type RunSummary, unknown } from '../statistics/summary'
+import { computeFindings, DEFAULT_THRESHOLDS, type Finding, type FindingsThresholds } from './findings'
+
+const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
+
+function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
+  return {
+    runId: known(id),
+    traceId: `trace-${id}`,
+    workRef: known(`task-${id}`),
+    startedAt: known('2026-01-01T00:00:00.000Z'),
+    endedAt: known('2026-01-01T01:00:00.000Z'),
+    finished: true,
+    outcome: known('ok'),
+    stopRule: known('approved'),
+    rounds: known(2),
+    totalMs: known(600000),
+    timeToGreenMs: known(500000),
+    pauses: 0,
+    waitedMs: known(0),
+    seats: [],
+    agentClockMs: U(),
+    roundSummaries: [],
+    checks: U(),
+    failedNames: U(),
+    notPassed: [],
+    checkTimeMs: U(),
+    phaseTimeMs: U(),
+    processName: U(),
+    processVersion: known('1'),
+    flowVersion: U(),
+    processDigest: U(),
+    pullRequestNumber: U(),
+    pullRequestState: U(),
+    reverts: 0,
+    incidents: 0,
+    ...extra
+  }
+}
+
+const judged = (extra: Partial<CheckJudged> = {}): CheckJudged => ({
+  toolCalls: known(10),
+  toolRefused: known(0),
+  refusalReasons: known({}),
+  checkRuns: known(4),
+  notPassed: known(0),
+  writeRuns: known(0),
+  writeRefused: known(0),
+  ...extra
+})
+
+const thresholds: FindingsThresholds = { ...DEFAULT_THRESHOLDS, minRuns: 2 }
+
+function findingsOf(result: ReturnType<typeof computeFindings>): readonly Finding[] {
+  if (result.status !== 'findings') throw new Error('expected findings')
+  return result.findings
+}
+
+describe('computeFindings', () => {
+  test('repeated refusals carry refusals per judged call and the run ids', () => {
+    const refused = (id: string, calls: number, n: number) =>
+      run(id, {
+        checkJudged: known({
+          'no-push': judged({
+            toolCalls: known(calls),
+            toolRefused: known(n),
+            refusalReasons: known({ 'branch protected': n })
+          })
+        })
+      })
+    const out = findingsOf(computeFindings([refused('a', 10, 2), refused('b', 30, 2), run('c')], {}, thresholds))
+    const finding = out.find((f) => f.kind === 'check-refusal')
+    expect(finding?.count).toBe(4)
+    expect(finding?.denominator).toEqual(known(40))
+    expect(finding?.rate).toBeCloseTo(0.1)
+    expect(finding?.runIds).toEqual(['a', 'b'])
+    expect(finding?.threshold).toEqual({ name: 'refusals', value: 3 })
+  })
+
+  test('a refusal count whose runs recorded no judged calls carries no rate', () => {
+    const r = (id: string) =>
+      run(id, {
+        checkJudged: known({
+          'no-push': judged({
+            toolCalls: U(),
+            toolRefused: known(2),
+            refusalReasons: known({ x: 2 })
+          })
+        })
+      })
+    const finding = findingsOf(computeFindings([r('a'), r('b')], {}, thresholds)).find(
+      (f) => f.kind === 'check-refusal'
+    )
+    expect(finding?.count).toBe(4)
+    expect(finding?.denominator.known).toBe(false)
+    expect(finding?.rate).toBeNull()
+  })
+
+  test('repeated pauses carry pauses per round and the reported and verified causes', () => {
+    const entry = (verifiedCause: string | null) => ({ why: 'review', cause: 'scope', verifiedCause })
+    const r = (id: string, rounds: number) =>
+      run(id, {
+        pauses: 2,
+        rounds: known(rounds),
+        pauseEntries: known([entry('scope'), entry(null)])
+      })
+    const finding = findingsOf(computeFindings([r('a', 2), r('b', 6)], {}, thresholds)).find((f) => f.kind === 'pause')
+    expect(finding?.count).toBe(4)
+    expect(finding?.denominator).toEqual(known(8))
+    expect(finding?.rate).toBe(0.5)
+    expect(finding?.causes).toEqual({ reported: 'scope', verified: { scope: 2 }, unverified: 2 })
+  })
+
+  test('pauses with no recorded cause are listed as unknown under their why, and an unknown why gives none', () => {
+    const r = (id: string) =>
+      run(id, {
+        pauses: 3,
+        pauseEntries: known([
+          { why: 'review', cause: 'unknown', verifiedCause: 'scope' },
+          { why: 'unknown', cause: 'scope', verifiedCause: null },
+          { why: 'unknown', cause: 'unknown', verifiedCause: null }
+        ]),
+        rulingKinds: known(['widen_surface', 'amend_brief', 'amend_brief'])
+      })
+    const result = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds))
+    const pauses = result.filter((f) => f.kind === 'pause')
+    expect(pauses.map((f) => f.key)).toEqual(['pause:review:unknown'])
+    expect(pauses[0]?.count).toBe(3)
+    expect(pauses[0]?.causes).toEqual({ reported: 'unknown', verified: { scope: 3 }, unverified: 0 })
+    expect(result.filter((f) => f.kind === 'ruling').map((f) => f.key)).toEqual(['ruling:amend_brief:scope'])
+  })
+
+  test('the same ruling kind on the same cause counts across tasks only', () => {
+    const r = (id: string, task: string) =>
+      run(id, {
+        workRef: known(task),
+        pauses: 2,
+        pauseEntries: known([
+          { why: 'a', cause: 'scope', verifiedCause: null },
+          { why: 'b', cause: 'other', verifiedCause: null }
+        ]),
+        rulingKinds: known(['widen_surface', 'amend_brief'])
+      })
+    const result = findingsOf(computeFindings([r('a', 't1'), r('b', 't2'), r('c', 't3')], {}, thresholds))
+    const rulings = result.filter((f) => f.kind === 'ruling')
+    expect(rulings.map((f) => f.key)).toEqual(['ruling:amend_brief:other', 'ruling:widen_surface:scope'])
+    expect(rulings[0]?.tasks).toEqual(['t1', 't2', 't3'])
+    expect(rulings[0]?.rate).toBe(1)
+    const oneTask = findingsOf(computeFindings([r('a', 't1'), r('b', 't1'), r('c', 't1')], {}, thresholds))
+    expect(oneTask.filter((f) => f.kind === 'ruling')).toEqual([])
+  })
+
+  test('a check not passing carries failures per run of the check', () => {
+    const r = (id: string) =>
+      run(id, { checkJudged: known({ lint: judged({ notPassed: known(1), checkRuns: known(2) }) }) })
+    const finding = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds)).find(
+      (f) => f.kind === 'check-not-passing'
+    )
+    expect(finding?.count).toBe(3)
+    expect(finding?.denominator).toEqual(known(6))
+    expect(finding?.rate).toBe(0.5)
+  })
+
+  test('write-path refusals are a write-refusal finding, never a check-not-passing one, and their runs hold the cost', () => {
+    const r = (id: string) =>
+      run(id, {
+        rounds: known(3),
+        checkJudged: known({
+          premise: judged({ notPassed: known(0), checkRuns: known(0), writeRefused: known(2), writeRuns: known(4) })
+        })
+      })
+    const out = findingsOf(computeFindings([r('a'), r('b'), run('c')], {}, thresholds))
+    expect(out.filter((f) => f.kind === 'check-not-passing')).toEqual([])
+    const finding = out.find((f) => f.kind === 'write-refusal')
+    expect(finding?.key).toBe('write-refusal:premise')
+    expect(finding?.count).toBe(4)
+    expect(finding?.denominator).toEqual(known(8))
+    expect(finding?.rate).toBe(0.5)
+    expect(finding?.threshold).toEqual({ name: 'writeRefusals', value: 3 })
+    expect(finding?.runIds).toEqual(['a', 'b'])
+    expect(finding?.cost.rounds).toEqual(known(6))
+  })
+
+  test('a finding category open across rounds counts rounds, per round that recorded findings', () => {
+    const round = (number: number, categories: string[] | null) =>
+      ({
+        number,
+        outcome: U(),
+        filesChanged: U(),
+        linesAdded: U(),
+        linesRemoved: U(),
+        timeMs: U(),
+        verdicts: U(),
+        findings: U(),
+        findingCategories: categories === null ? U() : known(categories),
+        confidence: U(),
+        extraTurnSpent: U(),
+        comparison: U()
+      }) satisfies RunSummary['roundSummaries'][number]
+    const open = (id: string) =>
+      run(id, {
+        roundSummaries: [round(1, ['correctness', 'unknown']), round(2, ['correctness']), round(3, ['style'])]
+      })
+    const once = run('c', { roundSummaries: [round(1, ['correctness']), round(2, null)] })
+    const out = findingsOf(computeFindings([open('a'), open('b'), once], {}, thresholds))
+    const finding = out.find((f) => f.kind === 'finding-category')
+    expect(finding?.key).toBe('finding-category:correctness')
+    expect(finding?.count).toBe(4)
+    expect(finding?.runIds).toEqual(['a', 'b'])
+    expect(finding?.denominator).toEqual(known(7))
+    expect(finding?.rate).toBeCloseTo(4 / 7)
+    expect(out.some((f) => f.key === 'finding-category:style')).toBe(false)
+  })
+
+  test('a finding category with no round recording categories is count free of any rate', () => {
+    const r = (id: string) => run(id, { roundSummaries: [] })
+    expect(
+      findingsOf(computeFindings([r('a'), r('b')], {}, thresholds)).some((f) => f.kind === 'finding-category')
+    ).toBe(false)
+  })
+
+  test('tasks over the round or time threshold are counted by work reference', () => {
+    const out = findingsOf(
+      computeFindings(
+        [
+          run('a', { workRef: known('t1'), rounds: known(7) }),
+          run('b', { workRef: known('t1'), rounds: known(1) }),
+          run('c')
+        ],
+        {},
+        thresholds
+      )
+    ).filter((f) => f.kind === 'task-over-threshold')
+    expect(out).toHaveLength(1)
+    expect(out[0]?.key).toBe('task-over-threshold:t1')
+    expect(out[0]?.count).toBe(8)
+    expect(out[0]?.runIds).toEqual(['a', 'b'])
+    const time = findingsOf(
+      computeFindings([run('a', { totalMs: known(200 * 60000) }), run('b')], {}, thresholds)
+    ).filter((f) => f.kind === 'task-over-threshold')
+    expect(time[0]?.threshold).toEqual({ name: 'taskMinutes', value: 120 })
+  })
+
+  test('a revert, an incident or a blocking security finding is listed below every threshold', () => {
+    const blocking = run('c', {
+      findingCategories: known(['security']),
+      roundSummaries: [
+        {
+          number: 1,
+          outcome: U(),
+          filesChanged: U(),
+          linesAdded: U(),
+          linesRemoved: U(),
+          timeMs: U(),
+          verdicts: U(),
+          findings: known({ total: 1, bySeverity: { high: 1 }, blocking: 1, notBlocking: 0, bySeat: {} }),
+          confidence: U(),
+          extraTurnSpent: U(),
+          comparison: U()
+        }
+      ]
+    })
+    const out = findingsOf(
+      computeFindings([run('a', { reverts: 1 }), run('b', { incidents: 1 }), blocking, run('d')], {}, thresholds)
+    ).filter((f) => f.kind === 'severe-run')
+    expect(out.map((f) => f.runIds[0])).toEqual(['a', 'b', 'c'])
+    expect(out[0]?.threshold).toBeNull()
+  })
+
+  test('too few kept runs return not enough data', () => {
+    const result = computeFindings([run('a', { reverts: 1 })], {}, { ...DEFAULT_THRESHOLDS, minRuns: 2 })
+    expect(result.status).toBe('not-enough-data')
+    expect(result.coverage.runsKept).toBe(1)
+  })
+
+  test('two process versions stay apart under the version filter', () => {
+    const r = (id: string, version: string) => run(id, { processVersion: known(version), reverts: 1 })
+    const all = [r('a', '1'), r('b', '1'), r('c', '2'), run('d', { processVersion: U() })]
+    const one = computeFindings(all, { processVersion: '1' }, thresholds)
+    expect(findingsOf(one).map((f) => f.runIds[0])).toEqual(['a', 'b'])
+    expect(one.coverage.runsRead).toBe(4)
+    expect(one.coverage.runsKept).toBe(2)
+    expect(computeFindings(all, { processVersion: '2' }, thresholds).status).toBe('not-enough-data')
+  })
+
+  test('filters read the project, model, host, tranche and time window', () => {
+    const r = (id: string, at: string, extra: Partial<RunSummary> = {}) =>
+      run(id, {
+        startedAt: known(at),
+        projects: known(['vinaya']),
+        hostId: known('mac'),
+        workGroup: known('tranche-a'),
+        seats: [
+          {
+            seat: 'dev',
+            models: ['m1'],
+            agentTimeMs: U(),
+            intervals: [],
+            unfinishedSpans: 0,
+            inputTokens: U(),
+            outputTokens: U(),
+            cacheReadTokens: U(),
+            cost: U(),
+            costKinds: [],
+            unknownUsageSpans: 0,
+            unknownCostSpans: 0,
+            unknownReasons: []
+          }
+        ],
+        ...extra
+      })
+    const all = [
+      r('a', '2026-01-02T00:00:00.000Z'),
+      r('b', '2026-02-01T00:00:00.000Z'),
+      r('c', '2026-03-01T00:00:00.000Z', { hostId: known('vps') })
+    ]
+    const kept = (filter: Parameters<typeof computeFindings>[1]) =>
+      computeFindings(all, filter, { ...thresholds, minRuns: 0 }).coverage.runsKept
+    expect(kept({ project: 'vinaya', model: 'm1', tranche: 'tranche-a' })).toBe(3)
+    expect(kept({ host: 'mac' })).toBe(2)
+    expect(kept({ model: 'other' })).toBe(0)
+    expect(kept({ from: '2026-01-15T00:00:00.000Z', to: '2026-02-15T00:00:00.000Z' })).toBe(1)
+  })
+
+  test('coverage counts runs lacking each field and never infers one', () => {
+    const result = computeFindings([run('a'), run('b', { workRef: U(), projects: known(['p']) })], {}, thresholds)
+    expect(result.coverage.unknown.workRef).toBe(1)
+    expect(result.coverage.unknown.projects).toBe(1)
+    expect(result.coverage.unknown.checkJudged).toBe(2)
+    expect(result.coverage.unknown.hostId).toBe(2)
+    expect(result.coverage.firstStart).toBe('2026-01-01T00:00:00.000Z')
+    expect(result.coverage.lastStart).toBe('2026-01-01T00:00:00.000Z')
+  })
+
+  test('a count that falls while its rate rises states no improvement or worsening', () => {
+    const r = (id: string, refused: number, calls: number) =>
+      run(id, {
+        checkJudged: known({
+          c: judged({ toolCalls: known(calls), toolRefused: known(refused), refusalReasons: known({ why: refused }) })
+        })
+      })
+    const before = findingsOf(computeFindings([r('a', 6, 100), r('b', 0, 1)], {}, thresholds))[0]
+    const after = findingsOf(computeFindings([r('a', 4, 10), r('b', 0, 1)], {}, thresholds))[0]
+    expect((after?.count ?? 0) < (before?.count ?? 0)).toBe(true)
+    expect((after?.rate ?? 0) > (before?.rate ?? 0)).toBe(true)
+    for (const f of [before, after]) {
+      expect(JSON.stringify(f)).not.toMatch(/improv|wors|better|regress|cause|fix/i)
+    }
+  })
+
+  test('unknown cost figures stay unknown and runs missing the figure are named', () => {
+    const r = (id: string, extra: Partial<RunSummary> = {}) => run(id, { reverts: 1, ...extra })
+    const finding = findingsOf(
+      computeFindings([r('a'), r('b', { rounds: U(), totalMs: U(), stopRule: U() })], {}, thresholds)
+    )
+    const second = finding.find((f) => f.runIds[0] === 'b')
+    expect(second?.cost.rounds.known).toBe(false)
+    expect(second?.cost.minutes.known).toBe(false)
+    expect(second?.cost.stops.known).toBe(false)
+    const first = finding.find((f) => f.runIds[0] === 'a')
+    expect(first?.cost).toEqual({ rounds: known(2), stops: known(0), minutes: known(10) })
+  })
+
+  test('the same input twice, in any order, gives the same output', () => {
+    const r = (id: string) =>
+      run(id, {
+        reverts: id === 'a' ? 1 : 0,
+        rounds: known(9),
+        checkJudged: known({ lint: judged({ notPassed: known(2), checkRuns: known(3) }) }),
+        findingCategories: known(['x', 'x'])
+      })
+    const runs = [r('a'), r('b'), r('c')]
+    const first = computeFindings(runs, {}, thresholds)
+    expect(computeFindings(runs, {}, thresholds)).toEqual(first)
+    expect(computeFindings([...runs].reverse(), {}, thresholds)).toEqual(first)
+  })
+})

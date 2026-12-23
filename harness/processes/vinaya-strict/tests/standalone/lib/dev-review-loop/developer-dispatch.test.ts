@@ -11,6 +11,8 @@ import {
   fetchPrBody,
   findOpenPrForBranchStrict,
   readPrComments,
+  readTimedComments,
+  rulingOrdinalsAround,
   readRulingCommentRows,
   readThroughEitherBudget,
   CONFIG_LOCK_STALE_MS,
@@ -976,6 +978,8 @@ describe('reads through whichever GitHub budget is not spent', () => {
     'FAKE_GH_GRAPHQL',
     'FAKE_GH_REST',
     'FAKE_GH_LIST',
+    'FAKE_GH_GQL_COMMENTS',
+    'FAKE_GH_REST_COMMENTS',
     'VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS'
   ]
   let binDir: string
@@ -990,12 +994,14 @@ case "$*" in
     echo '{"body":"Closes #7 via graphql"}' ;;
   "pr view "*"--json comments"|"issue view "*"--json comments")
     if [ -n "$FAKE_GH_GRAPHQL" ]; then echo "$FAKE_GH_GRAPHQL" >&2; exit 1; fi
+    if [ -n "$FAKE_GH_GQL_COMMENTS" ]; then echo "$FAKE_GH_GQL_COMMENTS"; exit 0; fi
     echo '{"comments":[{"body":"graphql comment","author":{"login":"principal-1"},"url":"u"}]}' ;;
   "api repos/{owner}/{repo}/pulls/"*)
     if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
     echo '{"body":"Closes #7 via rest"}' ;;
   "api repos/{owner}/{repo}/issues/"*)
     if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
+    if [ -n "$FAKE_GH_REST_COMMENTS" ]; then echo "$FAKE_GH_REST_COMMENTS"; exit 0; fi
     echo '[{"body":"rest comment","user":{"login":"principal-1"},"html_url":"u"}]' ;;
   "api rate_limit")
     echo '{"resources":{"graphql":{"remaining":0,"reset":1800000000},"core":{"remaining":0,"reset":1800000600}}}' ;;
@@ -1073,6 +1079,25 @@ esac
     expect(() => fetchIssueComments(7, 'test')).toThrow(CodeHostBudgetsSpentError)
   })
 
+  it('reads the creation time of each comment from REST and from GraphQL, and of none when the read carries none', () => {
+    process.env.FAKE_GH_REST_COMMENTS = JSON.stringify([
+      { body: 'r', user: { login: 'p' }, html_url: 'u', created_at: '2026-12-22T11:00:00Z' }
+    ])
+    expect(readTimedComments({ issue: 7 })).toEqual([
+      { body: 'r', author: 'p', url: 'u', createdAt: '2026-12-22T11:00:00Z' }
+    ])
+    delete process.env.FAKE_GH_REST_COMMENTS
+    process.env.FAKE_GH_REST = REFUSE_REST
+    process.env.FAKE_GH_GQL_COMMENTS = JSON.stringify({
+      comments: [{ body: 'g', author: { login: 'p' }, url: 'u', createdAt: '2026-12-22T10:00:00Z' }]
+    })
+    expect(readTimedComments({ pr: 7 })).toEqual([
+      { body: 'g', author: 'p', url: 'u', createdAt: '2026-12-22T10:00:00Z' }
+    ])
+    delete process.env.FAKE_GH_GQL_COMMENTS
+    expect(readTimedComments({ pr: 7 })).toEqual([{ body: 'graphql comment', author: 'principal-1', url: 'u' }])
+  })
+
   it('reads the ruling comments through REST while that budget has calls left', () => {
     expect(readRulingCommentRows(7, 'pr')).toMatchObject([{ body: 'rest comment', user: { login: 'principal-1' } }])
   })
@@ -1123,5 +1148,42 @@ esac
       process.env.FAKE_GH_GRAPHQL = REFUSE_GRAPHQL
       expect(() => findOpenPrForBranchStrict('task/x/1', 'main')).toThrow(/rate limit/)
     })
+  })
+})
+
+describe('rulingOrdinalsAround — the newest ruling as the pause saw it and as it reads now', () => {
+  const allowlist = ['principal-1']
+  const ruling = (ordinal: number, createdAt?: string | null) => ({
+    body: `<!-- vinaya:principal:ruling:7-${ordinal} -->\nrule`,
+    author: 'principal-1',
+    ...(createdAt === undefined ? {} : { createdAt })
+  })
+  const PAUSED = Date.parse('2026-12-22T10:00:00Z')
+
+  it('counts a ruling created at or before the pause as the pause saw it, and one created after as newer', () => {
+    const around = rulingOrdinalsAround(
+      [ruling(1, '2026-12-22T09:00:00Z'), ruling(2, '2026-12-22T10:00:00Z'), ruling(3, '2026-12-22T10:00:01Z')],
+      allowlist,
+      7,
+      PAUSED
+    )
+    expect(around).toEqual({ atPause: 2, newest: 3 })
+  })
+
+  it('counts a comment whose creation time cannot be read as older, so it never resumes a pause', () => {
+    expect(rulingOrdinalsAround([ruling(4), ruling(5, 'not a time'), ruling(6, null)], allowlist, 7, PAUSED)).toEqual({
+      atPause: 6,
+      newest: 6
+    })
+  })
+
+  it('reads no ruling as newer when the pause time cannot be read, and ignores a non-principal author', () => {
+    expect(rulingOrdinalsAround([ruling(3, '2026-12-23T00:00:00Z')], allowlist, 7, Number.NaN)).toEqual({
+      atPause: 3,
+      newest: 3
+    })
+    expect(
+      rulingOrdinalsAround([{ ...ruling(9, '2026-12-23T00:00:00Z'), author: 'someone' }], allowlist, 7, PAUSED)
+    ).toEqual({ atPause: 0, newest: 0 })
   })
 })

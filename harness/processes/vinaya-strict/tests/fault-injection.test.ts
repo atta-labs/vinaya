@@ -184,7 +184,7 @@ function fakeWatch(onSleep: (ms: number, state: WatchState) => void = () => {}) 
   const state: WatchState = { claims: [], sleeps: [], rulingReads: 0, ordinal: 0, resolution: null, claimFails: null }
   const deps: ResumeDeps = {
     ...liveResumeDeps,
-    crossRunnerRefusal: () => null,
+    removedRunnerRefusal: () => null,
     readEscalationRecord: () => ({ rulingOrdinal: 0 }) as EscalationRecord,
     readResolution: () => state.resolution,
     resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
@@ -502,10 +502,17 @@ for (const vendor of VENDORS)
           if (held?.detail && details[details.length - 1] !== held.detail) details.push(held.detail)
         })
         world = createWorld()
-        // 17:55:30 local; the vendor's "try again at 5:55 PM" is 30 seconds ago.
-        // On the host's current date: the vendor's clock time is read against the real calendar day.
+        // Half a minute into the host's current minute; the vendor's "try again at <that minute>" is 30 seconds ago.
+        // The vendor's clock time is read against the real clock, so the test never pins a time of day.
         const today = new Date()
-        const now = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 17, 55, 30).getTime()
+        const now = new Date(
+          today.getFullYear(),
+          today.getMonth(),
+          today.getDate(),
+          today.getHours(),
+          today.getMinutes(),
+          30
+        ).getTime()
         const run = await replay({
           vendor,
           world,

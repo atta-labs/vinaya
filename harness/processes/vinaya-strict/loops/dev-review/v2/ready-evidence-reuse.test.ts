@@ -410,6 +410,107 @@ describe('the Evidence of a head whose ready push deferred its tests to required
     ).rejects.toThrow('could not be read')
     expect(existsSync(marker)).toBe(false)
   })
+
+  // The bodies are built by hand: `withReadyTestCommand` would put the line back.
+  const handBody = (marker: string, planLines: readonly string[]) =>
+    planBody(marker).replace(/```\n[\s\S]*?\n```/, () => ['```', ...planLines, '```'].join('\n'))
+  const otherCheck = readyCiPlanCommand({ ...POLICY, check: 'Other CI' })
+  const shapes: Array<[string, (marker: string) => string[]]> = [
+    ['lost', (m) => [`${explicitTest(m)} → exits 0`, `${verify} → exits 0`]],
+    [
+      'lost beside a leftover bare test run',
+      (m) => ['bun test tests/other.test.ts → passes', `${explicitTest(m)} → exits 0`, `${verify} → exits 0`]
+    ],
+    ['written twice', (m) => [`${ciLine} → x`, `${explicitTest(m)} → exits 0`, `${ciLine} → x`, `${verify} → exits 0`]],
+    ['naming another check', (m) => [`${otherCheck} → x`, `${explicitTest(m)} → exits 0`, `${verify} → exits 0`]],
+    ['out of its place', (m) => [`${explicitTest(m)} → exits 0`, `${ciLine} → x`, `${verify} → exits 0`]]
+  ]
+
+  test.each(shapes)(
+    'a body with the line %s ends with the one line, the other commands in order, and a fresh Evidence',
+    async (_name, plan) => {
+      const { dir, marker, head, resultPath } = deferredWorktree()
+      const cache = memoryCache()
+      const body = handBody(marker, plan(marker))
+      for (const command of [explicitTest(marker), verify])
+        expect(await recordGreenTestRun(command, 'ok', dir, 'pr-report', cache)).toBe(true)
+      const deferral = { readPolicy: () => POLICY }
+      const composed = await readyGateEvidence({ body, head, resultPath, worktreePath: dir, cache, deferral })
+      const commands = extractAgentCommandLines(composed).map(agentCommandText)
+      expect(commands).toEqual([ciLine, explicitTest(marker), verify])
+      const region = resolveAnchoredRegion(ScanContext.from(composed, REGION_PREFIXES), 'EVIDENCE')
+      if (region === null || region === 'hidden') throw new Error('no evidence region')
+      expect(compareEvidenceBlock(region, head, '', commands).status).toBe('pass')
+      expect(composed.match(/#### C\d+:/g)?.length).toBe(3)
+      // A second write leaves the Test Plan as it is.
+      const again = await readyGateEvidence({ body: composed, head, resultPath, worktreePath: dir, cache, deferral })
+      expect(extractAgentCommandLines(again)).toEqual(extractAgentCommandLines(composed))
+      expect(existsSync(marker)).toBe(false)
+    }
+  )
+
+  test('with the line lost, another head’s record, a policy that opts out or cannot be read and a missing receipt still refuse, running nothing', async () => {
+    const { dir, marker, head, resultPath } = deferredWorktree()
+    const body = handBody(marker, [`${explicitTest(marker)} → exits 0`, `${verify} → exits 0`])
+    const deps = { readPolicy: () => POLICY }
+    await expect(
+      readyGateEvidence({ body, head, resultPath, worktreePath: dir, cache: memoryCache(), deferral: deps })
+    ).rejects.toThrow(DeferredEvidenceError)
+    const cache = memoryCache()
+    for (const command of [explicitTest(marker), verify])
+      await recordGreenTestRun(command, 'ok', dir, 'pr-report', cache)
+    await expect(
+      readyGateEvidence({
+        body,
+        head,
+        resultPath,
+        worktreePath: dir,
+        cache,
+        deferral: { ...deps, readRecord: () => null }
+      })
+    ).rejects.toThrow('no deferred-tests record names head')
+    await expect(
+      readyGateEvidence({
+        body,
+        head,
+        resultPath,
+        worktreePath: dir,
+        cache,
+        deferral: { readPolicy: () => ({ mode: 'local' }) }
+      })
+    ).rejects.toThrow('no longer names that check')
+    await expect(
+      readyGateEvidence({
+        body,
+        head,
+        resultPath,
+        worktreePath: dir,
+        cache,
+        deferral: {
+          readPolicy: () => {
+            throw new Error('offline')
+          }
+        }
+      })
+    ).rejects.toThrow('could not be read')
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  test('a plan with no command block refuses as carrying no line', async () => {
+    const { dir, marker, head, resultPath } = deferredWorktree()
+    const body = planBody(marker).replace(/```\n[\s\S]*?\n```/, () => '- run the tests')
+    await expect(
+      readyGateEvidence({
+        body,
+        head,
+        resultPath,
+        worktreePath: dir,
+        cache: memoryCache(),
+        deferral: { readPolicy: () => POLICY }
+      })
+    ).rejects.toThrow('it carries none')
+    expect(existsSync(marker)).toBe(false)
+  })
 })
 
 // The real driver/report path on a deferred head: the driver records the explicit command's receipt at the

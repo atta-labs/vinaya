@@ -121,10 +121,10 @@ const check = (content: unknown, kinds: Partial<Record<ComponentKind, readonly s
 }
 
 describe('the cutover-gate universe parsed from the mirror', () => {
-  it('holds the seventeen gates of the table, in number order, each with a unique name', () => {
-    expect(UNIVERSE.length).toBe(17)
-    expect(UNIVERSE.map((entry) => entry.number)).toEqual(UNIVERSE.map((_, index) => index + 1))
-    expect(new Set(UNIVERSE.map((entry) => entry.name)).size).toBe(17)
+  it('holds the sixteen live gates of the table, none of them 13, in number order, each with a unique name', () => {
+    expect(UNIVERSE.length).toBe(16)
+    expect(UNIVERSE.map((entry) => entry.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17])
+    expect(new Set(UNIVERSE.map((entry) => entry.name)).size).toBe(16)
   })
 
   it('reads the module and layers the evidence names', () => {
@@ -143,7 +143,7 @@ describe('the cutover-gate universe parsed from the mirror', () => {
     )
     const reworded = parseCutoverGateTable(program.replace('| 5 Controller-owned source evidence |', '| 5 Source |'))
     expect(reworded[4]?.title).toBe('Source')
-    expect(reworded.length).toBe(17)
+    expect(reworded.length).toBe(16)
   })
 })
 
@@ -163,7 +163,7 @@ describe('the cutover-gates shard', () => {
     expect(report.invalid).toEqual([])
     expect(report.complete).toBe(true)
     expect(mismatches).toEqual([])
-    expect(shard.components.length).toBe(17)
+    expect(shard.components.length).toBe(16)
   })
 
   it('cites, on each row, the cutover-gate heading of the mirror at its pinned revision', () => {
@@ -200,7 +200,7 @@ describe('the cutover-gates shard', () => {
     expect(new Set(ids).size).toBe(ids.length)
     expect(
       loaded.value.components.filter((entry) => entry.location.startsWith('shards/cutover-gates.json#'))
-    ).toHaveLength(17)
+    ).toHaveLength(16)
   })
 
   it('records, on each row, evidence for exactly the backends it lists, and gate 16 proved on the Engine', () => {

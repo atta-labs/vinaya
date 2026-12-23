@@ -10,7 +10,8 @@ import {
   readResolution,
   writeEffect
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { cancelDevReviewLoop, taskFromPrBody } from '../standalone/dev-review-loop'
+import { cancelPausedTask } from '../standalone/dev-review-loop/cancel'
+import { taskFromPrBody } from '../standalone/dev-review-loop/developer-dispatch'
 import {
   escalationIdFor,
   readDriverLock,
@@ -20,7 +21,7 @@ import {
 import { engineRunNote, runnerReadingFor } from './task-status'
 import { cancelledCheckpointIn, runTask, type RunTaskDeps } from './task-run'
 import {
-  crossRunnerRefusalReason,
+  removedRunnerRefusalReason,
   engineRunDirectory,
   engineRunnerScriptPath,
   readTaskRunner,
@@ -30,9 +31,8 @@ import {
 import { createTaskCancelHandler } from './cancel'
 import { readEscalationPacket } from './read'
 import { createTaskResumeHandler, resumeContinuation } from './resume'
-import { programInvocation } from '@harness/workflow/tools/programs'
 import { claimResume, liveResumeDeps } from '@harness/workflow/bin/run-lifecycle'
-import { parseResumeArgs, refuseAnotherRunnersPause } from '@harness/workflow/bin/run-engine'
+import { parseResumeArgs, refuseRemovedRunnersTask } from '@harness/workflow/bin/run-engine'
 import { runEngineScenario, type EngineScenarioRun } from '@harness/workflow/tests/dev-review-engine-loop-adapter.js'
 import {
   makeWorld,
@@ -71,7 +71,7 @@ const ESCALATE_REVIEWER: RoleOutcome = {
   sessionId: 'rev-session-1'
 }
 
-/** A standalone run paused for the Principal at round 1, with a ruling posted since. */
+/** A run paused for the Principal at round 1, with a ruling posted since. It records no runner. */
 async function pausedWorld(): Promise<LoopWorld> {
   const world = makeWorld({ roleOutcomes: { 1: { reviewer: ESCALATE_REVIEWER } } })
   await runLoopInProcess(world)
@@ -79,6 +79,15 @@ async function pausedWorld(): Promise<LoopWorld> {
   world.rulingOrdinal = 1
   world.rulingAuthor = 'principal'
   return world
+}
+
+/** Writes the record a run on the removed runner left behind; returns its bytes so a test can check nothing rewrote it. */
+function recordRemovedRunner(task: number, runtimeDir: string): string {
+  const path = taskRunnerRecordPath(task, runtimeDir)
+  mkdirSync(join(path, '..'), { recursive: true })
+  const record = `${JSON.stringify({ schemaVersion: 1, runner: 'standalone', recordedAt: '2026-01-01T00:00:00.000Z' })}\n`
+  writeFileSync(path, record)
+  return record
 }
 
 function fixtureDeps(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
@@ -96,10 +105,8 @@ function fixtureDeps(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
     isDriverAlive: () => false,
     hasPauseState: () => false,
     resolveModelForDispatch: () => undefined,
-    devReviewLoop: async () => ({ task: 42, prNumber: 7, finalDecision: { type: 'publish' } }),
-    resolveRepo: async () => null,
     assignIssue: () => {},
-    runnerConfig: () => ({ runner: 'standalone' }),
+    runnerConfig: () => ({}),
     ...overrides
   }
 }
@@ -167,9 +174,9 @@ const alive = (pid: number) => {
 }
 
 describe('the recorded runner', () => {
-  it('reads a run with no recorded runner as standalone, and keeps the newest record', async () => {
+  it('reads a run with no recorded runner as an Engine run, and only a record naming the removed runner as it', async () => {
     const runtime = root()
-    expect(readTaskRunner(17, runtime)).toBe('standalone')
+    expect(readTaskRunner(17, runtime)).toBe('vinaya-engine')
     recordTaskRunner(17, 'vinaya-engine', runtime, () => new Date('2026-01-02T03:04:05.000Z'))
     expect(readTaskRunner(17, runtime)).toBe('vinaya-engine')
     expect(await Bun.file(taskRunnerRecordPath(17, runtime)).json()).toEqual({
@@ -177,8 +184,10 @@ describe('the recorded runner', () => {
       runner: 'vinaya-engine',
       recordedAt: '2026-01-02T03:04:05.000Z'
     })
-    recordTaskRunner(17, 'standalone', runtime)
+    recordRemovedRunner(17, runtime)
     expect(readTaskRunner(17, runtime)).toBe('standalone')
+    expect(removedRunnerRefusalReason(17, runtime)).toEqual({ code: 'recorded_on_removed_runner', task: 17 })
+    expect(removedRunnerRefusalReason(18, runtime)).toBeNull()
   })
 
   it('task run records the runner it actually used, and an Engine that cannot start records none', async () => {
@@ -200,24 +209,23 @@ describe('the recorded runner', () => {
         fixtureDeps({ recordRunner, engine: engine(false) })
       )
     ).rejects.toThrow('the Engine runner cannot start')
-    await runTask({ issue: 42, agent: 'claude', runner: 'standalone' }, fixtureDeps({ recordRunner }))
-    expect(recorded).toEqual(['vinaya-engine', 'standalone'])
+    await expect(
+      runTask({ issue: 42, agent: 'claude', runner: 'standalone' }, fixtureDeps({ recordRunner }))
+    ).rejects.toThrow('standalone runner was removed')
+    expect(recorded).toEqual(['vinaya-engine'])
   })
 })
 
 describe('task_start', () => {
-  it('starts each runner on its own path and refuses a held pause the other runner recorded', async () => {
+  it('starts the Engine on a task with no record, a pause held or not, and refuses a task recorded on the removed runner', async () => {
     const runtime = root()
-    let standaloneStarts = 0
     let engineStarts = 0
+    const assigned: number[] = []
     const deps = (pause: boolean) =>
       fixtureDeps({
         hasPauseState: () => pause,
-        crossRunnerRefusalReason: (issue, runner) => crossRunnerRefusalReason(issue, runner, runtime),
-        devReviewLoop: async () => {
-          standaloneStarts += 1
-          return { task: 42, prNumber: 7, finalDecision: { type: 'publish' } }
-        },
+        removedRunnerRefusalReason: (issue) => removedRunnerRefusalReason(issue, runtime),
+        assignIssue: (issue) => void assigned.push(issue),
         engine: {
           scriptPath: () => '/runner.ts',
           exists: () => true,
@@ -228,18 +236,19 @@ describe('task_start', () => {
           findBun: () => '/usr/local/bin/bun'
         }
       })
-    await runTask({ issue: 42, agent: 'claude', runner: 'standalone' }, deps(false))
-    await runTask({ issue: 42, agent: 'claude', runner: 'vinaya-engine' }, deps(false))
-    expect([standaloneStarts, engineStarts]).toEqual([1, 1])
-    // A legacy pause carries no record: the standalone runner holds it.
-    await expect(runTask({ issue: 42, agent: 'claude', runner: 'vinaya-engine' }, deps(true))).rejects.toThrow(
-      'recorded on the standalone runner'
-    )
-    recordTaskRunner(42, 'vinaya-engine', runtime)
-    await expect(runTask({ issue: 42, agent: 'claude', runner: 'standalone' }, deps(true))).rejects.toThrow(
-      'recorded on the vinaya-engine runner'
-    )
-    expect([standaloneStarts, engineStarts]).toEqual([1, 1])
+    await runTask({ issue: 42, agent: 'claude' }, deps(false))
+    // A pause with no runner record is an Engine pause: the Engine continues it.
+    await runTask({ issue: 42, agent: 'claude', runner: 'vinaya-engine' }, deps(true))
+    expect(engineStarts).toBe(2)
+    const record = recordRemovedRunner(42, runtime)
+    for (const pause of [true, false]) {
+      await expect(runTask({ issue: 42, agent: 'claude' }, deps(pause))).rejects.toThrow(
+        "task 42's run was recorded on the standalone runner, which was removed, so its run cannot be continued."
+      )
+    }
+    expect(engineStarts).toBe(2)
+    expect(assigned).toEqual([42, 42])
+    expect(readFileSync(taskRunnerRecordPath(42, runtime), 'utf8')).toBe(record)
   })
 })
 
@@ -303,7 +312,7 @@ describe('a cancelled Engine checkpoint', () => {
     expect(cancelledCheckpointIn(null, runDirWith('checkpoints.sqlite'))).toBeNull()
   })
 
-  it('starts the Engine when nothing of the cancelled run is left, and never gates the standalone runner', async () => {
+  it('starts the Engine when nothing of the cancelled run is left', async () => {
     const starts: number[] = []
     const assigned: number[] = []
     await runTask(
@@ -311,27 +320,21 @@ describe('a cancelled Engine checkpoint', () => {
       engineDeps(starts, async () => null, assigned)
     )
     expect([starts.length, assigned]).toEqual([1, [42]])
-    let read = 0
-    await runTask(
-      { issue: 42, agent: 'claude', runner: 'standalone' },
-      engineDeps(
-        starts,
-        async () => {
-          read += 1
-          return { consumedAt: CANCELLED_AT }
-        },
-        assigned
-      )
-    )
-    expect(read).toBe(0)
   })
 })
 
 describe('task_status', () => {
-  it('reads an Engine run directory, its checkpoint and its lock, and nothing of the Engine for standalone', () => {
+  it('reads an Engine run directory, its checkpoint and its lock, and nothing of the Engine for the removed runner', () => {
     const runtime = root()
+    recordRemovedRunner(5, runtime)
     expect(runnerReadingFor(5, runtime)).toEqual({ runner: 'standalone', engine: null })
     expect(engineRunNote(null)).toBe('')
+    rmSync(taskRunnerRecordPath(5, runtime))
+    // No record: an Engine run.
+    expect(runnerReadingFor(5, runtime)).toEqual({
+      runner: 'vinaya-engine',
+      engine: { runDirectory: engineRunDirectory(5, runtime), checkpoint: false, lock: null }
+    })
     recordTaskRunner(5, 'vinaya-engine', runtime)
     expect(runnerReadingFor(5, runtime)).toEqual({
       runner: 'vinaya-engine',
@@ -351,39 +354,35 @@ describe('task_status', () => {
 })
 
 describe('task_escalation_read', () => {
-  it('returns the escalation record for each runner, naming that runner’s own continuation', async () => {
+  it('names the Engine continuation for a task with or without a record, and none for one on the removed runner', async () => {
     const world = await pausedWorld()
-    const standalone = readEscalationPacket(world.runtimeDir, world.task)!
-    expect(standalone.runIdentity).not.toBeNull()
-    // The standalone pause holds the run's effort, so its continuation names it.
-    expect(standalone.permittedNextActions.at(-1)).toBe(
-      `Or run: vinaya-dev-review-loop --resume ${world.prNumber} --effort medium`
-    )
+    const unrecorded = readEscalationPacket(world.runtimeDir, world.task)!
+    expect(unrecorded.runIdentity).not.toBeNull()
+    // The pause holds the run's effort, so its continuation names it.
+    const engineContinuation = `Or run: bun ${engineRunnerScriptPath()} --resume ${world.prNumber} --agent claude --effort medium`
+    expect(unrecorded.permittedNextActions.at(-1)).toBe(engineContinuation)
     recordTaskRunner(world.task, 'vinaya-engine', world.runtimeDir)
     const engine = readEscalationPacket(world.runtimeDir, world.task)!
-    expect(engine.runIdentity).toEqual(standalone.runIdentity)
-    expect(engine.inputVersions).toEqual(standalone.inputVersions)
-    expect(engine.permittedNextActions.at(-1)).toBe(
-      `Or run: bun ${engineRunnerScriptPath()} --resume ${world.prNumber} --agent claude --effort medium`
+    expect(engine.runIdentity).toEqual(unrecorded.runIdentity)
+    expect(engine.inputVersions).toEqual(unrecorded.inputVersions)
+    expect(engine.permittedNextActions.at(-1)).toBe(engineContinuation)
+    recordRemovedRunner(world.task, world.runtimeDir)
+    const removed = readEscalationPacket(world.runtimeDir, world.task)!
+    expect(removed.permittedNextActions.at(-1)).toBe(
+      `task ${world.task}'s run was recorded on the standalone runner, which was removed, so its run cannot be continued.`
     )
+    expect(removed.permittedNextActions.join('\n')).not.toContain('dev-review-loop')
   })
 })
 
 describe('task_resume', () => {
-  it('continues each runner’s halted run on that runner, through its pull request or else its task', () => {
+  it('continues a halted run on the Engine, through its pull request or else its task', () => {
     const target = { issue: 9, branch: 'task/x/9', agent: 'codex' as const, model: 'm1' }
-    expect(resumeContinuation({ ...target, pr: 70 }, 'standalone', 'vinaya')).toEqual(
-      programInvocation('dev-review-loop', ['--resume', '70', '--agent', 'codex'])
-    )
-    expect(resumeContinuation({ ...target, pr: null }, 'standalone', 'vinaya').argv.slice(0, 2)).toEqual([
-      'task',
-      'run'
-    ])
-    expect(resumeContinuation({ ...target, pr: 70 }, 'vinaya-engine', 'vinaya')).toEqual({
+    expect(resumeContinuation({ ...target, pr: 70 })).toEqual({
       command: 'bun',
       argv: [engineRunnerScriptPath(), '--resume', '70', '--agent', 'codex', '--model', 'm1']
     })
-    expect(resumeContinuation({ ...target, pr: null }, 'vinaya-engine', 'vinaya')).toEqual({
+    expect(resumeContinuation({ ...target, pr: null })).toEqual({
       command: 'bun',
       argv: [engineRunnerScriptPath(), '--task', '9', '--agent', 'codex', '--model', 'm1']
     })
@@ -408,7 +407,7 @@ describe('task_resume', () => {
       isPidAlive: () => false,
       // The launch the default launcher would make, recorded rather than spawned.
       launch: async (target) => {
-        launched.push(resumeContinuation(target, readTaskRunner(target.issue, runtimeDir), 'vinaya'))
+        launched.push(resumeContinuation(target))
         return { status: 'confirmed', pid: null }
       },
       now: () => new Date().toISOString(),
@@ -432,15 +431,26 @@ describe('task_resume', () => {
       checked = true
     })
     expect(checked).toBe(true)
-    // A standalone pause continues through `dev-review-loop --resume`.
-    const standalone = await pausedWorld()
-    const { launched } = await resumeThroughOperator(standalone.runtimeDir, standalone.task)
+    // A pause with no runner record continues on the Engine too.
+    const unrecorded = await pausedWorld()
+    const { launched } = await resumeThroughOperator(unrecorded.runtimeDir, unrecorded.task)
     expect(launched).toEqual([
-      programInvocation('dev-review-loop', ['--resume', String(standalone.prNumber), '--agent', 'claude'])
+      {
+        command: 'bun',
+        argv: [
+          engineRunnerScriptPath(),
+          '--resume',
+          String(unrecorded.prNumber),
+          '--agent',
+          'claude',
+          '--effort',
+          'medium'
+        ]
+      }
     ])
   }, 120_000)
 
-  it('refuses a run paused on the Engine runner when the standalone runner resumes or restarts it', async () => {
+  it('keeps a run paused on the Engine from the standalone program and from `--runner standalone`', async () => {
     let checked = false
     await runEngineScenario('human-pause', 'claude', undefined, async ({ runtimeDir, task, pr }: EngineScenarioRun) => {
       // The Engine recorded itself when it took the driver lock; no test wrote this record.
@@ -454,7 +464,6 @@ describe('task_resume', () => {
       await expect(runLoopInProcess(world, { resumePr: pr, agent: 'claude' })).rejects.toThrow(
         `task ${task}'s paused run was recorded on the vinaya-engine runner`
       )
-      let standaloneStarts = 0
       await expect(
         runTask(
           { issue: task, agent: 'claude', runner: 'standalone' },
@@ -462,15 +471,10 @@ describe('task_resume', () => {
             prepareIssueTask: async () => ({ issue: task }) as Awaited<ReturnType<RunTaskDeps['prepareIssueTask']>>,
             findOpenPrForBranch: () => ({ number: pr }) as never,
             hasPauseState: (issue) => readPauseState(runtimeDir, issue) !== null,
-            crossRunnerRefusalReason: (issue, runner) => crossRunnerRefusalReason(issue, runner, runtimeDir),
-            devReviewLoop: async () => {
-              standaloneStarts += 1
-              return { task, prNumber: pr, finalDecision: { type: 'publish' } }
-            }
+            removedRunnerRefusalReason: (issue) => removedRunnerRefusalReason(issue, runtimeDir)
           })
         )
-      ).rejects.toThrow('recorded on the vinaya-engine runner')
-      expect(standaloneStarts).toBe(0)
+      ).rejects.toThrow('standalone runner was removed')
       // Neither refusal consumed the pause's decision.
       const resolution = readResolution(
         defaultControlStoreDeps(() => join(runtimeDir, 'tasks-execution')),
@@ -483,9 +487,11 @@ describe('task_resume', () => {
     expect(checked).toBe(true)
   }, 120_000)
 
-  it('refuses a run paused on the standalone runner when the Engine resumes or starts it', async () => {
+  it('refuses a task recorded on the removed runner when the Engine resumes or starts it, rewriting nothing', async () => {
     const standalone = await pausedWorld()
+    const record = recordRemovedRunner(standalone.task, standalone.runtimeDir)
     expect(readTaskRunner(standalone.task, standalone.runtimeDir)).toBe('standalone')
+    const refusal = `task ${standalone.task}'s run was recorded on the standalone runner, which was removed, so its run cannot be continued.`
     // `run-engine.ts --resume <pr>`: refused before anything is read or consumed.
     expect(() =>
       claimResume(
@@ -493,11 +499,12 @@ describe('task_resume', () => {
         { pr: standalone.prNumber, agent: 'claude' },
         { ...liveResumeDeps, fetchPrBody: () => standalone.prBody, taskFromPrBody }
       )
-    ).toThrow(`task ${standalone.task}'s paused run was recorded on the standalone runner`)
-    // A fresh `run-engine.ts --task <n>` start on the held pause is refused the same way.
-    expect(() => refuseAnotherRunnersPause(standalone.runtimeDir, standalone.task)).toThrow(
-      `task ${standalone.task}'s paused run was recorded on the standalone runner`
-    )
+    ).toThrow(refusal)
+    // A fresh `run-engine.ts --task <n>` start is refused the same way, a pause held or not.
+    expect(() => refuseRemovedRunnersTask(standalone.runtimeDir, standalone.task)).toThrow(refusal)
+    expect(readFileSync(taskRunnerRecordPath(standalone.task, standalone.runtimeDir), 'utf8')).toBe(record)
+    // A paused run with no record is the Engine's: neither refuses it.
+    expect(() => refuseRemovedRunnersTask(standalone.runtimeDir, standalone.task + 1)).not.toThrow()
     const held = readPauseState(standalone.runtimeDir, standalone.task)!
     const resolution = readResolution(
       defaultControlStoreDeps(() => join(standalone.runtimeDir, 'tasks-execution')),
@@ -530,10 +537,10 @@ describe('task_cancel', () => {
       fetchNewestRulingOrdinal: () => world.rulingOrdinal,
       fetchIssueRulings: () => [...world.rulings],
       fetchNewestIssueRulingOrdinal: () => world.rulingOrdinal,
-      // The one cancel both runners share, over this world's records.
-      cancelDevReviewLoop: (input) =>
+      // The one cancel, over this world's records.
+      cancelPausedTask: (input) =>
         withWorldEnv(world, () =>
-          cancelDevReviewLoop(input, {
+          cancelPausedTask(input, {
             fetchPrBody: () => world.prBody,
             taskFromPrBody,
             readPauseState,
@@ -575,7 +582,7 @@ describe('task_cancel', () => {
     }
   }
 
-  it('cancels a standalone run through the standalone cancel', async () => {
+  it('cancels a run with no runner record as an Engine run, its driver already gone', async () => {
     const world = await pausedWorld()
     const lock = readDriverLock(world.runtimeDir, world.task)
     if (lock !== null) writeDriverLock(world.runtimeDir, world.task, { ...lock, pid: 2 ** 22 + 1 })

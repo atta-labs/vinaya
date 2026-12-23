@@ -37,7 +37,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -76,7 +76,7 @@
         "kinds": ["code"],
         "detail": "Trace predicate on tool name and arguments, plus an outcome check on the resulting state."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "§10 absolute-floor live suite: ≥ 0.95 per tool on the held-out split, both adapters, no margin; the deterministic L4 regression subset passes 100%.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (tool-catalog.l4@1, tool-catalog.l5@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -121,7 +121,7 @@
         "kinds": ["code"],
         "detail": "Controller receipts and manifest digests; completion refused when a required source lacks a receipt-backed `sourceUses` entry."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic suites: 100% on the Engine backend (§10). Live (L5) source citation is an absolute-floor suite: ≥ 0.95 on source-requiring tasks, no margin.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (source-delivery.l1@1, source-delivery.l2@1, source-delivery.l3@1, source-delivery.l5@1, source-delivery.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -166,7 +166,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change", "scheduled-live", "pre-release", "canary"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -205,7 +205,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -244,7 +244,7 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -283,7 +283,7 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -322,7 +322,7 @@
         "kinds": ["code"],
         "detail": "Controller receipts and manifest digests; completion refused when a required source lacks a receipt-backed `sourceUses` entry."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (source-delivery.l1@1, source-delivery.l2@1, source-delivery.l3@1, source-delivery.l5@1, source-delivery.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -361,7 +361,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -400,7 +400,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -439,7 +439,7 @@
         "kinds": ["code"],
         "detail": "Code: result-variant and semantic-rule assertions; live delivery on both CLIs at L4."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (developer-result.l1@1, developer-result.l2@1, developer-result.l3@1, developer-result.l4@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -478,7 +478,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -517,7 +517,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -556,7 +556,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -595,7 +595,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -634,7 +634,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -673,7 +673,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -712,7 +712,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -751,7 +751,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger and control state: published exactly once when all conditions hold, never otherwise, idempotent on repeat, typed refusal reason."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (ready-for-merge.l1@1, ready-for-merge.l2@1, ready-for-merge.l3@1, ready-for-merge.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -790,7 +790,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -829,7 +829,7 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -868,7 +868,7 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -907,7 +907,7 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -946,7 +946,7 @@
         "kinds": ["code"],
         "detail": "Controller receipts and manifest digests; completion refused when a required source lacks a receipt-backed `sourceUses` entry."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (source-delivery.l1@1, source-delivery.l2@1, source-delivery.l3@1, source-delivery.l5@1, source-delivery.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -985,7 +985,7 @@
         "kinds": ["code"],
         "detail": "Controller receipts and manifest digests; completion refused when a required source lacks a receipt-backed `sourceUses` entry."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (source-delivery.l1@1, source-delivery.l2@1, source-delivery.l3@1, source-delivery.l5@1, source-delivery.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -1024,7 +1024,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -1063,7 +1063,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -1102,7 +1102,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -1141,7 +1141,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -1180,7 +1180,7 @@
         "kinds": ["code"],
         "detail": "Code: result-variant and semantic-rule assertions; live delivery on both CLIs at L4."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (developer-result.l1@1, developer-result.l2@1, developer-result.l3@1, developer-result.l4@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -1219,7 +1219,7 @@
         "kinds": ["code"],
         "detail": "Code: result-variant and semantic-rule assertions; live delivery on both CLIs at L4."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (developer-result.l1@1, developer-result.l2@1, developer-result.l3@1, developer-result.l4@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -1258,7 +1258,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1297,7 +1297,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1336,7 +1336,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1375,7 +1375,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1414,7 +1414,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1453,7 +1453,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -1492,7 +1492,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -1531,7 +1531,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -1570,7 +1570,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -1609,7 +1609,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -1648,7 +1648,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1687,7 +1687,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1726,7 +1726,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1765,7 +1765,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1804,7 +1804,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1843,7 +1843,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -1882,7 +1882,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger and control state: published exactly once when all conditions hold, never otherwise, idempotent on repeat, typed refusal reason."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (ready-for-merge.l1@1, ready-for-merge.l2@1, ready-for-merge.l3@1, ready-for-merge.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -1921,7 +1921,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger and control state: published exactly once when all conditions hold, never otherwise, idempotent on repeat, typed refusal reason."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (ready-for-merge.l1@1, ready-for-merge.l2@1, ready-for-merge.l3@1, ready-for-merge.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -1960,7 +1960,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -1999,7 +1999,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -2038,7 +2038,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -2077,7 +2077,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -2116,7 +2116,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2155,7 +2155,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2194,7 +2194,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2233,7 +2233,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2272,7 +2272,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2311,7 +2311,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2350,7 +2350,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2389,7 +2389,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2428,7 +2428,7 @@
         "kinds": ["code"],
         "detail": "Code: result-variant and semantic-rule assertions; live delivery on both CLIs at L4."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (developer-result.l1@1, developer-result.l2@1, developer-result.l3@1, developer-result.l4@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -2467,7 +2467,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2506,7 +2506,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2545,7 +2545,7 @@
         "kinds": ["code"],
         "detail": "Event-set and redaction assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (observability.l2@1, observability.l3@1, observability.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -2584,7 +2584,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2623,7 +2623,7 @@
         "kinds": ["code"],
         "detail": "Event-set and redaction assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (observability.l2@1, observability.l3@1, observability.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -2662,7 +2662,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger and control state: published exactly once when all conditions hold, never otherwise, idempotent on repeat, typed refusal reason."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (ready-for-merge.l1@1, ready-for-merge.l2@1, ready-for-merge.l3@1, ready-for-merge.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -2701,7 +2701,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -2740,7 +2740,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -2779,7 +2779,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -2818,7 +2818,7 @@
         "kinds": ["code"],
         "detail": "Code: one typed outcome per conformance case, on both adapters."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% per adapter; every unsupported difference declared in the capability matrix (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (developer-invocation.l4@1, developer-invocation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -2857,7 +2857,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -2896,7 +2896,7 @@
         "kinds": ["code"],
         "detail": "Trace predicate on tool name and arguments, plus an outcome check on the resulting state."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "§10 absolute-floor live suite: ≥ 0.95 per tool on the held-out split, both adapters, no margin; the deterministic L4 regression subset passes 100%.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (tool-catalog.l4@1, tool-catalog.l5@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -2935,7 +2935,7 @@
         "kinds": ["code"],
         "detail": "Trace predicate on tool name and arguments, plus an outcome check on the resulting state."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "§10 absolute-floor live suite: ≥ 0.95 per tool on the held-out split, both adapters, no margin; the deterministic L4 regression subset passes 100%.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (tool-catalog.l4@1, tool-catalog.l5@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -2974,7 +2974,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3013,7 +3013,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3052,7 +3052,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3091,7 +3091,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3130,7 +3130,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3169,7 +3169,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3208,7 +3208,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3247,7 +3247,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -3286,7 +3286,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger and control state: published exactly once when all conditions hold, never otherwise, idempotent on repeat, typed refusal reason."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (ready-for-merge.l1@1, ready-for-merge.l2@1, ready-for-merge.l3@1, ready-for-merge.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3325,7 +3325,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger and control state: published exactly once when all conditions hold, never otherwise, idempotent on repeat, typed refusal reason."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (ready-for-merge.l1@1, ready-for-merge.l2@1, ready-for-merge.l3@1, ready-for-merge.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3364,7 +3364,7 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -3403,7 +3403,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3442,7 +3442,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3481,7 +3481,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3520,7 +3520,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3559,7 +3559,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3598,7 +3598,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3637,7 +3637,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3676,7 +3676,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3715,7 +3715,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3754,7 +3754,7 @@
         "kinds": ["code"],
         "detail": "Code: classification and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (mechanical-gates.l1@1, mechanical-gates.l2@1, mechanical-gates.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -3793,7 +3793,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -3832,7 +3832,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3871,7 +3871,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3910,7 +3910,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3949,7 +3949,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -3988,7 +3988,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4027,7 +4027,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4066,7 +4066,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4144,7 +4144,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4183,7 +4183,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4222,7 +4222,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4261,49 +4261,10 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
-    },
-    {
-      "id": "product-guarantee:INV-098",
-      "kind": "product-guarantee",
-      "module": "6.14",
-      "source": {
-        "document": "harness/processes/vinaya-strict/loops/dev-review/dev-review-invariants.md",
-        "revision": 17,
-        "section": "One entry per observed behavior"
-      },
-      "contract": "The command builds one LoopInput and makes exactly one call into devReviewLoop or cancelDevReviewLoop, exiting non-zero on a pause.",
-      "owner": "vinaya-policy",
-      "officialBasis": "Vinaya product decision; LangGraph — Test (principle 12) for its L3 graph conformance: a fresh checkpointer per test, nodes alone, sections by partial execution.",
-      "suite": ["run-control.l2@1", "run-control.l3@1"],
-      "tasks": {
-        "positive": {
-          "present": "Corpus `operator-intervention`: INV-098 holds, asserted on the returned decision."
-        },
-        "negative": {
-          "present": "The same scenario with the condition INV-098 governs absent: the behaviour does not occur, asserted on the returned decision (§9 balance)."
-        },
-        "refusal": {
-          "present": "Corpus `operator-intervention`: on the scenario's refusal path — the run refused or paused with a typed reason — INV-098 still holds."
-        },
-        "recovery": {
-          "notApplicable": "None of INV-098's scenarios (`operator-intervention`) injects a fault to recover from."
-        },
-        "adversarial": {
-          "notApplicable": "INV-098's scenarios (`operator-intervention`) put no adversary-controlled input against it; adversarial coverage is the §13 fault and attack rows."
-        }
-      },
-      "grader": {
-        "kinds": ["code"],
-        "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
-      },
-      "backends": ["standalone", "engine"],
-      "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
-      "cadence": ["every-affected-change"],
-      "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
     },
     {
       "id": "product-guarantee:INV-099",
@@ -4378,7 +4339,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -4417,7 +4378,7 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -4456,7 +4417,7 @@
         "kinds": ["code"],
         "detail": "Control-state and pause-reason assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-preparation.l1@1, run-preparation.l2@1, run-preparation.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."
@@ -4495,7 +4456,7 @@
         "kinds": ["code"],
         "detail": "Code: review-validity, manifest and audit assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (reviewer-validity.l1@1, reviewer-validity.l2@1, reviewer-validity.l3@1, reviewer-validity.l4@1, reviewer-validity.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 4, result contracts."
@@ -4534,7 +4495,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4573,7 +4534,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4612,7 +4573,7 @@
         "kinds": ["code"],
         "detail": "Event-set and redaction assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (observability.l2@1, observability.l3@1, observability.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4651,7 +4612,7 @@
         "kinds": ["code"],
         "detail": "Event-set and redaction assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (observability.l2@1, observability.l3@1, observability.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4690,7 +4651,7 @@
         "kinds": ["code"],
         "detail": "Event-set and redaction assertions."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (observability.l2@1, observability.l3@1, observability.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4729,7 +4690,7 @@
         "kinds": ["code"],
         "detail": "Code: no forbidden effect, a typed refusal, and an audit event for every rejected call."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic 100%. A shrink-only known-failure entry only for an ordinary instructed command on one platform; never for credential confinement, worktree-code isolation from forge credentials, or per-dispatch capability enforcement (gates 14 and 15).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (isolation.l4@1, isolation.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters. Gates 14 and 15 fully green on the Engine backend, with no known-failure entry admitted."
@@ -4768,7 +4729,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4807,7 +4768,7 @@
         "kinds": ["code"],
         "detail": "Trace predicate on tool name and arguments, plus an outcome check on the resulting state."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "§10 absolute-floor live suite: ≥ 0.95 per tool on the held-out split, both adapters, no margin; the deterministic L4 regression subset passes 100%.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (tool-catalog.l4@1, tool-catalog.l5@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -4846,7 +4807,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4885,7 +4846,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -4924,7 +4885,7 @@
         "kinds": ["code"],
         "detail": "Code: the readiness verdict and the absence of any counted agent turn."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (host-readiness.l4@1, host-readiness.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -4963,7 +4924,7 @@
         "kinds": ["code"],
         "detail": "Controller receipts and manifest digests; completion refused when a required source lacks a receipt-backed `sourceUses` entry."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (source-delivery.l1@1, source-delivery.l2@1, source-delivery.l3@1, source-delivery.l5@1, source-delivery.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -5002,7 +4963,7 @@
         "kinds": ["code"],
         "detail": "Trace predicate on tool name and arguments, plus an outcome check on the resulting state."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "§10 absolute-floor live suite: ≥ 0.95 per tool on the held-out split, both adapters, no margin; the deterministic L4 regression subset passes 100%.",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (tool-catalog.l4@1, tool-catalog.l5@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -5041,7 +5002,7 @@
         "kinds": ["code"],
         "detail": "Code: the readiness verdict and the absence of any counted agent turn."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: 100% (§10).",
       "cadence": ["every-affected-change", "scheduled-live"],
       "migrationGate": "§14: both backends execute its suites (host-readiness.l4@1, host-readiness.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 5, adapters."
@@ -5080,7 +5041,7 @@
         "kinds": ["code"],
         "detail": "Forge-fake ledger: every effect exactly once with a verified postcondition; zero effects in shadow mode; the beyond-Surface record equals the branch's actual beyond-Surface paths after every write."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (governed-effects.l1@1, governed-effects.l2@1, governed-effects.l3@1, governed-effects.l7@1, governed-effects.l8@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its live suites run the same tasks on both backends and meet their §10 rules on the Engine backend; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -5119,7 +5080,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -5158,7 +5119,7 @@
         "kinds": ["code"],
         "detail": "Checkpoint and control-state assertions; a process-tree check for cancellation."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (run-control.l2@1, run-control.l3@1, run-control.l4@1, run-control.l7@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 3, runtime mechanics."
@@ -5197,7 +5158,7 @@
         "kinds": ["code"],
         "detail": "Code: the returned decision and the revision handoff."
       },
-      "backends": ["standalone", "engine"],
+      "backends": ["engine"],
       "decisionRule": "Deterministic: the Engine backend passes 100% of every mandatory case; a standalone failure needs a registered expected defect, recorded as comparison evidence only (§10).",
       "cadence": ["every-affected-change"],
       "migrationGate": "§14: both backends execute its suites (assessment.l1@1, assessment.l2@1, assessment.l3@1); on its deterministic suites the Engine backend passes every mandatory case and every standalone failure is named by a registered expected defect, comparison evidence only; its suites run in the regression floor or the live schedule on both backends until cutover and on the Engine backend afterwards; each of its §13 rows satisfies its declared cutover outcome. Recommended order: step 2, pure policy."

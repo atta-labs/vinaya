@@ -49,12 +49,13 @@ import {
 import { writePersonAnswered, writePersonAsked } from '@harness/kernel/log/outside-log.js'
 import { spanIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import {
+  isForgeOutagePauseDetail,
   isRateLimitPauseDetail,
   isUsageLimitPauseDetail,
   loadLoopState,
   MAX_INFRASTRUCTURE_RETRIES
 } from './round-assess.js'
-import { readAdviceTaskRunner } from '../../run-control/task-run-engine.js'
+import { removedRunnerRefusal } from '../../run-control/task-run-engine.js'
 import { readIfExists } from './reviewer-dispatch.js'
 import { rulingNamesEscalation } from './developer-dispatch.js'
 import { DRIVER_LOCK_FILENAME, ensureRunDir, runPath } from '@harness/kernel/run-paths.js'
@@ -217,36 +218,58 @@ export function pauseMarker(reason: PauseReason): string {
  * `detail:` field) — this function renders whatever it is handed.
  */
 /**
- * Who the paused run was and how to continue it: the agent and model, and the runner when it is not the standalone
- * loop. An Engine run resumes through `vinaya task run … --runner vinaya-engine`, never `dev-review-loop
- * --resume`, so its pause names that command (`resumeCommand`) and its no-pull-request form carries the runner.
+ * Who the paused run was and how to continue it: the agent, model and effort, and the task and branch the run is
+ * on. A run continues through `vinaya task run`, so a pause names that command: the caller's own
+ * (`resumeCommand`), else the one `noPushResumeCommandFor` builds from the task and branch.
  */
 export type PauseInvocation = {
   agent: string
   model?: string
   /** The reasoning effort the run was launched with, carried onto every printed resume command. */
   effort?: string
-  runner?: 'vinaya-engine'
+  /** The task and its developer branch, from which the default continue command is built. */
+  task?: number
+  branch?: string
   resumeCommand?: string
 }
 
+/**
+ * The command a pause comment tells a person to run: the caller's own, else `vinaya task run` for the task, in the
+ * address form its branch takes (the `--issue` form when no branch is known), with the agent, model and effort the
+ * run was launched with. A pause that names no task at all points at `vinaya task status`, which prints the command.
+ */
+export function pauseContinueCommand(invocation: PauseInvocation | undefined, task?: number): string {
+  if (invocation?.resumeCommand !== undefined) return invocation.resumeCommand
+  const target = invocation?.task ?? task
+  if (target === undefined) return 'vinaya task status'
+  return noPushResumeCommandFor(
+    target,
+    invocation?.branch ?? '',
+    invocation?.agent,
+    invocation?.model,
+    invocation?.effort
+  )
+}
+
+/** A pull request's pause comment; `task` names the task the default continue command runs when `invocation` does not. */
 export function renderPauseComment(
-  prNumber: number,
+  _prNumber: number,
   reason: PauseReason,
   detail?: string,
-  invocation?: PauseInvocation
+  invocation?: PauseInvocation,
+  task?: number
 ): string {
-  const resume =
-    invocation?.resumeCommand ??
-    `vinaya-dev-review-loop --resume ${prNumber}${invocation ? ` --agent ${invocation.agent}` : ''}${invocation?.model ? ` --model ${invocation.model}` : ''}${invocation?.effort ? ` --effort ${invocation.effort}` : ''}`
+  const resume = pauseContinueCommand(invocation, task)
   return [
     `The dev-review-loop paused: ${reason}${detail ? ` — ${detail}` : ''}.`,
     '',
     isHostRepairPause(reason)
       ? `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, start the task again, or resume with:`
-      : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
-        ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
-        : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this --resume command only when that process has stopped:',
+      : isForgeOutagePauseDetail(detail)
+        ? 'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; resume with this command only when that process has stopped:'
+        : isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)
+          ? 'No Principal ruling is needed. Once the limit has reset, resume with:'
+          : 'A Principal ruling is needed before this can continue. A loop process still running picks up a posted ruling by itself; use this command only when that process has stopped:',
     '',
     '```',
     resume,
@@ -285,15 +308,14 @@ export function effortForRun(given: DispatchEffort | undefined, held: string | u
  * branch that parses as neither falls back to the Issue form, the only address
  * derivable from a task number alone.
  *
- * It always names the runner the run recorded, since the runner a start resolves by default is not necessarily the
- * one that paused: an absent `runner` is the standalone runner.
+ * It always names the Engine runner, the only one, so the command reads the same as the one an Engine pause has
+ * always printed, and a pause comment posted before keeps the text it was posted with.
  */
 export function noPushResumeArgv(
   task: number,
   branch: string,
   agent?: string,
   model?: string,
-  runner?: 'standalone' | 'vinaya-engine',
   effort?: string
 ): string[] {
   const identity = parseTaskBranchIdentity(branch)
@@ -307,7 +329,7 @@ export function noPushResumeArgv(
     ...(model ? ['--model', model] : []),
     ...(effort ? ['--effort', effort] : []),
     '--runner',
-    runner ?? 'standalone'
+    'vinaya-engine'
   ]
 }
 
@@ -334,16 +356,15 @@ function shellQuote(token: string): string {
   return SHELL_SAFE_TOKEN.test(token) ? token : `'${token.replaceAll("'", "'\\''")}'`
 }
 
-/** `task-status.ts`'s `resumeCommandFor` for the case where there is no pull request to anchor a `--resume` to: the one continuation a before-any-push pause actually has. Rendered from `noPushResumeArgv` — the identical argv `task_resume` spawns — shell-quoted element by element, so the pause comment here, `task-tools/read.ts`'s `permittedNextActions` and the launcher all name one command and a hostile tranche segment cannot turn the printed form into something else. */
+/** The one continuation a paused task has, with or without a pull request: `vinaya task run` for the task. Rendered from `noPushResumeArgv` — the identical argv `task_resume` spawns — shell-quoted element by element, so the pause comment here, `task-tools/read.ts`'s `permittedNextActions` and the launcher all name one command and a hostile tranche segment cannot turn the printed form into something else. */
 export function noPushResumeCommandFor(
   task: number,
   branch: string,
   agent?: string,
   model?: string,
-  runner?: 'standalone' | 'vinaya-engine',
   effort?: string
 ): string {
-  return `vinaya ${noPushResumeArgv(task, branch, agent, model, runner, effort).map(shellQuote).join(' ')}`
+  return `vinaya ${noPushResumeArgv(task, branch, agent, model, effort).map(shellQuote).join(' ')}`
 }
 
 /**
@@ -389,18 +410,23 @@ export function renderNoPushStopComment(
       `No Principal ruling is needed, and the loop does not retry this by itself: ${SANDBOX_REFUSED_COMMENT_REMEDY} Once the host is repaired, continue with:`,
       '',
       '```',
-      noPushResumeCommandFor(
-        task,
-        branch,
-        invocation?.agent,
-        invocation?.model,
-        invocation?.runner,
-        invocation?.effort
-      ),
+      noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.effort),
       '```'
     ].join('\n')
   }
   // A GitHub rate limit needs no ruling: the pause says so and names the resume.
+  if (isForgeOutagePauseDetail(detail)) {
+    return [
+      `The dev-review-loop paused: ${reason} — ${detail}.`,
+      '',
+      'No pull request exists yet for this task, so the pause is recorded on this Issue instead.',
+      'No Principal ruling is needed. The run waits five minutes and continues once GitHub answers; continue it with this command only when that process has stopped:',
+      '',
+      '```',
+      noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.effort),
+      '```'
+    ].join('\n')
+  }
   if (isRateLimitPauseDetail(detail) || isUsageLimitPauseDetail(detail)) {
     return [
       `The dev-review-loop paused: ${reason} — ${detail}.`,
@@ -409,14 +435,7 @@ export function renderNoPushStopComment(
       'No Principal ruling is needed. Once the limit has reset, continue with:',
       '',
       '```',
-      noPushResumeCommandFor(
-        task,
-        branch,
-        invocation?.agent,
-        invocation?.model,
-        invocation?.runner,
-        invocation?.effort
-      ),
+      noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.effort),
       '```'
     ].join('\n')
   }
@@ -434,7 +453,7 @@ export function renderNoPushStopComment(
     'Then continue with:',
     '',
     '```',
-    noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.runner, invocation?.effort),
+    noPushResumeCommandFor(task, branch, invocation?.agent, invocation?.model, invocation?.effort),
     '```',
     '',
     "The Operator's own `task_resume` clears this pause too, reading that same ruling from this Issue; `task_cancel` ends it instead."
@@ -602,7 +621,8 @@ export function postPauseComment(
   // See `sanitizePublicPauseDetail`'s own doc comment for what this closes.
   const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
   const marker = pauseMarker(reason)
-  const body = renderPauseComment(prNumber, reason, publicDetail, invocation)
+  // The default continue command names this task when the caller's invocation does not.
+  const body = renderPauseComment(prNumber, reason, publicDetail, invocation, task)
   const key = `pause-${round}-${head}`
   const identity: EffectIdentity = {
     operation: 'pr-comment',
@@ -821,18 +841,21 @@ export function pauseGrantsBareResume(held: PauseState): boolean {
  * bare-resume allowance needs no ruling, and `task run` continues it (its
  * `--resume` attaches without the record); any other pause — a spent
  * allowance included — has nothing a ruling can be bound to, so it names the
- * one Principal decision left.
+ * one Principal decision left. A task whose record names the removed runner
+ * has no continuation, and says so.
  */
 export function missingEscalationNextStep(
   held: PauseState,
   bareResumable = pauseGrantsBareResume(held),
   root?: string
 ): string {
+  const removed = removedRunnerRefusal(held.task, root)
+  if (removed !== null) return removed
   if (bareResumable && isHostRepairPause(held.reason)) {
-    return `This pause (${held.reason}) needs the host repaired, not a ruling. Once it is, continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, readAdviceTaskRunner(held.task, root), held.effort)}\`.`
+    return `This pause (${held.reason}) needs the host repaired, not a ruling. Once it is, continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, held.effort)}\`.`
   }
   return bareResumable
-    ? `This is an automatic-recovery pause (${held.reason}) — no ruling is needed. Continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, readAdviceTaskRunner(held.task, root), held.effort)}\`.`
+    ? `This is an automatic-recovery pause (${held.reason}) — no ruling is needed. Continue it with \`${noPushResumeCommandFor(held.task, held.branch, held.agent, held.model, held.effort)}\`.`
     : `No ruling can be bound to a ${held.reason} pause with no escalation record, so whether task ${held.task} continues or stops is a Principal decision.`
 }
 

@@ -11,7 +11,7 @@ import {
   statSync,
   unlinkSync
 } from 'node:fs'
-import { dirname, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { exclusiveCreateFile, syncDirectory } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { isTrustedDirStat, readTrustedOverflowUid } from '@harness/kernel/connectors/checkpoint/control-store/local'
@@ -175,6 +175,47 @@ export function existingBatch(
   return record
 }
 
+/** The sibling folder a completed batch is set aside to: `<tranche>.completed-<batch ID>`. */
+export function setAsideBatchPath(runtimeDir: string, scope: BatchScope, batchId: string): string {
+  const folder = runPath(runtimeDir, scope, { area: 'task' })
+  return join(dirname(folder), `${scope.batch}.completed-${batchId}`)
+}
+
+/**
+ * Rename a batch folder to its set-aside name inside the runtime folder. The name is the one step
+ * only one of several racing starts wins: it fails when the name exists, and a start that finds the
+ * folder already moved loses too. Returns whether this call moved the folder.
+ */
+export function setAsideBatch(
+  runtimeDir: string,
+  scope: BatchScope,
+  batchId: string
+): { folder: string; moved: boolean } {
+  const source = runPath(runtimeDir, scope, { area: 'task' })
+  const folder = setAsideBatchPath(runtimeDir, scope, batchId)
+  if (lstatExists(folder)) return { folder, moved: false }
+  try {
+    checkBatchDirectories(join(source, 'batch.json'), runtimeDir)
+    renameSync(source, folder)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'EEXIST' || code === 'ENOTEMPTY') return { folder, moved: false }
+    throw error
+  }
+  syncDirectory(dirname(folder))
+  return { folder, moved: true }
+}
+
+function lstatExists(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
 export function recordBatch(
   runtimeDir: string,
   repo: BatchScope['repo'],
@@ -290,6 +331,169 @@ export function recordDispatchClaim(
   const existing = readDispatchClaim(runtimeDir, scope, task.id)
   if (!existing) throw new Error(`The dispatch claim for task ${task.id} disappeared during dispatch.`)
   return { created: false, claim: existing }
+}
+
+const startRefusalInputsSchema = z.object({
+  /** The task Issue's update time when the start was refused. Null: the snapshot did not read one. */
+  issueUpdatedAt: z.string().nullable(),
+  /** The default branch's commit when the start was refused. Null: the snapshot did not read one. */
+  defaultBranchCommit: z.string().nullable(),
+  /** A digest of the main checkout's uncommitted tracked changes when the start was refused. */
+  checkoutDigest: z.string()
+})
+
+const startRefusalSchema = z.object({
+  version: z.literal(1),
+  task: z.string(),
+  /** `transient` starts again at `retryAt`; `needs_change` starts again once one of `inputs` differs. */
+  class: z.enum(['transient', 'needs_change']),
+  message: z.string(),
+  refusedAt: z.string().datetime(),
+  /** How many refusals in a row waited a doubling backoff, this one included; zero for any other refusal. */
+  consecutive: z.number().int().nonnegative(),
+  retryAt: z.string().datetime().optional(),
+  inputs: startRefusalInputsSchema.optional(),
+  /** Names one `needs_change` refusal; the same refusal read again keeps it, so its comment and question are made once. */
+  fingerprint: z.string().optional(),
+  /** The URL of the comment the batch posted on the task's Issue for this refusal. */
+  commentUrl: z.string().optional(),
+  /** When the code host created that comment, read back once; the Issue update time it causes is no change. */
+  commentCreatedAt: z.string().datetime().optional(),
+  /** When the batch recorded the question to a person for this refusal. */
+  askedAt: z.string().datetime().optional(),
+  /** Set on the hold a stopped task takes once its continuations ran out: only a change of the Issue releases it. */
+  issueOnly: z.literal(true).optional()
+})
+
+/** The durable note that a task's start was refused, and what must pass or change before it starts again. */
+export type StartRefusal = z.infer<typeof startRefusalSchema>
+export type StartRefusalInputs = z.infer<typeof startRefusalInputsSchema>
+
+/** `<batch directory>/control/start-refused-<task>.json`, beside the task's dispatch claim. */
+export function startRefusalPath(runtimeDir: string, scope: BatchScope, taskId: string): string {
+  requireSafeTask(taskId)
+  return runPath(runtimeDir, scope, { area: 'control', file: `start-refused-${taskId}.json` })
+}
+
+/** The refusal a task holds, or null when it holds none or the record cannot be read: an unreadable note holds nothing. */
+export function readStartRefusal(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  readOnly = false
+): StartRefusal | null {
+  try {
+    const path = startRefusalPath(runtimeDir, scope, taskId)
+    const text = readOnly ? readTrustedBatchFile(path, runtimeDir) : readFileSync(path, 'utf8')
+    return startRefusalSchema.parse(JSON.parse(text))
+  } catch {
+    return null
+  }
+}
+
+/** Keep one refusal per task, replacing the one already there, written whole or not at all. */
+export function recordStartRefusal(
+  runtimeDir: string,
+  scope: BatchScope,
+  refusal: Omit<StartRefusal, 'version'>
+): StartRefusal {
+  const record = startRefusalSchema.parse({ version: 1, ...refusal })
+  const path = startRefusalPath(runtimeDir, scope, record.task)
+  const temporary = `${path}.${randomUUID()}`
+  if (!exclusiveCreateFile(temporary, `${JSON.stringify(record, null, 2)}\n`, runtimeDir).created) {
+    throw new Error(`The start refusal for task ${record.task} could not be written.`)
+  }
+  try {
+    renameSync(temporary, path)
+  } catch (error) {
+    unlinkSync(temporary)
+    throw error
+  }
+  syncDirectory(dirname(path))
+  return record
+}
+
+/** Add what the batch did for a task's refusal to the record already there. A task with none is left as it is. */
+export function noteStartRefusal(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  note: Partial<Pick<StartRefusal, 'commentUrl' | 'commentCreatedAt' | 'askedAt'>>
+): StartRefusal | null {
+  const held = readStartRefusal(runtimeDir, scope, taskId)
+  if (!held) return null
+  const { version: _version, ...rest } = held
+  return recordStartRefusal(runtimeDir, scope, { ...rest, ...note })
+}
+
+const stopContinuationsSchema = z.object({
+  version: z.literal(1),
+  task: z.string(),
+  /** The starts the start handler answered as started for a run that ended with no process left. */
+  count: z.number().int().nonnegative(),
+  lastStartedAt: z.string().datetime()
+})
+
+/** `<batch directory>/control/continuations-<task>.json`, beside the task's dispatch claim. */
+export function stopContinuationsPath(runtimeDir: string, scope: BatchScope, taskId: string): string {
+  requireSafeTask(taskId)
+  return runPath(runtimeDir, scope, { area: 'control', file: `continuations-${taskId}.json` })
+}
+
+/** How many times the batch started the task again after its run ended with no process left; zero when none or unreadable. */
+export function readStopContinuations(runtimeDir: string, scope: BatchScope, taskId: string): number {
+  try {
+    const text = readFileSync(stopContinuationsPath(runtimeDir, scope, taskId), 'utf8')
+    return stopContinuationsSchema.parse(JSON.parse(text)).count
+  } catch {
+    return 0
+  }
+}
+
+/** Count one more start of a stopped task, written whole or not at all. Returns the new count. */
+export function recordStopContinuation(
+  runtimeDir: string,
+  scope: BatchScope,
+  taskId: string,
+  at: Date = new Date()
+): number {
+  const record = stopContinuationsSchema.parse({
+    version: 1,
+    task: taskId,
+    count: readStopContinuations(runtimeDir, scope, taskId) + 1,
+    lastStartedAt: at.toISOString()
+  })
+  const path = stopContinuationsPath(runtimeDir, scope, taskId)
+  const temporary = `${path}.${randomUUID()}`
+  if (!exclusiveCreateFile(temporary, `${JSON.stringify(record, null, 2)}\n`, runtimeDir).created) {
+    throw new Error(`The continuation count for task ${taskId} could not be written.`)
+  }
+  try {
+    renameSync(temporary, path)
+  } catch (error) {
+    unlinkSync(temporary)
+    throw error
+  }
+  syncDirectory(dirname(path))
+  return record.count
+}
+
+/** Set a task's count of continuations to zero. A task with none is left as it is. */
+export function clearStopContinuations(runtimeDir: string, scope: BatchScope, taskId: string): void {
+  try {
+    unlinkSync(stopContinuationsPath(runtimeDir, scope, taskId))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+}
+
+/** Remove a task's refusal. A task with none is left as it is. */
+export function clearStartRefusal(runtimeDir: string, scope: BatchScope, taskId: string): void {
+  try {
+    unlinkSync(startRefusalPath(runtimeDir, scope, taskId))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
 }
 
 export type DispatchLock = { release: () => void }

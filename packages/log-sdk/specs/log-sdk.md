@@ -38,8 +38,8 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.run.ended` | that span ends | Rounds, total time, time to green, files changed, ready or stopped; first ends every pause and round still open, whichever process began it (the pause by `run`, the round `stopped`) |
 | `log.run.alive` | event `vinaya.run.alive` | Sent automatically when an open run has written nothing for two minutes: round, phase |
 | `log.run.stageChanged` | event `vinaya.run.stage_changed` | Develop, local checks, review, ready push, focused checks, change opened, waiting on CI, waiting for merge, paused for a person |
-| `log.run.paused` | span `vinaya.pause` starts | Round, why |
-| `log.run.resumed` | that span ends | By a person or by the run |
+| `log.run.paused` | span `vinaya.pause` starts | Round, why, and the cause when it is one of the pause causes (`vinaya.pause.cause`, also on the ended span, also when a later process ends it) |
+| `log.run.resumed` | that span ends | By a person or by the run, and the ruling kind when it is one of the ruling kinds (`vinaya.ruling.kind`) |
 | `log.run.pauseVerified` | event `vinaya.pause.verified` | Cause from the pause causes, verifier, short evidence; a separate record that never changes the pause start |
 | `log.run.cancelled` | event `vinaya.run.cancelled` | Round, by a person |
 | `log.run.retried` | event `vinaya.run.retried` | What failed, tries, recovered or not |
@@ -55,11 +55,12 @@ The work block of `log.run.started` names the task the run is for: `ref`, `title
 | `log.agent.failed` | the agent span ends with `error.type` | Timeout, crash, refused, wrote outside its place, usage limit with reset time |
 | `log.agent.confidenceStated` | event `vinaya.agent.confidence_stated` | Confidence 0–100 or not given, its reason, after an extra turn |
 | `log.usage.recorded` | on the agent span | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.cache_read.input_tokens`; cost when known, exact or estimated; or why unknown. The one place for tokens. Input tokens are every input token, the cached ones included, as OpenTelemetry defines `gen_ai.usage.input_tokens`; the cache read tokens are a part of them, never added on top. Claude reports its uncached input apart from its cache read and cache creation, so a Claude agent's input tokens are the three added together and its cache read tokens are the cache read alone; Codex's own input already counts its cached input, so a Codex agent's figures are written as Codex reports them. With tokens and no cost, `vinaya.usage.cost_unknown_reason` says why the cost is unknown; a cost never rides with it, and the reason for unknown usage (`vinaya.usage.unknown_reason`) still drops every figure |
-| `log.review.verdicts` | event `vinaya.review.verdicts` | Each seat's verdict, blocking count, each finding (identity, severity, place, blocking or not, the seat that raised it) |
+| `log.review.verdicts` | event `vinaya.review.verdicts` | Each seat's verdict, blocking count, each finding (identity, severity, place, blocking or not, the seat that raised it, and its category when any finding names one: `vinaya.review.finding_categories`, `unknown` for a finding that names none) |
 | `log.review.findingsCompared` | event `vinaya.review.findings_compared` | Findings open, resolved, new, recurring |
-| `log.checks.ran` | span `vinaya.checks {where}` | Where (hook, local, push, CI); ran, passed, failed, skipped, which failed |
-| `log.checks.notPassed` | event `vinaya.checks.not_passed` | One check, its version, its result, the reason |
+| `log.checks.ran` | span `vinaya.checks {where}` | Where (hook, local, push, CI, write); ran, passed, failed, skipped, which failed |
+| `log.checks.notPassed` | event `vinaya.checks.not_passed` | One check, its version, its result, the reason, and optionally where the run that judged it happened |
 | `log.checks.read` | event `vinaya.checks.read` | Round, checks green or not |
+| `log.checks.judged` | event `vinaya.tool.judged` | Round, the tool, the checks that judged the call and, for a refused call, the refusing check and its reason |
 | `log.checks.local` | span `vinaya.checks local` | Passed or not |
 | `log.checks.ci` | span `vinaya.checks ci` | Green, red, pending or skipped; failing checks; wait time |
 | `log.checks.rerun` | span `vinaya.checks rerun` | Failed tests run again: failed, affected, total |
@@ -138,7 +139,7 @@ When another process already wrote the run's started record to the run's local c
 
 ### Closed evidence lists
 
-The vocabulary module `src/contract/vocabulary.ts` holds four closed lists: `PAUSE_CAUSES`, `LOG_RULING_KINDS`, `FINDING_CATEGORIES` and `REFUSAL_REASONS`, the last keyed by the refusing check (`commit-header`, `pr-body` and `pr-body-gate`). `refusalReasonsFor(check)` returns a check's list: its own when `REFUSAL_REASONS` has one, and `other` and `unknown` alone for any other check. Every list ends in `other` (evidence, no category yet) and `unknown` (no evidence). The module imports nothing, and the schema module re-exports it, so the root entry and the contract entry export it.
+The vocabulary module `src/contract/vocabulary.ts` holds four closed lists: `PAUSE_CAUSES`, `LOG_RULING_KINDS`, `FINDING_CATEGORIES` and `REFUSAL_REASONS`, the last keyed by the refusing check (`commit-header`, `pr-body` and `pr-body-gate`). `refusalReasonsFor(check)` returns a check's list: its own when `REFUSAL_REASONS` has one, and `other` and `unknown` alone for any other check. `PAUSE_CAUSES` names the forge, CI, evidence and run-setup causes of an infrastructure pause (`forge-unreadable`, `ci-not-finished`, `ci-setup-failed`, `evidence-not-written`, `run-setup-failed`) before `other`. Every list ends in `other` (evidence, no category yet) and `unknown` (no evidence). The module imports nothing, and the schema module re-exports it, so the root entry and the contract entry export it.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export const PAUSE_CAUSES = [ -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export const LOG_RULING_KINDS = [ -->

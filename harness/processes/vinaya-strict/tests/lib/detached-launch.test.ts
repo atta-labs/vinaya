@@ -1,11 +1,16 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'bun:test'
 import { attachedRunNotice } from '../../../../../apps/cli/src/commands/task-run.js'
-import { launchDetached, waitForLiveDriver } from '../../loops/dev-review/run-control/detached-launch.js'
+import {
+  capturedStderrSize,
+  launchDetached,
+  readCapturedStderr,
+  waitForLiveDriver
+} from '../../loops/dev-review/run-control/detached-launch.js'
 import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -68,6 +73,30 @@ describe('detached launch', () => {
       expect(result.error.message).toContain('code 3')
       expect(result.error.message).toContain('boom')
     }
+  })
+
+  it('reports only its own output for a second launch that appends to the same stderr file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'detached-launch-'))
+    const stderrPath = join(dir, 'stderr.log')
+    const launchWriting = async (text: string, offset: number | undefined) => {
+      const fd = openSync(stderrPath, 'a')
+      const child = launchDetached('sh', ['-c', `echo ${text} >&2; exit 3`], ['ignore', 'ignore', fd])
+      closeSync(fd)
+      return waitForLiveDriver(child, dir, 1, stderrPath, 5_000, 20, offset)
+    }
+    const first = await launchWriting('first-attempt', undefined)
+    const offset = capturedStderrSize(stderrPath)
+    expect(offset).toBeGreaterThan(0)
+    const second = await launchWriting('second-attempt', offset)
+    expect(first.status === 'exited' && first.error.message).toContain('first-attempt')
+    expect(second.status).toBe('exited')
+    if (second.status === 'exited') {
+      expect(second.error.message).toContain('second-attempt')
+      expect(second.error.message).not.toContain('first-attempt')
+    }
+    // With no offset the whole file is still reported.
+    expect(readCapturedStderr(stderrPath)).toContain('first-attempt')
+    expect(readCapturedStderr(stderrPath)).toContain('second-attempt')
   })
 
   it('reports a launch still alive when the wait ends as starting, not failed', async () => {

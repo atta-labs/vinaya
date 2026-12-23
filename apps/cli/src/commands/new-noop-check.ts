@@ -61,18 +61,21 @@ export function newNoopCheckCommand(args: string[]): void {
   const entry: {
     run: string
     scope: string
+    reason: string
     requiresOpenPr?: true
     ownWorkflow?: true
     principalOwed?: true
   } = {
     run: `./${relPath}`,
-    scope: coreSpec.scope
+    scope: coreSpec.scope,
+    // Left empty on purpose: a blank reason is refused, so the check run accepts the entry only once it is written.
+    reason: ''
   }
   if (coreSpec.requiresOpenPr) entry.requiresOpenPr = true
   if (coreSpec.ownWorkflow) entry.ownWorkflow = true
   if (coreSpec.principalOwed) entry.principalOwed = true
   const registration = JSON.stringify({ checks: { [name]: entry } }, null, 2)
   process.stdout.write(
-    `Created ${relPath}\n\nThis REPLACES the core check "${name}" — it will no longer run. Register the no-op in vinaya.config.json:\n${registration}\n`
+    `Created ${relPath}\n\nThis REPLACES the core check "${name}" — it will no longer run. Write the "reason" (why this core check is replaced) in the entry before you run \`vinaya-check\`: a blank reason is refused and no check runs until it is filled. Register the no-op in vinaya.config.json:\n${registration}\n`
   )
 }

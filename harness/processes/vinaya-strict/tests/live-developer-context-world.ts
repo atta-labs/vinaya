@@ -6,7 +6,7 @@ import type { IssueSurface } from '../tools/task-contract/issue-validation'
 import { ProtectedPathError, scopeTarget } from '@harness/kernel/tools/host/broker'
 import { authenticateWorkerInvocation, requestEffect } from '../integration/tools/host/broker/vinaya-broker'
 import type { DispatchTeeRecoveryDeps } from '../loops/dev-review/dispatch/dispatch'
-import type { LiveDeveloperContextLoopDeps } from '../loops/dev-review/actions/live-developer-context'
+import type { EngineDeveloperOperations } from '../loops/dev-review/actions/engine-developer-operations'
 
 export const BRANCH = 'task/t/8'
 export const BASE = 'base-0'
@@ -45,8 +45,8 @@ export function passedPushHookTrace(): string {
     .join('\n')
 }
 
-export type PushInput = Parameters<LiveDeveloperContextLoopDeps['pushTaskBranch']>[0]
-export type PushResult = ReturnType<LiveDeveloperContextLoopDeps['pushTaskBranch']>
+export type PushInput = Parameters<EngineDeveloperOperations['pushTaskBranch']>[0]
+export type PushResult = ReturnType<EngineDeveloperOperations['pushTaskBranch']>
 
 /** What the fake forge and worktree hold, and what the context did to them. */
 export type World = {
@@ -66,7 +66,7 @@ export type World = {
   rangeBases: Array<string | null>
   /** Each worktree the fake installer was asked to install. */
   installs: string[]
-  view: Awaited<ReturnType<LiveDeveloperContextLoopDeps['readPrView']>>
+  view: Awaited<ReturnType<EngineDeveloperOperations['readPrView']>>
   push?: (input: PushInput) => PushResult
 }
 
@@ -92,7 +92,7 @@ export function makeWorld(overrides: Partial<World> = {}): World {
   }
 }
 
-export function fakeDeps(world: World): LiveDeveloperContextLoopDeps {
+export function fakeDeps(world: World): EngineDeveloperOperations {
   const deps = {
     findOpenPrForBranch: () => world.pr,
     fetchIssueTitle: () => 'Task title',
@@ -161,7 +161,7 @@ export function fakeDeps(world: World): LiveDeveloperContextLoopDeps {
     readPrView: async () => world.view,
     runWorktreeChecks: async () => ({ passed: true, output: '' })
   }
-  return deps as unknown as LiveDeveloperContextLoopDeps
+  return deps as unknown as EngineDeveloperOperations
 }
 
 const WORKER_DEPS: DispatchTeeRecoveryDeps = {

@@ -123,7 +123,8 @@ export type {
   ChecksLocal,
   ChecksRan,
   ChecksRead,
-  ChecksRerun
+  ChecksRerun,
+  ToolJudged
 } from './writer/checks.js'
 export type { PersonAnswered, PersonAsked, PersonKind } from './writer/person.js'
 export type { FindingsCompared, ReviewVerdicts } from './writer/review.js'

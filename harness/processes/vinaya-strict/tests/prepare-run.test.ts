@@ -32,6 +32,7 @@ import {
 } from '../executing/actions'
 import { createHandoff } from '../executing/handoff'
 import { handoffHaltReason } from '../executing/log-events'
+import { takeHandoffCause } from '../executing/pause-cause'
 import { developerSourceStoreDir, engineLiveDevToolsContext, liveTaskInput } from '../bin/run-engine'
 import { recordedHandoff } from './handoff-fakes'
 import { testForge } from './round-fakes'
@@ -152,6 +153,8 @@ describe('prepare-run reads the review policy', () => {
     // Nothing was prepared or dispatched behind the refusal.
     expect(calls).toEqual([])
     expect(task.handoff).toBeDefined()
+    // The handoff noted the cause its site named for the run-ended pause.
+    expect(takeHandoffCause('loop-1')).toBe('forge-unreadable')
   })
 
   test('the pause records no policy digest, and a readable policy pauses nothing', async () => {
@@ -410,6 +413,7 @@ describe('prepare-run installs the task worktree dependencies', () => {
     expect(held!.detail).toContain(setupped.task.worktreePath)
     expect(held!.detail).toContain('lockfile had changes')
     expect(setupped.calls).toEqual(['readiness', 'worktree', 'install'])
+    expect(takeHandoffCause('loop-1')).toBe('run-setup-failed')
     expect(setupped.control.halted).toBe(true)
   })
 

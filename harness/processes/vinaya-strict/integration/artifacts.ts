@@ -127,8 +127,8 @@ export { BODY_CHECKS_WORKFLOW_PATH, CHECKS_WORKFLOW_PATH, REVIEW_VERDICT_WORKFLO
 
 /**
  * The agents' settings files hooks are merged into — the Claude Code
- * settings file and the Codex hooks file. Never owned, so `eject` leaves
- * them, naming each one that exists.
+ * settings file and the Codex hooks file. Never owned as a whole file, so
+ * `eject` takes only Vinaya's own hooks out of each one that exists.
  */
 export const MERGED_HOOK_PATHS: readonly string[] = [CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH]
 export const ARCHIVIST_WORKFLOW_PATH = '.github/workflows/vinaya-archivist.yml'
@@ -212,7 +212,7 @@ export function starterConfig(): VinayaConfig {
 export { ownVersion } from '../tools/own-version.js'
 // The merged-hook helpers the command line's `init` and `eject` read, through
 // this one install-artifact entry rather than a second process import each.
-export { carriesVinayaHook, holdsLogSdkSource } from './claude-stop-hook-emitter.js'
+export { holdsLogSdkSource, removeVinayaHooks } from './claude-stop-hook-emitter.js'
 
 // ---------------------------------------------------------------------------
 // Workflow files (four, all refuse-if-foreign, all vinaya-prefixed)
@@ -1543,17 +1543,41 @@ const HOOK_PREAMBLE = '#!/usr/bin/env sh\n'
 // indistinguishable from one run BY a hook (both would read `host: 'cli'`,
 // `log-sink.ts`'s own fallback). CI needs no equivalent: `GITHUB_ACTIONS` is
 // already set by the platform, and `hostFromEnv` reads it first.
-function hookRun(selfHost: VendoredVinaya | null, args: string): string {
+function hookRun(selfHost: VendoredVinaya | null, args: string, hook: HookName, step: string): string {
+  const stop = hookStop(hook, step)
   const program = programRun(selfHost, args)
-  if (program !== null) return `VINAYA_HOST=hook ${program} || exit 1`
-  if (!selfHost) return `VINAYA_HOST=hook npx --yes @attalabs/vinaya@${ownVersion()} ${args} || exit 1`
+  if (program !== null) return `VINAYA_HOST=hook ${program} || ${stop}`
+  if (!selfHost) return `VINAYA_HOST=hook npx --yes @attalabs/vinaya@${ownVersion()} ${args} || ${stop}`
   return `# This repo vendors the CLI, so \`npx @attalabs/vinaya\` resolves to its own
 # unbuilt workspace member. Run the built file instead.
 if [ ! -f ${selfHost.bin} ]; then
   echo "vinaya: ${selfHost.bin} is missing — run \\\`bun run --cwd ${selfHost.dir} build\\\`" >&2
-  exit 1
+  ${stop}
 fi
-VINAYA_HOST=hook node ${selfHost.bin} ${args} || exit 1`
+VINAYA_HOST=hook node ${selfHost.bin} ${args} || ${stop}`
+}
+
+type HookName = 'pre-commit' | 'pre-push' | 'commit-msg'
+
+/** What a hook's refusal stops, in the words of its stop line. */
+const HOOK_STOPS: Record<HookName, string> = {
+  'pre-commit': 'commit',
+  'pre-push': 'push',
+  'commit-msg': 'commit message'
+}
+
+/**
+ * The one plain line a gate step ends its refusal with, on standard error: the hook, the step and what to do next.
+ * A step that ran and refused printed its findings above it; a step that could not start printed none, and a crash
+ * and a finding both end the step with the same status, so the line is true in both cases.
+ */
+function hookStopMessage(hook: HookName, step: string): string {
+  return `vinaya ${hook}: the ${step} step stopped this ${HOOK_STOPS[hook]} — its findings are printed above; with none above it did not start, so install the dependencies and try again`
+}
+
+/** The shell that prints `hookStopMessage` and ends the hook with status 1; defines nothing and sets no shell option. */
+function hookStop(hook: HookName, step: string): string {
+  return `{ echo "${hookStopMessage(hook, step)}" >&2; exit 1; }`
 }
 
 // `--local` skips every `requiresOpenPr` check (closes-n, test-plan): neither
@@ -1589,7 +1613,7 @@ VINAYA_HOST=hook node ${selfHost.bin} ${args} || exit 1`
 function preCommitBody(selfHost: VendoredVinaya | null): string {
   const doctrineGate = `# Vinaya commit-time gate. Runs the deterministic checks over your staged
 # diff before the commit lands.
-${hookRun(selfHost, 'check --all --diff-only --local --skip-full')}`
+${hookRun(selfHost, 'check --all --diff-only --local --skip-full', 'pre-commit', 'checks')}`
 
   if (!selfHost) return doctrineGate
 
@@ -1597,11 +1621,11 @@ ${hookRun(selfHost, 'check --all --diff-only --local --skip-full')}`
 # type-check only the packages your staged diff actually touches (O9) —
 # scoped so this hook costs seconds, not the whole repo's worth of work.
 VINAYA_STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR)"
-bunx biome check --write --staged . --no-errors-on-unmatched || exit 1
+bunx biome check --write --staged . --no-errors-on-unmatched || ${hookStop('pre-commit', 'lint')}
 if [ -n "$VINAYA_STAGED_FILES" ]; then
   echo "$VINAYA_STAGED_FILES" | xargs git add --
 fi
-bunx turbo typecheck --affected || exit 1
+bunx turbo typecheck --affected || ${hookStop('pre-commit', 'typecheck')}
 ${doctrineGate}`
 }
 
@@ -1623,7 +1647,7 @@ function adopterReadyTests(): string {
 # declares none runs no local tests, and says so.
 if [ "$VINAYA_PUSH_MODE" = "ready" ]; then
   if [ -x ${ADOPTER_TEST_RUNNER} ]; then
-    ./${ADOPTER_TEST_RUNNER} || { echo "vinaya pre-push: refused — the declared test runner (${ADOPTER_TEST_RUNNER}) failed"; exit 1; }
+    ./${ADOPTER_TEST_RUNNER} || ${hookStop('pre-push', 'declared test runner')}
   else
     echo "${NO_LOCAL_TESTS_MARKER} (no test runner declared at ${ADOPTER_TEST_RUNNER})"
   fi
@@ -1637,7 +1661,7 @@ function prePushBody(selfHost: VendoredVinaya | null): string {
 # tell a tag-only push apart from one that also carries a branch ref.
 VINAYA_PUSH_REFS="$(cat)"
 export VINAYA_PUSH_REFS
-${hookRun(selfHost, 'check --all --local')}`
+${hookRun(selfHost, 'check --all --local', 'pre-push', 'checks')}`
 
   if (!selfHost)
     return `${doctrineGate}
@@ -1699,18 +1723,18 @@ VINAYA_PROGRESS="$(${progress} dir 2>/dev/null)" || VINAYA_PROGRESS=""
 # else that follows costs real time. The trailing "--" stops flag parsing
 # before the file list, so a tracked file named like a Biome option is
 # passed through as a literal path, never interpreted as one.
-VINAYA_CHANGED_FILES="$(${libBinInvocation(selfHost, 'harness/kernel/gates/ring0-hooks/pre-push/pre-push-changed-files.ts', 'vinaya-changed-files')})"
+VINAYA_CHANGED_FILES="$(${libBinInvocation(selfHost, 'harness/kernel/gates/ring0-hooks/pre-push/pre-push-changed-files.ts', 'vinaya-changed-files')})" || ${hookStop('pre-push', 'changed files')}
 if [ -n "$VINAYA_CHANGED_FILES" ]; then
   VINAYA_STEP_STARTED=$(date +%s)
   if echo "$VINAYA_CHANGED_FILES" | xargs bunx biome check --no-errors-on-unmatched --; then VINAYA_STEP=pass; else VINAYA_STEP=fail; fi
   [ -z "$VINAYA_PROGRESS" ] || ${progress} check lint "$VINAYA_STEP" "$VINAYA_STEP_STARTED" >/dev/null 2>&1 || true
-  [ "$VINAYA_STEP" = pass ] || exit 1
+  [ "$VINAYA_STEP" = pass ] || ${hookStop('pre-push', 'lint')}
 fi
 # The push mode: storage (a task-branch push while no pull request is open —
 # cheap checks only, no typecheck, no tests; refused when one is open), ready
 # (after both reviewers approved — the selected tests, measured against the
 # default branch) or default (every other push, unchanged).
-VINAYA_PUSH_MODE="$(${libBinInvocation(selfHost, 'harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts', 'vinaya-push-mode')})" || exit 1
+VINAYA_PUSH_MODE="$(${libBinInvocation(selfHost, 'harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts', 'vinaya-push-mode')})" || ${hookStop('pre-push', 'push mode')}
 export VINAYA_PUSH_MODE
 # Vinaya pre-push gate. Runs branch/dispatch checks before the push leaves.
 # Forward git's own pre-push stdin (one "<local ref> <local sha> <remote
@@ -1725,7 +1749,7 @@ if [ "$(${libBinInvocation(selfHost, 'harness/kernel/gates/ring0-hooks/pre-push/
   echo "vinaya pre-push: tag-only push of already-pushed commits — no checks, no typecheck, no tests"
   exit 0
 fi
-${hookRun(selfHost, 'check --all --local')}
+${hookRun(selfHost, 'check --all --local', 'pre-push', 'checks')}
 if [ "$VINAYA_PUSH_MODE" = "storage" ]; then
   echo "vinaya pre-push: storage push — cheap checks only, no tests (no pull request is open)"
   exit 0
@@ -1735,13 +1759,13 @@ fi
 VINAYA_STEP_STARTED=$(date +%s)
 if bunx turbo typecheck --affected; then VINAYA_STEP=pass; else VINAYA_STEP=fail; fi
 [ -z "$VINAYA_PROGRESS" ] || ${progress} check typecheck "$VINAYA_STEP" "$VINAYA_STEP_STARTED" >/dev/null 2>&1 || true
-[ "$VINAYA_STEP" = pass ] || exit 1
+[ "$VINAYA_STEP" = pass ] || ${hookStop('pre-push', 'typecheck')}
 # A version-2 run's ready push, or its driver-owned repair push on its own
 # open pull request, defers the selected tests to required current-head CI
 # when the default branch opts in (prePush.readyTests) and the run's live
 # driver marked this push. Every check above has already run; the selector,
 # the test run and the test cache below do not. Anything else is "local".
-VINAYA_READY_TESTS="$(${libBinInvocation(selfHost, 'harness/processes/vinaya-strict/tools/pre-push-ready-policy.ts', 'vinaya-ready-policy')})" || exit 1
+VINAYA_READY_TESTS="$(${libBinInvocation(selfHost, 'harness/processes/vinaya-strict/tools/pre-push-ready-policy.ts', 'vinaya-ready-policy')})" || ${hookStop('pre-push', 'ready-tests policy')}
 if [ "$VINAYA_READY_TESTS" = "deferred" ]; then
   echo "${READY_TESTS_DEFERRED_LINE} — local checks passed; the selected tests run in the required CI check on this head"
   exit 0
@@ -1760,8 +1784,8 @@ if [ -f ${REPOSITORY_LOCAL_RUN} ]; then
   for _vinaya_git_var in $(env | grep -o '^GIT_[A-Za-z0-9_]*='); do
     unset "\${_vinaya_git_var%=*}"
   done
-  VINAYA_SELECTED_TESTS="$(bun ${REPOSITORY_LOCAL_RUN} select)" || exit 1
-  VINAYA_TEST_LOG="$(mktemp "\${TMPDIR:-/tmp}/vinaya-tests.XXXXXX")" || exit 1
+  VINAYA_SELECTED_TESTS="$(bun ${REPOSITORY_LOCAL_RUN} select)" || ${hookStop('pre-push', 'test selection')}
+  VINAYA_TEST_LOG="$(mktemp "\${TMPDIR:-/tmp}/vinaya-tests.XXXXXX")" || ${hookStop('pre-push', 'test run')}
   VINAYA_PROGRESS_COPIER=""
   VINAYA_PROGRESS_STREAM=""
   if [ -n "$VINAYA_PROGRESS" ] && [ -n "$VINAYA_SELECTED_TESTS" ]; then
@@ -1785,9 +1809,10 @@ VINAYA_PROGRESS_SELECTION
   fi
   cat "$VINAYA_TEST_LOG"
   rm -f "$VINAYA_TEST_LOG"
+  [ "$VINAYA_TEST_STATUS" -eq 0 ] || echo "${hookStopMessage('pre-push', 'tests')}" >&2
   exit "$VINAYA_TEST_STATUS"
 fi
-VINAYA_SELECTED_TESTS="$(${libBinInvocation(selfHost, 'harness/processes/vinaya-strict/integration/pre-push-select-tests.ts', 'vinaya-select-tests')})"
+VINAYA_SELECTED_TESTS="$(${libBinInvocation(selfHost, 'harness/processes/vinaya-strict/integration/pre-push-select-tests.ts', 'vinaya-select-tests')})" || ${hookStop('pre-push', 'test selection')}
 if [ -n "$VINAYA_SELECTED_TESTS" ]; then
   # A git hook's own invoking git sets GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE
   # for THIS repo — correct for every step above, which all operate on this
@@ -1891,7 +1916,7 @@ VINAYA_PROGRESS_SELECTION
       /^\\(fail\\) / { t = $0; sub(/^\\(fail\\) /, "", t); print "  " f ": " t }
     ' "$VINAYA_TEST_LOG"
     rm -f "$VINAYA_TEST_LOG"
-    exit 1
+    ${hookStop('pre-push', 'tests')}
   fi
   # O3: this exact run just proved green against this head/tree — cache it
   # (best-effort; a caching failure here never fails the push, since the
@@ -1928,7 +1953,7 @@ export function governedPrePushHook(selfHost: VendoredVinaya | null): string {
 function commitMsgBody(selfHost: VendoredVinaya | null): string {
   return `# Vinaya commit-message gate. Validates the message's first line against
 # this repo's Type(scope): Description convention.
-${hookRun(selfHost, 'commit-msg "$1" "$2"')}`
+${hookRun(selfHost, 'commit-msg "$1" "$2"', 'commit-msg', 'message format')}`
 }
 
 // ---------------------------------------------------------------------------

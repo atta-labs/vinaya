@@ -18,7 +18,10 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
 import { createTaskCancelHandler } from '@harness/workflow/loops/dev-review/run-control/cancel.js'
-import { cancelDevReviewLoop, type CancelInput } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+import {
+  cancelPausedTask,
+  type CancelInput
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/cancel.js'
 import { CodeHostBudgetsSpentError } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
 import {
   readPauseState,
@@ -30,7 +33,7 @@ import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/loca
 
 /**
  * `task_cancel` (task-operator-v1 4, O2) driven in-process against a real,
- * temp-directory-backed outbox/control-store, with `cancelDevReviewLoop`
+ * temp-directory-backed outbox/control-store, with `cancelPausedTask`
  * itself INJECTED (a fake standing in for the already-tested real one —
  * `dev-review-loop.test.ts` owns proving the real continuation's own
  * termination/fencing behavior; this suite proves the HANDLER's own
@@ -189,7 +192,7 @@ function harness(
     fetchIssueRulings: () => overrides.issueRulings ?? [],
     fetchNewestIssueRulingOrdinal: () => overrides.newestIssueRulingOrdinal ?? 0,
     hostname: () => overrides.hostname ?? 'test-host',
-    cancelDevReviewLoop: async (input) => {
+    cancelPausedTask: async (input) => {
       calls.push(input)
       if (overrides.cancelError) throw overrides.cancelError
       return {
@@ -410,7 +413,7 @@ describe('task_cancel handler', () => {
   })
 
   it('fences a late in-flight effect on cancel — a write under the old epoch is refused after', async () => {
-    // Exercises the SAME control-store primitives `cancelDevReviewLoop`'s own
+    // Exercises the SAME control-store primitives `cancelPausedTask`'s own
     // `resolveEscalation` + `fenceStartedEffectsAsUncertain` compose, against
     // this suite's own sandboxed `controlStoreDeps` (those two convenience
     // wrappers hardcode the real machine control store — see `resume.ts`'s
@@ -485,17 +488,17 @@ describe('task_cancel handler', () => {
 })
 
 /**
- * Every test above injects a fake `cancelDevReviewLoop`, so none of them
+ * Every test above injects a fake `cancelPausedTask`, so none of them
  * exercises the REAL function's own error-wrapping — which must keep
  * `ReplayedResolutionError`'s identity (rethrowing the same instance, never
  * `new Error(...)`), or `task_cancel`'s `instanceof` translation breaks the
- * instant it is wired to the real default dependency. `cancelDevReviewLoop`'s own
+ * instant it is wired to the real default dependency. `cancelPausedTask`'s own
  * control-store reads default to this machine's real `~/.vinaya/` (`config.ts`'s
  * `GLOBAL_VINAYA_HOME` is a module-level constant frozen at first import —
  * `dev-review-loop.test.ts`'s own header explains why an in-process fixture
  * can never isolate it), so proving the real function's behavior needs a
  * real subprocess with its own scratch `HOME`, the same pattern that file
- * already uses. This fixture calls `cancelDevReviewLoop` itself directly
+ * already uses. This fixture calls `cancelPausedTask` itself directly
  * (never through the CLI, which never inspects `instanceof`) so a
  * regression in the error identity is caught here even though the CLI's own
  * existing replay test (message-substring only) could not have caught it.
@@ -503,7 +506,7 @@ describe('task_cancel handler', () => {
 
 /**
  * `log()`'s own default `resolveRepo` (unlike `cancelDeps.resolveRepo`
- * above, which only affects `cancelDevReviewLoop`'s own repo lookups) reads
+ * above, which only affects `cancelPausedTask`'s own repo lookups) reads
  * the repo identity of whatever `cwd` the fixture script runs in — here the
  * isolated fixture's own declared `VINAYA_REPO` — so a test asserting on the
  * outbox layout searches for the file by name instead of assuming a fixed
@@ -567,11 +570,11 @@ function commandRecordsUnder(root: string): Array<{ action: string; target: stri
  * `vinaya.config.json` is where that walk stops instead, and it DECLARES a
  * `logs.folder`: an empty configuration would leave the default branch's own
  * declared destination in scope for an unattended child, which is what these
- * two fixtures are (`cancelDevReviewLoop` classifies its own process that
+ * two fixtures are (`cancelPausedTask` classifies its own process that
  * way). So no repository setting, present or future, reaches these children.
  * Nothing about what they assert changes — only where they run.
  */
-describe('cancelDevReviewLoop — real subprocess, real control store (security review round 3)', () => {
+describe('cancelPausedTask — real subprocess, real control store (security review round 3)', () => {
   it('a replayed cancel throws an error still instanceof ReplayedResolutionError, not a generic Error', () => {
     const fixture = isolatedConfigFixture('vinaya-cancel-integration-')
     const home = fixture.home
@@ -579,7 +582,8 @@ describe('cancelDevReviewLoop — real subprocess, real control store (security 
     const script = `
 import { acquireOwnership, defaultControlStoreDeps, writeEscalation } from '../../../../../kernel/connectors/checkpoint/control-store/index.js'
 import { readPauseState, writePauseState } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import { cancelDevReviewLoop, ReplayedResolutionError } from '../../../loops/dev-review/standalone/dev-review-loop.js'
+import { cancelPausedTask } from '../../../loops/dev-review/standalone/dev-review-loop/cancel.js'
+import { ReplayedResolutionError } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import { runtimeDir } from '../../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.js'
 import { installVinayaLogSinkFactory } from '../../../integration/log/log-sink-factory.js'
 // This program is an entry point: it installs the process's Log sink factory, as the command line does.
@@ -635,11 +639,11 @@ const cancelDeps = {
   flushOutbox: async () => {}
 }
 
-await cancelDevReviewLoop({ cancelPr: PR, agent: 'claude' }, cancelDeps)
+await cancelPausedTask({ cancelPr: PR, agent: 'claude' }, cancelDeps)
 console.log('FIRST_OK')
 
 try {
-  await cancelDevReviewLoop({ cancelPr: PR, agent: 'claude' }, cancelDeps)
+  await cancelPausedTask({ cancelPr: PR, agent: 'claude' }, cancelDeps)
   console.log('SECOND_NO_THROW')
 } catch (err) {
   console.log('SECOND_IS_REPLAYED:' + (err instanceof ReplayedResolutionError))
@@ -657,7 +661,7 @@ try {
       const output = runFixtureScript(scriptPath, fixture.cwd, stripVinayaEnv({ ...process.env, ...fixture.env }))
       expect(output).toContain('FIRST_OK')
       expect(output).toContain('SECOND_IS_REPLAYED:true')
-      expect(output).toContain('SECOND_MESSAGE:devReviewLoop --cancel:')
+      expect(output).toContain('SECOND_MESSAGE:task_cancel:')
       expect(output).not.toContain('SECOND_NO_THROW')
     } finally {
       rmSync(scriptPath, { force: true })
@@ -673,7 +677,7 @@ try {
   }, 20000)
 
   it("restores process.env.VINAYA_TASK/VINAYA_RUN after returning, and never lets a later, unrelated task's own task_resume land in this run's outbox (round 2 security review, HIGH)", () => {
-    // `cancelDevReviewLoop` is called IN-PROCESS from `task-tools/cancel.ts`
+    // `cancelPausedTask` is called IN-PROCESS from `task-tools/cancel.ts`
     // inside the shared, multi-task `vinaya task-tools serve` MCP server —
     // never as its own dedicated subprocess there. This fixture models
     // exactly that: one process, one cancel for ISSUE, then a REAL
@@ -692,7 +696,7 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { acquireOwnership, defaultControlStoreDeps, writeEscalation } from '../../../../../kernel/connectors/checkpoint/control-store/index.js'
 import { readPauseState, writePauseState } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import { cancelDevReviewLoop } from '../../../loops/dev-review/standalone/dev-review-loop.js'
+import { cancelPausedTask } from '../../../loops/dev-review/standalone/dev-review-loop/cancel.js'
 import { runtimeDir } from '../../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.js'
 import { installVinayaLogSinkFactory } from '../../../integration/log/log-sink-factory.js'
 // This program is an entry point: it installs the process's Log sink factory, as the command line does.
@@ -756,19 +760,19 @@ const cancelDeps = {
 process.env.VINAYA_TASK = 'sentinel-task'
 process.env.VINAYA_RUN = 'sentinel-run'
 
-await cancelDevReviewLoop({ cancelPr: PR, agent: 'claude' }, cancelDeps)
+await cancelPausedTask({ cancelPr: PR, agent: 'claude' }, cancelDeps)
 
 console.log('TASK_AFTER:' + process.env.VINAYA_TASK)
 console.log('RUN_AFTER:' + process.env.VINAYA_RUN)
 
 // The REAL \`task_resume\` handler for a DIFFERENT task, driven right after
-// \`cancelDevReviewLoop\` returns, in the SAME process — the actual code path
+// \`cancelPausedTask\` returns, in the SAME process — the actual code path
 // \`task-tools/server.ts\` dispatches through, never a fixture that sets
 // VINAYA_TASK itself. No pause state is recorded for OTHER_ISSUE, so the
 // handler refuses fast ("nothing to resume") but still reaches its own
 // \`emitOperationEvent\`, which must scope VINAYA_TASK to OTHER_ISSUE
 // internally — nothing here reads or depends on whatever
-// \`cancelDevReviewLoop\` left behind, and the ambient sentinel set above is
+// \`cancelPausedTask\` left behind, and the ambient sentinel set above is
 // never touched by this call.
 const resumeHandler = createTaskResumeHandler({
   runtimeDir,
@@ -827,8 +831,8 @@ describe('a cancel while a GitHub budget is spent', () => {
     writePause({ prNumber: null, branch: 'task/x/1' })
   }
 
-  function cancelWith(overrides: Parameters<typeof cancelDevReviewLoop>[1]) {
-    return cancelDevReviewLoop(
+  function cancelWith(overrides: Parameters<typeof cancelPausedTask>[1]) {
+    return cancelPausedTask(
       { cancelPr: PR, agent: 'claude' },
       {
         fetchPrBody: () => `Closes #${ISSUE}`,
@@ -900,7 +904,7 @@ describe('a cancel while a GitHub budget is spent', () => {
       fetchIssueRulings: () => [],
       fetchNewestIssueRulingOrdinal: () => 0,
       hostname: () => 'test-host',
-      cancelDevReviewLoop: async (input) => {
+      cancelPausedTask: async (input) => {
         calls.push(input)
         return { task: ISSUE, escalationId: ESCALATION_ID, fencedEffectKeys: [] }
       },

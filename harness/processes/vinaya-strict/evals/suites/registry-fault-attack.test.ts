@@ -299,13 +299,14 @@ describe('the fault-attack check fails on what it must', () => {
 
   it('reports a row with no evidence entry for a backend it lists, or one for a backend it does not list', () => {
     const content = clone(rawShard)
-    delete (content.components[0] as RawRow).backendEvidence.standalone
-    ;(content.components[1] as RawRow).backends = ['engine']
+    delete (content.components[0] as RawRow).backendEvidence.engine
+    ;(content.components[1] as RawRow).backendEvidence.standalone = { owed: 'planted' }
     const report = check(content)
     expect(report.invalid.map((r) => [r.code, r.path])).toEqual([
-      ['missing_field', `${LOCATION}#components[0].backendEvidence.standalone`],
+      ['missing_field', `${LOCATION}#components[0].backendEvidence.engine`],
       ['unknown_value', `${LOCATION}#components[1].backendEvidence.standalone`]
     ])
+    expect(report.invalid[1]?.detail).toContain('standalone')
     expect(report.invalid[0]?.detail).toContain('fault-attack:01-developer-process-death')
   })
 

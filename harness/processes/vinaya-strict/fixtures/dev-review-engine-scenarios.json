@@ -10,11 +10,11 @@
     "loopSurface": [
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts",
-        "sha256": "544cbf306111cac5b829f7f959928d3b00c88e9d6b5cd5c4899be994aa695323"
+        "sha256": "5413a9340b161eb0228bafba4e03dbb0baa0367b2c372c5e6f07b7be78dc3b28"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts",
-        "sha256": "895a0ad17de5d7feb9661ce8758db3aea863a8a21fd1501494721b96731df179"
+        "sha256": "4c8d1356ed6319ce834f066c2e53dd264e13886f3b220c4810c64e4564039682"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/ci-gate.ts",
@@ -22,15 +22,15 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-dispatch.ts",
-        "sha256": "3d98121b202cfcdc63e18c90e888f3b95b2b9adba44fd368221aa61033dfd739"
+        "sha256": "8b9f199f09be1279a4e724949b1ce3a1afbde6896e728329385b97b0f3ecabac"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-publication.ts",
-        "sha256": "94ff37c7477623952b68e1f46528f1c8791cb59fc0a9940f1fc643a7a69e1746"
+        "sha256": "09da7690f1c9c3fd6f21cd640a17f2d398c14f68a4395b926885ae8aa81c20f2"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-lifecycle.ts",
-        "sha256": "ccd276adfce42f23dd7eee149e5cc195c1a60e53b7e7b4960e86b6543fa15718"
+        "sha256": "46ed77af35a9aab4b8bc9bb5e47b5cad273bff5646ec1a81917cb933f9a2f708"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/gate-reading.ts",
@@ -46,7 +46,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts",
-        "sha256": "e3705f30544575c9ef80fa4e76e8169e1f1fe5a3f35cb9f11c83b5d04e96702b"
+        "sha256": "ab363a3321514fa408cc4c4346836ae8f2b0e25ea084c363184d7a9df71043fa"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts",
@@ -58,7 +58,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.ts",
-        "sha256": "2663a4878300ce2413fdd365e0907b3f0e5e1a31fd3fc7dbbf822fe7cbf2a666"
+        "sha256": "941747ce97a6bd34611c4f28e964b235bceb2d76a2eb1a8fb5908eb2daeed93c"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-isolation.ts",
@@ -70,7 +70,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-assess.ts",
-        "sha256": "b737da8f24eb7fb1342b4d80608b98817717b46eb0113e177a7cfc55562d0ef0"
+        "sha256": "1f649d1af6a686d3351cbb60f5d808a43405c3849094175795368c0311f6f502"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-loop.ts",
@@ -102,7 +102,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/cancel.ts",
-        "sha256": "ba7991b7e3d4b32d219473ad4c604d35d9a2c0bb7bbf959cb52d0cc1dcef3ab9"
+        "sha256": "3ba35271464b63d4e34be87a716886425fd35a5550a64df3735eafc9ea18a191"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-context.ts",
@@ -110,7 +110,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-defaults.ts",
-        "sha256": "cb1f61bc66ada6ff81681d6f0533e98a3722b7404eaa83f9d12175a27913f261"
+        "sha256": "03aa0537c47c319dcff60253a3d7fb91684f6f3c48a278c154ae1d1bb80f5e56"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-prompts.ts",
@@ -126,7 +126,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-deps.ts",
-        "sha256": "2eba071a158ca72f46054cfde81ba15056fa48365c038219ef1f8331fb9d7854"
+        "sha256": "2ee2066ec27b727386f1cab9e1b58ab2efb092a37ba165f8f3de635cb52244fb"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-helpers.ts",
@@ -142,7 +142,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-entry.ts",
-        "sha256": "cc673bc0adf51348b9fbac45ce9f51da56eab609595e32998324cff5d5beb76a"
+        "sha256": "ac42dcaf89c9809b3a98f87428d840e02ef9488fa4cb4fb4c90bc5f2bd73195a"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-logging.ts",
@@ -162,7 +162,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/runtime-defaults.ts",
-        "sha256": "e541d421ed41486cba071760c42d15836b0aab3e86217065a60bfc4b7636809c"
+        "sha256": "e36249cc74e04a76b7f81d5fdfa7ba6ec2836eafe3016148376132a3ace27df7"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/stale-driver.ts",
@@ -174,7 +174,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/assess-round.ts",
-        "sha256": "ca38528e8d584ae9481c44999bdd471935b8c1bee45509d5a930a3ceaa8afb23"
+        "sha256": "cc84721a26232da73496da161fcbefaee92b228a95e898ceae1e52badc795341"
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/fakes.ts",
@@ -190,7 +190,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/tools/dev-review-policy/types.ts",
-        "sha256": "c07fc9c28f1dcaebac95c2792db7034868a822d91b15f600612551579218d46f"
+        "sha256": "cedae8219cf5fd6a88521adac4b328153649a71f71d2c8058bc2bd3fe70c937f"
       }
     ]
   },

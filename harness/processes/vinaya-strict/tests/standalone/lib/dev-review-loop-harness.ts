@@ -1028,7 +1028,7 @@ export function makeInProcessDeps(world: LoopWorld): Partial<LoopDeps> {
       world.postedComments.push({ kind, ref, marker, body })
       return `https://github.com/example/repo/${kind}/${ref}#issuecomment-${world.postedComments.length}`
     },
-    postPauseComment: (_task, _round, _head, prNumber, reason, detail, invocation) => {
+    postPauseComment: (task, _round, _head, prNumber, reason, detail, invocation) => {
       // Render the REAL marked body (sanitize → marker → renderPauseComment →
       // markedCommentBody) — the same pure pipeline production `postPauseComment`
       // runs before its `gh` post. Only the network post and the control-store
@@ -1036,7 +1036,7 @@ export function makeInProcessDeps(world: LoopWorld): Partial<LoopDeps> {
       // comment's marker/detail/shape reads exactly what the forge would receive.
       const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
       const marker = pauseMarker(reason)
-      const body = markedCommentBody(marker, renderPauseComment(prNumber, reason, publicDetail, invocation))
+      const body = markedCommentBody(marker, renderPauseComment(prNumber, reason, publicDetail, invocation, task))
       world.postedComments.push({ kind: 'pr', ref: String(prNumber), marker, body })
       return { posted: true, url: 'https://example/pause', attempts: 1 } as never
     },
@@ -1343,7 +1343,7 @@ export async function runDriverLoopInProcess(
  * Runs `fn` with this world's runtime directory, task, repo identity, `$HOME`
  * and working directory in place, then restores all of them. `runLoopInProcess`
  * uses it; so does a test driving another loop entry point
- * (`cancelDevReviewLoop`) in-process.
+ * (`cancelPausedTask`) in-process.
  *
  * Isolation has two halves, both this world's own (Issue #833):
  *

@@ -210,6 +210,34 @@ describe('startBackgroundRun', () => {
     expect(live).toEqual({ pid: first.pid, startedAt: first.startedAt, epoch: first.epoch })
   })
 
+  it('a recorded controller whose process id belongs to a later process is not reported, and an older one is', async () => {
+    const deps = makeDeps()
+    const first = await startBackgroundRun({ issue: 42, agent: 'claude' }, deps)
+    const read = (startedAfterRecord: (pid: number, recordedAt: string) => boolean) =>
+      findRecordedControllerRun(42, {
+        root: deps.controlStore.root,
+        hostname: deps.controlStore.hostname,
+        isPidAlive: deps.isPidAlive,
+        startedAfterRecord
+      })
+    const asked: Array<[number, string]> = []
+    expect(
+      read((pid, at) => {
+        asked.push([pid, at])
+        return true
+      })
+    ).toBeNull()
+    expect(asked).toEqual([[first.pid, first.startedAt]])
+    expect(read(() => false)).toEqual({ pid: first.pid, startedAt: first.startedAt })
+    // A pid that no longer answers is never asked about.
+    liveness.set(first.pid, false)
+    expect(
+      read(() => {
+        throw new Error('a gone process is not asked')
+      })
+    ).toBeNull()
+  })
+
   it('a restart after the prior controller crashed fences its unconfirmed effects and acquires a fresh epoch — never a second live launch', async () => {
     const deps = makeDeps()
     const first = await startBackgroundRun({ issue: 42, agent: 'claude' }, deps)

@@ -271,6 +271,27 @@ describe('assessRound — verdicts_read reviewers', () => {
     expect(read.reviewers.map((r) => r.role)).toEqual(expect.arrayContaining(read.findings.map((f) => f.seat)))
   })
 
+  it('each finding carries its category into the verdicts event, in id order, and an uncategorized one carries none', () => {
+    const { events } = runScenario(freshState(), [
+      fakeGate(1, true),
+      fakeVerdicts(1, [
+        blockingVerdict('reviewer', [
+          { id: 'C1', severity: 'major', state: 'open', category: 'scope' },
+          { id: 'C2', severity: 'major', state: 'open', category: 'test-honesty' }
+        ]),
+        blockingVerdict('security', [{ id: 'S1', severity: 'major', state: 'open' }])
+      ])
+    ])
+    const read = events.find((e) => e.event === 'verdicts_read') as unknown as {
+      findings: { id: string; category?: string }[]
+    }
+    expect(read.findings.map((f) => [f.id, f.category])).toEqual([
+      ['C1', 'scope'],
+      ['C2', 'test-honesty'],
+      ['S1', undefined]
+    ])
+  })
+
   it('an ESCALATE verdict reads changes_requested with no counted blocker, matching the event count', () => {
     const read = reviewersOf([escalateVerdict('reviewer'), blockingVerdict('security', [])])
     expect(read.reviewers[0]).toEqual({ role: 'code-reviewer', outcome: 'changes_requested', blockers: 0 })

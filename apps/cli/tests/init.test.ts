@@ -132,15 +132,8 @@ function ejectDeps(overrides: Partial<EjectDeps> = {}): EjectDeps {
   }
 }
 
-/** The settings files Vinaya merges hooks into — never owned, so `eject` leaves them (and says so). */
+/** The settings files Vinaya merges hooks into — never owned as a whole file; `eject` takes only Vinaya's hooks out. */
 const MERGED_HOOK_FILES = [CLAUDE_SETTINGS_PATH, CODEX_HOOKS_PATH]
-
-/** A snapshot without the merged hook files, for comparing a tree before `init` with one after `eject`. */
-function withoutMergedHookFiles(snap: Map<string, string>): Map<string, string> {
-  const out = new Map(snap)
-  for (const p of MERGED_HOOK_FILES) out.delete(p)
-  return out
-}
 
 type HookFile = { hooks: Record<string, { hooks: { type: string; command: string; timeout?: number }[] }[]> }
 const readHooks = (path: string): HookFile => JSON.parse(readFileSync(join(root, path), 'utf-8')) as HookFile
@@ -1500,7 +1493,7 @@ describe('generated pre-push hook: affected tests (#407 O4)', () => {
       'if echo "$VINAYA_CHANGED_FILES" | xargs bunx biome check --no-errors-on-unmatched --; then VINAYA_STEP=pass; else VINAYA_STEP=fail; fi'
     )
     expect(prePush).toContain('if bunx turbo typecheck --affected; then VINAYA_STEP=pass; else VINAYA_STEP=fail; fi')
-    expect(prePush).toContain('[ "$VINAYA_STEP" = pass ] || exit 1')
+    expect(prePush).toContain('[ "$VINAYA_STEP" = pass ] || { echo "vinaya pre-push: the typecheck step stopped')
     expect(prePush).toContain('bun harness/kernel/gates/ring0-hooks/pre-push/pre-push-changed-files.ts')
     expect(prePush).toContain('bun harness/processes/vinaya-strict/integration/pre-push-select-tests.ts')
     expect(prePush).not.toContain('--concurrency=1')
@@ -1654,7 +1647,7 @@ git rev-parse --git-dir 2>&1 || true
     const prePush = readFileSync(join(root, '.husky/pre-push'), 'utf-8')
     const biomeIdx = prePush.indexOf('bunx biome check')
     const modeIdx = prePush.indexOf(
-      'VINAYA_PUSH_MODE="$(bun harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts)" || exit 1'
+      'VINAYA_PUSH_MODE="$(bun harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts)" || { echo "vinaya pre-push: the push mode step stopped'
     )
     const checkIdx = prePush.indexOf('checks/check.ts --all --local')
     const storageExitIdx = prePush.indexOf('vinaya pre-push: storage push')
@@ -1701,6 +1694,13 @@ git rev-parse --git-dir 2>&1 || true
     // The hook runs the check program from source in a vendoring repository; stand in for it too.
     mkdirSync(join(root, 'harness/processes/vinaya-strict/checks'), { recursive: true })
     writeFileSync(join(root, 'harness/processes/vinaya-strict/checks/check.ts'), 'process.exit(0)\n')
+    // The changed-files step is required too (an unreadable change refuses the push); this fixture has no
+    // git repository, so a stand-in answers "nothing changed".
+    mkdirSync(join(root, 'harness/kernel/gates/ring0-hooks/pre-push'), { recursive: true })
+    writeFileSync(
+      join(root, 'harness/kernel/gates/ring0-hooks/pre-push/pre-push-changed-files.ts'),
+      'process.exit(0)\n'
+    )
     // The push-mode step is required (a failed mode read refuses the push); this
     // stand-in answers the ordinary mode so execution reaches the typecheck.
     mkdirSync(join(root, 'harness/kernel/gates/ring0-hooks/pre-push'), { recursive: true })
@@ -2165,14 +2165,10 @@ describe('round-trip: init then eject returns the repo to pre-init state', () =>
     await runInit(['--yes'], makeDeps())
     expect(snapshot(root)).not.toEqual(before) // init changed things
     const out = await captureStdout(() => runEject(['--yes'], ejectDeps()))
-    // eject restored exactly, except the hooks merged into the agents'
-    // settings files: those files are never owned, so they stay, named.
-    expect(withoutMergedHookFiles(snapshot(root))).toEqual(before)
-    for (const p of MERGED_HOOK_FILES) {
-      expect(existsSync(join(root, p))).toBe(true)
-      expect(out).toContain(`  ${p}\n`)
-    }
-    expect(out).toContain('were left in place')
+    // eject restored the whole tree, the agents' hook files and the Codex folder included.
+    expect(snapshot(root)).toEqual(before)
+    for (const p of MERGED_HOOK_FILES) expect(existsSync(join(root, p))).toBe(false)
+    expect(existsSync(join(root, '.codex'))).toBe(false)
     // labels reported for manual removal, never auto-deleted
     expect(out).toContain('gh label delete vinaya/tier:0')
   })
@@ -2199,8 +2195,67 @@ describe('round-trip: init then eject returns the repo to pre-init state', () =>
     const hook = readFileSync(join(root, '.husky/pre-commit'), 'utf-8')
     expect(hook).toContain('npm run lint')
     expect(hook).not.toContain('vinaya:managed')
-    // everything else restored, but the never-owned merged hook files
-    expect(withoutMergedHookFiles(snapshot(root))).toEqual(before)
+    // everything else restored, the merged hook files included
+    expect(snapshot(root)).toEqual(before)
+  })
+
+  it('adopter hook files with their own settings and hooks come back byte for byte, for both agents', async () => {
+    const own = { type: 'command', command: './scripts/my-own-hook.sh' }
+    const claude = `${JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] }, hooks: { Stop: [{ hooks: [own] }] } }, null, 2)}\n`
+    const codex = `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [own] }] } }, null, 2)}\n`
+    mkdirSync(join(root, '.claude'), { recursive: true })
+    mkdirSync(join(root, '.codex'), { recursive: true })
+    writeFileSync(join(root, CLAUDE_SETTINGS_PATH), claude)
+    writeFileSync(join(root, CODEX_HOOKS_PATH), codex)
+    const before = snapshot(root)
+
+    await runInit(['--yes'], makeDeps())
+    expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).not.toBe(claude)
+    await runEject(['--yes'], ejectDeps())
+
+    expect(snapshot(root)).toEqual(before)
+    expect(readFileSync(join(root, CLAUDE_SETTINGS_PATH), 'utf-8')).toBe(claude)
+    expect(readFileSync(join(root, CODEX_HOOKS_PATH), 'utf-8')).toBe(codex)
+  })
+
+  it('a dry run and a declined confirmation change nothing and show the hook file edits', async () => {
+    mkdirSync(join(root, '.claude'), { recursive: true })
+    writeFileSync(join(root, CLAUDE_SETTINGS_PATH), `${JSON.stringify({ env: { A: '1' } })}\n`)
+    await runInit(['--yes'], makeDeps())
+    const installed = snapshot(root)
+
+    const dry = await captureStdout(() => runEject(['--dry-run'], ejectDeps()))
+    expect(snapshot(root)).toEqual(installed)
+    expect(dry).toContain(`~ remove Vinaya's hooks from ${CLAUDE_SETTINGS_PATH}`)
+    expect(dry).toContain(`- delete ${CODEX_HOOKS_PATH}`)
+    expect(dry).toContain('- delete .codex/')
+
+    const declined = await captureStdout(() => runEject([], ejectDeps({ confirm: async () => false })))
+    expect(snapshot(root)).toEqual(installed)
+    expect(declined).toContain(`~ remove Vinaya's hooks from ${CLAUDE_SETTINGS_PATH}`)
+  })
+
+  it('names a hook file that is not a JSON object and leaves it as it is', async () => {
+    mkdirSync(join(root, '.codex'), { recursive: true })
+    writeFileSync(join(root, CODEX_HOOKS_PATH), '')
+    await runInit(['--yes'], makeDeps()) // refuses to merge into it, installs the rest
+    const out = await captureStdout(() => runEject(['--yes'], ejectDeps()))
+    expect(readFileSync(join(root, CODEX_HOOKS_PATH), 'utf-8')).toBe('')
+    expect(out).toContain(`keep   ${CODEX_HOOKS_PATH} unchanged`)
+  })
+
+  it('a settings file an older install recorded whole is edited, keeping the adopter keys', async () => {
+    await runInit(['--yes'], makeDeps())
+    const path = join(root, CLAUDE_SETTINGS_PATH)
+    const settings = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
+    writeFileSync(path, `${JSON.stringify({ ...settings, env: { KEEP: '1' } }, null, 2)}\n`)
+    const configPath = join(root, CONFIG_PATH)
+    const config = JSON.parse(readFileSync(configPath, 'utf-8')) as { managed: { files: string[] } }
+    config.managed.files.push(CLAUDE_SETTINGS_PATH)
+    writeFileSync(configPath, JSON.stringify(config))
+
+    await runEject(['--yes'], ejectDeps())
+    expect(JSON.parse(readFileSync(path, 'utf-8'))).toEqual({ env: { KEEP: '1' } })
   })
 
   it('eject is a no-op on an untouched repo', async () => {
@@ -2721,7 +2776,7 @@ describe('vinaya eject removes all three agent-vendor emitters from a full insta
     expect(existsSync(join(root, CLAUDE_COMMAND_PATH))).toBe(false)
     expect(existsSync(join(root, GEMINI_COMMAND_PATH))).toBe(false)
     for (const p of skillPaths) expect(existsSync(join(root, p))).toBe(false)
-    expect(withoutMergedHookFiles(snapshot(root))).toEqual(before)
+    expect(snapshot(root)).toEqual(before)
   })
 })
 

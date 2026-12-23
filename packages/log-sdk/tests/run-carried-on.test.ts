@@ -245,6 +245,37 @@ test('a carried-on leg that goes back to work without a resume ends the pause wh
   })
 })
 
+test('a pause cause and a ruling kind reach the span a later process ends, by resume, by moving on and by the run end', () => {
+  // Resumed by the later process, with a ruling kind.
+  const a = twoProcesses('carried-cause-resumed')
+  a.first.handle.run.started({ process: 'acme', startTime: T0 })
+  a.first.handle.run.paused({ why: 'infrastructure', cause: 'flaky-test', startTime: new Date(3_000) })
+  a.later.handle.run.started({ process: 'acme' })
+  a.later.handle.run.resumed({ by: 'person', rulingKind: 'rerun' })
+  expect(a.later.errors).toEqual([])
+  const [resumed] = a.later.spans.getFinishedSpans().filter((s) => s.name === 'vinaya.pause')
+  expect(resumed?.attributes).toMatchObject({ [A.pauseCause]: 'flaky-test', [A.rulingKind]: 'rerun' })
+
+  // Moved on without a resume: the cause is taken up from the copy.
+  const b = twoProcesses('carried-cause-moved-on')
+  b.first.handle.run.started({ process: 'acme', startTime: T0 })
+  b.first.handle.run.paused({ why: 'infrastructure', cause: 'usage-limit', startTime: new Date(3_000) })
+  b.later.handle.run.started({ process: 'acme' })
+  b.later.handle.run.stageChanged({ to: 'develop' })
+  b.later.handle.run.ended({ outcome: 'ready' })
+  expect(b.later.errors).toEqual([])
+  const [movedOn] = b.later.spans.getFinishedSpans().filter((s) => s.name === 'vinaya.pause')
+  expect(movedOn?.attributes[A.pauseCause]).toBe('usage-limit')
+
+  // Still open when the run ends in the same process that began it.
+  const c = twoProcesses('carried-cause-run-end')
+  c.first.handle.run.started({ process: 'acme', startTime: T0 })
+  c.first.handle.run.paused({ why: 'infrastructure', cause: 'dirty-worktree', startTime: new Date(3_000) })
+  c.first.handle.run.ended({ outcome: 'stopped' })
+  const [ended] = c.first.spans.getFinishedSpans().filter((s) => s.name === 'vinaya.pause')
+  expect(ended?.attributes[A.pauseCause]).toBe('dirty-worktree')
+})
+
 test('a resume after a carried-on leg moved on ends the pause once, with no error', () => {
   const { first, later } = twoProcesses('carried-pause-resumed-late')
   first.handle.run.started({ process: 'acme', startTime: T0 })
