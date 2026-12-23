@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, normalize } from 'node:path'
 
 /**
  * `harness/processes/vinaya-strict/loops/dev-review/dev-review-invariants.md`'s own test — the standalone
@@ -13,6 +13,12 @@ import { join } from 'node:path'
  * excluded with a reason, every path the map names exists, and every
  * observed behavior carries one of the five classifications. It never
  * re-derives WHAT a behavior is; that is the map's own audited content.
+ *
+ * Every product guarantee must name at least one test that proves it without
+ * running the original loop. Whether a test runs that loop is read from its
+ * imports, never from its folder: a test that imports one of the loop's entry
+ * points, or a test-side helper that does, or that spawns the loop's command,
+ * runs it; a test of a shared function in the same folder does not.
  */
 
 const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..', '..')
@@ -101,6 +107,8 @@ interface Invariant {
   tests: string[]
   loopSpec: string[]
   reason: string
+  /** Present on an entry that stopped being a product guarantee: what it was, and why it stopped. */
+  retired?: { classification: Classification; scope: Scope; reason: string }
 }
 interface ReasonedPath {
   path: string
@@ -133,6 +141,128 @@ interface Inventory {
 }
 
 const inventory: Inventory = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8'))
+
+// --- which tests run the original loop: read from imports, never from folders --
+
+/**
+ * The original loop's entry points, by the module that exports them: importing
+ * one of these names runs the loop (`*` is every name of a module that is
+ * itself the loop's command). Every other name these modules export is a
+ * shared function a test may call without running the loop.
+ */
+const LOOP_ENTRY_POINTS: Readonly<Record<string, readonly string[]>> = {
+  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts': [
+    'devReviewLoop',
+    'devReviewLoopCommand'
+  ],
+  'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts': ['*'],
+  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-watch.ts': ['runDriverLoop'],
+  'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop-harness.ts': [
+    'runLoopInProcess',
+    'runDriverLoopInProcess',
+    'makeInProcessDeps'
+  ],
+  'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-test-support.ts': [
+    'runDevReviewLoopArgs',
+    'runLoop',
+    'runResume',
+    'runCancel',
+    'runLoopNoPauseCommentRetry',
+    'runLoopWithRepo'
+  ],
+  'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-current-loop-adapter.ts': [
+    'SCENARIO_DRIVERS',
+    'runStandaloneScenario'
+  ]
+}
+/** A test that spawns the loop's own command runs it, whatever it imports. */
+const LOOP_COMMAND = /programCommandLine\(\s*\[\s*'dev-review-loop'/
+/** The import aliases the repository's tests use, by prefix. */
+const ALIASES: readonly [string, string][] = [
+  ['@harness/workflow/', 'harness/processes/vinaya-strict/'],
+  ['@harness/kernel/', 'harness/kernel/']
+]
+/** Test-side helper modules: the only modules walked further, since production code never calls an entry point. */
+const isTestSide = (path: string) => /\/tests?\/|\/conformance\/unit\/|\.test\.ts$/.test(path)
+const IMPORT = /(?:import|export)\s+(type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g
+
+/** Reads a repository file, or null when there is none. */
+type ReadSource = (rel: string) => string | null
+
+/** The repository module `spec` names from `from`, or null when it names none (a package, a missing file). */
+function resolveImport(from: string, spec: string, read: ReadSource): string | null {
+  const alias = ALIASES.find(([prefix]) => spec.startsWith(prefix))
+  const base = alias
+    ? alias[1] + spec.slice(alias[0].length)
+    : spec.startsWith('.')
+      ? normalize(join(dirname(from), spec))
+      : null
+  if (base === null) return null
+  const stem = base.replace(/\.(js|ts)$/, '')
+  return [`${stem}.ts`, `${stem}/index.ts`].find((candidate) => read(candidate) !== null) ?? null
+}
+
+/**
+ * The first way `file` runs the original loop, as `<module>#<name>` with the
+ * helper chain that leads there, or null when it never does. A type-only
+ * import runs nothing.
+ */
+function loopReachedBy(file: string, read: ReadSource, seen: Set<string> = new Set()): string | null {
+  if (seen.has(file)) return null
+  seen.add(file)
+  const text = read(file)
+  if (text === null) return null
+  if (LOOP_COMMAND.test(text)) return `${file}#dev-review-loop command`
+  for (const match of text.matchAll(IMPORT)) {
+    if (match[1] !== undefined) continue
+    const spec = match[3] ?? match[4]
+    const target = spec === undefined ? null : resolveImport(file, spec, read)
+    if (target === null) continue
+    const names = LOOP_ENTRY_POINTS[target]
+    if (names !== undefined) {
+      const clause = (match[2] ?? '').replace(/\btype\s+\w+/g, '')
+      const whole = match[4] !== undefined || /\*\s+as\s+/.test(clause)
+      const hit = names.find((name) =>
+        name === '*'
+          ? true
+          : whole
+            ? new RegExp(`\\b${name}\\b`).test(text)
+            : new RegExp(`(^|[{,\\s])${name}([\\s,}]|$)`).test(clause)
+      )
+      if (hit !== undefined) return `${target}#${hit}`
+      continue
+    }
+    if (!isTestSide(target)) continue
+    const deeper = loopReachedBy(target, read, seen)
+    if (deeper !== null) return `${target} -> ${deeper}`
+  }
+  return null
+}
+
+/** Every product guarantee whose every named test runs the original loop, or that names no test at all. */
+function guaranteesOnlyOnTheLoop(inv: Inventory, read: ReadSource): string[] {
+  return inv.invariants
+    .filter((i) => GUARANTEE_CLASSES.includes(i.classification))
+    .filter((i) => !i.tests.some((t) => read(t) !== null && loopReachedBy(t, read) === null))
+    .map((i) => i.id)
+}
+
+/** Every retired entry that is still a product guarantee, gives no reason, or records no former class. */
+function retiredEntryProblems(inv: Inventory): string[] {
+  return inv.invariants.flatMap((i) => {
+    if (i.retired === undefined) return []
+    const out: string[] = []
+    if (GUARANTEE_CLASSES.includes(i.classification)) out.push(`${i.id}: still a product guarantee`)
+    if (!GUARANTEE_CLASSES.includes(i.retired.classification)) out.push(`${i.id}: was not a product guarantee`)
+    if (i.retired.reason.trim().length <= 40) out.push(`${i.id}: no reason`)
+    return out
+  })
+}
+
+const readRepoFile: ReadSource = (rel) => {
+  const abs = join(REPO_ROOT, rel)
+  return existsSync(abs) ? readFileSync(abs, 'utf8') : null
+}
 
 // --- surface discovery: directory listings, never a source scan -----------
 
@@ -308,6 +438,7 @@ function computedCounts(inv: Inventory): Map<string, number> {
   )
   return new Map<string, number>([
     ['invariants', inv.invariants.length],
+    ['invariants retired', inv.invariants.filter((i) => i.retired !== undefined).length],
     ...CLASSIFICATIONS.map((c) => [`invariants classified ${c}`, byClass[c]] as const),
     ...SCOPES.map((s) => [`invariants in ${s} scope`, byScope[s]] as const),
     ['defects', inv.defects.length],
@@ -469,6 +600,66 @@ describe('standalone dev-review loop invariant map (O3: every behavior classifie
       (i) => GUARANTEE_CLASSES.includes(i.classification) && i.tests.length === 0
     )
     expect(untested.map((i) => i.id)).toEqual([])
+  })
+
+  it('every product guarantee names a test that proves it without running the original loop', () => {
+    expect(guaranteesOnlyOnTheLoop(inventory, readRepoFile)).toEqual([])
+  })
+
+  it('a guarantee whose every test runs the original loop is reported by id', () => {
+    const [first] = inventory.invariants.filter((i) => GUARANTEE_CLASSES.includes(i.classification)) as [Invariant]
+    const helper = 'harness/processes/vinaya-strict/tests/probe-helper.ts'
+    const files: Record<string, string> = {
+      // Runs the loop through a test-side helper that imports one of its entry points.
+      'harness/processes/vinaya-strict/tests/probe-a.test.ts': "import { drive } from './probe-helper'\n",
+      [helper]:
+        "import { runLoopInProcess } from './standalone/lib/dev-review-loop-harness'\nexport const drive = runLoopInProcess\n",
+      // Spawns the loop's own command.
+      'harness/processes/vinaya-strict/tests/probe-b.test.ts':
+        "programCommandLine(['dev-review-loop', '--task', '1'])\n",
+      // Imports only a shared function, and an entry point only as a type: it runs nothing of the loop.
+      'harness/processes/vinaya-strict/tests/probe-c.test.ts':
+        "import { handoffIdsInPrompt } from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness'\nimport type { runLoopInProcess } from './standalone/lib/dev-review-loop-harness'\n",
+      'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop-harness.ts': 'export {}\n'
+    }
+    const read: ReadSource = (rel) => files[rel] ?? null
+    const onLoop = {
+      ...first,
+      id: 'INV-PROBE-1',
+      tests: [
+        'harness/processes/vinaya-strict/tests/probe-a.test.ts',
+        'harness/processes/vinaya-strict/tests/probe-b.test.ts'
+      ]
+    }
+    const withShared = {
+      ...first,
+      id: 'INV-PROBE-2',
+      tests: [...onLoop.tests, 'harness/processes/vinaya-strict/tests/probe-c.test.ts']
+    }
+    const untested = { ...first, id: 'INV-PROBE-3', tests: [] }
+    const probe: Inventory = { ...inventory, invariants: [onLoop, withShared, untested] }
+    expect(guaranteesOnlyOnTheLoop(probe, read)).toEqual(['INV-PROBE-1', 'INV-PROBE-3'])
+    expect(loopReachedBy('harness/processes/vinaya-strict/tests/probe-a.test.ts', read)).toBe(
+      `${helper} -> harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop-harness.ts#runLoopInProcess`
+    )
+  })
+
+  it('the two retired entries are no longer product guarantees, and each records what it was and why it stopped', () => {
+    expect(inventory.invariants.filter((i) => i.retired !== undefined).map((i) => i.id)).toEqual(['INV-098', 'INV-107'])
+    expect(retiredEntryProblems(inventory)).toEqual([])
+  })
+
+  it('a retired entry still classified a product guarantee, or with no reason, is reported', () => {
+    const [first] = inventory.invariants as [Invariant]
+    const retired = { classification: 'product-guarantee' as const, scope: 'product' as const, reason: 'x'.repeat(50) }
+    const probe: Inventory = {
+      ...inventory,
+      invariants: [
+        { ...first, id: 'INV-PROBE-1', classification: 'product-guarantee', retired },
+        { ...first, id: 'INV-PROBE-2', classification: 'implementation-accident', retired: { ...retired, reason: ' ' } }
+      ]
+    }
+    expect(retiredEntryProblems(probe)).toEqual(['INV-PROBE-1: still a product guarantee', 'INV-PROBE-2: no reason'])
   })
 
   it('an entry missing its classification, its scope or its summary is reported', () => {

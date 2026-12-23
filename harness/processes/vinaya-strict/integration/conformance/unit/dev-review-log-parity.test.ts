@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'bun:test'
-import { join, resolve } from 'node:path'
-import { readFileSync } from 'node:fs'
-import { parse } from 'yaml'
-import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process.js'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import corpus from '@harness/workflow/fixtures/dev-review-engine-scenarios.json'
-import { currentRunId, type LogSinkDeps, type ResolvedLogDestination } from '@harness/kernel/log/log-sink.js'
+import type { LogSinkDeps, ResolvedLogDestination } from '@harness/kernel/log/log-sink.js'
 import { RUNTIME_DIR_ENV_KEY } from '@harness/kernel/run-paths.js'
-import {
-  type CorpusSink,
-  storedEngineScenario,
-  storedStandaloneScenario
-} from '@harness/workflow/tests/engine-corpus-store.js'
+import { type CorpusSink, storedEngineScenario } from '@harness/workflow/tests/engine-corpus-store.js'
+
+/**
+ * The Engine's Log records for every corpus scenario, checked against the records the corpus states for it.
+ *
+ * Each scenario runs on the Engine with each agent through a sink that records to the scenario's own Log folder. Its
+ * records — the events and the spans the run wrote — are read from that folder, each reduced to its name and its
+ * fields, and compared with the scenario's `log` list in the corpus. A field whose value names this run (an id, a
+ * sequence number, a commit, a time, the process's own version) is compared for presence only; a commit sha and the
+ * agent's name inside a value are masked, so both agents must record the same list.
+ */
 
 /** The shared sink, recording to the scenario's own Log folder whatever the machine's config names. */
 const recording = (env: NodeJS.ProcessEnv): ResolvedLogDestination => ({
@@ -24,172 +28,171 @@ const RECORDING_SINK: Partial<LogSinkDeps> = {
 /** The same sink as the corpus store names it: a recorded run is its own entry, apart from a run given no sink. */
 const STORED_RECORDING_SINK: CorpusSink = { kind: 'recording-runtime-logs', deps: RECORDING_SINK }
 
-type Line = Record<string, unknown>
+const AGENTS = ['claude', 'codex'] as const
 
-/**
- * The scenarios whose Log the two runners shape differently by design, each kept out of field equality with its
- * reason. Both runners must still record a Log for each through the shared sink.
- */
-const STRUCTURAL_EXCLUSIONS: Readonly<Record<string, string>> = {
-  'review-policy-unreadable':
-    'crash path: standalone logs an uncaught crash (driver_exited first), the Engine a deliberate pause',
-  'provider-failure':
-    'crash path: standalone logs an uncaught crash (driver_exited first), the Engine a deliberate pause',
-  'isolation-refusal':
-    'crash path: standalone logs an uncaught crash (driver_exited first), the Engine a deliberate pause',
-  'uncertain-effect-crash':
-    'crash path: standalone logs an uncaught crash (driver_exited first), the Engine a deliberate pause',
-  'publication-replay': 'restart: standalone reruns the loop and its round, the Engine resumes from its checkpoint',
-  resume: 'restart: standalone reruns the loop and its round, the Engine resumes from its checkpoint'
-}
-
-/**
- * Open defects in the register that the standalone loop still shows and the Engine does not, each named with what
- * the replay leaves out of the standalone Log for a scenario the corpus maps to it. Each must still remove a line:
- * a mapping whose defect standalone no longer shows fails the replay.
- */
-const STANDALONE_DEFECTS: Readonly<Record<string, ((lines: Line[]) => Line[]) | null>> = {
-  // A round revisited after a red gate starts again in standalone's Log; the Engine starts each round once. Round
-  // starts are records on the run's Log handle now, so no earlier-format line carries the defect and there is nothing
-  // left to leave out of the lines; the architecture exit gate still asserts the scenario shows the defect (a repeated round start in the loop's own events), so it stays checked there.
-  'DEF-03': null
-}
-
-/** The run identity fields: their values name this run, so only whether each is present is compared. */
+/** The fields whose values name this run: only whether each is present is compared. */
 const IDENTITY = new Set<string>([
-  'meta.ts',
-  'meta.run_id',
-  'meta.event_id',
-  'meta.seq',
-  'meta.process_id',
-  'meta.lineage.run',
-  'loop_id',
-  'task',
-  'subject.issue',
-  'subject.pr',
-  'meta.work.ref',
-  'meta.work.change',
-  'head',
-  'base_head',
-  'final_head',
-  'effect_id',
-  'wall_ms',
-  'total_wall_ms',
-  'time_to_green_ms',
-  'duration_ms'
+  'vinaya.run.id',
+  'vinaya.event.id',
+  'vinaya.seq',
+  'vinaya.writer.id',
+  'vinaya.span.parent_id',
+  'vinaya.person.key',
+  'vinaya.round.start_commit',
+  'vinaya.input.brief',
+  'vinaya.input.policy',
+  'vinaya.input.objectives',
+  'vinaya.process.version',
+  'vinaya.run.total_ms',
+  'vinaya.run.time_to_green_ms',
+  // The vendor's own wording for a turn whose usage it did not report differs by agent.
+  'vinaya.usage.unknown_reason'
 ])
 
-/** The fixture-world fields: each adapter's repository has its own diff, so only whether each is present is compared. */
-const WORLD = new Set<string>(['files_changed', 'insertions', 'deletions', 'files_changed_total'])
+/** The record attribute value, in its plain form. */
+type AttributeValue = {
+  stringValue?: string
+  intValue?: number | string
+  boolValue?: boolean
+  doubleValue?: number
+  arrayValue?: { values?: AttributeValue[] }
+}
+interface RunRecord {
+  name: string
+  attributes?: { key: string; value: AttributeValue }[]
+}
 
-/** The runner each event names: each runner names itself and its own version, so only whether each is present is compared. The process and runtime stay equal. */
-const RUNNER = new Set<string>(['meta.runner.id', 'meta.runner.version'])
+function plain(value: AttributeValue): unknown {
+  if (value.arrayValue !== undefined) return (value.arrayValue.values ?? []).map(plain)
+  return value.stringValue ?? value.intValue ?? value.boolValue ?? value.doubleValue ?? null
+}
 
-// The conformance Engine runs v1 explicitly; standalone's Log identity reads the process default.
-const processFolder = resolve(import.meta.dir, '../../..')
-const engineProcess = loadProcess(processFolder, { flow: 'v1' })
-const standaloneProcess = loadProcess(processFolder)
-const FLOW = new Map<string, [unknown, unknown]>([
-  [
-    'meta.flow.id',
-    [parse(readFileSync(engineProcess.flowPath, 'utf8')).id, parse(readFileSync(standaloneProcess.flowPath, 'utf8')).id]
-  ],
-  ['meta.flow.version', [engineProcess.flowKey, standaloneProcess.flowKey]]
-])
-
-/**
- * Identity tokens inside text: a commit sha, a vendor session and the agent the run was dispatched under. A session
- * a runner could not name stays `(unknown)`, so a missing one is still a difference.
- */
+/** A commit sha and the agent the run was dispatched under, inside a value. */
 function masked(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(masked)
   if (typeof value !== 'string') return value
-  return value
-    .replace(/\b[0-9a-f]{40}\b/g, '<sha>')
-    .replace(/session (?!\(unknown\))[^\s):;]+/g, 'session <id>')
-    .replace(/\b(claude|codex)\b/g, '<agent>')
+  return value.replace(/\b[0-9a-f]{40}\b/g, '<sha>').replace(/\b(claude|codex)\b/g, '<agent>')
 }
 
-const present = (value: unknown) => value !== undefined && value !== null
-
-function flatten(value: unknown, prefix: string, out: Map<string, unknown>): void {
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-    for (const [key, inner] of Object.entries(value)) flatten(inner, prefix ? `${prefix}.${key}` : key, out)
-    return
-  }
-  out.set(prefix, Array.isArray(value) ? JSON.parse(JSON.stringify(value), (_k, v) => masked(v)) : masked(value))
+/** One record as the corpus states it: its kind and name, then each field as `key=value`, sorted by key. */
+function statedForm(kind: 'event' | 'span', record: RunRecord): string {
+  const fields = (record.attributes ?? [])
+    .map(({ key, value }) => [key, IDENTITY.has(key) ? '<present>' : JSON.stringify(masked(plain(value)))] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, value]) => `${key}=${value}`)
+  return [`${kind} ${String(masked(record.name))}`, ...fields].join(' | ')
 }
 
-/**
- * Each sink's lines in that sink's own order, the run's sinks first and the
- * module's default sink last — the order it drains in on both runners.
- */
-function canonical(all: Line[]): Line[] {
-  // Each step's time (`phase_time`) is a measurement only the Engine runner writes, so it has no standalone twin.
-  const lines = all.filter((l) => l.event !== 'phase_time')
-  const runOf = (l: Line) => String((l.meta as Line | undefined)?.run_id)
-  const streams = new Map<string, Line[]>()
-  for (const l of lines) streams.set(runOf(l), [...(streams.get(runOf(l)) ?? []), l])
-  const own = [...streams.entries()].filter(([run]) => run !== currentRunId()).flatMap(([, ls]) => ls)
-  return [...own, ...(streams.get(currentRunId()) ?? [])]
-}
-
-function differences(engineLines: Line[], standaloneLines: Line[]): string[] {
-  const engine = canonical(engineLines)
-  const standalone = canonical(standaloneLines)
-  const out: string[] = []
-  const name = (l: Line) => `${String(l.kind)}:${String(l.event)}`
-  const sequence = (ls: Line[]) => ls.map(name).join(' ')
-  if (sequence(engine) !== sequence(standalone))
-    return [`events: engine [${sequence(engine)}] standalone [${sequence(standalone)}]`]
-  for (let i = 0; i < engine.length; i++) {
-    const e = engine[i]!
-    const s = standalone[i]!
-    const fe = new Map<string, unknown>()
-    const fs = new Map<string, unknown>()
-    flatten(e, '', fe)
-    flatten(s, '', fs)
-    for (const key of new Set([...fe.keys(), ...fs.keys()])) {
-      const flow = FLOW.get(key)
-      if (
-        flow && (present(fe.get(key)) || present(fs.get(key)))
-          ? fe.get(key) !== flow[0] || fs.get(key) !== flow[1]
-          : IDENTITY.has(key) || WORLD.has(key) || RUNNER.has(key)
-            ? present(fe.get(key)) !== present(fs.get(key))
-            : JSON.stringify(fe.get(key)) !== JSON.stringify(fs.get(key))
+/** Every record under a Log folder, in its stated form, sorted: the order files are written in is not a fact. */
+function recordsUnder(logsRoot: string): string[] {
+  const lines = (suffix: string): Record<string, any>[] =>
+    !existsSync(logsRoot)
+      ? []
+      : readdirSync(logsRoot).flatMap((segment) => {
+          const folder = join(logsRoot, segment)
+          const names = existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith(suffix)) : []
+          return names.flatMap((name) =>
+            readFileSync(join(folder, name), 'utf8')
+              .split('\n')
+              .filter(Boolean)
+              .map((line) => JSON.parse(line) as Record<string, any>)
+          )
+        })
+  const spans = lines('.traces.jsonl').flatMap((r) =>
+    (r.resourceSpans ?? []).flatMap((g: any) => (g.scopeSpans ?? []).flatMap((s: any) => s.spans ?? []))
+  ) as RunRecord[]
+  const events = lines('.logs.jsonl').flatMap((r) =>
+    (r.resourceLogs ?? []).flatMap((g: any) =>
+      (g.scopeLogs ?? []).flatMap((s: any) =>
+        (s.logRecords ?? []).map((l: any) => ({ name: l.eventName, attributes: l.attributes }))
       )
-        out.push(
-          `#${i} ${name(e)} ${key}: engine ${JSON.stringify(fe.get(key))} standalone ${JSON.stringify(fs.get(key))}`
-        )
-    }
+    )
+  ) as RunRecord[]
+  return [...events.map((e) => statedForm('event', e)), ...spans.map((s) => statedForm('span', s))].sort()
+}
+
+/** Every record the run wrote that the corpus does not state, and every stated record it did not write. */
+function recordDifferences(stated: readonly string[], recorded: readonly string[]): string[] {
+  const remaining = [...recorded]
+  const out: string[] = []
+  for (const record of stated) {
+    const at = remaining.indexOf(record)
+    if (at === -1) out.push(`missing: ${record}`)
+    else remaining.splice(at, 1)
   }
+  for (const record of remaining) out.push(`unexpected: ${record}`)
   return out
 }
 
-describe('standalone and Engine Log replay', () => {
-  it('names only corpus scenarios as structural exclusions, and only registered defects', () => {
-    const ids = new Set(corpus.scenarios.map((scenario) => scenario.id))
-    for (const id of Object.keys(STRUCTURAL_EXCLUSIONS)) expect(ids.has(id), id).toBe(true)
-    for (const scenario of corpus.scenarios as Array<{ expectedDefect?: string }>)
-      if (scenario.expectedDefect !== undefined) expect(STANDALONE_DEFECTS[scenario.expectedDefect]).toBeDefined()
+const scenarios = corpus.scenarios as Array<{ id: string; log?: string[] }>
+
+describe('the Engine Log records of every corpus scenario', () => {
+  it('the corpus states the records of every scenario', () => {
+    expect(scenarios.filter((scenario) => (scenario.log ?? []).length === 0).map((scenario) => scenario.id)).toEqual([])
   })
 
-  it('replays every corpus scenario through both runners with equal Log lines', async () => {
+  it('records each scenario with each agent exactly as the corpus states it', async () => {
     const all: string[] = []
-    for (const scenario of corpus.scenarios as Array<{ id: string; expectedDefect?: string }>) {
-      const recorded = await storedStandaloneScenario(scenario.id, { sink: STORED_RECORDING_SINK })
-      const known = scenario.expectedDefect === undefined ? undefined : STANDALONE_DEFECTS[scenario.expectedDefect]
-      const standalone = known ? known(recorded.logLines ?? []) : (recorded.logLines ?? [])
-      // Only a defect standalone still shows is left out: once it is fixed, its mapping here is stale and fails.
-      if (known && standalone.length === (recorded.logLines ?? []).length)
-        all.push(`${scenario.id} ${scenario.expectedDefect}: standalone no longer shows the defect; remove its mapping`)
-      for (const agent of ['claude', 'codex'] as const) {
-        const engine = (await storedEngineScenario(scenario.id, agent, { sink: STORED_RECORDING_SINK })).logLines ?? []
-        // A structurally different scenario is not compared line by line. Its pause is a person asked on the run's Log
-        // handle, which leaves no earlier-format line, so a scenario of this kind may record none.
-        if (STRUCTURAL_EXCLUSIONS[scenario.id] !== undefined) continue
-        for (const d of differences(engine, standalone)) all.push(`${scenario.id} (${agent}) ${d}`)
+    for (const scenario of scenarios) {
+      for (const agent of AGENTS) {
+        let recorded: string[] = []
+        await storedEngineScenario(scenario.id, agent, {
+          sink: STORED_RECORDING_SINK,
+          inspect: (run) => {
+            recorded = recordsUnder(join(run.runtimeDir, 'logs'))
+          }
+        })
+        for (const d of recordDifferences(scenario.log ?? [], recorded)) all.push(`${scenario.id} (${agent}) ${d}`)
       }
     }
     expect(all).toEqual([])
   }, 600_000)
+
+  it('a changed, missing or extra record, or an identity field that is gone, is reported', () => {
+    const record: RunRecord = {
+      name: 'vinaya.round.started',
+      attributes: [
+        { key: 'vinaya.round.number', value: { intValue: 1 } },
+        { key: 'vinaya.run.id', value: { stringValue: 'one-run' } },
+        { key: 'vinaya.round.start_commit', value: { stringValue: 'a'.repeat(40) } }
+      ]
+    }
+    const stated = [statedForm('event', record)]
+    expect(stated).toEqual([
+      'event vinaya.round.started | vinaya.round.number=1 | vinaya.round.start_commit=<present> | vinaya.run.id=<present>'
+    ])
+    // Another run's ids are the same record.
+    const otherRun = {
+      ...record,
+      attributes: record.attributes!.map((a) =>
+        a.key === 'vinaya.run.id' ? { ...a, value: { stringValue: 'two' } } : a
+      )
+    }
+    expect(recordDifferences(stated, [statedForm('event', otherRun)])).toEqual([])
+    const changed = {
+      ...record,
+      attributes: [{ key: 'vinaya.round.number', value: { intValue: 2 } }, ...record.attributes!.slice(1)]
+    }
+    const noRunId = { ...record, attributes: record.attributes!.filter((a) => a.key !== 'vinaya.run.id') }
+    expect(recordDifferences(stated, [statedForm('event', changed)])).toEqual([
+      `missing: ${stated[0]}`,
+      `unexpected: ${statedForm('event', changed)}`
+    ])
+    expect(recordDifferences(stated, [statedForm('event', noRunId)])).toHaveLength(2)
+    expect(recordDifferences(stated, [])).toEqual([`missing: ${stated[0]}`])
+    expect(recordDifferences(stated, [...stated, ...stated])).toEqual([`unexpected: ${stated[0]}`])
+  })
+
+  it("an agent's name or a commit inside a value is masked, so both agents state one record", () => {
+    const agentRecord = (agent: string): RunRecord => ({
+      name: 'invoke_agent developer',
+      attributes: [
+        { key: 'gen_ai.provider.name', value: { stringValue: agent } },
+        { key: 'vinaya.pause.why', value: { stringValue: `head ${'b'.repeat(40)}` } }
+      ]
+    })
+    expect(statedForm('span', agentRecord('claude'))).toBe(statedForm('span', agentRecord('codex')))
+    expect(statedForm('span', agentRecord('claude'))).toContain('"<agent>"')
+    expect(statedForm('span', agentRecord('claude'))).toContain('head <sha>')
+  })
 })

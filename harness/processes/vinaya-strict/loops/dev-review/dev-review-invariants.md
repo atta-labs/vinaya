@@ -157,6 +157,37 @@ A rule the Issue write gate, the controller or the rendered brief must keep is
 doctrine that contradicts the controller, the policy or another rule is
 `reference-process` scope, fixed in the doctrine where it lives.
 
+### Proof without the original loop
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:function guaranteesOnlyOnTheLoop(inv: Inventory, read: ReadSource): string[] { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:const LOOP_ENTRY_POINTS: Readonly<Record<string, readonly string[]>> = { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/engine-guarantees.test.ts contains:describe('INV-054: the two reviewers fan out from one dispatch and join before any verdict is held', () => { -->
+Every `product-guarantee` names at least one test that proves it without
+running the original loop, and the architecture test fails, naming each
+guarantee, when one does not. Whether a test runs the original loop is read
+from its imports, never from its folder: a test runs it when it imports one of
+the loop's entry points (its command, its loop function, its watching driver,
+the in-process harness that drives it, the subprocess helpers that spawn it, or
+the scenario adapter that runs it), when a test-side helper it imports does,
+or when it spawns the loop's command. A type-only import runs nothing, and a
+test of a shared function in the `standalone` folder is valid proof. A
+guarantee no other Engine test proved is proved in
+`harness/processes/vinaya-strict/tests/engine-guarantees.test.ts`, on the
+Engine's own Flow, actions and stored corpus runs.
+
+### Retired entries
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:function retiredEntryProblems(inv: Inventory): string[] { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"retired": { -->
+An entry that described only the original loop stops being a product
+guarantee and is kept as retired: it is reclassified `implementation-accident`
+in `implementation` scope, and its `retired` field records the classification
+and scope it had and why it stopped. Two entries are retired. `INV-098`
+describes the original loop's own command, and `INV-107` its restart onto
+new source, which the register already limited to that loop. The architecture
+test fails when a retired entry is still a product guarantee or gives no
+reason.
+
 ## Control state versus telemetry
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts contains:export function recoverLoopState( -->
@@ -332,14 +363,15 @@ when a row here differs, is missing, or names a count it does not compute.
 | Count | Value |
 | -- | -- |
 | invariants | 164 |
-| invariants classified product-guarantee | 82 |
-| invariants classified implementation-accident | 10 |
+| invariants retired | 2 |
+| invariants classified product-guarantee | 80 |
+| invariants classified implementation-accident | 12 |
 | invariants classified named-defect | 52 |
 | invariants classified advisory | 7 |
 | invariants classified principal-ruling-required | 13 |
-| invariants in product scope | 139 |
+| invariants in product scope | 138 |
 | invariants in reference-process scope | 10 |
-| invariants in implementation scope | 15 |
+| invariants in implementation scope | 16 |
 | defects | 52 |
 | defects open | 38 |
 | defects fixed | 14 |
@@ -364,4 +396,5 @@ next free identifier in each register it enters, one of the five
 classifications, a scope and a summary of its evidence, and update the
 register counts above in the same change. Recording a finding never changes
 an existing entry's classification or scope silently: a reclassification
-records its old value and its basis in the entry's reason.
+records its old value and its basis in the entry's reason, and a retirement
+records them in the entry's `retired` field.

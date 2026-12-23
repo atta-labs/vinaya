@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readOwnerMarker, removeTree } from '@harness/kernel/conformance/unit/test-temp'
-import type { Observation } from '../integration/conformance/unit/dev-review-current-loop-adapter'
+import type { Observation } from './dev-review-engine-loop-adapter'
 import {
   applyFolderModes,
   copyTree,
@@ -180,20 +180,14 @@ describe('a changed source file produces a new key', () => {
     writeFileSync(join(repo, 'docs', 'notes.md'), 'notes\n')
     expect(sourceDigest(repo)).toBe(manifest)
 
-    const key = (sources: string) =>
-      corpusKey({ scenario: 'clean-completion', runner: 'engine', agent: 'claude', sink: 'none', sources })
+    const key = (sources: string) => corpusKey({ scenario: 'clean-completion', agent: 'claude', sink: 'none', sources })
     expect(key(manifest)).not.toBe(key(base))
     expect(key(base)).toBe(key(base))
-    // The sink kind, the agent and the runner are part of the key too.
-    expect(
-      corpusKey({ scenario: 'clean-completion', runner: 'engine', agent: 'claude', sink: 'recording', sources: base })
-    ).not.toBe(key(base))
-    expect(
-      corpusKey({ scenario: 'clean-completion', runner: 'engine', agent: 'codex', sink: 'none', sources: base })
-    ).not.toBe(key(base))
-    expect(
-      corpusKey({ scenario: 'clean-completion', runner: 'standalone', agent: null, sink: 'none', sources: base })
-    ).not.toBe(key(base))
+    // The sink kind and the agent are part of the key too.
+    expect(corpusKey({ scenario: 'clean-completion', agent: 'claude', sink: 'recording', sources: base })).not.toBe(
+      key(base)
+    )
+    expect(corpusKey({ scenario: 'clean-completion', agent: 'codex', sink: 'none', sources: base })).not.toBe(key(base))
   })
 })
 

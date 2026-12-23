@@ -4,33 +4,31 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { cleanupWorlds } from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness.js'
 import { NODE_CONTRACTS } from '@harness/workflow/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.js'
 import { SCANNER_DECLARATIONS, underDeclaredRoot } from '../../verification-scanner-policy.js'
 import { REFRESH_COMMAND, refreshLoopBaseline } from './refresh-loop-baseline.js'
-import { type Observation, SCENARIO_DRIVERS } from './dev-review-current-loop-adapter.js'
-import { ENGINE_SCENARIO_DRIVERS } from '@harness/workflow/tests/dev-review-engine-loop-adapter.js'
-import { storedEngineScenario, storedStandaloneScenario } from '@harness/workflow/tests/engine-corpus-store.js'
+import { ENGINE_SCENARIO_DRIVERS, type Observation } from '@harness/workflow/tests/dev-review-engine-loop-adapter.js'
+import { storedEngineScenario } from '@harness/workflow/tests/engine-corpus-store.js'
 import engineFailureFixture from '@harness/workflow/fixtures/dev-review-engine-expected-failures.json'
 
 /**
  * The developer-review architecture exit gate.
  *
  * One test file executes every scenario of the normalized behavioral corpus
- * (`tests/fixtures/dev-review-engine-scenarios.json`) against the current
- * standalone loop through `dev-review-current-loop-adapter.ts` and the real
- * Engine Flow through `dev-review-engine-loop-adapter.ts`, using both vendor
- * launch shapes. It classifies
- * each result against the scenario's portable expectation: passed, an
- * expected failure that names an open entry of the frozen defect register, or
- * an unexpected failure. Nothing is skipped and no failure is accepted without
- * a register identifier. Engine failures name a scenario product guarantee
- * in the shrinking expected-failure fixture, checked for invalid and stale
- * mappings and bounded by a pinned ceiling. It then checks the exit condition over every product
- * guarantee of the invariant register — an owner, a typed representation, a
- * failure behavior, an executed corpus scenario and, where an external
- * standard applies, a normative source — and pins the standalone baseline the
- * corpus ran against.
+ * (`fixtures/dev-review-engine-scenarios.json`) on the real Engine Flow and
+ * actions through `dev-review-engine-loop-adapter.ts`, once with each vendor
+ * launch shape; it never runs the original loop. Each run is classified
+ * against the scenario's portable expectation: passed, an expected failure
+ * that names a scenario product guarantee in the shrinking expected-failure
+ * fixture (checked for invalid and stale mappings and bounded by a pinned
+ * ceiling), or an unexpected failure. Nothing is skipped. A scenario may still
+ * name the open defect-register entry the original loop shows on it; that
+ * name is checked against the register, never accepted as an Engine failure.
+ * It then checks the exit condition over every product guarantee of the
+ * invariant register — an owner, a typed representation, a failure behavior,
+ * an executed corpus scenario and, where an external standard applies, a
+ * normative source — and pins the digests of the loop's files the corpus
+ * records.
  */
 
 const REPO_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..', '..')
@@ -188,7 +186,10 @@ type Verdict =
   /** A defect mapping the run contradicts: the named id is absent or fixed, or the scenario now passes. */
   | { kind: 'bad-mapping'; defect: string; reason: string }
 
-/** Classifies one scenario run against the frozen defect register. */
+/**
+ * Classifies one scenario run against the frozen defect register. The Engine's runs are classified by
+ * `classifyEngine`; this one judges a scenario's named defect, and its own failure modes are tested below.
+ */
 function classify(scenario: Pick<Scenario, 'expectedDefect'>, found: string[], defects: Register['defects']): Verdict {
   const named = scenario.expectedDefect
   if (named === undefined)
@@ -204,31 +205,19 @@ function classify(scenario: Pick<Scenario, 'expectedDefect'>, found: string[], d
 
 // --- the corpus run -----------------------------------------------------------
 
-const results: { scenario: Scenario; observation: Observation; verdict: Verdict }[] = []
-
 beforeAll(async () => {
   for (const scenario of corpus.scenarios) {
-    const driver = SCENARIO_DRIVERS[scenario.id]
-    if (driver === undefined) continue
-    // The corpus store runs each scenario once per content key and shares it with every corpus test of the run.
-    const observation = await storedStandaloneScenario(scenario.id)
-    results.push({
-      scenario,
-      observation,
-      verdict: classify(scenario, mismatches(scenario.expect, observation), register.defects)
-    })
-    cleanupWorlds()
+    if (ENGINE_SCENARIO_DRIVERS[scenario.id] === undefined) continue
     for (const agent of ENGINE_AGENTS) {
-      const engineDriver = ENGINE_SCENARIO_DRIVERS[scenario.id]
-      if (engineDriver === undefined) continue
-      const engineObservation = await storedEngineScenario(scenario.id, agent)
+      // The corpus store runs each scenario once per content key and shares it with every corpus test of the run.
+      const observation = await storedEngineScenario(scenario.id, agent)
       engineResults.push({
         scenario,
         agent,
-        observation: engineObservation,
+        observation,
         verdict: classifyEngine(
           scenario,
-          mismatches(scenario.expect, engineObservation),
+          mismatches(scenario.expect, observation),
           engineFailures.entries.find((entry) => entry.scenario === scenario.id)
         )
       })
@@ -237,20 +226,20 @@ beforeAll(async () => {
 }, 240_000)
 
 afterAll(() => {
-  cleanupWorlds()
   process.stdout.write(
     `Engine expected-failure count: ${engineFailures.entries.length}; ceiling: ${ENGINE_FAILURE_CEILING}\n`
   )
 })
 
-const countOf = (kind: Verdict['kind']) => results.filter((r) => r.verdict.kind === kind).length
+const engineCountOf = (agent: string, kind: EngineVerdict['kind']) =>
+  engineResults.filter((row) => row.agent === agent && row.verdict.kind === kind).length
 
-describe('architecture exit gate (O1: every corpus scenario executes on the standalone loop)', () => {
-  it('every scenario has a driver and every driver a scenario', () => {
+describe('architecture exit gate (O1: every corpus scenario executes on the Engine with each agent)', () => {
+  it('every scenario has an Engine driver and every driver a scenario', () => {
     const ids = corpus.scenarios.map((s) => s.id)
     expect(new Set(ids).size).toBe(ids.length)
-    expect(ids.filter((id) => SCENARIO_DRIVERS[id] === undefined)).toEqual([])
-    expect(Object.keys(SCENARIO_DRIVERS).filter((id) => !ids.includes(id))).toEqual([])
+    expect(ids.filter((id) => ENGINE_SCENARIO_DRIVERS[id] === undefined)).toEqual([])
+    expect(Object.keys(ENGINE_SCENARIO_DRIVERS).filter((id) => !ids.includes(id))).toEqual([])
   })
 
   it('every register scenario category and every named behavior is covered by a corpus scenario', () => {
@@ -277,38 +266,34 @@ describe('architecture exit gate (O1: every corpus scenario executes on the stan
     }
   })
 
-  it('executes every scenario, skips none, and prints the counts', () => {
-    const skipped = corpus.scenarios.length - results.length
-    const lines = [
-      `scenarios: ${corpus.scenarios.length} total, ${countOf('passed')} passed, ${countOf('expected-defect')} expected-defect, ${countOf('unexpected-failure') + countOf('bad-mapping')} unexpected-failure, ${skipped} skipped`,
-      ...results.map((r) => {
-        const v = r.verdict
-        const tag = v.kind === 'expected-defect' ? `expected-defect ${v.defect}` : v.kind
-        return `  standalone ${r.scenario.id}: ${tag} (${r.observation.decision})`
-      })
-    ]
-    process.stdout.write(`${lines.join('\n')}\n`)
-    expect(countOf('passed')).toBe(22)
-    expect(countOf('expected-defect')).toBe(1)
-    expect(skipped).toBe(0)
-    expect(results.length).toBe(corpus.scenarios.length)
+  it('executes every scenario with each agent, skips none, and prints the counts', () => {
+    for (const agent of ENGINE_AGENTS) {
+      const rows = engineResults.filter((row) => row.agent === agent)
+      const skipped = corpus.scenarios.length - rows.length
+      process.stdout.write(
+        `scenarios on the Engine with ${agent}: ${corpus.scenarios.length} total, ${engineCountOf(agent, 'passed')} passed, ${engineCountOf(agent, 'expected failure')} expected failure, ${engineCountOf(agent, 'unexpected')} unexpected, ${skipped} skipped\n`
+      )
+      expect(engineCountOf(agent, 'passed')).toBe(23)
+      expect(skipped).toBe(0)
+      expect(rows.length).toBe(corpus.scenarios.length)
+    }
   })
 })
 
 describe('architecture exit gate (O2: every failure names an open defect-register identifier)', () => {
-  it('reports zero unexpected failures and zero bad defect mappings', () => {
-    const bad = results
-      .filter((r) => r.verdict.kind === 'unexpected-failure' || r.verdict.kind === 'bad-mapping')
-      .map((r) => `${r.scenario.id}: ${JSON.stringify(r.verdict)}`)
-    expect(bad).toEqual([])
-  })
-
-  it('every expected failure still fails for the defect it names', () => {
-    for (const r of results.filter((x) => x.verdict.kind === 'expected-defect')) {
-      const v = r.verdict as Extract<Verdict, { kind: 'expected-defect' }>
-      expect(v.defect).toBe(r.scenario.expectedDefect as string)
-      expect(v.mismatches.length).toBeGreaterThan(0)
-      process.stdout.write(`${r.scenario.id} → ${v.defect}: ${v.mismatches.join('; ')}\n`)
+  it('every defect a scenario names is an open register entry, and the Engine shows none of them', () => {
+    const named = corpus.scenarios.filter((s) => s.expectedDefect !== undefined)
+    for (const s of named) {
+      const entry = register.defects.find((d) => d.id === s.expectedDefect)
+      expect({ scenario: s.id, status: entry?.status }).toEqual({ scenario: s.id, status: 'open' })
+      for (const row of engineResults.filter((r) => r.scenario.id === s.id)) {
+        expect({ scenario: s.id, agent: row.agent, verdict: row.verdict.kind }).toEqual({
+          scenario: s.id,
+          agent: row.agent,
+          verdict: 'passed'
+        })
+      }
+      process.stdout.write(`${s.id} names ${s.expectedDefect}, which the Engine does not show\n`)
     }
   })
 
@@ -336,7 +321,7 @@ describe('architecture exit gate (O2: every failure names an open defect-registe
   })
 
   it('a difference in decision, durable state, effects or events is a mismatch', () => {
-    const r = results.find((x) => x.scenario.id === 'clean-completion')!
+    const r = engineResults.find((x) => x.scenario.id === 'clean-completion' && x.agent === 'claude')!
     expect(mismatches(r.scenario.expect, r.observation)).toEqual([])
     const changed: Observation = {
       ...r.observation,
@@ -365,7 +350,7 @@ const ENGINE_DELETION_OWNERS: Readonly<Record<string, readonly string[]>> = {
   '3': ['INV-093', 'INV-094'],
   '4': ['INV-025', 'INV-026', 'INV-075', 'INV-092', 'INV-101', 'INV-106', 'INV-113', 'INV-116'],
   '5': ['INV-002', 'INV-008', 'INV-076', 'INV-078', 'INV-086', 'INV-109', 'INV-144'],
-  '6': ['INV-079', 'INV-082', 'INV-088', 'INV-090', 'INV-107'],
+  '6': ['INV-079', 'INV-082', 'INV-088', 'INV-090'],
   '7': [
     'INV-005',
     'INV-010',
@@ -527,8 +512,14 @@ const guarantees = register.invariants.filter((i) => GUARANTEE_CLASSES.includes(
 const nodeById = new Map(NODE_CONTRACTS.map((n) => [n.id, n]))
 const nodeOfGuarantee = new Map(corpus.guarantees.map((g) => [g.id, g.node]))
 
+/** The corpus scenarios of `g`'s categories the Engine ran with every agent. */
 function executedScenariosFor(g: Invariant): string[] {
-  return results.filter((r) => r.scenario.categories.some((c) => g.scenarios.includes(c))).map((r) => r.scenario.id)
+  return corpus.scenarios
+    .filter((s) => s.categories.some((c) => g.scenarios.includes(c)))
+    .filter((s) =>
+      ENGINE_AGENTS.every((agent) => engineResults.some((r) => r.scenario.id === s.id && r.agent === agent))
+    )
+    .map((s) => s.id)
 }
 
 /** External citations on the externally governed matrix rows tracing `g`; `null` when none traces it (no external standard applies). */
@@ -610,7 +601,7 @@ describe('architecture exit gate (O3: no product guarantee lacks an owner, repre
   })
 })
 
-// --- O4: the standalone baseline the corpus ran against -------------------------
+// --- O4: the recorded digests of the loop's files -----------------------------
 
 function sha256(rel: string): string {
   return createHash('sha256')
@@ -619,7 +610,7 @@ function sha256(rel: string): string {
 }
 
 /**
- * The standalone loop's implementation modules, as the invariant register
+ * The original loop's implementation modules, as the invariant register
  * lists them: its baseline modules, the modules recorded as added since, and
  * its non-test support files. The register's own coverage test discovers the
  * loop's source tree and fails on any module it does not list, so a new module
@@ -778,13 +769,13 @@ function buildRepo(dir: string) {
   }
 }
 
-describe('architecture exit gate (O4: the corpus pins its standalone baseline)', () => {
+describe('architecture exit gate (O4: the corpus pins the digests of the loop files)', () => {
   it('records the default-branch commit the corpus ran against, verified against the checked-out history', () => {
     expect(corpus.baseline.commit).toMatch(/^[0-9a-f]{40}$/)
     expect(corpus.baseline.branch).toBe('main')
     expect(withRefreshHint(commitDrift(corpus.baseline.commit, corpus.baseline.loopSurface))).toEqual([])
     process.stdout.write(
-      `standalone baseline: ${corpus.baseline.branch}@${corpus.baseline.commit} (${corpus.baseline.loopSurface.length} loop modules pinned)\n`
+      `loop baseline: ${corpus.baseline.branch}@${corpus.baseline.commit} (${corpus.baseline.loopSurface.length} loop modules pinned)\n`
     )
   })
 
@@ -879,7 +870,7 @@ describe('architecture exit gate (O4: the corpus pins its standalone baseline)',
     })
   })
 
-  it('the standalone loop under test is byte-identical to that baseline', () => {
+  it('the loop files are byte-identical to that baseline', () => {
     expect(withRefreshHint(baselineDrift(corpus.baseline.loopSurface, loopSurface()))).toEqual([])
   })
 

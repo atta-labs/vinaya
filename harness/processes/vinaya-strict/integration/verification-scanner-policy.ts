@@ -87,9 +87,13 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
       'harness/processes/vinaya-strict/tools/dev-review-policy/',
       'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts',
       'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop',
-      'harness/processes/vinaya-strict/tests/lib/dev-review-loop'
+      'harness/processes/vinaya-strict/tests/lib/dev-review-loop',
+      // It reads the source of every test a product guarantee cites, and of the test-side helpers those import, to
+      // decide whether each runs the original loop: a changed import there can change its verdict.
+      'harness/kernel/',
+      'packages/vinaya-engine/src/executor/graph-builder.test.ts'
     ],
-    trigger: 'tree-shape'
+    trigger: 'listed-files'
   },
   // Lists every tracked test file with `git ls-files`, plus every `.ts` file under the CLI and process test folders,
   // and reads each one's syntax for a host-platform read: any file anywhere in the tree can join its corpus.

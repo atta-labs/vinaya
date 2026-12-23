@@ -18,13 +18,15 @@ synchronous process-exit recording and worker spooling: no folder file, no
 server retry outbox and no server request. An absent setting retains the
 existing default folder behaviour.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/conformance/unit/dev-review-log-parity.test.ts contains:function recordDifferences(stated: readonly string[], recorded: readonly string[]): string[] { -->
 The Engine runner builds its sink through the same process factory (`createVinayaLogSink`) as the standalone
 loop, so its events reach whatever destination the config names, a server
-included. Its Log matches standalone's event for event and field for field: the
-conformance replay (`dev-review-log-parity.test.ts`) runs every corpus scenario
-through both runners into recording sinks and compares the lines, apart from the
-run identity fields it names and the scenarios it lists as structural
-exclusions. The runner clears any folder-only restriction from its subprocess
+included. Its records are stated per scenario: the conformance check
+(`dev-review-log-parity.test.ts`) runs every corpus scenario on the Engine with
+each agent into a recording sink and compares the events and spans the run
+wrote with the scenario's `log` list in the corpus, field for field, apart from
+the run identity fields it names, which it compares for presence only.
+The runner clears any folder-only restriction from its subprocess
 environment, so CLI checks and their children resolve the configured
 destination too. A sink given `folderOnly` still keeps a permitted
 `logs.folder`, or uses `<runtimeDir>/logs` when a server URL is configured.
