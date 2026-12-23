@@ -101,7 +101,7 @@
   },
   {
     "file": "harness/processes/vinaya-strict/loops/dev-review/driver/driver-helpers.ts",
-    "specifier": "../../../../../../../apps/cli/src/lib/package-root.js",
+    "specifier": "../../../../../../apps/cli/src/lib/package-root.js",
     "reason": "The target is a CLI package file; no alias covers the CLI package."
   },
   {

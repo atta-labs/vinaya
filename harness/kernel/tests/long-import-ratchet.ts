@@ -205,10 +205,20 @@ export function compareLongImportsToBase(root: string, base: string): { notice: 
   const failures = compareWithList(tree, headList, 'the head exceptions list')
   const { from } = renames(root, base, { sameNameFallback: false })
   const allowed = tally(baseList)
+  // A file the change only moved keeps its base exception when its specifier, read from where the file now sits,
+  // reaches the file the base specifier reached from where it sat.
+  const allowedByTarget = new Map<string, number>()
+  for (const { file, specifier } of baseList) {
+    const key = JSON.stringify([file, posix.join(posix.dirname(file), specifier)])
+    allowedByTarget.set(key, (allowedByTarget.get(key) ?? 0) + 1)
+  }
   for (const [key, count] of tally(tree)) {
     const [file, specifier] = JSON.parse(key) as [string, string]
-    const baseKey = keyOf(from.get(file) ?? file, specifier)
-    if (count > (allowed.get(baseKey) ?? 0)) {
+    const baseFile = from.get(file) ?? file
+    const baseKey = keyOf(baseFile, specifier)
+    const movedKey = JSON.stringify([baseFile, posix.join(posix.dirname(file), specifier)])
+    const allowance = Math.max(allowed.get(baseKey) ?? 0, baseFile === file ? 0 : (allowedByTarget.get(movedKey) ?? 0))
+    if (count > allowance) {
       failures.push(
         `${describeKey(key)} ${count} times, but the base exceptions list does not allow it. ${REPLACEMENT}`
       )
