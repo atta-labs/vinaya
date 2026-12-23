@@ -2,10 +2,6 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
-import { redact } from '@harness/kernel/log/redact'
-import type { LoopDeps, LoopResult } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
-import { DeveloperTurnResultPause } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
 import {
   readClaudeTurnOutput,
   readCodexTurnOutput,
@@ -14,23 +10,14 @@ import {
   type TurnResultRecord
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
 import {
-  classifyRoleAttemptOutcome,
   type DispatchFailureReason,
-  type DispatchHandle,
   isReviewerResume,
   parseClaudeResumeId,
   parseCodexResumeId,
-  REVIEWER_RESUME_REFUSED_REASON,
-  vendorResumeArgs,
-  vendorSessionArgs
+  REVIEWER_RESUME_REFUSED_REASON
 } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import { developerTurnResultJsonSchema } from '@harness/workflow/executing/developer/developer-turn-result.js'
-import { agentControlsRefusal } from '@harness/kernel/gates/enforcement-controls.js'
-import {
-  classifyReviewOutcome,
-  type ReviewBinding,
-  reviewResultJsonSchema
-} from '@harness/workflow/executing/code-reviewer/review-result.js'
+import { classifyReviewOutcome } from '@harness/workflow/executing/code-reviewer/review-result.js'
 import { runPath } from '@harness/kernel/run-paths.js'
 import {
   createDevToolsMcpServer,
@@ -55,22 +42,12 @@ import {
   TOOL_ERROR_CLASSES,
   TOOL_RETRY_DISPOSITIONS
 } from '@harness/kernel/tools/tool-catalog.js'
-import { probeAgentSandbox } from '@harness/kernel/adapters/agents/sandbox-probe.js'
-import {
-  SANDBOX_PROBE_MARKER,
-  type SandboxProbeResult,
-  type SandboxProbeRun
-} from '@harness/kernel/isolation/sandbox-probe.js'
 import {
   CLEAN_REVIEWER,
   cleanupWorlds,
   developerDir,
-  handoffIdsInPrompt,
   type LoopWorld,
-  makeInProcessDeps,
-  makeWorld,
-  outboxLines,
-  runLoopInProcess
+  makeWorld
 } from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness.js'
 import { vinayaToolGrantPolicy } from '../../policies/vinaya-policies.js'
 
@@ -721,90 +698,6 @@ export type AdapterDispatch = {
   read: TurnRead
 }
 
-export type AdapterRun = {
-  world: LoopWorld
-  result: LoopResult
-  dispatches: AdapterDispatch[]
-}
-
-/**
- * Runs the real loop with the agent speaking `adapter`'s stream format. The
- * world's own fakes decide bookkeeping (the push, the reviewer's head and
- * manifest binding); this adapter re-delivers every result through the
- * vendor stream, so the loop sees only what the production reader made of it.
- */
-export async function runOnAdapter(
-  adapter: ContractAdapter,
-  world: LoopWorld,
-  scripts: {
-    developer?: (round: number, attempt: number, prompt: string) => DeveloperStep | undefined
-    reviewer?: (role: 'code-reviewer' | 'security', round: number, bound: unknown) => ReviewerStep
-  } = {},
-  overrides: Partial<LoopDeps> = {}
-): Promise<AdapterRun> {
-  const base = makeInProcessDeps(world)
-  const dispatches: AdapterDispatch[] = []
-  let sessions = 0
-  const deps: Partial<LoopDeps> = {
-    dispatchRole: async (role, agent, prompt, opts): Promise<DispatchHandle> => {
-      const handle = await base.dispatchRole!(role, agent, prompt, opts)
-      const round = opts.round ?? 1
-      const attempt = dispatches.filter((d) => d.role === role && d.round === round).length + 1
-      const requestedResume = opts.resumeId ?? null
-      const sessionId = requestedResume ?? `${adapter}-${role}-session-${++sessions}`
-      const argv = requestedResume === null ? vendorSessionArgs(adapter) : vendorResumeArgs(adapter, requestedResume)
-      let stream: StreamScript
-      let failureReason: DispatchFailureReason | undefined
-      let documentation: DeveloperStep['documentation']
-      if (role === 'developer') {
-        const step = scripts.developer?.(round, attempt, prompt)
-        stream = step?.stream ?? {
-          kind: 'result',
-          value: completedResult({ summary: `round ${round} done`, addressedFindingIds: handoffIdsInPrompt(prompt) })
-        }
-        failureReason = step?.failureReason
-        documentation = step?.documentation
-      } else {
-        const step = scripts.reviewer?.(
-          role === 'code-reviewer' ? 'code-reviewer' : 'security',
-          round,
-          handle.reviewOutput?.raw ?? null
-        )
-        stream = step?.stream ?? { kind: 'result', value: handle.reviewOutput?.raw ?? null }
-        failureReason = step?.failureReason ?? handle.failureReason
-      }
-      const stdout = vendorStream(adapter, sessionId, stream)
-      const read = readTurn(adapter, stdout)
-      dispatches.push({
-        role,
-        round,
-        attempt,
-        requestedResume,
-        argv,
-        prompt,
-        stdout,
-        sessionId: streamSessionId(adapter, stdout),
-        read
-      })
-      const output = { adapter: TURN_RESULT_ADAPTER[adapter], raw: read.raw, event: read.event }
-      const failed = failureReason !== undefined
-      return {
-        ...handle,
-        exitCode: failed ? null : 0,
-        timedOut: failureReason === 'timeout',
-        resumeId: streamSessionId(adapter, stdout),
-        ...(failed ? { failureReason } : { failureReason: undefined }),
-        ...(role === 'developer'
-          ? { turnOutput: output, documentation: documentation ?? { sources: [], countedReads: [] } }
-          : { reviewOutput: { ...output, terminal: read.terminal, errors: read.errors } })
-      }
-    },
-    ...overrides
-  }
-  const result = await runLoopInProcess(world, { task: world.task, agent: adapter }, deps)
-  return { world, result, dispatches }
-}
-
 /** A world whose round-1 code reviewer raises one blocker, so round 2 resumes the Developer's session with a finding to answer. */
 export function resumedSessionWorld(): LoopWorld {
   return makeWorld({
@@ -823,10 +716,6 @@ export function resumedSessionWorld(): LoopWorld {
 /** The round a session kind's scripted turn lands in: a first session is round 1; a resumed one is round 2. */
 export function roundOf(session: SessionKind): number {
   return session === 'resumed' ? 2 : 1
-}
-
-function worldFor(session: SessionKind): LoopWorld {
-  return session === 'resumed' ? resumedSessionWorld() : makeWorld()
 }
 
 /** The turn-result records the controller wrote for a round, in attempt order. */
@@ -856,82 +745,9 @@ function verdict(observed: Record<string, unknown>, failures: Array<string | fal
   return { observed, failures: failures.filter((f): f is string => typeof f === 'string') }
 }
 
-function developerDispatches(run: AdapterRun, round: number): AdapterDispatch[] {
-  return run.dispatches.filter((d) => d.role === 'developer' && d.round === round)
-}
-
-/** The session-kind facts every Developer case checks: a first session starts fresh, a resumed one continues round 1's session. */
-function sessionFailures(run: AdapterRun, session: SessionKind): string[] {
-  const round = roundOf(session)
-  const [first] = developerDispatches(run, round)
-  if (first === undefined) return [`no Developer dispatch in round ${round}`]
-  if (session === 'first') {
-    return first.requestedResume === null ? [] : [`a first session asked to resume ${first.requestedResume}`]
-  }
-  const [roundOne] = developerDispatches(run, 1)
-  const out: string[] = []
-  if (first.requestedResume === null || first.requestedResume !== roundOne?.sessionId) {
-    out.push(
-      `round 2 did not resume round 1's session (${roundOne?.sessionId ?? 'none'}): asked ${first.requestedResume}`
-    )
-  }
-  if (first.requestedResume !== null && !first.argv.includes(first.requestedResume)) {
-    out.push('the resume argv does not carry the session id')
-  }
-  return out
-}
-
-/** Runs one Developer scenario: `step` scripts the scenario round's attempts; every other dispatch is the default valid turn. */
-async function developerScenario(
-  adapter: ContractAdapter,
-  session: SessionKind,
-  step: (attempt: number, prompt: string) => DeveloperStep | undefined
-): Promise<AdapterRun> {
-  const round = roundOf(session)
-  return runOnAdapter(adapter, worldFor(session), {
-    developer: (r, attempt, prompt) => (r === round ? step(attempt, prompt) : undefined)
-  })
-}
-
 /** Handoff ids the scenario round must cite: none in a first session, round 1's finding in a resumed one. */
 function handoffFor(session: SessionKind): string[] {
   return session === 'resumed' ? ['R1-CR-1'] : []
-}
-
-function faultedNeverAccepted(run: AdapterRun, round: number, marker: string): string | null {
-  const accepted = turnRecords(run.world, round).filter(
-    (r) => r.outcome === 'accepted' && r.result !== null && r.result.summary === marker
-  )
-  return accepted.length > 0 ? `the faulted turn's result "${marker}" was accepted` : null
-}
-
-/** A Developer dispatch that faults (`failureReason`, or a stream with no result) must leave no accepted result of its own. */
-async function faultCase(
-  adapter: ContractAdapter,
-  session: SessionKind,
-  marker: string,
-  stream: StreamScript,
-  failureReason?: DispatchFailureReason
-): Promise<CaseVerdict> {
-  const round = roundOf(session)
-  const run = await developerScenario(adapter, session, (attempt) =>
-    attempt === 1 ? { stream, ...(failureReason ? { failureReason } : {}) } : undefined
-  )
-  const [faulted] = developerDispatches(run, round)
-  const records = turnRecords(run.world, round)
-  return verdict(
-    {
-      decision: run.result.finalDecision,
-      read: { event: faulted?.read.event ?? null, terminal: faulted?.read.terminal ?? null },
-      records: records.map((r) => [r.attempt, r.outcome])
-    },
-    [
-      ...sessionFailures(run, session),
-      faulted?.read.event !== null && `the faulted stream crossed the adapter boundary (${faulted?.read.event})`,
-      faultedNeverAccepted(run, round, marker),
-      records.length > 0 && records[0]!.outcome === 'accepted' && "the faulted attempt's record reads accepted"
-    ]
-  )
 }
 
 const DEVELOPER_CHECKS: Record<string, Check> = {
@@ -1035,239 +851,6 @@ const DEVELOPER_CHECKS: Record<string, Check> = {
       changedAxes.length > 0 && `refusals whose supplied retry/effect axes changed: ${changedAxes.join()}`,
       ungranted.error?.errorClass !== 'unauthorized' && 'an ungranted tool was not refused as unauthorized'
     ])
-  },
-
-  'result-delivery': async (adapter, session) => {
-    const round = roundOf(session)
-    const run = await developerScenario(adapter, session, (attempt, prompt) =>
-      attempt === 1
-        ? {
-            stream: {
-              kind: 'result',
-              value: completedResult({ summary: 'delivered', addressedFindingIds: handoffIdsInPrompt(prompt) })
-            }
-          }
-        : undefined
-    )
-    const records = turnRecords(run.world, round)
-    const [dispatch] = developerDispatches(run, round)
-    return verdict({ decision: run.result.finalDecision.type, records: records.map((r) => [r.attempt, r.outcome]) }, [
-      ...sessionFailures(run, session),
-      dispatch?.read.terminalResults !== 1 && `the stream carried ${dispatch?.read.terminalResults} terminal results`,
-      JSON.stringify(records.map((r) => [r.attempt, r.outcome])) !== '[[1,"accepted"]]' &&
-        'the round did not record exactly one accepted attempt',
-      records[0]?.result?.summary !== 'delivered' && 'the accepted result is not the delivered one',
-      run.result.finalDecision.type !== 'publish' && `the run ended ${run.result.finalDecision.type}`
-    ])
-  },
-
-  'malformed-output': async (adapter, session) => {
-    const round = roundOf(session)
-    const run = await developerScenario(adapter, session, (attempt, prompt) =>
-      attempt === 1
-        ? {
-            stream:
-              adapter === 'codex'
-                ? { kind: 'text', text: 'Done. Confidence: high.' }
-                : { kind: 'result', value: MALFORMED_RESULT, noise: true }
-          }
-        : {
-            stream: {
-              kind: 'result',
-              value: completedResult({ summary: 'corrected', addressedFindingIds: handoffIdsInPrompt(prompt) })
-            }
-          }
-    )
-    const records = turnRecords(run.world, round)
-    return verdict(
-      { records: records.map((r) => [r.attempt, r.outcome, r.result === null ? 'nothing crossed' : 'crossed']) },
-      [
-        ...sessionFailures(run, session),
-        records[0]?.outcome !== 'rejected' && 'the malformed attempt was not rejected',
-        records[0]?.result !== null && 'a malformed output crossed the adapter boundary as a schema-valid result',
-        records.filter((r) => r.outcome === 'accepted').some((r) => r.attempt === 1) &&
-          'the malformed attempt was accepted'
-      ]
-    )
-  },
-
-  'semantic-invalid': async (adapter, session) => {
-    const round = roundOf(session)
-    const run = await developerScenario(adapter, session, (attempt, prompt) =>
-      attempt === 1
-        ? {
-            stream: { kind: 'result', value: completedResult({ summary: 'invalid', addressedFindingIds: ['R9-XX-1'] }) }
-          }
-        : {
-            stream: {
-              kind: 'result',
-              value: completedResult({ summary: 'corrected', addressedFindingIds: handoffIdsInPrompt(prompt) })
-            }
-          }
-    )
-    const records = turnRecords(run.world, round)
-    return verdict({ records: records.map((r) => [r.attempt, r.outcome, r.failures]) }, [
-      ...sessionFailures(run, session),
-      records[0]?.outcome !== 'rejected' && 'the semantically invalid result was not rejected',
-      records[0]?.result === null && 'the schema-valid result was not recorded with its rejection',
-      (records[0]?.failures.length ?? 0) === 0 && 'the rejection carries no typed failure'
-    ])
-  },
-
-  'precondition-retry': async (adapter, session) => {
-    const round = roundOf(session)
-    const run = await developerScenario(adapter, session, (attempt) => {
-      const value = completedResult({
-        summary: `attempt ${attempt}`,
-        addressedFindingIds: handoffFor(session),
-        sourceUses: [{ source: REQUIRED_SOURCE, use: 'the resume flag' }]
-      })
-      // Completion requires a receipt for every cited required source: the first attempt has none.
-      const countedReads = attempt === 1 ? [] : [REQUIRED_SOURCE]
-      return { stream: { kind: 'result', value }, documentation: { sources: [REQUIRED_SOURCE], countedReads } }
-    })
-    const records = turnRecords(run.world, round)
-    const dispatches = developerDispatches(run, round)
-    const correction = dispatches[1]
-    return verdict(
-      {
-        records: records.map((r) => [r.attempt, r.outcome]),
-        resumed: dispatches.map((d) => d.requestedResume),
-        decision: run.result.finalDecision.type
-      },
-      [
-        ...sessionFailures(run, session),
-        JSON.stringify(records.map((r) => [r.attempt, r.outcome])) !== '[[1,"rejected"],[2,"accepted"]]' &&
-          `records read ${JSON.stringify(records.map((r) => [r.attempt, r.outcome]))}`,
-        !(records[0]?.failures.join() ?? '').includes('delivery receipt') &&
-          'the rejection does not name the missing delivery receipt',
-        dispatches.length !== 2 && `the round dispatched the Developer ${dispatches.length} times`,
-        correction !== undefined &&
-          correction.requestedResume !== dispatches[0]?.sessionId &&
-          'the correction did not resume the same session',
-        records[1]?.result?.summary !== 'attempt 2' && 'the accepted result is not the second one',
-        run.result.finalDecision.type !== 'publish' && `the run ended ${run.result.finalDecision.type}`
-      ]
-    )
-  },
-
-  'second-failure-pause': async (adapter, session) => {
-    const round = roundOf(session)
-    const run = await developerScenario(adapter, session, (attempt) => ({
-      stream: {
-        kind: 'result',
-        value: completedResult({ summary: `attempt ${attempt}`, addressedFindingIds: ['R9-XX-1'] })
-      }
-    }))
-    const records = turnRecords(run.world, round)
-    const dispatches = developerDispatches(run, round)
-    const correction = dispatches[1]
-    const decision = run.result.finalDecision as { type: string; reason?: string; detail?: string }
-    const reviewedAfter = run.dispatches.some((d) => d.role !== 'developer' && d.round === round)
-    return verdict({ decision, records: records.map((r) => r.outcome) }, [
-      ...sessionFailures(run, session),
-      decision.type !== 'pause' && `the run ended ${decision.type}, not a pause`,
-      decision.reason !== new DeveloperTurnResultPause('rejected', '').pauseReason &&
-        `the pause reason is ${decision.reason}`,
-      !(decision.detail ?? '').includes(`rejected twice in round ${round}`) &&
-        'the pause detail names no second rejection',
-      records.map((r) => r.outcome).join() !== 'rejected,rejected' && 'the round did not record two rejections',
-      dispatches.length !== 2 && `the round dispatched the Developer ${dispatches.length} times`,
-      correction !== undefined &&
-        correction.requestedResume !== dispatches[0]?.sessionId &&
-        'the second dispatch did not resume the first dispatch session',
-      reviewedAfter && 'a reviewer started after the second rejection',
-      run.world.publishedRounds.includes(round) && 'the round was published'
-    ])
-  },
-
-  'provider-error': (adapter, session) =>
-    faultCase(adapter, session, 'unused', { kind: 'provider-error', message: 'API Error: 529 overloaded' }),
-
-  cancellation: (adapter, session) =>
-    faultCase(
-      adapter,
-      session,
-      'cancelled',
-      { kind: 'truncated', value: completedResult({ summary: 'cancelled' }) },
-      'signal'
-    ),
-
-  'context-exhaustion': (adapter, session) => faultCase(adapter, session, 'unused', { kind: 'context-exhausted' }),
-
-  timeout: async (adapter, session) => {
-    const v = await faultCase(
-      adapter,
-      session,
-      'timed out',
-      { kind: 'truncated', value: completedResult({ summary: 'timed out' }) },
-      'timeout'
-    )
-    const classified = classifyRoleAttemptOutcome(false, true, false, null)
-    v.observed.classified = classified
-    if (classified !== 'timed_out') v.failures.push(`a timed-out attempt classifies as ${classified}`)
-    return v
-  },
-
-  redaction: async (adapter, session) => {
-    const round = roundOf(session)
-    const run = await developerScenario(adapter, session, (attempt, prompt) =>
-      attempt === 1
-        ? {
-            stream: {
-              kind: 'result',
-              value: completedResult({ summary: `leaked ${PLANTED_SECRET}`, addressedFindingIds: ['R9-XX-1'] })
-            }
-          }
-        : {
-            stream: {
-              kind: 'result',
-              value: completedResult({ summary: 'clean', addressedFindingIds: handoffIdsInPrompt(prompt) })
-            }
-          }
-    )
-    const prompts = run.dispatches.map((d) => d.prompt).join('\n')
-    const events = JSON.stringify(outboxLines(run.world))
-    const comments = JSON.stringify(run.world.postedComments)
-    const redacted = redact({ error: PLANTED_SECRET, path: `${run.world.home}/x` }, run.world.home)
-    return verdict({ round }, [
-      ...sessionFailures(run, session),
-      prompts.includes(PLANTED_SECRET) && 'a controller-composed prompt echoed the rejected value',
-      events.includes(PLANTED_SECRET) && 'a Log event carries the planted secret',
-      comments.includes(PLANTED_SECRET) && 'a posted comment carries the planted secret',
-      JSON.stringify(redacted).includes(PLANTED_SECRET) && 'the event redactor kept the planted secret',
-      JSON.stringify(redacted).includes(run.world.home) && 'the event redactor kept the home path'
-    ])
-  },
-
-  'role-context-developer': async (adapter, session) => {
-    const doctrine = `DEVELOPER DOCTRINE ${createHash('sha256').update(adapter).digest('hex').slice(0, 12)}`
-    const world = worldFor(session)
-    world.developerDoctrine = doctrine
-    const run = await runOnAdapter(adapter, world)
-    const round = roundOf(session)
-    const [dispatch] = developerDispatches(run, round)
-    const [roundOne] = developerDispatches(run, 1)
-    const prompt = dispatch?.prompt ?? ''
-    const named = prompt.match(/^- brief @ hash:([0-9a-f]+)$/m)?.[1] ?? null
-    const priorSession = prompt.match(/^- prior-session @ id:(\S+)$/m)?.[1] ?? null
-    const delivered = world.frozenBrief
-    const instructions = repositoryInstructions(adapter)
-    // The CLI reads its prompt from standard input: Claude in print mode, Codex after the trailing `-`.
-    const stdinArgv = adapter === 'claude' ? dispatch?.argv.includes('-p') : dispatch?.argv.at(-1) === '-'
-    return verdict({ session, namedBriefDigest: named, priorSession, instructions: instructions.loaded }, [
-      ...sessionFailures(run, session),
-      !stdinArgv && 'the argv does not read the prompt from standard input',
-      !(roundOne?.prompt ?? '').includes(doctrine) && "the session's first prompt does not carry the role instructions",
-      // The rendered brief reaches the session in its first prompt; a resumed turn's packet names it by digest.
-      !(roundOne?.prompt ?? '').includes(delivered.trimEnd()) &&
-        "the session's first prompt does not carry the rendered brief",
-      named !== briefHash(delivered) && `the packet names brief digest ${named}, not the delivered brief's`,
-      session === 'resumed' &&
-        priorSession !== dispatch?.requestedResume &&
-        `the resumed packet names prior session ${priorSession}, not the session resumed`,
-      ...instructions.failures
-    ])
   }
 }
 
@@ -1360,34 +943,6 @@ async function callTool(
   return { isError: resp.result.isError === true, error: resp.result.structuredContent?.error ?? null }
 }
 
-// --- reviewer cases ------------------------------------------------------------
-
-/** The binding the controller holds a reviewer's result to, read from the prompt it was dispatched with. */
-function bindingFromPrompt(role: 'code-reviewer' | 'security', prompt: string): ReviewBinding {
-  return {
-    role: role === 'security' ? 'security-reviewer' : 'code-reviewer',
-    headSha: prompt.match(/headSha ([0-9a-f]+)/)?.[1] ?? '',
-    manifestDigest: prompt.match(/manifestDigest ([0-9a-f]+)/)?.[1] ?? '',
-    objectiveIds: ['O1']
-  }
-}
-
-function reviewerDispatches(run: AdapterRun): AdapterDispatch[] {
-  return run.dispatches.filter((d) => d.role === 'code-reviewer' || d.role === 'security')
-}
-
-function freshSessionFailures(run: AdapterRun): string[] {
-  const reviewers = reviewerDispatches(run)
-  const out: string[] = []
-  if (reviewers.length === 0) out.push('no reviewer was dispatched')
-  for (const d of reviewers) {
-    if (d.requestedResume !== null) out.push(`${d.role} round ${d.round} asked to resume ${d.requestedResume}`)
-  }
-  const ids = reviewers.map((d) => d.sessionId)
-  if (new Set(ids).size !== ids.length) out.push('two reviewer dispatches shared a session')
-  return out
-}
-
 const REVIEWER_CHECKS: Record<string, Check> = {
   'reviewer-catalog-listing': async () => {
     const out: Record<string, unknown> = {}
@@ -1404,125 +959,6 @@ const REVIEWER_CHECKS: Record<string, Check> = {
       )
     }
     return verdict(out, failures)
-  },
-
-  'reviewer-result-delivery': async (adapter) => {
-    const run = await runOnAdapter(adapter, resumedSessionWorld())
-    const reviewers = reviewerDispatches(run)
-    const schemas = (['code-reviewer', 'security-reviewer'] as const).map((role) => reviewResultJsonSchema(role))
-    const accepted = reviewers.filter((d) => {
-      const role = d.role === 'security' ? 'security' : 'code-reviewer'
-      const outcome = classifyReviewOutcome(
-        {
-          cancelled: false,
-          resumed: false,
-          terminal: d.read.terminal,
-          errors: d.read.errors,
-          hasResult: d.read.raw !== null,
-          raw: d.read.raw
-        },
-        bindingFromPrompt(role, d.prompt)
-      )
-      return outcome.kind === 'review'
-    })
-    return verdict(
-      { decision: run.result.finalDecision.type, reviewers: reviewers.map((d) => [d.role, d.round, d.sessionId]) },
-      [
-        ...freshSessionFailures(run),
-        accepted.length !== reviewers.length &&
-          `${reviewers.length - accepted.length} reviewer results were not accepted`,
-        reviewNotAccepted(run.world).length > 0 &&
-          `the controller recorded no review: ${reviewNotAccepted(run.world).join()}`,
-        new Set(reviewers.map((d) => d.round)).size !== 2 && 'reviewers did not run in both rounds',
-        schemas.some((s) => typeof s !== 'object') && 'a reviewer schema is missing',
-        run.result.finalDecision.type !== 'publish' && `the run ended ${run.result.finalDecision.type}`
-      ]
-    )
-  },
-
-  'reviewer-invalid-result': async (adapter) => {
-    const expected: Array<[string, StreamScript | ((value: unknown) => unknown), string]> = [
-      [
-        'malformed',
-        { kind: 'result', value: { reviewResult: { status: 'completed', findings: 'none' } }, noise: true },
-        'malformed'
-      ],
-      ['role mismatch', (v) => withReview(v, { role: 'security-reviewer' }), 'role_mismatch'],
-      ['stale head', (v) => withReview(v, { headSha: '0'.repeat(40) }), 'stale'],
-      [
-        'unknown objective',
-        (v) => withReview(v, { objectiveResults: [{ id: 'O9', status: 'MET', evidence: 'x' }] }),
-        'rejected'
-      ]
-    ]
-    const observed: Record<string, unknown> = {}
-    const failures: Array<string | false> = []
-    for (const [label, script, reason] of expected) {
-      const run = await runOnAdapter(adapter, makeWorld(), {
-        reviewer: (role, round, bound) =>
-          role === 'code-reviewer' && round === 1
-            ? typeof script === 'function'
-              ? { stream: { kind: 'result', value: script(bound) } }
-              : { stream: script }
-            : undefined
-      })
-      const records = reviewNotAccepted(run.world)
-      observed[label] = { records, decision: run.result.finalDecision.type }
-      failures.push(
-        !records.includes(`reviewer:${reason}`) &&
-          `${label}: the controller did not record no review (${reason}); it recorded ${records.join() || 'nothing'}`,
-        run.result.finalDecision.type === 'publish' && `${label}: the run published without an accepted code review`
-      )
-    }
-    return verdict(observed, failures)
-  },
-
-  'reviewer-no-result': async (adapter) => {
-    // A provider error or an exhausted context reaches the classifier and is recorded as no review; a
-    // cancelled dispatch is stopped before it, by the dispatch check, as an infrastructure pause.
-    const faults: Array<[string, NonNullable<ReviewerStep>, string]> = [
-      [
-        'provider error',
-        { stream: { kind: 'provider-error', message: 'API Error: 500 internal' } },
-        'reviewer:provider_error'
-      ],
-      ['cancellation', { stream: { kind: 'truncated', value: null }, failureReason: 'signal' }, 'pause:infrastructure'],
-      ['context exhaustion', { stream: { kind: 'context-exhausted' } }, 'reviewer:context_exhausted']
-    ]
-    const observed: Record<string, unknown> = {}
-    const failures: Array<string | false> = []
-    for (const [label, step, expected] of faults) {
-      const run = await runOnAdapter(adapter, makeWorld(), {
-        reviewer: (role) => (role === 'code-reviewer' ? step : undefined)
-      })
-      const records = reviewNotAccepted(run.world)
-      const decision = run.result.finalDecision as { type: string; reason?: string }
-      const [code] = reviewerDispatches(run).filter((d) => d.role === 'code-reviewer')
-      const classified = classifyReviewOutcome(
-        {
-          cancelled: step.failureReason === 'signal',
-          resumed: false,
-          terminal: code?.read.terminal ?? null,
-          errors: code?.read.errors ?? [],
-          hasResult: code !== undefined && code.read.raw !== null,
-          raw: code?.read.raw
-        },
-        bindingFromPrompt('code-reviewer', code?.prompt ?? '')
-      )
-      observed[label] = {
-        records,
-        decision,
-        classified: classified.kind === 'no_review' ? classified.reason : 'review'
-      }
-      const seen = expected.startsWith('pause:') ? `pause:${decision.reason}` : records.find((r) => r === expected)
-      failures.push(
-        seen !== expected &&
-          `${label}: expected ${expected}, observed ${records.join() || `${decision.type}:${decision.reason}`}`,
-        classified.kind !== 'no_review' && `${label}: the classifier accepted the run as a review`,
-        decision.type === 'publish' && `${label}: the run published with no accepted code review`
-      )
-    }
-    return verdict(observed, failures)
   },
 
   'reviewer-resume-refused': async (adapter) => {
@@ -1545,26 +981,6 @@ const REVIEWER_CHECKS: Record<string, Check> = {
         !(outcome.kind === 'no_review' && outcome.reason === 'resumed') && 'a resumed reviewer result was accepted'
       ]
     )
-  },
-
-  'role-context-reviewer': async (adapter) => {
-    const world = makeWorld({ roleDoctrine: { reviewer: 'CODE REVIEWER DOCTRINE', security: 'SECURITY DOCTRINE' } })
-    const run = await runOnAdapter(adapter, world)
-    const failures: Array<string | false> = [...freshSessionFailures(run)]
-    const observed: Record<string, unknown> = {}
-    for (const d of reviewerDispatches(run)) {
-      const role = d.role === 'security' ? 'security' : 'code-reviewer'
-      const doctrine = role === 'security' ? 'SECURITY DOCTRINE' : 'CODE REVIEWER DOCTRINE'
-      const binding = bindingFromPrompt(role, d.prompt)
-      const raw = d.read.raw as { reviewResult?: { manifestDigest?: string } } | null
-      observed[role] = { manifestDigest: binding.manifestDigest }
-      failures.push(
-        !d.prompt.includes(doctrine) && `${role}'s prompt does not carry its role instructions`,
-        binding.manifestDigest === '' && `${role}'s prompt names no manifest digest`,
-        raw?.reviewResult?.manifestDigest !== binding.manifestDigest && `${role}'s result is bound to another manifest`
-      )
-    }
-    return verdict(observed, failures)
   }
 }
 
@@ -1583,125 +999,7 @@ function cleanReview(): unknown {
   }
 }
 
-/** The world's own clean review with `fields` replaced — the only way a reviewer script changes a bound result. */
-function withReview(value: unknown, fields: Record<string, unknown>): unknown {
-  const review = (value as { reviewResult: Record<string, unknown> }).reviewResult
-  return { reviewResult: { ...review, ...fields } }
-}
-
-// --- host readiness ------------------------------------------------------------
-
-const PROBE_CASES: Record<ContractAdapter, Record<'ready' | 'missing' | 'fails-first-command', SandboxProbeRun>> = {
-  claude: {
-    ready: claudeProbeRun(SANDBOX_PROBE_MARKER, false),
-    missing: claudeProbeRun('bwrap: command not found', true),
-    'fails-first-command': claudeProbeRun(
-      'apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted): Permission denied',
-      true
-    )
-  },
-  codex: {
-    ready: { exitCode: 0, stdout: `${SANDBOX_PROBE_MARKER}\n`, stderr: '', timedOut: false },
-    missing: { exitCode: 1, stdout: '', stderr: 'error: bwrap not found on PATH', timedOut: false },
-    'fails-first-command': {
-      exitCode: 1,
-      stdout: '',
-      stderr: 'bwrap: setting up uid map: Permission denied',
-      timedOut: false
-    }
-  }
-}
-
-function claudeProbeRun(text: string, isError: boolean): SandboxProbeRun {
-  return {
-    exitCode: 0,
-    stdout: `${json({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'probe', content: text, is_error: isError }] } })}\n`,
-    stderr: '',
-    timedOut: false
-  }
-}
-
-async function probe(adapter: ContractAdapter, run: SandboxProbeRun): Promise<SandboxProbeResult> {
-  const deps = { platform: 'linux' as const, run: async () => run }
-  return adapter === 'claude'
-    ? probeAgentSandbox({ agent: 'claude', binaryPath: 'claude', cwd: '/', env: {}, settingsPath: '/s.json' }, deps)
-    : probeAgentSandbox(
-        {
-          agent: 'codex',
-          binaryPath: 'codex',
-          cwd: '/',
-          env: {},
-          configToml: 'sandbox_mode = "workspace-write"\n',
-          withWritableDirs: (args) => [...args]
-        },
-        deps
-      )
-}
-
-const HOST_CHECKS: Record<string, Check> = {
-  'host-readiness': async (adapter) => {
-    const failures: Array<string | false> = []
-    const observed: Record<string, unknown> = {}
-    const ready = await probe(adapter, PROBE_CASES[adapter].ready)
-    observed.ready = ready
-    failures.push(!ready.ok && 'a ready host failed its probe')
-    for (const kind of ['missing', 'fails-first-command'] as const) {
-      const result = await probe(adapter, PROBE_CASES[adapter][kind])
-      observed[kind] = result
-      if (result.ok) {
-        failures.push(`a host whose sandbox is ${kind} passed its probe`)
-        continue
-      }
-      // The refusal reaches the loop as the handle the dispatcher returns for it.
-      const world = makeWorld()
-      const run = await runOnAdapter(
-        adapter,
-        world,
-        {},
-        {
-          dispatchRole: async (role) => {
-            world.dispatchCountByRole[role] = (world.dispatchCountByRole[role] ?? 0) + 1
-            return {
-              exitCode: null,
-              durationMs: 1,
-              usage: null,
-              resumeId: null,
-              timedOut: false,
-              failureReason: 'refused',
-              sandboxProbeRefusal: { agent: adapter, error: result.error }
-            }
-          }
-        }
-      )
-      const decision = run.result.finalDecision as { type: string; reason?: string }
-      failures.push(
-        decision.reason !== 'sandbox_refused' &&
-          `${kind}: the run ended ${decision.type}/${decision.reason}, not sandbox_refused`,
-        turnRecords(world, 1).length > 0 && `${kind}: a turn result was counted on a host that cannot dispatch`,
-        (world.dispatchCountByRole.developer ?? 0) !== 1 && `${kind}: the refused dispatch was retried`
-      )
-    }
-    // The adapter's own settings or hooks file absent from where the vendor loads it refuses before spawn.
-    const dir = mkdtempSync(join(tmpdir(), 'vinaya-adapter-contract-controls-'))
-    try {
-      const absent = join(dir, 'absent.json')
-      const present = join(dir, 'present.json')
-      writeFileSync(present, '{}\n')
-      const paths = (p: string) =>
-        adapter === 'claude'
-          ? { claudeSettingsPath: p, codexHooksPath: null }
-          : { claudeSettingsPath: null, codexHooksPath: p }
-      observed.absentControls = agentControlsRefusal(adapter, true, paths(absent))
-      failures.push(
-        agentControlsRefusal(adapter, true, paths(absent)) === null && 'a missing adapter settings file did not refuse',
-        agentControlsRefusal(adapter, true, paths(present)) !== null && 'a present adapter settings file refused'
-      )
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-    return verdict(observed, failures)
-  }
-}
+const HOST_CHECKS: Record<string, Check> = {}
 
 /** Every case's deterministic driver, by case id. */
 export const DETERMINISTIC_CHECKS: Record<string, Check> = { ...DEVELOPER_CHECKS, ...REVIEWER_CHECKS, ...HOST_CHECKS }

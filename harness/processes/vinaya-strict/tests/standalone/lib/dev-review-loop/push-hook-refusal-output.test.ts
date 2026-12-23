@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import {
   boundedPushOutput,
   pushBranchClassified
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults.js'
 
 const roots: string[] = []
 afterEach(() => {

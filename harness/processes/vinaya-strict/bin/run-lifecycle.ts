@@ -333,7 +333,7 @@ export type PublishedWatchResult = 'merged' | 'closed' | 'conflicting' | 'red' |
 /**
  * After a run that published: reads the pull request until it is merged or closed, until the forge reports it
  * conflicting with the default branch, or until its head's CI reads red once every run on it completed
- * (`readPublishedPullRequest`, the standalone watcher's read, given the CI read). `UNKNOWN` and pending CI are read
+ * (`readPublishedPullRequest`, given the CI read). `UNKNOWN` and pending CI are read
  * again on the next poll, never taken as conflicting, red or clean, and a read that fails is tried again; none ends it.
  * A conflicting or red read is returned only once the pull request's state, read again, is still open.
  */

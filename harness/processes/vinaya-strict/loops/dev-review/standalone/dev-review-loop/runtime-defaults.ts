@@ -3,103 +3,13 @@ import type { PauseReason } from '@harness/workflow/tools/dev-review-policy/type
 import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 
 import { gh } from '@harness/workflow/tools/pr-report/pr-report-engine.js'
-import { isGitHubConnectionFailure } from './round-assess.js'
 
 import { sanitizePublicPauseDetail } from './pause-resume.js'
-import { execFileSync } from 'node:child_process'
-import { programForWords } from '@harness/workflow/tools/programs.js'
-import { cliEntryPath } from '@harness/workflow/tools/cli-entry.js'
-import { programFile } from '@harness/workflow/tools/programs.js'
-import { spawnSync } from 'node:child_process'
 import { obtainFreshReportBase } from '@harness/workflow/tools/pr-report/pr-report-engine.js'
 import { buildReport } from '@harness/workflow/tools/pr-report/pr-report-engine.js'
 import { runReportForOpenPr } from '@harness/workflow/tools/pr-report/pr-report-engine.js'
 import type { AgentVendor } from '../../dispatch/dispatch.js'
 import { terminateLaunchedChildOnShutdown as realTerminateLaunchedChildOnShutdown } from '../../dispatch/dispatch.js'
-import type { LoopDeps } from './driver-deps.js'
-import { dispatchRole as realDispatchRole } from '../../dispatch/dispatch.js'
-import { resolveHead } from './gate-reading.js'
-import { resolveParentBranch } from './gate-reading.js'
-import { reviewPolicyForLoop } from './developer-dispatch.js'
-import { fetchCiConclusion } from './gate-reading.js'
-import { fetchFailingCheckRuns } from './gate-reading.js'
-import { fetchFailedCheckWorkflowRunIds } from './gate-reading.js'
-import { rerunFailedWorkflowJobs } from './gate-reading.js'
-import { readJobLogTail } from '../../run-control/pr-facts.js'
-import { fetchRulings } from './developer-dispatch.js'
-import { fetchRulingText } from './developer-dispatch.js'
-import { fetchNewestRulingOrdinal } from './developer-dispatch.js'
-import { fetchNewestRulingAuthor } from './developer-dispatch.js'
-import { fetchNewestIssueRulingOrdinal } from './developer-dispatch.js'
-import { fetchIssueRulings } from './developer-dispatch.js'
-import { fetchIssueRulingsAfterBrief } from './developer-dispatch.js'
-import { fetchNewestIssueRulingAuthor } from './developer-dispatch.js'
-import { fetchFrozenBrief } from './developer-dispatch.js'
-import { resolveIssueObjectives } from './developer-dispatch.js'
-import { fetchSourceRevision } from './developer-dispatch.js'
-import { developerBranchFor } from './developer-dispatch.js'
-import { checkTaskDispatchReadiness } from './developer-dispatch.js'
-import { findOpenPrForBranch } from './developer-dispatch.js'
-import { fetchIssueStart, fetchIssueTitle } from './developer-dispatch.js'
-import { createTaskWorktree } from './developer-dispatch.js'
-import { createTaskWorktreeFromRemote } from './developer-dispatch.js'
-import { readResumeRecord as realReadResumeRecord } from '../../dispatch/dispatch.js'
-import { runtimeDir } from './reviewer-dispatch.js'
-import { resolveVinayaLogAppendPath } from '@harness/workflow/integration/log/log-sink-factory.js'
-import { defaultRepoRoot } from './git-defaults.js'
-import { defaultGitRevParseOriginMain } from './git-defaults.js'
-import { defaultGitIsAncestor } from './git-defaults.js'
-import { defaultGitMergeBase } from './git-defaults.js'
-import { defaultGitFetch } from './git-defaults.js'
-import { defaultGitDiffShortstat } from './git-defaults.js'
-import { defaultGitUnifiedDiff } from './git-defaults.js'
-import { resolveTrustAnchorSecurityScanCommand } from './security-scan-command.js'
-import { loadTrustAnchorConfig } from '@harness/workflow/integration/config/compose.js'
-import { defaultGitChangedPaths } from './git-defaults.js'
-import { defaultRunSecurityScanSubprocess } from './git-defaults.js'
-import { defaultResolveTaskSurface } from './git-defaults.js'
-import { resolveRoleDoctrineText } from '@harness/workflow/integration/roles/plan.js'
-import { resolveDeveloperDoctrineText } from './developer-dispatch.js'
-import { fetchLoopHistory } from './journal-history.js'
-import { readWorktreeHead } from './gate-reading.js'
-import { readUnpushedWorkDetail } from './unpushed-work.js'
-import { defaultReadWorktreeBranch } from './git-defaults.js'
-import { defaultGitWorktreeChangedPaths } from './git-defaults.js'
-import { defaultReadDefaultBranchTip } from './git-defaults.js'
-import { defaultReadMergedDefaultCommit } from './git-defaults.js'
-import { defaultClassifyAgainstDefaultTip } from './git-defaults.js'
-import { defaultRebaseOntoDefaultTip } from './git-defaults.js'
-import { defaultMergeDefaultTip } from './git-defaults.js'
-import { defaultRestoreWorktreeHead } from './git-defaults.js'
-import { defaultPushTaskBranchWithLease } from './developer-defaults.js'
-import { defaultGitWorktreeDiffText } from './git-defaults.js'
-import { defaultBuildVendoredCliIfMissing } from './developer-defaults.js'
-import { defaultInstallWorktreeDependencies } from './developer-defaults.js'
-import { defaultCommitWorktree } from './developer-defaults.js'
-import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
-import { defaultPushTaskBranch } from './developer-defaults.js'
-import { defaultOpenTaskPullRequest } from './developer-defaults.js'
-import { defaultStartDevTools } from './developer-defaults.js'
-import { defaultUpdatePrBody } from './developer-defaults.js'
-import { defaultRefreshPrEvidence } from './developer-defaults.js'
-import { defaultReadPrView } from './developer-defaults.js'
-import { defaultRunWorktreeChecks } from './developer-defaults.js'
-import { runRealLiveCommand } from './live-check.js'
-import { vendorSignedIn } from './live-check.js'
-import { LIVE_RUN_TIMEOUT_MS } from './live-check.js'
-import { prepareRealLiveCheckout } from './live-check.js'
-import { fetchDeveloperStop } from './developer-dispatch.js'
-import { fetchMergeableState } from './gate-reading.js'
-import { fetchConflictingFiles } from './gate-reading.js'
-import { gitCommitsTouchingDriverPaths } from './gate-reading.js'
-import { defaultSweepTasksAtStart } from './driver-helpers.js'
-import { postMarkedComment } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
-import { postPauseComment } from './pause-resume.js'
-import { postIssuePauseComment } from './pause-resume.js'
-import { publishRound } from './publication.js'
-import { upsertDeferredFindingsIssue } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
-import { fetchPrBody } from './developer-dispatch.js'
-import { defaultPatchIdOf } from './git-defaults.js'
 
 /**
  * O1/O3: `assessRound`'s own `'confidence'` pause (the process package, out
@@ -159,31 +69,6 @@ export function deriveVerdictPauseDetail(
   return undefined
 }
 
-export async function defaultReadRateLimitReset(): Promise<number | null> {
-  try {
-    const out = await gh([
-      'api',
-      'rate_limit',
-      '--jq',
-      '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max'
-    ])
-    const reset = Number(out.trim())
-    return Number.isFinite(reset) && reset > 0 ? reset : null
-  } catch {
-    return null
-  }
-}
-
-/** One `gh api rate_limit` read (it spends no limit): any answer, even a refusal, means GitHub is reachable. */
-export async function defaultIsGitHubReachable(): Promise<boolean> {
-  try {
-    await gh(['api', 'rate_limit', '--jq', '.rate.limit'])
-    return true
-  } catch (err) {
-    return !isGitHubConnectionFailure(err)
-  }
-}
-
 export function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -223,27 +108,6 @@ export function gatePollLimits(): { gatePollMaxAttempts: number; gatePollInterva
     gatePollMaxAttempts: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_GATE_POLL_MAX_ATTEMPTS', 120),
     gatePollIntervalMs: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_GATE_POLL_INTERVAL_MS', 15_000)
   }
-}
-
-/** O7: `git pull --ff-only origin main` — the exact update `checkStaleDriver` re-execs from. `--ff-only` refuses rather than fabricating a merge commit on a base this driver never touches directly. */
-export function defaultPullDefaultBranch(): { ok: true } | { ok: false; reason: string } {
-  try {
-    execFileSync('git', ['pull', '--ff-only', 'origin', 'main'], { stdio: ['ignore', 'ignore', 'pipe'] })
-    return { ok: true }
-  } catch (err) {
-    const stderr = err && typeof err === 'object' && 'stderr' in err ? String((err as { stderr: unknown }).stderr) : ''
-    return { ok: false, reason: stderr.trim() || (err instanceof Error ? err.message : String(err)) }
-  }
-}
-
-/** O7: `process.argv[0]`/`[1]` are the interpreter and entry script this process itself was started with — re-spawning them with a fresh `args` tail reattaches under the exact same runtime, whether that's `bun apps/cli/src/index.ts` from source or a bundled `vinaya` binary. `stdio: 'inherit'` so the reattached run's own output reaches whatever terminal/log is watching this one. */
-export function defaultReexecSelf(args: string[]): number | null {
-  // A relaunch of a command a program replaced starts that program; any other starts the command line.
-  const program = programForWords(args)
-  const argv = program === null ? [cliEntryPath(), ...args] : [programFile(program.name), ...program.args]
-  const result = spawnSync(process.argv[0] as string, argv, { stdio: 'inherit' })
-  if (result.error) return null
-  return result.status ?? 1
 }
 
 /**
@@ -318,133 +182,11 @@ export async function defaultRunEvidenceReport(
  */
 export const IN_FLIGHT_SHUTDOWN_ROLES = ['developer', 'code-reviewer', 'security'] as const
 
-/** Shared by `LoopDeps.terminateInFlightLaunchesOnShutdown`'s own default AND `cancelPausedTask`'s (O3) — the identical role loop, never a second copy that could drift from it. */
+/** `cancelPausedTask`'s shutdown of every in-flight launch: one role loop over `IN_FLIGHT_SHUTDOWN_ROLES`. */
 export function defaultTerminateInFlightLaunchesOnShutdown(
   task: number,
   agent: AgentVendor,
   repo: { owner: string; repo: string } | null
 ): void {
   for (const role of IN_FLIGHT_SHUTDOWN_ROLES) realTerminateLaunchedChildOnShutdown(role, agent, repo, task)
-}
-
-export function defaultDeps(): LoopDeps {
-  return {
-    dispatchRole: realDispatchRole,
-    resolveHead,
-    resolveParentBranch,
-    reviewPolicy: reviewPolicyForLoop,
-    fetchCiConclusion,
-    fetchFailingCheckRuns,
-    fetchFailedCheckWorkflowRunIds,
-    rerunFailedWorkflowJobs,
-    readFailedCheckLogTail: (jobId) => readJobLogTail(jobId),
-    fetchRulings,
-    fetchRulingText,
-    fetchNewestRulingOrdinal,
-    fetchNewestRulingAuthor,
-    fetchNewestIssueRulingOrdinal,
-    fetchIssueRulings,
-    fetchIssueRulingsAfterBrief,
-    fetchNewestIssueRulingAuthor,
-    fetchFrozenBrief,
-    resolveIssueObjectives,
-    fetchSourceRevision,
-    developerBranchFor: (n, fetchTitle, fetchLabels) => developerBranchFor(n, fetchTitle, fetchLabels),
-    // `VINAYA_DEV_REVIEW_LOOP_FAKE_DISPATCH_READINESS=1` exists only so a
-    // real subprocess test (`dev-review-loop.test.ts`'s own fixtures, which
-    // carry no real forge identity by design — VINAYA_REPO deleted, the fake
-    // `git` binary answers no remote) can skip the real forge-dependent
-    // shell-out `checkTaskDispatchReadiness` makes, the same "test env
-    // escape hatch, unset in every real invocation" posture
-    // `gatePollEnvOverride` already uses above. An in-process test
-    // (`dev-review-loop-harness.ts`'s own `makeInProcessDeps`) overrides
-    // this whole field directly instead and never needs the env var.
-    checkTaskDispatchReadiness:
-      process.env.VINAYA_DEV_REVIEW_LOOP_FAKE_DISPATCH_READINESS === '1'
-        ? (_branch) => ({
-            ready: true,
-            output: 'VINAYA_DEV_REVIEW_LOOP_FAKE_DISPATCH_READINESS=1 — skipped for a test fixture'
-          })
-        : checkTaskDispatchReadiness,
-    findOpenPrForBranch,
-    fetchIssueTitle,
-    fetchIssueStart,
-    createTaskWorktree,
-    createTaskWorktreeFromRemote,
-    readResumeRecord: (task, agent, repo) => realReadResumeRecord('developer', agent, repo, task),
-    runtimeDir,
-    resolveLogAppendPath: resolveVinayaLogAppendPath,
-    repoRoot: defaultRepoRoot,
-    gitRevParseOriginMain: defaultGitRevParseOriginMain,
-    gitIsAncestor: defaultGitIsAncestor,
-    gitMergeBase: defaultGitMergeBase,
-    gitFetch: defaultGitFetch,
-    gitDiffShortstat: defaultGitDiffShortstat,
-    gitUnifiedDiff: defaultGitUnifiedDiff,
-    resolveSecurityScanCommand: () => resolveTrustAnchorSecurityScanCommand(loadTrustAnchorConfig),
-    gitChangedPaths: defaultGitChangedPaths,
-    runSecurityScanSubprocess: defaultRunSecurityScanSubprocess,
-    resolveTaskSurface: defaultResolveTaskSurface,
-    resolveReviewerDoctrine: resolveRoleDoctrineText,
-    resolveDeveloperDoctrine: resolveDeveloperDoctrineText,
-    fetchLoopHistory,
-    sleep: defaultSleep,
-    now: () => Date.now(),
-    readRateLimitReset: defaultReadRateLimitReset,
-    isGitHubReachable: defaultIsGitHubReachable,
-    // O3: env-overridable the same way the gate poll
-    // budget already is (`gatePollEnvOverride`'s own doc comment) — a real
-    // subprocess test exercising the PR-poll timeout path needs this in
-    // test time, not the ~30 real minutes the production budget takes.
-    // Unset in every real invocation, so production behavior is unchanged.
-    prPollMaxAttempts: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_PR_POLL_MAX_ATTEMPTS', 120),
-    prPollIntervalMs: gatePollEnvOverride('VINAYA_DEV_REVIEW_LOOP_PR_POLL_INTERVAL_MS', 15_000),
-    ...gatePollLimits(),
-    readWorktreeHead,
-    readUnpushedWorkDetail,
-    readWorktreeBranch: defaultReadWorktreeBranch,
-    gitWorktreeChangedPaths: defaultGitWorktreeChangedPaths,
-    readDefaultBranchTip: defaultReadDefaultBranchTip,
-    readMergedDefaultCommit: defaultReadMergedDefaultCommit,
-    classifyAgainstDefaultTip: defaultClassifyAgainstDefaultTip,
-    rebaseOntoDefaultTip: defaultRebaseOntoDefaultTip,
-    mergeDefaultTip: defaultMergeDefaultTip,
-    restoreWorktreeHead: defaultRestoreWorktreeHead,
-    pushTaskBranchWithLease: defaultPushTaskBranchWithLease,
-    gitWorktreeDiffText: defaultGitWorktreeDiffText,
-    buildVendoredCliIfMissing: defaultBuildVendoredCliIfMissing,
-    installWorktreeDependencies: defaultInstallWorktreeDependencies,
-    commitWorktree: defaultCommitWorktree,
-    validatePrBodyForCreate,
-    pushTaskBranch: defaultPushTaskBranch,
-    openTaskPullRequest: defaultOpenTaskPullRequest,
-    startDevTools: defaultStartDevTools,
-    updatePrBody: defaultUpdatePrBody,
-    refreshPrEvidence: defaultRefreshPrEvidence,
-    readPrView: defaultReadPrView,
-    runWorktreeChecks: defaultRunWorktreeChecks,
-    runLiveCommand: runRealLiveCommand,
-    liveVendorSignedIn: (vendor) => vendorSignedIn(vendor),
-    liveRunTimeoutMs: LIVE_RUN_TIMEOUT_MS,
-    prepareLiveCheckout: (repoRoot, head) => prepareRealLiveCheckout(repoRoot, head),
-    fetchDeveloperStop,
-    fetchMergeableState,
-    fetchConflictingFiles,
-    gitCommitsTouchingDriverPaths,
-    pullDefaultBranch: defaultPullDefaultBranch,
-    reexecSelf: defaultReexecSelf,
-    exitProcess: (code) => process.exit(code),
-    runEvidenceReport: defaultRunEvidenceReport,
-    terminateInFlightLaunchesOnShutdown: defaultTerminateInFlightLaunchesOnShutdown,
-    sweepTasksAtStart: defaultSweepTasksAtStart,
-    // issue-709, O2: the real forge-write operations — unchanged for a real
-    // run; a test injects fakes that record to its own in-memory world.
-    postMarkedComment,
-    postPauseComment,
-    postIssuePauseComment,
-    publishRound,
-    writeDeferredFindingsIssue: upsertDeferredFindingsIssue,
-    fetchPrBody,
-    patchIdOf: defaultPatchIdOf
-  }
 }

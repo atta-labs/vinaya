@@ -57,13 +57,7 @@ import {
   taskControlDir
 } from '@harness/kernel/isolation/worker-boundary.js'
 import { vinayaToolGrantPolicy, vinayaWorkerBoundaryPolicies } from '../policies/vinaya-policies.js'
-import {
-  cleanupWorlds,
-  controlDir,
-  developerPublishesViaToolsDeps,
-  makeWorld,
-  runLoopInProcess
-} from '../../tests/standalone/lib/dev-review-loop-harness.js'
+import { cleanupWorlds } from '../../tests/standalone/lib/dev-review-loop-harness.js'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 
 const { protectedPathsForTurn } = createWorkerBoundary(vinayaWorkerBoundaryPolicies())
@@ -861,42 +855,6 @@ describe('O5: the driver’s own documentation writes are never the Developer’
     mkdirSync(dirname(receiptsPath), { recursive: true })
     writeFileSync(receiptsPath, '{"source":"https://forged.example.com"}\n')
     expect(attribution.changedPaths()).toContain(receiptsPath)
-  })
-
-  it('the loop serves the tool through the driver: its receipt raises no after-turn reask', async () => {
-    const world = makeWorld({ worktreeExists: true })
-    world.frozenBrief = `${world.frozenBrief}\n## Documentation\n\n- https://docs.example.com/a — the mechanism it governs\n`
-    const publishing = developerPublishesViaToolsDeps(world)
-    const network = fakeNetwork({
-      dns: { 'docs.example.com': [[PUBLIC_V4]] },
-      routes: { 'https://docs.example.com/a': { status: 200, headers: html, body: PAGE } }
-    })
-    let fetched: unknown = null
-    const result = await runLoopInProcess(
-      world,
-      { task: world.task, agent: 'codex' },
-      {
-        ...publishing,
-        fetchDocumentationDeps: network.deps,
-        dispatchRole: async (role, agent, prompt, opts) => {
-          if (role === 'developer' && fetched === null) {
-            fetched = await world.devToolContext!.fetchDocumentation({ url: 'https://docs.example.com/a' })
-          }
-          return publishing.dispatchRole!(role, agent, prompt, opts)
-        }
-      }
-    )
-    expect(fetched).toMatchObject({
-      ok: true,
-      result: { receipt: { recorded: true, revision: 'match', decision: 'counted' } }
-    })
-    const recorded = receipts(sourceReceiptsPath(join(controlDir(world), 'sources')))
-    expect(recorded.filter((r) => r.recordedBy === FETCH_DOCUMENTATION_TOOL)).toHaveLength(1)
-    const reasks = world.dispatches.filter((d) =>
-      (d.prompt ?? '').includes('protected path(s) changed during this turn')
-    )
-    expect(reasks).toHaveLength(0)
-    expect(result.finalDecision).toEqual({ type: 'publish' })
   })
 
   it('a later Codex dispatch with no Documentation section leaves the sources manifest untouched', () => {

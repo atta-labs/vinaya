@@ -293,7 +293,7 @@ export function buildReviewerCandidate(root: string, task: number, round: number
  * (nothing else has been built for this round yet at this point in the
  * caller's own flow) rather than left on disk for a later round to trip
  * over. `readHead` is a parameter, not this module's own import of
- * `readWorktreeHead`, so `dev-review-loop.ts` keeps threading its own
+ * `readWorktreeHead`, so the driver keeps threading its own
  * already-tested `d.readWorktreeHead` injection point through here, and
  * this function is directly unit-testable with a fake that answers
  * differently across its two calls.
@@ -322,7 +322,7 @@ export function buildVerifiedReviewerCandidate(
  * head against its base, and the prior round's findings (rendered verdict
  * text, or an explicit "no prior round" note) — so a dispatched reviewer that
  * holds no `gh` command and no forge credential (O2) can still read what it
- * judges. All four are plain strings the caller (`dev-review-loop.ts`) has
+ * judges. All four are plain strings the caller (the driver) has
  * already resolved; this module only places them on disk.
  */
 export type ReviewerCandidateInputs = {

@@ -20,7 +20,6 @@ import {
   defaultControlStoreDeps,
   readLiveProcessStart,
   TaskLockTimeoutError,
-  mkdirNoSymlinks,
   appendTransition,
   attemptEpochClaim,
   consumeResolutionOnce,
@@ -226,7 +225,7 @@ describe('writeLoopState / readLoopState (control-store-v1 task 4, O1)', () => {
     // and from torn JSON (something readable but unparseable). Before the
     // fix, `readIfExists` rethrew this raw and `readLoopState` had no catch
     // of its own, so it escaped every caller — `recoverLoopState` in
-    // `dev-review-loop.ts` included, before that function's own try block
+    // the driver included, before that function's own try block
     // even starts — reproducing round 1's "escapes uncaught instead of a
     // decided pause" failure class through a different trigger.
     const path = join(dir, '554', 'control', 'loop-state.json')

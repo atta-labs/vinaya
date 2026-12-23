@@ -1,13 +1,10 @@
 /**
- * `dev-review-loop`'s reviewer-dispatch-and-verdict concern — the reviewer's
+ * The reviewer-dispatch-and-verdict concern — the reviewer's
  * own prompt, the held-verdict outbox, and turning a reviewer's accepted
  * structured ReviewResult (`review-result.ts`) into a rendered verdict via
  * `buildVerdictFromReview` (which calls `@attalabs/process-vinaya`'s pure
  * evaluator through `deriveCodeReviewVerdict`/`deriveSecurityVerdict` —
  * which severities block is repository policy, never a literal here).
- * Moved out of `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts` verbatim;
- * `dev-review-loop.ts` stays the composition root, re-exporting every name
- * below under the same path it always had.
  */
 
 import type { VerdictObservation } from '@harness/workflow/tools/dev-review-policy/types'
@@ -455,11 +452,6 @@ export function joinReviewerPromptPieces(pieces: readonly ReviewerPromptPiece[])
  */
 export function driverAuthoredPromptText(pieces: readonly ReviewerPromptPiece[]): string {
   return pieces.flatMap((piece) => ('driver' in piece ? [piece.driver] : [])).join('\n')
-}
-
-/** Facts only — no developer-authored text, no PR-body prose (Traps to avoid). */
-export function renderReviewerPrompt(facts: ReviewerPromptFacts): string {
-  return joinReviewerPromptPieces(buildReviewerPromptPieces(facts))
 }
 
 /**
@@ -1379,7 +1371,7 @@ export function renderReviewerDispatchPrompt(
   const lint = lintReviewerPrompt(driverAuthoredPromptText(pieces))
   if (lint.length > 0) {
     throw new Error(
-      `devReviewLoop: renderReviewerPrompt's own fixed text carries banned framing: ${lint.join('; ')} — fix the renderer, never the lint.`
+      `the reviewer prompt's own fixed text carries banned framing:${lint.join('; ')} — fix the renderer, never the lint.`
     )
   }
   const roleLine =

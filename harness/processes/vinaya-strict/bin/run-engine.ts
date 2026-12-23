@@ -1828,7 +1828,7 @@ export interface EngineRunOptions {
   sweepTasks?: (task: number, runtimeDir: string, log: (line: string, mark: 'done' | 'failed') => void) => Promise<void>
 }
 
-/** The live start-of-run sweep: the standalone loop's own `sweepModernTasksAsync`, over this run's runtime directory with its own task excluded. */
+/** The live start-of-run sweep: `sweepModernTasksAsync`, over this run's runtime directory with its own task excluded. */
 export async function liveSweepTasks(
   task: number,
   runtimeDir: string,
@@ -2194,7 +2194,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           stopWatching.abort()
         })
 
-  // A pull request any step finds is the run's from then on: its later Log events name it, as standalone's do.
+  // A pull request any step finds is the run's from then on: its later Log events name it.
   const notePullRequest = (pr: number): void => {
     prNumber = pr
     process.env.VINAYA_PR = String(pr)

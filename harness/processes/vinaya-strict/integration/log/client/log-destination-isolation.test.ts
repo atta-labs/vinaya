@@ -191,7 +191,6 @@ const MOVED_TESTS = [
   'harness/processes/vinaya-strict/integration/conformance/live-matrix/role-grants-live.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/adapter-contract.test.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/adapter-contract.ts',
-  'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-current-loop-adapter.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-log-parity.test.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/process-fixture-coverage.test.ts',
@@ -246,7 +245,6 @@ const MOVED_TESTS = [
   'harness/processes/vinaya-strict/loops/dev-review/dispatch/usage-observation.test.ts',
   'harness/processes/vinaya-strict/loops/dev-review/reconcile-launch.test.ts',
   'harness/processes/vinaya-strict/loops/dev-review/standalone/after-turn-attribution.test.ts',
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts',
   'harness/processes/vinaya-strict/retrospecting/bin/archive.test.ts',
   'harness/processes/vinaya-strict/tools/follow-view.test.ts',
   'harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.test.ts',
@@ -1108,8 +1106,8 @@ function movedOutOfRepositoryBefore(index: number, source: ScannedSource, repoRo
 /**
  * Was this call made inside a callback handed to a wrapper in this same file
  * whose own body moves the process out of the repository? That is how
- * `lib/dev-review-loop-harness.ts` drives the loop:
- * `withWorldEnv(world, () => devReviewLoop(…))`, and the `process.chdir` into
+ * `lib/dev-review-loop-harness.ts` drives an Engine entry point:
+ * `withWorldEnv(world, () => cancelPausedTask(…))`, and the `process.chdir` into
  * that world's own scratch root lives in `withWorldEnv`, not in any block that
  * lexically encloses the call.
  *
@@ -1229,7 +1227,6 @@ const IN_PROCESS_SITE = 'calls a Vinaya Log producer in this process without mov
 const SINK_PRODUCERS = ['log', 'drainLogSink', 'createLogSink'] as const
 const BOUNDARY_PRODUCERS = [
   'dispatchRole',
-  'devReviewLoop',
   'cancelPausedTask',
   'assessRound',
   'runChecks',
@@ -1259,6 +1256,7 @@ const BOUNDARIES_NAMED_IN_PROSE: Record<string, readonly string[]> = {
   'task-tools': ['createTaskCancelHandler', 'createTaskResumeHandler'],
   broker: ['requestEffect', 'authenticateWorkerInvocation', 'authenticateOperatorInvocation'],
   'pause-resume': ['log'],
+  'driver-lifecycle': ['log'],
   // Builds the version 2 flow's events; the Engine runner's sink (`log`) writes them.
   'flow-v2-events': ['log']
 }
@@ -1326,7 +1324,7 @@ function callIsHandedALogDependency(code: string, index: number, producerNames: 
   if (open === -1) return false
   let args = callArguments(code, open)
   // The ordinary idiom builds the deps object first: `const deps = { log: spy }`
-  // then `await devReviewLoop(input, deps)`. Reading only the literal argument
+  // then `await cancelPausedTask(input, deps)`. Reading only the literal argument
   // list would report that as an offender though it writes nowhere real, leaving
   // inlining the object or a grandfather entry as the only ways out. An identifier argument is resolved to its own binding.
   if (!/\b(?:log|record|command)\s*:/.test(args)) {
@@ -1660,9 +1658,9 @@ describe("no test reads this repository's own log destination", () => {
 
   it('a deps object built before the call still counts as that call’s own log dependency', () => {
     const sample = `
-      import { devReviewLoop } from '../../../loops/dev-review/standalone/dev-review-loop.js'
+      import { cancelPausedTask } from '../../../loops/dev-review/run-control/cancel.js'
       const deps = { log: spy }
-      await devReviewLoop(input, deps)
+      await cancelPausedTask(input, deps)
       ${A_DEFAULT_READ}
     `
     expect(inProcessSites(sample)).toEqual([])
@@ -1694,8 +1692,8 @@ describe("no test reads this repository's own log destination", () => {
 
   it('…and so is a boundary producer driven with no log dependency of the caller’s own', () => {
     const sample = `
-      import { devReviewLoop } from '../../../loops/dev-review/standalone/dev-review-loop.js'
-      await devReviewLoop(input, { fetchPrBody: () => 'x' })
+      import { cancelPausedTask } from '../../../loops/dev-review/run-control/cancel.js'
+      await cancelPausedTask(input, { fetchPrBody: () => 'x' })
       ${A_DEFAULT_READ}
     `
     expect(inProcessSites(sample)).toHaveLength(1)
@@ -1704,8 +1702,8 @@ describe("no test reads this repository's own log destination", () => {
   it('…and so is one whose only log dependency is the module producer itself, or a key nested in an unrelated object', () => {
     for (const deps of ['{ log: log }', "{ checks: { log: 'x' } }"]) {
       const sample = `
-        import { devReviewLoop, log } from '../../../loops/dev-review/standalone/dev-review-loop.js'
-        await devReviewLoop(input, ${deps})
+        import { cancelPausedTask, log } from '../../../loops/dev-review/run-control/cancel.js'
+        await cancelPausedTask(input, ${deps})
         ${A_DEFAULT_READ}
       `
       expect(inProcessSites(sample), deps).toHaveLength(1)

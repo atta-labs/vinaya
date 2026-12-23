@@ -115,7 +115,7 @@ function tryCreateLock(lockPath: string, token: string): boolean {
  * Cross-process mutual exclusion for the read-then-truncate below — two OS
  * processes, each running their own
  * `log-sink.ts` instance against the SAME `<owner>-<repo>/<task>.ndjson`
- * queue file (`dev-review-loop.ts` runs the reviewer and security roles
+ * queue file (the driver runs the reviewer and security roles
  * inside one `Promise.all`, each with its own `vinaya` invocations), can
  * otherwise both read the queue, both POST, and both truncate — one
  * process's `writeFileSync(path, tail)` silently discarding a line the

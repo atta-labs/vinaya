@@ -151,28 +151,10 @@ const inventory: Inventory = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8'))
  * shared function a test may call without running the loop.
  */
 const LOOP_ENTRY_POINTS: Readonly<Record<string, readonly string[]>> = {
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts': [
-    'devReviewLoop',
-    'devReviewLoopCommand'
-  ],
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts': ['*'],
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-watch.ts': ['runDriverLoop'],
   'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop-harness.ts': [
     'runLoopInProcess',
     'runDriverLoopInProcess',
     'makeInProcessDeps'
-  ],
-  'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-test-support.ts': [
-    'runDevReviewLoopArgs',
-    'runLoop',
-    'runResume',
-    'runCancel',
-    'runLoopNoPauseCommentRetry',
-    'runLoopWithRepo'
-  ],
-  'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-current-loop-adapter.ts': [
-    'SCENARIO_DRIVERS',
-    'runStandaloneScenario'
   ]
 }
 /** A test that spawns the loop's own command runs it, whatever it imports. */
@@ -274,22 +256,15 @@ function tsFilesIn(relDir: string): string[] {
     .map((e) => `${relDir}/${e.name}`)
 }
 
-function existing(rel: string): string[] {
-  return existsSync(join(REPO_ROOT, rel)) ? [rel] : []
-}
-
 const isTestFile = (p: string) => p.endsWith('.test.ts')
 
 /** Every `.ts` file that belongs to the standalone loop, by location. */
 function discoverLoopSurface(): { implementation: string[]; tests: string[]; other: string[] } {
   const sourceSide = [
-    ...existing('harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts'),
-    ...existing('harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts'),
     ...tsFilesIn('harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop'),
     ...tsFilesIn('harness/processes/vinaya-strict/tools/dev-review-policy')
   ]
   const testSide = [
-    ...existing('harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts'),
     ...tsFilesIn('harness/processes/vinaya-strict/tests/standalone/lib').filter((p) =>
       p.slice('harness/processes/vinaya-strict/tests/standalone/lib/'.length).startsWith('dev-review-loop')
     ),
@@ -483,11 +458,11 @@ const unmapped = unmappedPaths(inventory, [...implementation, ...tests])
 const unresolved = unresolvedPaths(inventory, (rel) => existsSync(join(REPO_ROOT, rel)))
 
 describe('standalone dev-review loop invariant map (O1: every module and test mapped or excluded)', () => {
-  it('the baseline without the retired barrel is 14 implementation modules and 26 test files', () => {
-    expect(new Set(inventory.baseline.implementationModules).size).toBe(14)
-    expect(inventory.baseline.implementationModules.length).toBe(14)
-    expect(new Set(inventory.baseline.testFiles).size).toBe(26)
-    expect(inventory.baseline.testFiles.length).toBe(26)
+  it('the baseline is the 12 implementation modules and 11 test files that remain after the original loop was deleted', () => {
+    expect(new Set(inventory.baseline.implementationModules).size).toBe(12)
+    expect(inventory.baseline.implementationModules.length).toBe(12)
+    expect(new Set(inventory.baseline.testFiles).size).toBe(11)
+    expect(inventory.baseline.testFiles.length).toBe(11)
   })
 
   it('the discovered surface is exactly the baseline plus the paths recorded as added since it', () => {
@@ -644,8 +619,8 @@ describe('standalone dev-review loop invariant map (O3: every behavior classifie
     )
   })
 
-  it('the two retired entries are no longer product guarantees, and each records what it was and why it stopped', () => {
-    expect(inventory.invariants.filter((i) => i.retired !== undefined).map((i) => i.id)).toEqual(['INV-098', 'INV-107'])
+  it('the retired entry is no longer product guarantees, and each records what it was and why it stopped', () => {
+    expect(inventory.invariants.filter((i) => i.retired !== undefined).map((i) => i.id)).toEqual(['INV-107'])
     expect(retiredEntryProblems(inventory)).toEqual([])
   })
 

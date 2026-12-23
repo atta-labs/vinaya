@@ -1,14 +1,11 @@
 /**
- * `dev-review-loop`'s gate-reading concern — every forge/git read about a head's mechanical readiness:
+ * The gate-reading concern — every forge/git read about a head's mechanical readiness:
  * mechanical CI conclusion, mergeability (and the conflict prompt that names
- * a conflict's files), the premise re-check at the head, base-head
- * staleness, and a developer's own worktree head — shared by the standalone
- * loop and the Engine Flow's forge-gate steps, each passing its own values
- * explicitly. Reads only, save one forge write: rerunning a
+ * a conflict's files), the premise re-check at the head, and a
+ * developer's own worktree head — read by the Engine Flow's
+ * forge-gate steps, each passing its own values explicitly. Reads only, save one forge write: rerunning a
  * failed workflow run's failed jobs (`rerunFailedWorkflowJobs`), made beside
- * the check-run reader that names the run — moved out of `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts`
- * verbatim; `dev-review-loop.ts` stays the composition root, re-exporting
- * every name below under the same path it always had.
+ * the check-run reader that names the run.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -30,7 +27,7 @@ import { loadTrustAnchorConfig } from '@harness/workflow/integration/config/comp
 import { pollUntil } from './round-assess.js'
 import { clearGitReadMemo, runGit } from '../../v2/git-read-memo.js'
 
-/** Env-overridable, same idiom `dev-review-loop.ts`'s own `gatePollEnvOverride` uses — a fixture needs sub-millisecond backoff, real usage needs real spacing between retries. */
+/** Env-overridable, same idiom the driver's own `gatePollEnvOverride` uses — a fixture needs sub-millisecond backoff, real usage needs real spacing between retries. */
 function shEnvOverride(name: string, fallback: number): number {
   const raw = process.env[name]
   if (!raw) return fallback
@@ -669,7 +666,7 @@ export async function pollMergeableState(
     d.gatePollMaxAttempts,
     d.gatePollIntervalMs,
     d.sleep,
-    () => `devReviewLoop: mergeability for PR #${prNumber} never resolved off UNKNOWN within the poll budget.`
+    () => `mergeability for PR #${prNumber} never resolved off UNKNOWN within the poll budget.`
   ).catch(() => 'CONFLICTING' as const)
 }
 
@@ -677,7 +674,7 @@ export async function pollMergeableState(
  * issue-711 O4: the forge's own three-value pull-request state (`gh pr view
  * --json state`) — `OPEN` covers every in-progress state a pause can be
  * watched through; `MERGED`/`CLOSED` are the two forge-side terminal facts
- * `runDriverLoop`'s own watch loop polls for (`driver-watch.ts`), alongside
+ * a watch of a published pull request polls for, alongside
  * a `--cancel` resolution, to decide the driver has genuinely ended rather
  * than merely paused. Never a re-derivation of `MergeableState`, above — a
  * mergeable head can still belong to an open, unpublished pull request.
@@ -833,260 +830,6 @@ export function checkPremiseAtHead(
     return null
   }
   return reassertPrBodyPremise(body)
-}
-
-// --- base-head staleness ------------------------------------------------
-
-/**
- * O8: any commit touching one of these paths between the loop's recorded
- * start-of-loop base head and a freshly re-read base head means the base
- * moved past THIS driver's own code (or the policy it calls, or the
- * review-post rendering it shares) — a live loop must never keep judging
- * rounds against a gate that has since changed underneath it. Exported so
- * both the driver and its tests share the exact same list.
- */
-export const DRIVER_OWNED_PATHS = [
-  'harness/kernel/gates/checks/anchored-region.ts',
-  'harness/kernel/gates/checks/entry-point.ts',
-  'harness/kernel/gates/checks/markdown-table.ts',
-  'harness/kernel/gates/checks/workspace-escape.test.ts',
-  'harness/kernel/gates/checks/workspace-escape.ts',
-  'harness/kernel/gates/ring0-hooks/pre-push/dead-branch-push-guard.test.ts',
-  'harness/kernel/gates/ring0-hooks/pre-push/dead-branch-push-guard.ts',
-  'harness/kernel/adapters/agents/claude-code/claude-code-transcript.ts',
-  'harness/kernel/adapters/agents/claude-code/metering-io-guard.test.ts',
-  'harness/kernel/adapters/agents/claude-code/metering-io-guard.ts',
-  'harness/kernel/connectors/checkpoint/control-store/execution-round.test.ts',
-  'harness/kernel/connectors/checkpoint/control-store/index.ts',
-  'harness/kernel/connectors/checkpoint/control-store/local-race.test.ts',
-  'harness/kernel/connectors/checkpoint/control-store/local.test.ts',
-  'harness/kernel/connectors/checkpoint/control-store/local.ts',
-  'harness/kernel/connectors/checkpoint/control-store/migration.test.ts',
-  'harness/kernel/connectors/checkpoint/control-store/migration.ts',
-  'harness/kernel/connectors/checkpoint/control-store/outcomes.test.ts',
-  'harness/kernel/connectors/checkpoint/control-store/outcomes.ts',
-  'harness/kernel/connectors/checkpoint/control-store/records.test.ts',
-  'harness/kernel/connectors/checkpoint/control-store/records.ts',
-  'harness/kernel/gates/ring2-audits/dead-branch-push-audit.test.ts',
-  'harness/kernel/gates/ring2-audits/dead-branch-push-audit.ts',
-  'harness/kernel/gates/ring2-audits/direct-main-push.test.ts',
-  'harness/kernel/gates/ring2-audits/direct-main-push.ts',
-  'harness/kernel/gates/ring2-audits/ensure-label.test.ts',
-  'harness/kernel/gates/ring2-audits/ensure-label.ts',
-  'harness/kernel/adapters/tracker/github-issues/issue-assignment.test.ts',
-  'harness/kernel/adapters/tracker/github-issues/issue-assignment.ts',
-  'harness/kernel/gates/ring0-hooks/pre-commit/main-branch-refusal.test.ts',
-  'harness/kernel/gates/ring0-hooks/pre-commit/main-branch-refusal.ts',
-  'harness/kernel/tools/catalog/task-tools.test.ts',
-  'harness/kernel/tools/catalog/task-tools.ts',
-  'harness/kernel/connectors/git/changed-line-ranges.ts',
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts',
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/',
-  'harness/processes/vinaya-strict/loops/dev-review/bin/review-post.ts',
-  'harness/kernel/log/client/narration.test.ts',
-  'harness/kernel/log/client/narration.ts',
-  'harness/kernel/log/client/schema-digest.test.ts',
-  'harness/kernel/log/client/schema-digest.ts',
-  'harness/kernel/log/compat.test.ts',
-  'harness/kernel/log/custom.test.ts',
-  'harness/kernel/log/custom.ts',
-  'harness/kernel/log/envelope.test.ts',
-  'harness/kernel/log/envelope.ts',
-  'harness/kernel/log/fixtures/executions.test.ts',
-  'harness/kernel/log/fixtures/executions.ts',
-  'harness/kernel/log/fixtures/fact-sheets.ts',
-  'harness/kernel/log/fixtures/generator.ts',
-  'harness/kernel/log/process-runner.test.ts',
-  'harness/kernel/log/redact.test.ts',
-  'harness/kernel/log/redact.ts',
-  'harness/kernel/log/schema.test.ts',
-  'harness/kernel/log/schema.ts',
-  'harness/kernel/log/store.test.ts',
-  'harness/kernel/log/store.ts',
-  'harness/kernel/log/sync/cache-contract.ts',
-  'harness/kernel/log/sync/contracts.ts',
-  'harness/kernel/log/sync/engine.test.ts',
-  'harness/kernel/log/sync/engine.ts',
-  'harness/kernel/log/sync/measured.ts',
-  'harness/kernel/log/sync/memory-cache.test.ts',
-  'harness/kernel/log/sync/memory-cache.ts',
-  'harness/kernel/log/sync/normalize.test.ts',
-  'harness/kernel/log/sync/normalize.ts',
-  'harness/kernel/log/sync/row.ts',
-  'harness/kernel/telemetry/questions/catches.test.ts',
-  'harness/kernel/telemetry/questions/catches.ts',
-  'harness/kernel/telemetry/questions/checks.test.ts',
-  'harness/kernel/telemetry/questions/checks.ts',
-  'harness/kernel/telemetry/questions/common.ts',
-  'harness/kernel/telemetry/questions/completion.test.ts',
-  'harness/kernel/telemetry/questions/completion.ts',
-  'harness/kernel/telemetry/questions/convergence.test.ts',
-  'harness/kernel/telemetry/questions/convergence.ts',
-  'harness/kernel/telemetry/questions/coverage.test.ts',
-  'harness/kernel/telemetry/questions/determinism.test.ts',
-  'harness/kernel/telemetry/questions/determinism.ts',
-  'harness/kernel/telemetry/questions/index.test.ts',
-  'harness/kernel/telemetry/questions/index.ts',
-  'harness/kernel/telemetry/questions/judgment.test.ts',
-  'harness/kernel/telemetry/questions/judgment.ts',
-  'harness/kernel/telemetry/questions/labels.ts',
-  'harness/kernel/telemetry/questions/time.ts',
-  'harness/kernel/telemetry/questions/usage-time.test.ts',
-  'harness/kernel/telemetry/questions/usage.ts',
-  'harness/processes/vinaya-strict/checks/baseline-capture.test.ts',
-  'harness/processes/vinaya-strict/checks/baseline-capture.ts',
-  'harness/processes/vinaya-strict/checks/branch-topology-gate.test.ts',
-  'harness/processes/vinaya-strict/checks/branch-topology-gate.ts',
-  'harness/processes/vinaya-strict/checks/coherence-checks.test.ts',
-  'harness/processes/vinaya-strict/checks/coherence-checks.ts',
-  'harness/processes/vinaya-strict/checks/docs/docs-coherence.test.ts',
-  'harness/processes/vinaya-strict/checks/docs/docs-coherence.ts',
-  'harness/processes/vinaya-strict/checks/docs/parse-doc.test.ts',
-  'harness/processes/vinaya-strict/checks/docs/parse-doc.ts',
-  'harness/processes/vinaya-strict/checks/doctrine-no-procedures.test.ts',
-  'harness/processes/vinaya-strict/checks/doctrine-no-procedures.ts',
-  'harness/processes/vinaya-strict/checks/doctrine-portability.test.ts',
-  'harness/processes/vinaya-strict/checks/doctrine-portability.ts',
-  'harness/processes/vinaya-strict/checks/first-push-dispatch-gate.test.ts',
-  'harness/processes/vinaya-strict/checks/first-push-dispatch-gate.ts',
-  'harness/processes/vinaya-strict/checks/gate-audience.test.ts',
-  'harness/processes/vinaya-strict/checks/gate-audience.ts',
-  'harness/processes/vinaya-strict/checks/local-anchor-coverage.test.ts',
-  'harness/processes/vinaya-strict/checks/local-anchor-coverage.ts',
-  'harness/processes/vinaya-strict/checks/manifest-validity.test.ts',
-  'harness/processes/vinaya-strict/checks/manifest-validity.ts',
-  'harness/processes/vinaya-strict/checks/no-binary-sources.test.ts',
-  'harness/processes/vinaya-strict/checks/no-disk-state.test.ts',
-  'harness/processes/vinaya-strict/checks/no-disk-state.ts',
-  'harness/processes/vinaya-strict/checks/registry-checks.test.ts',
-  'harness/processes/vinaya-strict/checks/registry-checks.ts',
-  'harness/processes/vinaya-strict/checks/registry-scaffold.test.ts',
-  'harness/processes/vinaya-strict/checks/registry-scaffold.ts',
-  'harness/processes/vinaya-strict/checks/retired-vocabulary-scan.test.ts',
-  'harness/processes/vinaya-strict/checks/retired-vocabulary.test.ts',
-  'harness/processes/vinaya-strict/checks/retired-vocabulary.ts',
-  'harness/processes/vinaya-strict/checks/status-block.test.ts',
-  'harness/processes/vinaya-strict/checks/status-block.ts',
-  'harness/processes/vinaya-strict/checks/symbol-collisions.test.ts',
-  'harness/processes/vinaya-strict/checks/symbol-collisions.ts',
-  'harness/processes/vinaya-strict/checks/test-plan-gate.test.ts',
-  'harness/processes/vinaya-strict/checks/test-plan-gate.ts',
-  'harness/processes/vinaya-strict/checks/vocabulary-citation.test.ts',
-  'harness/processes/vinaya-strict/checks/vocabulary-citation.ts',
-  'harness/processes/vinaya-strict/integration/gates/checks/markdown-table.test.ts',
-  'harness/processes/vinaya-strict/tools/actions.test.ts',
-  'harness/processes/vinaya-strict/tools/actions.ts',
-  'harness/processes/vinaya-strict/tools/diagram-model.test.ts',
-  'harness/processes/vinaya-strict/tools/diagram-model.ts',
-  'harness/processes/vinaya-strict/tools/dispatch-gate.test.ts',
-  'harness/processes/vinaya-strict/tools/dispatch-gate.ts',
-  'harness/processes/vinaya-strict/tools/doc-claim.test.ts',
-  'harness/processes/vinaya-strict/tools/doc-claim.ts',
-  'harness/processes/vinaya-strict/tools/doc-owners.test.ts',
-  'harness/processes/vinaya-strict/tools/doc-owners.ts',
-  'harness/processes/vinaya-strict/tools/docs/published-prose.test.ts',
-  'harness/processes/vinaya-strict/tools/docs/published-prose.ts',
-  'harness/processes/vinaya-strict/tools/docs/surfaced-manifest.test.ts',
-  'harness/processes/vinaya-strict/tools/docs/surfaced-manifest.ts',
-  'harness/processes/vinaya-strict/tools/docs/types.ts',
-  'harness/processes/vinaya-strict/tools/doctrine-source.ts',
-  'harness/processes/vinaya-strict/tools/file-classify.test.ts',
-  'harness/processes/vinaya-strict/tools/file-classify.ts',
-  'harness/processes/vinaya-strict/tools/prose-product-scope.test.ts',
-  'harness/processes/vinaya-strict/tools/prose-rules.test.ts',
-  'harness/processes/vinaya-strict/tools/prose-rules.ts',
-  'harness/processes/vinaya-strict/tools/quoted-command.test.ts',
-  'harness/processes/vinaya-strict/tools/quoted-command.ts',
-  'harness/processes/vinaya-strict/tools/reader-resolvable-prose.test.ts',
-  'harness/processes/vinaya-strict/tools/reader-resolvable-prose.ts',
-  'harness/processes/vinaya-strict/tools/registry-parse.test.ts',
-  'harness/processes/vinaya-strict/tools/registry-parse.ts',
-  'harness/processes/vinaya-strict/tools/review-gate.test.ts',
-  'harness/processes/vinaya-strict/tools/review-gate.ts',
-  'harness/processes/vinaya-strict/tools/single-plan-pr.test.ts',
-  'harness/processes/vinaya-strict/tools/single-plan-pr.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/bin/leftover-detection.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/bin/leftover-detection.ts',
-  'harness/processes/vinaya-strict/tools/dev-review-policy/',
-  'harness/processes/vinaya-strict/artifacts/docs/',
-  'harness/processes/vinaya-strict/tools/archive-task.ts',
-  'harness/processes/vinaya-strict/tools/archive-task.test.ts',
-  'harness/processes/vinaya-strict/integration/adapters/agents/claude-code/claude-code-transcript.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/blast-radius-domains.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/blast-radius-domains.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/brief-render.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/brief-render.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/brief-validation.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/brief-validation.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/consumer-enumeration.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/consumer-enumeration.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/derive-section7.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/derive-section7.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/derive-tranche.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/derive-tranche.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/issue-validation.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/issue-validation.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/milestone-validation.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/milestone-validation.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/objectives.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/objectives.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/parse-registry.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/parse-registry.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/parse-tranche.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/parse-tranche.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/pr-tier.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/pr-tier.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/premise-check.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/premise-check.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/principals-config.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/principals-config.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/protected-paths.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/protected-paths.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/review-input-manifest.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/review-input-manifest.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/review-policy.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/review-policy.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/review-status.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/review-status.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/ruling-ordinal.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/ruling-ordinal.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/state-machine-model.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/state-machine-model.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/task-branch-identity.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/task-branch-identity.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/test-plan-section.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/test-plan-section.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/verdict-extraction.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/verdict-extraction.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/waiver-label.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/waiver-label.test.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/gate-cutovers.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/live-record.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/objectives-cutover-config.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/state-source.ts',
-  'harness/processes/vinaya-strict/tools/task-contract/types.ts',
-  'harness/processes/vinaya-strict/tools/pr-report/tokens/parse-ledger.ts',
-  'harness/processes/vinaya-strict/tools/pr-report/tokens/parse-ledger.test.ts',
-  'harness/processes/vinaya-strict/tools/pr-report/tokens/parse-token-report.ts',
-  'harness/processes/vinaya-strict/tools/pr-report/tokens/parse-token-report.test.ts',
-  'harness/processes/vinaya-strict/tools/pr-report/tokens/report-tokens.ts',
-  'harness/processes/vinaya-strict/tools/pr-report/tokens/report-tokens.test.ts',
-  'harness/processes/vinaya-strict/tools/pr-report/tokens/sum-ledger.ts',
-  'harness/processes/vinaya-strict/tools/pr-report/tokens/sum-ledger.test.ts',
-  'harness/processes/vinaya-strict/checks/pr-report-density.ts',
-  'harness/processes/vinaya-strict/checks/pr-report-density.test.ts',
-  'harness/processes/vinaya-strict/tools/task-phase-history.ts',
-  'harness/processes/vinaya-strict/integration/gates/checks/anchored-region.test.ts'
-] as const
-
-/** `git log --oneline <oldSha>..<newSha> -- <DRIVER_OWNED_PATHS>` — one line per commit touching this driver's own code in that range, empty when none. */
-export function gitCommitsTouchingDriverPaths(oldSha: string, newSha: string): string[] {
-  try {
-    const out = sh('git', ['log', '--oneline', `${oldSha}..${newSha}`, '--', ...DRIVER_OWNED_PATHS])
-    return out ? out.split('\n').filter((l) => l.length > 0) : []
-  } catch {
-    return []
-  }
 }
 
 // --- worktree head ---------------------------------------------------

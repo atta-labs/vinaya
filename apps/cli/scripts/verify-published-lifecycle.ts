@@ -578,10 +578,6 @@ export const EXEMPTIONS: Record<string, string> = {
   'vinaya-dispatch':
     '`dispatch` starts a HEADLESS AGENT SESSION on a SUBSCRIPTION LOGIN. Its logic is proven in ' +
     'harness/processes/vinaya-strict/tests/commands/dispatch.test.ts and the three dispatch test files under harness/processes/vinaya-strict/tests/lib/dispatch/.',
-  'vinaya-dev-review-loop':
-    '`dev-review-loop` makes FORGE WRITES and runs LIVE Developer and reviewer sessions on a SUBSCRIPTION LOGIN. ' +
-    'Its logic is proven in tests/commands/dev-review-loop.test.ts and ' +
-    'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts.',
   'vinaya-log-selftest':
     '`log selftest` passes only against a LOG SERVER (network destination: the configured `logs.url`) with an ' +
     'INGEST credential and a READ credential; a folder destination ends in a named failure by design, so a ' +

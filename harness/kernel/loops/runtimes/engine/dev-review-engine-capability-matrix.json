@@ -316,7 +316,7 @@
           "anchor": "L179-L215 — public start runs the caller executor"
         }
       ],
-      "traces": ["INV-100", "INV-117"]
+      "traces": ["INV-100"]
     },
     {
       "id": "RT-04",
@@ -337,7 +337,7 @@
           "anchor": "Break into discrete steps"
         }
       ],
-      "traces": ["INV-054", "DEF-08"]
+      "traces": ["INV-054"]
     },
     {
       "id": "RT-05",
@@ -678,7 +678,7 @@
           "anchor": "Cancellation"
         }
       ],
-      "traces": ["INV-079", "INV-088", "INV-089", "DEF-16", "DEF-17"]
+      "traces": ["INV-079", "INV-088", "INV-089"]
     },
     {
       "id": "PO-06",

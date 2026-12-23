@@ -1,23 +1,13 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { hostname, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { CONFIG_REFERENCE } from '@harness/workflow/integration/config-reference.js'
 import { loadConfigChecked, resolveTaskRunner, type VinayaConfig } from '@harness/workflow/integration/config/compose'
-import { cancelPausedTask } from '../standalone/dev-review-loop/cancel'
-import { taskFromPrBody } from '../standalone/dev-review-loop/developer-dispatch'
-import { readDriverLock, readPauseState, writeDriverLock } from '../standalone/dev-review-loop/pause-resume'
 import { runnerReadingFor } from './task-status'
 import { runTask, type RunTaskDeps } from './task-run'
 import { engineContinuationArgv, readTaskRunner, recordTaskRunner, taskRunnerRecordPath } from './task-run-engine'
-import { createTaskCancelHandler } from './cancel'
 import { resumeContinuation } from './resume'
-import {
-  makeWorld,
-  runLoopInProcess,
-  withWorldEnv,
-  type RoleOutcome
-} from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness'
 
 const REPO_ROOT = resolve(import.meta.dir, '../../../../../..')
 
@@ -199,72 +189,6 @@ describe('a run with no recorded runner', () => {
     })
     expect(resumeContinuation({ ...target, pr: null }).argv).toContain('--task')
   })
-
-  it('routes cancel to the Engine: it waits, bounded, on the run behind a live driver lock', async () => {
-    const escalate: RoleOutcome = {
-      findings: '',
-      report: 'ESCALATE: authority\nSUMMARY: needs a call nobody made.\n',
-      objectives: null,
-      sessionId: 'rev-session-1'
-    }
-    const world = makeWorld({ roleOutcomes: { 1: { reviewer: escalate } } })
-    await runLoopInProcess(world)
-    world.rulings = ['Cancel it.']
-    world.rulingOrdinal = 1
-    world.rulingAuthor = 'principal'
-    expect(Bun.file(taskRunnerRecordPath(world.task, world.runtimeDir)).size).toBe(0)
-    // A driver lock whose pid reads as alive: the Engine route waits for that run to end.
-    const lock = readDriverLock(world.runtimeDir, world.task)
-    writeDriverLock(world.runtimeDir, world.task, {
-      ...(lock ?? { startedAt: new Date().toISOString(), host: hostname() }),
-      pid: process.pid
-    } as NonNullable<typeof lock>)
-    const livenessReads: number[] = []
-    const handler = createTaskCancelHandler({
-      runtimeDir: () => world.runtimeDir,
-      resolveIssueForRef: () => world.task,
-      fetchRulings: () => [...world.rulings],
-      fetchNewestRulingOrdinal: () => world.rulingOrdinal,
-      fetchIssueRulings: () => [...world.rulings],
-      fetchNewestIssueRulingOrdinal: () => world.rulingOrdinal,
-      cancelPausedTask: (input) =>
-        withWorldEnv(world, () =>
-          cancelPausedTask(input, {
-            fetchPrBody: () => world.prBody,
-            taskFromPrBody,
-            readPauseState,
-            fetchRulings: () => [...world.rulings],
-            fetchNewestRulingOrdinal: () => world.rulingOrdinal,
-            fetchNewestRulingAuthor: () => world.rulingAuthor,
-            runtimeDir: () => world.runtimeDir,
-            resolveRepo: async () => null,
-            terminateInFlightLaunchesOnShutdown: () => {},
-            sleep: (ms) => new Promise((r) => setTimeout(r, ms > 0 ? 1 : 0))
-          })
-        ),
-      hostname,
-      record: () => {},
-      runner: readTaskRunner,
-      isPidAlive: (pid) => {
-        livenessReads.push(pid)
-        return true
-      },
-      engineStopTimeoutMs: 50
-    })
-    // A dispatched session's spool would take the cancel's Log line away from this world's folder.
-    const spool = process.env.VINAYA_LOG_SPOOL_DIR
-    delete process.env.VINAYA_LOG_SPOOL_DIR
-    try {
-      const result = await handler(
-        { task: { issue: world.task }, reason: 'the Principal cancelled it' },
-        { caller: { id: 'operator-1' } }
-      )
-      expect(result.ok).toBe(true)
-    } finally {
-      if (spool !== undefined) process.env.VINAYA_LOG_SPOOL_DIR = spool
-    }
-    expect(livenessReads.length).toBeGreaterThan(0)
-  }, 60_000)
 })
 
 describe('the config reference runner entry', () => {

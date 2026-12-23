@@ -1,153 +1,95 @@
 /**
- * The standalone driver's pure helpers: re-exec arguments, objectives and comment parsing and rendering, event
- * validation, pause details and the Surface-opened agent configuration paths. Each runs without a loop.
+ * The shared dev-review helpers: objectives and comment parsing and rendering, event validation, pause details,
+ * the standalone Log identity and the Surface-opened agent configuration paths. Each runs without a loop.
  */
 
 import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review-policy/types'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { rmSync } from 'node:fs'
-import { hostname } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { hostname, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { rateLimitPauseDetail } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess.js'
 import {
   renderNoPushStopComment,
   renderPauseComment
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import { assertValidLoopEvent } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/git-defaults.js'
 import {
-  assertValidLoopEvent,
-  buildReexecArgs,
   describeConfidencePauseDetail,
-  describeObjectivesEdit,
   deriveVerdictPauseDetail,
-  developerRoundMarker,
+  sanitizeUncaughtErrorForPublicPause
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/runtime-defaults.js'
+import {
+  describeObjectivesEdit,
   extractObjectivesSection,
   filterPrincipalRulings,
   findLatestPrincipalObjectivesEdit,
   findPrincipalFrozenBrief,
-  NO_SOURCE_REVISION,
   type ObjectivesEditSource,
-  parseObjectivesEditComment,
-  sanitizeUncaughtErrorForPublicPause,
-  renderDeveloperRoundComment,
-  renderReviewerPrompt,
-  type ReviewerPromptFacts,
-  routeCompletionEvents,
-  turnResultInstruction,
-  surfaceOpenedAgentConfigPaths
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
-import { DEFAULT_REVIEW_POLICY } from '@harness/workflow/tools/task-contract/review-policy'
-import { objectivesVersion } from '@harness/workflow/tools/task-contract/objectives'
-import { policyDigest } from '@harness/workflow/tools/task-contract/review-input-manifest'
-
-import { cleanupWorlds } from '../dev-review-loop-harness.js'
+  parseObjectivesEditComment
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
 import {
-  TASK,
-  HEAD_SHA,
-  BASE_SHA,
-  SUBPROCESS_BUDGET_MS,
-  TIME_SCALE_ENV,
-  runDevReviewLoopArgs,
-  scaledBudgetMs,
-  tempDir,
-  tempDirs as sharedTempDirs,
-  timeScale,
-  writeFakeBinary
-} from './driver-test-support.js'
+  developerRoundMarker,
+  renderDeveloperRoundComment,
+  routeCompletionEvents
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess.js'
+import { turnResultInstruction } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
+import {
+  surfaceOpenedAgentConfigPaths,
+  setStandaloneLogIdentity
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/driver-helpers.js'
 
-const tempDirs = sharedTempDirs
+const TASK = 9001
+const HEAD_SHA = 'a'.repeat(40)
+const BASE_SHA = 'b'.repeat(40)
+const CLI_ROOT = join(import.meta.dir, '..', '..', '..', '..', '..', '..', '..', 'apps', 'cli')
+
+const tempDirs: string[] = []
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
-// Issue #709: the in-process harness owns its own temp dirs (its world's
-// runtimeDir/repoRoot/logDir) — clean them after every test too.
-afterEach(cleanupWorlds)
 
-describe('the fixture subprocess budget follows VINAYA_TEST_TIME_SCALE', () => {
-  const withScale = <T>(value: string | undefined, body: () => T): T => {
-    const before = process.env[TIME_SCALE_ENV]
-    if (value === undefined) delete process.env[TIME_SCALE_ENV]
-    else process.env[TIME_SCALE_ENV] = value
-    try {
-      return body()
-    } finally {
-      if (before === undefined) delete process.env[TIME_SCALE_ENV]
-      else process.env[TIME_SCALE_ENV] = before
-    }
-  }
-
-  it('multiplies a budget by a whole number from 1 to 100', () => {
-    expect(withScale('10', () => scaledBudgetMs(SUBPROCESS_BUDGET_MS))).toBe(400_000)
-    expect(withScale('1', () => scaledBudgetMs(3000))).toBe(3000)
-    expect(withScale('100', () => scaledBudgetMs(3000))).toBe(300_000)
+describe('setStandaloneLogIdentity — every event names the runner, the Vinaya process and its version', () => {
+  it('reads the process version and digest from process.yaml and the runner version from the CLI package', async () => {
+    const cliVersion = (JSON.parse(readFileSync(join(CLI_ROOT, 'package.json'), 'utf8')) as { version: string }).version
+    const processYaml = readFileSync(
+      join(CLI_ROOT, '..', '..', 'harness', 'processes', 'vinaya-strict', 'process.yaml'),
+      'utf8'
+    )
+    const declaredVersion = processYaml.match(/^version:\s*(\S+)\s*$/m)?.[1]
+    expect(declaredVersion).toMatch(/^\d+\.\d+\.\d+$/)
+    const env = {} as NodeJS.ProcessEnv
+    await setStandaloneLogIdentity(env)
+    expect(env as Record<string, string | undefined>).toEqual({
+      VINAYA_PROCESS_ID: 'vinaya',
+      VINAYA_PROCESS_VERSION: declaredVersion,
+      VINAYA_PROCESS_DIGEST: expect.stringMatching(/^[0-9a-f]{64}$/),
+      VINAYA_RUNNER_ID: 'standalone',
+      VINAYA_RUNNER_VERSION: cliVersion,
+      // The standalone identity setter reads the process default flow.
+      VINAYA_FLOW: 'vinaya-dev-review-v2',
+      VINAYA_FLOW_VERSION: 'v2'
+    })
   })
 
-  it('leaves the budget alone when the variable is absent, zero, negative, fractional, too large or not a number', () => {
-    for (const value of [undefined, '', '0', '-5', '2.5', '101', '1000', '10x', ' 10', 'ten', '1e1'])
-      expect(withScale(value, () => timeScale())).toBe(1)
-    expect(withScale(undefined, () => scaledBudgetMs(SUBPROCESS_BUDGET_MS))).toBe(SUBPROCESS_BUDGET_MS)
-  })
-
-  it('scales the default and a passed budget of the subprocess runner, and says the scaled figure when it kills', () => {
-    const bin = tempDir('vinaya-drl-bin-')
-    writeFakeBinary(bin, 'bun', '#!/bin/sh\nexec sleep 600\n')
-    const kill = (extra: Record<string, string>, budget?: number): string => {
-      // The runner starts `bun` through this process's own PATH: put the fake first for the call.
-      const before = process.env.PATH
-      process.env.PATH = `${bin}:${before ?? ''}`
-      try {
-        runDevReviewLoopArgs(
-          tempDir('vinaya-drl-home-'),
-          tempDir('vinaya-drl-cwd-'),
-          `${bin}:${before ?? ''}`,
-          ['--task', '1'],
-          extra,
-          budget
-        )
-      } catch (err) {
-        return (err as Error).message
-      } finally {
-        process.env.PATH = before
-      }
-      return ''
-    }
-    expect(withScale('3', () => kill({}, 100))).toContain('after exceeding its 300ms budget')
-    expect(withScale(undefined, () => kill({}, 100))).toContain('after exceeding its 100ms budget')
-    expect(withScale('0', () => kill({}, 100))).toContain('after exceeding its 100ms budget')
+  it('names only the runner for a CLI with no process definition beside it, leaving the process version and digest unknown', async () => {
+    const cliRoot = join(tempDir('vinaya-drl-published-'), 'node_modules', '@attalabs', 'vinaya')
+    mkdirSync(cliRoot, { recursive: true })
+    writeFileSync(join(cliRoot, 'package.json'), JSON.stringify({ version: '9.9.9' }))
+    const env = {} as NodeJS.ProcessEnv
+    await setStandaloneLogIdentity(env, cliRoot)
+    expect(env as Record<string, string | undefined>).toEqual({
+      VINAYA_RUNNER_ID: 'standalone',
+      VINAYA_RUNNER_VERSION: '9.9.9'
+    })
   })
 })
 
-describe('buildReexecArgs (pure) — O7 re-exec carries the original --json intent through the restart (task-run-v1 21, #541, round 2 review MINOR)', () => {
-  it('carries --json through a --task re-exec when the original invocation had it', () => {
-    expect(buildReexecArgs({ task: 9001, agent: 'claude', json: true }, 9001)).toEqual([
-      'dev-review-loop',
-      '--task',
-      '9001',
-      '--agent',
-      'claude',
-      '--json'
-    ])
-  })
-
-  it('omits --json entirely when the original invocation did not carry it', () => {
-    expect(buildReexecArgs({ task: 9001, agent: 'claude' }, 9001)).toEqual([
-      'dev-review-loop',
-      '--task',
-      '9001',
-      '--agent',
-      'claude'
-    ])
-  })
-
-  it('O4 (#662): a re-exec of a --resume-started run is still --task, never --resume — a re-exec must never re-run the resume gate against an already-consumed resolution', () => {
-    expect(buildReexecArgs({ resumePr: 42, agent: 'codex', json: true }, 9001)).toEqual([
-      'dev-review-loop',
-      '--task',
-      '9001',
-      '--agent',
-      'codex',
-      '--json'
-    ])
-  })
-})
 // --- pure-function coverage for the two Decisions-section fixes -----------
 
 describe('extractObjectivesSection (pure)', () => {
@@ -431,7 +373,7 @@ describe('routeCompletionEvents (pure) — regression, PR #459 MAJOR', () => {
   // `routeCompletionEvents` only decides WHEN a `merged_ready` event becomes
   // eligible to log (after `publishRound` returns without throwing) — it
   // cannot itself prove the crash-mid-publish property, since that lives in
-  // `devReviewLoop`'s unguarded sequencing: a throw from `publishRound`
+  // the caller’s unguarded sequencing: a throw from `publishRound`
   // propagates out before `await logEvents(pendingCompletionEvents)` is ever
   // reached. See 'a crash mid-publish never logs merged_ready', below, for
   // the real, end-to-end proof of that.
@@ -534,35 +476,6 @@ describe('filterPrincipalRulings / findPrincipalFrozenBrief (pure)', () => {
     expect(found?.body.split('\n')[0]).toBe('<!-- vinaya:brief:v2 -->')
   })
 })
-describe('renderReviewerPrompt (pure) — task 4, #483, O2', () => {
-  const BASE_FACTS: ReviewerPromptFacts = {
-    objectives: 'O1. Do the thing.',
-    resolvedObjectives: [{ id: 'O1', text: 'Do the thing.' }],
-    rulings: [],
-    ciConclusion: 'green',
-    revision: 'b'.repeat(40),
-    manifest: {
-      headSha: 'a'.repeat(40),
-      baseSha: 'e'.repeat(40),
-      briefHash: 'c'.repeat(64),
-      objectivesVersion: null,
-      rulingOrdinal: 0,
-      policyDigest: 'd'.repeat(64)
-    },
-    policy: DEFAULT_REVIEW_POLICY
-  }
-
-  it('names the revision as its own fact line', () => {
-    const rendered = renderReviewerPrompt(BASE_FACTS)
-    expect(rendered).toContain(`BRIEF REVISION: ${'b'.repeat(40)}`)
-  })
-
-  it('names the NO_SOURCE_REVISION sentinel for a pre-task-4 brief, rather than omitting the fact', () => {
-    const rendered = renderReviewerPrompt({ ...BASE_FACTS, revision: NO_SOURCE_REVISION })
-    expect(rendered).toContain(`BRIEF REVISION: ${NO_SOURCE_REVISION}`)
-  })
-})
-// --- objectives source resolution (review-validity-v1 task 2, #476, O1) ----
 
 describe('findLatestPrincipalObjectivesEdit (pure)', () => {
   const ALLOWLIST = ['daniboomerang']

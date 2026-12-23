@@ -1,82 +1,40 @@
 /**
- * Issue #709, O2 — the ONE shared in-process harness for `devReviewLoop`.
+ * The shared in-process test world: one isolated runtime, repository identity
+ * and environment that Engine tests run inside.
  *
- * `dev-review-loop.test.ts` used to drive every scenario by spawning the
- * whole CLI as a real OS process (`spawnSync('bun', [INDEX, 'dev-review-loop',
- * …])`) with fake `claude`/`gh`/`git` binaries on `$PATH`. The profile
- * (Issue #709, O1) showed that per-round subprocess machinery — the
- * identity-settle `ps` polling, 50-70 real `git`/`gh` fake-binary spawns —
- * is where the file's wall time goes, not the loop logic under test. This
- * harness removes it: it drives `devReviewLoop()` in-process through the
- * `LoopDeps` it already takes, so the same round assessment, publish/pause/
- * resume logic runs against plain in-memory fakes and function calls.
+ * ONE mutable in-memory `LoopWorld` backs every fake: the branch head per
+ * push-state, the PR's number and open-state, the gate result, the posted
+ * comments, and each role's per-round outcome all live in that one object. A
+ * fixture states only how its scenario differs from the default world
+ * (`makeWorld({ … })`), then runs its code inside `withWorldEnv(world, …)`.
  *
- * ONE mutable in-memory `LoopWorld` backs every fake (the ruling's design):
- * the branch head per push-state, the PR's number and open-state, the gate
- * result, the posted comments, and each role's per-round outcome all live in
- * that one object. Every fake reads from and writes to it, so a state
- * transition such as the head appearing after the Developer's push happens
- * once, in the world (`world.developerPushed = true`), not re-scripted per
- * fixture. A fixture states only how its scenario differs from the default,
- * clean-round-1-to-publish world (`makeWorld({ … })`), then calls
- * `runLoopInProcess(world)`.
- *
- * The driver still writes its real on-disk artifacts — held verdicts, the
- * control store, pause state, the driver lock, logged events — under
- * `world.runtimeDir` (a real temp dir). Those files are genuine, so a test
- * that reads `roundDir(...)/reviewer.md` or the control store reads exactly
- * what the driver wrote, unchanged from the subprocess era. Only the process
- * boundary and the network/`gh`/`git` leaves are faked.
- *
- * The four forge-WRITE operations (`postMarkedComment`, the two pause
- * comments, `publishRound`) are the seam this landed in
- * `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts` (documented in
- * `harness/processes/vinaya-strict/loops/dev-review/loop.md` § "The in-process test seam"): their fakes record
- * to `world.postedComments` instead of shelling out to `gh`.
+ * The code under test still writes its real on-disk artifacts — held verdicts,
+ * the control store, pause state, logged events — under `world.runtimeDir` (a
+ * real temp dir), so a test reads exactly what that code wrote. Only the
+ * process boundary and the network/`gh`/`git` leaves are faked; the fake
+ * Developer and reviewer answers (`completedTurnOutput`, `fakeReviewOutput`,
+ * `CLEAN_REVIEWER`) and the environment keys the world owns
+ * (`OWNED_ENV_KEYS`) are shared here.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import {
-  type DefaultTipClassification,
-  devReviewLoop,
-  type DriverResult,
-  type DriverWatchDeps,
-  type LoopDeps,
-  type LoopInput,
-  type LoopResult,
-  type RebaseOntoTipResult,
-  runDriverLoop
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+import type {
+  DefaultTipClassification,
+  RebaseOntoTipResult
+} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/git-defaults.js'
 import { resetDefaultLogSinkContext, resetTrustAnchorConfigMemo } from '@harness/kernel/log/log-sink.js'
 import { resetRuntimeDirCache } from '@harness/kernel/run-paths.js'
-import type {
-  DispatchFailureReason,
-  DispatchHandle,
-  ReviewerTurnOutput
-} from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
+import type { ReviewerTurnOutput } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
 import type { DeveloperTurnOutput } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
-import {
-  pauseMarker,
-  renderNoPushStopComment,
-  renderPauseComment,
-  sanitizePublicPauseDetail
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import {
-  type DeferredFindingEntry,
-  type DeferredFindingsIssueRef,
-  markedCommentBody
+import type {
+  DeferredFindingEntry,
+  DeferredFindingsIssueRef
 } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
-import { DEFAULT_REVIEW_POLICY } from '@harness/workflow/tools/task-contract/review-policy'
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
-import { objectivesOf, objectivesVersion, renderObjectives } from '@harness/workflow/tools/task-contract/objectives'
 import { FIXTURE_REPO, isolatedConfigFixture } from '@harness/kernel/conformance/unit/process-fixture.js'
-import {
-  recordWatchedChangeEnded,
-  writeRunLifecycleEvent
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
 
 /** A fake reviewer/security dispatch's outcome, in a compact line grammar `fakeReviewOutput` turns into the structured ReviewResult it returns. */
 export type RoleOutcome = {
@@ -126,15 +84,15 @@ export type LoopWorld = {
   base: string
   mergeBase: string
   prNumber: number
-  /** issue-711 O4: the forge's own pull-request state `runDriverLoop`'s watch loop polls (`fetchPrState`) — defaults to `'OPEN'`; a fixture flips it to `'MERGED'`/`'CLOSED'` to drive the driver's own terminal `'ended'` exits. */
+  /** issue-711 O4: the forge's own pull-request state a watch of the published pull request polls — defaults to `'OPEN'`; a fixture flips it to `'MERGED'`/`'CLOSED'` to drive the driver's own terminal `'ended'` exits. */
   prState: 'OPEN' | 'MERGED' | 'CLOSED'
   /**
-   * What the forge does once the watching driver publishes (`runDriverLoopInProcess` only): `'merge'` (the default)
+   * What the forge does once the watching driver publishes : `'merge'` (the default)
    * merges the pull request, so the driver's watch of the published pull request ends at once; `'watch'` leaves it
    * open, for a fixture that changes `prState`/`mergeable` itself while the driver watches it.
    */
   afterPublish: 'merge' | 'watch'
-  /** The `conflict_reentry` events the watching driver handed its Log (`runDriverLoopInProcess` only). */
+  /** The `conflict_reentry` events the watching driver handed its Log . */
   watchEvents: unknown[]
   /** The run lifecycle events the loop handed its Log, as the loop built them: each is written through the run's Log handle, never as an earlier-format line. */
   runEvents: Array<Record<string, unknown>>
@@ -376,7 +334,7 @@ export function makeWorld(overrides: Partial<LoopWorld> = {}): LoopWorld {
   // very same `isolatedConfigFixture` every real-subprocess fixture already
   // uses (`process-fixture.ts`), not a second isolation path. Its working
   // directory holds a `vinaya.config.json` that DECLARES a `logs.folder`, and
-  // that declaration is the whole fix: an unattended caller (which `devReviewLoop`
+  // that declaration is the whole fix: an unattended caller (which a run
   // marks itself as) whose local config declares a folder can never resolve the
   // DEFAULT BRANCH's `logs.url` server over the trust anchor and deliver fake
   // round events to it — `log-sink.ts`'s `resolveTrustAnchorLogsDestination`
@@ -487,33 +445,6 @@ export function makeWorld(overrides: Partial<LoopWorld> = {}): LoopWorld {
     mkdirSync(join(repoRoot, '.worktrees', world.branch), { recursive: true })
   }
   return world
-}
-
-function roleOutcomeFor(world: LoopWorld, role: 'reviewer' | 'security', round: number, attempt: number): RoleOutcome {
-  const configured = world.roleOutcomes[round]?.[role]
-  if (!configured) return role === 'reviewer' ? CLEAN_REVIEWER : CLEAN_SECURITY
-  if (!Array.isArray(configured)) return configured
-  return configured[Math.min(attempt, configured.length) - 1]!
-}
-
-function handle(
-  resumeId: string | null,
-  effectId: string,
-  turnOutput?: DeveloperTurnOutput,
-  reviewOutput?: ReviewerTurnOutput,
-  failureReason?: DispatchFailureReason
-): DispatchHandle {
-  return {
-    exitCode: failureReason === undefined ? 0 : null,
-    durationMs: 1,
-    usage: { input: 10, output: 5 },
-    resumeId,
-    timedOut: false,
-    effectId,
-    ...(failureReason !== undefined ? { failureReason } : {}),
-    ...(turnOutput !== undefined ? { turnOutput } : {}),
-    ...(reviewOutput !== undefined ? { reviewOutput } : {})
-  }
 }
 
 /** A fixture report's summary: the security report's own `SECRETS:` value when it has one (the line the summary renders as), else the whole report on one line. */
@@ -679,542 +610,6 @@ export function fakeDeveloperTurnOutput(world: LoopWorld, round: number, prompt:
 }
 
 /**
- * A complete `LoopDeps` whose every fake reads from and writes to `world`.
- * Poll intervals are near-zero (`assessRound`'s retry COUNT is the behaviour
- * under test, never the wall-clock gap between polls — Issue #709's profile).
- */
-export function makeInProcessDeps(world: LoopWorld): Partial<LoopDeps> {
-  let dispatchSeq = 0
-  return {
-    // Every sink the run builds hands a run lifecycle event to the run's Log handle; the world keeps what it was given.
-    logSink: {
-      routeEvent: (event, where) => {
-        world.runId = where.runId
-        const routed = writeRunLifecycleEvent(event, where)
-        if (routed) {
-          world.runEvents.push({ ...(event as unknown as Record<string, unknown>) })
-          world.runEventAfter.push(outboxLines(world).length)
-        }
-        return routed
-      }
-    },
-    dispatchRole: async (role, _agent, prompt, opts): Promise<DispatchHandle> => {
-      const round = opts.round ?? 1
-      world.dispatchCountByRole[role] = (world.dispatchCountByRole[role] ?? 0) + 1
-      if (role === 'developer') {
-        world.developerPushed = true
-        const sessionId = world.roleOutcomes[round]?.developer?.sessionId ?? 'dev-session-1'
-        world.dispatches.push({ role, round, resumeId: sessionId, prompt, cwd: opts.cwd })
-        return handle(sessionId, `eff-dev-${++dispatchSeq}`, fakeDeveloperTurnOutput(world, round, prompt))
-      }
-      // code-reviewer | security: return the role's structured ReviewResult
-      // on the dispatch handle, as a real reviewer's CLI delivers it.
-      world.reviewerDispatchStarted = true
-      const reviewRole = role === 'code-reviewer' ? 'reviewer' : 'security'
-      const attempt = world.dispatches.filter((d) => d.role === role && d.round === round).length + 1
-      const outcome = roleOutcomeFor(world, reviewRole, round, attempt)
-      world.dispatches.push({ role, round, resumeId: outcome.sessionId, prompt })
-      return handle(
-        outcome.sessionId,
-        `eff-${reviewRole}-${++dispatchSeq}`,
-        undefined,
-        fakeReviewOutput(reviewRole, outcome, prompt),
-        outcome.cancelled ? 'signal' : undefined
-      )
-    },
-    // issue #945: the policy read is injected here to the built-in defaults, so
-    // an in-process run neither reaches the real `gh api` trust-anchor read (a
-    // live network round-trip, 404 → defaults, per in-process test) nor depends
-    // on it resolving. A fixture exercising a FAILED read overrides this with a
-    // throwing `reviewPolicy`; one exercising a custom policy overrides it with
-    // its own value.
-    reviewPolicy: () => DEFAULT_REVIEW_POLICY,
-    // O1/O2: default to the world's own per-role doctrine (a fixture states its
-    // own; the default is `null` — no doctrine injected, the pre-task shape).
-    resolveReviewerDoctrine: async (role) => world.roleDoctrine?.[role] ?? null,
-    // role-reach-v1/2, O1: default to the world's own developer doctrine (a
-    // fixture states its own; the default is `null` — nothing prepended, the
-    // pre-task shape).
-    resolveDeveloperDoctrine: async () => world.developerDoctrine ?? null,
-    resolveParentBranch: () => 'trunk',
-    resolveHead: (_branch) => {
-      // O3 (#1046): the branch sits at the default branch's tip — the
-      // commit-free ref the driver created before round 1 — until a real push
-      // advances it beyond the tip (`pushTaskBranch` clears
-      // `branchAtBaseTip`) or a fixture models the push with `developerPushed`.
-      // Returns `world.base` (the tip), NEVER a throw: the branch EXISTS, it
-      // just carries no task commits yet. This is what the round-1 no-push
-      // detection fires on, modeled at the tip rather than as a missing branch.
-      if (world.branchAtBaseTip && !world.developerPushed) return world.base
-      // The branch resolves once the Developer has pushed, OR when a fixture
-      // declares the remote branch already exists with no push behind it yet
-      // (`remoteBranchExists`) — the latter reaches O2's branch-exists-with-no-
-      // open-PR sub-case, kept independent of `findOpenPrForBranch`.
-      if (!world.developerPushed && !world.remoteBranchExists)
-        throw new Error('resolveHead: branch has no head on origin yet (in-process fake)')
-      return world.head
-    },
-    fetchCiConclusion: (_head) => world.gate,
-    fetchFailingCheckRuns: (_head) => world.failingCheckRuns.map((c) => ({ ...c })) as never,
-    readFailedCheckLogTail: (jobId) => world.failedCheckLogTails[jobId] ?? null,
-    // The failed-workflow rerun reads and writes are forge calls too: left
-    // unfaked, a red gate reaches the real `gh`, whose fixture repo never
-    // resolves, and its read retry sleeps a real 1.5s per round. A fixture
-    // exercising a rerun overrides both.
-    fetchFailedCheckWorkflowRunIds: (_head) => [],
-    rerunFailedWorkflowJobs: (runId) => {
-      throw new Error(`rerunFailedWorkflowJobs: no failed workflow run ${runId} in this in-process world`)
-    },
-    fetchRulings: (_pr) => [...world.rulings],
-    fetchRulingText: (rulingId) => {
-      if (world.rulingsById) return world.rulingsById[rulingId] ?? null
-      const onIssue = rulingId.startsWith('issue-')
-      const ordinal = Number(rulingId.split('-').at(-1))
-      const newest = onIssue ? world.issueRulingOrdinal : world.rulingOrdinal
-      const texts = onIssue ? world.issueRulings : world.rulings
-      return ordinal === newest ? (texts.at(-1) ?? null) : null
-    },
-    fetchIssueRulingsAfterBrief: (_issue) => [...world.issueRulings],
-    fetchNewestRulingOrdinal: (_pr) => world.rulingOrdinal,
-    fetchNewestRulingAuthor: (_pr) => world.rulingAuthor,
-    fetchNewestIssueRulingOrdinal: (_issue) => world.issueRulingOrdinal,
-    fetchFrozenBrief: (_issue) => world.frozenBrief,
-    resolveIssueObjectives: (_issue) => {
-      // Parse the world's frozen brief with the REAL parser so a held
-      // verdict's `Objectives version:`/`O<n>: MET` lines carry the same
-      // version and objective list the production resolver would produce.
-      const parsed = objectivesOf(world.frozenBrief)
-      const objectives = parsed.ok ? parsed.objectives : []
-      return {
-        text: objectives.length > 0 ? renderObjectives(objectives) : '',
-        version: objectives.length > 0 ? objectivesVersion(objectives) : null,
-        edit: null,
-        objectives
-      } as never
-    },
-    fetchSourceRevision: (_issue) => world.sourceRevision,
-    developerBranchFor: (_n) => world.branch,
-    // Stubbed READY by default — no in-process fixture's fake branch
-    // resolves on a real forge, so the real implementation (which shells
-    // out to `check-dispatch-readiness.ts`/`verify-dispatch.ts`) would fail
-    // every fixture's dispatch before it ever reaches `dispatchRole`. A
-    // fixture exercising a NOT READY gate overrides this with its own
-    // `{ready: false, ...}`.
-    checkTaskDispatchReadiness: (_branch) => ({ ready: true, output: 'stubbed ready — in-process fixture' }),
-    findOpenPrForBranch: (branch) =>
-      world.developerPushed || world.prOpened ? { number: world.prNumber, branch } : null,
-    fetchIssueTitle: (_issue) => world.issueTitle,
-    // The one start read answers from the world, so no fixture reaches the real GitHub CLI.
-    fetchIssueStart: (issue) => ({
-      title: world.issueTitle,
-      url: `https://github.com/acme/repo/issues/${issue}`,
-      labels: [],
-      milestone: null,
-      body: ''
-    }),
-    // O1/O2: record the round-1 worktree/remote-branch creation so a test can
-    // assert it fires exactly on the genuinely-fresh path and never on an
-    // attach/reentry.
-    createTaskWorktree: (branch: string) => {
-      world.remoteBranchCreations.push(branch)
-      // O3 (#1046): the driver creates `.worktrees/<branch>` and pushes the
-      // branch to the remote AT `origin/main`'s tip — a commit-free ref —
-      // before the first Developer turn. Model exactly that: the remote branch
-      // now EXISTS (never missing) and sits at the default branch's tip, so the
-      // round-1 no-push detection fires on that state rather than on a stubbed
-      // missing branch (Traps to avoid). A real push later clears
-      // `branchAtBaseTip` (`pushTaskBranch`).
-      world.remoteBranchExists = true
-      world.branchAtBaseTip = true
-    },
-    // A task continued on a machine with no worktree: the real function fetches
-    // the pushed branch and adds a tracking worktree at its head. Model it by
-    // recording the head and, when the fixture asks, creating the directory
-    // the driver's own `existsSync` then finds.
-    createTaskWorktreeFromRemote: (branch: string) => {
-      if (world.worktreeFromRemoteFailure !== undefined) throw new Error(world.worktreeFromRemoteFailure)
-      world.worktreesFromRemote.push({ branch, head: world.head })
-      if (world.worktreeFromRemoteCreatesDir) mkdirSync(join(world.repoRoot, '.worktrees', branch), { recursive: true })
-    },
-    readResumeRecord: () => null,
-    runtimeDir: () => world.runtimeDir,
-    repoRoot: () => world.repoRoot,
-    gitRevParseOriginMain: () => world.base,
-    gitIsAncestor: (ancestor, descendant) => ancestor === descendant,
-    gitMergeBase: async (_head) => world.mergeBase,
-    gitFetch: () => {},
-    gitDiffShortstat: (_base, _head) => world.shortstat,
-    // O2/O3: both deferral-rule inputs default to inactive here — the loop's
-    // pre-task behaviour (every in-Surface finding blocks). A fixture
-    // exercising the unchanged-line or out-of-Surface rule sets `world.roundDiff`
-    // / `world.surface`; a test that stubs neither sees no deferral at all.
-    gitUnifiedDiff: (_from, _to) => world.roundDiff ?? null,
-    resolveTaskSurface: (_task) => world.surface ?? null,
-    // The agent-config scan's three deps, wired
-    // to the world so an in-process fixture drives the scan without a real
-    // trust-anchor fetch, a real `git diff`, or a spawned scanner. The defaults
-    // (no command, no changed paths) make every round's scan `not_configured` —
-    // the loop's pre-task behaviour, save the one new "no scanner configured"
-    // line the security prompt now always carries. A fixture sets
-    // `world.securityScanCommand` + `world.changedPaths` to exercise a real ran/
-    // not-applicable/failed decision.
-    resolveSecurityScanCommand: () => world.securityScanCommand ?? null,
-    gitChangedPaths: (_base, _head) => world.changedPaths ?? [],
-    runSecurityScanSubprocess: (_command, _cwd) =>
-      world.securityScanResult ?? { ok: true, output: '(fake scan: clean)' },
-    fetchLoopHistory: (_pr) => ({ rounds: [], totalWallMs: 0, totalFilesChanged: 0, journalFinalized: null }) as never,
-    // A real (but minimal) yield, never an instant no-op: `logEvents`' own
-    // wait-for-landing busy-loops on `sleep`, and the log sink flushes its
-    // file write on a macrotask — an `async () => {}` that never yields the
-    // event loop would starve that flush and force every event to wait out
-    // its full 5s bound (Issue #709: the whole point is that these run fast).
-    sleep: (ms) => new Promise((r) => setTimeout(r, ms > 0 ? 1 : 0)),
-    now: () => Date.now(),
-    // Never the real `gh api rate_limit`: `devReviewLoop` fills any dep left out with its real default, so a
-    // spent budget on the machine running the tests would send every run down the host-budget wait.
-    readRateLimitReset: async () => null,
-    prPollMaxAttempts: 3,
-    prPollIntervalMs: 1,
-    gatePollMaxAttempts: 3,
-    gatePollIntervalMs: 1,
-    readWorktreeHead: (_worktreePath) => (world.worktreeExists || world.developerPushed ? world.worktreeHead : null),
-    readUnpushedWorkDetail: (_worktreePath) => ({
-      dirtyFiles: [...world.worktreeDirty],
-      aheadCount: world.worktreeAhead
-    }),
-    // --- developer publication (agent-confinement-v1/1) ---
-    readWorktreeBranch: (_worktreePath) => world.worktreeBranchName ?? world.branch,
-    gitWorktreeChangedPaths: (_worktreePath, _base) => [...world.worktreeChangedPaths],
-    readDefaultBranchTip: () => world.defaultBranchTip,
-    readMergedDefaultCommit: () => null,
-    classifyAgainstDefaultTip: () => world.tipClassification,
-    rebaseOntoDefaultTip: (_worktreePath, tip) => {
-      world.rebases.push({ tip })
-      if (world.rebaseResult.ok) world.worktreeHead = world.rebaseResult.head
-      return world.rebaseResult
-    },
-    mergeDefaultTip: () => ({ ok: true, merged: false, head: world.worktreeHead }),
-    restoreWorktreeHead: (_worktreePath, head) => {
-      world.restores.push(head)
-      world.worktreeHead = head
-      return true
-    },
-    pushTaskBranchWithLease: (input) => {
-      if (world.pushRefusal !== null) return { ok: false, refusal: world.pushRefusal, hook: true, lease: false }
-      if (world.leasePushRejected) {
-        return { ok: false, refusal: '! [rejected] HEAD -> task (stale info)', hook: false, lease: true }
-      }
-      world.leasePushes.push({
-        sha: input.sha,
-        expectedRemoteHead: input.expectedRemoteHead,
-        touchedPaths: [...input.touchedPaths]
-      })
-      world.head = input.sha
-      world.worktreeAhead = 0
-      world.remoteBranchExists = true
-      world.branchAtBaseTip = false
-      return { ok: true }
-    },
-    // This fake world never models diff CONTENT, only changed-path lists —
-    // the O1/O2 after-turn credential scan then simply has nothing to read
-    // from the worktree side in a harness-driven test, the same fidelity
-    // level every other content-shaped (not path-shaped) git read already
-    // has here.
-    gitWorktreeDiffText: (_worktreePath, _base) => world.worktreeDiffText,
-    buildVendoredCliIfMissing: () => {},
-    installWorktreeDependencies: (worktreePath: string) => {
-      world.dependencyInstalls.push({ worktreePath, promptsSoFar: world.dispatchCountByRole.developer ?? 0 })
-      if (world.dependencyInstallFailure !== undefined) {
-        throw new Error(
-          `dependency install failed in worktree ${worktreePath} (exit 1):\n${world.dependencyInstallFailure}`
-        )
-      }
-    },
-    commitWorktree: (_worktreePath, header) => {
-      const commitSha = world.nextCommitSha
-      world.commits.push({ header, sha: commitSha })
-      // The commit clears the uncommitted work and advances the worktree head;
-      // the branch now sits one commit ahead of the remote, awaiting the push.
-      world.worktreeDirty = []
-      world.worktreeHead = commitSha
-      world.worktreeAhead = world.worktreeAhead + 1
-      return { ok: true, sha: commitSha }
-    },
-    validatePrBodyForCreate: async () => [],
-    pushTaskBranch: (input) => {
-      if (world.pushRefusal !== null) return { ok: false, refusal: world.pushRefusal, hook: true }
-      world.pushes.push({ sha: input.sha })
-      // The push lands: the remote head is now the pushed sha, the branch is no
-      // longer ahead, and the branch resolves on the remote. O3 (#1046): a real
-      // push advances the branch beyond the default tip, so it no longer sits at
-      // that commit-free ref — `resolveHead` returns the pushed sha, not base.
-      world.head = input.sha
-      world.worktreeAhead = 0
-      world.remoteBranchExists = true
-      world.branchAtBaseTip = false
-      return { ok: true }
-    },
-    openTaskPullRequest: (input) => {
-      world.prOpens.push({ title: input.title, body: input.body })
-      world.prOpened = true
-      return { number: world.prNumber }
-    },
-    // --- dev-tools (O2–O5): the driver-run server's seams, forge faked, gates
-    // real inside the captured `context` ---
-    startDevTools: async ({ context }) => {
-      // No real agent (hence no bridge) runs in-process — capture the
-      // gate-backed context so a test drives the agent's tool calls directly.
-      world.devToolContext = context
-      return { bridge: { command: 'fake-dev-bridge', args: [] }, close: async () => {} }
-    },
-    updatePrBody: async ({ body }) => {
-      world.prBodyUpdates.push(body)
-      world.prBody = body
-    },
-    refreshPrEvidence: async () => {
-      world.evidenceRefreshes += 1
-      return { head: world.head, checksPassed: world.runChecksPassed, evidence: 'fake-evidence-block' }
-    },
-    readPrView: async () => ({
-      prNumber: world.prOpened ? world.prNumber : null,
-      state: world.prOpened ? 'OPEN' : null,
-      head: world.head,
-      checks: null,
-      reviews: null,
-      body: world.prBody,
-      failedChecks: []
-    }),
-    runWorktreeChecks: async (_worktreePath, env) => {
-      world.runChecksCalls += 1
-      world.runChecksEnv = env ?? null
-      return { passed: world.runChecksPassed, output: 'fake-check-all-output' }
-    },
-    fetchPrBody: (_pr) => world.prBody,
-    fetchDeveloperStop: (_issue) =>
-      (world.dispatchCountByRole.developer ?? 0) === 0 || world.developerStop === null
-        ? null
-        : { body: world.developerStop, identity: 'new-stop-1' },
-    fetchMergeableState: (_pr) => world.mergeable,
-    fetchConflictingFiles: (_head, _base) => [...world.conflictingFiles],
-    gitCommitsTouchingDriverPaths: (_a, _b) => [],
-    pullDefaultBranch: () => ({ ok: true }),
-    reexecSelf: (args) => {
-      world.reexecCalls.push([...args])
-      return 0
-    },
-    exitProcess: ((code: number) => {
-      world.exitCalls.push(code)
-      throw new InProcessExit(code)
-    }) as never,
-    runEvidenceReport: async (_pr, _cwd, _branch) => {
-      world.evidenceReportCalls += 1
-      if (world.blockEvidenceUntilReviewerStarts) {
-        let i = 0
-        while (!world.reviewerDispatchStarted && i < 200) {
-          await new Promise((r) => setTimeout(r, 1))
-          i++
-        }
-        if (!world.reviewerDispatchStarted) world.evidenceReportTimedOut = true
-      }
-      return world.evidenceOutcome
-    },
-    terminateInFlightLaunchesOnShutdown: (_task) => {
-      world.terminateCalls.push(_task)
-    },
-    sweepTasksAtStart: async (task) => {
-      world.sweepCalls.push(task)
-    },
-    postMarkedComment: (kind, ref, marker, body) => {
-      world.postedComments.push({ kind, ref, marker, body })
-      return `https://github.com/example/repo/${kind}/${ref}#issuecomment-${world.postedComments.length}`
-    },
-    postPauseComment: (task, _round, _head, prNumber, reason, detail, invocation) => {
-      // Render the REAL marked body (sanitize → marker → renderPauseComment →
-      // markedCommentBody) — the same pure pipeline production `postPauseComment`
-      // runs before its `gh` post. Only the network post and the control-store
-      // idempotency record are skipped, so a test asserting on the posted pause
-      // comment's marker/detail/shape reads exactly what the forge would receive.
-      const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
-      const marker = pauseMarker(reason)
-      const body = markedCommentBody(marker, renderPauseComment(prNumber, reason, publicDetail, invocation, task))
-      world.postedComments.push({ kind: 'pr', ref: String(prNumber), marker, body })
-      return { posted: true, url: 'https://example/pause', attempts: 1 } as never
-    },
-    postIssuePauseComment: (task, branch, _round, reason, detail, invocation, rulingOrdinal) => {
-      const publicDetail = detail === undefined ? undefined : sanitizePublicPauseDetail(detail)
-      const marker = pauseMarker(reason)
-      const body = markedCommentBody(
-        marker,
-        renderNoPushStopComment(task, branch, reason, publicDetail, invocation, rulingOrdinal)
-      )
-      world.postedComments.push({ kind: 'issue', ref: String(task), marker, body })
-      return { posted: true, url: 'https://example/issue-pause', attempts: 1 } as never
-    },
-    writeDeferredFindingsIssue: (input) => {
-      // Record the call (O1/O3) and return a STABLE number, so a second
-      // publication of the same world resolves the same Issue (O2) — the real
-      // find-by-marker idempotency is unit-tested against `forge-write.ts`.
-      world.deferredIssueWrites.push({ prNumber: input.prNumber, entries: input.entries })
-      return { issue: world.deferredIssueNumber }
-    },
-    publishRound: (_root, input) => {
-      world.publishedRounds.push(input.round)
-      // The forge merges what was published unless the fixture keeps it open (`afterPublish`).
-      if (world.afterPublish === 'merge') world.prState = 'MERGED'
-      if (input.deferredIssue) world.publishedDeferredIssues.push(input.deferredIssue)
-      // Record the same three comments the real publishRound posts, in order,
-      // so a test asserting the published sequence still sees it. The real
-      // publishRound's own posted-comment re-fetch + manifest re-binding
-      // self-check is process/forge behaviour — a test whose subject is THAT
-      // keeps a real process (see the reason lines in dev-review-loop.test.ts).
-      world.postedComments.push({ kind: 'pr', ref: String(input.prNumber), marker: 'reviewer-verdict', body: '' })
-      world.postedComments.push({ kind: 'pr', ref: String(input.prNumber), marker: 'security-verdict', body: '' })
-      world.postedComments.push({ kind: 'pr', ref: String(input.prNumber), marker: 'summary', body: '' })
-    }
-  }
-}
-
-/**
- * agent-confinement-v1 — deps whose Developer dispatch dirties the worktree
- * (sets `worktreeDirty`/`worktreeChangedPaths`) but NEVER calls a driver-run
- * publishing tool, then returns. The driver no longer commits, pushes or opens
- * on the Developer's behalf, so the work stays unpublished — the driver detects
- * it and re-asks the session to call `publish_changes` (O4). Pair with
- * `makeWorld({ worktreeExists: true })`.
- */
-export function developerLeavesWorkDeps(
-  world: LoopWorld,
-  opts: {
-    changedPaths?: string[]
-    /** When true, the Developer "commits" itself (advances the worktree head) — the head-check violation. */
-    developerCommits?: boolean
-  } = {}
-): Partial<LoopDeps> {
-  const base = makeInProcessDeps(world)
-  let devSeq = 0
-  return {
-    ...base,
-    dispatchRole: async (role, agent, prompt, dOpts) => {
-      if (role !== 'developer') return base.dispatchRole!(role, agent, prompt, dOpts)
-      const round = dOpts.round ?? 1
-      devSeq += 1
-      world.dispatchCountByRole.developer = (world.dispatchCountByRole.developer ?? 0) + 1
-      const changed = opts.changedPaths ?? ['apps/cli/src/lib/x.ts']
-      world.worktreeDirty = [...changed]
-      world.worktreeChangedPaths = [...changed]
-      if (opts.developerCommits) world.worktreeHead = sha('z')
-      world.dispatches.push({ role, round, resumeId: 'dev-session-1', prompt })
-      return handle('dev-session-1', `eff-dev-${devSeq}`, fakeDeveloperTurnOutput(world, round, prompt))
-    }
-  }
-}
-
-/**
- * O4/O5: a Developer that publishes through the driver-run tools, the way a
- * real agent does — its dispatch calls the gate-backed `DevToolContext` the
- * driver captured into `world.devToolContext` this turn (every gate real, the
- * forge faked by `makeInProcessDeps`). `publish_changes` commits+pushes the
- * dirty work; `open_pull_request` opens the PR when none is open; a body-only
- * turn (`bodyOnly`) instead calls `update_pull_request_body` + `refresh_evidence`.
- */
-export function developerPublishesViaToolsDeps(
-  world: LoopWorld,
-  opts: {
-    changedPaths?: string[]
-    header?: string
-    body?: string
-    /** A body-only turn: publish a new body through the tools, touch no code. */
-    bodyOnly?: boolean
-  } = {}
-): Partial<LoopDeps> {
-  const base = makeInProcessDeps(world)
-  let devSeq = 0
-  return {
-    ...base,
-    dispatchRole: async (role, agent, prompt, dOpts) => {
-      if (role !== 'developer') return base.dispatchRole!(role, agent, prompt, dOpts)
-      const round = dOpts.round ?? 1
-      devSeq += 1
-      world.dispatchCountByRole.developer = (world.dispatchCountByRole.developer ?? 0) + 1
-      const ctx = world.devToolContext
-      if (ctx) {
-        if (opts.bodyOnly) {
-          const updated = await ctx.updatePullRequestBody(
-            opts.body ?? '## Decisions\n\nNone.\n\n## Scope\n\n**Tier:** 1\n'
-          )
-          if (!updated.ok) throw new Error(`update_pull_request_body refused: ${updated.error.output}`)
-          const refreshed = await ctx.refreshEvidence()
-          if (!refreshed.ok) throw new Error(`refresh_evidence refused: ${refreshed.error.output}`)
-        } else {
-          const changed = opts.changedPaths ?? ['apps/cli/src/lib/x.ts']
-          world.worktreeDirty = [...changed]
-          world.worktreeChangedPaths = [...changed]
-          const published = await ctx.publishChanges(opts.header ?? 'Feat(cli): publish via the driver-run tools')
-          // Open the PR only when the publish actually landed — a gate refusal
-          // (e.g. a Surface violation) leaves nothing to open.
-          if (published.ok && !world.prOpened) {
-            await ctx.openPullRequest(
-              world.issueTitle,
-              opts.body ?? '## Decisions\n\nNone.\n\n## Scope\n\n**Tier:** 1\n'
-            )
-          }
-        }
-      }
-      world.dispatches.push({ role, round, resumeId: 'dev-session-1', prompt })
-      return handle('dev-session-1', `eff-dev-${devSeq}`, fakeDeveloperTurnOutput(world, round, prompt))
-    }
-  }
-}
-
-/**
- * agent-confinement-v1: a Developer that calls `publish_changes` TWICE in one
- * turn, each time on a fresh change with its own commit sha. The second publish
- * only lands if the driver advanced the recorded pre-turn head after the first
- * push (else `checkPublicationPreconditions` sees the first commit as a moved
- * head and refuses) — so a test asserting two commits and two pushes proves a
- * Developer may publish more than once per turn.
- */
-export function developerPublishesTwiceViaToolsDeps(world: LoopWorld): Partial<LoopDeps> {
-  const base = makeInProcessDeps(world)
-  let devSeq = 0
-  return {
-    ...base,
-    dispatchRole: async (role, agent, prompt, dOpts) => {
-      if (role !== 'developer') return base.dispatchRole!(role, agent, prompt, dOpts)
-      const round = dOpts.round ?? 1
-      devSeq += 1
-      world.dispatchCountByRole.developer = (world.dispatchCountByRole.developer ?? 0) + 1
-      const ctx = world.devToolContext
-      if (ctx) {
-        // First publish: a commit+push of the first change.
-        world.worktreeDirty = ['apps/cli/src/lib/x.ts']
-        world.worktreeChangedPaths = ['apps/cli/src/lib/x.ts']
-        world.nextCommitSha = sha('c')
-        const first = await ctx.publishChanges('Feat(cli): first publish of the turn')
-        // A SECOND publish in the SAME turn: a fresh change on top of the first,
-        // with its own commit sha so the push genuinely advances the head.
-        world.worktreeDirty = ['apps/cli/src/lib/y.ts']
-        world.worktreeChangedPaths = ['apps/cli/src/lib/x.ts', 'apps/cli/src/lib/y.ts']
-        world.nextCommitSha = sha('d')
-        const second = await ctx.publishChanges('Feat(cli): second publish of the turn')
-        if (first.ok && second.ok && !world.prOpened) {
-          await ctx.openPullRequest(world.issueTitle, '## Decisions\n\nNone.\n\n## Scope\n\n**Tier:** 1\n')
-        }
-      }
-      world.dispatches.push({ role, round, resumeId: 'dev-session-1', prompt })
-      return handle('dev-session-1', `eff-dev-${devSeq}`, fakeDeveloperTurnOutput(world, round, prompt))
-    }
-  }
-}
-
-/** Thrown by the fake `exitProcess` so a test can observe "the driver would hand off here" without killing the test process. */
-export class InProcessExit extends Error {
-  constructor(public readonly code: number) {
-    super(`in-process exitProcess(${code})`)
-  }
-}
-
-/**
  * The environment keys that must name THIS run's own isolated world rather
  * than the outer (possibly dispatched) process's real identity: the runtime
  * dir (drives both the loop's own files and the log sink's destination), and
@@ -1264,93 +659,16 @@ export const OWNED_ENV_KEYS = [
 const WORLD_ENV_SET_KEYS = new Set<string>(['VINAYA_RUNTIME_DIR', 'VINAYA_TASK', 'VINAYA_REPO'])
 
 /**
- * Run `devReviewLoop` in-process against `world`. Defaults to a `--task`
- * start on the world's own task. `overrides` replaces individual fakes for a
- * scenario the world's own fields do not model (a forge read that fails once,
- * a post that throws); every other dependency stays the world-backed fake.
- *
- * The isolated world's runtime dir, task, repo identity, `$HOME` and working
- * directory are all pointed at this run for the duration of the call and
- * restored unconditionally in `finally` — see `withWorldEnv` for how that
- * isolation is composed (Issue #833) and why a working directory alone was not
- * enough to keep the loop's events off the configured server.
- */
-export async function runLoopInProcess(
-  world: LoopWorld,
-  input: LoopInput = { task: world.task, agent: 'claude' },
-  overrides: Partial<LoopDeps> = {}
-): Promise<LoopResult> {
-  return withWorldEnv(world, () => devReviewLoop(input, { ...makeInProcessDeps(world), ...overrides }))
-}
-
-/**
- * issue-711 O4 — the SAME in-process world driving `runDriverLoop` (the
- * watching driver) instead of a single `devReviewLoop` pass: every resume
- * attempt the watcher makes goes back through `makeInProcessDeps(world)`
- * merged with `overrides`, exactly like `runLoopInProcess`. `watchOverrides`
- * defaults `fetchPrState` to `world.prState` and both poll intervals to
- * near-zero (the same "the retry COUNT is under test, never the wall-clock
- * gap" reasoning `makeInProcessDeps`'s own doc comment states for
- * `prPollIntervalMs`/`gatePollIntervalMs`) — a fixture overriding `sleep`
- * itself (to mutate `world` mid-wait, simulating an external ruling/cancel/
- * merge arriving while this driver watches) still goes through those fast
- * defaults for every OTHER `DriverWatchDeps` field it doesn't itself set.
- */
-export async function runDriverLoopInProcess(
-  world: LoopWorld,
-  input: LoopInput = { task: world.task, agent: 'claude' },
-  overrides: Partial<LoopDeps> = {},
-  watchOverrides: Partial<DriverWatchDeps> = {}
-): Promise<DriverResult> {
-  const loopDeps: Partial<LoopDeps> = { ...makeInProcessDeps(world), ...overrides }
-  return withWorldEnv(world, () =>
-    runDriverLoop(input, loopDeps, {
-      // The forge merges what the driver published unless the fixture keeps it open (`afterPublish`).
-      devReviewLoop: async (loopInput, deps) => {
-        const result = await runLoopInProcess(world, loopInput, deps)
-        if (result.finalDecision.type === 'publish' && world.afterPublish === 'merge') world.prState = 'MERGED'
-        return result
-      },
-      fetchPrState: (_pr) => world.prState,
-      fetchMergeableState: (_pr) => world.mergeable,
-      // The run's own watch records a merge or close on the run's handle; the forge read of who did it is a fake.
-      recordChangeEnded: (ended) =>
-        recordWatchedChangeEnded(ended, {
-          ...(world.runId === undefined ? {} : { runId: world.runId }),
-          readEnd: () => (ended.state === 'merged' ? { by: 'octocat' } : {})
-        }),
-      logEvent: (event) => {
-        world.watchEvents.push(event)
-      },
-      // The same open-pull-request read the loop itself is given — how a
-      // pause recorded before any pull request finds the one opened since.
-      findOpenPrForBranch: (branch) => loopDeps.findOpenPrForBranch!(branch),
-      // Same world-backed fake `makeInProcessDeps` gives `LoopDeps` — a
-      // fixture that mutates `world.rulingOrdinal` mid-watch (simulating
-      // a Principal ruling posted while this driver waits) needs the
-      // WATCHER's own ruling read to see it too, never the real `gh`.
-      fetchNewestRulingOrdinal: (_pr) => world.rulingOrdinal,
-      watchPollIntervalMs: 1,
-      infrastructureBackoffMs: 1,
-      // Never the real `gh api rate_limit` — no reset reported, so the wait is the fixed fallback.
-      readRateLimitReset: async () => null,
-      ...watchOverrides
-    })
-  )
-}
-
-/**
  * Runs `fn` with this world's runtime directory, task, repo identity, `$HOME`
- * and working directory in place, then restores all of them. `runLoopInProcess`
- * uses it; so does a test driving another loop entry point
- * (`cancelPausedTask`) in-process.
+ * and working directory in place, then restores all of them. A test driving
+ * an Engine entry point (`cancelPausedTask`, a run start or resume) in-process uses it.
  *
  * Isolation has two halves, both this world's own (Issue #833):
  *
  *  - **Working directory** — `world.repoRoot` is the world's own
  *    `isolatedConfigFixture` cwd, a non-git dir holding a `vinaya.config.json`
  *    that DECLARES a `logs.folder`. That declaration is what stops an
- *    unattended `devReviewLoop` from resolving the DEFAULT BRANCH's `logs.url`
+ *    unattended run from resolving the DEFAULT BRANCH's `logs.url`
  *    server over the trust anchor: `resolveTrustAnchorLogsDestination` refuses a
  *    local folder the default branch does not declare and falls back to the
  *    default folder, never the server (`harness/kernel/log/log.md` § The
@@ -1431,7 +749,7 @@ export async function withWorldEnv<T>(world: LoopWorld, fn: () => Promise<T> | T
 /**
  * The log ndjson lines this run emitted, from `<runtimeDir>/logs/<repo>/
  * <task>.ndjson`. The `<repo>` segment is normally `unresolved` (the non-git
- * cwd `runLoopInProcess` sets), but `resolveRepo`'s module-level cache is
+ * cwd `withWorldEnv` sets), but `resolveRepo`'s module-level cache is
  * process-wide and does NOT clear on the env/cwd this harness controls: a
  * prior test in the same runner process that resolved a real repo (a CI
  * runner sets `GITHUB_REPOSITORY`/`VINAYA_REPO`) leaves that segment cached, so

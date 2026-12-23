@@ -34,22 +34,11 @@ export { underDeclaredRoot } from '@attalabs/test-selection'
  */
 export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
   {
-    test: 'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/repository-structure.test.ts',
-    roots: [
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/',
-      'harness/processes/vinaya-strict/fixtures/dev-review-driver-exports.json'
-    ],
-    trigger: 'listed-files'
-  },
-  {
     test: 'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts',
     roots: [
       'harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json',
       'harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json',
       'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts',
       'harness/processes/',
       'harness/processes/vinaya-strict/tools/dev-review-policy/'
     ],
@@ -81,11 +70,9 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
   {
     test: 'harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts',
     roots: [
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts',
+      'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/',
       'harness/processes/',
       'harness/processes/vinaya-strict/tools/dev-review-policy/',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts',
       'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop',
       'harness/processes/vinaya-strict/tests/lib/dev-review-loop'
     ],

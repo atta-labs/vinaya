@@ -915,7 +915,7 @@ describe('renderBrief', () => {
     const result = renderBrief(baseFacts(), TEMPLATE)
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    // O2: the driver (`dev-review-loop.ts`'s `createTaskWorktree`) already
+    // O2: the driver (`createTaskWorktree`) already
     // created `.worktrees/<branch>` and the dispatched session's `cwd` IS
     // that worktree, so Step 0 is just the install — never a leading `cd
     // .worktrees/<branch> &&` (which would read as entering a `.worktrees/`

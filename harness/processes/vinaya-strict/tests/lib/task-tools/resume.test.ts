@@ -42,7 +42,7 @@ import {
 /**
  * `task_resume` (task-operator-v1 4, O1) driven in-process with injected
  * deps and a real, temp-directory-backed outbox/control-store — the SAME
- * durable records `dev-review-loop --resume` reads, so every gate (no
+ * durable records the Engine's continuation reads, so every gate (no
  * pause, no PR yet, a stale/superseded pause, a missing or wrong-target
  * escalation record, a live driver lock, no Principal ruling, an already-
  * consumed resolution) is exercised against real reads, never a mocked

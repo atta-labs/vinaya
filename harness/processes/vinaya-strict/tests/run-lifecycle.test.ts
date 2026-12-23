@@ -456,22 +456,6 @@ describe('one Engine runner per task', () => {
       hostRepair: false
     })
   })
-
-  test('the standalone loop calls the moved functions rather than carrying its own copies', () => {
-    const source = ['../dev-review-loop.ts', 'run-setup.ts', 'run-state.ts']
-      .map((file) =>
-        readFileSync(
-          join(repoRoot, 'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop', file),
-          'utf8'
-        )
-      )
-      .join('\n')
-    for (const call of ['createDriverExitRecorder(', 'keepDriverLock(', 'seedLoopHistory('])
-      expect(source).toContain(call)
-    expect(source).not.toContain('function recordDriverExited(')
-    expect(source).not.toContain('function seedLoopHistory(')
-    expect(source).not.toContain('const DRIVER_HEARTBEAT_INTERVAL_MS')
-  })
 })
 
 // --- re-run ----------------------------------------------------------------------

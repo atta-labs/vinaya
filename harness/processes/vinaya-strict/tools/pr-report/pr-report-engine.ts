@@ -3,7 +3,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   closeSync,
   constants as fsConstants,
-  existsSync,
   fsyncSync,
   lstatSync,
   mkdtempSync,
@@ -48,7 +47,7 @@ import {
  * describes. Moved out of `harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.ts`:
  * a COMMAND (`harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.ts`'s
  * `prReportCommand`, argv-parsing and console I/O only) and the loop's own
- * driver (`harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts`) both need this engine, and a
+ * version 2 flow (`harness/processes/vinaya-strict/loops/dev-review/v2/v2-actions.ts`) both need this engine, and a
  * command never calls a command (`apps/cli/specs/surface.md`'s "the rule") —
  * so the shared logic lives in `apps/cli/src/lib/`, imported by both, rather
  * than the loop shelling out to `vinaya pr report --push` as a subprocess.
@@ -158,7 +157,7 @@ export function commandRunsCheckAll(command: string): boolean {
 // work (a sibling reviewer dispatch, another spawned child's own exit)
 // interleave; Bun 1.4.2's synchronous spawn genuinely blocks the single
 // thread, so every read this module performs while running inside the
-// loop's own `Promise.all` (`dev-review-loop.ts`) must be a real async
+// loop's own `Promise.all` (the driver) must be a real async
 // child, or it starves whichever dispatch is racing it. No shell, so no
 // injection surface — same discipline the removed `execFileSync` calls had.
 const execFileAsync = promisify(execFile)
