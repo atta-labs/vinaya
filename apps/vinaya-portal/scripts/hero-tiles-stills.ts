@@ -8,8 +8,7 @@
  * the size it is shown at, and has everything but the metal's face: that lies under it, made by the page's own style
  * sheet (TilesStage.tsx), so no picture knows a material and a new material needs none.
  *
- * Writes tiles-still-<mark>-<scheme>[-small].webp and the same pictures as text, tiles-stills.json, beside
- * the scene. `CHROME` names the browser when it is not where macOS has it.
+ * Writes tiles-still-<mark>-<scheme>[-small].webp beside the scene. `CHROME` names the browser when it is not where macOS has it.
  */
 import { spawn } from 'node:child_process'
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -186,5 +185,4 @@ for (const [mark, kinds] of Object.entries(pictures))
     put(file, bytes)
     console.log(file, bytes.length)
   }
-put('tiles-stills.json', `${JSON.stringify(pictures, null, 2)}\n`)
 rmSync(temp, { recursive: true, force: true })

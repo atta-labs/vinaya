@@ -38,7 +38,7 @@ export function FactoryCopy() {
           tracking='tight'
           weight='medium'
           tone='foreground'
-          className='m-0 mt-3 text-balance text-[2.5rem] leading-tight max-sm:mx-auto max-sm:max-w-[20rem] max-sm:text-[1.75rem] sm:[@media(max-height:46rem)]:text-[2.25rem]'
+          className='m-0 mt-3 text-balance text-4xl leading-tight max-sm:mx-auto max-sm:mt-1.75 max-sm:max-w-[20rem] max-sm:text-3xl sm:pb-1.25 sm:[@media(max-height:46rem)]:pb-0'
         >
           The software factory for engineering teams
         </Text>
@@ -72,8 +72,10 @@ export function FactoryCopy() {
             </li>
           ))}
         </ul>
-        {/* close under the mark, which is four fifths of the height between the steps and this (factory-scene.js MARK). Out of sight, and out of the keyboard's way, until the mark is whole (hero-core.css) */}
-        <div data-part='ways' data-ways className='pointer-events-auto mt-[50vh] flex justify-center gap-3'>
+        {/* the mark's room; the mark is four fifths of its height (factory-scene.js MARK) */}
+        <div aria-hidden className='h-[50vh]' />
+        {/* close under the mark. Out of sight, and out of the keyboard's way, until the mark is whole (hero-core.css) */}
+        <div data-part='ways' data-ways className='pointer-events-auto flex justify-center gap-3'>
           <ButtonLink href={GITHUB} size='default'>
             <BrandIcon brand='github' />
             View on GitHub

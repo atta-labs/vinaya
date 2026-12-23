@@ -126,12 +126,25 @@ const STILLS: Record<OpeningMark, Stills> = {
   brain: { dark: brainDark, light: brainLight, darkSmall: brainDarkSmall, lightSmall: brainLightSmall }
 }
 
-/* The same pictures as text (tiles-stills.json, made from the files above), for the page's own render: it carries
-   its opening inside it, so the tile is finished the first time anything is painted and waits for no other file. React
-   leaves the written picture as it finds it (`suppressHydrationWarning`). The browser's script never holds the text: a
-   page reached without a render of its own shows the files. */
-const WRITTEN: Record<OpeningMark, Record<keyof typeof SHOWN_ON, string>> | null =
-  typeof window === 'undefined' ? require('./tiles-stills.json') : null
+/* The same pictures as text, for the page's own render: it carries its opening inside it, so the tile is finished the
+   first time anything is painted and waits for no other file. React leaves the written picture as it finds it
+   (`suppressHydrationWarning`). Only a server reads them (next.config.ts sends them along); the browser's script never holds
+   the text, and a page reached without a render of its own shows the files. */
+const FILES = 'src/app/(site)/_components/hero-tiles'
+const written = new Map<string, string>()
+function writtenStill(mark: OpeningMark, kind: keyof typeof SHOWN_ON): string | undefined {
+  if (typeof window !== 'undefined') return undefined
+  const file = `${FILES}/tiles-still-${mark}-${kind.replace('Small', '-small')}.webp`
+  if (!written.has(file)) {
+    try {
+      const bytes = process.getBuiltinModule('node:fs').readFileSync(file)
+      written.set(file, `data:image/webp;base64,${bytes.toString('base64')}`)
+    } catch {
+      return undefined
+    }
+  }
+  return written.get(file)
+}
 
 /**
  * The stage of four forged tiles (tiles-scene.js), with the opening's hexagon standing there from the page's own
@@ -261,7 +274,6 @@ export function TilesStage({
 
   const { opening } = config
   const stills = opening ? STILLS[opening.mark] : undefined
-  const written = opening ? WRITTEN?.[opening.mark] : undefined
   return (
     <div className='pointer-events-none relative @container'>
       {backdrop && <Backdrop stage={stage} />}
@@ -283,12 +295,13 @@ export function TilesStage({
               />
             </span>
           )}
-          {stills &&
+          {opening &&
+            stills &&
             (['dark', 'light', 'darkSmall', 'lightSmall'] as const).map((kind) => (
               // biome-ignore lint/performance/noImgElement: a baked picture, already at its one size, that must show before any script runs
               <img
                 key={kind}
-                src={written ? written[kind] : stills[kind].src}
+                src={writtenStill(opening.mark, kind) ?? stills[kind].src}
                 alt=''
                 loading='eager'
                 decoding='sync'
