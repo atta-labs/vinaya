@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
-import { worktreeCommit, worktreeStats } from '../../../executing/actions'
+import { worktreeCommit, worktreeStats } from '@harness/workflow/executing/actions'
 import {
   beginAgentTurn,
   clearingAfterEffects,
