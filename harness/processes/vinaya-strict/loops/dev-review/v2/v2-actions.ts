@@ -1372,6 +1372,9 @@ export function readyTestPlanCommand(files: readonly string[], worktreePath: str
   )
 }
 
+/** The words after the arrow of a deferred head's required-CI line, written by the opening step and the Evidence write alike. */
+export const READY_CI_OBSERVABLE = 'the selected tests pass in the required current-head CI check'
+
 /** The test command the passed ready push ran (its selection, worktree-relative), or null when it ran none. */
 function readyGateCommand(results: Results, worktreePath: string): { command: string; observable: string } | null {
   const ready = results['ready-push']
@@ -1387,7 +1390,7 @@ function readyGateCommand(results: Results, worktreePath: string): { command: st
     if (record.localTests === 'deferred' && record.requiredCi)
       return {
         command: readyCiPlanCommand(record.requiredCi),
-        observable: 'the selected tests pass in the required current-head CI check'
+        observable: READY_CI_OBSERVABLE
       }
     // A native run names its own aggregate command: the identities, configurations and context it executed.
     const native = record.selection?.native

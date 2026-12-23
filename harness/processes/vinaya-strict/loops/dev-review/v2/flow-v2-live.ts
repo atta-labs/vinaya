@@ -175,6 +175,7 @@ import {
   DEFERRAL_MARKER_TTL_MS,
   deferralMarkerText,
   READY_DEFERRAL_MARKER,
+  readyCiPlanCommand,
   readDeferredTestsRecord,
   type ReadyTestsPolicy,
   type RequiredCiPolicy
@@ -241,6 +242,7 @@ import {
   type ReadyFailureFile,
   type ReadyFailureRuling,
   type ReadyGateResult,
+  READY_CI_OBSERVABLE,
   readyTestPlanCommand,
   type RoundTestFailure,
   type RoundTestsResult,
@@ -2697,15 +2699,21 @@ export async function readyGateEvidence(input: {
       ...(runId ? { readRecord: (at: string, head: string) => readDeferredTestsRecord(at, { head, runId }) } : {}),
       ...input.deferral
     }
+    // The automatic line is set from the recorded gate result, as a locally tested head does: a body whose line was
+    // lost, doubled, renamed or replaced by a bare test run gets the one line this head owes. A result naming no
+    // check leaves the body as it is, so the engine's refusal answers.
+    const body = gate.requiredCi
+      ? withReadyTestCommand(input.body, readyCiPlanCommand(gate.requiredCi), READY_CI_OBSERVABLE)
+      : input.body
     const report = await buildReport({
       cwd: input.worktreePath,
-      body: input.body,
+      body,
       groupA,
       gradedBodySource: 'push',
       gateRunner: () => ({ failed: false, outcomes: [{ name: 'ready-gate', status: 'pass', errors: [] }] }),
-      groupC: await computeGroupC(input.body, input.worktreePath, {}, input.cache ?? defaultTestRunCache(), deferral)
+      groupC: await computeGroupC(body, input.worktreePath, {}, input.cache ?? defaultTestRunCache(), deferral)
     })
-    return replaceEvidenceBlock(input.body, report.blockInner)
+    return replaceEvidenceBlock(body, report.blockInner)
   }
   const none = gate.localTests === 'none' || gate.selection?.selected.length === 0
   // A push that ran local tests with no selection note ran the repository's declared test runner, whole and with no
