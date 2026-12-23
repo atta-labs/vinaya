@@ -22,6 +22,7 @@ import {
 import { CLAUDE_BUILTINS, loadRoleGrants, mcpRule } from '@harness/kernel/adapters/agents/manifest'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { resolveGrantValues, type GeneratedAgentConfig } from '@harness/kernel/isolation/policy'
+import { ORDINARY_COMMANDS, SHELL_ATTACKS } from '@harness/kernel/isolation/shell-attacks'
 import { evaluateShellGuards } from '@harness/kernel/isolation/shell-eval'
 
 // Vinaya's own launched roles, run through the kernel's agent adapters: every role this process declares with a
@@ -434,23 +435,32 @@ describe('role-grant vendor parity', () => {
       expect(decide(config, 'pwd')).toBe('command is outside the shell allowlist')
   })
 
-  test('every shell bypass spelling is denied by both generated hooks for the guard itself', () => {
-    const rows = evaluateShellGuards(grantsPath('developer'), schemaPath('developer'))
-    const attacks = rows.filter((row) => row.guard !== 'ordinary')
-    expect(attacks.length).toBeGreaterThanOrEqual(100)
-    for (const row of attacks) {
-      expect(row.claude, `Claude should deny ${JSON.stringify(row.command)}`).toBe('deny')
-      expect(row.codex, `Codex should deny ${JSON.stringify(row.command)}`).toBe('deny')
-      for (const reason of [row.claudeReason, row.codexReason])
-        expect(reason, `${JSON.stringify(row.command)} must be stopped by a guard, not an allowlist`).not.toMatch(
-          /allowlist|shell deny rule/
-        )
-    }
-    for (const row of rows.filter((candidate) => candidate.guard === 'ordinary')) {
-      expect(row.claude, `Claude should allow ${JSON.stringify(row.command)}`).toBe('allow')
-      expect(row.codex, `Codex should allow ${JSON.stringify(row.command)}`).toBe('allow')
-    }
-  }, 60_000)
+  test('the shell bypass rows number at least 100 attacks and some ordinary commands', () => {
+    expect(SHELL_ATTACKS.length).toBeGreaterThanOrEqual(100)
+    expect(ORDINARY_COMMANDS.length).toBeGreaterThan(0)
+  })
+
+  // Each row starts two hook processes, so one case for every row runs past its time limit on a busy machine. Each
+  // case decides one eighth of the rows; together the cases cover every row once.
+  const SHELL_PARTS = 8
+  for (let part = 0; part < SHELL_PARTS; part++)
+    test(`every shell bypass spelling is denied by both generated hooks for the guard itself, part ${part + 1} of ${SHELL_PARTS}`, () => {
+      const rows = evaluateShellGuards(grantsPath('developer'), schemaPath('developer'), { part, parts: SHELL_PARTS })
+      expect(rows.length).toBeGreaterThan(0)
+      const attacks = rows.filter((row) => row.guard !== 'ordinary')
+      for (const row of attacks) {
+        expect(row.claude, `Claude should deny ${JSON.stringify(row.command)}`).toBe('deny')
+        expect(row.codex, `Codex should deny ${JSON.stringify(row.command)}`).toBe('deny')
+        for (const reason of [row.claudeReason, row.codexReason])
+          expect(reason, `${JSON.stringify(row.command)} must be stopped by a guard, not an allowlist`).not.toMatch(
+            /allowlist|shell deny rule/
+          )
+      }
+      for (const row of rows.filter((candidate) => candidate.guard === 'ordinary')) {
+        expect(row.claude, `Claude should allow ${JSON.stringify(row.command)}`).toBe('allow')
+        expect(row.codex, `Codex should allow ${JSON.stringify(row.command)}`).toBe('allow')
+      }
+    }, 60_000)
 
   test('developer boundary: no forge credential, git push and gh denied on both vendors', () => {
     const grants = loadRoleGrants(grantsPath('developer'))
