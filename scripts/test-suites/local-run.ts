@@ -104,6 +104,7 @@ import {
   FILES_PER_RUNNER,
   GROUP_TIME_LIMIT_MS,
   type GroupOutcome,
+  largestFilesFirst,
   type RunResult,
   runGroups,
   testConcurrency
@@ -234,7 +235,8 @@ export type FrozenPlan = { note: SelectionNote; summary: string[] }
 /**
  * The push's plan for the current head, frozen into a selection note: the
  * adapter's inputs (`loadSelectionInputs`), the selection's plan of them, and
- * the native groups of exactly its planned tests. Throws, with the reason,
+ * the native groups of exactly its planned tests, largest files first
+ * (`largestFilesFirst`, sizes read from the checkout now). Throws, with the reason,
  * when no plan can be made — an unreadable revision or inventory, or a planned
  * test the inventory does not hold — so the push refuses rather than running
  * something else.
@@ -272,7 +274,7 @@ export function freezeLocalPlan(repoRoot: string): FrozenPlan {
     },
     identities: local.identities,
     obligations,
-    groups: local.groups,
+    groups: largestFilesFirst(repoRoot, local.groups),
     expanded: local.expanded,
     command: local.identities.length > 0 && context !== null ? nativeRunCommand(context, local.identities) : null
   }
