@@ -452,7 +452,7 @@ import {
   defaultRefreshPrEvidence,
   createRoleLaunchers,
   sandboxProbePlanFor,
-  worktreeStats,
+  worktreeCommit,
   type HeldVerdictRole,
   type ReviewRoundInputs,
   type TaskInput,
@@ -2067,10 +2067,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   const producers = createVinayaLogProducers({
     loopId: options.loopId,
     task: args.task,
-    baseHead: () => (options.taskInput ? worktreeStats(options.taskInput.worktreePath, 0).baseHead : null),
+    baseHead: () => (options.taskInput ? worktreeCommit(options.taskInput.worktreePath, 'baseHead') : null),
     flow: options.process.flowKey,
     reviewRound: options.taskInput?.reviewRound,
-    head: () => (options.taskInput ? worktreeStats(options.taskInput.worktreePath, 0).head : null)
+    head: () => (options.taskInput ? worktreeCommit(options.taskInput.worktreePath, 'head') : null)
   })
   const logPath = loopLogPathFor(null, args.task, options.runtimeDir)
   // The translator's rows and the runner's own reach the sink through this one wrapper, each narrated once.

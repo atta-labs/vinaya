@@ -62,7 +62,7 @@ import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict
 } from '@harness/workflow/tools/task-contract/verdict-extraction'
-import { ownPatchIdAt, ownPatchInterdiff } from '@harness/kernel/connectors/git/patch-id'
+import { ownPatchReader } from '@harness/kernel/connectors/git/patch-id'
 import {
   fetchConflictingFiles,
   fetchMergeableState,
@@ -2744,17 +2744,19 @@ export function approvalCarryFor(
   } catch {
     return none('the review policy could not be read')
   }
-  const options = { cwd: task.worktreePath }
+  // Each head's own patch is read once for the whole decision, which asks for the same two up to four times each.
+  const patches = mainTip === null ? null : ownPatchReader(mainTip, { cwd: task.worktreePath })
   const decision = decideApprovalCarry({
     verdicts: baseline,
     current,
     policy,
-    patchIdOf: (sha) => (mainTip === null ? null : ownPatchIdAt(mainTip, sha, options))
+    patchIdOf: (sha) => patches?.patchIdOf(sha) ?? null
   })
   if (decision.kind === 'none') return none(decision.reason)
   if (decision.kind === 'carry') return { kind: 'carry', judgedHead: decision.judgedHead, head, mainTip, baseline }
-  if (mainTip === null) return none('the default branch tip needed to compare the own patches could not be read')
-  const interdiff = ownPatchInterdiff(mainTip, decision.judgedHead, head, options)
+  if (mainTip === null || patches === null)
+    return none('the default branch tip needed to compare the own patches could not be read')
+  const interdiff = patches.interdiff(decision.judgedHead, head)
   if (interdiff === null) return none('the change between the two own patches could not be read')
   return { kind: 'interdiff', judgedHead: decision.judgedHead, head, mainTip, interdiff, baseline }
 }
