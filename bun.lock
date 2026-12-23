@@ -108,6 +108,7 @@
         "three": "^0.185.1",
       },
       "devDependencies": {
+        "@attalabs/vinaya-log-sdk": "workspace:*",
         "@types/jsdom": "^30.0.0",
         "@types/node": "^26.0.0",
         "@types/react": "^19.0.0",

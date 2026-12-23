@@ -1,0 +1,214 @@
+import { randomUUID } from 'node:crypto'
+import {
+  createPictureService,
+  createServerFeed,
+  type FetchLike,
+  openingPosition,
+  type PictureService,
+  type RepositorySnapshot,
+  repositoryView,
+  taskView,
+  terminalPage
+} from '@vinaya/mission-control-reading'
+import config from '../../../../../vinaya.config.json'
+import {
+  LIVE_REPOSITORY,
+  LIVE_REPOSITORY_ID,
+  type LiveFailure,
+  type LivePictureReply,
+  type LiveTerminalReply
+} from './wire'
+
+/* The live page's one way to the Log. It holds a single Mission Control picture of a single repository per server
+   instance, read with Studio's own reading, and brings it up to date when a request finds it old. It keeps no timer, so
+   it runs in a function that sleeps between requests. The repository and the records route are fixed in this file. */
+
+/** The environment variable that holds the Log's read token, as the repository's own configuration names it. */
+export const READ_TOKEN_VARIABLE = 'VINAYA_LOG_READ_TOKEN'
+/** Optional: the origin of another Log server. Only its origin is used, never a path. */
+export const LOG_SERVER_VARIABLE = 'VINAYA_LOG_SERVER_URL'
+
+/** A picture read less than this long ago is served as it is: however many visitors ask, the Log is read once in it. */
+export const FRESH_MS = 3_000
+/** The longest one request waits for the Log; the reading itself goes on for the next request. */
+export const WAIT_MS = 25_000
+/** The longest one page of records may take. */
+const REQUEST_MS = 10_000
+/** Records an opening reads back, and the step its start is aligned to, so every server instance shows the same tasks. */
+export const STRETCH = 5_000
+export const ALIGN = 2_500
+/** Extra reads an opening makes, at most, for records held back behind a missing one. */
+const SETTLING_READS = 6
+/** Tasks that left the board, still shown as finished work. */
+export const FINISHED_KEPT = 6
+
+/** The zone the server names times in. Its own machine's zone means nothing to a visitor; the page reads its own. */
+const SERVER_TIME_ZONE = 'UTC'
+
+export type LiveReading = {
+  picture(): Promise<LivePictureReply | LiveFailure>
+  terminal(task: number, after: number): Promise<LiveTerminalReply | 'not-found' | LiveFailure>
+}
+
+export type LiveReadingOptions = {
+  env: Record<string, string | undefined>
+  fetchImpl: FetchLike
+  clock?: () => number
+  waitMs?: number
+}
+
+/** The records route of the one repository, on the configured Log server or on another one named by its origin. */
+export function recordsBase(serverUrl: string | undefined): string {
+  const { origin } = new URL(serverUrl || config.logs.otlp.url)
+  return `${origin}/v1/repos/${LIVE_REPOSITORY.owner}/${LIVE_REPOSITORY.repo}/otlp`
+}
+
+type Reading = {
+  id: string
+  service: PictureService
+  /** When the Log was last read to its newest record; 0 before the first time. */
+  readAt: number
+  /** The Log's newest position, as its server last stated it. */
+  head: number
+}
+
+export function createLiveReading({
+  env,
+  fetchImpl,
+  clock = Date.now,
+  waitMs = WAIT_MS
+}: LiveReadingOptions): LiveReading {
+  const base = recordsBase(env[LOG_SERVER_VARIABLE])
+  let current: Reading | null = null
+  let triedAt = Number.NEGATIVE_INFINITY
+  let busy: Promise<void> | null = null
+  let reopening: Promise<void> | null = null
+
+  function newReading(): Reading {
+    const reading: Reading = { id: randomUUID(), readAt: 0, head: 0, service: null as unknown as PictureService }
+    const recordsOnly: FetchLike = async (url, init) => {
+      // The reading asks for nothing but this repository's records; anything else never leaves this server.
+      if (!url.startsWith(`${base}/records?`)) throw new Error('not the records route')
+      const response = await fetchImpl(url, init)
+      reading.head = Math.max(reading.head, Number(response.headers.get('vinaya-log-last-seq')) || 0)
+      return response
+    }
+    const readHeaders = { authorization: `Bearer \${${READ_TOKEN_VARIABLE}}` }
+    reading.service = createPictureService({
+      repositories: [
+        {
+          root: LIVE_REPOSITORY_ID,
+          remote: LIVE_REPOSITORY,
+          source: { ok: true, spec: { kind: 'server', url: base, readHeaders } }
+        }
+      ],
+      clock,
+      keepLeft: FINISHED_KEPT,
+      timers: { setInterval: () => null, clearInterval: () => {} },
+      createSource: () =>
+        createServerFeed({ url: base, readHeaders, env, fetchImpl: recordsOnly, stretch: STRETCH, align: ALIGN })
+    })
+    return reading
+  }
+
+  const snapshotOf = (reading: Reading): RepositorySnapshot | null => reading.service.snapshot(LIVE_REPOSITORY_ID)
+
+  /** Records the Log holds past the opening that the reading has not applied: held back behind one that is missing. */
+  function heldBack(reading: Reading): number {
+    const snapshot = snapshotOf(reading)
+    if (!snapshot || snapshot.status.connection === 'unavailable') return 0
+    const { applied, duplicates, unreadable } = snapshot.diagnostics
+    return reading.head - Number(snapshot.coverage.startPosition ?? 0) - applied - duplicates - unreadable
+  }
+
+  /** Reads what is new, lets the clock pass, and notes whether the Log was read to its end. */
+  async function follow(reading: Reading): Promise<boolean> {
+    await reading.service.start()
+    if (reading.readAt > 0) await reading.service.poll()
+    else {
+      // The reader gives a missing record a few reads to arrive before it hands on what follows it. A first picture
+      // waits for those, or it would show a task as it stood before them.
+      for (let read = 0; read < SETTLING_READS && heldBack(reading) > 0; read += 1) await reading.service.poll()
+    }
+    reading.service.tick()
+    const live = snapshotOf(reading)?.status.live === true
+    if (live) reading.readAt = clock()
+    return live
+  }
+
+  /** Whether a server that opened now would start later in the Log than this reading did. */
+  function isOutgrown(reading: Reading): boolean {
+    const snapshot = snapshotOf(reading)
+    if (snapshot?.status.connection === 'stopped') return true
+    return openingPosition(reading.head, STRETCH, ALIGN) > Number(snapshot?.coverage.startPosition ?? 0)
+  }
+
+  async function refresh(): Promise<void> {
+    const reading = current ?? newReading()
+    const live = await follow(reading)
+    // An opening that failed is not kept: the next request opens again.
+    if (live) current ??= reading
+    if (!current || !isOutgrown(current) || reopening) return
+    // The outgrown reading keeps answering while its successor opens.
+    const successor = newReading()
+    reopening = follow(successor)
+      .then((opened) => {
+        if (opened) current = successor
+      })
+      .finally(() => {
+        reopening = null
+      })
+  }
+
+  async function fresh(): Promise<Reading | LiveFailure> {
+    if (!env[READ_TOKEN_VARIABLE]) return 'not-configured'
+    if (busy === null && clock() - triedAt >= FRESH_MS) {
+      busy = refresh()
+        // A failure is stated by the reading's age and by the absence of a reading, never by the upstream's words.
+        .catch(() => {})
+        .finally(() => {
+          triedAt = clock()
+          busy = null
+        })
+    }
+    if (busy !== null) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const patience = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, waitMs)
+      })
+      await Promise.race([busy, patience])
+      clearTimeout(timer)
+    }
+    return current ?? 'unreachable'
+  }
+
+  return {
+    async picture() {
+      const reading = await fresh()
+      if (typeof reading === 'string') return reading
+      const snapshot = snapshotOf(reading)
+      if (!snapshot) return 'unreachable'
+      const view = repositoryView(LIVE_REPOSITORY_ID, snapshot, SERVER_TIME_ZONE)
+      return {
+        v: 1,
+        type: 'snapshot',
+        generation: 1,
+        // A source failure's own words name this server's settings: the page is told only that the Log is not followed.
+        repositories: [{ ...view, status: { ...view.status, reason: null } }],
+        finished: (snapshot.left ?? []).map((task) => taskView(task, SERVER_TIME_ZONE)),
+        readAt: reading.readAt
+      }
+    },
+    async terminal(task, after) {
+      const reading = await fresh()
+      if (typeof reading === 'string') return reading
+      const snapshot = snapshotOf(reading)
+      const found = [...(snapshot?.picture.tasks ?? []), ...(snapshot?.left ?? [])].find((t) => t.task === task)
+      return found ? { ...terminalPage(found, after, ''), reading: reading.id } : 'not-found'
+    }
+  }
+}
+
+/** The platform's fetch, never cached and never waiting on one page longer than its bound. */
+export const recordsFetch: FetchLike = (url, init) =>
+  fetch(url, { ...init, cache: 'no-store', signal: AbortSignal.timeout(REQUEST_MS) })
