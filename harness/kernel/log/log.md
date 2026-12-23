@@ -26,6 +26,13 @@ included. Its records are stated per scenario: the conformance check
 each agent into a recording sink and compares the events and spans the run
 wrote with the scenario's list in `dev-review-engine-log-records.json`, field for field, apart from
 the run identity fields it names, which it compares for presence only.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/conformance/unit/dev-review-log-parity.test.ts contains:function withKnownDefects( -->
+A value the Engine is known to record wrongly is stated right and listed under
+the file's `knownDefects`, with its reason; the check reads that recorded value
+as the stated one only on its own record and field, and fails once no run
+records it any more.
+
 The runner clears any folder-only restriction from its subprocess
 environment, so CLI checks and their children resolve the configured
 destination too. A sink given `folderOnly` still keeps a permitted

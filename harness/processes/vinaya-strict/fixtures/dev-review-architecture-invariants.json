@@ -2374,12 +2374,15 @@
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-state.ts",
           "symbol": "persistCurrentLoopState"
+        },
+        {
+          "path": "harness/processes/vinaya-strict/bin/run-engine.ts",
+          "symbol": "V2_NODE_STAGES"
         }
       ],
       "tests": [
         "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/takeover-phase.test.ts",
-        "harness/processes/vinaya-strict/tests/run-lifecycle.test.ts",
-        "harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-child-process.test.ts"
+        "harness/processes/vinaya-strict/tests/engine-guarantees.test.ts"
       ],
       "loopSpec": ["The loop's own recovery record"],
       "reason": "Status never reads an earlier run's pause under a live driver.",

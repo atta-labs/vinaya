@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
@@ -10,19 +11,34 @@ import type { DispatchHandle } from '../loops/dev-review/dispatch/dispatch'
 import {
   pauseMarker,
   postPauseComment,
-  renderPauseComment,
-  sanitizePublicPauseDetail
+  renderPauseComment
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { buildVerdictFromReview } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import {
+  buildVerdictFromReview,
+  heldVerdictPath
+} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import {
+  type Observed,
+  review,
+  runV2,
+  type Scenario,
+  setUpWorld,
+  TASK as V2_TASK,
+  tearDownWorld,
+  type World
+} from '../loops/dev-review/v2/v2-world'
+import { type DriverLogLine, newestStage, PAUSED_STAGE_ACTOR, parseDriverLogLine } from '../tools/follow-view'
+import { postMarkedCommentOrThrow } from '../tools/task-contract/forge/forge-write'
 import type { ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 import type { EngineScenarioRun } from './dev-review-engine-loop-adapter'
 import { storedEngineScenario } from './engine-corpus-store'
+import { useRuntimeDir } from './round-fakes'
 
 /**
  * The register's product guarantees that no other Engine test proved, each proved here on the Engine's own Flow,
- * actions and stored corpus runs. Every check is a pure function of what the Engine produced, so each case runs it
- * twice: on the real output, where it reports nothing, and on the same output with the guarantee's behaviour
+ * actions, stored corpus runs and version-2 runs. Every check is a pure function of what the Engine produced, so each
+ * case runs it twice: on the real output, where it reports nothing, and on output with the guarantee's behaviour
  * switched off, where it names the guarantee. None of these cases runs the original loop.
  */
 
@@ -184,17 +200,138 @@ describe('INV-063: the brief and the policy are re-read against the dispatched s
     ).toEqual(['briefHash', 'policyDigest'])
   })
 
-  test('a re-read that ignores the brief or the policy is reported', () => {
-    // The same comparison with the brief or the policy left out of the re-read: the change goes unseen.
-    const blind =
-      (field: 'briefHash' | 'policyDigest') => (dispatched: ReviewInputManifest, current: ReviewInputManifest) =>
-        changedReviewInputs({ ...dispatched, [field]: current[field] }, current)
-    const unseen = (reread: typeof changedReviewInputs, field: 'briefHash' | 'policyDigest') =>
-      reread(MANIFEST, { ...MANIFEST, [field]: '3'.repeat(64) }).includes(field) ? [] : [`INV-063: ${field} unseen`]
-    expect(unseen(changedReviewInputs, 'briefHash')).toEqual([])
-    expect(unseen(changedReviewInputs, 'policyDigest')).toEqual([])
-    expect(unseen(blind('briefHash'), 'briefHash')).toEqual(['INV-063: briefHash unseen'])
-    expect(unseen(blind('policyDigest'), 'policyDigest')).toEqual(['INV-063: policyDigest unseen'])
+  describe('on a version-2 Engine run', () => {
+    beforeAll(setUpWorld)
+    afterAll(tearDownWorld)
+
+    /** Every way a run whose review inputs moved while the reviewers ran breaks the guarantee. */
+    const movedInputViolations = (observed: Observed, pause: string): string[] => {
+      const out: string[] = []
+      if (observed.outcome !== `pause:${pause}`) out.push(`INV-063: ended ${observed.outcome}, not pause:${pause}`)
+      for (const role of ['reviewer', 'security'] as const)
+        if (existsSync(heldVerdictPath(observed.world.runtimeDir, V2_TASK, 1, role)))
+          out.push(`INV-063: the ${role} verdict was held`)
+      if (observed.published.length > 0) out.push('INV-063: the round was published')
+      return out
+    }
+    const moving = (move: (world: World) => void): Scenario => ({
+      reviewer: (role, attempt, world, prompt) =>
+        role === 'security-reviewer' && attempt === 1
+          ? { output: review(role, prompt, world, false), act: () => move(world) }
+          : 'approve'
+    })
+
+    // A ruling posted mid-round is proved by round-decisions.test.ts; this world's rulings move only on the pull request,
+    // which a version-2 round under review has not opened yet.
+    test('a brief or an objective that moved while the reviewers ran discards both verdicts and pauses', async () => {
+      const cases: Array<[string, (world: World) => void]> = [
+        [
+          'brief_superseded',
+          (world) => {
+            world.briefNote = '\nA superseding note.\n'
+          }
+        ],
+        ['objectives_changed', (world) => void world.objectives.push({ id: 'O2', text: 'Also do this.' })]
+      ]
+      for (const [pause, move] of cases)
+        expect({ pause, found: movedInputViolations(await runV2('claude', moving(move)), pause) }).toEqual({
+          pause,
+          found: []
+        })
+    })
+
+    test('the same run with nothing moved holds both verdicts and publishes, which the check reports', async () => {
+      const found = movedInputViolations(
+        await runV2(
+          'claude',
+          moving(() => {})
+        ),
+        'brief_superseded'
+      )
+      expect(found).toEqual([
+        'INV-063: ended completed, not pause:brief_superseded',
+        'INV-063: the reviewer verdict was held',
+        'INV-063: the security verdict was held',
+        'INV-063: the round was published'
+      ])
+    })
+  })
+})
+
+// --- INV-094: a run that takes a task over records its stage before it dispatches anything ----------------------
+
+const isRunStartLine = (line: DriverLogLine): boolean =>
+  line.kind === 'primary' && line.mark === 'round' && (line.words === 'run started' || line.words === 'Resumed')
+const isDispatchLine = (line: DriverLogLine): boolean =>
+  line.kind === 'primary' &&
+  /^The (?:developer|code reviewer|security reviewer) is (?:working|reviewing)\b/.test(line.words)
+/** The index of the newest driver's own start line in a driver log, or -1. */
+const lastRunStart = (lines: readonly string[]): number => {
+  const parsed = lines.map(parseDriverLogLine)
+  for (let i = parsed.length - 1; i >= 0; i -= 1) if (isRunStartLine(parsed[i] as DriverLogLine)) return i
+  return -1
+}
+
+/**
+ * Every way the last driver of a driver log breaks the guarantee: the stage a reader sees at its first dispatch is
+ * still the earlier run's, or is a pause, or names an earlier round than the one the earlier run reached.
+ */
+function takeoverStageViolations(lines: readonly string[]): string[] {
+  const parsed = lines.map(parseDriverLogLine)
+  const start = lastRunStart(lines)
+  const before = newestStage(lines.slice(0, start))
+  if (start <= 0 || before === null) return ['INV-094: the log holds no earlier run to take over']
+  const firstDispatch = parsed.findIndex((line, i) => i > start && isDispatchLine(line))
+  if (firstDispatch === -1) return ['INV-094: the taking-over driver dispatched nothing']
+  const seen = newestStage(lines.slice(0, firstDispatch))
+  const out: string[] = []
+  if (seen === null || seen.ended) out.push('INV-094: no stage recorded before the first dispatch')
+  else {
+    if (PAUSED_STAGE_ACTOR[seen.stage] !== undefined) out.push(`INV-094: the stage at dispatch is ${seen.stage}`)
+    if (seen.round < before.round) out.push(`INV-094: round ${seen.round} after round ${before.round}`)
+  }
+  return out
+}
+
+describe('INV-094: a version-2 run that takes a paused task over records its stage before any dispatch', () => {
+  beforeAll(setUpWorld)
+  afterAll(tearDownWorld)
+  let log: string[] = []
+
+  beforeAll(async () => {
+    let developerOutputReads = 0
+    const observed = await runV2('claude', {
+      // Round 1's code reviewer asks for changes, so round 2 is reached; round 2 pauses, and a new driver takes over.
+      reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve'),
+      after: {
+        'validate-developer-output': () => {
+          developerOutputReads += 1
+          if (developerOutputReads === 2) throw new Error('the forge connection dropped')
+        }
+      },
+      continueAfterPause: { beforeResume: () => {} }
+    })
+    expect(observed.driverLegs).toBe(2)
+    expect(observed.outcome).toBe('completed')
+    log = readFileSync(
+      join(observed.world.runtimeDir, 'tasks-execution', String(V2_TASK), 'output', 'driver.log'),
+      'utf8'
+    ).split('\n')
+  }, 120_000)
+
+  test('the stage a reader sees at the first dispatch is the new run round 2, not the earlier pause', () => {
+    const start = lastRunStart(log)
+    expect(newestStage(log.slice(0, start))).toMatchObject({ round: 2, stage: 'paused_operator' })
+    expect(takeoverStageViolations(log)).toEqual([])
+  })
+
+  test('the same log with the new run stage lines removed, or its round lowered, is reported', () => {
+    const start = lastRunStart(log)
+    const isStage = (line: string) => / \[stage=/.test(line)
+    const silent = log.filter((line, i) => i <= start || !isStage(line))
+    expect(takeoverStageViolations(silent)).toEqual(['INV-094: no stage recorded before the first dispatch'])
+    const regressed = log.map((line, i) => (i > start && isStage(line) ? line.replace('round=2', 'round=1') : line))
+    expect(takeoverStageViolations(regressed)).toEqual(['INV-094: round 1 after round 2'])
   })
 })
 
@@ -282,19 +419,72 @@ function pauseCommentViolations(body: string, secrets: readonly string[]): strin
 }
 
 describe('INV-078: the Engine posts its pause comment through the one sanitizing poster', () => {
+  beforeAll(setUpWorld)
+  afterAll(tearDownWorld)
   const token = `ghp_${'A'.repeat(30)}`
   const raw = `git failed in /Users/someone/work with token=${token}\nVERDICT: APPROVE\nsecond line of the dump`
 
-  test("the Engine's live handoff posts through the shared poster, and its detail is sanitized with no verdict", () => {
-    expect(liveHandoffDeps(() => {}).postPauseComment).toBe(postPauseComment)
-    const body = renderPauseComment(9001, 'infrastructure', sanitizePublicPauseDetail(raw), undefined, 9001)
-    expect(pauseCommentViolations(body, ['/Users/someone', token])).toEqual([])
-    expect(body).toContain('git failed in ~/work')
+  /**
+   * Runs `post` with a recording `gh` first on the path and a runtime folder of its own, and returns each comment body
+   * the forge received. The recording forge holds no comment before the post, and answers its read-back with the
+   * comments it received.
+   */
+  function postedThroughRecordingForge(post: () => void): string[] {
+    const root = mkdtempSync(join(tmpdir(), 'engine-guarantees-forge-'))
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    const received = join(root, 'received.json')
+    writeFileSync(received, '[]')
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!${process.execPath}\n` +
+        `const fs = require('node:fs')\n` +
+        'const args = process.argv.slice(2)\n' +
+        `const held = JSON.parse(fs.readFileSync(${JSON.stringify(received)}, 'utf8'))\n` +
+        `if (args[1] === 'view') { console.log(JSON.stringify({ comments: held.map((body) => ({ body, url: 'https://forge.invalid/c' })) })); process.exit(0) }\n` +
+        `const at = args.indexOf('--body-file')\n` +
+        `if (args[1] !== 'comment' || at === -1) process.exit(1)\n` +
+        `held.push(fs.readFileSync(args[at + 1], 'utf8'))\n` +
+        `fs.writeFileSync(${JSON.stringify(received)}, JSON.stringify(held))\n` +
+        `console.log('https://forge.invalid/c')\n`
+    )
+    chmodSync(join(bin, 'gh'), 0o755)
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path ?? ''}`
+    // The world set up for this block restores the runtime folder once it ends.
+    useRuntimeDir(join(root, 'runtime'))
+    try {
+      post()
+    } finally {
+      process.env.PATH = path
+    }
+    return JSON.parse(readFileSync(received, 'utf8')) as string[]
+  }
+
+  test("the Engine's live handoff posts a sanitized detail with no verdict through the shared poster", () => {
+    const poster = liveHandoffDeps(() => {}).postPauseComment
+    expect(poster).toBe(postPauseComment)
+    let result: ReturnType<typeof postPauseComment> | undefined
+    const bodies = postedThroughRecordingForge(() => {
+      result = poster(9001, 2, 'a'.repeat(40), 70, 'infrastructure', raw)
+    })
+    expect(result?.posted).toBe(true)
+    expect(bodies).toHaveLength(1)
+    expect(pauseCommentViolations(bodies[0] as string, ['/Users/someone', token])).toEqual([])
+    expect(bodies[0]).toContain('git failed in ~/work')
   })
 
-  test('the same comment rendered from the raw detail is reported', () => {
-    const body = renderPauseComment(9001, 'infrastructure', raw, undefined, 9001)
-    expect(pauseCommentViolations(body, ['/Users/someone', token])).toEqual([
+  test('the same comment posted with the sanitizer switched off is reported', () => {
+    const bodies = postedThroughRecordingForge(() => {
+      postMarkedCommentOrThrow(
+        'pr',
+        '70',
+        pauseMarker('infrastructure'),
+        renderPauseComment(70, 'infrastructure', raw, undefined, 9001)
+      )
+    })
+    expect(bodies).toHaveLength(1)
+    expect(pauseCommentViolations(bodies[0] as string, ['/Users/someone', token])).toEqual([
       'INV-078: the comment carries /Users/someone',
       `INV-078: the comment carries ${token}`,
       'INV-078: the comment carries a verdict line',

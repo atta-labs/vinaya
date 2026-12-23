@@ -125,9 +125,42 @@ function recordDifferences(stated: readonly string[], recorded: readonly string[
   return out
 }
 
+/**
+ * A defect the Engine is known to record: the stated records give `field` its `stated` value, and a recorded `record`
+ * whose `field` holds `recorded` instead is read as the stated one. The check fails once no run records it any more.
+ */
+interface KnownDefect {
+  record: string
+  field: string
+  stated: string
+  recorded: string
+  reason: string
+}
+
+/** The recorded records with each known defect read as its stated value, and how many records each defect changed. */
+function withKnownDefects(
+  recorded: readonly string[],
+  defects: readonly KnownDefect[]
+): { records: string[]; seen: number[] } {
+  const seen = defects.map(() => 0)
+  const records = recorded.map((record) => {
+    const parts = record.split(' | ')
+    return parts
+      .map((part) => {
+        const at = defects.findIndex((d) => parts[0] === d.record && part === `${d.field}=${d.recorded}`)
+        if (at === -1) return part
+        seen[at] = (seen[at] ?? 0) + 1
+        return `${defects[at]!.field}=${defects[at]!.stated}`
+      })
+      .join(' | ')
+  })
+  return { records, seen }
+}
+
 const scenarios = corpus.scenarios as Array<{ id: string }>
 const statedLog = stated.scenarios as Record<string, string[] | undefined>
 const logOf = (id: string): string[] => statedLog[id] ?? []
+const KNOWN_DEFECTS = stated.knownDefects as KnownDefect[]
 
 describe('the Engine Log records of every corpus scenario', () => {
   it('states the records of every corpus scenario, and of no other', () => {
@@ -135,8 +168,9 @@ describe('the Engine Log records of every corpus scenario', () => {
     expect(Object.keys(statedLog).sort()).toEqual(scenarios.map((scenario) => scenario.id).sort())
   })
 
-  it('records each scenario with each agent exactly as stated', async () => {
+  it('records each scenario with each agent exactly as stated, apart from the known defects, each still recorded', async () => {
     const all: string[] = []
+    const seen = KNOWN_DEFECTS.map(() => 0)
     for (const scenario of scenarios) {
       for (const agent of AGENTS) {
         let recorded: string[] = []
@@ -146,11 +180,38 @@ describe('the Engine Log records of every corpus scenario', () => {
             recorded = recordsUnder(join(run.runtimeDir, 'logs'))
           }
         })
-        for (const d of recordDifferences(logOf(scenario.id), recorded)) all.push(`${scenario.id} (${agent}) ${d}`)
+        const read = withKnownDefects(recorded, KNOWN_DEFECTS)
+        read.seen.forEach((n, i) => {
+          seen[i] = (seen[i] ?? 0) + n
+        })
+        for (const d of recordDifferences(logOf(scenario.id), read.records)) all.push(`${scenario.id} (${agent}) ${d}`)
       }
     }
     expect(all).toEqual([])
+    // A known defect no run records any more is fixed: its exception must go.
+    expect(KNOWN_DEFECTS.filter((_, i) => seen[i] === 0).map((d) => `${d.record} ${d.field}`)).toEqual([])
   }, 600_000)
+
+  it('a known defect is read as its stated value only on its own record and field', () => {
+    const defect: KnownDefect = {
+      record: 'span invoke_agent code-reviewer',
+      field: 'vinaya.seat',
+      stated: '"code-reviewer"',
+      recorded: '"security"',
+      reason: 'a probe'
+    }
+    const wrong = 'span invoke_agent code-reviewer | gen_ai.agent.name="code-reviewer" | vinaya.seat="security"'
+    const other = 'span invoke_agent security | gen_ai.agent.name="security" | vinaya.seat="security"'
+    expect(withKnownDefects([wrong, other], [defect])).toEqual({
+      records: [
+        'span invoke_agent code-reviewer | gen_ai.agent.name="code-reviewer" | vinaya.seat="code-reviewer"',
+        other
+      ],
+      seen: [1]
+    })
+    // Fixed, the defect changes nothing and is seen nowhere.
+    expect(withKnownDefects([other], [defect])).toEqual({ records: [other], seen: [0] })
+  })
 
   it('a changed, missing or extra record, or an identity field that is gone, is reported', () => {
     const record: RunRecord = {
