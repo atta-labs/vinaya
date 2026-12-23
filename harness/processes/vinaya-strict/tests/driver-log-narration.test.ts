@@ -194,7 +194,7 @@ function engineOptions(spawnFn: EngineRunOptions['spawnFn'], emitted: unknown[])
 const launchRole = (args: readonly string[]): keyof typeof SCRIPT | undefined =>
   ROLE_OF_LAUNCH[(args[args.indexOf('--settings') + 1] ?? '').split('/').at(-2) ?? '']
 
-describe('the Engine runner narrates a run into the driver log as the standalone loop does', () => {
+describe('the Engine runner narrates a run into the driver log', () => {
   test("agent lines appear in the driver log while the fake agent is still running, and the executor's reader still gets every byte", async () => {
     const seenWhileRunning: Record<string, boolean> = {}
     const emitted: unknown[] = []
@@ -241,7 +241,7 @@ describe('the narrating Log sink', () => {
     expect(contexts).toEqual([0, 1])
   })
 
-  test('narrates a conflict re-entry with no earlier events, as the standalone watching driver does', () => {
+  test('narrates a conflict re-entry with no earlier events', () => {
     const contexts: number[] = []
     const log = narratingLog(
       () => {},
@@ -255,7 +255,7 @@ describe('the narrating Log sink', () => {
     expect(contexts).toEqual([0, 0, 2])
   })
 
-  test("a round's end states the confidence its gate read recorded, as the standalone's narration does", () => {
+  test("a round's end states the confidence its gate read recorded", () => {
     const path = join(fixtureDir('narration-sink-'), 'driver.log')
     const log = narratingLog(() => {}, path, TASK)
     const base = { kind: 'dev_review_loop', payload: {}, loop_id: 'l', round: 1 }

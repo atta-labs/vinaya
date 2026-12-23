@@ -15,6 +15,7 @@ import {
   marksByKind,
   narrateDriverEvent
 } from '@harness/kernel/log/client/loop-log'
+import '@harness/workflow/integration/log/log-roles'
 import { cleanupWorlds } from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness.js'
 
 const tempDirs: string[] = []

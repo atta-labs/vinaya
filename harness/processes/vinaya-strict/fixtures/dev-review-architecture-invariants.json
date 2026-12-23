@@ -483,8 +483,8 @@
       "scenarios": ["invalid-reviews"],
       "sources": [
         {
-          "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/turn-result.ts",
-          "symbol": "judgeTurnOutput"
+          "path": "harness/processes/vinaya-strict/executing/developer/developer-turn-result.ts",
+          "symbol": "validateDeveloperTurnResult"
         },
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/turn-result.ts",
@@ -697,7 +697,7 @@
         "harness/processes/vinaya-strict/tests/handoff.test.ts"
       ],
       "loopSpec": ["Infrastructure failures and driver-decided pauses"],
-      "reason": "Revision 17 section 16.14: retries are class-specific and bounded, and section 16.11 makes a recoverable infrastructure failure an automatic-recovery pause that retries within its bound and resumes by itself. The bound is the guarantee. What the standalone path asks for once the bound is spent, a Principal ruling where section 16.11 asks for an Operator-remediation pause with no ruling, is the defect recorded on INV-084 (DEF-52).",
+      "reason": "Revision 17 section 16.14: retries are class-specific and bounded, and section 16.11 makes a recoverable infrastructure failure an automatic-recovery pause that retries within its bound and resumes by itself. The bound is the guarantee.",
       "scope": "product"
     },
     {
@@ -823,6 +823,25 @@
       ],
       "loopSpec": ["The Documentation read-gate"],
       "reason": "Revision 17 section 16.6: later rounds receive a delta packet.",
+      "scope": "product"
+    },
+    {
+      "id": "INV-030",
+      "behavior": "A task's run continues under a different developer agent or model only through `task switch`, which records the new agent and model on the held pause and checkpoint; the resumed run uses them.",
+      "classification": "principal-ruling-required",
+      "ambiguity": "AMB-04",
+      "owner": "operator-control",
+      "authority": "control-state",
+      "scenarios": ["operator-intervention"],
+      "sources": [
+        {
+          "path": "harness/processes/vinaya-strict/loops/dev-review/run-control/task-switch.ts",
+          "symbol": "switchTask"
+        }
+      ],
+      "tests": ["harness/processes/vinaya-strict/tests/lib/task-switch.test.ts"],
+      "loopSpec": ["Pause and `--resume`"],
+      "reason": "The spec is silent on whether a resume may change the execution path's model.",
       "scope": "product"
     },
     {
@@ -1583,6 +1602,25 @@
       "scope": "product"
     },
     {
+      "id": "INV-073",
+      "behavior": "A head whose CI has not finished, or that reports no check-runs at all, never reads green; stuck-pending or absent CI is an infrastructure stop, never a send-back to the Developer.",
+      "classification": "principal-ruling-required",
+      "ambiguity": "AMB-10",
+      "owner": "vinaya-policy",
+      "authority": "control-state",
+      "scenarios": ["developer-failure"],
+      "sources": [
+        {
+          "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/gate-reading.ts",
+          "symbol": "judgeCiConclusion"
+        }
+      ],
+      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/gate-reading.test.ts"],
+      "loopSpec": ["Rounds", "Infrastructure failures and driver-decided pauses"],
+      "reason": "Whether stuck or absent CI is red-for-the-developer or an infrastructure pause is unruled.",
+      "scope": "product"
+    },
+    {
       "id": "INV-075",
       "behavior": "On restart held verdicts are recovered only from the highest round with a reviewer file, both roles agreeing on head; a clean pair carries across a patch-identical head move and a different patch starts a fresh round.",
       "classification": "product-guarantee",
@@ -1698,6 +1736,25 @@
       "tests": ["harness/processes/vinaya-strict/tests/resume.test.ts"],
       "loopSpec": ["Pause and `--resume`"],
       "reason": "Deterministic lock and concluded checks; never reads the Log.",
+      "scope": "product"
+    },
+    {
+      "id": "INV-085",
+      "behavior": "stale_driver and infrastructure are the two automatic-recovery pauses: the Engine runner resumes either unattended until the task's one durable retry budget is spent.",
+      "classification": "principal-ruling-required",
+      "ambiguity": "AMB-11",
+      "owner": "operator-control",
+      "authority": "control-state",
+      "scenarios": ["restart"],
+      "sources": [
+        {
+          "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts",
+          "symbol": "isAutomaticRecoveryPause"
+        }
+      ],
+      "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/pause-resume.test.ts"],
+      "loopSpec": ["The driver never ends on a pause", "Pause and `--resume`"],
+      "reason": "loop.md contradicts itself on stale_driver; whether it resumes unattended is a policy choice.",
       "scope": "product"
     },
     {
@@ -2056,8 +2113,7 @@
       "scenarios": ["restart"],
       "sources": [
         {
-          "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-helpers.ts",
-          "symbol": "buildReexecArgs"
+          "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-helpers.ts"
         }
       ],
       "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-helpers.test.ts"],
@@ -3663,6 +3719,16 @@
       "ruling": "Distinct reviewed rounds. Attempts are recorded in their own field."
     },
     {
+      "id": "AMB-04",
+      "question": "May a resume run under a different developer model than the paused run?",
+      "citations": [
+        "harness/processes/vinaya-strict/loops/dev-review/run-control/task-switch.ts",
+        "harness/processes/vinaya-strict/loops/dev-review/loop.md"
+      ],
+      "rulingStatus": "ruled",
+      "ruling": "Yes. A resume may run under a different developer model; the resume event records it."
+    },
+    {
       "id": "AMB-05",
       "question": "Is a commit-hook refusal of the driver's commit a send-back to the developer or an infrastructure pause?",
       "citations": [
@@ -3711,6 +3777,26 @@
       ],
       "rulingStatus": "ruled",
       "ruling": "Re-stage the candidate and retry the reviewer. Only after a bound does it become an infrastructure retry, which resumes by itself. A reviewer never runs unisolated."
+    },
+    {
+      "id": "AMB-10",
+      "question": "Is CI stuck pending, or absent entirely, red-for-the-developer or an infrastructure pause?",
+      "citations": [
+        "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/gate-reading.ts",
+        "harness/processes/vinaya-strict/loops/dev-review/loop.md"
+      ],
+      "rulingStatus": "ruled",
+      "ruling": "Neither is the developer's fault. Stuck-pending or absent CI is re-run, then retried as infrastructure. A check that waits on the Principal is waited on, never sent to the developer."
+    },
+    {
+      "id": "AMB-11",
+      "question": "Does a stale_driver pause resume unattended without a ruling, like infrastructure?",
+      "citations": [
+        "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts",
+        "harness/processes/vinaya-strict/bin/run-lifecycle.ts"
+      ],
+      "rulingStatus": "ruled",
+      "ruling": "Yes. A stale_driver pause resumes unattended, like infrastructure, within a retry bound."
     },
     {
       "id": "AMB-12",

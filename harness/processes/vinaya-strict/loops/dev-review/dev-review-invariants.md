@@ -190,16 +190,14 @@ When the original loop was deleted, the entries that described only its own
 code went with it. None was a product guarantee, and every product guarantee
 kept a test that runs without the loop. The removed entries:
 
-- the command's own shape and argument parsing (`INV-097`, `INV-098`), its
-  resume model override (`INV-030`, ruling `AMB-04`) and its direct resume
+- the command's own shape and argument parsing (`INV-097`, `INV-098`) and its direct resume
   and cancel authentication (`INV-080`, `INV-081`, `INV-084`);
 - the loop function's round orchestration: the reviewer-isolation cleanup
   (`INV-055`), the mid-round manifest re-check (`INV-064`), the CI reading
   before reviewers (`INV-074`), the replay-attach retry seed (`INV-083`), the
   pause-phase order (`INV-095`), the crash catch (`INV-110`), the controller
   prompts' doctrine path (`INV-155`) and the test-failure re-ask (`INV-156`);
-- the CI gate's poll budget (`INV-073`, ruling `AMB-10`), the watching
-  driver's resume rules (`INV-085`, ruling `AMB-11`; `INV-091`), the
+- the watching driver's resume rule (`INV-091`), the
   stale-driver check's exit (`INV-105`, `INV-115`), and the publication base
   check and missing-worktree path of the deleted turn context (`INV-034`,
   `INV-040`);
@@ -298,13 +296,16 @@ defect: the role doctrine's rule lines grew from 248 to 437 in eight weeks
 while the registered checks stayed at 38, and a rule with no check behind it is a
 smell, never a guarantee.
 
-The **ambiguity register** (`ambiguities`) holds ten questions, each ruled by
+The **ambiguity register** (`ambiguities`) holds thirteen questions, each ruled by
 the Principal: the entry's `rulingStatus` is `ruled` and its `ruling` field
 holds the ruling. Among them:
 
 - exit precedence when several exits apply: the most severe wins;
 - what counts as a reappearance: any resolved finding re-reported as open or
   with no state;
+- whether stale-driver pauses resume unattended: they do, within a retry bound;
+- whether CI that is stuck pending, or absent entirely, is a developer
+  failure or an infrastructure pause: neither is the developer's fault;
 - whether a commit-hook refusal is a send-back to the developer or an
   infrastructure pause: a send-back, at once, with the hook's output;
 - whether a reviewer with no verified candidate should pause the round: it
@@ -373,14 +374,14 @@ when a row here differs, is missing, or names a count it does not compute.
 
 | Count | Value |
 | -- | -- |
-| invariants | 140 |
+| invariants | 143 |
 | invariants retired | 1 |
 | invariants classified product-guarantee | 80 |
 | invariants classified implementation-accident | 5 |
 | invariants classified named-defect | 38 |
 | invariants classified advisory | 7 |
-| invariants classified principal-ruling-required | 10 |
-| invariants in product scope | 123 |
+| invariants classified principal-ruling-required | 13 |
+| invariants in product scope | 126 |
 | invariants in reference-process scope | 9 |
 | invariants in implementation scope | 8 |
 | defects | 38 |
@@ -389,7 +390,7 @@ when a row here differs, is missing, or names a count it does not compute.
 | defects in product scope | 29 |
 | defects in reference-process scope | 8 |
 | defects in implementation scope | 1 |
-| ambiguities | 10 |
+| ambiguities | 13 |
 
 ## Changing the map
 
