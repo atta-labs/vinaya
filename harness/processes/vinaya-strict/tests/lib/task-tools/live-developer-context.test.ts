@@ -29,7 +29,9 @@ import {
 import { recordedBeyondSurfacePaths } from '@harness/workflow/tools/task-contract/issue-validation'
 import { stripVinayaEnv } from '../dispatch/dispatch-fixtures'
 import { pushBranchClassified } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
-import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop'
+import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { defaultDeps } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/runtime-defaults'
+import { engineDeveloperOperations } from '@harness/workflow/loops/dev-review/actions/engine-developer-operations'
 import {
   attributeDriverToolCalls,
   commitAndPushPrompt,
@@ -1395,6 +1397,18 @@ describe('invariants asserted on the shared context', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.check).toBe('no-open-pr')
     expect(world.bodyWrites).toEqual([])
+  })
+})
+
+describe("the Engine's own developer operations", () => {
+  test('each is the same function the original loop wires for it', () => {
+    const engine = engineDeveloperOperations() as Record<string, unknown>
+    const loop = defaultDeps() as unknown as Record<string, unknown>
+    expect(Object.keys(engine).length).toBe(29)
+    for (const [name, operation] of Object.entries(engine)) {
+      expect(typeof operation).toBe('function')
+      expect({ name, same: operation === loop[name] }).toEqual({ name, same: true })
+    }
   })
 })
 

@@ -1343,7 +1343,7 @@ export async function runDriverLoopInProcess(
  * Runs `fn` with this world's runtime directory, task, repo identity, `$HOME`
  * and working directory in place, then restores all of them. `runLoopInProcess`
  * uses it; so does a test driving another loop entry point
- * (`cancelDevReviewLoop`) in-process.
+ * (`cancelPausedTask`) in-process.
  *
  * Isolation has two halves, both this world's own (Issue #833):
  *

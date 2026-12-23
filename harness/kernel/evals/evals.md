@@ -367,7 +367,7 @@ bun harness/processes/vinaya-strict/evals/whole-loop.ts --case <id> --split deve
 `harness/processes/vinaya-strict/evals/whole-loop.test.ts` drives the whole runner against a fake forge, a local repository as the sandbox and a fake task run, on the Engine with each flow and each adapter, for a run that reaches ready-for-merge and one that stops before it; asserts each refusal and that it writes nothing; asserts the task run's environment and that every forge write names the sandbox; and builds the trial Issue body for every development case and passes it through the core Issue grammar checks. Its fake forge writes the Developer round, publication and pause markers and the Evidence region in the current spelling (`vinaya:` and `VINAYA:`), the one a run writes today.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export const WHOLE_LOOP_BACKENDS = ['engine'] as const -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLoopDeps): Promise<WholeLoopOutcome> { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLoopPorts): Promise<WholeLoopOutcome> { -->
 
 ## Trial staging
 

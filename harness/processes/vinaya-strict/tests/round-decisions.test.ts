@@ -22,7 +22,7 @@ import { controlStoreRootFor, heldVerdictPath } from '../loops/dev-review/standa
 import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import { readUnpushedWorkDetail } from '../loops/dev-review/standalone/dev-review-loop/unpushed-work'
-import { defaultDeps } from '../loops/dev-review/standalone/dev-review-loop'
+import { engineDeveloperOperations } from '../loops/dev-review/actions/engine-developer-operations'
 import {
   liveTaskInput,
   readUnpublishedWork,
@@ -517,8 +517,8 @@ function camelize(value: unknown): unknown {
 const records = (observed: Observed, node: string) =>
   observed.steps.filter((step) => step.node === node).map((step) => JSON.parse(step.stdout) as Record<string, any>)
 
-test("the standalone loop's unpushed-work dependency is the shared reader itself", () => {
-  expect(defaultDeps().readUnpushedWorkDetail).toBe(readUnpushedWorkDetail)
+test("the Engine's unpushed-work operation is the shared reader itself", () => {
+  expect(engineDeveloperOperations().readUnpushedWorkDetail).toBe(readUnpushedWorkDetail)
 })
 
 test('the Engine runner reads unpushed work with the standalone reader, and nothing for a worktree that is gone', () => {

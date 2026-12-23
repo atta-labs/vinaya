@@ -1230,7 +1230,7 @@ const SINK_PRODUCERS = ['log', 'drainLogSink', 'createLogSink'] as const
 const BOUNDARY_PRODUCERS = [
   'dispatchRole',
   'devReviewLoop',
-  'cancelDevReviewLoop',
+  'cancelPausedTask',
   'assessRound',
   'runChecks',
   'runOne',

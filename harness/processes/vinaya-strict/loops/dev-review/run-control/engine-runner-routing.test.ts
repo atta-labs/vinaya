@@ -10,7 +10,8 @@ import {
   readResolution,
   writeEffect
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { cancelDevReviewLoop, taskFromPrBody } from '../standalone/dev-review-loop'
+import { cancelPausedTask } from '../standalone/dev-review-loop/cancel'
+import { taskFromPrBody } from '../standalone/dev-review-loop/developer-dispatch'
 import {
   escalationIdFor,
   readDriverLock,
@@ -537,9 +538,9 @@ describe('task_cancel', () => {
       fetchIssueRulings: () => [...world.rulings],
       fetchNewestIssueRulingOrdinal: () => world.rulingOrdinal,
       // The one cancel, over this world's records.
-      cancelDevReviewLoop: (input) =>
+      cancelPausedTask: (input) =>
         withWorldEnv(world, () =>
-          cancelDevReviewLoop(input, {
+          cancelPausedTask(input, {
             fetchPrBody: () => world.prBody,
             taskFromPrBody,
             readPauseState,

@@ -32,7 +32,7 @@ import {
 } from '../standalone/dev-review-loop/developer-dispatch.js'
 import { fastForwardedOntoDefaultTip, mergedMovedParent } from '../standalone/dev-review-loop/developer-publication.js'
 import { resolveHead } from '../standalone/dev-review-loop/gate-reading.js'
-import type { LoopDeps } from '../standalone/dev-review-loop.js'
+import type { EngineDeveloperOperations, PushTaskBranchInput } from './engine-developer-operations.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
 import { devToolError, type DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import { isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
@@ -91,46 +91,10 @@ export function createLivePublicationState(publicationExpectedBase: string | nul
   }
 }
 
-/** The loop operations the live context reads; each runner supplies its own (the real ones, or a test's fakes). */
-export type LiveDeveloperContextLoopDeps = Pick<
-  LoopDeps,
-  | 'findOpenPrForBranch'
-  | 'fetchIssueTitle'
-  | 'resolveHead'
-  | 'readMergedDefaultCommit'
-  | 'gitWorktreeChangedPaths'
-  | 'readUnpushedWorkDetail'
-  | 'readWorktreeHead'
-  | 'gitMergeBase'
-  | 'readDefaultBranchTip'
-  | 'gitIsAncestor'
-  | 'resolveTaskSurface'
-  | 'readWorktreeBranch'
-  | 'buildVendoredCliIfMissing'
-  | 'gitWorktreeDiffText'
-  | 'commitWorktree'
-  | 'classifyAgainstDefaultTip'
-  | 'rebaseOntoDefaultTip'
-  | 'mergeDefaultTip'
-  | 'installWorktreeDependencies'
-  | 'pushTaskBranch'
-  | 'pushTaskBranchWithLease'
-  | 'restoreWorktreeHead'
-  | 'validatePrBodyForCreate'
-  | 'openTaskPullRequest'
-  | 'fetchPrBody'
-  | 'updatePrBody'
-  | 'refreshPrEvidence'
-  | 'readPrView'
-  | 'runWorktreeChecks'
-  | 'fetchDocumentationDeps'
->
-
 /** Runs `git push` for the task branch from its worktree, throwing `PushHookRefusal` for a refused pre-push hook and `LeasePushRejected` for a refused lease; supplied by the runner, which owns the push's output handling. */
 export type PushBranch = (worktreePath: string, branch: string, lease?: string) => void
 
-type PushTaskBranchInput = Parameters<LoopDeps['pushTaskBranch']>[0]
-type PushTaskBranchWithLeaseInput = Parameters<LoopDeps['pushTaskBranchWithLease']>[0]
+type PushTaskBranchWithLeaseInput = Parameters<EngineDeveloperOperations['pushTaskBranchWithLease']>[0]
 type PushOperation = 'branch-push' | 'branch-lease-push'
 type PushFailure = { ok: false; refusal: string; hook: boolean; lease: boolean; uncertain?: boolean; outage?: boolean }
 
@@ -145,7 +109,8 @@ export type EnginePublication = {
 
 /** What the publication helpers read: the task, its branch and worktree, and the state one turn carries. */
 export type LivePublicationScope = {
-  d: LiveDeveloperContextLoopDeps
+  /** The operations the context reads; each runner supplies its own (the real ones, or a test's fakes). */
+  d: EngineDeveloperOperations
   task: number
   branch: string
   repo: { owner: string; repo: string } | null

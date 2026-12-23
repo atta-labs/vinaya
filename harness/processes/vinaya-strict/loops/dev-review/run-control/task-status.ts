@@ -55,7 +55,8 @@ import {
   removedRunnerRefusalText
 } from './task-run-engine.js'
 import { noPushResumeCommandFor } from '../standalone/dev-review-loop/pause-resume.js'
-import { findOpenPrForBranch, runtimeDir } from '../standalone/dev-review-loop.js'
+import { findOpenPrForBranch } from '../standalone/dev-review-loop/developer-dispatch.js'
+import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
 import { DRIVER_LOCK_FILENAME, runPath, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { loopLogPathFor, loopsRoot, type LoopLogRepo } from '@harness/kernel/log/client/loop-log.js'
 import {

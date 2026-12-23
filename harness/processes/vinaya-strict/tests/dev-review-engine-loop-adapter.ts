@@ -53,7 +53,8 @@ import {
 } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 import { abortableSleep, liveResumeDeps, type ResumeDeps, type RulingWatch } from '../bin/run-lifecycle'
-import { cancelDevReviewLoop, taskFromPrBody } from '../loops/dev-review/standalone/dev-review-loop'
+import { cancelPausedTask } from '../loops/dev-review/standalone/dev-review-loop/cancel'
+import { taskFromPrBody } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import { rulingNamesEscalation } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import {
   drainLogSink,
@@ -1030,7 +1031,7 @@ async function drive(
     }
   })
   const cancelOnTheOperatorsBehalf = (cancelSink: Partial<LogSinkDeps>) =>
-    cancelDevReviewLoop(
+    cancelPausedTask(
       { cancelPr: PR, agent },
       {
         fetchPrBody: forge.prBody.bind(null, PR),
@@ -1076,8 +1077,8 @@ async function drive(
       fetchNewestRulingOrdinal: cancelRuling.ordinal,
       fetchIssueRulings: cancelRuling.rulings,
       fetchNewestIssueRulingOrdinal: cancelRuling.ordinal,
-      cancelDevReviewLoop: (input) =>
-        cancelDevReviewLoop(input, {
+      cancelPausedTask: (input) =>
+        cancelPausedTask(input, {
           resolveEscalation: (task, escalationId, pr, decision, author, from) =>
             resolveEscalation(
               task,

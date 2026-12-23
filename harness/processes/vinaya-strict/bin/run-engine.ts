@@ -354,7 +354,6 @@ import {
   type GeneratedOutputControl,
   type EnginePublication,
   type NonScopeContinuation,
-  type LiveDeveloperContextLoopDeps,
   type LivePublicationScope,
   type LivePublicationState,
   installDependenciesOwedAfterMerge,
@@ -362,7 +361,15 @@ import {
   publicationNeedsSettlement,
   resolvePublicationBase
 } from '../loops/dev-review/actions/live-developer-context'
-import { pushBranchClassified } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import {
+  type EngineDeveloperOperations,
+  engineDeveloperOperations
+} from '../loops/dev-review/actions/engine-developer-operations'
+import {
+  pushBranchClassified,
+  worktreeCheckEnv
+} from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import {
   checkTaskDispatchReadiness,
   createTaskWorktree,
@@ -403,12 +410,10 @@ import {
 import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
 import {
-  defaultDeps,
   defaultGitWorktreeUntrackedPaths,
   defaultPatchIdOf,
-  ownChangesRangeBase,
-  worktreeCheckEnv
-} from '../loops/dev-review/standalone/dev-review-loop'
+  ownChangesRangeBase
+} from '../loops/dev-review/standalone/dev-review-loop/git-defaults'
 import { parseReviewResult, type ReviewResult } from '../executing/code-reviewer/review-result'
 import type { ReviewerPromptFacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
@@ -3559,7 +3564,7 @@ export function engineLiveDevToolsContext(input: {
   repo: { owner: string; repo: string } | null
   round: () => number
   /** The loop operations the context reads; the real ones unless a test supplies its own. */
-  deps?: LiveDeveloperContextLoopDeps
+  deps?: EngineDeveloperOperations
   /** Reads the non-scope ruling that continued the run; the real pause, resolution and forge reads unless a test supplies its own. */
   readContinuation?: () => NonScopeContinuation | null
   /** Reads the `scopeBoundary` mode from the default branch's configuration; the real trust-anchor read unless a test supplies its own. */
@@ -3581,7 +3586,7 @@ export function engineLiveDevToolsContext(input: {
   /** The protected paths written since the turn began that no driver tool call wrote. */
   changedProtectedPaths: () => string[]
 } {
-  const deps = input.deps ?? defaultDeps()
+  const deps = input.deps ?? engineDeveloperOperations()
   const state = createLivePublicationState(null)
   const storeDir = developerSourceStoreDir(input.runtimeDir, input.task)
   const scope: LivePublicationScope = {
@@ -5265,7 +5270,7 @@ async function runLive(
             code: 'changed-files-unreadable'
           }
         }
-        const errors = await defaultDeps().validatePrBodyForCreate({
+        const errors = await validatePrBodyForCreate({
           body,
           title,
           changedFiles,

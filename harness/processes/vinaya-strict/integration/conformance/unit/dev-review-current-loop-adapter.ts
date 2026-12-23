@@ -9,7 +9,7 @@ import {
   renderObjectives
 } from '@harness/workflow/tools/task-contract/objectives'
 import {
-  cancelDevReviewLoop,
+  cancelPausedTask,
   type LoopDeps,
   type LoopInput,
   type LoopResult,
@@ -42,7 +42,7 @@ import {
  * standalone developer-review loop.
  *
  * Each driver builds one in-memory world, drives the real `devReviewLoop` (or
- * `cancelDevReviewLoop`) through the injectable `LoopDeps` boundary the
+ * `cancelPausedTask`) through the injectable `LoopDeps` boundary the
  * in-process harness already exposes, and returns one `Observation`: the
  * decision the controller reached, the durable state it wrote, the effects it
  * performed and the lifecycle events it emitted. A driver never asserts; the
@@ -228,7 +228,7 @@ async function runAndObserve(world: LoopWorld, input?: LoopInput, overrides: Par
 
 function cancelInProcess(world: LoopWorld) {
   return withWorldEnv(world, () =>
-    cancelDevReviewLoop(
+    cancelPausedTask(
       { cancelPr: world.prNumber, agent: 'claude' },
       {
         fetchPrBody: () => world.prBody,

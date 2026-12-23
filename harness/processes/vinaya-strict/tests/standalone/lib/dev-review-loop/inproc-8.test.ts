@@ -9,7 +9,7 @@
  * `dev-review-loop-harness.ts` for the shared `LoopWorld`/`runLoopInProcess`
  * machinery this file builds on, and `dev-review-loop/inproc-3.test.ts`'s own
  * file-header note for the ONE real src-level boundary this file also runs
- * into: `cancelDevReviewLoop`'s own final `log(cancelEvent)` call reaches the
+ * into: `cancelPausedTask`'s own final `log(cancelEvent)` call reaches the
  * MODULE-LEVEL default log sink (`log-sink.ts`'s `defaultSink`, never an
  * injectable dependency), which memoizes its destination on its first-ever
  * real write for the WHOLE `bun:test` process — not per file. `inproc-3`
@@ -342,7 +342,7 @@ describe('devReviewLoop — a pull request counts as concluded only while the re
 })
 
 // KEPT (real process): "cancels a paused run once — durable, and a second
-// cancel is refused as a replay" — `cancelDevReviewLoop`'s own final,
+// cancel is refused as a replay" — `cancelPausedTask`'s own final,
 // non-injectable `log(cancelEvent)` call (see this file's own header note)
 // reaches the module-level default log sink, and `inproc-3.test.ts` (run in
 // the same `bun:test` process as this file: "run ALL in-process files

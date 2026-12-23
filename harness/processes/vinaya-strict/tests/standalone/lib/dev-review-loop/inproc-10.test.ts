@@ -391,7 +391,7 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
     expectOneEnd(world, 'closed')
   })
 
-  it('ends the driver on --cancel’s own resolution, consumed while it watches — the same single-consumption escalation record `cancelDevReviewLoop` writes', async () => {
+  it('ends the driver on --cancel’s own resolution, consumed while it watches — the same single-consumption escalation record `cancelPausedTask` writes', async () => {
     const world = makeEscalationWorld()
 
     const result = await runDriverLoopInProcess(
@@ -402,7 +402,7 @@ describe('runDriverLoop — issue-711 O4: a pause never ends the driver; it watc
         sleep: async (ms) => {
           // Stand in for a separate `vinaya dev-review-loop --cancel <pr>`
           // process: it authenticates against a posted ruling (out of this
-          // test's own scope — `cancelDevReviewLoop` covers that
+          // test's own scope — `cancelPausedTask` covers that
           // separately) and consumes THIS pause's own escalation via the
           // SAME `resolveEscalation` call, decision `'cancel'`.
           const held = readPauseState(world.runtimeDir, world.task)

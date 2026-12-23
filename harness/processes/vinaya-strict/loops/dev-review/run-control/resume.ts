@@ -93,7 +93,7 @@ import {
   StaleEscalationError,
   WrongTargetResolutionError
 } from '../standalone/dev-review-loop/pause-resume.js'
-import { runtimeDir } from '../standalone/dev-review-loop.js'
+import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
 import { engineContinuationArgv, removedRunnerRefusal } from './task-run-engine.js'
 import { newestPublishedRound } from './task-status.js'
 import { widenSurfaceContinuationFor } from './task-run.js'
@@ -598,7 +598,7 @@ export function createTaskResumeHandler(
       (escalationPr === null ? deps.fetchNewestIssueRulingAuthor(issue) : deps.fetchNewestRulingAuthor(escalationPr)) ??
       'unknown-principal'
     // `issue-<n>-<ordinal>` names WHERE an Issue-read decision came from, the
-    // same form `cancelDevReviewLoop` records for its own no-pull-request
+    // same form `cancelPausedTask` records for its own no-pull-request
     // cancel — never a pull-request number the run does not have.
     const authenticatedFrom =
       escalationPr === null ? `issue-${issue}-${newestRulingOrdinal}` : `${escalationPr}-${newestRulingOrdinal}`
