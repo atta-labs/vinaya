@@ -540,7 +540,7 @@ jobs:
           unset CI_PLAN_DECISION CI_PLAN_TESTED
           RULE_ARGS=()
           if [ -n "$FILE_RULE_BASE" ]; then
-            git fetch --no-tags --depth=1 origin "$FILE_RULE_BASE" || true
+            git fetch --no-tags origin "$FILE_RULE_BASE" || true
             RULE_ARGS=(--file-rule-base "$FILE_RULE_BASE")
           fi
           bun scripts/test-suites/schedule.ts --run --placement shared --decision "$DECISION" --summary "$GITHUB_STEP_SUMMARY" --pass-entries "$RUNNER_TEMP/pass-entries/shared.json" --record "$RUNNER_TEMP/ci-plan-record/read-record.json" --approved-head "$PR_HEAD" "${RULE_ARGS[@]}"
@@ -659,7 +659,7 @@ jobs:
           unset CI_PLAN_DECISION CI_PLAN_TESTED
           RULE_ARGS=()
           if [ -n "$FILE_RULE_BASE" ]; then
-            git fetch --no-tags --depth=1 origin "$FILE_RULE_BASE" || true
+            git fetch --no-tags origin "$FILE_RULE_BASE" || true
             RULE_ARGS=(--file-rule-base "$FILE_RULE_BASE")
           fi
           bun scripts/test-suites/schedule.ts --run --placement shard-${{ matrix.shard }} --decision "$DECISION" --summary "$GITHUB_STEP_SUMMARY" --pass-entries "$RUNNER_TEMP/pass-entries/shard-${{ matrix.shard }}.json" --record "$RUNNER_TEMP/ci-plan-record/read-record.json" --approved-head "$PR_HEAD" "${RULE_ARGS[@]}"
