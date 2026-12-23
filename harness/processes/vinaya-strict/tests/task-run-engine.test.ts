@@ -46,20 +46,44 @@ function fixture(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
     isDriverAlive: () => false,
     hasPauseState: () => false,
     resolveModelForDispatch: () => 'resolved-model',
-    devReviewLoop: async () => ({ task: 42, prNumber: 7, finalDecision: { type: 'publish' } }),
-    resolveRepo: async () => null,
     assignIssue: () => {},
-    runnerConfig: () => ({ runner: 'standalone' }),
+    runnerConfig: () => ({}),
+    engine: { scriptPath: () => '/runner.ts', exists: () => true, findBun: () => BUN, spawn: async () => 0 },
     ...overrides
   }
 }
 
-describe('task runner selection', () => {
-  it('defaults to the Engine and accepts each configured runner', () => {
-    expect(resolveTaskRunner(undefined, VinayaConfigSchema.parse({}))).toBe('vinaya-engine')
-    for (const runner of ['standalone', 'vinaya-engine'] as const) {
-      expect(resolveTaskRunner(undefined, VinayaConfigSchema.parse({ runner }))).toBe(runner)
+/** An Engine stand-in that counts its starts. */
+function countingEngine(starts: { count: number }): NonNullable<RunTaskDeps['engine']> {
+  return {
+    scriptPath: () => '/runner.ts',
+    exists: () => true,
+    findBun: () => BUN,
+    spawn: async () => {
+      starts.count++
+      return 0
     }
+  }
+}
+
+describe('task runner selection', () => {
+  it('defaults to the Engine and accepts its two names', () => {
+    expect(resolveTaskRunner(undefined, VinayaConfigSchema.parse({}))).toBe('vinaya-engine')
+    for (const runner of ['atta-engine', 'vinaya-engine'] as const) {
+      expect(resolveTaskRunner(undefined, VinayaConfigSchema.parse({ runner }))).toBe('vinaya-engine')
+    }
+  })
+
+  it('refuses the removed runner at the config boundary and as a flag, saying how to run on the Engine', () => {
+    const result = VinayaConfigSchema.safeParse({ runner: 'standalone' })
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues[0]?.path).toEqual(['runner'])
+      expect(result.error.issues[0]?.message).toContain('standalone runner was removed')
+    }
+    expect(() => resolveTaskRunner('standalone', null)).toThrow(
+      'the standalone runner was removed; delete the `runner` setting or the `--runner` flag and the task runs on the Engine'
+    )
   })
 
   it('refuses an unknown runner at the config boundary, naming the key', () => {
@@ -73,7 +97,7 @@ describe('task runner selection', () => {
     const root = mkdtempSync(join(tmpdir(), 'runner-config-'))
     try {
       writeFileSync(join(root, 'vinaya.config.json'), JSON.stringify({ runner: 'other', logs: false }))
-      for (const extra of [[], ['--runner', 'standalone'], ['--runner', 'vinaya-engine']]) {
+      for (const extra of [[], ['--runner', 'vinaya-engine']]) {
         const result = await spawnBudgetedAsync(
           [
             process.execPath,
@@ -127,7 +151,8 @@ describe('task runner selection', () => {
     const parsed = parseFlags(['--runner', 'vinaya-engine'])
     expect(parsed.unknown).toEqual([])
     expect(runnerForFlags(parsed)).toBe('vinaya-engine')
-    expect(resolveTaskRunner('standalone', { runner: 'vinaya-engine' })).toBe('standalone')
+    expect(runnerForFlags(parseFlags(['--runner', 'atta-engine']))).toBe('vinaya-engine')
+    expect(() => runnerForFlags(parseFlags(['--runner', 'standalone']))).toThrow('standalone runner was removed')
     expect(() => runnerForFlags(parseFlags(['--runner']))).toThrow('--runner')
     expect(() => runnerForFlags(parseFlags(['--runner', 'invalid']))).toThrow('runner')
   })
@@ -149,9 +174,6 @@ describe('task runner selection', () => {
             return 17
           },
           findBun: () => BUN
-        },
-        devReviewLoop: async () => {
-          throw new Error('unexpected standalone call')
         }
       })
     )
@@ -208,9 +230,6 @@ describe('task runner selection', () => {
             return 0
           },
           findBun: () => BUN
-        },
-        devReviewLoop: async () => {
-          throw new Error('unexpected standalone call')
         }
       })
     )
@@ -231,9 +250,6 @@ describe('task runner selection', () => {
               return 0
             },
             findBun: () => BUN
-          },
-          devReviewLoop: async () => {
-            throw new Error('unexpected standalone call')
           }
         })
       )
@@ -251,12 +267,11 @@ describe('task runner selection', () => {
     expect(engineContinuationArgv({ issue: 9, pr: null, agent: 'codex' })).not.toContain('--effort')
   })
 
-  it('--flow parses, refuses an empty key, and refuses a flow other than v1 on the standalone runner', () => {
-    expect(flowForFlags(parseFlags(['--flow', 'v2']), 'vinaya-engine')).toBe('v2')
-    expect(flowForFlags(parseFlags([]), 'standalone')).toBeUndefined()
-    expect(flowForFlags(parseFlags(['--flow', 'v1']), 'standalone')).toBe('v1')
-    expect(() => flowForFlags(parseFlags(['--flow']), 'vinaya-engine')).toThrow('--flow requires a flow key')
-    expect(() => flowForFlags(parseFlags(['--flow', 'v2']), 'standalone')).toThrow('vinaya-engine runner only')
+  it('--flow parses and refuses an empty key', () => {
+    expect(flowForFlags(parseFlags(['--flow', 'v2']))).toBe('v2')
+    expect(flowForFlags(parseFlags([]))).toBeUndefined()
+    expect(flowForFlags(parseFlags(['--flow', 'v1']))).toBe('v1')
+    expect(() => flowForFlags(parseFlags(['--flow']))).toThrow('--flow requires a flow key')
   })
 
   it('selects Engine from config and omits an unresolved model', async () => {
@@ -296,9 +311,6 @@ describe('task runner selection', () => {
             return 0
           },
           findBun: () => BUN
-        },
-        devReviewLoop: async () => {
-          throw new Error('unexpected standalone call')
         }
       })
     )
@@ -306,24 +318,28 @@ describe('task runner selection', () => {
     expect(recorded).toEqual(['vinaya-engine'])
   })
 
-  it('lets the invocation select standalone over configured Engine', async () => {
-    let standalone = 0
-    await runTask(
-      { issue: 42, agent: 'claude', runner: 'standalone' },
-      fixture({
-        runnerConfig: () => ({ runner: 'vinaya-engine' }),
-        engine: {
-          exists: () => {
-            throw new Error('unexpected Engine lookup')
+  it('refuses `--runner standalone` over a configured Engine before preparing or assigning anything', async () => {
+    const calls: string[] = []
+    await expect(
+      runTask(
+        { issue: 42, agent: 'claude', runner: 'standalone' },
+        fixture({
+          runnerConfig: () => ({ runner: 'vinaya-engine' }),
+          prepareIssueTask: async () => {
+            calls.push('prepare')
+            return { issue: 42 } as Awaited<ReturnType<RunTaskDeps['prepareIssueTask']>>
+          },
+          assignIssue: () => void calls.push('assign'),
+          recordRunner: () => void calls.push('record'),
+          engine: {
+            exists: () => {
+              throw new Error('unexpected Engine lookup')
+            }
           }
-        },
-        devReviewLoop: async () => {
-          standalone++
-          return { task: 42, prNumber: 7, finalDecision: { type: 'publish' } }
-        }
-      })
-    )
-    expect(standalone).toBe(1)
+        })
+      )
+    ).rejects.toThrow('standalone runner was removed')
+    expect(calls).toEqual([])
   })
 
   it('propagates a spawn failure without silently switching runners', async () => {
@@ -346,23 +362,21 @@ describe('whether the Engine runner can start', () => {
   const bun = () => BUN
   const noBun = () => null
 
-  it('answers nothing when the runner file and Bun are both there, and the cause when either is not', () => {
-    expect(engineStartRefusal(undefined, '/runner.ts', present, bun)).toBeNull()
-    const noFile = engineStartRefusal(undefined, '/runner.ts', absent, bun)
-    expect(noFile).toContain('the Engine runner cannot start')
-    expect(noFile).toContain('runner file /runner.ts is absent')
-    expect(noFile).toContain('`--runner standalone`')
-    const bunMissing = engineStartRefusal(undefined, '/runner.ts', present, noBun)
-    expect(bunMissing).toContain('Bun is not on the PATH')
-    expect(bunMissing).toContain('`--runner standalone`')
-    for (const text of [noFile, bunMissing]) expect(text).not.toMatch(/fall(s|ing)? back/)
-  })
-
-  it('says a flow other than v1 needs the Engine instead of naming the standalone runner', () => {
-    const text = engineStartRefusal('v2', '/runner.ts', absent, bun)
-    expect(text).toContain('flow v2 needs the Engine')
-    expect(text).not.toContain('--runner standalone')
-    expect(engineStartRefusal('v1', '/runner.ts', absent, bun)).toContain('`--runner standalone`')
+  it('answers nothing when the runner file and Bun are both there, and the cause and what to install when either is not', () => {
+    expect(engineStartRefusal('/runner.ts', present, bun)).toBeNull()
+    const noFile = engineStartRefusal('/runner.ts', absent, bun)
+    expect(noFile).toBe(
+      'the Engine runner cannot start: its program /runner.ts is absent. Nothing was started; reinstall the @attalabs/vinaya package so its Engine program is there, or in a checkout of this repository restore that file.'
+    )
+    const bunMissing = engineStartRefusal('/runner.ts', present, noBun)
+    expect(bunMissing).toBe(
+      'the Engine runner cannot start: Bun is not on the PATH, and the Engine runs on Bun. Nothing was started; install Bun (https://bun.sh) and put it on the PATH.'
+    )
+    for (const text of [noFile, bunMissing]) {
+      expect(text).not.toMatch(/fall(s|ing)? back/)
+      expect(text).not.toContain('--runner')
+      expect(text).not.toContain('standalone')
+    }
   })
 
   it('finds a plain bun executable on the PATH, and none where there is only a directory or a plain file', () => {
@@ -386,14 +400,13 @@ describe('whether the Engine runner can start', () => {
   })
 
   for (const [cause, engine, expected] of [
-    ['its runner file is absent', { exists: () => false, findBun: () => BUN }, 'runner file /runner.ts is absent'],
+    ['its program is absent', { exists: () => false, findBun: () => BUN }, 'its program /runner.ts is absent'],
     ['Bun is not on the PATH', { exists: () => true, findBun: () => null }, 'Bun is not on the PATH']
   ] as const) {
-    it(`refuses a run when ${cause}: no Issue assigned, no runner recorded, no loop started`, async () => {
+    it(`refuses a run when ${cause}: no Issue assigned, no runner recorded, nothing started`, async () => {
       const assigned: number[] = []
       const recorded: string[] = []
       let spawned = 0
-      let loops = 0
       await expect(
         runTask(
           { issue: 42, agent: 'claude' },
@@ -408,10 +421,6 @@ describe('whether the Engine runner can start', () => {
                 spawned++
                 return 0
               }
-            },
-            devReviewLoop: async () => {
-              loops++
-              return { task: 42, prNumber: 7, finalDecision: { type: 'publish' } }
             }
           })
         )
@@ -419,56 +428,18 @@ describe('whether the Engine runner can start', () => {
       expect(assigned).toEqual([])
       expect(recorded).toEqual([])
       expect(spawned).toBe(0)
-      expect(loops).toBe(0)
     })
   }
 
-  it('refuses a flow other than v1 with the flow message when the Engine cannot start', async () => {
-    let loops = 0
+  it('refuses a v2 start that cannot start the Engine with the same cause, offering no other runner', async () => {
     await expect(
       runTask(
         { issue: 42, agent: 'claude', runner: 'vinaya-engine', flow: 'v2' },
         fixture({
-          engine: { scriptPath: () => '/runner.ts', exists: () => false, findBun: () => BUN, spawn: async () => 0 },
-          devReviewLoop: async () => {
-            loops++
-            return { task: 42, prNumber: 7, finalDecision: { type: 'publish' } }
-          }
+          engine: { scriptPath: () => '/runner.ts', exists: () => false, findBun: () => BUN, spawn: async () => 0 }
         })
       )
-    ).rejects.toThrow('flow v2 needs the Engine')
-    expect(loops).toBe(0)
-  })
-
-  it('makes no check for a --rollback start, which restarts on the standalone runner', async () => {
-    let checks = 0
-    let loops = 0
-    await runTask(
-      { issue: 42, agent: 'claude', rollback: true },
-      fixture({
-        runnerConfig: () => null,
-        engine: {
-          exists: () => {
-            checks++
-            return false
-          },
-          findBun: () => {
-            checks++
-            return null
-          }
-        },
-        backendRollback: async (issue, wiring) => {
-          await wiring.startStandalone(issue)
-          return { action: 'terminated' } as unknown as Awaited<ReturnType<NonNullable<RunTaskDeps['backendRollback']>>>
-        },
-        devReviewLoop: async () => {
-          loops++
-          return { task: 42, prNumber: 7, finalDecision: { type: 'publish' } }
-        }
-      })
-    )
-    expect(checks).toBe(0)
-    expect(loops).toBe(1)
+    ).rejects.toThrow('its program /runner.ts is absent')
   })
 
   it('the real command exits 3 with the refusal before preparing, also with --background, when Bun is not on the PATH', async () => {
@@ -492,40 +463,24 @@ describe('whether the Engine runner can start', () => {
         )
         expect(result.status).toBe(3)
         expect(result.stderr).toContain('the Engine runner cannot start: Bun is not on the PATH')
-        expect(result.stderr).toContain('`--runner standalone`')
+        expect(result.stderr).toContain('install Bun')
+        expect(result.stderr).not.toContain('--runner standalone')
       }
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
 
-  it("task run's own check refuses an Engine start that cannot start, and makes none for standalone or --rollback", () => {
+  it("task run's own check refuses an Engine that cannot start with the text runTask throws", () => {
     const missing = { script: '/runner.ts', exists: () => false, findBun: () => BUN }
     const noBunOnPath = { script: '/runner.ts', exists: () => true, findBun: () => null }
     const ready = { script: '/runner.ts', exists: () => true, findBun: () => BUN }
-    expect(engineStartRefusalForStart({ runner: 'vinaya-engine' }, missing)).toContain(
-      'runner file /runner.ts is absent'
-    )
-    expect(engineStartRefusalForStart({ runner: 'vinaya-engine' }, noBunOnPath)).toContain('Bun is not on the PATH')
-    expect(engineStartRefusalForStart({ runner: 'vinaya-engine', flow: 'v2' }, missing)).toContain(
-      'flow v2 needs the Engine'
-    )
-    expect(engineStartRefusalForStart({ runner: 'vinaya-engine' }, ready)).toBeNull()
-    const untouched = {
-      script: '/runner.ts',
-      exists: () => {
-        throw new Error('unexpected Engine check')
-      },
-      findBun: () => {
-        throw new Error('unexpected Engine check')
-      }
-    }
-    expect(engineStartRefusalForStart({ runner: 'standalone' }, untouched)).toBeNull()
-    expect(engineStartRefusalForStart({ runner: 'vinaya-engine', rollback: true }, untouched)).toBeNull()
+    expect(engineStartRefusalForStart(missing)).toContain('its program /runner.ts is absent')
+    expect(engineStartRefusalForStart(noBunOnPath)).toContain('Bun is not on the PATH')
+    expect(engineStartRefusalForStart(ready)).toBeNull()
     // The same text runTask throws, so both callers print one message.
-    expect(engineStartRefusalForStart({ runner: 'vinaya-engine' }, missing)).toBe(
+    expect(engineStartRefusalForStart(missing)).toBe(
       engineStartRefusal(
-        undefined,
         '/runner.ts',
         () => false,
         () => BUN
@@ -549,7 +504,7 @@ describe('runTask fresh-start readiness', () => {
   it('refuses a not-ready fresh start before the Issue is assigned or a runner recorded', async () => {
     const assigned: number[] = []
     const recorded: string[] = []
-    let loops = 0
+    const starts = { count: 0 }
     await expect(
       runTask(
         { issue: 42, agent: 'claude' },
@@ -557,16 +512,13 @@ describe('runTask fresh-start readiness', () => {
           checkReadiness: () => NOT_READY,
           assignIssue: (issue) => void assigned.push(issue),
           recordRunner: (_issue, runner) => void recorded.push(runner),
-          devReviewLoop: async () => {
-            loops++
-            return { task: 42, prNumber: 7, finalDecision: { type: 'publish' } }
-          }
+          engine: countingEngine(starts)
         })
       )
     ).rejects.toThrow('an ambiguous bare edge')
     expect(assigned).toEqual([])
     expect(recorded).toEqual([])
-    expect(loops).toBe(0)
+    expect(starts.count).toBe(0)
   })
 
   it('does not check a run with an open pull request or a held pause', async () => {
@@ -590,17 +542,14 @@ describe('runTask fresh-start readiness', () => {
   })
 
   it('starts when the only finding is an unmerged dependency, and when no readiness check is given', async () => {
-    let loops = 0
-    const devReviewLoop = async () => {
-      loops++
-      return { task: 42, prNumber: 7, finalDecision: { type: 'publish' as const } }
-    }
+    const starts = { count: 0 }
+    const engine = countingEngine(starts)
     const finding =
       'dispatch-gate depends-on: task 10 depends on 9 (#9), whose PR is not merged yet — not dispatchable, it serializes behind it.'
     await runTask(
       { issue: 42, agent: 'claude' },
       fixture({
-        devReviewLoop,
+        engine,
         checkReadiness: () => ({
           ready: false,
           output: [
@@ -614,8 +563,8 @@ describe('runTask fresh-start readiness', () => {
         })
       })
     )
-    await runTask({ issue: 42, agent: 'claude' }, fixture({ devReviewLoop }))
-    expect(loops).toBe(2)
+    await runTask({ issue: 42, agent: 'claude' }, fixture({ engine }))
+    expect(starts.count).toBe(2)
   })
 })
 

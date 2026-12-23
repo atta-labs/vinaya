@@ -105,11 +105,6 @@
     "reason": "The target is a CLI package file; no alias covers the CLI package."
   },
   {
-    "file": "harness/processes/vinaya-strict/tests/backend-rollback.test.ts",
-    "specifier": "../../../../apps/cli/src/commands/task-run.js",
-    "reason": "The target is a CLI package file; no alias covers the CLI package."
-  },
-  {
     "file": "harness/processes/vinaya-strict/tests/commands/task-run.test.ts",
     "specifier": "../../../../../apps/cli/src/commands/task-status.js",
     "reason": "The target is a CLI package file; no alias covers the CLI package."

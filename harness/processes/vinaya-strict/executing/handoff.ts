@@ -274,13 +274,12 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
           infrastructureRetries,
           ...(accepted ? { acceptedResult: accepted } : {})
         })
-        // An Engine run continues through `task run --runner vinaya-engine`, with or without a pull request.
+        // A run continues through `task run`, with or without a pull request.
         const invocation = {
           agent: run.agent,
           ...(run.model ? { model: run.model } : {}),
           ...(run.effort ? { effort: run.effort } : {}),
-          runner: 'vinaya-engine' as const,
-          resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, 'vinaya-engine', run.effort)
+          resumeCommand: noPushResumeCommandFor(run.task, run.branch, run.agent, run.model, run.effort)
         }
         const commentDetail =
           automaticRateLimit && escalation !== null

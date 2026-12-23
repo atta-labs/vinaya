@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,10 +10,11 @@ import { quietLogWriter } from '../../../../../apps/cli/src/commands/task-status
 import {
   applyQuiet,
   attachedRunNotice,
+  engineStartRefusalForStart,
   effortForFlags,
   parseFlags,
   parseWidenSurface,
-  pauseResumeCommand
+  runnerForFlags
 } from '../../../../../apps/cli/src/commands/task-run.js'
 
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'apps', 'cli')
@@ -217,69 +218,60 @@ describe('vinaya task run --issue — argv parsing (task-run-v1 task 15, O1)', (
   })
 })
 
-// #785 (O1): the exit summary's continuation command names a pull request only
-// when one exists. A pause held against an open pull request resumes through
-// `dev-review-loop --resume <pr>`; the one pause with no pull request yet — the
-// pre-first-push escalation, `prNumber` `0` or `-1` — continues with a fresh
-// `vinaya task run` in whichever address form its own branch takes, never a
-// broken `--resume 0`/`--resume -1`. The form comes from the SAME
-// `noPushResumeArgv` builder the pause comment uses, so a tranche task (whose
-// `--issue <n>` form the brief-assembler refuses) gets the working
-// `task run <tranche> <n>`, not a hardcoded `--issue <n>`.
-describe('vinaya task run — pauseResumeCommand (#785, O1)', () => {
-  it('names `dev-review-loop --resume <pr>` for a pause with a real pull request', () => {
-    expect(pauseResumeCommand({ prNumber: 501, task: 785, branch: 'task/issue-785' }, { agent: 'claude' })).toBe(
-      'vinaya-dev-review-loop --resume 501 --agent claude'
-    )
+// The Engine is the only runner: the removed runner is refused by name before anything is written, `--rollback` is
+// an unknown flag, and the usage names neither.
+describe('vinaya task run — the Engine is the only runner', () => {
+  it('refuses `--runner standalone` with the removal message and exit 2, writing nothing', () => {
+    const home = isolatedCwd()
+    const cwd = isolatedCwd()
+    const r = runCli(['task', 'run', 'task-run-v1', '2', '--agent', 'claude', '--runner', 'standalone'], { cwd, home })
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('standalone runner was removed')
+    expect(r.stderr).toContain('runs on the Engine')
+    expect(existsSync(join(home, '.vinaya'))).toBe(false)
+    expect(readdirSync(cwd)).toEqual([])
   })
 
-  it('carries --model through the --resume form when the run named one', () => {
-    expect(
-      pauseResumeCommand(
-        { prNumber: 682, task: 785, branch: 'task/issue-785' },
-        { agent: 'codex', model: 'gpt-5.6-terra' }
-      )
-    ).toBe('vinaya-dev-review-loop --resume 682 --agent codex --model gpt-5.6-terra')
+  it('refuses a `runner` setting naming the removed runner the same way, under --issue too', () => {
+    const home = isolatedCwd()
+    const cwd = isolatedCwd()
+    writeFileSync(join(cwd, 'vinaya.config.json'), JSON.stringify({ runner: 'standalone' }))
+    const r = runCli(['task', 'run', '--issue', '999999', '--agent', 'claude'], { cwd, home })
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('standalone runner was removed')
+    expect(existsSync(join(home, '.vinaya'))).toBe(false)
+    expect(readdirSync(cwd)).toEqual(['vinaya.config.json'])
   })
 
-  it('names `task run --issue <n>` for a before-any-push pause on a backlog branch (prNumber 0), never `--resume 0`', () => {
-    const command = pauseResumeCommand({ prNumber: 0, task: 785, branch: 'task/issue-785' }, { agent: 'claude' })
-    expect(command).toBe('vinaya task run --issue 785 --agent claude --runner standalone')
-    expect(command).not.toContain('--resume')
+  it('accepts `vinaya-engine` and its earlier name `atta-engine` as the runner', () => {
+    expect(runnerForFlags(parseFlags(['--runner', 'vinaya-engine']))).toBe('vinaya-engine')
+    expect(runnerForFlags(parseFlags(['--runner', 'atta-engine']))).toBe('vinaya-engine')
+    expect(() => runnerForFlags(parseFlags(['--runner', 'standalone']))).toThrow('standalone runner was removed')
   })
 
-  it('names `task run --issue <n>` for a before-any-push pause on a backlog branch (prNumber -1), never `--resume -1`', () => {
-    const command = pauseResumeCommand({ prNumber: -1, task: 785, branch: 'task/issue-785' }, { agent: 'codex' })
-    expect(command).toBe('vinaya task run --issue 785 --agent codex --runner standalone')
-    expect(command).not.toContain('--resume')
+  it('refuses `--rollback` as an unrecognized flag, and the usage never names it', () => {
+    expect(parseFlags(['--agent', 'claude', '--rollback']).unknown).toEqual(['--rollback'])
+    const r = runCli(['task', 'run', 'task-run-v1', '2', '--agent', 'claude', '--rollback'])
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain("unrecognized flag '--rollback'")
+    expect(r.stderr).not.toContain('--rollback,')
+    const usage = runCli(['task', 'run'])
+    expect(usage.stderr).not.toContain('--rollback')
+    expect(usage.stderr).not.toContain('standalone')
   })
 
-  it('names `task run <tranche> <n>` — never the refused `--issue` form — for a before-any-push pause on a tranche branch (round 2)', () => {
-    const command = pauseResumeCommand({ prNumber: 0, task: 512, branch: 'task/task-run-v1/3' }, { agent: 'claude' })
-    expect(command).toBe('vinaya task run task-run-v1 3 --agent claude --runner standalone')
-    expect(command).not.toContain('--issue')
-    expect(command).not.toContain('--resume')
-  })
-
-  it('carries --model through the backlog --issue form too, and keeps the task Issue number', () => {
-    expect(
-      pauseResumeCommand({ prNumber: 0, task: 512, branch: 'task/issue-512' }, { agent: 'claude', model: 'opus' })
-    ).toBe('vinaya task run --issue 512 --agent claude --model opus --runner standalone')
-  })
-
-  it('carries --model through the tranche form too', () => {
-    expect(
-      pauseResumeCommand(
-        { prNumber: 0, task: 512, branch: 'task/task-run-v1/3' },
-        { agent: 'codex', model: 'gpt-5.6-terra' }
-      )
-    ).toBe('vinaya task run task-run-v1 3 --agent codex --model gpt-5.6-terra --runner standalone')
-  })
-
-  it('omits --model when the run named none', () => {
-    expect(pauseResumeCommand({ prNumber: 0, task: 512, branch: 'task/issue-512' }, { agent: 'claude' })).toBe(
-      'vinaya task run --issue 512 --agent claude --runner standalone'
-    )
+  it('refuses an Engine that cannot start naming the cause and what to install, and no other runner', () => {
+    const noBun = engineStartRefusalForStart({ exists: () => true, findBun: () => null })
+    expect(noBun).toContain('Bun is not on the PATH')
+    expect(noBun).toContain('install Bun')
+    const noProgram = engineStartRefusalForStart({ script: '/nowhere/run-engine.js', exists: () => false })
+    expect(noProgram).toContain('/nowhere/run-engine.js is absent')
+    expect(noProgram).toContain('reinstall the @attalabs/vinaya package')
+    for (const text of [noBun, noProgram]) {
+      expect(text).not.toContain('--runner')
+      expect(text).not.toContain('standalone')
+    }
+    expect(engineStartRefusalForStart({ exists: () => true, findBun: () => '/usr/bin/bun' })).toBeNull()
   })
 })
 
@@ -373,7 +365,7 @@ describe('vinaya task run --widen-surface — argv parsing', () => {
 })
 
 describe('vinaya task run --effort — argv parsing', () => {
-  it.each(['low', 'medium', 'high', 'xhigh'])('accepts --effort %s on the standalone runner', (level) => {
+  it.each(['low', 'medium', 'high', 'xhigh'])('accepts --effort %s', (level) => {
     expect(effortForFlags(parseFlags(['--effort', level]))).toEqual({ effort: level })
   })
 
@@ -408,7 +400,7 @@ describe('vinaya task run --effort — argv parsing', () => {
     expect(r.stderr).toContain('--effort takes one of low, medium, high, xhigh.')
   })
 
-  it('exits 2 on --effort max with --runner vinaya-engine, with the same message as the standalone runner', () => {
+  it('exits 2 on --effort max with --runner vinaya-engine, with the same message', () => {
     const r = runCli([
       'task',
       'run',
@@ -425,16 +417,7 @@ describe('vinaya task run --effort — argv parsing', () => {
     expect(r.stderr).toContain('--effort takes one of low, medium, high, xhigh.')
   })
 
-  it('carries --effort onto the printed resume and background commands', () => {
-    expect(
-      pauseResumeCommand({ prNumber: 501, task: 785, branch: 'task/issue-785' }, { agent: 'claude', effort: 'high' })
-    ).toBe('vinaya-dev-review-loop --resume 501 --agent claude --effort high')
-    expect(
-      pauseResumeCommand(
-        { prNumber: 0, task: 512, branch: 'task/task-run-v1/3' },
-        { agent: 'codex', model: 'gpt-5.6-terra', effort: 'xhigh' }
-      )
-    ).toBe('vinaya task run task-run-v1 3 --agent codex --model gpt-5.6-terra --effort xhigh --runner standalone')
+  it('carries --effort onto the printed background command', () => {
     expect(attachedRunNotice({ issue: 9, agent: 'claude', effort: 'low' }, true)).toContain(
       '--agent claude --effort low --background'
     )

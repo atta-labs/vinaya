@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   acquireOwnership,
   consumeResolutionOnce,
@@ -16,7 +16,7 @@ import type { CallerContext } from '@harness/workflow/integration/server.js'
 import {
   createTaskResumeHandler,
   defaultResumeLaunch,
-  RESUME_COMMAND_ENV,
+  resumeContinuation,
   RESUME_STALE_CLAIM_GRACE_MS,
   type LaunchResult,
   type ResumeClaimStore,
@@ -31,11 +31,13 @@ import {
 } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 import { writeTurnResultRecord } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
 import { readEscalationPacket } from '@harness/workflow/loops/dev-review/run-control/read.js'
-import { programFile } from '@harness/workflow/tools/programs.js'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log'
 import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/local-copy-fixture'
 import { runRecorder } from '@harness/kernel/log/run-recorder'
-import { recordTaskRunner } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
+import {
+  engineRunnerScriptPath,
+  taskRunnerRecordPath
+} from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
 
 /**
  * `task_resume` (task-operator-v1 4, O1) driven in-process with injected
@@ -617,13 +619,13 @@ process.exit(0)`
       `#!/bin/sh\necho "$@" >> "${argvLog}"\nsleep 2\necho '{"pid": '"$$"', "startedAt": "2026-01-01T00:00:00.000Z"}' > "${taskDir}/driver.pid.json"\nexec sleep 5\n`,
       { mode: 0o755 }
     )
-    const original = process.env[RESUME_COMMAND_ENV]
+    // The script stands in for `bun`, with the Engine continuation's own argv.
+    const recording: typeof resumeContinuation = (t) => ({ command: script, argv: resumeContinuation(t).argv })
     let launched: number | null = null
     try {
-      process.env[RESUME_COMMAND_ENV] = script
       const { handler, launches } = harness({
         launch: (target, meta) =>
-          defaultResumeLaunch(target, meta, outbox, 200).then((result) => {
+          defaultResumeLaunch(target, meta, outbox, 200, recording).then((result) => {
             if (result.status !== 'exited') launched = result.pid
             return result
           }),
@@ -650,7 +652,7 @@ process.exit(0)`
       const lock = readDriverLock(outbox, ISSUE)
       expect(lock !== null && isDriverPidAlive(lock.pid)).toBe(true)
       expect(readFileSync(argvLog, 'utf8').trim().split('\n')).toEqual([
-        `${programFile('dev-review-loop')} --resume ${PR} --agent claude`
+        `${engineRunnerScriptPath()} --resume ${PR} --agent claude`
       ])
     } finally {
       if (launched !== null) {
@@ -660,8 +662,6 @@ process.exit(0)`
           // Already gone.
         }
       }
-      if (original === undefined) delete process.env[RESUME_COMMAND_ENV]
-      else process.env[RESUME_COMMAND_ENV] = original
     }
   })
 
@@ -893,15 +893,38 @@ describe('task_resume handler — a pause recorded before its pull request exist
     expect(launches).toHaveLength(1)
   })
 
-  it('names the standalone runner in a replay refusal for a task recorded on it', async () => {
-    recordTaskRunner(ISSUE, 'standalone', outbox)
+  it('refuses a task recorded on the removed runner, naming it, consuming and launching nothing', async () => {
+    const path = taskRunnerRecordPath(ISSUE, outbox)
+    mkdirSync(dirname(path), { recursive: true })
+    const record = `${JSON.stringify({ schemaVersion: 1, runner: 'standalone', recordedAt: '2026-01-01T00:00:00.000Z' })}\n`
+    writeFileSync(path, record)
     writePause({ prNumber: null })
     writeEscalationFixture({ pr: null })
-    const { handler } = harness({ issueRulings: ['Ruling: proceed as briefed.'], newestIssueRulingOrdinal: 1 })
+    const { handler, launches } = harness({
+      issueRulings: ['Ruling: proceed as briefed.'],
+      newestIssueRulingOrdinal: 1
+    })
+    const result = await handler({ task: { issue: ISSUE } }, CALLER)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error.kind).toBe('precondition')
+      expect(result.error.message).toContain(`task ${ISSUE}`)
+      expect(result.error.message).toContain('cannot be continued')
+      expect(result.error.message).not.toContain('dev-review-loop')
+    }
+    expect(launches).toHaveLength(0)
+    expect(readFileSync(path, 'utf8')).toBe(record)
+  })
+
+  it('continues a task with no runner record as an Engine task', async () => {
+    writePause({ prNumber: null })
+    writeEscalationFixture({ pr: null })
+    const { handler, launches } = harness({
+      issueRulings: ['Ruling: proceed as briefed.'],
+      newestIssueRulingOrdinal: 1
+    })
     expect((await handler({ task: { issue: ISSUE } }, CALLER)).ok).toBe(true)
-    const second = await handler({ task: { issue: ISSUE } }, CALLER)
-    expect(second.ok).toBe(false)
-    if (!second.ok) expect(second.error.message).toContain('vinaya task run x 1 --runner standalone')
+    expect(launches).toHaveLength(1)
   })
 
   it('refuses when the escalation records a real pull request the pause does not — never resolving the wrong target', async () => {
@@ -956,7 +979,7 @@ describe('task_resume handler — a pause recorded before its pull request exist
 })
 
 describe('defaultResumeLaunch — the argv each pause shape continues through', () => {
-  it('launches `task run --issue <n>` for a pause with no pull request, and `dev-review-loop --resume <pr>` otherwise', async () => {
+  it('launches the Engine with `--task <n>` for a pause with no pull request, and `--resume <pr>` otherwise', async () => {
     // One recorder per launch, each writing to its OWN log — never one shared
     // append target two concurrently-alive children both write into, whose
     // interleaving is not this case's subject. The log path is baked into the
@@ -975,57 +998,43 @@ describe('defaultResumeLaunch — the argv each pause shape continues through', 
       name: string
     ): Promise<string[]> {
       const logPath = join(sandbox, `${name}.log`)
-      const prev = process.env[RESUME_COMMAND_ENV]
-      process.env[RESUME_COMMAND_ENV] = recorderWriting(logPath, `${name}.sh`)
-      try {
-        // A real detached spawn, its own bounded confirm-wait cut to a fraction
-        // of a second: no driver lock is ever written for this fixture, so the
-        // launch resolves `'starting'` — alive, which is all this case needs.
-        const launched = await defaultResumeLaunch(
-          { ...target, issue: ISSUE },
-          { escalationId: `${ISSUE}-1-headsha1`, caller: 'operator-1' },
-          outbox,
-          300
-        )
-        expect(launched.status).toBe('starting')
-        // The launch resolves on its own bounded wait, which can end before a
-        // just-spawned child has finished exec'ing and written anything —
-        // waited for here rather than assumed, so this case never reads an
-        // empty (or half-written) log as a wrong argv.
-        const written = () => (existsSync(logPath) ? readFileSync(logPath, 'utf8').trim() : '')
-        for (let i = 0; i < 200 && written() === ''; i++) await new Promise((r) => setTimeout(r, 25))
-        return written().split('\n')
-      } finally {
-        if (prev === undefined) delete process.env[RESUME_COMMAND_ENV]
-        else process.env[RESUME_COMMAND_ENV] = prev
+      const script = recorderWriting(logPath, `${name}.sh`)
+      // The recorder stands in for `bun`, so the argv it records is the one the Engine program would get.
+      const recording: typeof resumeContinuation = (t) => {
+        const real = resumeContinuation(t)
+        expect(real.command).toBe('bun')
+        return { command: script, argv: real.argv }
       }
+      // A real detached spawn, its own bounded confirm-wait cut to a fraction
+      // of a second: no driver lock is ever written for this fixture, so the
+      // launch resolves `'starting'` — alive, which is all this case needs.
+      const launched = await defaultResumeLaunch(
+        { ...target, issue: ISSUE },
+        { escalationId: `${ISSUE}-1-headsha1`, caller: 'operator-1' },
+        outbox,
+        300,
+        recording
+      )
+      expect(launched.status).toBe('starting')
+      // The launch resolves on its own bounded wait, which can end before a
+      // just-spawned child has finished exec'ing and written anything —
+      // waited for here rather than assumed, so this case never reads an
+      // empty (or half-written) log as a wrong argv.
+      const written = () => (existsSync(logPath) ? readFileSync(logPath, 'utf8').trim() : '')
+      for (let i = 0; i < 200 && written() === ''; i++) await new Promise((r) => setTimeout(r, 25))
+      return written().split('\n')
     }
 
+    const engine = engineRunnerScriptPath()
     expect(await argvOf({ pr: null, agent: 'claude', branch: `task/issue-${ISSUE}` }, 'no-pr-backlog')).toEqual([
-      'task',
-      'run',
-      '--issue',
+      engine,
+      '--task',
       String(ISSUE),
       '--agent',
-      'claude',
-      '--runner',
-      'standalone'
-    ])
-    // A tranche task: `--issue <n>` is refused for a `vinaya/tranche:*`-labeled
-    // Issue, so the launch must address it by tranche and ordinal or the child
-    // exits on the render refusal with the ruling already consumed.
-    expect(await argvOf({ pr: null, agent: 'claude', branch: 'task/unattended-run-v1/22' }, 'no-pr-tranche')).toEqual([
-      'task',
-      'run',
-      'unattended-run-v1',
-      '22',
-      '--agent',
-      'claude',
-      '--runner',
-      'standalone'
+      'claude'
     ])
     expect(await argvOf({ pr: PR, agent: 'codex', branch: `task/issue-${ISSUE}` }, 'with-pr')).toEqual([
-      programFile('dev-review-loop'),
+      engine,
       '--resume',
       String(PR),
       '--agent',
@@ -1039,18 +1048,7 @@ describe('defaultResumeLaunch — the argv each pause shape continues through', 
         { pr: null, agent: 'codex', branch: 'task/unattended-run-v1/22', model: 'gpt-5.6-terra' },
         'no-pr-model'
       )
-    ).toEqual([
-      'task',
-      'run',
-      'unattended-run-v1',
-      '22',
-      '--agent',
-      'codex',
-      '--model',
-      'gpt-5.6-terra',
-      '--runner',
-      'standalone'
-    ])
+    ).toEqual([engine, '--task', String(ISSUE), '--agent', 'codex', '--model', 'gpt-5.6-terra'])
   })
 })
 
@@ -1092,7 +1090,7 @@ describe('task_resume handler — a widen-surface escalation is the Planner’s'
     if (!result.ok) {
       expect(result.error.kind).toBe('authority')
       expect(result.error.message).toBe(
-        `task ${ISSUE}'s escalation '${ISSUE}-1-headsha1' asks for \`widen_surface\` — widening a Surface is the Planner's act, not the Operator's, so task_resume does not continue it. The Planner continues it with \`vinaya task run x 1 --runner standalone --widen-surface harness/processes/vinaya-strict/integration --reason '<why the Surface widens>' --agent codex\`.`
+        `task ${ISSUE}'s escalation '${ISSUE}-1-headsha1' asks for \`widen_surface\` — widening a Surface is the Planner's act, not the Operator's, so task_resume does not continue it. The Planner continues it with \`vinaya task run x 1 --runner vinaya-engine --widen-surface harness/processes/vinaya-strict/integration --reason '<why the Surface widens>' --agent codex\`.`
       )
     }
     expect(launches).toHaveLength(0)
@@ -1109,7 +1107,7 @@ describe('task_resume handler — a widen-surface escalation is the Planner’s'
     writeWidenRequest()
     const packet = readEscalationPacket(outbox, ISSUE)
     expect(packet?.permittedNextActions).toContain(
-      "To widen the Surface the Developer asked for (Planner): vinaya task run x 1 --runner standalone --widen-surface harness/processes/vinaya-strict/integration --reason '<why the Surface widens>' --agent codex"
+      "To widen the Surface the Developer asked for (Planner): vinaya task run x 1 --runner vinaya-engine --widen-surface harness/processes/vinaya-strict/integration --reason '<why the Surface widens>' --agent codex"
     )
   })
 

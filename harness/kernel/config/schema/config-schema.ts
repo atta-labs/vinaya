@@ -35,6 +35,16 @@ const EnvEntrySchema = z.union([
 /** The Engine runner's name before it was renamed; still accepted wherever a runner name is read. */
 export const LEGACY_ENGINE_RUNNER = 'atta-engine'
 
+/** The name of the runner that was removed; refused wherever a runner is chosen. */
+export const REMOVED_RUNNER = 'standalone'
+
+/** The refusal a `runner` setting or `--runner` flag naming the removed runner gets. */
+export const REMOVED_RUNNER_MESSAGE =
+  'the standalone runner was removed; delete the `runner` setting or the `--runner` flag and the task runs on the Engine'
+
+/** The refusal any other runner name gets. */
+export const UNKNOWN_RUNNER_MESSAGE = 'runner: expected vinaya-engine'
+
 export const KERNEL_CHECK_ENTRY_FIELDS = {
   run: z.string(),
   scope: z.enum(['diff', 'full']),
@@ -338,7 +348,14 @@ export function kernelConfigFragment<
       .min(1)
       .refine((v) => isAbsolute(v), { message: 'runtimeDir: must be an absolute path' })
       .optional(),
-    runner: z.enum(['standalone', 'vinaya-engine', LEGACY_ENGINE_RUNNER]).optional(),
+    // The Engine is the only runner; the removed runner's name is refused with what to do instead.
+    runner: z
+      .enum(['vinaya-engine', LEGACY_ENGINE_RUNNER], {
+        errorMap: (_issue, ctx) => ({
+          message: ctx.data === REMOVED_RUNNER ? REMOVED_RUNNER_MESSAGE : "expected 'vinaya-engine'"
+        })
+      })
+      .optional(),
     // Where the log delivers events live: a folder (the default when absent)
     // or a server, never both. Default-branch only for an unattended caller
     // (`resolveTrustAnchorLogsDestination`).
@@ -455,21 +472,22 @@ export function resolveLogsHeaderValues(
   return resolved
 }
 
-export type TaskRunner = 'standalone' | 'vinaya-engine'
+/** The one runner a task runs on. */
+export type TaskRunner = 'vinaya-engine'
 
 /**
- * Selects the runner for one invocation; an absent setting runs the Engine. The Engine runs on Bun, which must be
- * on the PATH: a run that cannot start it is refused, never continued on the standalone runner. The Engine's earlier
- * name is still read as the Engine, so a configuration or command written before the rename keeps working.
+ * The runner for one invocation: always the Engine. An absent setting or flag runs it, and the Engine's earlier name
+ * is still read as the Engine, so a configuration or command written before the rename keeps working. The removed
+ * runner's name is refused with `REMOVED_RUNNER_MESSAGE`, and any other name too. The Engine runs on Bun, which must
+ * be on the PATH: a run that cannot start it is refused, and no other runner is offered.
  */
 export function resolveTaskRunner(
   override: string | undefined,
   config: Pick<KernelConfig, 'runner'> | null
 ): TaskRunner {
   const runner = engineRunnerName(override ?? config?.runner ?? 'vinaya-engine')
-  if (runner !== 'standalone' && runner !== 'vinaya-engine') {
-    throw new Error('runner: expected standalone or vinaya-engine')
-  }
+  if (runner === REMOVED_RUNNER) throw new Error(REMOVED_RUNNER_MESSAGE)
+  if (runner !== 'vinaya-engine') throw new Error(UNKNOWN_RUNNER_MESSAGE)
   return runner
 }
 

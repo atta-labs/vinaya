@@ -131,7 +131,7 @@ import {
   usageLimitAgentFromDetail,
   usageLimitResetFromDetail
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
-import { crossRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
+import { removedRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
 import type { HeldCleanVerdict } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
 import type { ParsedLaunch } from '../loops/dev-review/dispatch/dispatch'
 import type { LegExit } from '../executing/log-events'
@@ -641,12 +641,12 @@ export interface ResumeDeps {
   liveDriver: (root: string, task: number) => LockHolder | null
   /** The infrastructure retries the control store holds for the task; `null` when it cannot be read. */
   infrastructureRetries: (task: number, root?: string) => number | null
-  /** Why the Engine may not continue the task's pause — another runner recorded it — or null when it may; absent, none. */
-  crossRunnerRefusal?: (root: string, task: number) => string | null
+  /** Why the Engine may not continue the task's pause — the removed runner recorded it — or null when it may; absent, none. */
+  removedRunnerRefusal?: (root: string, task: number) => string | null
 }
 
 export const liveResumeDeps: ResumeDeps = {
-  crossRunnerRefusal: (root, task) => crossRunnerRefusal(task, 'vinaya-engine', root),
+  removedRunnerRefusal: (root, task) => removedRunnerRefusal(task, root),
   readPauseState,
   readEscalationRecord: (task, escalationId) => readEscalationRecord(task, escalationId),
   readResolution: readResolutionRecord,
@@ -1329,8 +1329,8 @@ export function claimResume(root: string, request: ResumeRequest, deps: ResumeDe
   const { pr } = request
   const task = deps.taskFromPrBody(deps.fetchPrBody(pr))
   if (task === null) return refuse(`PR #${pr}'s body carries no \`Closes #N\` reference — cannot derive its task.`)
-  // Refused before anything is read or consumed: a pause another runner recorded is that runner's to continue.
-  const otherRunner = deps.crossRunnerRefusal?.(root, task) ?? null
+  // Refused before anything is read or consumed: a pause the removed runner recorded cannot be continued.
+  const otherRunner = deps.removedRunnerRefusal?.(root, task) ?? null
   if (otherRunner !== null) return refuse(otherRunner)
   const driver = deps.liveDriver(root, task)
   if (driver !== null) return refuse(refusal(task, driver))

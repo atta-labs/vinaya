@@ -167,9 +167,9 @@ export const COMMANDS: readonly Command[] = [
     description: 'One command from a planned Issue to a reviewed pull request — exactly one developer started',
     flags: [
       {
-        flag: '--runner <standalone|vinaya-engine>',
+        flag: '--runner vinaya-engine',
         description:
-          'Override runner config for this invocation; absent uses config, whose default is vinaya-engine, which needs Bun on the PATH'
+          'Name the Engine runner for this invocation (its earlier name `atta-engine` is accepted too); absent uses config, whose only runner is vinaya-engine, which needs Bun on the PATH. `standalone` is refused: that runner was removed, and deleting the flag runs the task on the Engine'
       },
       {
         flag: '--agent <claude|codex>',
@@ -182,7 +182,7 @@ export const COMMANDS: readonly Command[] = [
       {
         flag: '--effort <level>',
         description:
-          'Reasoning effort of every agent turn of the run, one of low, medium, high or xhigh; absent, a fresh run takes medium and a continued run keeps the effort its pause holds. The vinaya-engine runner refuses it for now'
+          'Reasoning effort of every agent turn of the run, one of low, medium, high or xhigh; absent, a fresh run takes medium and a continued run keeps the effort its pause holds'
       },
       {
         flag: '--quiet',
@@ -193,26 +193,19 @@ export const COMMANDS: readonly Command[] = [
         flag: '--widen-surface <glob,...> --reason <text>',
         description:
           "Continue a pre-pull-request escalation whose Developer asked for `widen_surface`: supersede the frozen brief with the globs added to `## Surface`, record that as the escalation's resolution, grade the widened Issue through the write gate, then start the run"
-      },
-      {
-        flag: '--rollback',
-        description:
-          'Run the terminate-and-restart procedure for this task: cancel its in-flight Engine run, reconcile every prepared and uncertain effect by its identity, then start a fresh standalone run from the same frozen brief. Refuses a task whose recorded runner is not `vinaya-engine`'
       }
     ],
     details: [
-      'The vinaya-engine runner starts the Engine runner with Bun, so it needs Bun on the PATH, streams its output and returns its exit code; it is the default when config names no runner. The published package carries the Engine runner as a built program and a checkout starts its source file. When the runner file is absent or Bun is not on the PATH, the run is refused with one message naming the cause and exits 3, before it is prepared or a background controller launched, and names `--runner standalone` — or, for a flow other than v1, says that flow needs the Engine; a `--rollback` start makes no such check. Engine Log events use the local folder only; logs: false disables all Log destinations for both runners.',
-      // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run-engine.ts contains:export function crossRunnerRefusalReason(
-      "A run's runner is recorded when it starts and never changes: switching `runner` in config changes only the runner of new runs, and a run recorded on `vinaya-engine` keeps routing to the Engine for `task status`, `task_resume` and `task_cancel`. A start on a pause another runner holds is refused with a typed reason naming the recorded runner and the requested one, and so is a start on another runner's Engine run that is still in flight with no pause held — halted or stopped short of completed or cancelled.",
-      // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/backend-rollback.ts contains:export async function terminateAndRestart(
-      "`--rollback` ends the Engine run first: a held pause through the shared cancel `task_cancel` uses, which needs a Principal ruling newer than the pause as any cancel does; a run halted with no pause held has its started effects fenced; a run that already completed or was cancelled is refused, as is a driver still running with no pause held, which is never signalled; and the standalone run never starts while the Engine driver lives, a cancelled run's driver given a bounded wait to release its lock. Every started and uncertain effect is then reconciled by its identity: one the forge carries is recorded verified, one it does not carry is left for the restarted run to complete, and one the forge read cannot settle refuses the restart. Each rehearsal appends a record — task, recorded runner, action, reconciled effect identities, the restarted run's runner and terminal state — to `backend-rollback-rehearsals.jsonl` in the task's runtime directory, whether it completed, was refused or failed at a later step, and nothing removes it.",
+      'The Engine is the only runner: `task run` starts the Engine runner with Bun, so it needs Bun on the PATH, streams its output and returns its exit code. `runner` in config and `--runner` accept `vinaya-engine` and its earlier name `atta-engine`; `standalone` is refused before the Issue is assigned or any file is written, saying that runner was removed and that deleting the setting or flag runs the task on the Engine. The published package carries the Engine runner as a built program and a checkout starts its source file. When that program is absent or Bun is not on the PATH, the run is refused with one message naming the cause and what to install, and exits 3, before it is prepared or a background controller launched; no other runner is offered. Engine Log events use the local folder only; logs: false disables all Log destinations.',
+      // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run-engine.ts contains:export function removedRunnerRefusalReason(
+      'A task with no runner record, or a record that cannot be read, is an Engine task for start, `task status`, `task_resume`, `task_cancel` and `task switch`. A task whose record names the removed standalone runner is refused by start, resume and switch with a message naming the task and saying its run cannot be continued; `task status` still lists it and says the same, and the record is never rewritten.',
       // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run.ts contains:async function widenSurfaceBeforeRun(
       "`--widen-surface` is the Planner's one command for a widen-surface escalation, and refuses before any write when the held pause is not one (no pause, a pause with a pull request — whose continuation is the ruling on that pull request — or a round whose Developer asked for no `widen_surface`), when a driver is still alive for the task, when the escalation's resolution is already consumed (a replay — the Surface is never widened twice), or when the widened body fails the write gate, whose findings name the field to edit first. The escalation packet's permitted next actions name this command with the globs the Developer asked for, and `task_resume` refuses such an escalation naming it.",
       // VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/task-run.ts contains:export async function runTask(
-      "Prepares the frozen brief and resolves the task, branch and model once. The standalone runner then starts the watching driver (`runDriverLoop`, `dev-review-loop.ts`). Preparation starts no agent; the loop's own round 1 reads the frozen brief off the Issue and is the only place a developer is ever dispatched from a fresh task, so exactly one developer is started by construction.",
+      'Prepares the frozen brief and resolves the task, branch and model once, then starts the Engine (`runTaskEngine`). Preparation starts no agent; the run reads the frozen brief off the Issue and is the only place a developer is ever dispatched from a fresh task, so exactly one developer is started by construction.',
       'A brief already frozen on the Issue is reused, never re-posted — the second `task dispatch`/`task brief` call this composes around does not fail the whole run, it just skips straight to running the loop. A task whose Issue refuses preparation (a missing brief section, an unmet dispatch gate) is refused before any agent starts, with nothing posted.',
       "Refuses when the frozen brief's developer branch already has an open pull request AND a driver is still live for it — a driver that crashed or was killed leaves its PR behind, and this command is the one that revives it, in any state, pause held or not.",
-      "issue-711 O4: a pause never ends this process — it keeps running and watches the pull request, continuing on its own once a newer Principal ruling appears (or, for an `'infrastructure'`/`'stale_driver'` pause, after a bounded backoff), with no `--resume` command needed for the ordinary case. Exit and printed summary distinguish a published pull request OR a watched pause's own genuine end — merged, closed, or an operator's own `--cancel` (exit `0` either way, the PR URL) — from the one pause this process can never watch (no pull request exists yet — exit `1`, with the working `vinaya task run` command for this task's own branch to continue by hand — `<tranche> <n>` for a tranche task, `--issue <n>` for a backlog one — never a `dev-review-loop --resume` line naming a pull-request number this pause does not have), a usage/argv error (exit `2`), and any other failure (exit `3`)."
+      "The exit code is the Engine run's own; a usage or argv error exits `2` and a refusal before the Engine starts exits `3`. A pause the run cannot continue by itself names the `vinaya task run` command for this task's own branch — `<tranche> <n>` for a tranche task, `--issue <n>` for a backlog one."
     ],
     status: 'shipped'
   },
@@ -228,7 +221,7 @@ export const COMMANDS: readonly Command[] = [
     ],
     details: [
       "Refuses, changing nothing, while a driver for the task is alive, naming its pid. Otherwise moves the task's Engine checkpoint (`checkpoints.sqlite` with its `-wal` and `-shm` files) into a timestamped `switched-*` folder of the task's run directory and never deletes it; the branch, its commits and its pull request are untouched, so the next `task run` with the new agent continues the same branch on a fresh checkpoint.",
-      "Writes one driver-log line naming the from and to agent, the from and to model and the folder the checkpoint went to. On the standalone runner it changes nothing on disk and says that runner already continues a task on a new `--agent` by itself. `task run` and `run-engine --resume` still refuse an agent other than the checkpoint's, and their refusal names this command."
+      "Writes one driver-log line naming the from and to agent, the from and to model and the folder the checkpoint went to. A task recorded on the removed standalone runner is refused, changing nothing, saying its run cannot be continued. `task run` and `run-engine --resume` still refuse an agent other than the checkpoint's, and their refusal names this command."
     ],
     status: 'shipped'
   },
@@ -249,7 +242,7 @@ export const COMMANDS: readonly Command[] = [
     details: [
       'Read-only: one `gh issue list` for every open task Issue across every tranche (title/label resolved through the same `resolveTaskIssueRef` `list-tasks.ts` already uses), the open pull request per branch, and the driver pid record / pause record / publish effect markers under `<outboxRoot>/dev-review-loop/<task>/` — never a `ps` scan, never a re-parse of posted verdict comments to decide `published`.',
       "`running` names the driver's pid (its pid record); `paused` names the reason from the pause record; `published` means the newest round's reviewer and security verdict effect markers both read `posted`; `no driver` is the fallback when none of the above holds.",
-      "`vinaya task status <tranche> <n>` narrows to one task and adds the last round's held or published verdict lines (`round-<n>-reviewer.md`/`round-<n>-security.md`, whichever their outbox carries) plus the exact `vinaya-dev-review-loop --resume <pr>` command when paused."
+      "`vinaya task status <tranche> <n>` narrows to one task and adds the last round's held or published verdict lines (`round-<n>-reviewer.md`/`round-<n>-security.md`, whichever their outbox carries) plus the exact `vinaya task run` command that continues it when paused."
     ],
     status: 'shipped'
   },

@@ -8,10 +8,9 @@ import { cancelDevReviewLoop, taskFromPrBody } from '../standalone/dev-review-lo
 import { readDriverLock, readPauseState, writeDriverLock } from '../standalone/dev-review-loop/pause-resume'
 import { runnerReadingFor } from './task-status'
 import { runTask, type RunTaskDeps } from './task-run'
-import { readTaskRunner, recordTaskRunner, taskRunnerRecordPath } from './task-run-engine'
+import { engineContinuationArgv, readTaskRunner, recordTaskRunner, taskRunnerRecordPath } from './task-run-engine'
 import { createTaskCancelHandler } from './cancel'
 import { resumeContinuation } from './resume'
-import { programInvocation } from '@harness/workflow/tools/programs'
 import {
   makeWorld,
   runLoopInProcess,
@@ -54,6 +53,20 @@ function configWithoutRunner(): VinayaConfig | null {
   return configFrom(dir)
 }
 
+/** This repository's config with its `runner` key naming the removed runner, written as a repository of its own. */
+function loadWithRemovedRunner(): ReturnType<typeof loadConfigChecked> {
+  const dir = root()
+  const raw = JSON.parse(readFileSync(join(REPO_ROOT, 'vinaya.config.json'), 'utf8')) as Record<string, unknown>
+  writeFileSync(join(dir, 'vinaya.config.json'), `${JSON.stringify({ ...raw, runner: 'standalone' }, null, 2)}\n`)
+  const previous = process.cwd()
+  process.chdir(dir)
+  try {
+    return loadConfigChecked()
+  } finally {
+    process.chdir(previous)
+  }
+}
+
 function fixtureDeps(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
   return {
     prepareTask: async () => ({ issue: 42 }) as Awaited<ReturnType<RunTaskDeps['prepareTask']>>,
@@ -69,23 +82,30 @@ function fixtureDeps(overrides: Partial<RunTaskDeps> = {}): RunTaskDeps {
     isDriverAlive: () => false,
     hasPauseState: () => false,
     resolveModelForDispatch: () => undefined,
-    devReviewLoop: async () => ({ task: 42, prNumber: 7, finalDecision: { type: 'publish' } }),
-    resolveRepo: async () => null,
     assignIssue: () => {},
-    runnerConfig: () => ({ runner: 'standalone' }),
+    runnerConfig: () => ({}),
     ...overrides
   }
 }
 
 describe('the runner this repository configures', () => {
-  it('resolves vinaya-engine from this repository and with no runner key, and standalone when selected', () => {
+  it('resolves vinaya-engine from this repository, with no runner key and with no config', () => {
     const repo = configFrom(REPO_ROOT)
     expect(repo?.runner).toBe('vinaya-engine')
     expect(resolveTaskRunner(undefined, repo)).toBe('vinaya-engine')
     expect(resolveTaskRunner(undefined, configWithoutRunner())).toBe('vinaya-engine')
     expect(resolveTaskRunner(undefined, null)).toBe('vinaya-engine')
-    expect(resolveTaskRunner('standalone', repo)).toBe('standalone')
-    expect(resolveTaskRunner(undefined, { ...repo, runner: 'standalone' })).toBe('standalone')
+  })
+
+  it('refuses the removed runner by flag and by setting, saying how to run on the Engine', () => {
+    const repo = configFrom(REPO_ROOT)
+    expect(() => resolveTaskRunner('standalone', repo)).toThrow('standalone runner was removed')
+    const loaded = loadWithRemovedRunner()
+    expect(loaded.ok).toBe(false)
+    if (!loaded.ok) {
+      expect(loaded.error).toContain('standalone runner was removed')
+      expect(loaded.error).toContain('runs on the Engine')
+    }
   })
 
   it('records vinaya-engine as the runner a run started in this repository used', async () => {
@@ -96,9 +116,6 @@ describe('the runner this repository configures', () => {
       fixtureDeps({
         runnerConfig: () => repo,
         recordRunner: (issue, runner) => recordTaskRunner(issue, runner, runtime),
-        devReviewLoop: async () => {
-          throw new Error('a run started in this repository must not take the standalone loop')
-        },
         engine: {
           scriptPath: () => '/runner.ts',
           exists: () => true,
@@ -107,35 +124,40 @@ describe('the runner this repository configures', () => {
         }
       })
     )
-    expect('exitCode' in result && result.exitCode).toBe(0)
+    expect(result.exitCode).toBe(0)
     expect(readTaskRunner(42, runtime)).toBe('vinaya-engine')
   })
 
-  it('runs and records standalone when --runner standalone is passed in this repository', async () => {
+  it('refuses `--runner standalone` before the Issue is resolved, assigned or anything recorded', async () => {
     const runtime = root()
     const repo = configFrom(REPO_ROOT)
-    let loops = 0
-    await runTask(
-      { issue: 42, agent: 'claude', runner: 'standalone' },
-      fixtureDeps({
-        runnerConfig: () => repo,
-        recordRunner: (issue, runner) => recordTaskRunner(issue, runner, runtime),
-        devReviewLoop: async () => {
-          loops++
-          return { task: 42, prNumber: 7, finalDecision: { type: 'publish' } }
-        },
-        engine: {
-          scriptPath: () => '/runner.ts',
-          exists: () => true,
-          spawn: async () => {
-            throw new Error('--runner standalone must not start the Engine')
+    const calls: string[] = []
+    await expect(
+      runTask(
+        { issue: 42, agent: 'claude', runner: 'standalone' },
+        fixtureDeps({
+          runnerConfig: () => repo,
+          prepareIssueTask: async () => {
+            calls.push('prepare')
+            return { issue: 42 } as Awaited<ReturnType<RunTaskDeps['prepareIssueTask']>>
           },
-          findBun: () => '/usr/local/bin/bun'
-        }
-      })
-    )
-    expect(loops).toBe(1)
-    expect(readTaskRunner(42, runtime)).toBe('standalone')
+          assignIssue: () => {
+            calls.push('assign')
+          },
+          recordRunner: (issue, runner) => recordTaskRunner(issue, runner, runtime),
+          engine: {
+            scriptPath: () => '/runner.ts',
+            exists: () => true,
+            spawn: async () => {
+              throw new Error('--runner standalone must not start the Engine')
+            },
+            findBun: () => '/usr/local/bin/bun'
+          }
+        })
+      )
+    ).rejects.toThrow('standalone runner was removed')
+    expect(calls).toEqual([])
+    expect(Bun.file(taskRunnerRecordPath(42, runtime)).size).toBe(0)
   })
 })
 
@@ -149,34 +171,35 @@ describe('a run recorded under the Engine runner name before the rename', () => 
     expect(readTaskRunner(12, runtime)).toBe('vinaya-engine')
   })
 
-  it('reads a recorded runner that is not a string as standalone, the earlier name in a list included', () => {
+  it('reads a recorded runner that is not a string, or a record that cannot be read, as an Engine run', () => {
     const runtime = root()
     recordTaskRunner(13, 'vinaya-engine', runtime)
     const path = taskRunnerRecordPath(13, runtime)
     const recorded = JSON.parse(readFileSync(path, 'utf8'))
-    for (const runner of [['atta-engine'], ['vinaya-engine'], 1, null]) {
+    for (const runner of [['standalone'], ['vinaya-engine'], 1, null]) {
       writeFileSync(path, `${JSON.stringify({ ...recorded, runner })}\n`)
-      expect(readTaskRunner(13, runtime)).toBe('standalone')
+      expect(readTaskRunner(13, runtime)).toBe('vinaya-engine')
     }
+    writeFileSync(path, '{"schemaVersion": 1, "runner": ')
+    expect(readTaskRunner(13, runtime)).toBe('vinaya-engine')
   })
 })
 
 describe('a run with no recorded runner', () => {
-  it('routes status and resume to standalone although this repository configures vinaya-engine', () => {
-    expect(configFrom(REPO_ROOT)?.runner).toBe('vinaya-engine')
+  it('routes status and resume to the Engine', () => {
     const runtime = root()
     expect(Bun.file(taskRunnerRecordPath(9, runtime)).size).toBe(0)
-    expect(readTaskRunner(9, runtime)).toBe('standalone')
-    expect(runnerReadingFor(9, runtime)).toEqual({ runner: 'standalone', engine: null })
+    expect(readTaskRunner(9, runtime)).toBe('vinaya-engine')
+    expect(runnerReadingFor(9, runtime).runner).toBe('vinaya-engine')
     const target = { agent: 'claude' as const, issue: 9, branch: 'task/demo/1' }
-    expect(resumeContinuation({ ...target, pr: 70 }, readTaskRunner(9, runtime), 'vinaya')).toEqual(
-      programInvocation('dev-review-loop', ['--resume', '70', '--agent', 'claude'])
-    )
-    expect(resumeContinuation({ ...target, pr: null }, readTaskRunner(9, runtime), 'vinaya').command).toBe('vinaya')
+    expect(resumeContinuation({ ...target, pr: 70 })).toEqual({
+      command: 'bun',
+      argv: engineContinuationArgv({ ...target, pr: 70 })
+    })
+    expect(resumeContinuation({ ...target, pr: null }).argv).toContain('--task')
   })
 
-  it('routes cancel to standalone: it never waits on an Engine run behind a live driver lock', async () => {
-    expect(configFrom(REPO_ROOT)?.runner).toBe('vinaya-engine')
+  it('routes cancel to the Engine: it waits, bounded, on the run behind a live driver lock', async () => {
     const escalate: RoleOutcome = {
       findings: '',
       report: 'ESCALATE: authority\nSUMMARY: needs a call nobody made.\n',
@@ -189,7 +212,7 @@ describe('a run with no recorded runner', () => {
     world.rulingOrdinal = 1
     world.rulingAuthor = 'principal'
     expect(Bun.file(taskRunnerRecordPath(world.task, world.runtimeDir)).size).toBe(0)
-    // A driver lock whose pid reads as alive: the Engine route would wait for that run to end.
+    // A driver lock whose pid reads as alive: the Engine route waits for that run to end.
     const lock = readDriverLock(world.runtimeDir, world.task)
     writeDriverLock(world.runtimeDir, world.task, {
       ...(lock ?? { startedAt: new Date().toISOString(), host: hostname() }),
@@ -236,23 +259,22 @@ describe('a run with no recorded runner', () => {
         { caller: { id: 'operator-1' } }
       )
       expect(result.ok).toBe(true)
-      if (!result.ok) return
-      expect(result.result.outcome).not.toBe('pending')
     } finally {
       if (spool !== undefined) process.env.VINAYA_LOG_SPOOL_DIR = spool
     }
-    expect(livenessReads).toEqual([])
+    expect(livenessReads.length).toBeGreaterThan(0)
   }, 60_000)
 })
 
 describe('the config reference runner entry', () => {
-  it('states the Engine default, the Bun requirement and the refusal, and no fallback', () => {
+  it('states the Engine as the only runner, the Bun requirement and the refusals, and no fallback', () => {
     const entry = CONFIG_REFERENCE.find((field) => field.key === 'runner')
     const text = entry?.semantics.join('\n') ?? ''
-    expect(text).toContain('The default is `vinaya-engine`')
+    expect(text).toContain('the Engine is the only one')
     expect(text).toContain('Bun on the PATH')
-    expect(text).toContain('is refused')
+    expect(text).toContain('`standalone` is refused')
     expect(text).toContain('A run with no recorded runner')
+    expect(text).toContain('no other runner is offered')
     expect(text).not.toMatch(/fall(s|ing)? back/)
   })
 })

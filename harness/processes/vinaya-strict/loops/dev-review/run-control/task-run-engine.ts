@@ -6,41 +6,42 @@ import { isDriverPidAlive, readDriverLock } from '../standalone/dev-review-loop/
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import type { TaskRunner } from '@harness/workflow/integration/config/compose.js'
-import { engineRunnerName } from '@harness/kernel/config/schema/config-schema.js'
+import { engineRunnerName, REMOVED_RUNNER } from '@harness/kernel/config/schema/config-schema.js'
 
 export type EngineRunInput = { task: number; agent: AgentVendor; model?: string; effort?: string; flow?: string }
 
+/** What a task's runner record holds: the Engine's name for every run this version starts. */
 export type RecordedTaskRunner = { schemaVersion: 1; runner: TaskRunner; recordedAt: string }
+
+/** What a task's runner record can name: the Engine, or the runner that was removed, recorded by an earlier version. */
+export type RecordedRunner = TaskRunner | typeof REMOVED_RUNNER
 
 export function taskRunnerRecordPath(task: number, root: string = runtimeDirForThisRepo()): string {
   return runPath(root, task, { area: 'task', file: 'runner.json' })
 }
 
-/** The runner is durable run provenance. Absence deliberately means the legacy standalone path. */
-export function readTaskRunner(task: number, root: string = runtimeDirForThisRepo()): TaskRunner {
+/**
+ * The runner name a task's record holds, with the Engine's earlier name read as the Engine; null when there is no
+ * record, it cannot be read, or it is not a version 1 record naming a runner.
+ */
+export function recordedRunnerName(task: number, root: string = runtimeDirForThisRepo()): string | null {
   try {
-    const value = JSON.parse(readFileSync(taskRunnerRecordPath(task, root), 'utf8')) as Partial<RecordedTaskRunner>
-    return value.schemaVersion === 1 &&
-      typeof value.runner === 'string' &&
-      engineRunnerName(value.runner) === 'vinaya-engine'
-      ? 'vinaya-engine'
-      : 'standalone'
+    const value = JSON.parse(readFileSync(taskRunnerRecordPath(task, root), 'utf8')) as Partial<{
+      schemaVersion: unknown
+      runner: unknown
+    }>
+    return value.schemaVersion === 1 && typeof value.runner === 'string' ? engineRunnerName(value.runner) : null
   } catch {
-    return 'standalone'
+    return null
   }
 }
 
 /**
- * The runner a printed continue command names: the one the task's run recorded, read as the launch reads it, and the
- * Engine runner — the runner the loop uses by default — when no record can be read.
+ * The runner a task's run belongs to. Only a record that names the removed runner reads as it; a task with no
+ * record, an unreadable one, or one naming anything else is an Engine task.
  */
-export function readAdviceTaskRunner(task: number, root: string = runtimeDirForThisRepo()): TaskRunner {
-  try {
-    readFileSync(taskRunnerRecordPath(task, root), 'utf8')
-  } catch {
-    return 'vinaya-engine'
-  }
-  return readTaskRunner(task, root)
+export function readTaskRunner(task: number, root: string = runtimeDirForThisRepo()): RecordedRunner {
+  return recordedRunnerName(task, root) === REMOVED_RUNNER ? REMOVED_RUNNER : 'vinaya-engine'
 }
 
 export function recordTaskRunner(
@@ -58,36 +59,26 @@ export function recordTaskRunner(
   renameSync(temporary, path)
 }
 
-/** Why a runner refuses to continue a run: the run is recorded on another runner, named with the one requested. */
-export type CrossRunnerRefusalReason = {
-  code: 'recorded_on_another_runner'
-  task: number
-  recorded: TaskRunner
-  requested: TaskRunner
-}
+/** Why the Engine refuses a task: its record names the removed runner, so its run cannot be continued. */
+export type RemovedRunnerRefusalReason = { code: 'recorded_on_removed_runner'; task: number }
 
-/**
- * The typed refusal a runner gives a held pause another runner recorded; null when the pause is this runner's own.
- * A run with no recorded runner is a standalone run.
- */
-export function crossRunnerRefusalReason(
+/** The typed refusal a task recorded on the removed runner gets; null for an Engine task. The record is only read. */
+export function removedRunnerRefusalReason(
   task: number,
-  runner: TaskRunner,
   root: string = runtimeDirForThisRepo()
-): CrossRunnerRefusalReason | null {
-  const recorded = readTaskRunner(task, root)
-  return recorded === runner ? null : { code: 'recorded_on_another_runner', task, recorded, requested: runner }
+): RemovedRunnerRefusalReason | null {
+  return readTaskRunner(task, root) === REMOVED_RUNNER ? { code: 'recorded_on_removed_runner', task } : null
 }
 
-/** The refusal's text, as both runners print it. */
-export function crossRunnerRefusalText(reason: CrossRunnerRefusalReason): string {
-  return `task ${reason.task}'s paused run was recorded on the ${reason.recorded} runner, and the ${reason.requested} runner never continues another runner's run — resume it on ${reason.recorded}.`
+/** The refusal's text, as start, resume, switch and status print it. */
+export function removedRunnerRefusalText(reason: RemovedRunnerRefusalReason): string {
+  return `task ${reason.task}'s run was recorded on the standalone runner, which was removed, so its run cannot be continued.`
 }
 
-/** The refusal a runner gives a held pause another runner recorded, as text; null when the pause is this runner's own. */
-export function crossRunnerRefusal(task: number, runner: TaskRunner, root: string = runtimeDirForThisRepo()) {
-  const reason = crossRunnerRefusalReason(task, runner, root)
-  return reason === null ? null : crossRunnerRefusalText(reason)
+/** The refusal a task recorded on the removed runner gets, as text; null for an Engine task. */
+export function removedRunnerRefusal(task: number, root: string = runtimeDirForThisRepo()): string | null {
+  const reason = removedRunnerRefusalReason(task, root)
+  return reason === null ? null : removedRunnerRefusalText(reason)
 }
 
 /** One task's Engine run directory: `<runtimeDir>/engine-runs/<task>`, where the Engine keeps its checkpoints. */
@@ -128,11 +119,6 @@ export function engineRunInFlight(task: number, root: string = runtimeDirForThis
   } catch {
     return true
   }
-}
-
-/** The refusal's text for an in-flight run another runner recorded that holds no pause. */
-export function crossRunnerInFlightText(reason: CrossRunnerRefusalReason): string {
-  return `task ${reason.task}'s in-flight run was recorded on the ${reason.recorded} runner, and the ${reason.requested} runner never takes over another runner's run — continue it on ${reason.recorded}, or end it and restart with \`task run --rollback\`.`
 }
 
 /** The continuation of a halted Engine run: `--resume <pr>` through its pull request, else its task's checkpoint. */
@@ -186,27 +172,22 @@ export function findBunOnPath(path: string | undefined = process.env.PATH): stri
 }
 
 /**
- * Whether the Engine runner can start: null when it can, otherwise the one refusal text `task run` and
- * `runTask` both print. It cannot when the runner's file is absent, or when Bun, which runs it, is not on the PATH.
- * The text names `--runner standalone`, except for a flow other than `v1`, which only the Engine runs.
+ * Whether the Engine runner can start: null when it can, otherwise the one refusal text `task run` and `runTask`
+ * both print. It cannot when the runner's file is absent, or when Bun, which runs it, is not on the PATH; the text
+ * names that cause and what to install. The Engine is the only runner, so no other is offered.
  */
 export function engineStartRefusal(
-  flow: string | undefined = undefined,
   script: string = engineRunnerScriptPath(),
   exists: (path: string) => boolean = existsSync,
   findBun: () => string | null = () => findBunOnPath()
 ): string | null {
-  const cause = !exists(script)
-    ? `its runner file ${script} is absent`
-    : findBun() === null
-      ? 'Bun is not on the PATH, and the Engine runner runs on Bun'
-      : null
-  if (cause === null) return null
-  const remedy =
-    flow !== undefined && flow !== 'v1'
-      ? `flow ${flow} needs the Engine, so make the Engine startable before starting this flow`
-      : 'make the Engine startable, or start this task on the standalone runner with `--runner standalone`'
-  return `the Engine runner cannot start: ${cause}. Nothing was started; ${remedy}.`
+  if (!exists(script)) {
+    return `the Engine runner cannot start: its program ${script} is absent. Nothing was started; reinstall the @attalabs/vinaya package so its Engine program is there, or in a checkout of this repository restore that file.`
+  }
+  if (findBun() === null) {
+    return 'the Engine runner cannot start: Bun is not on the PATH, and the Engine runs on Bun. Nothing was started; install Bun (https://bun.sh) and put it on the PATH.'
+  }
+  return null
 }
 
 export const defaultEngineRunnerDeps: Required<EngineRunnerDeps> = {

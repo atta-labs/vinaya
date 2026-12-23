@@ -56,7 +56,7 @@ import {
   WrongTargetResolutionError
 } from '../standalone/dev-review-loop/pause-resume.js'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log.js'
-import { readTaskRunner } from './task-run-engine.js'
+import { type RecordedRunner, readTaskRunner } from './task-run-engine.js'
 import { resolveIssueForRef, type TaskToolCallResult } from './handlers.js'
 import { readEscalationPacket } from './read.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
@@ -81,8 +81,8 @@ export type TaskCancelDeps = {
   hostname: () => string
   /** Writes this handler's command record through the run's Log handle — injectable so a fixture can capture it without writing the machine's own local copy. */
   record: (record: CommandRecord, scope: RecordScope) => void
-  /** The runner the task's run recorded (`readTaskRunner`); absent, the standalone runner. */
-  runner?: (task: number, root: string) => 'standalone' | 'vinaya-engine'
+  /** The runner the task's run belongs to (`readTaskRunner`); absent, the Engine. */
+  runner?: (task: number, root: string) => RecordedRunner
   isPidAlive?: (pid: number) => boolean
   sleep?: (ms: number) => Promise<void>
   /** How long a live Engine run gets to see the cancel in its ruling watch and end. */
@@ -265,9 +265,9 @@ export function createTaskCancelHandler(
     appendRoleLine(loopLogPathFor(null, issue, root), 'operator', `task_cancel requested: ${parsed.data.reason}`)
 
     try {
-      // An Engine run is cancelled by the same cancel as a standalone one; a live Engine run then ends on its own.
+      // The cancel resolves the held pause; a live Engine run then sees it and ends on its own.
       const engineLock =
-        (deps.runner ?? (() => 'standalone'))(issue, root) === 'vinaya-engine' ? readDriverLock(root, issue) : null
+        (deps.runner ?? (() => 'vinaya-engine'))(issue, root) === 'vinaya-engine' ? readDriverLock(root, issue) : null
       const liveEngine =
         engineLock !== null && (deps.isPidAlive ?? isDriverPidAlive)(engineLock.pid) ? engineLock : null
       const result = await deps.cancelDevReviewLoop(

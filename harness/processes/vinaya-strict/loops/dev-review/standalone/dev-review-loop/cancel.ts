@@ -176,9 +176,9 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
     throw new Error(
       `devReviewLoop --cancel: task ${task}'s held pause state names PR #${held.prNumber ?? '(none)'}, not ${targetLabel}. ${
         held.prNumber !== null
-          ? `Cancel it with \`vinaya-dev-review-loop --cancel ${held.prNumber}\`.`
+          ? `Cancel it with the Operator's \`task_cancel\` for PR #${held.prNumber}.`
           : openPrOnBranch
-            ? `It paused before any pull request existed, and the open pull request on its branch \`${held.branch}\` is PR #${openPrOnBranch.number} — cancel it with \`vinaya-dev-review-loop --cancel ${openPrOnBranch.number}\`.`
+            ? `It paused before any pull request existed, and the open pull request on its branch \`${held.branch}\` is PR #${openPrOnBranch.number} — cancel it with the Operator's \`task_cancel\` for PR #${openPrOnBranch.number}.`
             : `It paused before any pull request existed and none is open on its branch \`${held.branch}\` now — cancel it with the Operator's \`task_cancel\` for task ${task}.`
       }`
     )

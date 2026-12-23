@@ -2,8 +2,8 @@
  * `vinaya task switch <tranche> <n> --agent <claude|codex> [--model <model>]` and
  * `vinaya task switch --issue <n> --agent <claude|codex> [--model <model>]` — argv parsing around `switchTask`
  * (`lib/task-switch.js`). The address and the `--agent`/`--model` flags are `task run`'s own; any other shape is a
- * usage error (exit `2`). Exit `0` when the task was switched or the standalone runner needs no switch, `3` when a
- * live driver refuses it.
+ * usage error (exit `2`). Exit `0` when the task was switched, `3` when a live driver, or a record naming the removed
+ * runner, refuses it.
  */
 
 import { DISPATCH_AGENTS, type DispatchAgent } from '@harness/workflow/tools/task-contract/dispatch-task.js'
