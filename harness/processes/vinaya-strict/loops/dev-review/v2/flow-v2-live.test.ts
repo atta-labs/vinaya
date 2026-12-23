@@ -8,13 +8,23 @@ import {
 } from '@harness/workflow/tools/task-contract/generated-output-fixture'
 import {
   createGeneratedOutputControl,
+  driverLogListener,
   createLiveDeveloperContext,
   createLivePublicationState,
   type GeneratedOutputControl
 } from '../actions/live-developer-context'
 import { BASE, BRANCH, fakeDeps, makeWorld, type World } from '@harness/workflow/tests/live-developer-context-world'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server'
 import { DEV_TOOL_CATALOG } from '@harness/kernel/tools/tool-catalog'
@@ -678,7 +688,8 @@ describe('controller-generated output through the version 2 publication tools', 
     agent: 'claude' | 'codex',
     generatedOutputs: GeneratedOutputControl,
     openPr: { number: number } | null,
-    baseline?: () => { ok: true } | { ok: false; reason: string }
+    baseline?: () => { ok: true } | { ok: false; reason: string },
+    logPath?: string
   ) => {
     const dir = repo()
     const state = createLivePublicationState(BASE)
@@ -690,7 +701,7 @@ describe('controller-generated output through the version 2 publication tools', 
       repo: null,
       worktree: '/worktree',
       runtimeRoot: dir,
-      loopLogPath: join(dir, 'driver.log'),
+      loopLogPath: logPath ?? join(dir, 'driver.log'),
       state,
       agent,
       round: () => 1,
@@ -734,7 +745,10 @@ describe('controller-generated output through the version 2 publication tools', 
         const tools = contextFor(
           world,
           agent,
-          { produce: () => control.produce(fixture.git('rev-parse', 'HEAD').trim()), verify: control.verify },
+          {
+            produce: (_head, onStep) => control.produce(fixture.git('rev-parse', 'HEAD').trim(), onStep),
+            verify: control.verify
+          },
           null
         )
         expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
@@ -841,7 +855,10 @@ describe('controller-generated output through the version 2 publication tools', 
         const tools = contextFor(
           world0(),
           agent,
-          { produce: () => control.produce(fixture.git('rev-parse', 'HEAD').trim()), verify: control.verify },
+          {
+            produce: (_head, onStep) => control.produce(fixture.git('rev-parse', 'HEAD').trim(), onStep),
+            verify: control.verify
+          },
           null
         )
         expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true })
@@ -911,7 +928,10 @@ describe('controller-generated output through the version 2 publication tools', 
         const tools = contextFor(
           world0(),
           agent,
-          { produce: () => control.produce(fixture.git('rev-parse', 'HEAD').trim()), verify: control.verify },
+          {
+            produce: (_head, onStep) => control.produce(fixture.git('rev-parse', 'HEAD').trim(), onStep),
+            verify: control.verify
+          },
           null
         )
         expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true })
@@ -947,7 +967,10 @@ describe('controller-generated output through the version 2 publication tools', 
         const stopped = await contextFor(
           world,
           agent,
-          { produce: () => control.produce(fixture.git('rev-parse', 'HEAD').trim()), verify: control.verify },
+          {
+            produce: (_head, onStep) => control.produce(fixture.git('rev-parse', 'HEAD').trim(), onStep),
+            verify: control.verify
+          },
           null
         ).publishChanges(HEADER)
         expect(stopped.ok).toBe(false)
@@ -974,6 +997,224 @@ describe('controller-generated output through the version 2 publication tools', 
       if (!refused.ok) expect(refused.error.check).toBe('loop-baseline')
       expect(produce).not.toHaveBeenCalled()
       expect(world.pushes).toHaveLength(0)
+    })
+
+    test(`${agent}: the driver log during regeneration names each step before the next one starts`, async () => {
+      const { fixture, PROCESS, programs, runProgram } = publicationRepo()
+      const logPath = join(repo(), 'driver.log')
+      const readLog = (): string => (existsSync(logPath) ? readFileSync(logPath, 'utf8') : '')
+      const seen: { program: string; log: string }[] = []
+      try {
+        fixture.write(`${PROCESS}/executing/actions.ts`, 'export const binding = 2\n')
+        fixture.write('packages/pkg/src/index.ts', 'export const a = 2\nexport const b = 1\n')
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 3\n')
+        fixture.commit('Feat(engine): change a governed binding, a published source and a loop file')
+        const control = createGeneratedOutputControl({
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main'],
+          // The stand-in program reads the driver log while the regeneration is still running.
+          runProgram: (cwd, args) => {
+            seen.push({
+              program: args[0] === 'scripts/package-compat/facts.ts' ? 'package' : 'managed',
+              log: readLog()
+            })
+            return runProgram(cwd, args)
+          }
+        })
+        const tools = contextFor(
+          world0(),
+          agent,
+          {
+            produce: (_head, onStep) => control.produce(fixture.git('rev-parse', 'HEAD').trim(), onStep),
+            verify: control.verify
+          },
+          null,
+          undefined,
+          logPath
+        )
+        expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true })
+        expect(programs.length).toBeGreaterThan(0)
+        // The start line is in the file when the first program runs.
+        const first = seen[0] as { program: string; log: string }
+        expect(first.log).toContain(
+          'Regenerating the generated files: managed-files, process-version, package-compat-snapshot, loop-scenario-baseline'
+        )
+        expect(first.log).not.toContain('Generator managed-files')
+        // An earlier generator's end line is in the file when a later program runs.
+        const later = seen.find((s) => s.program === 'package') as { program: string; log: string }
+        expect(later.log).toContain('Generator managed-files: made a new commit')
+        expect(later.log).toContain('Generator process-version: made a new commit')
+        expect(later.log).not.toContain('Generator package-compat-snapshot')
+        // The branch is checked again against the real history: every generated commit is proved again.
+        control.verify(fixture.git('rev-parse', 'HEAD').trim(), driverLogListener(logPath))
+        const log = readLog()
+        expect(log).toContain('Generator package-compat-snapshot: made a new commit')
+        expect(log).toContain('Generator loop-scenario-baseline: made a new commit')
+        expect(log).toMatch(/took \d+\.\ds/)
+        // The proof of each generated commit is told again when the publication checks the branch.
+        expect(log.match(/Proved generated commit [0-9a-f]+ of generator \S+ again: it holds/g)).toHaveLength(4)
+      } finally {
+        fixture.cleanup()
+      }
+    })
+
+    test(`${agent}: the driver log during regeneration has a line for output already current and for nothing to do`, async () => {
+      const { fixture, programs } = publicationRepo()
+      const logPath = join(repo(), 'driver.log')
+      try {
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 9\n')
+        fixture.commit('Feat(engine): change a loop file')
+        const quiet = (_cwd: string, args: string[]) => {
+          programs.push(args[0] ?? '')
+          return { ok: true, output: `${JSON.stringify({ ok: true, changed: [] })}\n` }
+        }
+        const control = createGeneratedOutputControl({
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main'],
+          runProgram: quiet
+        })
+        const tools = contextFor(
+          world0(),
+          agent,
+          {
+            produce: (_head, onStep) => control.produce(fixture.git('rev-parse', 'HEAD').trim(), onStep),
+            verify: control.verify
+          },
+          null,
+          undefined,
+          logPath
+        )
+        expect(await tools.publishChanges(HEADER)).toMatchObject({ ok: true })
+        // The loop baseline commits once; a second publication finds every output current.
+        control.produce(fixture.git('rev-parse', 'HEAD').trim(), driverLogListener(logPath))
+        const log = readFileSync(logPath, 'utf8')
+        expect(log).toContain('Generator managed-files: nothing to do (every managed file is current)')
+        expect(log).toContain('Generator process-version: nothing to do')
+        expect(log).toContain('Generator loop-scenario-baseline: made a new commit')
+        expect(log).toContain('Generator loop-scenario-baseline: its output is already current')
+      } finally {
+        fixture.cleanup()
+      }
+    })
+
+    test(`${agent}: the driver log during regeneration has a line for a refused generator`, async () => {
+      const { fixture } = publicationRepo()
+      const logPath = join(repo(), 'driver.log')
+      try {
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 4\n')
+        fixture.commit('Feat(engine): change a loop file')
+        const control = createGeneratedOutputControl({
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main'],
+          runProgram: (cwd) => {
+            writeFileSync(join(cwd, '.mcp.json'), '{}\n')
+            return { ok: true, output: `${JSON.stringify({ ok: true, changed: ['.mcp.json'] })}\n` }
+          }
+        })
+        const stopped = await contextFor(
+          world0(),
+          agent,
+          {
+            produce: (_head, onStep) => control.produce(fixture.git('rev-parse', 'HEAD').trim(), onStep),
+            verify: control.verify
+          },
+          null,
+          undefined,
+          logPath
+        ).publishChanges(HEADER)
+        expect(stopped.ok).toBe(false)
+        const log = readFileSync(logPath, 'utf8')
+        expect(log).toContain('Generator managed-files: refused (')
+        expect(log).toContain('.mcp.json')
+      } finally {
+        fixture.cleanup()
+      }
+    })
+
+    test(`${agent}: the driver log during regeneration tells a repeated proof of a commit left without a record`, async () => {
+      const { fixture } = publicationRepo()
+      try {
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 5\n')
+        fixture.commit('Feat(engine): change a loop file')
+        const quiet = () => ({ ok: true, output: `${JSON.stringify({ ok: true, changed: [] })}\n` })
+        const options = {
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main'],
+          runProgram: quiet
+        }
+        const control = createGeneratedOutputControl(options)
+        const head = fixture.git('rev-parse', 'HEAD').trim()
+        expect(control.produce(head)).toMatchObject({ ok: true })
+        // The evidence is lost, as after a crash; the generated commit is now the tip.
+        rmSync(join(fixture.root, 'generated-output'), { recursive: true, force: true })
+        const lines: string[] = []
+        const again = createGeneratedOutputControl({ ...options, task: 9 })
+        again.produce(fixture.git('rev-parse', 'HEAD').trim(), (step) => {
+          if (step.step === 'proof') lines.push(`${step.generator} ${step.result}`)
+        })
+        expect(lines).toEqual(['loop-scenario-baseline proven'])
+      } finally {
+        fixture.cleanup()
+      }
+    })
+
+    test(`${agent}: the driver log during regeneration: a line that cannot be written or a listener that throws changes no commit or refusal`, async () => {
+      const fixture = makeGeneratedOutputRepo()
+      try {
+        fixture.write(FIXTURE_LOOP_FILE, 'export const a = 2\n')
+        fixture.commit('Feat(engine): change the loop')
+        const control = createGeneratedOutputControl({
+          worktree: fixture.root,
+          runtimeRoot: fixture.root,
+          task: 8,
+          trustedRefs: () => ['origin/main']
+        })
+        const head = fixture.git('rev-parse', 'HEAD').trim()
+        const throwing = () => {
+          throw new Error('listener failed')
+        }
+        expect(control.produce(head, throwing)).toMatchObject({ ok: true })
+        expect(fixture.git('rev-list', '--count', 'origin/main..HEAD').trim()).toBe('2')
+        expect(control.verify(fixture.git('rev-parse', 'HEAD').trim(), throwing).size).toBeGreaterThan(0)
+        // The same publication with a driver log that cannot be created.
+        const other = makeGeneratedOutputRepo()
+        try {
+          other.write(FIXTURE_LOOP_FILE, 'export const a = 2\n')
+          other.commit('Feat(engine): change the loop')
+          const otherControl = createGeneratedOutputControl({
+            worktree: other.root,
+            runtimeRoot: other.root,
+            task: 8,
+            trustedRefs: () => ['origin/main']
+          })
+          const world = world0()
+          const published = await contextFor(
+            world,
+            agent,
+            {
+              produce: (_h, onStep) => otherControl.produce(other.git('rev-parse', 'HEAD').trim(), onStep),
+              verify: otherControl.verify
+            },
+            null,
+            undefined,
+            '/dev/null/never/driver.log'
+          ).publishChanges(HEADER)
+          expect(published).toMatchObject({ ok: true })
+          expect(other.git('rev-list', '--count', 'origin/main..HEAD').trim()).toBe('2')
+        } finally {
+          other.cleanup()
+        }
+      } finally {
+        fixture.cleanup()
+      }
     })
   }
 })
