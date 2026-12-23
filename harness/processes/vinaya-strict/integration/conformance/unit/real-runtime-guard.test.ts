@@ -25,7 +25,7 @@ import {
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
-import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { spawnBudgetedAsync, spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   BATCHES_DIRNAME,
   DRIVER_LOG_PATH,
@@ -379,7 +379,6 @@ describe('real runtime directory guard', () => {
       probe,
       `import { it } from 'bun:test'\nimport { existsSync, writeFileSync } from 'node:fs'\nit('waits while a batch writes', async () => {\n  writeFileSync(${JSON.stringify(ready)}, 'x')\n  const until = Date.now() + 30000\n  while (!existsSync(${JSON.stringify(go)}) && Date.now() < until) await Bun.sleep(20)\n}, 40000)\n`
     )
-    let child: ReturnType<typeof Bun.spawn> | undefined
     const run = async (files: string[]) => {
       rmSync(ready, { force: true })
       rmSync(go, { force: true })
@@ -387,28 +386,25 @@ describe('real runtime directory guard', () => {
       mkdirSync(join(root, 'tasks-execution'), { recursive: true })
       // the core backdates its start by one second; the fixture tree must predate it
       Bun.sleepSync(1100)
-      child = Bun.spawn(['bun', 'test', '--preload', preload, probe], {
+      // Started, not awaited: the test process waits for `go` while the writer below runs beside it.
+      const child = spawnBudgetedAsync(['bun', 'test', '--preload', preload, probe], {
         cwd: work,
-        env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r' },
-        stdout: 'pipe',
-        stderr: 'pipe'
+        env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r' }
       })
-      const until = Date.now() + 30_000
-      while (!existsSync(ready) && Date.now() < until) await Bun.sleep(20)
-      expect(existsSync(ready)).toBe(true)
-      // A separate process that starts and ends while the test process runs creates the folders and writes the files.
-      const script = `const { mkdirSync, writeFileSync } = require('node:fs')\nconst { dirname } = require('node:path')\nfor (const f of ${JSON.stringify(files)}) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'x') }\n`
-      const writer = Bun.spawnSync(['bun', '-e', script], { env: stripVinayaEnv() })
-      expect(writer.exitCode).toBe(0)
-      writeFileSync(go, 'x')
-      const proc = child as Bun.Subprocess<'ignore', 'pipe', 'pipe'>
-      const [status, stdout, stderr] = await Promise.all([
-        proc.exited,
-        new Response(proc.stdout).text(),
-        new Response(proc.stderr).text()
-      ])
-      child = undefined
-      return { status, output: `${stdout}${stderr}` }
+      try {
+        const until = Date.now() + 15_000
+        while (!existsSync(ready) && Date.now() < until) await Bun.sleep(20)
+        expect(existsSync(ready)).toBe(true)
+        // A separate process that starts and ends while the test process runs creates the folders and writes the files.
+        const script = `const { mkdirSync, writeFileSync } = require('node:fs')\nconst { dirname } = require('node:path')\nfor (const f of ${JSON.stringify(files)}) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'x') }\n`
+        const writer = spawnSyncBudgeted('bun', ['-e', script], { env: stripVinayaEnv(), encoding: 'utf8' })
+        expect(writer.status).toBe(0)
+      } finally {
+        // Releases the test process even when a step above failed, so it never outlives this test.
+        writeFileSync(go, 'x')
+      }
+      const out = await child
+      return { status: out.status, output: `${out.stdout}${out.stderr}` }
     }
     try {
       const batchFiles = [
@@ -424,7 +420,6 @@ describe('real runtime directory guard', () => {
       expect(failed.status).not.toBe(0)
       expect(failed.output).toContain(`tests wrote into the real runtime directory: ${relative(root, above)}`)
     } finally {
-      child?.kill()
       rmSync(home, { recursive: true, force: true })
       rmSync(work, { recursive: true, force: true })
     }

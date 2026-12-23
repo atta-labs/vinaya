@@ -54,7 +54,8 @@
  * creates its own folder and the folders above it on a host that had none; the walk still enters each such folder. A
  * file directly in `batches`, `batches/<owner>` or `batches/<owner>/<repository>`, a regular file named `batches`,
  * and a sibling whose name only starts the same way (`batches-old`) are judged like any path. The precise blind spot:
- * a test that itself writes inside a batch's folder is not detected.
+ * a test that itself writes inside a batch's folder is not detected, and neither is a test that creates `batches` or
+ * any folder beneath it, at any depth, when nothing else it wrote lies beneath.
  *
  * A file inside a task's folder (`engine-runs/<task>/…` or `tasks-execution/<task>/…`, `<task>` one segment) is judged
  * by its mtime alone, not its ctime: the task sweep unlocks and removes a finished task's folder while tests run, which
