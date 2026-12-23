@@ -10,11 +10,11 @@
     "loopSurface": [
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts",
-        "sha256": "5413a9340b161eb0228bafba4e03dbb0baa0367b2c372c5e6f07b7be78dc3b28"
+        "sha256": "544cbf306111cac5b829f7f959928d3b00c88e9d6b5cd5c4899be994aa695323"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts",
-        "sha256": "4c8d1356ed6319ce834f066c2e53dd264e13886f3b220c4810c64e4564039682"
+        "sha256": "895a0ad17de5d7feb9661ce8758db3aea863a8a21fd1501494721b96731df179"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/ci-gate.ts",
@@ -102,7 +102,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/cancel.ts",
-        "sha256": "6faac9b3d6d7c3428d248fdb397a617005d37bc407b71b717a13d51b613e6bbf"
+        "sha256": "6b1a040101be4b6b47238b2b97479b3ab6d6630911acb36bdc819d423b3163ff"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-context.ts",
@@ -142,7 +142,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-entry.ts",
-        "sha256": "ac42dcaf89c9809b3a98f87428d840e02ef9488fa4cb4fb4c90bc5f2bd73195a"
+        "sha256": "d52bb3fd5cbd70269c6f4baaae88c9b151e6846c29280cb5bf1e52b38be2cecd"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-logging.ts",
@@ -162,7 +162,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/runtime-defaults.ts",
-        "sha256": "e36249cc74e04a76b7f81d5fdfa7ba6ec2836eafe3016148376132a3ace27df7"
+        "sha256": "e541d421ed41486cba071760c42d15836b0aab3e86217065a60bfc4b7636809c"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/stale-driver.ts",
