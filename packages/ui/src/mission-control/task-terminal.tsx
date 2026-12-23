@@ -26,7 +26,7 @@ import {
 } from '../components'
 import { cn } from '../lib/utils'
 import { ArrowUp, Check, ChevronRight, Diamond, type LucideIcon, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   currentSeatTitle,
   STEP_RECORD_NAME,
@@ -416,9 +416,10 @@ export type TaskTerminalProps = TerminalPresentation & {
   pollMs?: number
 }
 
-export function TaskTerminal(props: TaskTerminalProps) {
+/** A task's terminal, reading its own lines: a page whose clock ticks round it never draws it again for that. */
+export const TaskTerminal = memo(function TaskTerminal(props: TaskTerminalProps) {
   return <LiveTerminal key={`${props.repository}#${props.task}:${props.placement ?? 'page'}`} {...props} />
-}
+})
 
 /** Read every page after the last cursor, keeping the drawer's history bounded independently of paging. */
 function LiveTerminal({

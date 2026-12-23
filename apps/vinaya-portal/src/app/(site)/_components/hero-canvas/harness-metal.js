@@ -7,100 +7,44 @@ import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { colorHex, tokenHex } from '@vinaya/ui'
 
-/* the light harness's beige: the warm off-white mixed in oklch with a little over a quarter of the theme's amber (a
-   light tan; mixing in linear light instead drifts to yellow or copper) */
-export const BEIGE = { from: '--hero-secondary', to: '--chart-4', share: 28 }
-
-/* The light scheme's finishes for the harness and main's ball, one picked by LIGHT_FINISH. A colour is a theme variable
-   or a CSS color-mix in oklch of two ({ from, to, share }); `lit` is how much of the room's light the harness shows
-   (0: its own colour only, at every angle) and `cap` holds that light to a multiple of its own colour (0: no cap). */
-export const LIGHT_FINISHES = {
-  /* near-black metal in the theme's ink */
-  carbon: {
-    harness: { colour: { from: '--foreground', to: '--muted-foreground', share: 50 }, lit: 1, cap: 0 },
-    sphere: {
-      colour: { from: '--foreground', to: '--muted-foreground', share: 15 },
-      metal: 1,
-      rough: 0.32,
-      mark: '--background'
-    }
+/* The light scheme's finishes for the harness, one picked by lightFinish(). A colour is a theme variable or a CSS
+   color-mix of two ({ from, to, share, space }); `lit` is how much of the room's light the harness shows (0: its own
+   colour only, at every angle) and `cap` holds that light to a multiple of its own colour (0: no cap). */
+const LIGHT_FINISHES = {
+  /* carbon fibre, the light default: near-black neutral twill under a clear coat (injectCarbon). The ink and the page
+     are mixed in oklab so their hues cancel to a neutral (oklch turns the violet ink and the warm page pink) */
+  fibre: {
+    colour: { from: '--foreground', to: '--hero-muted', share: 16, space: 'oklab' },
+    lit: 1,
+    cap: 1.8,
+    fibre: true
   },
-  /* matte, a step darker than the page */
-  warmWhite: {
-    harness: { colour: '--hero-muted', lit: 0, cap: 0 },
-    sphere: { colour: '--hero-muted', metal: 0, rough: 1, mark: '--foreground' }
+  /* bead-blasted titanium, the site's own material: a light neutral grey between the page and the quiet ink, lit by the
+     room with its highlights held short of white, its grain in the shader (injectCarbon's uTitanium) */
+  titanium: {
+    colour: { from: '--hero-muted', to: '--muted-foreground', share: 42, space: 'oklab' },
+    lit: 1,
+    cap: 1.6,
+    titanium: true
   },
-  /* matte beige */
-  beigeMatte: {
-    harness: { colour: BEIGE, lit: 0, cap: 0 },
-    sphere: { colour: BEIGE, metal: 0, rough: 1, mark: '--foreground' }
-  },
-  /* light neutral grey metal, its light held so a face turned up to the room's ceiling never turns white */
-  greyMetal: {
-    harness: { colour: { from: '--hero-muted', to: '--muted-foreground', share: 45 }, lit: 1, cap: 1.2 },
-    sphere: {
-      colour: { from: '--hero-muted', to: '--muted-foreground', share: 20 },
-      metal: 1,
-      rough: 0.45,
-      mark: '--foreground'
-    }
+  /* dark brushed metal, as the site's brushed panels in the dark: the ink lifted a little toward the page, lit by the
+     room in full, its fine lines running along the parts (titanium's grain drawn out, uBrush) */
+  brushed: {
+    colour: { from: '--foreground', to: '--hero-muted', share: 20, space: 'oklab' },
+    lit: 1,
+    cap: 2.2,
+    titanium: true,
+    brushed: true
   }
 }
-/* the chosen light finish: 70% the matte warm white, 15% the matte beige, 15% the light grey metal, in colour (mixed
-   in oklch) and in finish (how much of the room's light it shows, how metal the ball is) */
-LIGHT_FINISHES.blend = {
-  harness: {
-    colour: {
-      from: LIGHT_FINISHES.warmWhite.harness.colour,
-      to: { from: LIGHT_FINISHES.beigeMatte.harness.colour, to: LIGHT_FINISHES.greyMetal.harness.colour, share: 50 },
-      share: 30
-    },
-    lit: 0.15,
-    cap: 1.2
-  },
-  sphere: {
-    colour: {
-      from: LIGHT_FINISHES.warmWhite.sphere.colour,
-      to: { from: LIGHT_FINISHES.beigeMatte.sphere.colour, to: LIGHT_FINISHES.greyMetal.sphere.colour, share: 50 },
-      share: 30
-    },
-    metal: 0.15,
-    rough: 0.93,
-    mark: '--foreground'
-  }
-}
-/* graphite, the ink lifted toward the page, a step lighter than carbon */
-LIGHT_FINISHES.graphite = {
-  harness: { colour: { from: '--foreground', to: '--hero-muted', share: 35 }, lit: 0.3, cap: 1.2 },
-  sphere: LIGHT_FINISHES.carbon.sphere
-}
-/* gunmetal, the ink and the page mixed in oklab so their hues cancel to a neutral graphite (oklch turns
-   the violet ink and the warm page pink), lit by the room in full with its highlights held short of white */
-LIGHT_FINISHES.gunmetal = {
-  harness: { colour: { from: '--foreground', to: '--hero-muted', share: 40, space: 'oklab' }, lit: 1, cap: 2.4 },
-  sphere: LIGHT_FINISHES.carbon.sphere
-}
-/* carbon fibre, the light default: near-black neutral twill under a clear coat (injectCarbon) */
-LIGHT_FINISHES.fibre = {
-  harness: { colour: { from: '--foreground', to: '--hero-muted', share: 16, space: 'oklab' }, lit: 1, cap: 1.8 },
-  sphere: LIGHT_FINISHES.carbon.sphere,
-  fibre: true
-}
-/* ink, carbon held off the room's light so it stays near black instead of turning slate */
-LIGHT_FINISHES.ink = {
-  harness: { colour: { from: '--foreground', to: '--muted-foreground', share: 25 }, lit: 0.25, cap: 1.2 },
-  sphere: LIGHT_FINISHES.carbon.sphere
-}
-/* ?harness= picks another light finish to compare (any key of LIGHT_FINISHES: fibre, the default, blend, carbon,
-   graphite, gunmetal, ink, greyMetal, warmWhite, beigeMatte); only the object's own keys count, so a name such as
-   `constructor` falls back to the default */
-const pickedFinish = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('harness')
-export const LIGHT_FINISH = pickedFinish && Object.hasOwn(LIGHT_FINISHES, pickedFinish) ? pickedFinish : 'fibre'
-export const lightFinish = () => LIGHT_FINISHES[LIGHT_FINISH]
+/* the finish that goes with the material picked on the page (data-material on <html>, set by @vinaya/ui's
+   ThemeSwitch); none is marked until a visitor picks one, and `flat` has no metal of its own: both are carbon fibre */
+const TRIED = { titanium: 'titanium', aluminium: 'brushed' }
+export const triedFinish = () => TRIED[document.documentElement.dataset.material] ?? 'fibre'
+/* read each time it is used, so retheme() follows a pick */
+const lightFinish = () => LIGHT_FINISHES[triedFinish()]
 
-export const METAL_LOOKS = {
-  gunmetal: { token: '--hero-secondary', metalness: 0.95, roughness: 0.42, wear: 0.3, streak: 0.18 },
-  blacksteel: { token: '--background', metalness: 1, roughness: 0.28, wear: 0.22, streak: 0.12 },
+const METAL_LOOKS = {
   /* volcanic glass: one dark tone, not lit by the room at all, so it never brightens or darkens by what the room
      happens to show it; the only light on it is a soft sheen that grows as a face is seen more at a slant, so the
      harness is at its darkest seen from above and catches a little more light, smoothly, the lower the view goes;
@@ -110,15 +54,30 @@ export const METAL_LOOKS = {
      Barely worn. */
   obsidian: {
     /* dark: the card with a breath of the ink, so the stone seen from above reads as dark stone, not a hole */
-    token: { dark: { from: '--hero-card', to: '--foreground', share: 9 }, light: lightFinish().harness.colour },
-    cap: { dark: 0, light: lightFinish().harness.cap },
+    token: {
+      dark: { from: '--hero-card', to: '--foreground', share: 9 },
+      get light() {
+        return lightFinish().colour
+      }
+    },
+    cap: {
+      dark: 0,
+      get light() {
+        return lightFinish().cap
+      }
+    },
     metalness: 1,
     roughness: 0.2,
     wear: 0.06,
     streak: 0.04,
     sheen: {
       token: { dark: '--foreground', light: '--background' },
-      lit: { dark: 0, light: lightFinish().harness.lit },
+      lit: {
+        dark: 0,
+        get light() {
+          return lightFinish().lit
+        }
+      },
       base: 1,
       amount: 0.04,
       power: 3
@@ -172,6 +131,9 @@ const CARBON_FRAG_HEAD = `varying vec3 vCfPos;
 varying vec3 vCfNrm;
 uniform float uCarbon;
 uniform float uWeave;
+uniform float uTitanium;
+uniform float uGrain;
+uniform float uBrush;
 float cfHash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 float cfNoise(vec3 p) {
   vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -208,14 +170,26 @@ const CARBON_ROUGH = `
   vec3 cfTilt = vec3(0.0);
   vec2 cf = cfWeave(vCfPos, normalize(vCfNrm), cfTilt);
   diffuseColor.rgb *= mix(1.0, cf.x, uCarbon);
-  roughnessFactor = mix(roughnessFactor, cf.y, uCarbon);`
+  roughnessFactor = mix(roughnessFactor, cf.y, uCarbon);
+  /* bead-blasted titanium: an even grain with no direction, a satin roughness and the faintest bump, fading to its
+     own average where a grain grows smaller than a pixel, so far off it reads as smooth satin metal */
+  /* brushed (uBrush): the grain drawn out along the world's x, fine lines instead of an even grain */
+  vec3 tiQ = vCfPos * uGrain * mix(vec3(1.0), vec3(0.03, 1.0, 1.0), uBrush);
+  float tiFade = 1.0 - smoothstep(0.35, 0.9, length(fwidth(tiQ)));
+  float tiG = (0.65 * cfNoise(tiQ) + 0.35 * cfNoise(tiQ * 2.3 + 11.0)) - 0.5;
+  diffuseColor.rgb *= mix(1.0, 1.0 + tiG * 0.22 * tiFade, uTitanium);
+  roughnessFactor = mix(roughnessFactor, clamp(0.46 + tiG * 0.26 * tiFade, 0.05, 1.0), uTitanium);`
 const CARBON_NORMAL = `
-  normal = normalize(normal + uCarbon * (viewMatrix * vec4(cfTilt, 0.0)).xyz);`
+  normal = normalize(normal + uCarbon * (viewMatrix * vec4(cfTilt, 0.0)).xyz);
+  normal = normalize(normal + uTitanium * tiFade * 0.07 * vec3(cfNoise(tiQ + 31.0) - 0.5, cfNoise(tiQ + 57.0) - 0.5, 0.0));`
 
 /* add the carbon fibre to a standard or physical material's shader (uniforms: uCarbon, uWeave) */
 export function injectCarbon(shader, uniforms) {
   shader.uniforms.uCarbon = uniforms.uCarbon
   shader.uniforms.uWeave = uniforms.uWeave
+  shader.uniforms.uTitanium = uniforms.uTitanium ?? { value: 0 }
+  shader.uniforms.uGrain = uniforms.uGrain ?? { value: GRAIN }
+  shader.uniforms.uBrush = uniforms.uBrush ?? { value: 0 }
   shader.vertexShader = shader.vertexShader
     .replace('void main() {', `${CARBON_VERT_HEAD}void main() {`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>\n${CARBON_VERT_BODY}`)
@@ -224,12 +198,11 @@ export function injectCarbon(shader, uniforms) {
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>${CARBON_ROUGH}`)
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>${CARBON_NORMAL}`)
 }
-/* the weave's density: tows per world unit, 40 unless ?weave= asks for another positive number */
-export const WEAVE = (() => {
-  const w = typeof location === 'undefined' ? Number.NaN : Number(new URLSearchParams(location.search).get('weave'))
-  return w > 0 ? w : 40
-})()
-export const carbonOn = () => !isDark() && !!lightFinish().fibre
+/* the weave's density, in tows per world unit, and the titanium's grain, in grains per world unit */
+export const WEAVE = 40
+export const GRAIN = 600
+const carbonOn = () => !isDark() && !!lightFinish().fibre
+const titaniumOn = () => !isDark() && !!lightFinish().titanium
 
 function wornMetal({ token, lean, metalness, roughness, wear, streak, sheen = null, cap = null }) {
   const mat = new THREE.MeshPhysicalMaterial({
@@ -252,7 +225,13 @@ function wornMetal({ token, lean, metalness, roughness, wear, streak, sheen = nu
   mat.userData.uLit = uLit
   const uCap = { value: lookCap(cap) }
   mat.userData.uCap = uCap
-  const carbon = { uCarbon: { value: carbonOn() ? 1 : 0 }, uWeave: { value: WEAVE } }
+  const carbon = {
+    uCarbon: { value: carbonOn() ? 1 : 0 },
+    uWeave: { value: WEAVE },
+    uTitanium: { value: titaniumOn() ? 1 : 0 },
+    uGrain: { value: GRAIN },
+    uBrush: { value: lightFinish().brushed ? 1 : 0 }
+  }
   mat.userData.carbon = carbon
   mat.clearcoat = carbonOn() ? 0.12 : 0
   mat.clearcoatRoughness = 0.35
@@ -301,7 +280,7 @@ function wornMetal({ token, lean, metalness, roughness, wear, streak, sheen = nu
 }
 
 /* every mesh drawn in the harness's metal (its faces) or metal-side (its walls) */
-export function harnessPlates(group, { metal, metalSide }) {
+function harnessPlates(group, { metal, metalSide }) {
   const out = []
   group.traverse((o) => {
     if (!o.isMesh) return
@@ -314,7 +293,7 @@ export function harnessPlates(group, { metal, metalSide }) {
 /* No drawn lines at all: every outline, joint line and wire of the old line drawing is switched off (by its material,
    so the harness's own updates, which show and hide parts, never bring one back), and so are the stripes in the
    same ink; the ink marks are faded */
-export function hideHarnessLines({ materials, group }) {
+function hideHarnessLines({ materials, group }) {
   group.traverse((o) => {
     if (o.isLine || o.isLineSegments2)
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.visible = false
@@ -326,15 +305,27 @@ export function hideHarnessLines({ materials, group }) {
   materials.ink.needsUpdate = true
 }
 
+/* Every renderer on a page lights its metal from one table, which three keeps for as long as the page lives and on which
+   each renderer leaves a listener: through it a renderer that is done with stays in memory, and with it its canvas and
+   everything that canvas stood in. Letting go of the table, found on any metal of `scene` that was drawn, takes the
+   listeners off; a renderer still at work picks it up again with its next frame. */
+export function leaveSharedTable(renderer, scene) {
+  scene.traverse(({ material }) => {
+    for (const m of [material ?? []].flat()) renderer.properties.get(m).uniforms?.dfgLUT?.value?.dispose()
+  })
+}
+
 /* Dress a built harness (harness-model.js) as `look`, lighting `scene` with the studio room. Returns retheme() (re-read
    the metal's colour after a theme change) and dispose(). */
-export function dressHarness(harness, { renderer, scene, look = 'gunmetal' }) {
+export function dressHarness(harness, { renderer, scene, look = 'obsidian' }) {
   const spec = METAL_LOOKS[look]
   hideHarnessLines(harness)
   const mat = wornMetal(spec)
   for (const m of harnessPlates(harness.group, harness.materials)) m.material = mat
   const pmrem = new THREE.PMREMGenerator(renderer)
-  const room = pmrem.fromScene(new RoomEnvironment(), 0.04)
+  const lights = new RoomEnvironment()
+  const room = pmrem.fromScene(lights, 0.04)
+  leaveSharedTable(renderer, lights)
   scene.environment = room.texture
   scene.environmentIntensity = 0.7
   return {
@@ -342,6 +333,8 @@ export function dressHarness(harness, { renderer, scene, look = 'gunmetal' }) {
       mat.color.copy(lookColor(spec))
       const fibre = carbonOn()
       mat.userData.carbon.uCarbon.value = fibre ? 1 : 0
+      mat.userData.carbon.uTitanium.value = titaniumOn() ? 1 : 0
+      mat.userData.carbon.uBrush.value = lightFinish().brushed ? 1 : 0
       mat.clearcoat = fibre ? 0.12 : 0
       mat.clearcoatRoughness = 0.35
       if (spec.sheen) mat.userData.uSheen.value.copy(sheenColor(spec.sheen))

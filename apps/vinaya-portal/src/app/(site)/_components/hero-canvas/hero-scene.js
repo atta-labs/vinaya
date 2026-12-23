@@ -2,10 +2,12 @@ import * as THREE from 'three'
 import { clamp01, easeInOutCubic, lerp, smoothstep } from '@vinaya/ui'
 import { buildBlackHole, buildEnergyFlow, buildShield } from './cosmos'
 import { buildIntelligence } from './intelligence'
-import { boltCharge, dressHarness } from './harness-metal'
+import { boltCharge, dressHarness, leaveSharedTable } from './harness-metal'
+import { FABRIC } from '../hero-spec/sky'
 import { buildField } from './field-3d'
 import { buildHarness, heroColor, heroFabricAlpha, readToken } from './harness-model'
 import { buildInfinityFlow } from './infinity-flow'
+import { openingStart } from './hero-timeline'
 import { skyLink } from './sky-link'
 import { buildPortal } from './portal-dive'
 import { buildBeam } from './underworld-beam'
@@ -48,6 +50,14 @@ const BUILD = [
 /* the legs land and the gripper bars grow out of them; then the current strikes across the gaps at
    once (`merge` ramps in 0.12 s, so it reads as a strike, not a fade) and the shock wave fires as
    soon as the current is visible */
+/* the retract opening: the end of the arms' deployment in the build (the grippers' last beat,
+   build seconds as BUILD), whose bolt glow the retract opening holds until its wave */
+const DEPLOY_END = (([, start, dur]) => start + dur)(BUILD.find(([key]) => key === 'grip'))
+/* how the retract opening's arms travel in: gathering speed all the way and arriving hard (the model's own `slam`
+   curve, harness-model.js). Over the last ENTER of its travel each corner hexagon goes in under the gripper it has
+   reached: it sinks below the gripper's top face and closes to nothing there */
+const ARRIVE = (s) => 0.4 * s + 0.6 * s * s * s
+const ENTER = 0.12
 const WAVE_T = afterRing(4.65) - OPEN_SHIFT
 const FLOW_T = WAVE_T + 0.35 // the infinity leaves main just behind the shock wave's front
 const FLASH_T = afterRing(5.27) - OPEN_SHIFT // the build flash trails the latch
@@ -73,12 +83,10 @@ const SUB_CLEAR_REM = 1
    track, then the rest of the scroll flies the camera into the brain, to one neuron, and through a ring of light round
    it (portal-dive.js), the copy fading as the dive begins and the whole scene fading out once through */
 const PORTAL_SPLIT = 0.45
-const DISH = 0.62
+const DISH = FABRIC.dent.depth
 /* how long after the build the shield starts growing from where the columns meet main */
 const FEED_DUR = 0.5
 const RELEASE_MS = 500 // the ease from the gated start into the live scroll position, once the intro ends
-/* the portal test's fabric: the same sheet a little weaker, so the cosmos reads through it */
-const PORTAL_FABRIC = 0.7
 /* the portal test's loop: its packets run at this share of their speed */
 const PORTAL_LOOP_PACE = 0.85
 /* the portal test's shield (cosmos.js buildShield): its radius against main's */
@@ -239,7 +247,7 @@ export function mountHeroScene(opts) {
 }
 
 function startHeroScene(
-  { canvas, root, frameShiftRem = 0, timeline = TIMELINE, onReady = () => {}, onFirstFrame = () => {} },
+  { canvas, root, frameShiftRem = 0, timeline = TIMELINE, onReady = () => {}, onFirstFrame = () => {}, led },
   palette
 ) {
   const {
@@ -258,7 +266,10 @@ function startHeroScene(
     holds,
     loop = true,
     still = false,
-    particles = 'streams'
+    particles = 'streams',
+    captureAt,
+    undeployHold = 0,
+    undeploySeconds = 0
   } = timeline
   const scope = root ?? document
   const track = scope.querySelector('[data-hero-track]')
@@ -268,7 +279,8 @@ function startHeroScene(
   const h1b = scope.querySelector('[data-hero-h1b]')
   const copyEl = scope.querySelector('[data-hero-copy]')
 
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  /* a scene led by an opening moves only as it is led, which is that opening's to answer for */
+  const reduced = !led && matchMedia('(prefers-reduced-motion: reduce)').matches
   /* the harness stands built from the first frame: no beats, no flash, the loop leaving main at once */
   const built = reduced || instantBuild || still
 
@@ -333,6 +345,18 @@ function startHeroScene(
     resizePending = true
   })
   resizeObserver.observe(hero)
+
+  /* Whether any of the scene can be seen: its box is on or near the screen and it has not faded out over the sky
+     (VinayaHeroEmblem.tsx sets the canvas's opacity from the scroll). Unseen, the frame loop below stops working. */
+  let near = true
+  const nearObserver = new IntersectionObserver(
+    (entries) => {
+      near = entries.some((e) => e.isIntersecting)
+    },
+    { rootMargin: '200px 0px' }
+  )
+  nearObserver.observe(hero)
+  const unseen = () => !near || canvas.style.opacity === '0'
 
   const target = new THREE.Vector3()
   const place = (elevDeg, dist, targetY, azDeg) => {
@@ -409,12 +433,12 @@ function startHeroScene(
       if (cancelled || disposed) return
       const field = buildField(THREE, {
         ink: fabricInk,
-        radius: 34,
-        divisions: 272,
+        radius: FABRIC.half,
+        divisions: FABRIC.squares,
         dishDepth: DISH,
-        dishR: 2.15,
+        dishR: FABRIC.dent.wide,
         coreR: 0,
-        opacity: fabricAlpha * PORTAL_FABRIC,
+        opacity: fabricAlpha * FABRIC.share,
         horizonFade: 1,
         surface: bg,
         flashHex: card,
@@ -447,10 +471,16 @@ function startHeroScene(
         dims: harness.dims,
         seatY,
         dishDepth: DISH,
-        dishR: 2.15,
+        dishR: FABRIC.dent.wide,
         colors: flow,
         fabric: field, // the strands lie on the sheet and ride its waves
-        pace: PORTAL_LOOP_PACE
+        pace: PORTAL_LOOP_PACE,
+        /* the retract opening: no arms, so the current plugs into the gripper collar's outer
+           face (gripper bars reach gripR + 11k; a plug's face sits its 20k hex's apothem out from its centre) */
+        hubR:
+          undeploySeconds > 0 && !reduced
+            ? harness.dims.gripR + 11 * harness.dims.k - 20 * harness.dims.k * Math.cos(Math.PI / 6)
+            : undefined
       })
       // a timeline with no loop (hero-timeline.ts `loop`) builds it all the same but never shows it
       infinity.group.visible = loop
@@ -810,6 +840,71 @@ function startHeroScene(
       harness.group.traverse((o) => {
         if (/^screw--?[\d.]+$/.test(o.name)) bolts.push(o)
       })
+      /* the retract opening. The harness splits in two. CENTRE, never touched: main and all
+         that sits round it (the four gripper bars with their bolts and slots, the claws, the merge currents, the
+         core's own label, rings and arcs). ARMS, which contract: per arm its column (the shaft plate, its two rungs,
+         the joint drawn where it meets the hexagon) and its corner hexagon (the `screw-<deg>` group: head, pad, slot,
+         joint). Each hexagon travels from the ring in to its gripper, and its column shortens about its main-side
+         end (under the gripper) until it is gone */
+      const armTravel = harness.dims.rMid - (harness.dims.gripR + 2 * harness.dims.k)
+      const armSink = 12 * harness.dims.k
+      const arms = undeploySeconds > 0 ? bolts.map((node) => makeArm(node)) : []
+      function makeArm(node) {
+        harness.group.updateMatrixWorld(true)
+        const deg = Number(node.name.slice('screw-'.length))
+        const axis = new THREE.Vector3(Math.cos((deg * Math.PI) / 180), 0, Math.sin((deg * Math.PI) / 180))
+        const byName = (n) => harness.group.getObjectByName(n)
+        /* the model lays its flat plates (shaft, joint) out at the mirror angle of its bolts and rungs: the plate
+           built for column angle `d` lands on the ground at −d, so the bolt at `deg` sits on plate 360 − deg */
+        const plateDeg = (360 - deg) % 360
+        const joint = byName(`screw-shaft-joint-${plateDeg}`)
+        const rungs = harness.group.children.filter((o) => o.name.startsWith(`shaft-rung-${deg}-`))
+        /* the column runs from its foot under the hexagon to its gripper on main */
+        const inner = harness.dims.gripR
+        return {
+          axis,
+          node,
+          nodeBase: node.position.clone(),
+          joint,
+          jointBase: joint?.position.clone(),
+          shaft: byName(`column-shaft-${plateDeg}`),
+          shaftBase: byName(`column-shaft-${plateDeg}`)?.matrix.clone(),
+          rungs: rungs.map((o) => ({ o, base: o.position.clone() })),
+          inner
+        }
+      }
+      const along = new THREE.Matrix4()
+      const shift = new THREE.Matrix4()
+      function placeArms(armsIn, gone) {
+        for (const arm of arms) {
+          const d = armsIn * armTravel
+          const enter = clamp01((armsIn - (1 - ENTER)) / ENTER)
+          arm.node.position.copy(arm.nodeBase).addScaledVector(arm.axis, -d)
+          arm.node.position.y -= armSink * enter
+          arm.node.scale.setScalar(Math.max(0.001, 1 - enter))
+          if (gone || enter >= 1) arm.node.visible = false
+          if (arm.joint) arm.joint.position.copy(arm.jointBase).addScaledVector(arm.axis, -d)
+          /* the column scaled along its own axis about its main-side end (under the gripper): its outer end comes in
+             with the hexagon and is gone the moment the hexagon is */
+          const keep = clamp01(1 - armsIn)
+          const { x, z } = arm.axis
+          const e = keep - 1
+          along.set(1 + e * x * x, 0, e * x * z, 0, 0, 1, 0, 0, e * x * z, 0, 1 + e * z * z, 0, 0, 0, 0, 1)
+          along.premultiply(shift.makeTranslation(x * arm.inner, 0, z * arm.inner))
+          along.multiply(shift.makeTranslation(-x * arm.inner, 0, -z * arm.inner))
+          if (arm.shaft) {
+            arm.shaft.matrixAutoUpdate = false
+            arm.shaft.matrix.copy(along).multiply(arm.shaftBase)
+            arm.shaft.matrixWorldNeedsUpdate = true
+            if (keep <= 0.001) arm.shaft.visible = false
+          }
+          for (const r of arm.rungs) {
+            r.o.position.copy(r.base).applyMatrix4(along)
+            if (keep <= 0.001) r.o.visible = false
+          }
+          if (arm.joint && (keep <= 0.001 || enter > 0)) arm.joint.visible = false
+        }
+      }
       /* the cosmos (cosmos.js): main is a black hole instead of a sphere inside a shield of hexagons, the bolts stand
          dark from the start until a charge runs through them, and energy flows through the universe round it all */
       const cosmos = makeCosmos()
@@ -885,6 +980,7 @@ function startHeroScene(
         }
         return {
           charges,
+          flow,
           shield,
           mindDrive,
           placeMind,
@@ -949,8 +1045,27 @@ function startHeroScene(
           delay: FEED_DUR - 0.05
         })
       }
-      const frame = (now) => {
-        raf = requestAnimationFrame(frame)
+      /* the scene clock starts `openAt` seconds in (hero-timeline.ts openingStart), so from the shock wave on every beat
+         plays as in the build-first opening, only earlier; 0 where the clock is untouched */
+      const openAt = reduced ? 0 : openingStart(timeline, WAVE_T + beatShift)
+      /* the scene's own second, `real` seconds into its opening */
+      const introReal = INTRO_END / INTRO_SPEED
+      const sceneSecond = (real) => (real < introReal ? real * INTRO_SPEED : INTRO_END + (real - introReal))
+      /* how long everything that plays once has been over, in seconds. From SETTLED_S on, an unseen scene skips its
+         frames whole: only its clock runs on, for the sky, which draws the same points by it (sky-link.js). Before
+         that, an unseen scene still moves its camera, which the sky follows, but not the parts only it shows */
+      const SETTLED_S = 6
+      let settledFor = 0
+      /* `step` is a capture's in-between step (captureTick below): the scene moves, nothing is drawn */
+      const frame = (now, step = false) => {
+        if (!step) raf = requestAnimationFrame(tick)
+        const hidden = captureAt === undefined && firstShown && !locked && unseen()
+        /* never past a resize: the sky's view follows this camera's */
+        if (hidden && settledFor >= SETTLED_S && !resizePending && hero.dataset.heroDiscover !== 'on') {
+          last = now
+          if (skyUnder) skyLink.time = sceneSecond((now - t0) / 1000 + openAt)
+          return
+        }
         /* Consumed here, not in the observer callback — see resizePending's declaration
            comment. This must run before render() below, and nothing between here and that
            render() call may `return`/`continue` past it, or a resized-but-unpainted frame
@@ -959,14 +1074,13 @@ function startHeroScene(
           resizePending = false
           resize()
         }
-        const real = (now - t0) / 1000
-        const introReal = INTRO_END / INTRO_SPEED
+        const real = (now - t0) / 1000 + openAt
         const rate = real < introReal ? INTRO_SPEED : 1
         /* never below 0: the first frame's timestamp can come before the clock it is measured from, and a step back
            would run the rise and the dive the wrong way, starting the camera partway up and easing it back down */
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)) * rate
         last = now
-        const t = real < introReal ? real * INTRO_SPEED : INTRO_END + (real - introReal)
+        const t = sceneSecond(real)
         /* a still timeline stands at the end of the hero's own turn from the first frame, as reduced motion does */
         const pTargetRaw =
           reduced || still
@@ -1039,6 +1153,8 @@ function startHeroScene(
           if (hero.dataset.heroEnergy !== energy) hero.dataset.heroEnergy = energy
         }
         // The lockup flip (lockup-flip.js) follows this same gated progress, not the raw scroll.
+        const over = reduced || still || (energyEnds ? after >= DRAIN_S + LIT_S : pTarget >= 1)
+        settledFor = over ? settledFor + dt : 0
         const heroP = p.toFixed(4)
         if (hero.dataset.heroP !== heroP) hero.dataset.heroP = heroP
         const tip = easeInOutCubic(clamp01((p - TIP_FROM) / (TIP_TO - TIP_FROM)))
@@ -1047,6 +1163,31 @@ function startHeroScene(
         const tb = t - beatShift
         const state = {}
         for (const [key, start, dur] of BUILD) state[key] = built ? 1 : clamp01((tb - start) / dur)
+        /* the retract opening (hero-timeline.ts RETRACT_TIMELINE). The harness holds as the
+           original shows it at the end of its arms' deployment, then the four arms contract into the centre in one
+           move: each column shortens from its outer end, its corner hexagon riding that end in along the arm's own
+           axis and in under its gripper. The centre (main, the grippers and all round them) stays as it is. The wave
+           fires on the frame the hexagons are in. From then on there are no arms, ever. Main's squeeze and
+           the merge current wait for the wave; the bolts keep the glow the original gives them at the end of the
+           deployment */
+        const contracting = undeploySeconds > 0 && !reduced
+        let armsIn = 0
+        let armsGone = false
+        if (contracting) {
+          if (tb < WAVE_T) {
+            const s = clamp01((real - openAt - undeployHold) / undeploySeconds)
+            armsIn = ARRIVE(s)
+            state.clamp = 1
+            state.grip = 1
+            state.mainPulse = 0
+            state.merge = 0
+          } else {
+            armsIn = 1
+            armsGone = true
+            state.clamp = 1
+            state.grip = 1
+          }
+        }
         const buildDone = state.merge >= 1
         if (buildDone && autoFrom < 0) autoFrom = now
         if (buildDone && locked) {
@@ -1085,28 +1226,38 @@ function startHeroScene(
 
         /* the electricity across the arms once they have deployed (merge current, travellers, micro-arcs), as on the
            landing */
-        harness.update(state)
+        const idle = hidden && buildDone
+        if (!idle) harness.update(state)
         /* the bolts are there from the start; the charge runs through them */
+        remind?.(t)
         cosmos.update(reduced ? 0 : t)
         for (const [i, b] of bolts.entries()) {
           b.visible = true
           b.scale.setScalar(1)
-          cosmos.charges[i].set(built ? 1 : (t - CHARGE_AT) / CHARGE_DUR)
+          cosmos.charges[i].set(
+            built
+              ? 1
+              : contracting && tb < WAVE_T
+                ? (DEPLOY_END + beatShift - CHARGE_AT) / CHARGE_DUR
+                : (t - CHARGE_AT) / CHARGE_DUR
+          )
         }
-        field.update(dt, {
-          mass: 1, // main is there from the first frame, its well already deep
-          time: t,
-          lift: 1 - tip, // ridge height fades as the camera tips (see field-3d.js)
-          // the sheet never rises above the ring's underside inside the harness footprint
-          underHarness: { r: harness.dims.rOut * 1.06, y: seatY - harness.dims.k * 4.5 }
-        })
+        if (contracting) placeArms(armsIn, armsGone)
+        if (!idle)
+          field.update(dt, {
+            mass: 1, // main is there from the first frame, its well already deep
+            time: t,
+            lift: 1 - tip, // ridge height fades as the camera tips (see field-3d.js)
+            // the sheet never rises above the ring's underside inside the harness footprint
+            underHarness: { r: harness.dims.rOut * 1.06, y: seatY - harness.dims.k * 4.5 }
+          })
         if (pointerIn) {
           rayc.setFromCamera(ndc, camera)
           if (rayc.ray.intersectPlane(groundPlane, hit)) field.setCursor(hit)
         }
         beam.update(t, camera)
         // a timeline with no loop never updates it: its update would show it again
-        if (loop)
+        if (loop && !idle)
           infinity.update(
             t,
             /* never before the shock wave: the infinity leaves main just behind its front, as on main's own build */
@@ -1172,9 +1323,13 @@ function startHeroScene(
           beam.group.visible = below
           infinity.group.visible = below && loop
         }
-        field.setFade(dist * 0.8, dist * 2.7)
+        field.setFade(...FABRIC.far.map((share) => dist * share))
         cosmos.face(camera)
-        if (portalDive.active) portalDive.render()
+        reframe?.()
+        if (step) return
+        if (hidden) {
+          /* nothing to draw */
+        } else if (portalDive.active) portalDive.render()
         else renderer.render(scene, camera)
         if (skyUnder) {
           skyLink.pinned = Math.max(0, track.clientHeight / Math.max(1, hero.clientHeight) - 1)
@@ -1187,7 +1342,92 @@ function startHeroScene(
         }
       }
       let firstShown = false
-      raf = requestAnimationFrame(frame)
+      /* CAPTURE ONLY (`&at=<seconds>`, hero-timeline.ts heroOpening): the scene's first frame is drawn at its start,
+         then the scene moves in even 1/60 s steps up to each frame's time, counted from when that first frame was on
+         screen, whatever the screen's own pace, and stops at `captureAt` seconds, the page's CSS animations (the
+         scene's fade-in among them, which starts with that first frame) pausing with it, so a screenshot shows that
+         moment as a 60 fps screen would. Never without `&at=` */
+      const STEP_MS = 1000 / 60
+      let stepAt = t0
+      let drawnAt = -1
+      let captured = false
+      const captureTick = (frameNow) => {
+        if (drawnAt < 0) {
+          frame(t0)
+          drawnAt = performance.now()
+          return
+        }
+        const end = Math.min(t0 + Math.max(0, frameNow - drawnAt), t0 + captureAt * 1000)
+        while (stepAt + STEP_MS < end) {
+          stepAt += STEP_MS
+          frame(stepAt, true)
+        }
+        stepAt = Math.max(stepAt, end)
+        frame(stepAt)
+        if (!captured && end >= t0 + captureAt * 1000) {
+          captured = true
+          for (const a of document.getAnimations()) a.pause()
+          /* the scene's own fade-in started with its first frame: set to `captureAt` into it, however late a slow
+             screen let it start */
+          for (const a of canvas.parentElement?.getAnimations() ?? []) a.currentTime = captureAt * 1000
+          hero.dataset.heroCaptured = 'on'
+        }
+      }
+      /* The factory opening (factory-scene.js): `led` hands this scene and its clock to an opening
+         that plays before it. `drive` brings the scene to a second of its own in the same even steps a capture takes,
+         `draw` shows it, and `release` lets it run on by itself from there. The scene plays exactly as it does alone */
+      let lag = 0
+      let reframe = null
+      let remind = null
+      const tick = led ? (now) => frame(now - lag) : captureAt === undefined ? frame : captureTick
+      if (led) {
+        led({
+          scene,
+          camera,
+          fabric: field,
+          flow: cosmos.flow,
+          /* what the opening stands in the place of */
+          harness: harness.group,
+          loop: infinity.group,
+          under: beam.group,
+          /* where the view rests from above, and where the energy will leave from */
+          rest: { distance: restDist, y: seatY },
+          energyY: () => cosmos.placeMind().top.y,
+          /* the mark: where it stands, and how far it, and the energy that feeds it, have come */
+          mark: () => cosmos.placeMind(),
+          mind: cosmos.mindDrive,
+          /* called on every frame once the view stands where it will, to frame it anew, for as long as the scene lives */
+          onView(fn) {
+            reframe = fn
+          },
+          /* called with the scene's second just before the mark is drawn, to say anew how far it has come (`mind`) */
+          onMind(fn) {
+            remind = fn
+          },
+          /* `seconds` below 0 are before the scene begins: it stands at its first moment, and only the points already
+             drift, on the clock they go on by, so they are where they were as it begins */
+          drive(seconds) {
+            const end = t0 + Math.max(0, seconds) * 1000
+            while (stepAt + STEP_MS < end) {
+              stepAt += STEP_MS
+              frame(stepAt, true)
+            }
+            stepAt = Math.max(stepAt, end)
+            frame(stepAt, true)
+            if (seconds < 0) {
+              skyLink.time = sceneSecond(seconds + openAt)
+              cosmos.flow.update(skyLink.time)
+            }
+          },
+          draw() {
+            renderer.render(scene, camera)
+          },
+          release(now) {
+            lag = now - stepAt
+            raf = requestAnimationFrame(tick)
+          }
+        })
+      } else raf = requestAnimationFrame(tick)
 
       cleanupBuild = () => {
         cancelled = true
@@ -1238,7 +1478,7 @@ function startHeroScene(
     renderer.setClearColor(bg, 1)
     if (!live) return
     live.harness.retheme()
-    live.field.retheme({ ink: fabricInk, surface: bg, opacity: fabricAlpha * PORTAL_FABRIC })
+    live.field.retheme({ ink: fabricInk, surface: bg, opacity: fabricAlpha * FABRIC.share })
     live.beam.retheme({ ink, sand, card })
     for (const v of live.voidMeshes ?? []) v.material.color.setHex(bg)
     live.portal?.gate.retheme(bg)
@@ -1254,9 +1494,11 @@ function startHeroScene(
     applyTheme,
     dispose() {
       disposed = true
+      leaveSharedTable(renderer, scene)
       if (skyLink.camera === camera) skyLink.camera = null
       cleanupBuild()
       resizeObserver.disconnect()
+      nearObserver.disconnect()
       themeObserver.disconnect()
       renderer.dispose()
     }

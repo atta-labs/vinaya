@@ -10,6 +10,7 @@ import {
   ShowcasePanel,
   cn
 } from '@vinaya/ui'
+import { PART_ENGRAVINGS } from '../engravings'
 import { PART_WORDS, type PartKey } from './part-words'
 import { WRAP } from '../../vinaya-process/_components/process-styles'
 import type { ReactNode } from 'react'
@@ -22,12 +23,15 @@ import { ENGINE_HREF } from '../site-pages'
    section names the part, says what it does (part-words.ts), shows it working on a panel, and a part with a page of
    its own links to it under its line. */
 
-/** A caption's link to the part's own page. */
-function More({ href, children }: { href: string; children: string }) {
+/** A caption's link to the part's own page: small, on its own line under the section's line, centred with it — the
+ * one placement every section (the harness's too) shares, so they cannot drift apart. */
+export function More({ href, children }: { href: string; children: string }) {
   return (
-    <NextLink href={href} variant='nav' className='inline-flex min-h-11 items-center gap-1.5 text-sm'>
-      {children} <ArrowUpRight aria-hidden className='size-3.5' />
-    </NextLink>
+    <span className='mt-1 block'>
+      <NextLink href={href} variant='nav' className='inline-flex min-h-11 items-center gap-1.5 text-sm'>
+        {children} <ArrowUpRight aria-hidden className='size-3.5' />
+      </NextLink>
+    </span>
   )
 }
 
@@ -97,7 +101,8 @@ function PartSection({ part }: { part: Part }) {
         line={
           part.action ? (
             <>
-              {words.line} {part.action}
+              {words.line}
+              {part.action}
             </>
           ) : (
             words.line
@@ -108,6 +113,7 @@ function PartSection({ part }: { part: Part }) {
           colors={part.colors}
           height={part.height}
           light={part.light}
+          mark={PART_ENGRAVINGS[part.key]}
           tint={part.tint}
           tintFrom={part.tintFrom}
           tintTo={part.tintTo}

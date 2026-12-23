@@ -19,7 +19,18 @@ import {
 import type { TypeTone } from '../types'
 import { cn } from '../lib/utils'
 import { ChevronLeft, ChevronRight, SquareTerminal, X } from 'lucide-react'
-import { type UIEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  createContext,
+  memo,
+  type UIEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import type { MissionControlLinks, MissionControlState, RepositoryState } from '@vinaya/mission-control'
 import {
   type RoundView,
@@ -31,9 +42,17 @@ import {
 } from '@vinaya/mission-control'
 import { useMotion } from './motion'
 import { clockText, timeZoneOf } from './task-terminal'
-import { type FeedMarkName, feedMarkOf, StoryMark, TaskDrawer, updateTimeText, waitText } from './task-drawer'
+import {
+  type AgeDetail,
+  type FeedMarkName,
+  feedMarkOf,
+  StoryMark,
+  TaskDrawer,
+  updateTimeText,
+  waitText
+} from './task-drawer'
 
-export { type FeedMarkName, feedMarkOf, updateTimeText, waitText } from './task-drawer'
+export { type AgeDetail, type FeedMarkName, feedMarkOf, updateTimeText, waitText } from './task-drawer'
 
 /**
  * Mission Control's minimal live task list. It shows what the server projected and never works a task's state out
@@ -176,33 +195,33 @@ export function boardStatus(state: MissionControlState): BoardStatus {
 }
 
 /** How long ago, against the page's clock. A sign that was never recorded reads as unknown, not as zero. */
-export function ageText(now: number, lastSign: number): string {
-  const age = waitText(now, lastSign)
+export function ageText(now: number, lastSign: number, detail?: AgeDetail): string {
+  const age = waitText(now, lastSign, detail)
   return age === 'unknown' ? age : `${age} ago`
 }
 
 /** `<word> <age>` for a state that counts from a known time; an unknown time reads `<word> unknown`, never zero. */
-function sinceText(now: number, word: string, since: number | null | undefined): string {
-  return `${word} ${waitText(now, since ?? null)}`
+function sinceText(now: number, word: string, since: number | null | undefined, detail?: AgeDetail): string {
+  return `${word} ${waitText(now, since ?? null, detail)}`
 }
 
 /** What the last-sign cell says, by the task's state, from the times the task view carries. */
-export function lastSignText(now: number, task: TaskView): string {
+export function lastSignText(now: number, task: TaskView, detail?: AgeDetail): string {
   switch (task.state) {
     case 'needs_you':
-      return sinceText(now, 'waiting', task.attentionSince)
+      return sinceText(now, 'waiting', task.attentionSince, detail)
     case 'presumed_dead':
-      return sinceText(now, 'silent', task.lastSign)
+      return sinceText(now, 'silent', task.lastSign, detail)
     case 'ready_to_merge':
-      return sinceText(now, 'ready', task.readyAt)
+      return sinceText(now, 'ready', task.readyAt, detail)
     case 'merged':
-      return sinceText(now, 'merged', task.prStateSince)
+      return sinceText(now, 'merged', task.prStateSince, detail)
     case 'closed':
-      return sinceText(now, 'closed', task.prStateSince)
+      return sinceText(now, 'closed', task.prStateSince, detail)
     case 'running':
     case 'stopped_itself':
     case 'needs_a_look':
-      return ageText(now, task.lastSign)
+      return ageText(now, task.lastSign, detail)
   }
 }
 
@@ -241,11 +260,17 @@ function RecordedTask({
   repository,
   selected,
   onOpen
-}: Row & { selected: boolean; onOpen: (button: HTMLButtonElement) => void }) {
+}: {
+  task: TaskView
+  /** The repository's name. */
+  repository: string
+  selected: boolean
+  onOpen: (button: HTMLButtonElement) => void
+}) {
   const title = titleOf(task)
   const { group, milestone } = task
   const sources = task.sources ?? []
-  const label = `${repositoryName(repository)} · #${task.task} · ${task.model ?? 'model unknown'} · ${task.machine ?? 'machine unknown'}`
+  const label = `${repository} · #${task.task} · ${task.model ?? 'model unknown'} · ${task.machine ?? 'machine unknown'}`
   const startDetails = [group, milestone].filter((part): part is string => Boolean(part))
 
   return (
@@ -265,8 +290,8 @@ function RecordedTask({
         </Text>
       </Button>
       <span className='truncate font-mono text-xs text-muted-foreground' title={label} data-cell='label'>
-        <span className='text-foreground'>{repositoryName(repository)}</span> · #{task.task} ·{' '}
-        {task.model ?? 'model unknown'} · {task.machine ?? 'machine unknown'}
+        <span className='text-foreground'>{repository}</span> · #{task.task} · {task.model ?? 'model unknown'} ·{' '}
+        {task.machine ?? 'machine unknown'}
       </span>
       {startDetails.length > 0 || sources.length > 0 ? (
         <span className='truncate font-mono text-xs text-muted-foreground' data-cell='start'>
@@ -693,6 +718,8 @@ export type LiveListProps = {
   onRetry?: () => void
   /** Where a task's page link leads and where its drawer's terminal reads; keep it one object across renders. */
   links?: MissionControlLinks
+  /** How each task's last sign reads: its largest unit unless a page asks for every second. */
+  ages?: AgeDetail
   /** Whether the live feed's side panel starts open; the terminal button in the counts bar opens and closes it. */
   defaultFeedOpen?: boolean
 }
@@ -834,6 +861,106 @@ const STACKED = {
   now: 'col-span-2 col-start-2 row-start-3 @min-[900px]/board:col-span-1 @min-[900px]/board:col-start-auto @min-[900px]/board:row-start-auto'
 }
 
+/** The page's clock and how its ages read: only what shows an age reads it, so a tick never redraws a row. */
+const ClockContext = createContext<{ now: number; ages: AgeDetail }>({ now: 0, ages: 'unit' })
+
+function LastSign({ task }: { task: TaskView }) {
+  const { now, ages } = useContext(ClockContext)
+  return lastSignText(now, task, ages)
+}
+
+/** One task's row. It is drawn again when its task changes, not when the clock ticks. */
+const TaskRow = memo(function TaskRow({
+  task,
+  repositoryId,
+  repository,
+  selected,
+  roundColumns,
+  animated,
+  onOpen,
+  onRoundScroll,
+  onRoundLead
+}: {
+  task: TaskView
+  repositoryId: string
+  /** The repository's name. */
+  repository: string
+  selected: boolean
+  roundColumns: number
+  animated: boolean
+  onOpen: (repository: string, task: number, button: HTMLButtonElement) => void
+  onRoundScroll: (event: UIEvent<HTMLElement>) => void
+  onRoundLead: (event: { currentTarget: HTMLElement }) => void
+}) {
+  return (
+    <div
+      role='row'
+      className={cn(ROW_CLASS, ROW_CLASSES[task.state])}
+      data-task-row=''
+      data-repository={repositoryId}
+      data-task={task.task}
+      data-state={task.state}
+    >
+      <div role='cell' className={cn('flex h-8 items-center justify-center', STACKED.state)} data-cell='state'>
+        <TaskStateIcon state={task.state} animated={animated} />
+      </div>
+      <div role='cell' className={cn('flex min-w-0 flex-col gap-1', STACKED.task)} data-cell='task'>
+        <RecordedTask
+          task={task}
+          repository={repository}
+          selected={selected}
+          onOpen={(button) => onOpen(repositoryId, task.task, button)}
+        />
+      </div>
+      <div
+        role='presentation'
+        className={cn(ROUND_STRIP, STACKED.rounds)}
+        data-round-strip=''
+        onScroll={onRoundScroll}
+        onWheel={onRoundLead}
+        onPointerDown={onRoundLead}
+        onTouchStart={onRoundLead}
+      >
+        {roundNumbers(roundColumns).map((n) => (
+          <RoundColumn key={n} n={n} round={task.rounds.find((r) => r.n === n)} animated={animated} />
+        ))}
+      </div>
+      <div role='cell' className={STACKED.pr} data-cell='pr' data-pr={task.pr ?? undefined}>
+        {/* A stacked row has no table head, so the pull request names itself, as each round does. */}
+        <span
+          aria-hidden
+          className='font-mono text-xs tracking-widest text-muted-foreground @min-[900px]/board:hidden'
+          data-pr-label
+        >
+          PR
+        </span>
+        <div className='flex min-h-8 flex-1 items-center justify-center'>
+          <PullRequestIcon state={task.prState} />
+        </div>
+      </div>
+      <div
+        role='cell'
+        className={cn(
+          'font-mono text-sm leading-snug @min-[900px]/board:max-w-50 @min-[1180px]/board:max-w-60',
+          nowClass(task),
+          STACKED.now
+        )}
+        data-cell='now'
+      >
+        {task.nowLine || 'unknown'}
+      </div>
+      <div
+        role='cell'
+        className={cn('text-right font-mono text-sm', lastSignClass(task), STACKED.lastSign)}
+        data-cell='last-sign'
+        data-last-sign-tone={lastSignTone(task)}
+      >
+        <LastSign task={task} />
+      </div>
+    </div>
+  )
+})
+
 /** The presentational list: the projected picture in, rows out. */
 export function LiveList({
   state: full,
@@ -841,6 +968,7 @@ export function LiveList({
   now,
   onRetry,
   links,
+  ages = 'unit',
   defaultFeedOpen = false
 }: LiveListProps) {
   const [feedOpen, setFeedOpen] = useState(defaultFeedOpen)
@@ -863,6 +991,11 @@ export function LiveList({
   const { paused: motionPaused } = useMotion()
   const [selection, setSelection] = useState<{ repository: string; task: number; open: boolean } | null>(null)
   const drawerTrigger = useRef<HTMLButtonElement>(null)
+  const open = useCallback((repository: string, task: number, button: HTMLButtonElement) => {
+    drawerTrigger.current = button
+    setSelection({ repository, task, open: true })
+  }, [])
+  const clock = useMemo(() => ({ now, ages }), [now, ages])
   const selectedRepository = selection ? full.repositories[selection.repository] : undefined
   const selectedTask = selection ? selectedRepository?.tasks[selection.task] : undefined
 
@@ -999,150 +1132,91 @@ export function LiveList({
             ) : null}
           </div>
         ) : (
-          <div role='table' aria-label='Tasks' className='overflow-x-auto' data-board-part='list'>
-            <div
-              ref={roundScroll.table}
-              className={cn(
-                'flex flex-col @min-[900px]/board:grid @min-[900px]/board:min-w-225 @min-[900px]/board:gap-x-4',
-                TABLE_COLUMNS
-              )}
-              data-round-columns={roundColumns}
-            >
+          <ClockContext.Provider value={clock}>
+            <div role='table' aria-label='Tasks' className='overflow-x-auto' data-board-part='list'>
               <div
-                role='row'
+                ref={roundScroll.table}
                 className={cn(
-                  ROW_CLASS,
-                  'hidden font-mono text-xs tracking-widest text-muted-foreground @min-[900px]/board:grid'
+                  'flex flex-col @min-[900px]/board:grid @min-[900px]/board:min-w-225 @min-[900px]/board:gap-x-4',
+                  TABLE_COLUMNS
                 )}
+                data-round-columns={roundColumns}
               >
-                <div role='columnheader'>
-                  <span className='sr-only'>State</span>
-                </div>
-                <div role='columnheader'>TASK</div>
-                <div role='presentation' className='relative' data-round-window=''>
-                  <div
-                    role='presentation'
-                    className={ROUND_STRIP}
-                    data-round-strip=''
-                    onScroll={roundScroll.onScroll}
-                    onWheel={roundScroll.lead}
-                    onPointerDown={roundScroll.lead}
-                    onTouchStart={roundScroll.lead}
-                  >
-                    {roundNumbers(roundColumns).map((n) => (
-                      <div key={n} role='columnheader' className='w-24 shrink-0 text-center' data-round-head={n}>
-                        R{n}
-                      </div>
-                    ))}
-                  </div>
-                  {roundScroll.edges.earlier ? (
-                    <div className='absolute inset-y-0 -left-1 flex items-center bg-card'>
-                      <Button
-                        variant='ghost'
-                        size='icon-xs'
-                        aria-label='Earlier rounds'
-                        onClick={() => roundScroll.step(-1)}
-                      >
-                        <ChevronLeft aria-hidden />
-                      </Button>
-                    </div>
-                  ) : null}
-                  {roundScroll.edges.later ? (
-                    <div className='absolute inset-y-0 -right-1 flex items-center bg-card'>
-                      <Button
-                        variant='ghost'
-                        size='icon-xs'
-                        aria-label='Later rounds'
-                        onClick={() => roundScroll.step(1)}
-                      >
-                        <ChevronRight aria-hidden />
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-                <div role='columnheader'>PR</div>
-                <div role='columnheader'>NOW</div>
-                <div role='columnheader' className='text-right'>
-                  LAST SIGN
-                </div>
-              </div>
-              {rows.map(({ repository, task }) => (
                 <div
                   role='row'
-                  key={`${repository.id}:${task.task}`}
-                  className={cn(ROW_CLASS, ROW_CLASSES[task.state])}
-                  data-task-row=''
-                  data-repository={repository.id}
-                  data-task={task.task}
-                  data-state={task.state}
+                  className={cn(
+                    ROW_CLASS,
+                    'hidden font-mono text-xs tracking-widest text-muted-foreground @min-[900px]/board:grid'
+                  )}
                 >
-                  <div
-                    role='cell'
-                    className={cn('flex h-8 items-center justify-center', STACKED.state)}
-                    data-cell='state'
-                  >
-                    <TaskStateIcon state={task.state} animated={!motionPaused} />
+                  <div role='columnheader'>
+                    <span className='sr-only'>State</span>
                   </div>
-                  <div role='cell' className={cn('flex min-w-0 flex-col gap-1', STACKED.task)} data-cell='task'>
-                    <RecordedTask
-                      task={task}
-                      repository={repository}
-                      selected={selection?.open === true && selectedRepository === repository && selectedTask === task}
-                      onOpen={(button) => {
-                        drawerTrigger.current = button
-                        setSelection({ repository: repository.id, task: task.task, open: true })
-                      }}
-                    />
-                  </div>
-                  <div
-                    role='presentation'
-                    className={cn(ROUND_STRIP, STACKED.rounds)}
-                    data-round-strip=''
-                    onScroll={roundScroll.onScroll}
-                    onWheel={roundScroll.lead}
-                    onPointerDown={roundScroll.lead}
-                    onTouchStart={roundScroll.lead}
-                  >
-                    {roundNumbers(roundColumns).map((n) => (
-                      <RoundColumn key={n} n={n} round={task.rounds.find((r) => r.n === n)} animated={!motionPaused} />
-                    ))}
-                  </div>
-                  <div role='cell' className={STACKED.pr} data-cell='pr' data-pr={task.pr ?? undefined}>
-                    {/* A stacked row has no table head, so the pull request names itself, as each round does. */}
-                    <span
-                      aria-hidden
-                      className='font-mono text-xs tracking-widest text-muted-foreground @min-[900px]/board:hidden'
-                      data-pr-label
+                  <div role='columnheader'>TASK</div>
+                  <div role='presentation' className='relative' data-round-window=''>
+                    <div
+                      role='presentation'
+                      className={ROUND_STRIP}
+                      data-round-strip=''
+                      onScroll={roundScroll.onScroll}
+                      onWheel={roundScroll.lead}
+                      onPointerDown={roundScroll.lead}
+                      onTouchStart={roundScroll.lead}
                     >
-                      PR
-                    </span>
-                    <div className='flex min-h-8 flex-1 items-center justify-center'>
-                      <PullRequestIcon state={task.prState} />
+                      {roundNumbers(roundColumns).map((n) => (
+                        <div key={n} role='columnheader' className='w-24 shrink-0 text-center' data-round-head={n}>
+                          R{n}
+                        </div>
+                      ))}
                     </div>
+                    {roundScroll.edges.earlier ? (
+                      <div className='absolute inset-y-0 -left-1 flex items-center bg-card'>
+                        <Button
+                          variant='ghost'
+                          size='icon-xs'
+                          aria-label='Earlier rounds'
+                          onClick={() => roundScroll.step(-1)}
+                        >
+                          <ChevronLeft aria-hidden />
+                        </Button>
+                      </div>
+                    ) : null}
+                    {roundScroll.edges.later ? (
+                      <div className='absolute inset-y-0 -right-1 flex items-center bg-card'>
+                        <Button
+                          variant='ghost'
+                          size='icon-xs'
+                          aria-label='Later rounds'
+                          onClick={() => roundScroll.step(1)}
+                        >
+                          <ChevronRight aria-hidden />
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
-                  <div
-                    role='cell'
-                    className={cn(
-                      'font-mono text-sm leading-[1.4] @min-[900px]/board:max-w-50 @min-[1180px]/board:max-w-60',
-                      nowClass(task),
-                      STACKED.now
-                    )}
-                    data-cell='now'
-                  >
-                    {task.nowLine || 'unknown'}
-                  </div>
-                  <div
-                    role='cell'
-                    className={cn('text-right font-mono text-sm', lastSignClass(task), STACKED.lastSign)}
-                    data-cell='last-sign'
-                    data-last-sign-tone={lastSignTone(task)}
-                  >
-                    {lastSignText(now, task)}
+                  <div role='columnheader'>PR</div>
+                  <div role='columnheader'>NOW</div>
+                  <div role='columnheader' className='text-right'>
+                    LAST SIGN
                   </div>
                 </div>
-              ))}
+                {rows.map(({ repository, task }) => (
+                  <TaskRow
+                    key={`${repository.id}:${task.task}`}
+                    task={task}
+                    repositoryId={repository.id}
+                    repository={repositoryName(repository)}
+                    selected={selection?.open === true && selectedRepository === repository && selectedTask === task}
+                    roundColumns={roundColumns}
+                    animated={!motionPaused}
+                    onOpen={open}
+                    onRoundScroll={roundScroll.onScroll}
+                    onRoundLead={roundScroll.lead}
+                  />
+                ))}
+              </div>
             </div>
-          </div>
+          </ClockContext.Provider>
         )}
       </div>
       <Sheet open={feedOpen} onOpenChange={setFeedOpen}>

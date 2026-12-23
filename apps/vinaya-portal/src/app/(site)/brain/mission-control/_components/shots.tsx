@@ -22,6 +22,7 @@ import {
 } from '@vinaya/ui'
 import { Fragment } from 'react'
 import s from './mission-control.module.css'
+import { Waiting } from './Waiting'
 
 /* The crops of Mission Control the pages show, all from the same sample data. The board and the terminal are the
    app's own parts, fed that data and drawn inert; the needs-you card, the last-sign-of-life legend, the round cards
@@ -83,7 +84,7 @@ function round(n: number, states: SeatStates): RoundView {
 }
 
 type SampleTask = Pick<TaskView, 'task' | 'title' | 'state' | 'nowLine' | 'model' | 'machine'> &
-  Partial<Pick<TaskView, 'amber' | 'attentionSince' | 'readyAt' | 'prState'>> & {
+  Partial<Pick<TaskView, 'amber' | 'attentionSince' | 'readyAt' | 'prState' | 'prStateSince'>> & {
     lastSignAgoMs: number
     rounds: SeatStates[]
   }
@@ -120,7 +121,8 @@ function sampleRepository(id: string, tasks: TaskView[]): RepositoryState {
   }
 }
 
-/** The board's sample day: one task waiting on a person, one gone silent, two at work, one ready to merge. */
+/** The board's sample day, busy: a task waiting on a person, one gone silent, one stopped, five at work, and work ready
+ * to merge or merged, in two repositories. */
 const BOARD: MissionControlState = {
   phase: 'open',
   generation: 1,
@@ -177,6 +179,61 @@ const BOARD: MissionControlState = {
         prState: 'approved',
         lastSignAgoMs: 120 * MINUTE,
         rounds: [['done', 'done', 'done']]
+      }),
+      sampleTask({
+        task: 889,
+        title: 'Rate limits per API key',
+        state: 'stopped_itself',
+        model: 'codex',
+        machine: 'mac',
+        nowLine: 'Stopped: round limit, 3 of 3',
+        prState: 'in_review',
+        lastSignAgoMs: 9 * MINUTE,
+        rounds: [
+          ['done', 'changes_requested', 'done'],
+          ['done', 'changes_requested', 'changes_requested'],
+          ['done', 'changes_requested', 'done']
+        ]
+      }),
+      sampleTask({
+        task: 896,
+        title: 'Audit log for role changes',
+        state: 'running',
+        model: 'opus',
+        machine: 'mac',
+        nowLine: 'Reviewers are reading round 3',
+        prState: 'in_review',
+        lastSignAgoMs: 6_000,
+        rounds: [
+          ['done', 'done', 'changes_requested'],
+          ['done', 'changes_requested', 'done'],
+          ['done', 'working', 'working']
+        ]
+      }),
+      sampleTask({
+        task: 911,
+        title: 'Export runs as CSV',
+        state: 'running',
+        model: 'sonnet',
+        machine: 'vps',
+        nowLine: 'Developer is working on round 1',
+        lastSignAgoMs: 21_000,
+        rounds: [['working', 'not_started', 'not_started']]
+      }),
+      sampleTask({
+        task: 897,
+        title: 'Index the events table online',
+        state: 'merged',
+        model: 'codex',
+        machine: 'vps',
+        nowLine: 'Merged',
+        prState: 'merged',
+        prStateSince: NOW - 22 * MINUTE,
+        lastSignAgoMs: 22 * MINUTE,
+        rounds: [
+          ['done', 'changes_requested', 'done'],
+          ['done', 'done', 'done']
+        ]
       })
     ]),
     [O]: sampleRepository(O, [
@@ -189,6 +246,35 @@ const BOARD: MissionControlState = {
         nowLine: 'Code review working · security passed',
         lastSignAgoMs: 12_000,
         rounds: [['done', 'working', 'done']]
+      }),
+      sampleTask({
+        task: 899,
+        title: 'Webhook retries with backoff',
+        state: 'running',
+        model: 'opus',
+        machine: 'mac',
+        nowLine: 'Round 2: the checks passed',
+        prState: 'in_review',
+        lastSignAgoMs: 33_000,
+        rounds: [
+          ['done', 'changes_requested', 'done'],
+          ['done', 'not_started', 'not_started']
+        ]
+      }),
+      sampleTask({
+        task: 905,
+        title: 'Cursor pagination on lists',
+        state: 'ready_to_merge',
+        model: 'sonnet',
+        machine: 'vps',
+        nowLine: 'Both approved · waiting for your merge',
+        readyAt: NOW - 14 * MINUTE,
+        prState: 'approved',
+        lastSignAgoMs: 14 * MINUTE,
+        rounds: [
+          ['done', 'done', 'changes_requested'],
+          ['done', 'done', 'done']
+        ]
       })
     ])
   }
@@ -269,7 +355,7 @@ export function NeedsYouShot() {
       <div className='m-4 flex flex-col gap-2.5 rounded-lg border border-warning/50 bg-warning/8 p-4 lg:mx-6 lg:mb-6 lg:mt-4.5 lg:px-4.5'>
         <Text as='div' variant='eyebrow' size='2xs' tone='warning' className='flex items-center gap-2'>
           <Hand aria-hidden className='size-3' />
-          NEEDS YOU · WAITING 6M
+          NEEDS YOU · WAITING <Waiting from={372} />
         </Text>
         <Text as='div' size='md' leading='normal'>
           Security flagged a finding it cannot decide alone and asked for a ruling. The loop is paused until one is

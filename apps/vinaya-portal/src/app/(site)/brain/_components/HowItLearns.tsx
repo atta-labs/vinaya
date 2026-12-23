@@ -12,6 +12,7 @@ import {
   Frame,
   Heading,
   NextLink,
+  ShowcaseGrid,
   Text,
   cn,
   easeInOutCubic,
@@ -275,8 +276,8 @@ function Wire({ className, draw, down }: { className?: string; draw: readonly [n
 /** The Log's lines, scrolling up, each coloured by how it went. */
 function LogLines() {
   return (
-    <div aria-hidden='true' className={css.stream}>
-      <div className={css.fadeTop} />
+    // faded at both ends by a mask, not by a painted gradient, so the fade follows whatever surface is under it
+    <div aria-hidden='true' className={cn(css.stream, 'mask-y-from-80%')}>
       <div className={css.roll}>
         {[0, 1].flatMap((copy) =>
           LOG_LINES.map(([time, where, what, tone]) => (
@@ -290,14 +291,13 @@ function LogLines() {
           ))
         )}
       </div>
-      <div className={css.fadeBottom} />
     </div>
   )
 }
 
 function LogCard({ className }: { className?: string }) {
   return (
-    <Card variant='flat' className={cn(css.log, className)}>
+    <Card className={cn(css.log, className)}>
       <span className='flex items-center justify-between'>
         <span className={css.kicker}>
           <span className={css.dot} />
@@ -325,7 +325,7 @@ function PartPeek({ id }: { id: string }) {
   const Shot = PEEKS[id]
   if (!Shot) return null
   return (
-    <span aria-hidden='true' className={css.peek}>
+    <span aria-hidden='true' className={cn(css.peek, 'group-hover:opacity-100 group-focus-visible:opacity-100')}>
       <span className={css.peekShot}>
         <Shot />
       </span>
@@ -336,46 +336,44 @@ function PartPeek({ id }: { id: string }) {
 /** The Brain: its four parts as a grid of tiles, each opening that part, a faded corner of its screen behind. */
 function BrainCard({ className }: { className?: string }) {
   return (
-    // the four parts: tiles on one frame's band, with no border until pointed at. The two that are built, Mission
-    // Control and Statistics, are the product: they take the large tiles; the two still planned sit in a short row
-    // under them
-    <Frame className={cn('flex flex-col', className)}>
-      <ul className='m-0 grid list-none grid-cols-2 gap-2 p-0'>
-        {BRAIN_PARTS.map((part) => (
-          <li key={part.id}>
-            <NextLink
-              href={brainPartHref(part)}
-              variant='unstyled'
-              className={cn(
-                css.part,
-                'border-transparent! bg-card',
-                part.built ? 'min-h-64 gap-5! p-6!' : 'gap-2! py-3!'
-              )}
-            >
-              <span className={css.partTop}>
-                <span className={css.verb}>{part.verb}</span>
-                <Badge variant={part.built ? 'status' : 'label'} tone={part.built ? 'success' : undefined} size='xs'>
-                  {part.built ? 'Built' : 'Defined'}
-                </Badge>
+    // the four parts: tiles on the plate, lit under the pointer as every grid of tiles that opens somewhere is
+    // (ShowcaseGrid's `alive`). The two that are built, Mission Control and Statistics, are the product: they take the
+    // large tiles; the two still planned sit in a short row under them
+    <ShowcaseGrid alive className={cn('grid-cols-2 md:grid-cols-2', className)}>
+      {BRAIN_PARTS.map((part) => (
+        <NextLink
+          key={part.id}
+          href={brainPartHref(part)}
+          variant='unstyled'
+          className={cn(
+            'group relative isolate flex h-full min-w-0 flex-col overflow-hidden rounded-xl text-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            // one inset on every tile, so the four parts' words line up across the grid
+            part.built ? 'min-h-64 gap-5 p-6' : 'gap-2 px-6 py-4'
+          )}
+        >
+          <span className={css.partTop}>
+            <span className={css.verb}>{part.verb}</span>
+            <Badge variant={part.built ? 'status' : 'label'} tone={part.built ? 'success' : undefined} size='xs'>
+              {part.built ? 'Built' : 'Defined'}
+            </Badge>
+          </span>
+          <span className={cn(css.partIcon, part.built ? 'size-16!' : 'hidden!')}>
+            <NamedIcon name={part.id} size='fill' />
+          </span>
+          {/* a planned part's tile is a short row: no room for a corner of its screen */}
+          {part.built && <PartPeek id={part.id} />}
+          <span className={cn(css.partName, part.built && 'mt-auto')}>
+            {part.name}
+            <Button asChild variant='outline' size='sm' className={css.partCta}>
+              <span>
+                Explore
+                <ArrowRight aria-hidden />
               </span>
-              <span className={cn(css.partIcon, part.built ? 'size-16!' : 'hidden!')}>
-                <NamedIcon name={part.id} size='fill' />
-              </span>
-              <PartPeek id={part.id} />
-              <span className={cn(css.partName, part.built && 'mt-auto')}>
-                {part.name}
-                <Button asChild variant='outline' size='sm' className={css.partCta}>
-                  <span>
-                    Explore
-                    <ArrowRight aria-hidden />
-                  </span>
-                </Button>
-              </span>
-            </NextLink>
-          </li>
-        ))}
-      </ul>
-    </Frame>
+            </Button>
+          </span>
+        </NextLink>
+      ))}
+    </ShowcaseGrid>
   )
 }
 

@@ -61,6 +61,62 @@ export type HeroTimeline = {
   /* the scene stands at the end of the hero's own turn from the first frame: built, turned and still, with no build
      and no turn to watch */
   still: boolean
+  /* The words and buttons stand at full strength from the first frame (not lettered in),
+     the scene fades in fast, and the page is never held while the intro plays */
+  openingAtOnce?: boolean
+  /* The retract opening only (RETRACT_TIMELINE, `/?opening=retract`): the harness stands as the original shows it at
+     the end of its arms' deployment for `undeployHold` seconds; then over `undeploySeconds` its four arms contract
+     into the centre, corner hexagons and all, and the shock wave fires the instant they are in */
+  undeployHold?: number
+  undeploySeconds?: number
+  /* the homepage's default opening only (FACTORY_TIMELINE): the hero plays the factory opening
+     (FactoryOpening.tsx) in place of the harness scene, on these beats */
+  factory?: FactoryBeats
+  /* CAPTURE ONLY (`&at=<seconds>` next to `?opening=`): the scene stops its clock this many seconds after its first
+     frame, and the page's CSS animations pause with it, so a screenshot shows that moment however slow the screen */
+  captureAt?: number
+}
+
+/* When each part of the factory opening plays, in seconds from its first frame, each as
+   [start, end]. One thing moves at a time; the last of it is the homepage's own ending, joined partway */
+export type Beat = readonly [number, number]
+export type FactoryBeats = {
+  /* one hexagon of metal fades in, off */
+  appear: Beat
+  /* it comes on: the current in its groove */
+  power: Beat
+  /* the display opens in its plain face */
+  opens: Beat
+  /* define, build, merge, learn, propose: one thing on its display at a time, its name joining the others in the row
+     over it; the last is the first again with a new page on it */
+  steps: readonly [Beat, Beat, Beat, Beat, Beat]
+  /* the display closes: the face is plain metal again */
+  shuts: Beat
+  /* the second the first of its parts comes up out of the face, as the display closes: the whole factory stands running
+     for a moment, seen from above, before the view leaves it */
+  rises: number
+  /* the view turns from the hexagon, its factory running, until the mark stands alone and nothing of the hexagon is left
+     to draw */
+  over: Beat
+  /* the mark is whole: the last step's name, lit since its step, cools to the colour of the others, and the ways on
+     come in under it */
+  settles: Beat
+  /* the second of the homepage's own opening (RETRACT_TIMELINE) that `over` starts at: its shock wave has run out and its
+     view starts to turn. The view, the drifting points and the mark are that opening's from there on */
+  joins: number
+  /* the three streams are one this many seconds from the turn, while the view is still on its way to the horizon */
+  joined: number
+  /* how fast that opening is played here, all along: a little slower than alone */
+  pace: number
+  /* the view looks up from the hexagon, which goes down the screen and out of it: that gathers speed until the second of
+     these, keeps one speed until the third, and has come to rest by the fourth. Over the same seconds it comes down from
+     straight above to beside the stacks */
+  tilts: readonly [number, number, number, number]
+  /* the second the energy starts up out of the stacks, as they come to their height: from then on what is seen of it grows
+     longer all the way, through the join of the three, until it is at the mark's first point */
+  leaves: number
+  /* the energy makes the mark, all of it at once: it is there as the view comes to rest */
+  forms: Beat
 }
 
 export const LANDING_TIMELINE: HeroTimeline = {
@@ -134,3 +190,85 @@ export const HARNESS_TIMELINE: HeroTimeline = {
   loop: false,
   still: true
 }
+
+/* The homepage's opening before the factory one, played by name: the retract opening. Its first frame is the original's harness at the end of its arms'
+   deployment (2.28 s into the build: columns home on main, gripper bars spread, corner bolts lit), held for
+   UNDEPLOY_HOLD_S. Then in one move over UNDEPLOY_S the four arms contract into the centre: each column shortens
+   from its outer end, its corner hexagon riding that end in along the arm's axis and in under its gripper,
+   gathering speed and arriving hard (hero-scene.js). Main and the grippers round it stay exactly as they are. The
+   shock wave fires on the frame the hexagons are in; from there the self-playing timeline plays as it does now,
+   shifted earlier, with no arms. */
+export const UNDEPLOY_HOLD_S = 0.9
+export const UNDEPLOY_S = 0.85
+export const RETRACT_TIMELINE: HeroTimeline = {
+  ...SELF_PLAYING_TIMELINE,
+  undeployHold: UNDEPLOY_HOLD_S,
+  undeploySeconds: UNDEPLOY_S,
+  openingAtOnce: true
+}
+
+/* The homepage's default: the factory opening. One hexagon of metal is seen from straight above, and on its display a product
+   is defined, built, merged, learned from and proposed again; then the view turns, three chimneys rise out of it, and
+   their energy makes the mark, which is the homepage's own (RETRACT_TIMELINE), seen in the room this opening's words
+   leave it */
+export const FACTORY_TIMELINE: HeroTimeline = {
+  ...RETRACT_TIMELINE,
+  factory: {
+    appear: [0.05, 0.4],
+    power: [0.35, 0.7],
+    opens: [0.4, 0.8],
+    steps: [
+      [0.5, 1.7],
+      [1.7, 2.7],
+      [2.7, 3.75],
+      [3.75, 4.7],
+      [4.7, 5.65]
+    ],
+    shuts: [5.65, 6.05],
+    rises: 5.82,
+    over: [6.55, 13.95],
+    settles: [9.95, 10.45],
+    joins: 4.08,
+    joined: 1.9,
+    pace: 0.85,
+    tilts: [5.65, 8.25, 8.34, 8.7],
+    leaves: 6.44,
+    forms: [8.7, 9.8]
+  }
+}
+
+/* The one place the homepage's opening is chosen. The homepage opens with the factory opening (FACTORY_TIMELINE); each
+   of the others plays by name, `/?opening=<name>`: `retract`, the default before it; `original`, the build-first
+   opening before that. Any other value plays the default. `&at=<seconds>`, with or without `?opening=`, freezes the scene at that time for a screenshot. Only the homepage's own timeline is
+   ever switched; every other page's timeline passes through. It is matched by its values, not its identity: the page
+   hands it from the server, so the client holds a copy. */
+const isSelfPlaying = (timeline: HeroTimeline) =>
+  (Object.keys(SELF_PLAYING_TIMELINE) as (keyof HeroTimeline)[]).every((k) => timeline[k] === SELF_PLAYING_TIMELINE[k])
+/* whether the page's own render, before any script and with no address to read, may assume the words and buttons are
+   there at once and the page is never held: true for the homepage, whose default opening is the factory one */
+export const opensAtOnce = (timeline: HeroTimeline) => isSelfPlaying(timeline)
+const OTHER_OPENINGS = new Map<string | null, HeroTimeline>([
+  ['retract', RETRACT_TIMELINE],
+  ['original', SELF_PLAYING_TIMELINE]
+])
+/* the openings that play only by name: the hero's older words go with them, the page's own render has the default's */
+export const NAMED_OPENINGS = [...OTHER_OPENINGS.keys()]
+export function heroOpening(timeline: HeroTimeline): HeroTimeline {
+  if (typeof window === 'undefined' || !isSelfPlaying(timeline)) return timeline
+  const query = new URLSearchParams(window.location.search)
+  const chosen = OTHER_OPENINGS.get(query.get('opening')) ?? FACTORY_TIMELINE
+  const at = Number(query.get('at'))
+  return query.has('at') && Number.isFinite(at) && at >= 0 ? { ...chosen, captureAt: at } : chosen
+}
+
+/* Where an opening's scene clock starts, in scene seconds, given the second the build-first opening fires its shock
+   wave on (hero-scene.js): 0 for the build-first opening; for the retract one, its
+   hold plus its arms' undeploy. Every beat from the wave on keeps its scene second. */
+export function openingStart(timeline: HeroTimeline, waveAt: number): number {
+  const lead = (timeline.undeployHold ?? 0) + (timeline.undeploySeconds ?? 0)
+  return lead > 0 ? Math.max(0, waveAt - lead) : 0
+}
+
+/* when a scene second at or after the opening's wave is on screen, seconds after the first frame */
+export const openingRealAt = (timeline: HeroTimeline, sceneSecond: number, waveAt: number) =>
+  sceneSecond - openingStart(timeline, waveAt)

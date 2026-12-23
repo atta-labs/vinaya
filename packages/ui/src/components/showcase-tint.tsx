@@ -8,7 +8,14 @@ import { cn } from '../lib/utils'
    take the panel's colour, and every gradient layer inside the panel is lined up with the panel's own, so the wash runs
    on unbroken from the panel's band through the pieces' bands, never restarting in each. */
 
-type Tint = { tint?: FrameTint; tintFrom?: FrameTintFrom; tintTo?: 'band' | 'black'; oneBand?: boolean }
+type Tint = {
+  tint?: FrameTint
+  tintFrom?: FrameTintFrom
+  tintTo?: 'band' | 'black'
+  oneBand?: boolean
+  /** `false` on a panel with no band at all: its pieces stand on it as cards, each with a soft shadow. */
+  framed?: boolean
+}
 
 const PanelTint = createContext<Tint>({})
 
@@ -66,11 +73,12 @@ export function ShowcaseTint({ value, children }: { value: Tint; children: React
 
 /** A `Frame` that takes the tint of the panel it sits on, unless given its own. */
 export function TintedFrame(props: ComponentProps<typeof Frame>) {
-  const { oneBand, ...tint } = useContext(PanelTint)
+  const { oneBand, framed: _framed, ...tint } = useContext(PanelTint)
   // on a one-band panel the band is painted once for the whole panel (`ShowcaseOneBand`): the piece's frame only
   // keeps its place, painted nothing
   // at every size it holds no padding either: the card fills the piece, and the one band runs round the card itself
-  if (oneBand) return <Frame {...props} className={cn(props.className, 'bg-transparent p-0 sm:p-0 md:p-0')} />
+  if (oneBand)
+    return <Frame {...props} texture={undefined} className={cn(props.className, 'bg-transparent p-0 sm:p-0 md:p-0')} />
   return <Frame {...tint} {...props} />
 }
 

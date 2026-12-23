@@ -1,15 +1,25 @@
 'use client'
 
-import { motion, useInView, useMotionTemplate, useMotionValue, useReducedMotion, useSpring } from 'motion/react'
+import {
+  animate,
+  motion,
+  useInView,
+  useMotionTemplate,
+  useMotionValue,
+  useReducedMotion,
+  useSpring
+} from 'motion/react'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
+import { LiveProvider, useNearBuild } from '../lib/near'
 import { cn } from '../lib/utils'
 
-/* The two motions of a showcase panel, with motion: its grey light drifting slowly, and on a narrow screen a drawer
-   sliding in over the piece behind. Both hold still under reduced motion. */
+/* The two motions of a showcase panel, with motion: its grey light drifting slowly, and a drawer opening over the piece
+   behind. Both hold still under reduced motion. */
 
 /**
- * A panel's grey light, drifting a little way and back. `seed` picks its pace, so no two panels drift in step.
+ * A panel's grey light, drifting a little way and back. `seed` picks its pace, so no two panels drift in step. It holds
+ * where it is while the panel is off screen, and goes on from there.
  */
 export function ShowcaseDrift({
   seed,
@@ -20,74 +30,90 @@ export function ShowcaseDrift({
   className?: string
   children: ReactNode
 }) {
+  const layer = useRef<HTMLDivElement>(null)
+  const drift = useRef<ReturnType<typeof animate> | null>(null)
   const still = useReducedMotion() === true
-  return (
-    <motion.div
-      aria-hidden
-      className={cn('pointer-events-none absolute -inset-[15%]', className)}
-      // the layer reaches 15% past the panel on every side: it moves less than that and only ever grows, so its edge
-      // never shows inside the panel
-      animate={still ? undefined : { x: ['0%', '6%', '-5%'], y: ['0%', '5%', '-4%'], scale: [1.04, 1.12, 1.06] }}
-      transition={{
-        duration: 26 + (seed % 8),
-        ease: 'easeInOut',
-        repeat: Number.POSITIVE_INFINITY,
-        repeatType: 'reverse'
-      }}
-    >
-      {children}
-    </motion.div>
-  )
-}
-
-/** Whether the screen is narrower than the wide layout (Tailwind's `lg`), where a drawer slides. */
-function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(false)
+  const seen = useInView(layer)
   useEffect(() => {
-    const query = window.matchMedia('(max-width: 63.999rem)')
-    const update = () => setNarrow(query.matches)
-    update()
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
-  }, [])
-  return narrow
-}
-
-/**
- * A drawer's content on a narrow screen: it waits off the right edge and slides in once most of its place is on
- * screen, and back out when that place is scrolled away. On a wide screen, or under reduced motion, it simply shows.
- */
-export function ShowcaseSlide({ children }: { children: ReactNode }) {
-  const place = useRef<HTMLDivElement>(null)
-  const shown = useInView(place, { amount: 0.6 })
-  const narrow = useNarrow()
-  const still = useReducedMotion() === true
-  const slides = narrow && !still
+    const el = layer.current
+    if (!el || still || !seen) return
+    // the layer reaches 15% past the panel on every side: it moves less than that and only ever grows, so its edge
+    // never shows inside the panel
+    drift.current ??= animate(
+      el,
+      { x: ['0%', '6%', '-5%'], y: ['0%', '5%', '-4%'], scale: [1.04, 1.12, 1.06] },
+      { duration: 26 + (seed % 8), ease: 'easeInOut', repeat: Number.POSITIVE_INFINITY, repeatType: 'reverse' }
+    )
+    drift.current.play()
+    return () => drift.current?.pause()
+  }, [seen, still, seed])
+  useEffect(
+    () => () => {
+      drift.current?.stop()
+      drift.current = null
+    },
+    []
+  )
   return (
-    <div ref={place} className='h-full'>
-      <motion.div
-        className='h-full'
-        initial={false}
-        animate={{ x: slides && !shown ? '105%' : '0%' }}
-        transition={{ duration: 0.6, ease: 'easeOut' }}
-      >
-        {children}
-      </motion.div>
+    <div ref={layer} aria-hidden className={cn('pointer-events-none absolute -inset-[15%]', className)}>
+      {children}
     </div>
   )
 }
 
 /**
- * Draws its children only while they are on screen or near it, so a live picture below the fold (a bento tile's
- * ticking feed, its moving lines) does no work until it is scrolled to, and stops again once it is far away. The box
- * keeps its size meanwhile, from the caller's classes.
+ * A drawer on a showcase panel, opened as the app opens its own: shut, it is wholly off the panel's side, so what it
+ * covers is read first; once most of its place is on screen it comes out in one go, quick off the edge and braking
+ * softly to its stop, and stays open however the page is scrolled after. Under reduced motion it is simply open, and
+ * with `phone={false}` on a phone too (a drawer the phone stacks under the piece behind).
+ */
+export function ShowcaseDrawer({ phone = true, children }: { phone?: boolean; children: ReactNode }) {
+  const place = useRef<HTMLDivElement>(null)
+  const open = useInView(place, { amount: 0.6, once: true })
+  return (
+    <div ref={place} className='h-full'>
+      <div
+        data-slot='showcase-drawer'
+        data-open={open ? '' : undefined}
+        className={cn(
+          'h-full translate-x-[105%] shadow-2xl transition-[translate] delay-200 duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] data-open:translate-x-0',
+          'motion-reduce:translate-x-0 motion-reduce:transition-none',
+          !phone && 'max-md:translate-x-0'
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Draws its children while the browser is idle after the page has loaded, or as soon as they are a screen away, and
+ * keeps them: a live picture below the fold (a bento tile's ticking feed, its moving lines) is built before it is
+ * reached, even by a fast scroll, and never twice. Its clocks
+ * (`useLive`) and its endless loops run only while it is on screen, and its box is contained, so a change in it never lays out the page
+ * around it. It is not `content-visibility: auto`: the browser would then draw it only once it is on screen, and a fast
+ * scroll shows it empty. The box keeps its size meanwhile, from the caller's classes.
  */
 export function ShowcaseWhenNear({ className, children }: { className?: string; children: ReactNode }) {
   const place = useRef<HTMLDivElement>(null)
-  const near = useInView(place, { margin: '300px 0px' })
+  const built = useNearBuild(place)
+  const live = useInView(place)
+  // Endless loops hold while the picture is away. Only those: an entrance held halfway would show the box empty.
+  useEffect(() => {
+    const box = place.current
+    if (!box || live || built === 0) return
+    const held = box
+      .getAnimations({ subtree: true })
+      .filter((a) => a.playState === 'running' && a.effect?.getTiming().iterations === Number.POSITIVE_INFINITY)
+    for (const a of held) a.pause()
+    return () => {
+      for (const a of held) if (a.playState === 'paused') a.play()
+    }
+  }, [live, built])
   return (
-    <div ref={place} className={className}>
-      {near ? children : null}
+    <div ref={place} className={cn('contain-content', className)}>
+      {built > 0 ? <LiveProvider value={live}>{children}</LiveProvider> : null}
     </div>
   )
 }
@@ -114,8 +140,6 @@ export function ShowcaseGridWash() {
   const opacity = useSpring(0, { stiffness: 160, damping: 28 })
   const [tone, setTone] = useState('var(--ring)')
   const background = useMotionTemplate`radial-gradient(360px circle at ${px}px ${py}px, color-mix(in oklch, ${tone} 18%, transparent), transparent 70%)`
-  // and a hairline round the tile in the same colour, as faint
-  const edge = `inset 0 0 0 1px color-mix(in oklch, ${tone} 30%, transparent)`
   useEffect(() => {
     const own = light.current
     const grid = own?.parentElement
@@ -126,30 +150,32 @@ export function ShowcaseGridWash() {
     read()
     const scheme = new MutationObserver(read)
     scheme.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
-    let current: Element | null = null
-    let box = { left: 0, top: 0 }
+    let current: HTMLElement | null = null
+    // the tile's corner on screen, and how much the page has scaled the grid (a scaled container draws it smaller than
+    // its own size): the light's box is set in the grid's own pixels, so a scaled grid's tile is still covered exactly
+    let box = { left: 0, top: 0, scale: 1 }
     const move = (event: PointerEvent) => {
       // the tile under the pointer: the grid's own child the event came from
-      let tile = event.target instanceof Element ? event.target : null
-      while (tile && tile.parentElement !== grid) tile = tile.parentElement
+      let found = event.target instanceof Element ? event.target : null
+      while (found && found.parentElement !== grid) found = found.parentElement
+      const tile = found instanceof HTMLElement ? found : null
       if (tile && tile !== own && tile !== current) {
         current = tile
-        const g = grid.getBoundingClientRect()
         const b = tile.getBoundingClientRect()
-        box = { left: b.left, top: b.top }
-        x.set(b.left - g.left)
-        y.set(b.top - g.top)
-        width.set(b.width)
-        height.set(b.height)
+        box = { left: b.left, top: b.top, scale: tile.offsetWidth ? b.width / tile.offsetWidth : 1 }
+        x.set(tile.offsetLeft)
+        y.set(tile.offsetTop)
+        width.set(tile.offsetWidth)
+        height.set(tile.offsetHeight)
         // a new tile: the light starts where the pointer came in, it does not slide over from the last one
-        px.jump(event.clientX - b.left)
-        py.jump(event.clientY - b.top)
+        px.jump((event.clientX - b.left) / box.scale)
+        py.jump((event.clientY - b.top) / box.scale)
       }
       if (!current) return
       // between tiles the light rests on the last one until the pointer reaches the next
       if (tile === current) {
-        px.set(event.clientX - box.left)
-        py.set(event.clientY - box.top)
+        px.set((event.clientX - box.left) / box.scale)
+        py.set((event.clientY - box.top) / box.scale)
         opacity.set(1)
       } else {
         opacity.set(0)
@@ -177,8 +203,9 @@ export function ShowcaseGridWash() {
     <motion.span
       ref={light}
       aria-hidden='true'
-      className='pointer-events-none absolute top-0 left-0 z-10 block rounded-xl'
-      style={{ x, y, width, height, opacity, background, boxShadow: edge }}
+      // the tile's hairline is the one tile light's (`tile-edge`); the glow that follows the pointer is laid in it
+      className='pointer-events-none absolute top-0 left-0 z-10 block rounded-xl tile-edge'
+      style={{ x, y, width, height, opacity, background }}
     />
   )
 }

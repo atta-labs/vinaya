@@ -78,7 +78,12 @@ function stateOf(repositories: RepositoryState[], over: Partial<MissionControlSt
 }
 
 /** The board and its live feed side by side, as markup: the board opens the feed in a drawer, which a static render never shows. */
-const board = (props: { state: MissionControlState; now: number; repository?: string | null }) =>
+const board = (props: {
+  state: MissionControlState
+  now: number
+  repository?: string | null
+  ages?: 'unit' | 'seconds'
+}) =>
   renderToStaticMarkup(
     createElement(
       Fragment,
@@ -666,6 +671,19 @@ describe('ages', () => {
     expect(ageText(NOW + 10 * MIN, NOW - 5_000)).toBe('10m ago')
     expect(ageText(NOW + 3 * 60 * MIN, NOW)).toBe('3h ago')
     expect(ageText(NOW, Number.NaN)).toBe('unknown')
+  })
+
+  it('counts an age down to the second only for a page that asks, and to its largest unit by default', () => {
+    const waiting = task(7, { state: 'needs_you', attentionSince: NOW - 4 * MIN - 5_000 })
+    expect(ageText(NOW, NOW - 5_000, 'seconds')).toBe('5s ago')
+    expect(ageText(NOW + 10 * MIN, NOW - 5_000, 'seconds')).toBe('10m\u00a005s ago')
+    expect(ageText(NOW + 3 * 60 * MIN, NOW - 61_000, 'seconds')).toBe('3h\u00a001m\u00a001s ago')
+    expect(ageText(NOW, Number.NaN, 'seconds')).toBe('unknown')
+    const state = mockMissionControl(NOW)
+    const mock = state.repositories.mock as RepositoryState
+    const shown = { ...state, repositories: { mock: { ...mock, tasks: { 7: waiting } } } }
+    expect(board({ state: shown, now: NOW })).toContain('>waiting 4m<')
+    expect(board({ state: shown, now: NOW, ages: 'seconds' })).toContain('>waiting 4m\u00a005s<')
   })
 })
 
@@ -1277,11 +1295,19 @@ describe('every task named with its repository, and the last sign worded by stat
 describe('the mock engine', () => {
   const AT = Date.UTC(2026, 11, 6, 5, 0, 0)
 
-  it('draws five task rows, the same board for the same moment', () => {
+  it('draws fifteen task rows, the same board for the same moment', () => {
     const first = board({ state: mockMissionControl(AT), now: AT })
     const again = board({ state: mockMissionControl(AT), now: AT })
-    expect(first.match(/data-task-row=""/g)?.length).toBe(5)
+    expect(first.match(/data-task-row=""/g)?.length).toBe(15)
     expect(again).toBe(first)
+  })
+
+  it('gives the same task again until something on it changes, so a board redraws only the rows that moved', () => {
+    const at = (ms: number) => mockMissionControl(AT + ms).repositories.mock?.tasks ?? {}
+    const [before, after] = [at(0), at(1_000)]
+    const same = Object.values(after).filter((task) => before[task.task] === task)
+    expect(same.length).toBeGreaterThan(Object.keys(after).length / 2)
+    expect(at(0)).toEqual(before)
   })
 
   it('plays every state the board shows over an hour, with valid story ids', () => {
@@ -1292,7 +1318,15 @@ describe('the mock engine', () => {
         for (const entry of task.story) expect(entry.id).toMatch(STORY_ID_PATTERN)
       }
     }
-    expect([...seen].sort()).toEqual(['merged', 'needs_you', 'ready_to_merge', 'running', 'stopped_itself'])
+    expect([...seen].sort()).toEqual([
+      'merged',
+      'needs_a_look',
+      'needs_you',
+      'presumed_dead',
+      'ready_to_merge',
+      'running',
+      'stopped_itself'
+    ])
   })
 
   it('reads a task terminal after its cursor, oldest first', async () => {

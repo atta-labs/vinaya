@@ -2,7 +2,7 @@
    bar from the start (`dockImmediately`), and the hero's cleanup hands every inline write back to the CSS
    (`resetLockup`). All nodes are the topbar's real DOM nodes; nothing is created here. */
 
-export const FLIP = {
+const FLIP = {
   // rem — must equal HeroLockup.tsx's `w-[2.75rem]`/`h-[2.75rem]` rest-state classes: the docked mark is drawn at
   // this width, so a mismatch pops the mark's size on the first frame.
   MARK_MAX: 2.75

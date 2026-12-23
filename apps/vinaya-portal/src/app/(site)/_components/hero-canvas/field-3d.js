@@ -4,6 +4,7 @@
    vertices in the same scene as the harness, so the wave passes under and around it. */
 import * as THREE from 'three'
 import { clamp01 } from '@vinaya/ui'
+import { FABRIC } from '../hero-spec/sky'
 
 export function buildField(THREE_ = THREE, opts = {}) {
   const R = opts.radius ?? 9 // world radius of the sheet
@@ -72,7 +73,7 @@ export function buildField(THREE_ = THREE, opts = {}) {
     acNx[n] = d > 0.0001 ? x / d : 0
     acNz[n] = d > 0.0001 ? z / d : 0
     const t = d / dishR
-    acWell[n] = Math.exp(-t * t * 1.35)
+    acWell[n] = Math.exp(-t * t * FABRIC.dent.falls)
     acP1[n] = x * 0.55 + z * 0.35
     acP2[n] = x * 0.4 + z * 0.6
     acRipple[n] = d * 2.6
@@ -189,7 +190,7 @@ export function buildField(THREE_ = THREE, opts = {}) {
         float built = 1.0 - smoothstep(uReveal - REVEAL_SOFT, uReveal, length(vXZ));
         /* where the sheet is seen nearly edge-on its lines crowd into a bright band at the horizon: there they
            thin away instead, so the horizon is a soft fade */
-        far *= mix(1.0, smoothstep(0.015, 0.22, vEdgeOn), uGraze);
+        far *= mix(1.0, smoothstep(${FABRIC.edgeOn.join(', ')}, vEdgeOn), uGraze);
         /* (1) vacuum flicker: each node brightens briefly on its own random phase */
         float flick = pow(max(0.0, sin(6.2831853 * (uTime * 0.22 + vHash))), 46.0) * uFlicker;
         /* the shock wave: its crest lights the lines it passes, and only those */

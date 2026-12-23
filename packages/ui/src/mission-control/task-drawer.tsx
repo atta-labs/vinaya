@@ -49,8 +49,25 @@ function elapsed(now: number, since: number | null | undefined): number | null {
   return since != null && Number.isFinite(since) && since > 0 ? Math.max(0, now - since) : null
 }
 
-export function waitText(now: number, since: number | null): string {
-  return durationText(elapsed(now, since))
+/** How an age reads: its largest unit (`4m`), or down to the second (`4m 12s`), so it counts in sight. */
+export type AgeDetail = 'unit' | 'seconds'
+
+/** An age down to the second, its parts held together so a narrow cell never breaks a line inside it. */
+function secondsText(ms: number | null): string {
+  if (ms === null || ms < 60_000) return durationText(ms)
+  const seconds = Math.floor(ms / 1_000)
+  const two = (part: number) => String(part % 60).padStart(2, '0')
+  const minutes = Math.floor(seconds / 60)
+  const parts =
+    minutes < 60
+      ? [`${minutes}m`, `${two(seconds)}s`]
+      : [`${Math.floor(minutes / 60)}h`, `${two(minutes)}m`, `${two(seconds)}s`]
+  return parts.join('\u00a0')
+}
+
+export function waitText(now: number, since: number | null, detail: AgeDetail = 'unit'): string {
+  const age = elapsed(now, since)
+  return detail === 'seconds' ? secondsText(age) : durationText(age)
 }
 
 /** A recorded time as the clock in the served zone, followed by that zone's name; "unknown" when none was recorded. */

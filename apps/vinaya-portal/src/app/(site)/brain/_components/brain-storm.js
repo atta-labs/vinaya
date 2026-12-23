@@ -7,18 +7,8 @@
    Nothing in it moves: the brain and the bolt are drawn in the camera's own space. The brain is drawn over the sheet's
    filled surface and under its lines and the flow; the bolt is drawn over the sheet it strikes. Colours are theme variables
    only: the cap in --foreground, the bolt in --ring, repainted by retheme(). */
+import { seeded } from '@/app/(site)/_components/hero-spec/sky'
 import { brainMap, neuronPlace } from '../../_components/hero-canvas/intelligence'
-
-function mulberry32(seed) {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 
 /* how far off the brain hangs; how big, as a share of the view's half height (capped by its half width on narrow
    views); where its middle sits, as a share of the view's half height above the view's middle; and the middle of its
@@ -119,7 +109,7 @@ function pointMaterial(THREE, uniforms) {
 /* `cap`: how bright the brain is between strikes; the hero keeps it all but invisible, a page that turns its view to
    it keeps it plain to see, so it comes round with the sky */
 export function buildBrainStorm(THREE, { ink, ring, cap = BRAIN.cap, size: sizeShare = SIZE, high = HIGH }) {
-  const rnd = mulberry32(31)
+  const rnd = seeded(31)
   const map = brainMap()
   const jitter = () => (rnd() - 0.5) * map.cell * 0.9
 

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { CONTAINER_MATERIAL, CONTAINER_TONE, type Texture, type TextureTone, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
 
 /**
@@ -101,7 +102,8 @@ function TintLayers({
   tint,
   tintFrom,
   tintTo,
-  round = true
+  round = true,
+  material
 }: {
   tint: FrameTint
   tintFrom: FrameTintFrom
@@ -109,6 +111,8 @@ function TintLayers({
   /** Unused here: a band washed on its own marks itself `data-tint-root` instead (see `Frame`). */
   alone?: boolean
   round?: boolean
+  /** The band is made of a material: no flat base under the wash, so the metal shows through it. */
+  material?: boolean
 }) {
   const layer = cn('pointer-events-none absolute inset-0 -z-10 bg-no-repeat', round && 'rounded-[inherit]')
   const base =
@@ -127,7 +131,7 @@ function TintLayers({
         : cn(layer, TINT_FROM[tintFrom], TINT[tint], 'to-transparent', tintTo === 'band' && 'to-70%')
   return (
     <>
-      <span aria-hidden='true' className={base} />
+      {!material && <span aria-hidden='true' className={base} />}
       <span aria-hidden='true' data-tint-layer='' className={wash} />
     </>
   )
@@ -142,10 +146,19 @@ export function Frame({
   tintFrom = 'top-left',
   tintTo = 'band',
   tintAlone,
+  texture,
+  textureTone,
   className,
   children
 }: {
   size?: FrameSize
+  /**
+   * The material the band is made of (`Texture`). None by default: a band is the flat chrome colour, so the texture
+   * stays on the surfaces it holds (a tile, a section, a `FrameSurface`) and reads as theirs.
+   */
+  texture?: Texture
+  /** The theme colour the material is laid over (`TextureTone`); the material's own grey when not given. */
+  textureTone?: TextureTone
   /** A theme colour washed into the band from `tintFrom`, fading out across it. */
   tint?: FrameTint
   tintFrom?: FrameTintFrom
@@ -164,15 +177,17 @@ export function Frame({
   className?: string
   children: ReactNode
 }) {
-  const paint = tint ? { tint, tintFrom, tintTo, alone: tintAlone } : undefined
+  const paint = tint ? { tint, tintFrom, tintTo, alone: tintAlone, material: texture !== undefined } : undefined
   return (
     <div
       data-slot='frame'
       // washed on its own: its gradient, and its curved joins', run over this frame's box, not the panel's
       data-tint-root={tint && tintAlone ? '' : undefined}
+      data-texture={texture}
       className={cn(
         'relative',
-        tint ? 'isolate' : 'bg-secondary',
+        tint ? 'isolate' : !texture && 'bg-secondary',
+        textureClass(texture, textureTone),
         FRAME_SIZE[size],
         grounded && 'rounded-b-none pb-0 sm:pb-0',
         open?.map((side) => OPEN_SIDE[openFrom ?? 'all'][side]),
@@ -183,6 +198,23 @@ export function Frame({
       {/* the feet as round as a tile's corner on the band, not larger than the frame's own */}
       {grounded && <FrameFoot side='left' paint={paint} className='size-3' />}
       {grounded && <FrameFoot side='right' paint={paint} className='size-3' />}
+      {children}
+    </div>
+  )
+}
+
+/**
+ * A surface on a frame's band, for contents that bring none of their own: the container's material
+ * (`CONTAINER_MATERIAL`), its corners running parallel to the frame's. A frame's band is plain, so what it holds is
+ * either a tile that has its own surface or stands on one of these.
+ */
+export function FrameSurface({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div
+      data-slot='frame-surface'
+      data-texture={CONTAINER_MATERIAL}
+      className={cn('rounded-xl', textureClass(CONTAINER_MATERIAL, CONTAINER_TONE), className)}
+    >
       {children}
     </div>
   )

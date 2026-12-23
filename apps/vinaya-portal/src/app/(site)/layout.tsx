@@ -5,6 +5,7 @@ import { Logo, NextLink, VinayaFooter } from '@vinaya/ui'
 import { TopBar } from '@/ui/topbar'
 import { DocsChromeProvider } from './_components/DocsChrome'
 import { FooterGate } from './_components/FooterGate'
+import { FooterStamp } from './_components/FooterStamp'
 import { SiteMap } from './_components/SiteMap'
 import { HeroLockup } from './_components/HeroLockup'
 import { HeroLockupProvider } from './_components/hero-lockup-context'
@@ -63,6 +64,7 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
         logoMarkup={logoMarkup}
         brainHref={STUDIO_HREF}
         map={map}
+        stamp={<FooterStamp />}
         themes={themes}
       />
     </div>

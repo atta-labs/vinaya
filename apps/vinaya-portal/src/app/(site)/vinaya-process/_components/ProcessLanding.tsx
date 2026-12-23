@@ -2,7 +2,16 @@
 
 import { surface } from '../../_components/section-fill'
 import { ArrowDown, ArrowUpRight, FileText } from 'lucide-react'
-import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState
+} from 'react'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import type { Tone } from '@/process/types'
 import {
@@ -11,6 +20,7 @@ import {
   cn,
   FadeSwap,
   Frame,
+  FrameSurface,
   Heading,
   NextLink,
   ShowcaseHeading,
@@ -146,9 +156,8 @@ export function ProductPanel({ release, progress }: { release: keyof typeof RELE
     return () => window.clearInterval(id)
   }, [near, reduced, definition.specs.length])
   return (
-    // in a frame's band, as the stage cards beside it are; the card needs no border of its own
     <Frame className='flex flex-1 flex-col'>
-      <div className='flex flex-1 flex-col gap-3 rounded-xl bg-card p-4'>
+      <FrameSurface className='flex flex-1 flex-col gap-3 p-4'>
         <div className='flex items-center justify-between gap-4'>
           <Heading level={3} weight='medium' variant='subtitle'>
             Product
@@ -169,8 +178,8 @@ export function ProductPanel({ release, progress }: { release: keyof typeof RELE
             {definition.chip}
           </Text>
         </div>
-        {/* the spec docs: pages on one frame's band */}
-        <Frame>
+        {/* the spec docs: pages laid straight on the surface, no second band */}
+        <div>
           <ul
             ref={place}
             aria-label='Specification documents'
@@ -180,8 +189,8 @@ export function ProductPanel({ release, progress }: { release: keyof typeof RELE
               <SpecSheet key={spec} name={spec} written={i < written} />
             ))}
           </ul>
-        </Frame>
-      </div>
+        </div>
+      </FrameSurface>
     </Frame>
   )
 }
@@ -200,6 +209,24 @@ function LandingWorkflow({ progress, stages }: { progress?: number; stages: numb
       }
     />
   )
+}
+
+type MiddleHandle = { setProgress: (progress: number) => void }
+
+/** Vinaya's panel on the track, holding its own scroll progress, so a scroll step re-renders this panel and nothing
+ * else of the section. */
+function MiddlePanel({
+  ref,
+  render,
+  stages
+}: {
+  ref: Ref<MiddleHandle>
+  render?: (progress?: number) => ReactNode
+  stages: number
+}) {
+  const [progress, setProgress] = useState(0)
+  useImperativeHandle(ref, () => ({ setProgress }), [])
+  return render ? render(progress) : <LandingWorkflow progress={progress} stages={stages} />
 }
 
 /** True on a phone (below Tailwind's `sm`, 40rem): there the track runs down the screen instead of across it. */
@@ -264,15 +291,17 @@ function useTrackGeometry(
   return geo
 }
 
-// "From product to production" as one horizontal track at every width, pinned for 4.5 screens, read like a camera
+// "From product to production" as one horizontal track at every width, pinned for 3.4 screens, read like a camera
 // that only ever frames one thing: Product → "Starting" → Vinaya → "Proposing" → the next Product. Each gap is wider
 // than the room beside a centred panel, so a panel always stands alone on screen, and between panels the camera
-// follows the line's tip as it draws until it meets the next panel. The intro sits above the pin. Scroll order:
-//   0.00–0.10 the first Product, alone: its steps light (Deciding, its chip, Defining and the docs)
-//   0.12–0.30 "Starting" draws out of it and the camera follows the tip to Vinaya; Vinaya's frame lights on arrival
-//   0.30–0.58 Vinaya, alone: its four steps light one by one
-//   0.62–0.80 only then "Proposing" draws and the camera follows it to the next Product
-//   0.80–0.95 the next Product, alone: Deciding, its chip, then Defining and its three docs
+// follows the line's tip as it draws until it meets the next panel. The intro sits above the pin. A Product panel
+// writes its docs in by time, the moment it is on screen, so the scroll spends only a short beat on each Product and
+// keeps Vinaya's stages at the same length they always had. Scroll order:
+//   0.00–0.07 the first Product, alone, its docs already written in as the section arrived
+//   0.07–0.27 "Starting" draws out of it and the camera follows the tip to Vinaya; Vinaya's frame lights on arrival
+//   0.27–0.68 Vinaya, alone: its steps light one by one
+//   0.71–0.91 then "Proposing" draws and the camera follows it to the next Product
+//   0.91–1.00 the next Product, alone, writing in its docs
 // Scrolling back reverses it all. On a phone the same track runs down the screen: the panels stack, the pipes run down
 // and the fabric lies across them, and the camera moves down. The block is fitted to the pin's height across; under
 // reduced motion the panels stack, finished, joined by their labels.
@@ -318,9 +347,8 @@ export function TwoWorlds({
   const vertical = useVerticalTrack()
   useFitToPin(block, !reduced && !vertical)
   const geo = useTrackGeometry(track, ruler, vertical)
-  // The panels' own steps re-render, but only while a panel is alone on screen: their values never change while the
-  // camera moves between panels.
-  const [panels, setPanels] = useState({ first: 0, vinaya: 0, next: 0 })
+  // Vinaya's own steps re-render its panel alone (MiddlePanel), never the whole track with its lines and walls.
+  const middle = useRef<MiddleHandle>(null)
   // Which part of the animation is on screen, for its caption: each part owns the scroll up to halfway along the line
   // that leaves it.
   const [part, setPart] = useState(0)
@@ -328,8 +356,8 @@ export function TwoWorlds({
   // Every frame of scroll, without a React render: the camera (the track's position), the two lines' energy and labels.
   const frame = useCallback(
     (p: number) => {
-      const starting = easeInOutQuad(progressBetween(p, 0.12, 0.3))
-      const proposing = easeInOutQuad(progressBetween(p, 0.62, 0.8))
+      const starting = easeInOutQuad(progressBetween(p, 0.07, 0.27))
+      const proposing = easeInOutQuad(progressBetween(p, 0.71, 0.91))
       // The camera: centred on a panel while it plays, and between panels moving with the line's tip, which runs from
       // the panel's edge to the next one's as the line draws, so the camera reaches the next panel as the line does.
       const [c0 = 0, c1 = 0, c2 = 0] = geo.centers
@@ -343,17 +371,8 @@ export function TwoWorlds({
       }
       startingLine.current?.setDraw(starting)
       proposingLine.current?.setDraw(proposing)
-      const next = {
-        first: progressBetween(p, 0, 0.1),
-        vinaya: progressBetween(p, 0.3, 0.58),
-        next: progressBetween(p, 0.8, 0.95)
-      }
-      setPart(p < 0.21 ? 0 : p < 0.71 ? 1 : 2)
-      setPanels((previous) =>
-        previous.first === next.first && previous.vinaya === next.vinaya && previous.next === next.next
-          ? previous
-          : next
-      )
+      middle.current?.setProgress(progressBetween(p, 0.27, 0.68))
+      setPart(p < 0.17 ? 0 : p < 0.81 ? 1 : 2)
     },
     [geo, vertical]
   )
@@ -440,7 +459,7 @@ export function TwoWorlds({
       {backdrop}
       {/* down a phone the words scroll away like any text, and the pinned screen is the animation alone */}
       {vertical && intro}
-      <div className='relative h-[450vh]'>
+      <div className='relative h-[340vh]'>
         {/* An overlaid header has no space reserved in the scroll container. */}
         <div className='sticky top-0 isolate flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden group-data-[overlay-header]/site-scroll:top-14'>
           {/* the air behind the whole scene: a strip three screens long that the camera crosses, one screen to a panel,
@@ -469,7 +488,7 @@ export function TwoWorlds({
                 className={vertical ? cn(WRAP, 'relative flex flex-col') : 'relative flex w-max items-center'}
               >
                 <div data-panel='' className={cn(!vertical && PANEL_W, 'flex flex-col')}>
-                  <ProductPanel release='first' progress={panels.first} />
+                  <ProductPanel release='first' />
                 </div>
                 <EnergyCrossing
                   ref={startingLine}
@@ -486,11 +505,7 @@ export function TwoWorlds({
                     !vertical && (renderMiddle ? 'w-[calc(100vw-4rem)] max-w-5xl shrink-0' : WIDE_PANEL_W)
                   )}
                 >
-                  {renderMiddle ? (
-                    renderMiddle(panels.vinaya)
-                  ) : (
-                    <LandingWorkflow progress={panels.vinaya} stages={stages} />
-                  )}
+                  <MiddlePanel ref={middle} render={renderMiddle} stages={stages} />
                 </div>
                 <EnergyCrossing
                   ref={proposingLine}
@@ -501,7 +516,7 @@ export function TwoWorlds({
                   className={vertical ? undefined : GAP_W}
                 />
                 <div data-panel='' className={cn(!vertical && PANEL_W, 'flex flex-col')}>
-                  <ProductPanel release='next' progress={panels.next} />
+                  <ProductPanel release='next' />
                 </div>
               </div>
             </div>

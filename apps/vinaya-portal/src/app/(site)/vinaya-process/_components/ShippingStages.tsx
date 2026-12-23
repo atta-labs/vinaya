@@ -1,6 +1,6 @@
 'use client'
 
-import { cn, Frame, Heading, Text } from '@vinaya/ui'
+import { cn, Frame, FrameSurface, Heading, Text } from '@vinaya/ui'
 import type { ReactNode } from 'react'
 import { toneBg } from '@/process/tone'
 import { Check, ChevronDown, GitMerge, Redo2, Undo2 } from 'lucide-react'
@@ -153,7 +153,7 @@ export function ShippingStages({
     <div className='relative flex flex-1 flex-col gap-4 sm:flex-row sm:items-center'>
       {/* behind: the stages, centred on the height, in a frame's band (`Frame`), its card borderless */}
       <Frame className='sm:absolute sm:top-1/2 sm:left-0 sm:w-80 sm:-translate-y-1/2'>
-        <div className='rounded-xl bg-card p-4 sm:p-5 sm:pl-8'>
+        <FrameSurface className='p-4 sm:p-5 sm:pl-8'>
           {/* the steps, and on their left the way back from the last one to the first */}
           <div className='relative max-sm:hidden'>
             <span
@@ -179,12 +179,12 @@ export function ShippingStages({
               {names[stage]?.title}
             </Text>
           </div>
-        </div>
+        </FrameSurface>
       </Frame>
       {/* in front: the stage under way, as tall as what it holds, centred on the height, in the same band, which cuts
           it off from the card behind: its words, its agents, then the one outcome it ends on */}
       <Frame className='relative z-10 sm:ml-72 sm:flex-1'>
-        <div className='flex flex-col items-center justify-center gap-5 rounded-xl bg-card px-5 py-6'>
+        <FrameSurface className='flex flex-col items-center justify-center gap-5 px-5 py-6'>
           <Heading level={3} variant='subtitle' size='xl' className='m-0 text-center'>
             {names[stage]?.title}
           </Heading>
@@ -198,7 +198,7 @@ export function ShippingStages({
             <Icon aria-hidden className='size-3.5' />
             {outcome.words}
           </span>
-        </div>
+        </FrameSurface>
       </Frame>
     </div>
   )

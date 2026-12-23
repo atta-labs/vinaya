@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   FRAME_BAND,
   Frame,
+  FrameSurface,
   type FrameSize,
   Button,
   ChromeFrame,
@@ -26,6 +27,7 @@ import {
   NextLink,
   cn,
   Logo,
+  SHOWCASE_TILE_LIT,
   Text
 } from '@vinaya/ui'
 import {
@@ -51,7 +53,7 @@ export interface TopBarLink {
    */
   label: ReactNode
   href: string
-  /** Match exact path for active state. Defaults to prefix match. */
+  /** Match exact path for active state. Defaults to the page and every page under it. */
   exact?: boolean
   external?: boolean
   /** Rendered before the label, both in the desktop row and the mobile sheet row. */
@@ -61,6 +63,11 @@ export interface TopBarLink {
 export interface TopBarGroupItem extends TopBarLink {
   /** Muted one-line description shown under the label inside a group's dropdown panel. */
   description?: ReactNode
+  /**
+   * Every page this row stands for, when their addresses do not all sit under its own `href`: the row is the current
+   * one on exactly these.
+   */
+  pages?: readonly string[]
   /** In a `cards` section, the card spans the whole row. */
   wide?: boolean
   /** In a `preview` section, what the right-hand panel shows while this item is pointed at or focused. */
@@ -95,6 +102,8 @@ export interface TopBarGroupSection {
 
 export interface TopBarLinkGroup {
   label: ReactNode
+  /** The name a screen reader gives the menu, when the label is a short form of it. It must contain the label's words. */
+  accessibleName?: string
   icon?: ReactNode
   /** Items shown in the dropdown panel (desktop) / nested rows (mobile sheet). */
   items: TopBarGroupItem[]
@@ -121,6 +130,9 @@ export interface TopBarLinkGroup {
   /** A muted line along the panel's foot. */
   note?: ReactNode
 }
+
+/** Whether a link leads to the page being read. */
+type IsActive = (link: Pick<TopBarGroupItem, 'href' | 'exact' | 'pages'>) => boolean
 
 /** A group is discriminated by carrying `items` — flat links never do. */
 export type TopBarNavItem = TopBarLink | TopBarLinkGroup
@@ -265,7 +277,7 @@ function MenuBackdrop({ bar }: { bar: RefObject<HTMLElement | null> }) {
       onClick={closeNavigationMenus}
       style={{ top }}
       className={cn(
-        'fixed inset-x-0 bottom-0 z-40 backdrop-blur-[3px] transition-opacity duration-[180ms] ease-out motion-reduce:transition-none',
+        'fixed inset-x-0 bottom-0 z-40 backdrop-blur-[3px] transition-opacity duration-[90ms] ease-out motion-reduce:transition-none',
         open ? 'opacity-100' : 'pointer-events-none opacity-0'
       )}
     />
@@ -297,17 +309,23 @@ function useAutoCloseMobileSheet() {
 }
 
 /**
- * Trigger styled to sit alongside a plain `NextLink variant='nav'`: same size and
- * colour, no button chrome. Group labels bring their own chevron;
- * `[&:hover_.lucide-chevron-down]:rotate-180` flips it on hover, before the panel opens.
+ * Trigger styled to sit alongside a plain `NextLink variant='nav'`: same size and colour, its name on the row's own
+ * spacing. While pointed at or open it stands on a faint pill, which overhangs that spacing; the current page's menu
+ * takes the colour and the filled mark but no pill, so the two states never read as one.
  */
 function groupTriggerClassName(active: boolean) {
   return cn(
-    'h-auto shrink-0 gap-1.5 whitespace-nowrap rounded-none bg-transparent px-0 py-0 text-sm font-normal leading-none text-muted-foreground',
-    'hover:bg-transparent hover:text-primary focus:bg-transparent data-[state=open]:bg-transparent data-[state=open]:text-primary',
+    '-mx-3 h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full px-3 text-sm font-normal leading-none text-muted-foreground',
+    // The pill, the name's colour and the label's own mark (`site-nav.tsx`) fade together: in at once, as fast as the
+    // menu itself shows, and out a little slower, so moving along the names flows from one to the next. The pill and the
+    // mark fade by opacity alone, which the browser keeps smooth while the opening menu is being built.
+    'transition-colors duration-200 ease-out hover:duration-100 data-[state=open]:duration-100 motion-reduce:transition-none',
+    'hover:text-primary data-[state=open]:text-primary',
+    'relative isolate before:absolute before:inset-0 before:-z-10 before:rounded-full before:bg-muted before:opacity-0',
+    'before:transition-opacity before:duration-200 before:ease-out motion-reduce:before:transition-none',
+    'hover:before:opacity-100 hover:before:duration-100 data-[state=open]:before:opacity-100 data-[state=open]:before:duration-100',
     // keyboard focus shows as the accent on the name itself, never as a box around it
     'focus-visible:ring-0 focus-visible:text-ring',
-    '[&:hover_.lucide-chevron-down]:rotate-180 data-[state=open]:[&_.lucide-chevron-down]:rotate-180',
     active && 'text-primary font-medium'
   )
 }
@@ -329,7 +347,7 @@ function SectionHeading({
   onPoint
 }: {
   section: TopBarGroupSection
-  isActive?: (href: string, exact?: boolean) => boolean
+  isActive?: IsActive
   /** In a `preview` section, whether the overview's own preview is the one shown. */
   pointed?: boolean
   /** In a `preview` section, show the overview's own preview. */
@@ -339,7 +357,7 @@ function SectionHeading({
   if (overview) {
     return (
       <NavigationMenuLink
-        active={isActive?.(overview.href, overview.exact)}
+        active={isActive?.(overview)}
         render={itemLinkProps(overview)}
         onMouseEnter={onPoint}
         onFocus={(event) => {
@@ -347,10 +365,10 @@ function SectionHeading({
         }}
         className={cn(
           // a tile on the menu's band, as the blocks below are; its icon lines up with the rows' below
-          'group/overview flex items-center gap-3 rounded-xl bg-popover py-3.5 text-foreground',
+          'group/overview flex items-center gap-3 rounded-xl py-3.5 text-foreground',
           MENU_INSET,
           MENU_LINK,
-          pointed && 'bg-accent'
+          pointed && SHOWCASE_TILE_LIT
         )}
       >
         {overview.icon && <span className='flex shrink-0'>{menuIcon(overview.icon, 'card')}</span>}
@@ -396,27 +414,24 @@ function SectionPanel({
   hideHeading = false
 }: {
   section: TopBarGroupSection
-  isActive: (href: string, exact?: boolean) => boolean
+  isActive: IsActive
   /** A `list` section's rows show the icon and the label only. */
   dense?: boolean
   /** For a `list` section among columns: the rows of the longest column, so every column spans the same grid rows. */
   rows?: number
   hideHeading?: boolean
 }) {
-  // The preview opens on the page you are on, when it is one of these, else on the first item.
-  // In a `preview` section, -1 points at the overview: its preview shows on the right, as an item's does.
-  const [pointed, setPointed] = useState(() => {
-    const overview = section.overview
-    if (overview?.preview && isActive(overview.href, overview.exact)) return -1
-    return Math.max(
-      0,
-      section.items.findIndex((groupItem) => isActive(groupItem.href, groupItem.exact))
-    )
-  })
+  // The row pointed at or focused, once one has been: a row is lit for that or for being the page you are on, never
+  // for the menu having opened. In a `preview` section, -1 is the overview.
+  const [pointed, setPointed] = useState<number | null>(null)
+  // The preview opens on the page you are on, when it is one of these, else on the overview's (the first item's when
+  // the overview has none).
+  const current = section.items.findIndex((groupItem) => isActive(groupItem))
+  const previewed = pointed ?? (current === -1 && !section.overview?.preview ? 0 : current)
   const heading = hideHeading ? null : <SectionHeading section={section} isActive={isActive} />
 
   if (section.layout === 'preview') {
-    const shown = (pointed === -1 ? section.overview : section.items[pointed]) ?? section.items[0]
+    const shown = (previewed === -1 ? section.overview : section.items[previewed]) ?? section.items[0]
     return (
       <div className={cn('flex flex-col', MENU_BAND.gap)}>
         {!hideHeading && (
@@ -435,7 +450,7 @@ function SectionPanel({
                 <PreviewMenuItem
                   key={groupItem.href}
                   entry={groupItem}
-                  active={isActive(groupItem.href, groupItem.exact)}
+                  active={isActive(groupItem)}
                   pointed={index === pointed}
                   onPoint={() => setPointed(index)}
                 />
@@ -467,7 +482,7 @@ function SectionPanel({
           {section.items.map((groupItem) => (
             <li key={groupItem.href} className='min-w-0'>
               <NavigationMenuLink
-                active={isActive(groupItem.href, groupItem.exact)}
+                active={isActive(groupItem)}
                 render={itemLinkProps(groupItem)}
                 className={cn(
                   'flex h-full gap-3 rounded-lg text-foreground',
@@ -511,10 +526,10 @@ function SectionPanel({
         {section.items.map((groupItem) => (
           <li key={groupItem.href} className={cn(groupItem.wide && 'col-span-full')}>
             <NavigationMenuLink
-              active={isActive(groupItem.href, groupItem.exact)}
+              active={isActive(groupItem)}
               render={itemLinkProps(groupItem)}
               className={cn(
-                'flex h-full rounded-xl bg-popover text-foreground',
+                'flex h-full rounded-xl text-foreground',
                 MENU_LINK,
                 cards
                   ? 'min-h-16 items-center gap-2.5 rounded-xl p-2.5'
@@ -642,18 +657,23 @@ function DesktopNavGroup({
   panelClassName
 }: {
   item: TopBarLinkGroup
-  isActive: (href: string, exact?: boolean) => boolean
+  isActive: IsActive
   /** The desktop link row: a sectioned panel opens under it rather than under its own trigger. */
   rowRef: RefObject<HTMLDivElement | null>
   align?: 'center' | 'start'
   panelClassName?: string
 }) {
-  // A menu lights on any page its rows lead to, a row that opens a section of that page included.
-  const groupActive = item.items.some((groupItem) =>
-    isActive(groupItem.href.split('#')[0] ?? groupItem.href, groupItem.exact)
+  // A menu lights on any page its rows lead to: its overview, and a row that opens a section of a page, included.
+  const overviews = (item.sections ?? []).flatMap((section) => section.overview ?? [])
+  const groupActive = [...overviews, ...item.items].some((groupItem) =>
+    isActive({ ...groupItem, href: groupItem.href.split('#')[0] ?? groupItem.href })
   )
   const trigger = (
-    <NavigationMenuTrigger className={groupTriggerClassName(groupActive)}>
+    <NavigationMenuTrigger
+      active={groupActive}
+      aria-label={item.accessibleName}
+      className={groupTriggerClassName(groupActive)}
+    >
       {item.icon && <span className='size-4'>{item.icon}</span>}
       {item.label}
     </NavigationMenuTrigger>
@@ -699,24 +719,28 @@ function DesktopNavGroup({
               size={MENU_SIZE}
               className={cn('flex w-[min(46.5rem,calc(100vw-2rem))] flex-col', panelClassName, item.panelClassName)}
             >
-              {sections[0] && <SectionHeading section={sections[0]} />}
-              <div className={cn('grid grid-cols-[minmax(0,1fr)_min(30%,11rem)]', MENU_BAND.gap)}>
-                <div className={cn('flex min-w-0 flex-col', MENU_BAND.gap)}>{sectionPanels}</div>
-                {item.aside}
-              </div>
+              <FrameSurface className={cn('flex flex-col', MENU_BAND.gap)}>
+                {sections[0] && <SectionHeading section={sections[0]} />}
+                <div className={cn('grid grid-cols-[minmax(0,1fr)_min(30%,11rem)]', MENU_BAND.gap)}>
+                  <div className={cn('flex min-w-0 flex-col', MENU_BAND.gap)}>{sectionPanels}</div>
+                  {item.aside}
+                </div>
+              </FrameSurface>
             </Frame>
           ) : item.sectionsLayout === 'columns' ? (
             // Columns side by side, the panel's own block (`aside`) beside them, the note along the foot.
             <Frame size={MENU_SIZE} className={cn('flex flex-col', panelClassName, item.panelClassName)}>
-              <div className={cn('flex', MENU_BAND.gap)}>
-                <div
-                  className={cn('grid gap-x-4 gap-y-0.5', (item.dense ? DENSE_COLUMNS_PANEL : COLUMNS_PANEL)[perRow])}
-                >
-                  {sectionPanels}
+              <FrameSurface className={cn('flex flex-col', MENU_BAND.gap)}>
+                <div className={cn('flex', MENU_BAND.gap)}>
+                  <div
+                    className={cn('grid gap-x-4 gap-y-0.5', (item.dense ? DENSE_COLUMNS_PANEL : COLUMNS_PANEL)[perRow])}
+                  >
+                    {sectionPanels}
+                  </div>
+                  {item.aside}
                 </div>
-                {item.aside}
-              </div>
-              {note}
+                {note}
+              </FrameSurface>
             </Frame>
           ) : (
             <Frame
@@ -735,9 +759,11 @@ function DesktopNavGroup({
                 item.panelClassName
               )}
             >
-              {sectionPanels}
-              {item.aside && <div>{item.aside}</div>}
-              {note}
+              <FrameSurface className={cn('flex flex-col', MENU_BAND.gap)}>
+                {sectionPanels}
+                {item.aside && <div>{item.aside}</div>}
+                {note}
+              </FrameSurface>
             </Frame>
           )}
         </NavigationMenuContent>
@@ -758,7 +784,7 @@ function DesktopNavGroup({
           {item.items.map((groupItem) => (
             <li key={groupItem.href}>
               <NavigationMenuLink
-                active={isActive(groupItem.href, groupItem.exact)}
+                active={isActive(groupItem)}
                 render={
                   <NextLink
                     variant='unstyled'
@@ -766,7 +792,7 @@ function DesktopNavGroup({
                     {...(groupItem.external ? { target: '_blank', rel: 'noreferrer' } : {})}
                   />
                 }
-                className='flex items-start gap-2 rounded-sm p-2 text-sm text-foreground outline-none transition-colors hover:bg-accent hover:text-accent-foreground data-[active-item]:bg-accent data-[active-item]:text-accent-foreground'
+                className={cn('flex items-start gap-2 rounded-sm p-2 text-sm text-foreground', MENU_LINK)}
               >
                 {groupItem.icon && (
                   <span className='flex size-7 shrink-0 items-center justify-center text-muted-foreground'>
@@ -791,17 +817,11 @@ function DesktopNavGroup({
 }
 
 /** A group's mobile sheet rows — a non-navigating header row, then its items indented below. No dropdown inside the sheet. */
-function SheetNavGroup({
-  item,
-  isActive
-}: {
-  item: TopBarLinkGroup
-  isActive: (href: string, exact?: boolean) => boolean
-}) {
+function SheetNavGroup({ item, isActive }: { item: TopBarLinkGroup; isActive: IsActive }) {
   return (
     <>
-      {/* the menu's name as the sheet's heading: every row shows, so no arrow to open it */}
-      <div className='flex shrink-0 items-center gap-1.5 pt-6 pb-2 text-base font-medium text-foreground [&_.lucide-chevron-down]:hidden'>
+      {/* the menu's name as the sheet's heading: every row shows, so no mark to open it */}
+      <div className='flex shrink-0 items-center gap-1.5 pt-6 pb-2 text-base font-medium text-foreground [&_.lucide-hexagon]:hidden'>
         {item.icon && <span className='size-4'>{item.icon}</span>}
         {item.label}
       </div>
@@ -821,7 +841,7 @@ function SheetNavGroup({
             render={
               <NextLink
                 variant='nav'
-                active={isActive(groupItem.href, groupItem.exact)}
+                active={isActive(groupItem)}
                 href={groupItem.href}
                 {...(groupItem.external ? { target: '_blank', rel: 'noreferrer' } : {})}
                 className='flex h-12 shrink-0 items-center gap-1.5 border-b border-border/30 pl-4 text-sm'
@@ -874,8 +894,10 @@ function TopBarNoAuth({
 
   // A row that opens a section of a page (`/page#section`) is never drawn as the active row: the path never carries
   // the anchor, so every section of the page would light at once. Its menu still lights, through `groupActive`.
-  const isActive = (href: string, exact = false) =>
-    !href.includes('#') && (exact ? pathname === href : pathname.startsWith(href))
+  const isActive: IsActive = ({ href, exact, pages }) => {
+    if (pages) return pages.includes(pathname)
+    return !href.includes('#') && (pathname === href || (!exact && pathname.startsWith(`${href}/`)))
+  }
 
   const defaultLogo = buildDefaultLogo(logoUrl, logoText, logoTagline)
 
@@ -907,12 +929,12 @@ function TopBarNoAuth({
             />
           )
         }
-        const { href, label, exact, external, icon } = item
+        const { href, label, external, icon } = item
         return (
           <NextLink
             key={navItemKey(item)}
             variant='nav'
-            active={isActive(href, exact)}
+            active={isActive(item)}
             href={href}
             className='whitespace-nowrap text-sm'
             {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
@@ -995,14 +1017,14 @@ function TopBarNoAuth({
                       if (isTopBarGroup(item)) {
                         return <SheetNavGroup key={navItemKey(item)} item={item} isActive={isActive} />
                       }
-                      const { href, label, exact, external, icon } = item
+                      const { href, label, external, icon } = item
                       return (
                         <SheetClose
                           key={navItemKey(item)}
                           render={
                             <NextLink
                               variant='nav'
-                              active={isActive(href, exact)}
+                              active={isActive(item)}
                               href={href}
                               {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
                               className='flex h-12 shrink-0 items-center border-b border-border/30 text-sm'
