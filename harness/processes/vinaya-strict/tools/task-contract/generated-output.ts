@@ -788,6 +788,8 @@ export type VerifyGeneratedOutputsInput = {
   scratchParent?: string
   /** The context a generator reads beyond the parent tree: the default branch's merged tip over `parent`. */
   context?: (parent: string) => GeneratorContext
+  /** Told how each generated commit's proof ended and how long it took. */
+  onStep?: GeneratedOutputListener
 }
 
 /** A regular file at `path` in `sha`: mode 100644, or 100755 only where the parent already held it executable. */
@@ -882,6 +884,7 @@ export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): Veri
     lineage.has(path) ? (lineage.get(path) as string | null) : (history.entry(input.base, path)?.oid ?? null)
   for (const commit of commits) {
     if (generatedCommitTrailer(commit.message) === null) continue
+    const proofStarted = Date.now()
     const proof = proveGeneratedCommit({
       commit,
       config: input.config,
@@ -891,14 +894,26 @@ export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): Veri
       ...(input.scratchParent ? { scratchParent: input.scratchParent } : {}),
       ...(input.context ? { context: input.context } : {})
     })
+    const proofEnded = (broke: string | null): void =>
+      tell(input.onStep, {
+        step: 'proof',
+        generator: proof.ok ? proof.id : (generatedCommitTrailer(commit.message) ?? 'unknown'),
+        sha: commit.sha,
+        result: proof.ok && broke === null ? 'proven' : 'refused',
+        detail: proof.ok ? broke : proof.reason,
+        elapsedMs: Date.now() - proofStarted
+      })
     if (!proof.ok) {
+      proofEnded(null)
       refuse(commit.sha, proof.reason)
       for (const path of proof.allowed ?? Object.values(input.config).flat()) tainted.add(path as string)
       continue
     }
+    let broke: string | null = null
     for (const path of proof.changed) {
       const atParent = history.entry(proof.parent, path)?.oid ?? null
       if (atParent !== lineageOf(path)) {
+        broke ??= `\`${path}\` was changed before the generated commit`
         refuse(commit.sha, `\`${path}\` was changed before the generated commit`)
         tainted.add(path)
         continue
@@ -906,6 +921,7 @@ export function verifyGeneratedOutputs(input: VerifyGeneratedOutputsInput): Veri
       lineage.set(path, history.entry(commit.sha, path)?.oid ?? null)
       extended.add(path)
     }
+    proofEnded(broke)
   }
   for (const path of extended) {
     if (tainted.has(path)) continue
@@ -923,8 +939,52 @@ export type GeneratedCommitOutcome =
   | { ok: true; committed: GeneratedOutputEvidence | null }
   | { ok: false; reason: string }
 
+/** How one generator's run ended: a new commit, output already current, nothing to do, or a refusal. */
+export type GeneratorEnding = 'committed' | 'current' | 'nothing' | 'refused'
+
+/**
+ * One step of the regeneration or of a repeated proof, told to an optional listener. The listener only watches: it
+ * never changes a commit, an exemption or a refusal, and a listener that throws is ignored where it is called.
+ */
+export type GeneratedOutputStep =
+  | { step: 'start'; generators: GeneratorId[] }
+  | {
+      step: 'generator'
+      generator: GeneratorId
+      ending: GeneratorEnding
+      /** The new commit for `committed`, the trigger's reason for `nothing`, the refusal for `refused`. */
+      detail: string | null
+      /** The whole time of both passes, their cleanup and the commit step. */
+      elapsedMs: number
+    }
+  | {
+      step: 'proof'
+      /** The generator the commit's trailer names. */
+      generator: string
+      sha: string
+      result: 'proven' | 'refused'
+      /** The refusal for `refused`. */
+      detail: string | null
+      elapsedMs: number
+    }
+
+/** Told each step as it happens; written for a driver log, so it must be quick and synchronous. */
+export type GeneratedOutputListener = (step: GeneratedOutputStep) => void
+
+/** Tells the listener, ignoring whatever it throws: watching changes nothing. */
+function tell(listener: GeneratedOutputListener | undefined, step: GeneratedOutputStep): void {
+  if (listener === undefined) return
+  try {
+    listener(step)
+  } catch {
+    // A line that cannot be written changes no commit, exemption, refusal or push.
+  }
+}
+
 export type ProduceGeneratedCommitInput = {
   worktree: string
+  /** Told when the regeneration starts, how each generator ended and each repeated proof of a recorded tip commit. */
+  onStep?: GeneratedOutputListener
   /** The pinned task commit the generators run over. */
   commit: string
   config: GeneratedOutputsConfig
@@ -1013,17 +1073,27 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
       mkdirSync(dirname(join(input.worktree, path)), { recursive: true })
       writeFileSync(join(input.worktree, path), bytes)
     })
+  tell(input.onStep, { step: 'start', generators: GENERATOR_ORDER.filter((id) => input.config[id]) })
   // A crash between the generated commit and its evidence leaves a valid commit with no record: record it
   // now from the same proof, so a restart neither duplicates the commit nor leaves it unauthorized.
   if (input.recorded) {
     const tip = history.listCommits(`${input.commit}~1`, input.commit)?.[0]
     if (tip && generatedCommitTrailer(tip.message) !== null && !input.recorded().some((e) => e.sha === tip.sha)) {
+      const proofStarted = Date.now()
       const proof = proveGeneratedCommit({
         commit: tip,
         config: input.config,
         history,
         ...(input.scratchParent ? { scratchParent: input.scratchParent } : {}),
         ...(input.context ? { context: input.context } : {})
+      })
+      tell(input.onStep, {
+        step: 'proof',
+        generator: proof.ok ? proof.id : (generatedCommitTrailer(tip.message) ?? 'unknown'),
+        sha: tip.sha,
+        result: proof.ok ? 'proven' : 'refused',
+        detail: proof.ok ? null : proof.reason,
+        elapsedMs: Date.now() - proofStarted
       })
       if (proof.ok)
         input.recordEvidence({
@@ -1042,6 +1112,14 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
     const paths = input.config[id]
     if (!paths) continue
     const parent = pinned
+    const began = Date.now()
+    let observed: GeneratorObservation | null = null
+    const ended = (ending: GeneratorEnding, detail: string | null): void =>
+      tell(input.onStep, { step: 'generator', generator: id, ending, detail, elapsedMs: Date.now() - began })
+    const refused = (reason: string): GeneratedCommitOutcome => {
+      ended('refused', reason)
+      return { ok: false, reason }
+    }
     const proof = proveDeterministicOutput(
       id,
       (path) => history.bytes(parent, path),
@@ -1049,26 +1127,30 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
       input.impl,
       input.context?.(parent),
       paths,
-      input.recordObservation
+      (observation) => {
+        observed = observation
+        input.recordObservation?.(observation)
+      }
     )
-    if (!proof.ok) return { ok: false, reason: proof.reason }
+    if (!proof.ok) return refused(proof.reason)
     const outside = [...proof.outputs.keys()].filter((path) => !paths.includes(path))
     if (outside.length > 0)
-      return {
-        ok: false,
-        reason: `generator \`${id}\` writes ${outside.join(', ')}, which the default branch's configuration does not list`
-      }
+      return refused(
+        `generator \`${id}\` writes ${outside.join(', ')}, which the default branch's configuration does not list`
+      )
     const changed = [...proof.outputs].filter(([path, bytes]) => history.bytes(parent, path)?.equals(bytes) !== true)
-    if (changed.length === 0) continue
+    if (changed.length === 0) {
+      const seen = observed as GeneratorObservation | null
+      if (seen !== null && !seen.triggered) ended('nothing', seen.reason)
+      else ended('current', null)
+      continue
+    }
     const changedPaths = changed.map(([path]) => path).sort()
     let dirty: string
     try {
       dirty = git(['status', '--porcelain', '-z', '--', ...changedPaths])
     } catch (err) {
-      return {
-        ok: false,
-        reason: `the worktree status could not be read: ${err instanceof Error ? err.message : String(err)}`
-      }
+      return refused(`the worktree status could not be read: ${err instanceof Error ? err.message : String(err)}`)
     }
     // A path a crash left already holding the generated bytes is committed
     // from the same proof; any other uncommitted content is the Developer's.
@@ -1091,10 +1173,9 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
         return mine === undefined || onDisk === null || !onDisk.equals(mine)
       })
     if (foreign.length > 0)
-      return {
-        ok: false,
-        reason: `uncommitted changes at output path(s) ${foreign.join(', ')} are preserved; commit or discard them`
-      }
+      return refused(
+        `uncommitted changes at output path(s) ${foreign.join(', ')} are preserved; commit or discard them`
+      )
     try {
       for (const [path, bytes] of changed) write(path, bytes)
       git(['add', '--', ...changedPaths])
@@ -1124,25 +1205,22 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
       } catch {
         // The paths stay as written; the next call sees them as dirty and refuses, preserving them.
       }
-      return {
-        ok: false,
-        reason: `the generated commit was refused: ${err instanceof Error ? err.message : String(err)}`
-      }
+      return refused(`the generated commit was refused: ${err instanceof Error ? err.message : String(err)}`)
     }
     const sha = git(['rev-parse', 'HEAD']).trim()
     const bad = badGeneratedCommit(git, history, sha, parent, changed)
     if (bad !== null) {
       const stuck = removeGeneratedCommit(git, history, input.worktree, parent, changedPaths)
-      return {
-        ok: false,
-        reason: `generated-output refusal: the commit for generator \`${id}\` ${bad}${
+      return refused(
+        `generated-output refusal: the commit for generator \`${id}\` ${bad}${
           stuck === null ? '' : `; removing it failed and it stays on the branch: ${stuck}`
         }`
-      }
+      )
     }
     committed = { sha, parent, generator: id, paths: changedPaths }
     pinned = sha
     input.recordEvidence(committed)
+    ended('committed', sha)
   }
   return { ok: true, committed }
 }
@@ -1280,6 +1358,8 @@ export function verifyBranchGeneratedOutputs(input: {
   runProgram?: GeneratorContext['runProgram']
   /** The moment (epoch milliseconds) the replay must end by; a program started later, or running past it, is refused. */
   deadlineMs?: number
+  /** Told how each generated commit's proof ended and how long it took. */
+  onStep?: GeneratedOutputListener
 }): VerifiedGeneratedOutputs {
   const none: VerifiedGeneratedOutputs = { exempt: new Set(), refusals: [] }
   const history = createGitHistory(input.cwd)
@@ -1317,6 +1397,7 @@ export function verifyBranchGeneratedOutputs(input: {
         : {})
     }),
     ...(input.evidence ? { evidence: input.evidence } : {}),
-    ...(input.scratchParent ? { scratchParent: input.scratchParent } : {})
+    ...(input.scratchParent ? { scratchParent: input.scratchParent } : {}),
+    ...(input.onStep ? { onStep: input.onStep } : {})
   })
 }
