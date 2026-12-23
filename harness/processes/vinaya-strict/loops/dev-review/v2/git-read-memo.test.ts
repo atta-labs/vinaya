@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
+import { worktreeCommit, worktreeStats } from '../../../executing/actions'
 import {
   beginAgentTurn,
   clearingAfterEffects,
@@ -59,6 +60,27 @@ afterEach(() => {
   for (const stop of stops.splice(0)) stop()
   // A failed case must never leave a turn in flight for the next.
   for (; runningTurns > 0; runningTurns--) endAgentTurn()
+})
+
+describe('the commit a Log line names', () => {
+  test('is the one the round statistics name, read with no diff', () => {
+    const dir = repository()
+    plainGit(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    commit(dir, 'two\n')
+    const stats = worktreeStats(dir, 0)
+    expect(stats.filesChanged).toBe(1)
+    const reads: string[] = []
+    stops.push(observeGitReads((event) => void (event.kind === 'spawn' && reads.push(event.key.split('\0')[1] ?? ''))))
+    expect(worktreeCommit(dir, 'head')).toBe(stats.head)
+    expect(reads.splice(0)).toEqual(['rev-parse'])
+    expect(worktreeCommit(dir, 'baseHead')).toBe(stats.baseHead)
+    expect(reads).toEqual(['rev-parse', 'merge-base'])
+  })
+
+  test('is unknown where git cannot say', () => {
+    const dir = fixtureDir('git-read-memo-none-')
+    expect([worktreeCommit(dir, 'head'), worktreeCommit(dir, 'baseHead')]).toEqual(['unknown', 'unknown'])
+  })
 })
 
 describe('within a driver step', () => {
