@@ -52,6 +52,14 @@
       "preload": null
     },
     {
+      "id": "mission-control-reading",
+      "owner": "@vinaya/mission-control-reading",
+      "kind": "workspace",
+      "dir": "packages/mission-control-reading",
+      "runner": "bun",
+      "preload": null
+    },
+    {
       "id": "test-selection",
       "owner": "@attalabs/test-selection",
       "kind": "workspace",
@@ -189,6 +197,7 @@
             "studio",
             "cms",
             "ui",
+            "mission-control-reading",
             "test-selection",
             "log-sdk",
             "vinaya-engine",

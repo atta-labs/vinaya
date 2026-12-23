@@ -14,6 +14,7 @@
     "@tailwindcss/postcss": "^4.0.0",
     "@vinaya/cms": "workspace:*",
     "@vinaya/mission-control": "workspace:*",
+    "@vinaya/mission-control-reading": "workspace:*",
     "@vinaya/ui": "workspace:*",
     "lucide-react": "^1.7.0",
     "next": "^16.2.1",

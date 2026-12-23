@@ -91,6 +91,7 @@
         "@vercel/analytics": "^2.0.1",
         "@vinaya/cms": "workspace:*",
         "@vinaya/mission-control": "workspace:*",
+        "@vinaya/mission-control-reading": "workspace:*",
         "@vinaya/statistics": "workspace:*",
         "@vinaya/ui": "workspace:*",
         "lucide-react": "^1.7.0",
@@ -125,6 +126,7 @@
         "@tailwindcss/postcss": "^4.0.0",
         "@vinaya/cms": "workspace:*",
         "@vinaya/mission-control": "workspace:*",
+        "@vinaya/mission-control-reading": "workspace:*",
         "@vinaya/statistics": "workspace:*",
         "@vinaya/ui": "workspace:*",
         "lucide-react": "^1.7.0",
@@ -223,6 +225,20 @@
     "packages/mission-control": {
       "name": "@vinaya/mission-control",
       "version": "0.0.1",
+      "devDependencies": {
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
+      },
+    },
+    "packages/mission-control-reading": {
+      "name": "@vinaya/mission-control-reading",
+      "version": "0.0.1",
+      "dependencies": {
+        "@attalabs/harness": "workspace:*",
+        "@attalabs/process-vinaya": "workspace:*",
+        "@attalabs/vinaya-log-sdk": "workspace:*",
+        "@vinaya/mission-control": "workspace:*",
+      },
       "devDependencies": {
         "@types/bun": "latest",
         "typescript": "^5.7.0",
@@ -795,6 +811,8 @@
     "@vinaya/cms": ["@vinaya/cms@workspace:packages/cms"],
 
     "@vinaya/mission-control": ["@vinaya/mission-control@workspace:packages/mission-control"],
+
+    "@vinaya/mission-control-reading": ["@vinaya/mission-control-reading@workspace:packages/mission-control-reading"],
 
     "@vinaya/portal": ["@vinaya/portal@workspace:apps/vinaya-portal"],
 
@@ -1498,6 +1516,8 @@
 
     "@vinaya/mission-control/@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
+    "@vinaya/mission-control-reading/@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
+
     "@vinaya/statistics/@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
     "@vitest/mocker/estree-walker": ["estree-walker@3.0.3", "", { "dependencies": { "@types/estree": "^1.0.0" } }, "sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g=="],
@@ -1537,6 +1557,8 @@
     "@attalabs/vinaya-log-sdk/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
     "@attalabs/vinaya/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
+
+    "@vinaya/mission-control-reading/@types/bun/bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
 
     "@vinaya/mission-control/@types/bun/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
@@ -1649,6 +1671,8 @@
     "@attalabs/vinaya-log-sdk/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
 
     "@attalabs/vinaya/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
+
+    "@vinaya/mission-control-reading/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
 
     "@vinaya/mission-control/@types/bun/bun-types/undici-types": ["undici-types@8.12.3", "", {}, "sha512-EXE4ydL3S76dFb27UFjNVZHTyv/TLdATj/KUe29ptdcg6qXL48J2tZ3126E5kICj5jn781OR+XlVH1N6Mz8jbA=="],
 
