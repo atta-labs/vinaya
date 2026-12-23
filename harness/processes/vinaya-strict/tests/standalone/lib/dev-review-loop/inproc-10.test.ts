@@ -826,10 +826,10 @@ describe('an agent usage limit — a stop condition with a reset, never a crash'
 
   it('both pause comments, on the pull request and on the Issue, ask for no ruling and name the continuing command', () => {
     const detail = usageLimitPauseDetail(limitAt(RATE_LIMIT_NOW_MS + HOUR_MS), RATE_LIMIT_NOW_MS)
-    const onPr = renderPauseComment(7, 'infrastructure', detail, { agent: 'codex' })
+    const onPr = renderPauseComment(7, 'infrastructure', detail, { agent: 'codex' }, 1184)
     expect(onPr).toContain('usage limit was reached')
     expect(onPr).toContain('No Principal ruling is needed')
-    expect(onPr).toContain('vinaya-dev-review-loop --resume 7 --agent codex')
+    expect(onPr).toContain('vinaya task run --issue 1184 --agent codex --runner vinaya-engine')
     const onIssue = renderNoPushStopComment(1184, 'task/issue-1184', 'infrastructure', detail, { agent: 'codex' })
     expect(onIssue).toContain('usage limit was reached')
     expect(onIssue).toContain('No Principal ruling is needed')

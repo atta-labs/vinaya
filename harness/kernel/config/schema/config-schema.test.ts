@@ -138,16 +138,29 @@ describe('the kernel configuration resolvers', () => {
     expect(resolveLogsHeaderValues(undefined, {})).toBeUndefined()
   })
 
-  test('the runner defaults to the Engine, keeps standalone selectable, and refuses an unknown name', () => {
+  test('the runner is the Engine under both its names, refuses the removed runner by name, and refuses an unknown name', () => {
     expect(resolveTaskRunner(undefined, null)).toBe('vinaya-engine')
     expect(resolveTaskRunner(undefined, {})).toBe('vinaya-engine')
-    expect(resolveTaskRunner(undefined, { runner: 'standalone' })).toBe('standalone')
-    expect(resolveTaskRunner('standalone', null)).toBe('standalone')
     expect(resolveTaskRunner(undefined, { runner: 'vinaya-engine' })).toBe('vinaya-engine')
+    expect(resolveTaskRunner('vinaya-engine', null)).toBe('vinaya-engine')
     // The Engine's name before the rename still selects the Engine, from a setting or from the flag.
     expect(resolveTaskRunner(undefined, { runner: 'atta-engine' })).toBe('vinaya-engine')
     expect(resolveTaskRunner('atta-engine', null)).toBe('vinaya-engine')
-    expect(() => resolveTaskRunner('other', null)).toThrow('runner: expected standalone or vinaya-engine')
+    // The removed runner is refused from the flag, and from a setting that reached the resolver unparsed.
+    const removed =
+      'the standalone runner was removed; delete the `runner` setting or the `--runner` flag and the task runs on the Engine'
+    expect(() => resolveTaskRunner('standalone', null)).toThrow(removed)
+    expect(() => resolveTaskRunner(undefined, { runner: 'standalone' } as never)).toThrow(removed)
+    expect(() => resolveTaskRunner('other', null)).toThrow('runner: expected vinaya-engine')
+  })
+
+  test('a `runner` setting loads under both Engine names and is refused, with the removal message, for the removed runner', () => {
+    expect(issues({ runner: 'vinaya-engine' })).toEqual([])
+    expect(issues({ runner: 'atta-engine' })).toEqual([])
+    expect(issues({ runner: 'standalone' })).toEqual([
+      'runner: the standalone runner was removed; delete the `runner` setting or the `--runner` flag and the task runs on the Engine'
+    ])
+    expect(issues({ runner: 'other' })).toEqual(["runner: expected 'vinaya-engine'"])
   })
 
   test('an unrecorded vendor selection is every vendor; a recorded empty one stays empty', () => {

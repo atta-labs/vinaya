@@ -1,7 +1,7 @@
 /**
  * `task-status.ts`'s pure outbox-reading half — `deriveLoopState`,
  * `lastRoundVerdictLines`, `readLoopPhase`, `readLastConfidence`,
- * `renderTaskStatusTable`, `resumeCommandFor` — all
+ * `renderTaskStatusTable`, `continueCommandFor` — all
  * take an explicit `root`, so these run in-process against a plain temp
  * directory rather than a subprocess with a faked `$HOME` (unlike
  * `dev-review-loop.test.ts`'s own driver-lock tests, which must use a
@@ -22,8 +22,9 @@ import { fileURLToPath } from 'node:url'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
 import { FROZEN_BRIEF_MARKER } from '../../tools/legacy-markers'
 import {
-  readAdviceTaskRunner,
-  recordTaskRunner
+  readTaskRunner,
+  recordTaskRunner,
+  taskRunnerRecordPath
 } from '@harness/workflow/loops/dev-review/run-control/task-run-engine.js'
 import {
   BRIEF_CANDIDATE_SEARCH,
@@ -48,7 +49,8 @@ import {
   readLoopPhase,
   readStartClaim,
   renderTaskStatusTable,
-  resumeCommandFor,
+  removedRunnerNote,
+  runnerReadingFor,
   type StartClaimDeps,
   type StartClaimState,
   type TaskLoopState,
@@ -2903,41 +2905,55 @@ describe('taskStatusIdentityMatches', () => {
 })
 
 describe('continueCommandFor', () => {
-  const task = { issue: 7, branch: 'task/x/1', prNumber: 70 }
+  const task = { issue: 7, branch: 'task/x/1' }
 
-  it('names the Engine run command for a task run by the Engine', () => {
-    const command = continueCommandFor('vinaya-engine', task, { agent: 'codex' })
+  it('names the Engine run command for a paused task, in its branch address form', () => {
+    const command = continueCommandFor(task, { agent: 'codex' })
     expect(command).toBe('vinaya task run x 1 --agent codex --runner vinaya-engine')
-    expect(command).not.toContain('--runner standalone')
-    expect(command).not.toContain('dev-review-loop --resume')
+    expect(command).not.toContain('standalone')
+    expect(command).not.toContain('dev-review-loop')
   })
 
-  it('keeps the standalone command for a task run by the standalone runner', () => {
-    expect(continueCommandFor('standalone', task, { agent: 'codex' })).toBe(
-      'vinaya-dev-review-loop --resume 70 --agent codex'
-    )
+  it('carries the held model and effort, and takes the --issue form for a backlog branch', () => {
+    expect(
+      continueCommandFor({ issue: 70, branch: 'task/issue-70' }, { agent: 'claude', model: 'opus', effort: 'high' })
+    ).toBe('vinaya task run --issue 70 --agent claude --model opus --effort high --runner vinaya-engine')
   })
+})
 
-  it('reads the runner from the task record, the Engine when none is recorded', () => {
-    const root = mkdtempSync(join(tmpdir(), 'vinaya-advice-runner-'))
+describe('the runner record, as status reads it', () => {
+  it('reads a task with no record, an unreadable record or an Engine record as an Engine task', () => {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-status-runner-'))
     try {
-      expect(readAdviceTaskRunner(7, root)).toBe('vinaya-engine')
-      recordTaskRunner(7, 'standalone', root)
-      expect(readAdviceTaskRunner(7, root)).toBe('standalone')
+      expect(readTaskRunner(7, root)).toBe('vinaya-engine')
       recordTaskRunner(8, 'vinaya-engine', root)
-      expect(readAdviceTaskRunner(8, root)).toBe('vinaya-engine')
+      expect(readTaskRunner(8, root)).toBe('vinaya-engine')
+      const unreadable = taskRunnerRecordPath(9, root)
+      mkdirSync(dirname(unreadable), { recursive: true })
+      writeFileSync(unreadable, '{not json')
+      expect(readTaskRunner(9, root)).toBe('vinaya-engine')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
-})
 
-describe('resumeCommandFor', () => {
-  it("renders the exact command the loop's own pause comment prints", () => {
-    expect(resumeCommandFor(517)).toBe('vinaya-dev-review-loop --resume 517')
-    expect(resumeCommandFor(682, 'codex', 'gpt-5.6-terra')).toBe(
-      'vinaya-dev-review-loop --resume 682 --agent codex --model gpt-5.6-terra'
-    )
+  it('lists a task recorded on the removed runner, saying its run cannot be continued, and leaves the record as it is', () => {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-status-removed-'))
+    try {
+      const path = taskRunnerRecordPath(11, root)
+      mkdirSync(dirname(path), { recursive: true })
+      const record = `${JSON.stringify({ schemaVersion: 1, runner: 'standalone', recordedAt: '2026-01-01T00:00:00.000Z' })}\n`
+      writeFileSync(path, record)
+      const reading = runnerReadingFor(11, root)
+      expect(reading.runner).toBe('standalone')
+      const note = removedRunnerNote({ issue: 11, runner: reading.runner })
+      expect(note).toContain('task 11')
+      expect(note).toContain('cannot be continued')
+      expect(removedRunnerNote({ issue: 12, runner: 'vinaya-engine' })).toBe('')
+      expect(readFileSync(path, 'utf8')).toBe(record)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

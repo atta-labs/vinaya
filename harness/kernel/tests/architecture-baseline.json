@@ -7,7 +7,7 @@
   "apps/cli/src/commands/new-noop-check.ts": 3,
   "apps/cli/src/commands/pr-rule.ts": 6,
   "apps/cli/src/commands/quickstart.ts": 2,
-  "apps/cli/src/commands/task-run.ts": 19,
+  "apps/cli/src/commands/task-run.ts": 13,
   "apps/cli/src/commands/task-status.ts": 7,
   "apps/cli/src/commands/task-switch.ts": 2,
   "apps/cli/src/commands/upgrade.ts": 9,

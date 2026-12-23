@@ -232,7 +232,7 @@ function fakeForge(over: Partial<ResumeDeps> = {}) {
   const deps: ResumeDeps = {
     ...liveResumeDeps,
     // Every pause here is an Engine run's own; the cross-runner refusal is the routing suite's.
-    crossRunnerRefusal: () => null,
+    removedRunnerRefusal: () => null,
     readEscalationRecord: () => forge.escalation,
     readResolution: () => forge.resolution,
     resolveEscalation: (_task, escalationId, expectedPr, decision, by, from) => {
@@ -1065,7 +1065,7 @@ describe('a run-engine --resume start ends the person span an earlier process as
       const escalationId = escalationIdFor(facts.task, facts.round, facts.head)
       const deps: ResumeDeps = {
         ...liveResumeDeps,
-        crossRunnerRefusal: () => null,
+        removedRunnerRefusal: () => null,
         liveDriver: () => null,
         infrastructureRetries: () => 0,
         taskFromPrBody: () => facts.task,

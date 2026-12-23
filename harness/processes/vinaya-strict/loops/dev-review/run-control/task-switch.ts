@@ -4,15 +4,14 @@
  * old vendor's Developer session behind. A checkpoint that is cancelled, completed, exhausted or records no agent
  * cannot be continued, so it is set aside, and the next run starts from the task's branch and pull request, which are
  * never touched. The checkpoint is moved, never deleted: its three sqlite files go together into a timestamped folder
- * of the task's run directory. The standalone runner already continues a task on a new agent by itself, so there the
- * switch changes nothing on disk.
+ * of the task's run directory. A task whose record names the removed runner is refused, and nothing is changed.
  */
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { assembleAndRenderBrief } from '@harness/workflow/tools/task-contract/brief-assembly.js'
-import type { TaskRunner } from '@harness/workflow/integration/config/compose.js'
+import { REMOVED_RUNNER } from '@harness/kernel/config/schema/config-schema.js'
 import { type AgentVendor, type DispatchEffort, isDispatchEffort } from '../dispatch/dispatch.js'
 import {
   developerBranchAndTitleFor,
@@ -31,7 +30,7 @@ import {
 } from '../standalone/dev-review-loop/pause-resume.js'
 import { runtimeDir as thisRepoRuntimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
 import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
-import { engineRunDirectory, readTaskRunner } from './task-run-engine.js'
+import { engineRunDirectory, type RecordedRunner, readTaskRunner, removedRunnerRefusalText } from './task-run-engine.js'
 import { startBackgroundRun } from './task-run-background.js'
 
 /** The checkpoint file and the write-ahead-log siblings that must travel with it. */
@@ -68,7 +67,7 @@ function addressIsRunnable(address: TaskAddress): boolean {
 
 export type SwitchTaskDeps = {
   runtimeDir: string
-  readRunner: (task: number) => TaskRunner
+  readRunner: (task: number) => RecordedRunner
   /** The pid of the live driver holding the task's lock, or null. */
   liveDriverPid: (task: number) => number | null
   /** The agent and model the newest checkpoint of the task recorded; null when the file cannot be read. */
@@ -111,7 +110,6 @@ export const DRIVER_EXIT_WAIT_MS = 30_000
 const DRIVER_EXIT_POLL_MS = 500
 
 export type SwitchTaskResult =
-  | { kind: 'standalone'; message: string }
   | { kind: 'refused'; message: string }
   | {
       kind: 'switched'
@@ -145,10 +143,10 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
       message: `vinaya task switch: task ${task}'s address (${addressWords(address)}) is not one a run accepts; nothing was changed.`
     }
   }
-  if (deps.readRunner(task) !== 'vinaya-engine') {
+  if (deps.readRunner(task) === REMOVED_RUNNER) {
     return {
-      kind: 'standalone',
-      message: `vinaya task switch: task ${task} runs on the standalone runner, which already continues a task on a new --agent by itself; nothing was changed. Run: ${run} --runner standalone`
+      kind: 'refused',
+      message: `vinaya task switch: ${removedRunnerRefusalText({ code: 'recorded_on_removed_runner', task })} Nothing was changed.`
     }
   }
   const pid = deps.liveDriverPid(task)

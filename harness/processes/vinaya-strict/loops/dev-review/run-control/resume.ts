@@ -83,7 +83,6 @@ import {
   missingEscalationNextStep,
   readDriverLock,
   readEscalationRecord,
-  noPushResumeArgv,
   noPushResumeCommandFor,
   readPauseState,
   reraiseSpentEscalation,
@@ -95,7 +94,7 @@ import {
   WrongTargetResolutionError
 } from '../standalone/dev-review-loop/pause-resume.js'
 import { runtimeDir } from '../standalone/dev-review-loop.js'
-import { engineContinuationArgv, readAdviceTaskRunner, readTaskRunner } from './task-run-engine.js'
+import { engineContinuationArgv, removedRunnerRefusal } from './task-run-engine.js'
 import { newestPublishedRound } from './task-status.js'
 import { widenSurfaceContinuationFor } from './task-run.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
@@ -104,7 +103,6 @@ import { type CommandRecord, type RecordScope, writeCommand } from '@harness/ker
 import type { TaskToolCallResult } from './handlers.js'
 import { resolveIssueForRef } from './handlers.js'
 import { readEscalationPacket } from './read.js'
-import { programInvocation } from '@harness/workflow/tools/programs.js'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
 
 function ok<T>(result: T): TaskToolCallResult<T> {
@@ -220,31 +218,20 @@ function claimIsStale(record: ResumeRecord, now: () => string): boolean {
 
 // --- default detached launcher (the existing continuation), confirmed on the driver lock ------------------
 
-/** Reuses `task_start`'s own resolvable-launcher override — this task's launch is a DIFFERENT existing command (`dev-review-loop --resume`, not `task run`), not a second launcher mechanism. */
-export const RESUME_COMMAND_ENV = 'VINAYA_TASK_RUN_COMMAND'
-
 export type { LaunchResult }
 
 /**
- * The continuation a resume launches, chosen by the runner the task's run recorded: an Engine run continues on the
- * Engine runner, through its pull request or else its checkpoint; a standalone run through the `dev-review-loop`
- * program's `--resume`, or `task run` for a pause with no pull request. `launcher`, when set, starts the
- * `dev-review-loop` program in place of this runtime, with the same argv.
+ * The continuation a resume launches: the Engine runner, through the task's pull request or else its checkpoint.
  */
-export function resumeContinuation(
-  target: { pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string; effort?: string },
-  runner: 'standalone' | 'vinaya-engine',
-  program: string,
-  launcher?: string
-): { command: string; argv: string[] } {
-  if (runner === 'vinaya-engine') return { command: 'bun', argv: engineContinuationArgv(target) }
-  if (target.pr === null)
-    return {
-      command: program,
-      argv: noPushResumeArgv(target.issue, target.branch, target.agent, target.model, 'standalone', target.effort)
-    }
-  const invocation = programInvocation('dev-review-loop', ['--resume', String(target.pr), '--agent', target.agent])
-  return { command: launcher ?? invocation.command, argv: invocation.argv }
+export function resumeContinuation(target: {
+  pr: number | null
+  agent: AgentVendor
+  issue: number
+  branch: string
+  model?: string
+  effort?: string
+}): { command: string; argv: string[] } {
+  return { command: 'bun', argv: engineContinuationArgv(target) }
 }
 
 /**
@@ -252,34 +239,25 @@ export function resumeContinuation(
  * overridable so a test can point the confirm-wait at a temporary tree;
  * `timeoutMs` likewise, so a fixture can drive a REAL continuation slower
  * than its own wait in a fraction of a second (`defaultTaskResumeDeps.launch`
- * overrides neither).
+ * overrides neither). `continuation` likewise lets a fixture stand a recording
+ * script in for the Engine program while the spawn and the wait stay real.
  */
 export function defaultResumeLaunch(
   target: { pr: number | null; agent: AgentVendor; issue: number; branch: string; model?: string; effort?: string },
   meta: { escalationId: string; caller: string },
   root: string = runtimeDir(),
-  timeoutMs: number = RESUME_CONFIRM_TIMEOUT_MS
+  timeoutMs: number = RESUME_CONFIRM_TIMEOUT_MS,
+  continuation: typeof resumeContinuation = resumeContinuation
 ): Promise<LaunchResult> {
-  const launcher = process.env[RESUME_COMMAND_ENV]?.trim() || undefined
-  const program = launcher ?? 'vinaya'
   const stderrPath = runPath(root, target.issue, {
     area: 'output',
     file: `task-resume-${meta.escalationId}.stderr.log`
   })
   ensureRunDir(dirname(stderrPath), root)
   const stderrFd = openSync(stderrPath, 'a')
-  // A pause with no pull request has no `--resume <pr>` to continue through
-  // (that entry derives its task from a pull request's body), so the
-  // continuation is `task run` — built by `noPushResumeArgv`, the SAME builder
-  // that pause's own Issue comment and `task_escalation_read`'s permitted
-  // next actions render, so the command a reader is told to run and the argv
-  // spawned here cannot diverge. Which of `task run`'s two address forms it
-  // picks matters: `--issue <n>` is the tranche-LESS backlog path and is
-  // refused outright for an Issue carrying a `vinaya/tranche:*` label, so a
-  // tranche task is addressed `task run <tranche> <n>`, read off this pause's
-  // own branch. Both forms are commands the CLI already exposes, and the
-  // agent AND model the paused run was dispatched under both travel with it.
-  const { command, argv } = resumeContinuation(target, readTaskRunner(target.issue, root), program, launcher)
+  // The Engine continues through the pull request when there is one, else the task's checkpoint; the agent, model
+  // and effort the paused run was dispatched under travel with it.
+  const { command, argv } = continuation(target)
   let child: ChildProcess
   try {
     child = launchDetached(command, argv, ['ignore', 'ignore', stderrFd])
@@ -402,6 +380,13 @@ export function createTaskResumeHandler(
     const target = `task:${issue}`
 
     const root = deps.runtimeDir()
+    // A task its record says ran on the removed runner cannot be continued: refused before anything is read or
+    // consumed, and the record is left as it is.
+    const removed = removedRunnerRefusal(issue, root)
+    if (removed !== null) {
+      emitOperationEvent(deps.record, issue, target, 'refused', 'precondition')
+      return fail(taskToolError('precondition', removed))
+    }
     // The SAME control-store-root-from-outbox-root derivation `read.ts`'s own
     // `readEscalationPacket` uses internally — never the real global default,
     // so a fixture's injected `runtimeDir` fully isolates both reads.
@@ -501,7 +486,7 @@ export function createTaskResumeHandler(
         return fail(
           taskToolError(
             'precondition',
-            `task ${issue}'s escalation '${escalationId}' already has a consumed 'resume' resolution (by ${existingResolution.authenticatedBy}, from ${existingResolution.authenticatedFrom}) — replay refused. This escalation's decision is spent for good: no later ruling reopens it. Continue the task by running \`${noPushResumeCommandFor(issue, held.branch, held.agent, held.model, readAdviceTaskRunner(issue, root), held.effort)}\` directly, and the run's next pause will carry the next decision.`
+            `task ${issue}'s escalation '${escalationId}' already has a consumed 'resume' resolution (by ${existingResolution.authenticatedBy}, from ${existingResolution.authenticatedFrom}) — replay refused. This escalation's decision is spent for good: no later ruling reopens it. Continue the task by running \`${noPushResumeCommandFor(issue, held.branch, held.agent, held.model, held.effort)}\` directly, and the run's next pause will carry the next decision.`
           )
         )
       }
@@ -731,7 +716,7 @@ export function createTaskResumeHandler(
         taskToolError(
           'infrastructure',
           escalationPr === null
-            ? `task_resume: task ${issue} did not confirm alive: ${outcome.error.message}. Its ruling was already consumed as this escalation's resolution and no later ruling reopens that escalation, so this tool cannot retry it — run \`${noPushResumeCommandFor(issue, held.branch, held.agent, held.model, readAdviceTaskRunner(issue, root), held.effort)}\` directly once the cause is fixed.`
+            ? `task_resume: task ${issue} did not confirm alive: ${outcome.error.message}. Its ruling was already consumed as this escalation's resolution and no later ruling reopens that escalation, so this tool cannot retry it — run \`${noPushResumeCommandFor(issue, held.branch, held.agent, held.model, held.effort)}\` directly once the cause is fixed.`
             : `task_resume: task ${issue} (PR ${pr}) did not confirm alive: ${outcome.error.message}`,
           outcome.error.message
         )

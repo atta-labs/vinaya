@@ -673,9 +673,13 @@ describe('describeObjectivesEdit (pure)', () => {
 })
 describe('pause comments for a GitHub rate limit', () => {
   it('both renderers say no ruling is needed and still give the resume command', () => {
-    const pr = renderPauseComment(7, 'infrastructure', rateLimitPauseDetail(2), { agent: 'claude' })
+    const pr = renderPauseComment(7, 'infrastructure', rateLimitPauseDetail(2), {
+      agent: 'claude',
+      task: 9,
+      branch: 'task/issue-9'
+    })
     expect(pr).toContain('No Principal ruling is needed')
-    expect(pr).toContain('--resume 7')
+    expect(pr).toContain('vinaya task run --issue 9 --agent claude --runner vinaya-engine')
     expect(pr).not.toContain('A Principal ruling is needed')
     const issue = renderNoPushStopComment(9, 'task/issue-9', 'infrastructure', rateLimitPauseDetail(2))
     expect(issue).toContain('No Principal ruling is needed')

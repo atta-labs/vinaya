@@ -22,7 +22,6 @@ const MOVED_OUT_OF_THE_CLI: readonly (readonly [string, string])[] = [
   ['apps/cli/src/commands/pr-verify-evidence-logic.ts', `${PROCESS}/tools/pr-report/pr-verify-evidence-logic.ts`],
   ['apps/cli/src/lib/agents-skills-emitter.ts', `${PROCESS}/integration/agents-skills-emitter.ts`],
   ['apps/cli/src/lib/artifacts.ts', `${PROCESS}/integration/artifacts.ts`],
-  ['apps/cli/src/lib/backend-rollback.ts', `${PROCESS}/loops/dev-review/run-control/backend-rollback.ts`],
   ['apps/cli/src/lib/brief-assembly.ts', `${PROCESS}/tools/task-contract/brief-assembly.ts`],
   ['apps/cli/src/lib/claude-command-emitter.ts', `${PROCESS}/integration/claude-command-emitter.ts`],
   ['apps/cli/src/lib/claude-stop-hook-emitter.ts', `${PROCESS}/integration/claude-stop-hook-emitter.ts`],
@@ -79,10 +78,10 @@ afterEach(() => {
 })
 
 describe('placement — the Vinaya process holds its run control and role dispatch, the CLI does not', () => {
-  it('lists forty moved files, each with one old and one new path', () => {
-    expect(MOVED_OUT_OF_THE_CLI.length).toBe(40)
-    expect(new Set(MOVED_OUT_OF_THE_CLI.map(([old]) => old)).size).toBe(40)
-    expect(new Set(MOVED_OUT_OF_THE_CLI.map(([, now]) => now)).size).toBe(40)
+  it('lists thirty-nine moved files, each with one old and one new path', () => {
+    expect(MOVED_OUT_OF_THE_CLI.length).toBe(39)
+    expect(new Set(MOVED_OUT_OF_THE_CLI.map(([old]) => old)).size).toBe(39)
+    expect(new Set(MOVED_OUT_OF_THE_CLI.map(([, now]) => now)).size).toBe(39)
     for (const [old, now] of MOVED_OUT_OF_THE_CLI) {
       expect(old.startsWith('apps/cli/src/'), old).toBe(true)
       expect(now.startsWith(`${PROCESS}/`), now).toBe(true)

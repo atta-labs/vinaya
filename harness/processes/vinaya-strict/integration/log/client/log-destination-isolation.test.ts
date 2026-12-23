@@ -191,7 +191,6 @@ const MOVED_TESTS = [
   'harness/processes/vinaya-strict/integration/conformance/live-matrix/role-grants-live.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/adapter-contract.test.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/adapter-contract.ts',
-  'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-backend-selection.test.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-current-loop-adapter.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-log-parity.test.ts',

@@ -1677,7 +1677,6 @@
           ],
           "tests": [
             "harness/processes/vinaya-strict/evals/suites/step-one.test.ts",
-            "harness/processes/vinaya-strict/integration/conformance/unit/dev-review-backend-selection.test.ts",
             "harness/processes/vinaya-strict/loops/dev-review/run-control/engine-runner-routing.test.ts",
             "harness/processes/vinaya-strict/tests/driver-log-narration.test.ts"
           ]

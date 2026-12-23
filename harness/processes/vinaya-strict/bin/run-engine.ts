@@ -336,7 +336,7 @@ import {
   resolveScopeBoundary,
   type VinayaConfig
 } from '../integration/config/compose'
-import { crossRunnerRefusal, recordTaskRunner } from '../loops/dev-review/run-control/task-run-engine'
+import { recordTaskRunner, removedRunnerRefusal } from '../loops/dev-review/run-control/task-run-engine'
 import {
   createDispatchCapabilityTable,
   type DispatchCapabilityTable,
@@ -5041,10 +5041,9 @@ export function configureEngineLogEnvironment(env: NodeJS.ProcessEnv = process.e
   delete env[LOG_FOLDER_ONLY_ENV]
 }
 
-/** Refuses a fresh Engine start on a task whose held pause another runner recorded, naming that runner. */
-export function refuseAnotherRunnersPause(runtimeDir: string, task: number): void {
-  if (readPauseState(runtimeDir, task) === null) return
-  const refusal = crossRunnerRefusal(task, 'vinaya-engine', runtimeDir)
+/** Refuses an Engine start on a task whose record names the removed runner: its run cannot be continued. */
+export function refuseRemovedRunnersTask(runtimeDir: string, task: number): void {
+  const refusal = removedRunnerRefusal(task, runtimeDir)
   if (refusal !== null) throw new Error(`run-engine: ${refusal}`)
 }
 
@@ -5071,7 +5070,7 @@ async function runLive(
   // The next round-test step after a ruling resume runs the tests again. It reads its own signal, because the
   // Developer turn consumes `rulings.owed`; a driver started to continue after a ruling owes the same re-run.
   const roundTestsRerun = { owed: opts.rulingsOwed === true }
-  refuseAnotherRunnersPause(runtimeDir, args.task)
+  refuseRemovedRunnersTask(runtimeDir, args.task)
   recordRunFlow(runtimeDir, args.task, loaded.flowKey)
   configureEngineLogEnvironment()
   setEngineLogIdentity(loaded, args.agent)

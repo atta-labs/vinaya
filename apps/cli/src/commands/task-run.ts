@@ -1,29 +1,17 @@
 /**
  * `vinaya task run <tranche> <n> --agent <claude|codex> [--model <model>] [--effort <level>]` — argv
  * parsing around `runTask` (`lib/task-run.js`), plus `colourLoopLine`
- * (`lib/dispatch.js`) to role-colour its two summary lines the same way
- * `dev-review-loop`'s own equivalent lines already are, and the two continuation
- * builders a paused run's summary reuses rather than duplicate — `resumeCommandFor`
- * (`lib/task-status.js`) for the `--resume <pr>` form, `noPushResumeCommandFor`
- * (`lib/dev-review-loop/pause-resume.js`) for the pre-first-push `task run`
- * form — exempt
- * (see `apps/cli/specs/surface.md`'s Exemptions table), the same
- * `sharedCommandShell` retirement target `dev-review-loop`'s own command
- * already carries. One command, from a planned Issue to a reviewed pull
- * request, exactly one developer started.
+ * (`lib/dispatch.js`) to role-colour its summary line — exempt
+ * (see `apps/cli/specs/surface.md`'s Exemptions table), the
+ * `sharedCommandShell` retirement target. One command, from a planned Issue
+ * to a reviewed pull request, exactly one developer started, on the Engine
+ * runner: the only runner a task runs on. `--runner` takes the Engine's name
+ * (`vinaya-engine`, or its earlier name `atta-engine`); the removed runner's
+ * name is refused before anything is prepared or written.
  *
- * issue-711 O4: `runTask` composes the watching driver (`runDriverLoop`,
- * `lib/dev-review-loop.js`) — a pause never ends this process any more, it
- * keeps running and watches the pull request, continuing on its own once a
- * newer Principal ruling lands (or, for `'infrastructure'`/`'stale_driver'`,
- * after a bounded backoff). `1` (below) is reached only for the one pause
- * this run can never watch: the pre-first-push escalation, which has no
- * pull request yet — still resumed by hand with the `vinaya task run` command
- * for this task's own branch (`<tranche> <n>` or `--issue <n>`; no `--resume`
- * flag on this command; `runTask` composes the loop fresh every call, it
- * carries no resume state of its own). An
- * `--resume`/`--cancel` an operator issues directly against `dev-review-loop`
- * stays a one-shot debug/direct entry, unaffected by this.
+ * The Engine posts its own pause comments, each naming the `vinaya task run`
+ * command that continues the task, and this command exits with the Engine's
+ * own exit code.
  *
  * `--widen-surface <glob,...> --reason <text>` continues a pre-pull-request
  * escalation whose Developer asked for `widen_surface`: `runTask` supersedes
@@ -35,22 +23,11 @@
  * the gate. With `--background`, the widening happens in this process before
  * the detached controller is launched, never in the controller.
  *
- * `--rollback` ends the task's in-flight Engine run and restarts it on the
- * standalone runner: `runTask` runs the terminate-and-restart procedure
- * (`lib/backend-rollback.js`), which refuses a task whose recorded runner is
- * not `vinaya-engine`.
- *
- * Exit codes: `0` publish OR a watched
- * pause's own genuine end (`'ended'` — merged, closed, or `--cancel`), `1`
- * the one un-watchable pause above, `2` a usage/argv error, `3` any other
- * failure (a refused preparation, an open-PR refusal, an internal contract
- * violation) — never sharing `1` with a genuine end, so an unattended host
- * tells "resume with the printed command" apart from "this run genuinely
- * failed" from the exit code alone. Cancellation (`SIGINT`) is Node's own
- * ambient default disposition (exit `130`) — no handler was added for it,
- * matching the boundary's exclusion of process-supervision/unattended-mode
- * work; a driver watching a pause instead ends on `--cancel`, an intentional
- * operator action rather than a signal.
+ * Exit codes: the Engine runner's own exit code once it ran, `2` a usage/argv
+ * error, `3` any failure before it ran (a refused preparation, an open-PR
+ * refusal, an Engine that cannot start, a task recorded on the removed
+ * runner). Cancellation (`SIGINT`) is Node's own ambient default disposition
+ * (exit `130`).
  */
 
 import {
@@ -64,14 +41,11 @@ import { loadConfig, loadTaskRunner, type TaskRunner } from '@harness/workflow/i
 import {
   engineStartRefusal,
   runTask,
-  type RunTaskResult,
   type RunTaskOutcome
 } from '@harness/workflow/loops/dev-review/run-control/task-run.js'
 import { startBackgroundRun } from '@harness/workflow/loops/dev-review/run-control/task-run-background.js'
-import { resumeCommandFor } from '@harness/workflow/loops/dev-review/run-control/task-status.js'
-import { noPushResumeCommandFor } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
 
-/** Any failure other than a usage/argv error or a policy `pause` — see the module doc comment's exit-code table. */
+/** Any failure before the Engine ran, other than a usage/argv error — see the module doc comment's exit-code table. */
 const TASK_RUN_FAILURE_EXIT_CODE = 3
 
 const KNOWN_FLAGS = [
@@ -84,8 +58,7 @@ const KNOWN_FLAGS = [
   '--widen-surface',
   '--reason',
   '--runner',
-  '--flow',
-  '--rollback'
+  '--flow'
 ]
 
 type ParsedFlags = {
@@ -105,7 +78,6 @@ type ParsedFlags = {
   widenSurfaceFlagPresent: boolean
   reason: string | undefined
   reasonFlagPresent: boolean
-  rollback: boolean
   unknown: string[]
 }
 
@@ -138,7 +110,6 @@ export function parseFlags(rest: string[]): ParsedFlags {
   let widenSurfaceFlagPresent = false
   let reason: string | undefined
   let reasonFlagPresent = false
-  let rollback = false
   const unknown: string[] = []
   let flow: string | undefined
   let flowFlagPresent = false
@@ -157,8 +128,6 @@ export function parseFlags(rest: string[]): ParsedFlags {
       issue = rest[++i]
     } else if (a === '--background') {
       background = true
-    } else if (a === '--rollback') {
-      rollback = true
     } else if (a === '--quiet') {
       quiet = true
     } else if (a === '--model') {
@@ -190,7 +159,6 @@ export function parseFlags(rest: string[]): ParsedFlags {
     widenSurfaceFlagPresent,
     reason,
     reasonFlagPresent,
-    rollback,
     unknown
   }
 }
@@ -225,14 +193,14 @@ export function applyQuiet(parsed: Pick<ParsedFlags, 'quiet'>): void {
 }
 
 const USAGE = [
-  `Usage: vinaya task run <tranche> <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner <standalone|vinaya-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`,
-  `   or: vinaya task run --issue <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner <standalone|vinaya-engine>] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>] [--rollback]`
+  `Usage: vinaya task run <tranche> <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner vinaya-engine] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>]`,
+  `   or: vinaya task run --issue <n> --agent ${DISPATCH_AGENTS.join(' | ')} [--background] [--quiet] [--model <model>] [--effort <low|medium|high|xhigh>] [--runner vinaya-engine] [--flow <v1|v2>] [--widen-surface <glob,...> --reason <text>]`
 ].join('\n')
 
 /**
- * `--effort <level>`: the reasoning effort every agent turn of a standalone run takes. `undefined` when the flag is
- * absent (a fresh run then takes `medium` and a continued one keeps its held effort); a refusal message for a missing
- * or unknown level. Both runners take the same levels.
+ * `--effort <level>`: the reasoning effort every agent turn of the run takes. `undefined` when the flag is absent (a
+ * fresh run then takes `medium` and a continued one keeps its held effort); a refusal message for a missing or
+ * unknown level.
  */
 export function effortForFlags(
   parsed: Pick<ParsedFlags, 'effort' | 'effortFlagPresent'>
@@ -252,33 +220,6 @@ function effortOrExit(parsed: ParsedFlags): { effort?: DispatchEffort } {
   return result
 }
 
-/**
- * `--rollback` runs the terminate-and-restart procedure in this process and always restarts on the standalone
- * runner, so it takes no `--runner`, no `--widen-surface` and no `--background`; `null` when the flags agree.
- */
-export function rollbackFlagConflict(
-  parsed: Pick<ParsedFlags, 'rollback' | 'runnerFlagPresent' | 'widenSurfaceFlagPresent' | 'background'>
-): string | null {
-  if (!parsed.rollback) return null
-  const conflicting = [
-    parsed.runnerFlagPresent ? '--runner' : null,
-    parsed.widenSurfaceFlagPresent ? '--widen-surface' : null,
-    parsed.background ? '--background' : null
-  ].filter((flag) => flag !== null)
-  return conflicting.length === 0
-    ? null
-    : `--rollback restarts on the standalone runner in this process and takes no ${conflicting.join(', ')}.`
-}
-
-function rollbackOrExit(parsed: ParsedFlags): { rollback?: true } {
-  const conflict = rollbackFlagConflict(parsed)
-  if (conflict !== null) {
-    console.error(`vinaya task run: ${conflict}\n${USAGE}`)
-    process.exit(2)
-  }
-  return parsed.rollback ? { rollback: true } : {}
-}
-
 /** `parseWidenSurface`, with a usage error reported and exited on. */
 function widenSurfaceOrExit(parsed: ParsedFlags): { widenSurface?: { globs: string[]; reason: string } } {
   const widen = parseWidenSurface(parsed)
@@ -290,38 +231,34 @@ function widenSurfaceOrExit(parsed: ParsedFlags): { widenSurface?: { globs: stri
   return { widenSurface: widen }
 }
 
-/** Rejects a missing or unknown runner before preparation or a background launch. */
+/**
+ * The runner a start runs on: always the Engine. A `--runner` with no value is a usage error; one naming the removed
+ * runner, or a `runner` setting naming it, is refused with the removal message — before preparation or a background
+ * launch, so nothing is assigned or written.
+ */
 export function runnerForFlags(parsed: Pick<ParsedFlags, 'runner' | 'runnerFlagPresent'>): TaskRunner {
   if (parsed.runnerFlagPresent && (!parsed.runner || parsed.runner.startsWith('--'))) {
-    throw new Error('--runner requires standalone or vinaya-engine')
+    throw new Error('--runner requires vinaya-engine')
   }
   return loadTaskRunner(parsed.runner)
 }
 
 /**
  * `--flow <key>` chooses the developer-review flow a run uses (v1, today's
- * default, or v2, review locally and push once). Only the Engine runner
- * runs more than one flow; the standalone loop runs v1 only, so a flow other
- * than v1 on it is refused rather than silently ignored. `undefined` when the
- * flag is absent: the process's default flow.
+ * default, or v2, review locally and push once). `undefined` when the flag is
+ * absent: the process's default flow.
  */
-export function flowForFlags(
-  parsed: Pick<ParsedFlags, 'flow' | 'flowFlagPresent'>,
-  runner: TaskRunner
-): string | undefined {
+export function flowForFlags(parsed: Pick<ParsedFlags, 'flow' | 'flowFlagPresent'>): string | undefined {
   if (!parsed.flowFlagPresent) return undefined
   if (!parsed.flow || !/^[a-z0-9][a-z0-9-]*$/.test(parsed.flow)) {
     throw new Error('--flow requires a flow key such as v1 or v2')
   }
-  if (runner !== 'vinaya-engine' && parsed.flow !== 'v1') {
-    throw new Error(`--flow ${parsed.flow} runs on the vinaya-engine runner only; the standalone runner runs v1`)
-  }
   return parsed.flow
 }
 
-function flowOrExit(parsed: ParsedFlags, runner: TaskRunner): { flow?: string } {
+function flowOrExit(parsed: ParsedFlags): { flow?: string } {
   try {
-    const flow = flowForFlags(parsed, runner)
+    const flow = flowForFlags(parsed)
     return flow ? { flow } : {}
   } catch (error) {
     console.error(`vinaya task run: ${error instanceof Error ? error.message : String(error)}`)
@@ -332,19 +269,17 @@ function flowOrExit(parsed: ParsedFlags, runner: TaskRunner): { flow?: string } 
 /**
  * The command's own Engine check, made before it prepares the run or launches a background run, so a
  * `--background` start refuses in the terminal that ran it rather than in the detached child's log. `runTask` makes
- * the same check for every start path; a `--rollback` start, which restarts on the standalone runner, makes none.
- * Null when the run may start, otherwise the refusal text `engineStartRefusal` answers.
+ * the same check for every start path. Null when the run may start, otherwise the refusal text `engineStartRefusal`
+ * answers: the missing program or Bun, and what to install.
  */
 export function engineStartRefusalForStart(
-  start: { runner: TaskRunner; flow?: string; rollback?: boolean },
   engine: { script?: string; exists?: (path: string) => boolean; findBun?: () => string | null } = {}
 ): string | null {
-  if (start.rollback || start.runner !== 'vinaya-engine') return null
-  return engineStartRefusal(start.flow, engine.script, engine.exists, engine.findBun)
+  return engineStartRefusal(engine.script, engine.exists, engine.findBun)
 }
 
-function engineStartOrExit(start: Parameters<typeof engineStartRefusalForStart>[0]): void {
-  const refusal = engineStartRefusalForStart(start)
+function engineStartOrExit(): void {
+  const refusal = engineStartRefusalForStart()
   if (refusal === null) return
   process.stderr.write(`Error: ${refusal}\n`)
   process.exit(TASK_RUN_FAILURE_EXIT_CODE)
@@ -369,97 +304,6 @@ function resolveAgentOrReport(parsed: ParsedFlags): DispatchAgent | null {
     return null
   }
   return agentRaw as DispatchAgent
-}
-
-/**
- * The continuation command `reportRunTaskResult` prints beneath a pause
- * summary. A pause held against an already-open pull request (`prNumber > 0`)
- * is continued through `dev-review-loop --resume <pr>` — `resumeCommandFor`,
- * the exact string `task status` and the pause comment already render. The one
- * pause with no pull request yet — the pre-first-push escalation, `prNumber
- * <= 0` — has nothing for `--resume` to anchor to, so its continuation is a
- * fresh `vinaya task run` against the task's OWN branch: `task run <tranche>
- * <n>` for a tranche task, `task run --issue <n>` for a backlog one. That form
- * is rendered by `noPushResumeCommandFor` — the SAME `noPushResumeArgv` builder
- * the Issue pause comment and `task-tools`' permitted-next-actions already use,
- * never a second copy that hardcodes one address form (the
- * `--issue <n>` form alone is refused for a `vinaya/tranche:*` Issue, so a
- * tranche task needs the `<tranche> <n>` form). Either way it carries the
- * `--agent`/`--model` this run was invoked with unchanged (O1), and it never
- * prints a `dev-review-loop --resume` line with an absent pull-request number
- * (`0`/`-1`), a command that could not work because that entry derives its task
- * from a pull request.
- */
-export function pauseResumeCommand(
-  result: Pick<RunTaskResult, 'prNumber' | 'task' | 'branch'>,
-  invocation: { agent: DispatchAgent; model?: string; effort?: string }
-): string {
-  if (result.prNumber > 0)
-    return resumeCommandFor(result.prNumber, invocation.agent, invocation.model, invocation.effort)
-  return noPushResumeCommandFor(
-    result.task,
-    result.branch,
-    invocation.agent,
-    invocation.model,
-    undefined,
-    invocation.effort
-  )
-}
-
-/** The publish/pause summary — shared by the tranche-keyed and `--issue` invocations, which differ only in how `result` was obtained. */
-function reportRunTaskResult(
-  result: RunTaskResult,
-  invocation: { agent: DispatchAgent; model?: string; effort?: string }
-): void {
-  // `prUrl` is `null` only when the repo genuinely could not be resolved
-  // (`lib/task-run.ts`'s own `resolvePrUrl` doc comment) — falls back to the
-  // bare `PR #<n>` form rather than printing a broken/missing URL.
-  const prRef = result.prUrl ?? `PR #${result.prNumber}`
-
-  const decision = result.finalDecision
-  if (decision.type === 'publish') {
-    process.stdout.write(
-      `${colourLoopLine(`vinaya task run: task ${result.task}, ${prRef} — published`, process.stdout)}\n`
-    )
-    return
-  }
-  if (decision.type === 'ended') {
-    // issue-711 O4: `runTask` now composes the watching driver
-    // (`runDriverLoop`) — a pause it watched through to a genuine end (the
-    // pull request merged, closed, or an operator's own `--cancel`) is a
-    // normal, successful end to this process, exit `0`, same as `publish`;
-    // never printed or exited as a `pause` (there is nothing left to
-    // resume).
-    process.stdout.write(
-      `${colourLoopLine(`vinaya task run: task ${result.task}, ${prRef} — ended (${decision.reason})`, process.stdout)}\n`
-    )
-    return
-  }
-  if (decision.type !== 'pause') {
-    // `runDriverLoop` only ever RETURNS on `publish`, `pause`, or `ended`
-    // (its own doc comment) — every other `Decision` member is an
-    // intermediate step the loop acts on internally and never hands back.
-    // Reaching this branch would mean that contract broke, which is a
-    // failure, never a pause — the same distinct failure exit the `catch`
-    // above uses, not `1`.
-    process.stderr.write(
-      `Error: vinaya task run: devReviewLoop returned an unexpected final decision type \`${decision.type}\`.\n`
-    )
-    process.exit(TASK_RUN_FAILURE_EXIT_CODE)
-  }
-
-  // O2: a paused loop's exit and summary are distinct from a published run —
-  // the exact continuation command is printed here, never left to the reader
-  // to reconstruct (the loop's own pause comment, on the PR or — for the
-  // pre-first-push pause — on the Issue, carries the same command, but this is
-  // the command's OWN summary, per the brief). `pauseResumeCommand` picks the
-  // `--resume <pr>` form or the `task run --issue <n>` form by whether a pull
-  // request actually exists.
-  process.stdout.write(
-    `${colourLoopLine(`vinaya task run: task ${result.task}, ${prRef} — paused (${decision.reason})`, process.stdout)}\n`
-  )
-  process.stdout.write(`Resume with: ${pauseResumeCommand(result, invocation)}\n`)
-  process.exit(1)
 }
 
 /**
@@ -491,15 +335,7 @@ async function runAndReport(input: Parameters<typeof runTask>[0]): Promise<void>
     process.stderr.write(`Error: ${message}\n`)
     process.exit(TASK_RUN_FAILURE_EXIT_CODE)
   }
-  if ('exitCode' in result) {
-    process.exitCode = result.exitCode
-    return
-  }
-  reportRunTaskResult(result, {
-    agent: input.agent,
-    ...(input.model ? { model: input.model } : {}),
-    ...(result.effort ? { effort: result.effort } : {})
-  })
+  process.exitCode = result.exitCode
 }
 
 /**
@@ -560,18 +396,17 @@ export async function taskRunCommand(args: string[]): Promise<void> {
     }
     const agent = resolveAgentOrReport(parsed)
     if (!agent) process.exit(2)
-    const rollback = rollbackOrExit(parsed)
     const runner = runnerOrExit(parsed)
-    const flow = flowOrExit(parsed, runner)
+    const flow = flowOrExit(parsed)
     const widen = widenSurfaceOrExit(parsed)
     const effort = effortOrExit(parsed)
-    engineStartOrExit({ runner, ...flow, ...rollback })
+    engineStartOrExit()
     applyQuiet(parsed)
     if (parsed.background) {
       await runBackgroundAndReport({ issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...effort })
       return
     }
-    await runAndReport({ issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...effort, ...rollback })
+    await runAndReport({ issue: issueN, agent, model: parsed.model, runner, ...flow, ...widen, ...effort })
     return
   }
 
@@ -597,12 +432,11 @@ export async function taskRunCommand(args: string[]): Promise<void> {
   }
   const agent = resolveAgentOrReport(parsed)
   if (!agent) process.exit(2)
-  const rollback = rollbackOrExit(parsed)
   const runner = runnerOrExit(parsed)
-  const flow = flowOrExit(parsed, runner)
+  const flow = flowOrExit(parsed)
   const widen = widenSurfaceOrExit(parsed)
   const effort = effortOrExit(parsed)
-  engineStartOrExit({ runner, ...flow, ...rollback })
+  engineStartOrExit()
   applyQuiet(parsed)
   if (parsed.background) {
     await runBackgroundAndReport({
@@ -625,13 +459,12 @@ export async function taskRunCommand(args: string[]): Promise<void> {
     runner,
     ...flow,
     ...widen,
-    ...effort,
-    ...rollback
+    ...effort
   })
 }
 
 import type { SurfaceExemption } from '@harness/workflow/tools/pr-report/surface-exemption'
 
 export const SURFACE_EXEMPTIONS: Record<string, SurfaceExemption> = {
-  'task run': { date: '2026-09-30', callsToday: 9, retiresVia: 'sharedCommandShell' }
+  'task run': { date: '2026-09-30', callsToday: 7, retiresVia: 'sharedCommandShell' }
 }

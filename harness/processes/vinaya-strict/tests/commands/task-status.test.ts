@@ -520,7 +520,7 @@ describe('vinaya task status (O1/O3 — the list form)', () => {
         '[demo] 1',
         '#601',
         '#701',
-        `running (pid ${process.pid})`,
+        `running (pid ${process.pid}) · Engine run, no checkpoint, lock pid ${process.pid}`,
         '2',
         'developing',
         '7m',
@@ -544,7 +544,7 @@ describe('vinaya task status (O1/O3 — the list form)', () => {
         '[demo] 2',
         '#602',
         '#702',
-        'paused (escalation) — needs ruling',
+        'paused (escalation) — needs ruling · Engine run, no checkpoint, no lock',
         '1',
         'paused',
         '40m',
@@ -568,7 +568,7 @@ describe('vinaya task status (O1/O3 — the list form)', () => {
         '[demo] 3',
         '#603',
         '#703',
-        'published',
+        'published · Engine run, no checkpoint, no lock',
         '1',
         'publishing (last recorded)',
         '2m',
@@ -591,7 +591,7 @@ describe('vinaya task status (O1/O3 — the list form)', () => {
         '[backlog] 604',
         '#604',
         '#704',
-        `running (pid ${process.pid})`,
+        `running (pid ${process.pid}) · Engine run, no checkpoint, lock pid ${process.pid}`,
         '3',
         'reviewing',
         '4m',
@@ -630,15 +630,47 @@ describe('vinaya task status (O1/O3 — the list form)', () => {
         'gate',
         'next'
       ],
-      ['[demo] 1', '#601', '#701', 'no driver', '—', '—', '—', '—', '—', '701aaaa', 'running', '—', '—', '—', 'start'],
-      ['[demo] 2', '#602', '#702', 'no driver', '—', '—', '—', '—', '—', '702aaaa', 'red', '—', '—', '—', 'start'],
+      [
+        '[demo] 1',
+        '#601',
+        '#701',
+        'no driver · Engine run, no checkpoint, no lock',
+        '—',
+        '—',
+        '—',
+        '—',
+        '—',
+        '701aaaa',
+        'running',
+        '—',
+        '—',
+        '—',
+        'start'
+      ],
+      [
+        '[demo] 2',
+        '#602',
+        '#702',
+        'no driver · Engine run, no checkpoint, no lock',
+        '—',
+        '—',
+        '—',
+        '—',
+        '—',
+        '702aaaa',
+        'red',
+        '—',
+        '—',
+        '—',
+        'start'
+      ],
       // A driverless run whose own head is green, gated and approved is not one
       // to restart — it is one to merge. The newer fact wins over the state.
       [
         '[demo] 3',
         '#603',
         '#703',
-        'no driver',
+        'no driver · Engine run, no checkpoint, no lock',
         '—',
         '—',
         '—',
@@ -658,7 +690,7 @@ describe('vinaya task status (O1/O3 — the list form)', () => {
         '[backlog] 604',
         '#604',
         '#704',
-        'not started',
+        'not started · Engine run, no checkpoint, no lock',
         '—',
         '—',
         '—',
@@ -702,11 +734,16 @@ describe('vinaya task status (O1/O3 — the list form)', () => {
 
     expect(tableCells(r.stdout).map((cells) => [cells[0], cells[1], cells[2], cells[3]])).toEqual([
       ['task', 'issue', 'pr', 'state'],
-      ['[demo] 1', '#601', '#701', `running (pid ${process.pid})`],
-      ['[demo] 2', '#602', '#702', 'paused (escalation) — needs ruling'],
-      ['[demo] 3', '#603', '#703', 'published'],
+      ['[demo] 1', '#601', '#701', `running (pid ${process.pid}) · Engine run, no checkpoint, lock pid ${process.pid}`],
+      ['[demo] 2', '#602', '#702', 'paused (escalation) — needs ruling · Engine run, no checkpoint, no lock'],
+      ['[demo] 3', '#603', '#703', 'published · Engine run, no checkpoint, no lock'],
       ['[demo] 4', '#606', '—', 'not started'],
-      ['[backlog] 604', '#604', '#704', `running (pid ${process.pid})`]
+      [
+        '[backlog] 604',
+        '#604',
+        '#704',
+        `running (pid ${process.pid}) · Engine run, no checkpoint, lock pid ${process.pid}`
+      ]
     ])
     expect(r.status).toBe(0)
   })
@@ -753,9 +790,13 @@ describe('vinaya task status (O1/O3 — the list form)', () => {
         security: null
       },
       pauseDisposition: null,
-      // No runner recorded: a standalone run, with no Engine run directory to read.
-      runner: 'standalone',
-      engine: null
+      // No runner recorded: an Engine run, read from its Engine run directory.
+      runner: 'vinaya-engine',
+      engine: {
+        checkpoint: false,
+        lock: { alive: true, pid: process.pid },
+        runDirectory: join(home, '.vinaya/runtime/acme-widget/engine-runs/601')
+      }
     })
     expect(parsed.data.tasks[3]).toEqual({
       tranche: 'demo',
@@ -820,7 +861,7 @@ describe('vinaya task status <tranche> <n> (O2 — the single-task form)', () =>
         '[demo] 2',
         '#602',
         '#702',
-        'paused (escalation) — needs ruling',
+        'paused (escalation) — needs ruling · Engine run, no checkpoint, no lock',
         '1',
         'paused',
         '40m',
@@ -894,7 +935,7 @@ describe('vinaya task status <tranche> <n> (O2 — the single-task form)', () =>
         '[demo] 3',
         '#603',
         '#703',
-        'published',
+        'published · Engine run, no checkpoint, no lock',
         '1',
         'publishing (last recorded)',
         '2m',

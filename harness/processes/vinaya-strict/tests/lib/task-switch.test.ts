@@ -272,13 +272,37 @@ describe('switchTask', () => {
     expect(rewritten).toEqual([])
   })
 
-  it('changes nothing on the standalone runner and says it switches by itself', async () => {
+  it('refuses a task recorded on the removed runner, naming it and changing nothing', async () => {
     seedCheckpoint(7)
-    const result = await switchTask({ task: 7, agent: 'claude' }, deps({ readRunner: () => 'standalone' }))
-    expect(result.kind).toBe('standalone')
-    expect(result.message).toContain('already continues a task on a new --agent by itself')
+    const started: unknown[] = []
+    const result = await switchTask(
+      { task: 7, agent: 'claude' },
+      deps({
+        readRunner: () => 'standalone',
+        startBackground: async (...args) => {
+          started.push(args)
+          return 'ok'
+        }
+      })
+    )
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('task 7')
+    expect(result.message).toContain('cannot be continued')
+    expect(result.message).not.toContain('--runner standalone')
     for (const name of CHECKPOINT_FILES) expect(existsSync(join(runDir(7), name))).toBe(true)
     expect(lines).toEqual([])
+    expect(started).toEqual([])
+  })
+
+  it('switches a task with no runner record as an Engine task', async () => {
+    seedCheckpoint(7)
+    const live = {
+      ...liveSwitchDeps(root, () => false),
+      logLine: () => {},
+      startBackground: async () => 'acknowledged'
+    }
+    const result = await switchTask({ task: 7, agent: 'claude' }, live)
+    expect(result.kind).toBe('switched')
   })
 
   it('logs and reports a task with no checkpoint, moving nothing', async () => {
@@ -348,14 +372,6 @@ describe('the address a switch restarts a task in', () => {
       'Started: vinaya task run some-tranche-v1 4 --agent claude --model opus --background'
     )
     expect(result.message).not.toContain('--issue')
-  })
-
-  it('names the tranche form in the standalone-runner message', async () => {
-    const result = await switchTask(
-      { task: 7, address: tranche, agent: 'codex' },
-      deps({ readRunner: () => 'standalone' })
-    )
-    expect(result.message).toContain('Run: vinaya task run some-tranche-v1 4 --agent codex --runner standalone')
   })
 
   const resolution = (labels: string[], title: string, started: unknown[]) => ({
