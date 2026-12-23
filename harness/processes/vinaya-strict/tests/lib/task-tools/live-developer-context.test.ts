@@ -1156,6 +1156,54 @@ describe('the controller generated-output control over a real repository', () =>
     }
   })
 
+  test.each([
+    ['committed', true],
+    ['uncommitted', false]
+  ])(
+    'a %s edit to the hand-written part of the corpus stays, and its digests are refreshed over it',
+    (_name, commit) => {
+      const { repo, control } = open()
+      try {
+        repo.write('loop/gone.ts', 'export const gone = 1\n')
+        const corpus = JSON.parse(repo.git('show', `HEAD:${CORPUS_REL}`))
+        const edited = { ...corpus, guarantees: ['kept'] }
+        edited.baseline.loopSurface.push({ path: 'loop/gone.ts', sha256: '0'.repeat(64) })
+        repo.write(CORPUS_REL, `${JSON.stringify(edited, null, 2)}\n`)
+        if (commit) repo.commit('Refactor(engine): change the listed files')
+        expect(control.restore?.(repo.git('rev-parse', 'HEAD').trim())).toEqual({ ok: true, restored: [] })
+        const head = commit
+          ? repo.git('rev-parse', 'HEAD').trim()
+          : repo.commit('Refactor(engine): change the listed files')
+        expect(control.produce(head)).toMatchObject({ ok: true, committed: { parent: head } })
+        const generated = repo.git('rev-parse', 'HEAD').trim()
+        const made = JSON.parse(repo.git('show', `HEAD:${CORPUS_REL}`))
+        expect(made.guarantees).toEqual(['kept'])
+        expect(made.baseline.loopSurface.map((e: { path: string }) => e.path)).toEqual([
+          FIXTURE_LOOP_FILE,
+          'loop/gone.ts'
+        ])
+        expect(made.baseline.loopSurface.some((e: { sha256: string }) => /^0+$/.test(e.sha256))).toBe(false)
+        // Hand-written content earns no exemption: the task's Surface judges the path.
+        expect([...control.verify(generated)]).toEqual([])
+        expect(control.restore?.(generated)).toEqual({ ok: true, restored: [] })
+      } finally {
+        repo.cleanup()
+      }
+    }
+  )
+
+  test('an edit that changes only digests is put back', () => {
+    const { repo, control } = open()
+    try {
+      const text = repo.git('show', `HEAD:${CORPUS_REL}`)
+      repo.write(CORPUS_REL, text.replace('0'.repeat(64), 'a'.repeat(64)))
+      const edited = repo.commit('Chore(engine): refresh the digests by hand')
+      expect(control.restore?.(edited)).toEqual({ ok: true, restored: [CORPUS_REL] })
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('a path the configuration does not declare is left alone', () => {
     const { repo, control } = open()
     try {
