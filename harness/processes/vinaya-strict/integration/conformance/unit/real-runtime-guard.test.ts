@@ -24,14 +24,17 @@ import {
   writeFileSync
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
+import { dirname, join, relative, sep } from 'node:path'
+import { spawnBudgetedAsync, spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
+  BATCHES_DIRNAME,
   DRIVER_LOG_PATH,
   driverRanSincePrefixes,
   exemptPrefixes,
   FORGE_SYNC_STATE_DIRNAME,
   isAgentHookState,
+  isBatchesFolderPath,
+  isBatchFolderPath,
   isForgeSyncState,
   isLocalCopyDeliveryState,
   isLogCacheReaderIndex,
@@ -59,7 +62,7 @@ import {
   junitRunConfig
 } from '@harness/kernel/gates/ring0-hooks/pre-push/junit-store'
 import { CLI_OPERATION_STREAM } from '@harness/kernel/log/client/cli-operation-log'
-import { PLAN_DRAFTS_DIRNAME } from '@harness/kernel/run-paths'
+import { type BatchScope, PLAN_DRAFTS_DIRNAME, runPath } from '@harness/kernel/run-paths'
 import { STATISTICS_DIRNAME } from '@harness/kernel/telemetry/statistics/store'
 import { refusalLedgerPath } from '@harness/workflow/executing/actions'
 import {
@@ -106,6 +109,9 @@ function expectOwnReport(config: string[], report: string, temp: string): void {
   expect(readFileSync(file, 'utf8')).toContain(`junit = ${JSON.stringify(report)}`)
   expect(existsSync(report)).toBe(true)
 }
+
+/** A batch's scope on a fixture repository: the run paths module names its folder from it. */
+const BATCH_SCOPE: BatchScope = { batch: 'some-tranche', repo: { owner: 'Acme', repo: 'Widgets' } }
 
 /** Taken at module load so the test's own TITLE names the leaked paths. */
 const leakedAtLoad = touchedSince(realRuntimeDir(), PROCESS_START_MS, exemptPrefixes(process.env))
@@ -298,6 +304,126 @@ describe('real runtime directory guard', () => {
   it("holds the statistics store's folder name equal to the statistics store's", () => {
     expect(STATISTICS_STORE_DIRNAME).toBe(STATISTICS_DIRNAME)
   })
+
+  it("ignores a batch's own files, also in folders born during the run, never a file above its folder or beside it", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
+    try {
+      mkdirSync(join(root, 'tasks-execution'), { recursive: true })
+      await Bun.sleep(30)
+      const since = Date.now()
+      await Bun.sleep(30)
+      // The batches folder, the owner's, the repository's and the tranche's are all born during the run.
+      const record = runPath(root, BATCH_SCOPE, { area: 'task', file: 'batch.json' })
+      const completion = runPath(root, BATCH_SCOPE, { area: 'task', file: 'completed.json' })
+      const control = runPath(root, BATCH_SCOPE, { area: 'control', file: 'batch-process.json' })
+      mkdirSync(dirname(control), { recursive: true })
+      for (const file of [record, completion, control, `${control}.move-1-staging`]) writeFileSync(file, 'x')
+      // A completed batch's folder, set aside beside the tranche's under its own name.
+      const tranche = runPath(root, BATCH_SCOPE, { area: 'task' })
+      mkdirSync(`${tranche}.completed-b1`)
+      writeFileSync(join(`${tranche}.completed-b1`, 'batch.json'), 'x')
+      expect(touchedSince(root, since, [])).toEqual([])
+      // A file above the tranche's folder, a sibling whose name only starts the same way, and a task folder stay judged.
+      const repository = dirname(tranche)
+      const owner = dirname(repository)
+      const batches = dirname(owner)
+      for (const folder of [batches, owner, repository]) writeFileSync(join(folder, 'stray'), 'y')
+      mkdirSync(join(root, `${BATCHES_DIRNAME}-old`))
+      writeFileSync(join(root, `${BATCHES_DIRNAME}-old`, 'x'), 'y')
+      writeFileSync(join(root, 'tasks-execution', 'stray'), 'y')
+      expect(touchedSince(root, since, []).sort()).toEqual(
+        [
+          relative(root, join(batches, 'stray')),
+          relative(root, join(owner, 'stray')),
+          relative(root, join(repository, 'stray')),
+          `${BATCHES_DIRNAME}-old`,
+          join(`${BATCHES_DIRNAME}-old`, 'x'),
+          join('tasks-execution', 'stray')
+        ].sort()
+      )
+      // A regular file named like the folder, directly under the runtime directory, is not the batches folder.
+      rmSync(batches, { recursive: true, force: true })
+      writeFileSync(batches, 'y')
+      expect(touchedSince(root, since, [])).toContain(BATCHES_DIRNAME)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('holds the batch folder the check accepts equal to the one the run paths module gives a batch', () => {
+    const root = join(tmpdir(), 'real-runtime-guard-unwritten')
+    const tranche = relative(root, runPath(root, BATCH_SCOPE, { area: 'task' }))
+    expect(tranche.split(sep)[0]).toBe(BATCHES_DIRNAME)
+    expect(tranche.split(sep)).toHaveLength(4)
+    expect(isBatchesFolderPath(tranche)).toBe(true)
+    for (const file of [
+      runPath(root, BATCH_SCOPE, { area: 'task', file: 'batch.json' }),
+      runPath(root, BATCH_SCOPE, { area: 'task', file: 'completed.json' }),
+      runPath(root, BATCH_SCOPE, { area: 'control', file: 'batch-process.json' })
+    ])
+      expect(isBatchFolderPath(relative(root, file))).toBe(true)
+    expect(isBatchFolderPath(join(dirname(tranche), 'stray'))).toBe(false)
+  })
+
+  // The preload's own end-of-run check, in a child test process, while a separate process writes a batch's files.
+  it("passes a test process while another process writes a batch's files, and fails one that writes above them", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'guard-home-'))
+    const work = mkdtempSync(join(tmpdir(), 'guard-probe-'))
+    const preload = join(import.meta.dir, '..', '..', 'test-preload.ts')
+    const root = join(home, '.vinaya', 'runtime', 'o-r')
+    const scope: BatchScope = { batch: 'some-tranche', repo: { owner: 'o', repo: 'r' } }
+    const ready = join(work, 'ready')
+    const go = join(work, 'go')
+    const probe = join(work, 'probe.test.ts')
+    writeFileSync(
+      probe,
+      `import { it } from 'bun:test'\nimport { existsSync, writeFileSync } from 'node:fs'\nit('waits while a batch writes', async () => {\n  writeFileSync(${JSON.stringify(ready)}, 'x')\n  const until = Date.now() + 30000\n  while (!existsSync(${JSON.stringify(go)}) && Date.now() < until) await Bun.sleep(20)\n}, 40000)\n`
+    )
+    const run = async (files: string[]) => {
+      rmSync(ready, { force: true })
+      rmSync(go, { force: true })
+      rmSync(join(root, BATCHES_DIRNAME), { recursive: true, force: true })
+      mkdirSync(join(root, 'tasks-execution'), { recursive: true })
+      // the core backdates its start by one second; the fixture tree must predate it
+      Bun.sleepSync(1100)
+      // Started, not awaited: the test process waits for `go` while the writer below runs beside it.
+      const child = spawnBudgetedAsync(['bun', 'test', '--preload', preload, probe], {
+        cwd: work,
+        env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r' }
+      })
+      try {
+        const until = Date.now() + 15_000
+        while (!existsSync(ready) && Date.now() < until) await Bun.sleep(20)
+        expect(existsSync(ready)).toBe(true)
+        // A separate process that starts and ends while the test process runs creates the folders and writes the files.
+        const script = `const { mkdirSync, writeFileSync } = require('node:fs')\nconst { dirname } = require('node:path')\nfor (const f of ${JSON.stringify(files)}) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'x') }\n`
+        const writer = spawnSyncBudgeted('bun', ['-e', script], { env: stripVinayaEnv(), encoding: 'utf8' })
+        expect(writer.status).toBe(0)
+      } finally {
+        // Releases the test process even when a step above failed, so it never outlives this test.
+        writeFileSync(go, 'x')
+      }
+      const out = await child
+      return { status: out.status, output: `${out.stdout}${out.stderr}` }
+    }
+    try {
+      const batchFiles = [
+        runPath(root, scope, { area: 'task', file: 'batch.json' }),
+        runPath(root, scope, { area: 'task', file: 'completed.json' }),
+        runPath(root, scope, { area: 'control', file: 'batch-process.json' })
+      ]
+      const passed = await run(batchFiles)
+      expect(passed.output).not.toContain('tests wrote into the real runtime directory')
+      expect(passed.status).toBe(0)
+      const above = join(dirname(runPath(root, scope, { area: 'task' })), 'stray')
+      const failed = await run([...batchFiles, above])
+      expect(failed.status).not.toBe(0)
+      expect(failed.output).toContain(`tests wrote into the real runtime directory: ${relative(root, above)}`)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
+    }
+  }, 90_000)
 
   it("ignores a forge sync's state one repository below logs, never a .forge-sync folder at another depth", async () => {
     const root = mkdtempSync(join(tmpdir(), 'real-runtime-guard-'))
