@@ -35,6 +35,19 @@ describe('pauseCauseOf', () => {
     )
   })
 
+  test("a site's own cause answers only where no typed fact names one", () => {
+    expect(pauseCauseOf({ siteCause: 'run-setup-failed' })).toBe('run-setup-failed')
+    expect(pauseCauseOf({ error: new Error('boom'), siteCause: 'evidence-not-written' })).toBe('evidence-not-written')
+    // A typed error or fact wins over the site's cause.
+    expect(
+      pauseCauseOf({ error: new Error('API rate limit already exceeded for user ID 1'), siteCause: 'ci-not-finished' })
+    ).toBe('forge-rate-limit')
+    expect(pauseCauseOf({ error: connectionFailure('connect timed out'), siteCause: 'forge-unreadable' })).toBe(
+      'forge-timeout'
+    )
+    expect(pauseCauseOf({ defaultBranchRed: true, siteCause: 'ci-setup-failed' })).toBe('ci-main-red')
+  })
+
   test('an untyped error, a non-error value and no fact name unknown', () => {
     expect(pauseCauseOf({ error: new Error('boom') })).toBe('unknown')
     expect(pauseCauseOf({ error: 'a string' })).toBe('unknown')

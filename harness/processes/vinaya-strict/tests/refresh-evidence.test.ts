@@ -81,6 +81,34 @@ describe('the Evidence refresh step on a resumed round', () => {
     expect(writes).toEqual(['h1', 'h2', 'h2'])
   })
 
+  test('a write that spent its attempts hands on evidence-not-written, with the same reason and detail as before', () => {
+    const requests: Array<{ reason: string; detail: string; cause?: string; error?: unknown }> = []
+    const task = {
+      runtimeDir: fixtureDir('refresh-evidence-cause-'),
+      issueNumber: 8,
+      branch: 'task/t/8',
+      worktreePath: '/wt',
+      remoteHead: () => 'h1',
+      handoff: { pause: (request: (typeof requests)[number]) => requests.push(request) },
+      bound: {
+        readWorktreeHead: () => 'h1',
+        findOpenPrForBranch: () => ({ number: 42, branch: 'task/t/8' }),
+        readComparisonBase: () => 'b1',
+        evidenceRetrySleep: () => {},
+        refreshPrEvidence: () => {
+          throw new Error('the forge refused the body edit')
+        }
+      }
+    } as unknown as TaskInput
+    const result = refreshEvidenceStep(task, { results: {} } as never)
+    expect(result.exitCode).toBe(1)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({ reason: 'infrastructure', cause: 'evidence-not-written' })
+    expect(requests[0]?.detail).toContain('the forge refused the body edit')
+    // No error rides along, so the retry budget this pause spends is as before.
+    expect(requests[0]).not.toHaveProperty('error')
+  })
+
   test('a red local gate or an unpushed head writes nothing', () => {
     const writes: string[] = []
     const run = stepFor(

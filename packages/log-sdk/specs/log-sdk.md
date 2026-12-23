@@ -139,7 +139,7 @@ When another process already wrote the run's started record to the run's local c
 
 ### Closed evidence lists
 
-The vocabulary module `src/contract/vocabulary.ts` holds four closed lists: `PAUSE_CAUSES`, `LOG_RULING_KINDS`, `FINDING_CATEGORIES` and `REFUSAL_REASONS`, the last keyed by the refusing check (`commit-header`, `pr-body` and `pr-body-gate`). `refusalReasonsFor(check)` returns a check's list: its own when `REFUSAL_REASONS` has one, and `other` and `unknown` alone for any other check. Every list ends in `other` (evidence, no category yet) and `unknown` (no evidence). The module imports nothing, and the schema module re-exports it, so the root entry and the contract entry export it.
+The vocabulary module `src/contract/vocabulary.ts` holds four closed lists: `PAUSE_CAUSES`, `LOG_RULING_KINDS`, `FINDING_CATEGORIES` and `REFUSAL_REASONS`, the last keyed by the refusing check (`commit-header`, `pr-body` and `pr-body-gate`). `refusalReasonsFor(check)` returns a check's list: its own when `REFUSAL_REASONS` has one, and `other` and `unknown` alone for any other check. `PAUSE_CAUSES` names the forge, CI, evidence and run-setup causes of an infrastructure pause (`forge-unreadable`, `ci-not-finished`, `ci-setup-failed`, `evidence-not-written`, `run-setup-failed`) before `other`. Every list ends in `other` (evidence, no category yet) and `unknown` (no evidence). The module imports nothing, and the schema module re-exports it, so the root entry and the contract entry export it.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export const PAUSE_CAUSES = [ -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/vocabulary.ts contains:export const LOG_RULING_KINDS = [ -->
