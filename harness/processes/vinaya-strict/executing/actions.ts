@@ -103,15 +103,18 @@ import {
   type PublishInput
 } from '../loops/dev-review/standalone/dev-review-loop/publication'
 import {
-  defaultDeps,
   defaultInstallWorktreeDependencies,
-  defaultRunSecurityScanSubprocess,
   defaultUpdatePrBody,
-  deferredEntriesForRound,
+  handoffFindings
+} from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { defaultRunSecurityScanSubprocess } from '../loops/dev-review/standalone/dev-review-loop/git-defaults'
+import { deferredEntriesForRound } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
+import {
+  defaultSleep,
   deriveVerdictPauseDetail,
   describeConfidencePauseDetail,
-  handoffFindings
-} from '../loops/dev-review/standalone/dev-review-loop'
+  gatePollLimits
+} from '../loops/dev-review/standalone/dev-review-loop/runtime-defaults'
 import { loadTrustAnchorConfig } from '../integration/config/compose'
 import { runGit } from '../loops/dev-review/v2/git-read-memo'
 import {
@@ -2878,11 +2881,10 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
 
 // --- the forge gates: mergeability, CI and the premise, in the standalone round order ---------------
 
-/** The poll budget the forge-gate steps read within: the task's own, else the standalone loop's. */
+/** The poll budget the forge-gate steps read within: the task's own, else the forge gates' own limits (`gatePollLimits`). */
 export function gatePollOf(task: TaskInput): GatePoll {
   if (task.gatePoll !== undefined) return task.gatePoll
-  const { gatePollMaxAttempts, gatePollIntervalMs, sleep } = defaultDeps()
-  return { gatePollMaxAttempts, gatePollIntervalMs, sleep }
+  return { ...gatePollLimits(), sleep: defaultSleep }
 }
 
 /** The pull request the forge gates judge; throws when none is open, since every gate step runs after one was. */

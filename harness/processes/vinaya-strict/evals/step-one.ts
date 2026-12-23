@@ -22,7 +22,7 @@ import {
   dispatchRole,
   type AgentVendor
 } from '../loops/dev-review/dispatch/dispatch'
-import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop'
+import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
 import {
   renderDeveloperDoctrineBlock,
   resolveDeveloperDoctrineText

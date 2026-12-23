@@ -4,7 +4,8 @@ import { hostname, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { CONFIG_REFERENCE } from '@harness/workflow/integration/config-reference.js'
 import { loadConfigChecked, resolveTaskRunner, type VinayaConfig } from '@harness/workflow/integration/config/compose'
-import { cancelDevReviewLoop, taskFromPrBody } from '../standalone/dev-review-loop'
+import { cancelPausedTask } from '../standalone/dev-review-loop/cancel'
+import { taskFromPrBody } from '../standalone/dev-review-loop/developer-dispatch'
 import { readDriverLock, readPauseState, writeDriverLock } from '../standalone/dev-review-loop/pause-resume'
 import { runnerReadingFor } from './task-status'
 import { runTask, type RunTaskDeps } from './task-run'
@@ -226,9 +227,9 @@ describe('a run with no recorded runner', () => {
       fetchNewestRulingOrdinal: () => world.rulingOrdinal,
       fetchIssueRulings: () => [...world.rulings],
       fetchNewestIssueRulingOrdinal: () => world.rulingOrdinal,
-      cancelDevReviewLoop: (input) =>
+      cancelPausedTask: (input) =>
         withWorldEnv(world, () =>
-          cancelDevReviewLoop(input, {
+          cancelPausedTask(input, {
             fetchPrBody: () => world.prBody,
             taskFromPrBody,
             readPauseState,

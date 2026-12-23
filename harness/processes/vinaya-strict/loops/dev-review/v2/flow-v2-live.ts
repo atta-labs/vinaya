@@ -226,7 +226,7 @@ import {
   type TestRunCache,
   truncateAgentOutput
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
-import { defaultReadDefaultBranchTip } from '../standalone/dev-review-loop'
+import { defaultReadDefaultBranchTip } from '../standalone/dev-review-loop/git-defaults'
 import {
   dependencyInputsDigestOf,
   readInstalledInputs,

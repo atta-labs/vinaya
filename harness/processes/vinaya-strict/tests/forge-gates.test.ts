@@ -8,7 +8,8 @@ import { objectivesVersion } from '../tools/task-contract/objectives'
 import type { SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
-import { defaultRebaseOntoDefaultTip, publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop'
+import { defaultRebaseOntoDefaultTip } from '../loops/dev-review/standalone/dev-review-loop/git-defaults'
+import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
 import {
   CI_PARENT_WAIT_MAX_MS,
   CI_PARENT_WAIT_POLL_MS,
@@ -19,7 +20,8 @@ import { pauseMarker, readPauseState } from '../loops/dev-review/standalone/dev-
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import { turnResultInstruction } from '../loops/dev-review/standalone/dev-review-loop/turn-result'
 import { engineLiveDevToolsContext, liveTaskInput, runEngine, type Agent, type EngineForge } from '../bin/run-engine'
-import { createActions } from '../executing/actions'
+import { createActions, gatePollOf, type TaskInput } from '../executing/actions'
+import { defaultDeps, defaultSleep } from '../loops/dev-review/standalone/dev-review-loop/runtime-defaults'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 import { keepLogLocal, SCENARIO_ENV_KEYS, testForge, useRuntimeDir } from './round-fakes'
@@ -1048,3 +1050,14 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+describe("the forge gates' poll limits", () => {
+  test('a task with no poll budget of its own polls within the limits the original loop reads', () => {
+    const poll = gatePollOf({} as TaskInput)
+    const loop = defaultDeps()
+    expect(poll.gatePollMaxAttempts).toBe(loop.gatePollMaxAttempts)
+    expect(poll.gatePollIntervalMs).toBe(loop.gatePollIntervalMs)
+    expect(poll.sleep).toBe(defaultSleep)
+    expect(poll.sleep).toBe(loop.sleep)
+  })
+})

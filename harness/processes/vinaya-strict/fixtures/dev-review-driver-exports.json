@@ -17,7 +17,7 @@
     "assertValidLoopEvent",
     "boundedPushOutput",
     "buildReexecArgs",
-    "cancelDevReviewLoop",
+    "cancelPausedTask",
     "checkTaskDispatchReadiness",
     "defaultClassifyAgainstDefaultTip",
     "defaultDeps",

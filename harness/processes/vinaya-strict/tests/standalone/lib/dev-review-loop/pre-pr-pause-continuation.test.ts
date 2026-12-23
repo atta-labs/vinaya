@@ -15,7 +15,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test'
 import {
-  cancelDevReviewLoop,
+  cancelPausedTask,
   type DriverWatchDeps,
   type LoopDeps,
   type LoopInput,
@@ -465,7 +465,7 @@ describe('a pause whose escalation has no durable record — every refusal names
 
   function cancelInProcess(world: LoopWorld, cancelPr: number) {
     return withWorldEnv(world, () =>
-      cancelDevReviewLoop(
+      cancelPausedTask(
         { cancelPr, agent: 'claude' },
         {
           fetchPrBody: () => world.prBody,

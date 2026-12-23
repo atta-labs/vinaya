@@ -2194,7 +2194,7 @@
       "sources": [
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/cancel.ts",
-          "symbol": "cancelDevReviewLoop"
+          "symbol": "cancelPausedTask"
         },
         {
           "path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts",
@@ -2380,7 +2380,7 @@
     },
     {
       "id": "INV-098",
-      "behavior": "The command builds one LoopInput and makes exactly one call into devReviewLoop or cancelDevReviewLoop, exiting non-zero on a pause.",
+      "behavior": "The command builds one LoopInput and makes exactly one call into devReviewLoop or cancelPausedTask, exiting non-zero on a pause.",
       "classification": "product-guarantee",
       "owner": "operator-control",
       "authority": "pure-policy",

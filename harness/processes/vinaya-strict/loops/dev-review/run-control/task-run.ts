@@ -44,7 +44,7 @@ import { type AgentVendor, type DispatchEffort, terminateChildWithGrace } from '
 import {
   developerBranchFor as realDeveloperBranchFor,
   findOpenPrForBranch as realFindOpenPrForBranch
-} from '../standalone/dev-review-loop.js'
+} from '../standalone/dev-review-loop/developer-dispatch.js'
 import {
   acceptedScopeResultOf,
   effortForRun,

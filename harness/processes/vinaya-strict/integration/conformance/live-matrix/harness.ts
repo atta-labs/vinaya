@@ -601,7 +601,7 @@ export function defineConformanceSuite(runtime: 'claude' | 'codex', invocation: 
           fetchIssueRulings: () => ['LGTM, cancel.'],
           fetchNewestIssueRulingOrdinal: () => 1,
           hostname: () => 'test-host',
-          cancelDevReviewLoop: async () => {
+          cancelPausedTask: async () => {
             calls += 1
             if (calls === 1) return { task: ISSUE, escalationId: ESCALATION_ID, fencedEffectKeys: [] }
             throw new ReplayedResolutionError(ISSUE, ESCALATION_ID, {

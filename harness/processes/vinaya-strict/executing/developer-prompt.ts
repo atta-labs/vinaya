@@ -7,7 +7,7 @@ import {
   renderContextPacket,
   type EvidenceEntry
 } from '../tools/task-contract/context-packet'
-import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop'
+import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
 import { renderDeveloperDoctrineBlock } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
 import { renderConflictPrompt } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
 import { commitAndPushPrompt } from '../loops/dev-review/actions/live-developer-context'

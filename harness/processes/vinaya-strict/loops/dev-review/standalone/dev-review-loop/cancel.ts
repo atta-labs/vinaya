@@ -64,7 +64,7 @@ export type CancelDeps = {
   fetchIssueRulings: typeof fetchIssueRulings
   fetchNewestIssueRulingOrdinal: typeof fetchNewestIssueRulingOrdinal
   fetchNewestIssueRulingAuthor: typeof fetchNewestIssueRulingAuthor
-  /** The open pull request on a branch — what a `--cancel <pr>` against a pause recorded before any pull request existed checks before binding the pause to it. The default reads only a pull request from this repository based on the default branch, and throws on a failed read. */
+  /** The open pull request on a branch — what a cancel naming a pull request, against a pause recorded before any pull request existed checks before binding the pause to it. The default reads only a pull request from this repository based on the default branch, and throws on a failed read. */
   findOpenPrForBranch: typeof findOpenPrForBranch
   runtimeDir: () => string
   resolveLogAppendPath: (repo: { owner: string; repo: string } | null, issue: number) => string | Promise<string>
@@ -100,11 +100,12 @@ export function defaultCancelDeps(): CancelDeps {
 }
 
 /**
- * O3: cancels a PAUSED run's own escalation — "resume or cancel only their
+ * The one function that cancels a paused task — `task_cancel` calls it. It
+ * cancels a PAUSED run's own escalation — "resume or cancel only their
  * intended run" is this function's own half of that sentence, the mirror of
- * `devReviewLoop`'s `--resume` path above. Never re-enters the round loop
+ * `task_resume`. Never re-enters the round loop
  * (a cancelled run has nothing left to continue): it authenticates the same
- * way `--resume` does (a principal-authored ruling comment on the PR — "the
+ * way `task_resume` does (a principal-authored ruling comment on the PR — "the
  * Operator cannot author a ruling," Traps to avoid), consumes the SAME
  * `resolveEscalation` single-consumption guard (so a paused escalation
  * cannot be BOTH resumed and cancelled, nor cancelled twice), requests
@@ -116,7 +117,7 @@ export function defaultCancelDeps(): CancelDeps {
  * against the now-superseded epoch is refused by `StaleEpochWriteError` the
  * instant it tries, never silently landing after cancellation.
  */
-export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<CancelDeps> = {}): Promise<CancelResult> {
+export async function cancelPausedTask(input: CancelInput, deps: Partial<CancelDeps> = {}): Promise<CancelResult> {
   // A driver runs with no
   // human watching, so it must resolve `runtimeDir` through the
   // default-branch gate rather than trusting the working tree. Marked FIRST,
@@ -134,7 +135,7 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
     const derived = d.taskFromPrBody(d.fetchPrBody(cancelPr))
     if (derived === null) {
       throw new Error(
-        `devReviewLoop --cancel: PR #${cancelPr}'s body carries no \`Closes #N\` reference — cannot derive its task.`
+        `task_cancel: PR #${cancelPr}'s body carries no \`Closes #N\` reference — cannot derive its task.`
       )
     }
     task = derived
@@ -146,12 +147,10 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
   const root = d.runtimeDir()
   let held = d.readPauseState(root, task)
   if (!held) {
-    throw new Error(
-      `devReviewLoop --cancel: no held pause state found for task ${task} (${targetLabel}) — nothing to cancel.`
-    )
+    throw new Error(`task_cancel: no held pause state found for task ${task} (${targetLabel}) — nothing to cancel.`)
   }
   // A pause recorded before any pull request existed is bound to the task's
-  // pull request opened since — the same binding `--resume` makes, under the
+  // pull request opened since — the same binding a resume makes, under the
   // same proof: the open pull request on the pause's own branch, whose body
   // closes this task.
   // A failed lookup refuses the cancel: it never reads as "no pull request is open".
@@ -161,7 +160,7 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
       openPrOnBranch = d.findOpenPrForBranch(held.branch)
     } catch (err) {
       throw new Error(
-        `devReviewLoop --cancel: could not read the open pull request on branch \`${held.branch}\`: ${err instanceof Error ? err.message : String(err)} — nothing was changed; retry the cancel.`,
+        `task_cancel: could not read the open pull request on branch \`${held.branch}\`: ${err instanceof Error ? err.message : String(err)} — nothing was changed; retry the cancel.`,
         { cause: err }
       )
     }
@@ -174,7 +173,7 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
   const targetsHeld = (bindsTo ?? held.prNumber) === cancelPr || (cancelPr === null && escalationPrOf(held) === null)
   if (!targetsHeld) {
     throw new Error(
-      `devReviewLoop --cancel: task ${task}'s held pause state names PR #${held.prNumber ?? '(none)'}, not ${targetLabel}. ${
+      `task_cancel: task ${task}'s held pause state names PR #${held.prNumber ?? '(none)'}, not ${targetLabel}. ${
         held.prNumber !== null
           ? `Cancel it with the Operator's \`task_cancel\` for PR #${held.prNumber}.`
           : openPrOnBranch
@@ -194,18 +193,18 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
   const rulings = escalationPr === null ? d.fetchIssueRulings(task) : d.fetchRulings(escalationPr)
   if (rulings.length === 0) {
     throw new Error(
-      `devReviewLoop --cancel: ${rulingLabel} carries no Principal ruling comment yet — nothing authenticates this cancel. Cancelling task ${task} needs a Principal ruling posted on ${rulingLabel} first.`
+      `task_cancel: ${rulingLabel} carries no Principal ruling comment yet — nothing authenticates this cancel. Cancelling task ${task} needs a Principal ruling posted on ${rulingLabel} first.`
     )
   }
-  // See the identical comment on the `--resume` path above.
+  // The same escalation id a resume derives for this pause.
   const escalationId = held.escalationId ?? escalationIdFor(task, held.round, held.head)
-  // The operator-typed `--agent` flag never decides on its own what gets
+  // The caller-supplied `agent` never decides on its own what gets
   // terminated, since nothing typed is checked against anything persisted.
   // The escalation record carries the agent the run was ACTUALLY
   // dispatched under (`EscalationFacts.agent`, written at pause time) — read
   // (peeked, never consumed) BEFORE `resolveEscalation` below so a mismatch
   // is refused before the resolution is ever consumed, not after: a
-  // mistyped or stale `--agent` must never leave a genuine cancel decision
+  // mistyped or stale `agent` must never leave a genuine cancel decision
   // silently recorded while still refusing to act on it. `undefined` only
   // for an escalation record written before this field existed; that legacy
   // case falls back to trusting the operator-supplied value.
@@ -213,7 +212,7 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
   const dispatchedAgent = peekedEscalation?.agent
   if (dispatchedAgent !== undefined && dispatchedAgent !== input.agent) {
     throw new Error(
-      `devReviewLoop --cancel: task ${task}'s escalation was dispatched under agent '${dispatchedAgent}', not '${input.agent}' — refusing to terminate under the wrong agent. Retry with --agent ${dispatchedAgent}.`
+      `task_cancel: task ${task}'s escalation was dispatched under agent '${dispatchedAgent}', not '${input.agent}' — refusing to terminate under the wrong agent. Cancel it under agent '${dispatchedAgent}'.`
     )
   }
   const terminateAgent: AgentVendor =
@@ -251,7 +250,7 @@ export async function cancelDevReviewLoop(input: CancelInput, deps: Partial<Canc
       // MAJOR: this used to throw a plain `Error`, so `instanceof
       // ReplayedResolutionError` downstream could never match a real
       // duplicate cancel request going through this function).
-      err.message = `devReviewLoop --cancel: ${err.message}${
+      err.message = `task_cancel: ${err.message}${
         err instanceof StaleEscalationError ? `. ${missingEscalationNextStep(held)}` : ''
       }`
       throw err

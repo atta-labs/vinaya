@@ -20,7 +20,7 @@ import {
   type ForgeComment,
   type ForgePullRequest,
   loadSandboxCases,
-  productionWholeLoopDeps,
+  productionWholeLoopPorts,
   runWholeLoopTrial,
   type TaskRunHandle,
   type TaskRunRequest,
@@ -29,7 +29,7 @@ import {
   WHOLE_LOOP_ADAPTERS,
   WHOLE_LOOP_BACKENDS,
   WHOLE_LOOP_GRADER_IDS,
-  type WholeLoopDeps,
+  type WholeLoopPorts,
   type WholeLoopForge,
   type WholeLoopOptions
 } from './whole-loop'
@@ -266,7 +266,7 @@ beforeAll(async () => {
   } as NeutralCase
 })
 
-function harness(input: { shape?: RunShape; flow?: string; loadCases?: WholeLoopDeps['loadCases'] } = {}) {
+function harness(input: { shape?: RunShape; flow?: string; loadCases?: WholeLoopPorts['loadCases'] } = {}) {
   const forge = new FakeForge(repository.bare)
   sh(repository.bare, ['update-ref', 'refs/heads/main', repository.later])
   // Each harness is a fresh forge whose Issue numbers start again, so an earlier test's trial branch goes.
@@ -276,7 +276,7 @@ function harness(input: { shape?: RunShape; flow?: string; loadCases?: WholeLoop
   const started: TaskRunRequest[] = []
   const logged: string[] = []
   const hiddenRuns: string[] = []
-  const deps: WholeLoopDeps = {
+  const deps: WholeLoopPorts = {
     forge,
     remoteUrl: (repo) => {
       if (repo !== SANDBOX) throw new Error(`no remote for ${repo}`)
@@ -638,7 +638,7 @@ describe('loaded cases target the sandbox', () => {
   })
 
   it('reads the sandbox the committed freeze record names', () =>
-    expect(productionWholeLoopDeps().freezeRecordSandbox()).toBe('atta-labs/vinaya-whole-loop-sandbox'))
+    expect(productionWholeLoopPorts().freezeRecordSandbox()).toBe('atta-labs/vinaya-whole-loop-sandbox'))
 })
 
 describe('the trial Issue body passes the Issue grammar', () => {

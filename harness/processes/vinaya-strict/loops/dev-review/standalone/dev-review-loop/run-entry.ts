@@ -595,7 +595,7 @@ export async function initializeRunEntry(c: LoopRunContext): Promise<void> {
   // value when a hook already set `'hook'` (never overwritten; see the
   // assignment's own comment) or this run is itself a child of another
   // host this process inherited. Restored unconditionally in this `finally`,
-  // the same save/restore-around-one-call discipline `cancelDevReviewLoop`
+  // the same save/restore-around-one-call discipline `cancelPausedTask`
   // already uses for `VINAYA_TASK`/`VINAYA_RUN`, so a caller that stays
   // alive past this call — a test runner, `task-tools serve`'s shared
   // process — never keeps reading `'loop'` for work this call never did.

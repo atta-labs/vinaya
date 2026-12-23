@@ -2,15 +2,15 @@
  * `vinaya dev-review-loop --task <n> --agent claude|codex`,
  * `vinaya dev-review-loop --resume <pr> --agent …`, or `vinaya
  * dev-review-loop --cancel <pr> --agent …`. A thin
- * argv-parsing shim over `devReviewLoop`/`cancelDevReviewLoop`
+ * argv-parsing shim over `devReviewLoop`/`cancelPausedTask`
  * (`../../../../harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.js`) — the real logic, including `--resume`'s and
  * `--cancel`'s held-state/ruling/escalation checks, lives there; `--task`
  * and `--resume` build the SAME `LoopInput` union into the SAME one
  * `devReviewLoop` call, and `--cancel` makes the SAME one
- * `cancelDevReviewLoop` call, so every invocation of this command still
+ * `cancelPausedTask` call, so every invocation of this command still
  * makes exactly one lib call regardless of which flag was given. Six lib
  * calls in total (`loadConfig`, `isAgentVendor`, `devReviewLoop`, `runDriverLoop`,
- * `cancelDevReviewLoop`, `printJson`), the same argv-plumbing shape
+ * `cancelPausedTask`, `printJson`), the same argv-plumbing shape
  * `dispatch`'s own command takes (`apps/cli/specs/surface.md`) — exempt
  * under the same `sharedCommandShell` retirement target, not a compliant
  * one-lib-call command.
@@ -38,7 +38,7 @@ import {
 } from '../../dispatch/dispatch.js'
 import { loadConfig } from '@harness/workflow/integration/config/compose.js'
 import { printJson } from '@harness/kernel/effects/envelope.js'
-import { cancelDevReviewLoop, devReviewLoop, type LoopInput, runDriverLoop } from '../dev-review-loop.js'
+import { cancelPausedTask, devReviewLoop, type LoopInput, runDriverLoop } from '../dev-review-loop.js'
 
 type ParsedArgs = {
   task: number | undefined
@@ -134,7 +134,7 @@ export async function devReviewLoopCommand(args: string[]): Promise<void> {
 
   // O3: `--cancel <pr>` is its own path, never a `LoopInput` variant — a
   // cancelled run never re-enters the round loop, it only authenticates,
-  // consumes, terminates, and fences (`cancelDevReviewLoop`'s own doc
+  // consumes, terminates, and fences (`cancelPausedTask`'s own doc
   // comment).
   if (parsed.cancelPr !== undefined) {
     if (agent === undefined) throw new Error('dev-review-loop cancellation requires an agent')
@@ -142,7 +142,7 @@ export async function devReviewLoopCommand(args: string[]): Promise<void> {
       process.stderr.write('vinaya dev-review-loop: --cancel <pr> requires a positive integer PR number\n')
       process.exit(1)
     }
-    const result = await cancelDevReviewLoop({ cancelPr: parsed.cancelPr, agent })
+    const result = await cancelPausedTask({ cancelPr: parsed.cancelPr, agent })
     if (parsed.json) {
       printJson(result)
     } else {

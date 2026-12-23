@@ -66,7 +66,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '@attalabs/vinaya-engine'
 import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop'
+import { failedCheckLogsOnHead } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
 import { gitObjectReader, prepareSources } from '@harness/kernel/tools/source-provider'
 import {
   manifestDigest,

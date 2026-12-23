@@ -37,7 +37,7 @@ import {
 } from '@harness/kernel/tools/catalog/task-tools'
 import { findTrancheSlug } from '@harness/workflow/tools/task-contract/forge/labels'
 import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge/list-tasks'
-import { runtimeDir } from '../standalone/dev-review-loop.js'
+import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
 import {
   gatherTaskStatusList,
   taskStatusIdentityMatches,
