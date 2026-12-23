@@ -77,6 +77,7 @@ interface Invariant {
   owner: string
   authority: string
   scenarios: string[]
+  retired?: { classification: string; scope: string; reason: string }
 }
 
 interface Register {
@@ -509,6 +510,9 @@ describe('architecture exit gate (Engine: the same corpus, real Flow and actions
 // --- O3: every product guarantee is fully represented ---------------------------
 
 const guarantees = register.invariants.filter((i) => GUARANTEE_CLASSES.includes(i.classification))
+// An entry retired from the guarantees keeps its place in the corpus's guarantee map: the corpus is generated output,
+// and its map still names the node that owned the entry.
+const retired = register.invariants.filter((i) => i.retired !== undefined)
 const nodeById = new Map(NODE_CONTRACTS.map((n) => [n.id, n]))
 const nodeOfGuarantee = new Map(corpus.guarantees.map((g) => [g.id, g.node]))
 
@@ -558,8 +562,8 @@ function guaranteeGaps(g: Invariant): string[] {
 }
 
 describe('architecture exit gate (O3: no product guarantee lacks an owner, representation, failure behavior or oracle)', () => {
-  it('the guarantee map names exactly the register guarantees, each bound to a real node contract', () => {
-    expect(corpus.guarantees.map((g) => g.id).sort()).toEqual(guarantees.map((g) => g.id).sort())
+  it('the guarantee map names exactly the register guarantees and its retired entries, each bound to a real node contract', () => {
+    expect(corpus.guarantees.map((g) => g.id).sort()).toEqual([...guarantees, ...retired].map((g) => g.id).sort())
     expect(corpus.guarantees.filter((g) => !nodeById.has(g.node)).map((g) => g.id)).toEqual([])
   })
 

@@ -188,6 +188,11 @@ new source, which the register already limited to that loop. The architecture
 test fails when a retired entry is still a product guarantee or gives no
 reason.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts contains:const retired = register.invariants.filter((i) => i.retired !== undefined) -->
+The scenario corpus is generated output, so its guarantee map keeps a retired
+entry beside the node that owned it; the exit gate accepts exactly the
+register's guarantees and its retired entries there.
+
 ## Control state versus telemetry
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts contains:export function recoverLoopState( -->

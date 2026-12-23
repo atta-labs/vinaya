@@ -2,16 +2,17 @@ import { describe, expect, it } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import corpus from '@harness/workflow/fixtures/dev-review-engine-scenarios.json'
+import stated from '@harness/workflow/fixtures/dev-review-engine-log-records.json'
 import type { LogSinkDeps, ResolvedLogDestination } from '@harness/kernel/log/log-sink.js'
 import { RUNTIME_DIR_ENV_KEY } from '@harness/kernel/run-paths.js'
 import { type CorpusSink, storedEngineScenario } from '@harness/workflow/tests/engine-corpus-store.js'
 
 /**
- * The Engine's Log records for every corpus scenario, checked against the records the corpus states for it.
+ * The Engine's Log records for every corpus scenario, checked against the records stated for it.
  *
  * Each scenario runs on the Engine with each agent through a sink that records to the scenario's own Log folder. Its
  * records — the events and the spans the run wrote — are read from that folder, each reduced to its name and its
- * fields, and compared with the scenario's `log` list in the corpus. A field whose value names this run (an id, a
+ * fields, and compared with the scenario's list in `dev-review-engine-log-records.json`. A field whose value names this run (an id, a
  * sequence number, a commit, a time, the process's own version) is compared for presence only; a commit sha and the
  * agent's name inside a value are masked, so both agents must record the same list.
  */
@@ -74,7 +75,7 @@ function masked(value: unknown): unknown {
   return value.replace(/\b[0-9a-f]{40}\b/g, '<sha>').replace(/\b(claude|codex)\b/g, '<agent>')
 }
 
-/** One record as the corpus states it: its kind and name, then each field as `key=value`, sorted by key. */
+/** One record in its stated form: its kind and name, then each field as `key=value`, sorted by key. */
 function statedForm(kind: 'event' | 'span', record: RunRecord): string {
   const fields = (record.attributes ?? [])
     .map(({ key, value }) => [key, IDENTITY.has(key) ? '<present>' : JSON.stringify(masked(plain(value)))] as const)
@@ -111,7 +112,7 @@ function recordsUnder(logsRoot: string): string[] {
   return [...events.map((e) => statedForm('event', e)), ...spans.map((s) => statedForm('span', s))].sort()
 }
 
-/** Every record the run wrote that the corpus does not state, and every stated record it did not write. */
+/** Every record the run wrote that is not stated, and every stated record it did not write. */
 function recordDifferences(stated: readonly string[], recorded: readonly string[]): string[] {
   const remaining = [...recorded]
   const out: string[] = []
@@ -124,14 +125,17 @@ function recordDifferences(stated: readonly string[], recorded: readonly string[
   return out
 }
 
-const scenarios = corpus.scenarios as Array<{ id: string; log?: string[] }>
+const scenarios = corpus.scenarios as Array<{ id: string }>
+const statedLog = stated.scenarios as Record<string, string[] | undefined>
+const logOf = (id: string): string[] => statedLog[id] ?? []
 
 describe('the Engine Log records of every corpus scenario', () => {
-  it('the corpus states the records of every scenario', () => {
-    expect(scenarios.filter((scenario) => (scenario.log ?? []).length === 0).map((scenario) => scenario.id)).toEqual([])
+  it('states the records of every corpus scenario, and of no other', () => {
+    expect(scenarios.filter((scenario) => logOf(scenario.id).length === 0).map((scenario) => scenario.id)).toEqual([])
+    expect(Object.keys(statedLog).sort()).toEqual(scenarios.map((scenario) => scenario.id).sort())
   })
 
-  it('records each scenario with each agent exactly as the corpus states it', async () => {
+  it('records each scenario with each agent exactly as stated', async () => {
     const all: string[] = []
     for (const scenario of scenarios) {
       for (const agent of AGENTS) {
@@ -142,7 +146,7 @@ describe('the Engine Log records of every corpus scenario', () => {
             recorded = recordsUnder(join(run.runtimeDir, 'logs'))
           }
         })
-        for (const d of recordDifferences(scenario.log ?? [], recorded)) all.push(`${scenario.id} (${agent}) ${d}`)
+        for (const d of recordDifferences(logOf(scenario.id), recorded)) all.push(`${scenario.id} (${agent}) ${d}`)
       }
     }
     expect(all).toEqual([])

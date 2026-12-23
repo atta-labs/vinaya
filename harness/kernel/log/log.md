@@ -24,7 +24,7 @@ loop, so its events reach whatever destination the config names, a server
 included. Its records are stated per scenario: the conformance check
 (`dev-review-log-parity.test.ts`) runs every corpus scenario on the Engine with
 each agent into a recording sink and compares the events and spans the run
-wrote with the scenario's `log` list in the corpus, field for field, apart from
+wrote with the scenario's list in `dev-review-engine-log-records.json`, field for field, apart from
 the run identity fields it names, which it compares for presence only.
 The runner clears any folder-only restriction from its subprocess
 environment, so CLI checks and their children resolve the configured
