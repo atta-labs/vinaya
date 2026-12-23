@@ -71,3 +71,10 @@ Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects
 The result states `runsRead`, `runsKept`, the earliest and latest start of the kept runs and, per evidence field, how many kept runs lack it (`unknown`). A field counts as lacking when the summary's figure is unknown or the optional field is absent; it is never filled in from another field.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export type FindingsCoverage = { -->
+
+## The newest decision
+
+`vinaya findings` also shows, beside a finding that has stored council proposals (`harness/processes/vinaya-strict/tools/council/council.md`), the id and the decision of the newest of them, in its text and in the `newestProposal` field of its `--json` document. A decision never changes a finding and never hides one: a finding whose proposal was dismissed is listed like any other, and `computeFindings` never reads a proposal.
+
+<!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:newestProposal -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export function computeFindings( -->

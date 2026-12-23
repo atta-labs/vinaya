@@ -47,6 +47,16 @@
  * store, into a `.forge-sync` folder one repository below `logs`, or one of the two launch files as a regular file is
  * not detected, and neither is a test that creates a launch folder holding one, when nothing else it wrote lies beneath.
  *
+ * A batch's own folder, `batches/<owner>/<repository>/<tranche>/`, is exempt by path, whatever runs: a batch on the host
+ * writes its record, its completion and its control files there while tests run, and it may be running, start or end
+ * during the run, so the rule never asks whether a batch process is alive. Every folder and file beneath it is
+ * accepted, and a folder born during the run is not reported when it is `batches` or lies beneath it, since a batch
+ * creates its own folder and the folders above it on a host that had none; the walk still enters each such folder. A
+ * file directly in `batches`, `batches/<owner>` or `batches/<owner>/<repository>`, a regular file named `batches`,
+ * and a sibling whose name only starts the same way (`batches-old`) are judged like any path. The precise blind spot:
+ * a test that itself writes inside a batch's folder is not detected, and neither is a test that creates `batches` or
+ * any folder beneath it, at any depth, when nothing else it wrote lies beneath.
+ *
  * A file inside a task's folder (`engine-runs/<task>/…` or `tasks-execution/<task>/…`, `<task>` one segment) is judged
  * by its mtime alone, not its ctime: the task sweep unlocks and removes a finished task's folder while tests run, which
  * moves a file's ctime but never its mtime. A file there whose mtime moved is still flagged, and a file anywhere else
@@ -238,6 +248,46 @@ export const STATISTICS_STORE_DIRNAME = 'statistics'
  */
 export function isStatisticsStorePath(rel: string): boolean {
   return rel.split(sep)[0] === STATISTICS_STORE_DIRNAME
+}
+
+/**
+ * The folder, directly under the runtime directory, that holds each batch's own folder,
+ * `batches/<owner>/<repository>/<tranche>/`. A literal, not an import, as the plan drafts folder's is; the guard's test
+ * holds it equal to the folder the run paths module gives a batch.
+ */
+export const BATCHES_DIRNAME = 'batches'
+
+/** Whether `segment` is one real path segment: neither empty nor `.` nor `..`. */
+function isOneSegment(segment: string | undefined): boolean {
+  return segment !== undefined && segment !== '' && segment !== '.' && segment !== '..'
+}
+
+/**
+ * Whether `rel` is a folder or file inside a batch's own folder, `batches/<owner>/<repository>/<tranche>/…`, with
+ * `<owner>`, `<repository>` and `<tranche>` each exactly one segment. A batch on the host writes its record, its
+ * completion and its control files there while any test run is in progress, whether it started before the run, starts
+ * during it or ends during it, so their time says nothing about this run's tests. Decided by the path alone, never by
+ * whether a batch process is alive. A file directly in `batches`, `batches/<owner>` or `batches/<owner>/<repository>`
+ * is written by no batch and stays judged.
+ */
+export function isBatchFolderPath(rel: string): boolean {
+  const parts = rel.split(sep)
+  return (
+    parts.length >= 5 &&
+    parts[0] === BATCHES_DIRNAME &&
+    isOneSegment(parts[1]) &&
+    isOneSegment(parts[2]) &&
+    isOneSegment(parts[3])
+  )
+}
+
+/**
+ * Whether `rel` is the batches folder or a folder beneath it, by path: a batch creates its own folder and the folders
+ * above it on a host that had none, so such a folder born during the run is not reported by itself. The walk still
+ * enters it, and every file beneath is judged on its own path.
+ */
+export function isBatchesFolderPath(rel: string): boolean {
+  return rel.split(sep)[0] === BATCHES_DIRNAME
 }
 
 /**
@@ -511,7 +561,8 @@ export function touchedSince(
           !isAgentHookState(rel) &&
           !isPlanDraftsPath(rel) &&
           !isForgeSyncState(rel) &&
-          !isStatisticsStorePath(rel)
+          !isStatisticsStorePath(rel) &&
+          !isBatchesFolderPath(rel)
         )
           touched.push(rel)
         walk(full)
@@ -529,6 +580,8 @@ export function touchedSince(
       } else if (st.isFile() && rel.includes(sep) && isStatisticsStorePath(rel)) {
         // A stats run's store, not this run's: see `isStatisticsStorePath`. A file named like the folder, directly
         // under the runtime directory, is not the store and stays judged.
+      } else if (st.isFile() && isBatchFolderPath(rel)) {
+        // A batch's own record, completion or control file, not this run's: see `isBatchFolderPath`.
       } else if (st.isFile() && isForgeSyncState(rel)) {
         // A forge sync's state, not this run's: see `isForgeSyncState`.
       } else if (st.isFile() && isTaskLaunchFile(rel)) {

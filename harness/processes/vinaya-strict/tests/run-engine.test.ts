@@ -191,6 +191,7 @@ import {
   retryingForge,
   remoteHeadOf,
   liveForge,
+  liveLateEscalation,
   type EngineForge,
   liveDeveloperFacts,
   liveRecovery,
@@ -1572,6 +1573,89 @@ describe('a replacement child returns to the pause its predecessor held', () => 
     expect(spawns(run.calls)).toEqual([])
     expect(readPauseState(first.runtimeDir, 7)?.escalationId).toBe('esc-held')
   })
+
+  for (const agent of ['claude', 'codex'] as const)
+    test(`a run whose version reads failed at the pause writes the record when the host answers, and continues on the ruling on ${agent}`, async () => {
+      const first = await heldWorld(agent)
+      const recorded = readPauseState(first.runtimeDir, 7)!
+      // The version reads failed at the pause, so it was held with no escalation record.
+      writePauseState(first.runtimeDir, {
+        ...recorded,
+        escalationId: undefined,
+        pausedAt: '2026-12-22T10:00:00.000Z',
+        acceptedResult: {
+          status: 'needs_ruling',
+          task: 7,
+          round: 2,
+          head: 'abc',
+          question: 'q',
+          decisions: ['stop_task'],
+          summary: 's'
+        }
+      })
+      const store = defaultControlStoreDeps(() => first.runtimeDir)
+      const claims: string[] = []
+      let outage = true
+      let polls = 0
+      const run = replacement(first.runtimeDir, agent)
+      run.options.lifecycle = {
+        ...run.options.lifecycle,
+        watch: {
+          deps: {
+            ...liveResumeDeps,
+            readEscalationRecord: (task, id) => readEscalationRecord(task, id, store),
+            readResolution: (task, id) => readResolutionRecord(task, id, store),
+            resolveEscalation: (_task, escalationId, _pr, decision, by, from) => {
+              claims.push(`${escalationId}:${from}`)
+              return {
+                escalation: {} as never,
+                resolution: { decision, authenticatedBy: by, authenticatedFrom: from } as never,
+                epoch: 1
+              }
+            },
+            fetchPrState: () => 'OPEN',
+            fetchNewestRulingAuthor: () => 'principal-1',
+            fetchRulingOrdinalsAround: () => {
+              if (outage) throw new Error('gh: Service Unavailable (HTTP 503)')
+              // A ruling was posted before the record could be written: it is newer than the pause.
+              return { atPause: 0, newest: 1 }
+            }
+          },
+          lateEscalation: liveLateEscalation({
+            runtimeDir: first.runtimeDir,
+            loopId: 'late-run',
+            agent,
+            inputVersions: () => ({
+              briefHash: 'brief-now',
+              objectivesVersion: 'objectives-now',
+              rulingOrdinal: 99,
+              policyDigest: 'policy-now'
+            }),
+            store
+          }),
+          pollMs: 1,
+          now: () => 0,
+          sleep: async () => {
+            polls += 1
+            expect(spawns(run.calls)).toEqual([])
+            if (polls === 2) outage = false
+          }
+        }
+      }
+      expect((await runEngine(run.options)).exitCode).toBe(0)
+      const held = readPauseState(first.runtimeDir, 7)
+      const id = held?.escalationId
+      if (!id) throw new Error('the watch stored no escalation id in the held pause')
+      expect(held?.acceptedResult?.escalationId).toBe(id)
+      expect(claims).toEqual([`${id}:410-1`])
+      expect(readEscalationRecord(7, id, store)).toMatchObject({
+        pr: 410,
+        briefHash: 'brief-now',
+        objectivesVersion: 'objectives-now',
+        // The ordinal of the rulings at or before the pause, never the one the version read answered.
+        rulingOrdinal: 0
+      })
+    })
 
   test('an unreadable or mismatched pause record is refused with no turn and is left untouched', async () => {
     const first = await heldWorld('claude')
@@ -4222,6 +4306,8 @@ describe('the Developer refusal ledger stores each refusal reason', () => {
       round: 2,
       check: 'pr-body',
       disposition: 'same_attempt',
+      // The error class is kept, so a code host outage is told from a rate limit when a blocked turn is routed.
+      errorClass: 'policy_refusal',
       reason: 'bare-digits'
     })
     const noReason = refusalReceiptOf(

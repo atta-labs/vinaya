@@ -6,7 +6,9 @@ import { type FindingsDeps, runFindings, thresholdsOf } from '../src/commands/fi
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
 import { type CheckJudged, known, type RunSummary, unknown } from '@harness/kernel/telemetry/statistics/summary'
-import { DEFAULT_THRESHOLDS } from '@harness/kernel/telemetry/findings/findings'
+import { DEFAULT_THRESHOLDS, type Finding, type FindingsCoverage } from '@harness/kernel/telemetry/findings/findings'
+import { newestProposals } from '@harness/workflow/integration/council-command'
+import { decideProposal, storeProposal } from '@harness/workflow/tools/council/store'
 import type { StatsPlace } from '@harness/kernel/telemetry/statistics-live'
 
 const root = mkdtempSync(join(tmpdir(), 'findings-command-'))
@@ -97,6 +99,7 @@ async function harness(
   const err: string[] = []
   const deps: FindingsDeps = {
     place: async () => place,
+    newestProposals,
     config: options.config ?? (() => ({ minRuns: 2, count: 2 })),
     env: options.env ?? { READ_TOKEN: 'secret-token' },
     fetch: async (input, init) => {
@@ -207,6 +210,83 @@ describe('vinaya findings', () => {
       expect(h.err.join('')).toContain('usage: vinaya findings')
       expect(h.out).toEqual([])
     }
+  })
+})
+
+describe('the newest council decision beside a finding', () => {
+  const stored = (runtimeDir: string, finding: Finding, at: string) =>
+    storeProposal(
+      runtimeDir,
+      {
+        finding,
+        coverage: {} as FindingsCoverage,
+        runs: { behind: 1, read: [], unreadable: [] },
+        established: false,
+        cause: null,
+        kind: null,
+        change: null,
+        expectedEffect: null,
+        missingEvidence: 'more',
+        against: [],
+        citations: [],
+        agent: 'codex',
+        model: null,
+        commit: 'c',
+        date: at
+      },
+      new Date(at)
+    )
+
+  async function shown(h: Harness, runtimeDir: string) {
+    h.deps.runtimeDir = async () => runtimeDir
+    expect(await runFindings(['--json'], h.deps)).toBe(0)
+    const parsed = JSON.parse(h.out.join('')) as {
+      findings: (Finding & { newestProposal?: { id: string; decision: string } })[]
+    }
+    return parsed.findings
+  }
+
+  test('a finding with two proposals shows the newest one, in text and in JSON, and a dismissed one is still listed', async () => {
+    const h = await harness([refused('a'), refused('b'), run('c')])
+    const [finding] = (await shown(h, join(h.base, 'runtime'))) as Finding[]
+    const runtimeDir = join(h.base, 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    const older = stored(runtimeDir, finding as Finding, '2026-12-01T00:00:00.000Z')
+    const newer = stored(runtimeDir, finding as Finding, '2026-12-02T00:00:00.000Z')
+    decideProposal(runtimeDir, older.id, { decision: 'accepted', name: 'Ada', reason: 'ok', date: 'd' })
+    decideProposal(runtimeDir, newer.id, { decision: 'dismissed', name: 'Ada', reason: 'no', date: 'd' })
+
+    const again = await harness([refused('a'), refused('b'), run('c')])
+    const withJson = await shown(again, runtimeDir)
+    expect(withJson).toHaveLength(1)
+    expect(withJson[0]?.newestProposal).toEqual({ id: newer.id, decision: 'dismissed' })
+
+    const text = await harness([refused('a'), refused('b'), run('c')])
+    text.deps.runtimeDir = async () => runtimeDir
+    expect(await runFindings([], text.deps)).toBe(0)
+    expect(text.out.join('')).toContain(`council: ${newer.id} dismissed`)
+    expect(text.out.join('')).toContain('check-refusal')
+  })
+
+  test('a finding with no proposal prints as before, with no council line and no extra field', async () => {
+    const plain = await harness([refused('a'), refused('b'), run('c')])
+    const emptyRuntime = join(plain.base, 'runtime')
+    const findings = await shown(plain, emptyRuntime)
+    expect(findings[0]).toBeDefined()
+    expect('newestProposal' in (findings[0] as object)).toBe(false)
+    const text = await harness([refused('a'), refused('b'), run('c')])
+    text.deps.runtimeDir = async () => emptyRuntime
+    expect(await runFindings([], text.deps)).toBe(0)
+    expect(text.out.join('')).not.toContain('council:')
+  })
+
+  test('a proposal of another finding is not shown beside this one', async () => {
+    const h = await harness([refused('a'), refused('b'), run('c')])
+    const runtimeDir = join(h.base, 'runtime')
+    mkdirSync(runtimeDir, { recursive: true })
+    stored(runtimeDir, { kind: 'check-refusal', key: 'other' } as Finding, '2026-12-01T00:00:00.000Z')
+    const findings = await shown(h, runtimeDir)
+    expect(findings[0]?.newestProposal).toBeUndefined()
   })
 })
 

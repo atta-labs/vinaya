@@ -1083,6 +1083,15 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
       'Read from the working tree by the command, which only reads and never writes the configuration.'
     ],
     example: `{ "findings": { "minRuns": 10, "count": 5, "rounds": 6, "minutes": 180 } }`
+  },
+  {
+    key: 'council',
+    type: 'object (optional)',
+    semantics: [
+      'The `council` key sets how many runs one `vinaya council investigate` reads. `maxRuns` is the most runs, newest first, whose Log records one investigation hands to the agent; it must be a positive whole number (20 when absent). Zero, a fraction, a negative number or text is refused when the configuration loads, naming the field.',
+      'Read from the working tree by the command, which only reads and never writes the configuration.'
+    ],
+    example: `{ "council": { "maxRuns": 10 } }`
   }
 ] as const
 

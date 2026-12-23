@@ -1207,6 +1207,55 @@ describe('a refused push and the code host rate limit', () => {
     expect(error).toMatchObject({ retryDisposition: 'same_attempt', effectState: 'not_committed' })
     expect(error?.fix).toBe('Fix what the pre-push hook refused, then call publish_changes again.')
   })
+
+  const outageRefusal = async (push: { refusal: string; hook: boolean; outage?: boolean }) => {
+    const world = makeWorld()
+    world.pushResults.push({ ok: false, ...push })
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const refused = await createLiveDeveloperContext(paramsFor(world, state)).publishChanges(HEADER)
+    expect(refused.ok).toBe(false)
+    return refused.ok ? null : refused.error
+  }
+
+  test('a hook refusal marked as the code host outage waits for the host and counts as no refusal', async () => {
+    const error = await outageRefusal({ refusal: '✗ check-coherence: fail', hook: true, outage: true })
+    expect(error).toMatchObject({
+      errorClass: 'dependency_unavailable',
+      retryDisposition: 'after_reset',
+      effectState: 'not_committed',
+      check: 'pre-push-hook'
+    })
+    expect(error?.fix).toContain('tooling_unavailable')
+  })
+
+  test('a hook refusal not marked as an outage is an ordinary refusal', async () => {
+    const error = await outageRefusal({ refusal: '✗ check-coherence: fail', hook: true })
+    expect(error).toMatchObject({ errorClass: 'policy_refusal', retryDisposition: 'same_attempt' })
+  })
+
+  test('a marked refusal that also carries the rate-limit wording keeps its rate-limit answer', async () => {
+    const error = await outageRefusal({
+      refusal: 'GraphQL: API rate limit exceeded for user ID 1234567.',
+      hook: true,
+      outage: true
+    })
+    expect(error).toMatchObject({ errorClass: 'policy_refusal', retryDisposition: 'after_reset' })
+    expect(error?.fix).toContain('rate limit to reset')
+  })
+
+  test('a push that could not reach the remote waits, with the effect state uncertain', async () => {
+    const error = await outageRefusal({
+      refusal:
+        "git exit 128: fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 503",
+      hook: false
+    })
+    expect(error).toMatchObject({
+      errorClass: 'dependency_unavailable',
+      retryDisposition: 'after_reset',
+      effectState: 'uncertain'
+    })
+  })
 })
 
 describe('a refused push', () => {

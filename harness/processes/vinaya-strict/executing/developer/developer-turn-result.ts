@@ -435,6 +435,8 @@ export type RefusalReceipt = {
   reason?: string
   /** The review round the Developer was in when the outcome was observed. */
   round?: number
+  /** The refusal's error class, which tells a code host outage (`dependency_unavailable`) from a rate limit. */
+  errorClass?: string
 }
 
 /** The retry disposition of a refusal the code host's rate limit caused; it waits for the reset. */
@@ -452,6 +454,28 @@ export function newestRoundRefusalWaitsForReset(receipts: readonly RefusalReceip
 
 /** The rate-limit refusals one review round takes before its blocker claim stops routing to the self-resuming wait. */
 export const MAX_RATE_LIMIT_WAITS_PER_ROUND = 20
+
+/** The error class of a refusal the code host's outage caused: it waits for the host and is told apart from a rate limit. */
+export const OUTAGE_ERROR_CLASS = 'dependency_unavailable'
+
+/** Whether the round's newest refusal is one a code host outage caused, within the round's wait bound. */
+export function newestRoundRefusalIsOutage(receipts: readonly RefusalReceipt[], round: number): boolean {
+  if (!newestRoundRefusalWaitsForReset(receipts, round)) return false
+  const newest = receipts.filter((r) => r.round === round && r.kind !== 'tool_success').at(-1)
+  return newest?.errorClass === OUTAGE_ERROR_CLASS
+}
+
+/**
+ * Whether the round has met more waits for the code host than its bound and its newest refusal is one of them: the
+ * blocked turn then pauses for a ruling as an ordinary escalation, never as an unsupported claim.
+ */
+export function roundWaitsSpent(receipts: readonly RefusalReceipt[], round: number): boolean {
+  const refusals = receipts.filter((r) => r.round === round && r.kind !== 'tool_success')
+  return (
+    refusals.filter((r) => r.disposition === AFTER_RESET_DISPOSITION).length > MAX_RATE_LIMIT_WAITS_PER_ROUND &&
+    refusals.at(-1)?.disposition === AFTER_RESET_DISPOSITION
+  )
+}
 
 const PRE_PUSH_HOOK_CHECK = 'pre-push-hook'
 const COMMIT_GATE_CHECKS: ReadonlySet<string> = new Set(['commit-header', 'commit-hook'])
@@ -513,6 +537,7 @@ export type BlockerRoute =
   | { route: 'pause' }
   | { route: 'recover' }
   | { route: 'rate_limit' }
+  | { route: 'forge_outage' }
   | { route: 'refuse'; failure: string }
 
 /**
@@ -523,7 +548,7 @@ export type BlockerRoute =
 export function routeBlocker(
   kind: (typeof BLOCKER_KINDS)[number],
   observation: BlockerObservation,
-  facts: { capped: boolean; repairTried: boolean; rateLimited?: boolean }
+  facts: { capped: boolean; repairTried: boolean; rateLimited?: boolean; outage?: boolean; waitsSpent?: boolean }
 ): BlockerRoute {
   const unsupported = (why: string): BlockerRoute => ({
     route: 'refuse',
@@ -534,7 +559,10 @@ export function routeBlocker(
       return { route: 'pause' }
     case 'tooling_unavailable':
       // The code host's rate limit is waited out by the driver, never a stop for the Principal.
-      if (!facts.capped && facts.rateLimited === true) return { route: 'rate_limit' }
+      if (!facts.capped && facts.rateLimited === true)
+        return facts.outage === true ? { route: 'forge_outage' } : { route: 'rate_limit' }
+      // The round's waits for the code host are spent: an ordinary escalation, neither a refusal nor the refusal bound.
+      if (!facts.capped && facts.waitsSpent === true) return { route: 'pause' }
       return facts.capped
         ? { route: 'pause' }
         : unsupported('retry the tool; the stop is for the Principal only once repeated refusals reach their cap')
