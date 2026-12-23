@@ -1,3 +1,6 @@
+**Revision:** 17, 2026-12-23
+**Rev 17:** the comparison with the original loop has ended: the Engine is the only backend measured from 2026-12-23 on. Cutover gate 13, the rollback to the original loop, is retired the same day because that loop is being removed and has nothing left to roll back to; the other sixteen gates keep their numbers and their evidence (§12). The whole-loop eval and the component registry know the Engine backend alone. Results recorded before this revision, and the frozen record, are read as before.
+
 **Revision:** 16, 2026-12-07
 **Rev 16:** the Engine is an in-repository engine package, no longer a packed external dependency. §6.17 proves the public-exports boundary instead of a packed install; the gate-16 wait on Atta Engine is removed (§6.17, §8, §14, §15); §12 gate 1 names the new evidence; the L3 row reads "public runtime" (§5).
 
@@ -295,6 +298,8 @@ Planning is excluded from this project (Engine spec §16.19). Planner evaluation
 
 ### 6.20 Backend selection and rollback (Engine gate 13)
 
+Cutover gate 13 was retired on 2026-12-23 (rev 17); this module's suite no longer evidences a gate.
+
 * **Contract under test:** the backend is selected and pinned per run when the run starts and never changes for that run. A standalone run never resumes an Engine checkpoint and an Engine run never resumes standalone control state. Rollback changes only the default for **new** runs. Each in-flight Engine run either continues on the Engine backend to its own terminal state, or is ended by the typed terminate-and-restart procedure: cancel through public run control, reconcile every prepared and uncertain effect by identity, then start a fresh standalone run from the same prepared inputs.
 * **Tasks:** with the default switched back to standalone: one in-flight Engine run in each of the three pause kinds, one mid-Developer turn, one mid-review, one with an uncertain effect; each run once continuing on the Engine backend and once terminated and restarted; one new run started after the switch; one attempt to resume an Engine run under the standalone backend.
 * **Inputs:** the prepared-input contract, a fresh checkpointer and forge-fake ledger per task; the backend-selection record.
@@ -442,7 +447,7 @@ Every Engine spec §16.18 gate maps to named evidence:
 | 10 Log correlation, redaction, non-blocking outage | §6.16 |
 | 11 All nine Operator tools on authoritative state through portable contracts; locked-down Claude Code and Codex launches; task_rule publication, read-back and reviewer visibility (halt is controller run control) | §6.14, §6.23 including both locked-down launch conformance suites and the ruling-publication suite, and every Operator row of §13 |
 | 12 Canary thresholds; no open critical or high finding | L8 with §10 floors; §6.10 |
-| 13 Rollback rehearsed and documented | §6.20 backend selection and rollback suite; live rehearsal record |
+| 13 Retired: rollback rehearsed and documented | Retired 2026-12-23 (rev 17): the original loop is removed, so there is no rollback to rehearse; the gate keeps its number and owes no evidence |
 | 14 Worktree code cannot reach forge credentials | §6.15, every case green on the Engine backend; no known-failure entry admitted |
 | 15 Per-dispatch capability on every tool call | §6.15, every case green on the Engine backend; no known-failure entry admitted |
 | 16 Public start and resume accept Vinaya's executor | §6.17 |

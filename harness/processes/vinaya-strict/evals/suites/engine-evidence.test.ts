@@ -28,7 +28,7 @@ import {
 const REGISTRY_DIR = join(import.meta.dir, 'registry')
 const OWED_FILE = join(import.meta.dir, 'engine-evidence-owed.json')
 /** The most rows the owed list may hold. Lower it as rows gain their proof; never raise it. */
-const OWED_CEILING = 41
+const OWED_CEILING = 40
 const GATE_16_PROOF = 'harness/kernel/loops/runtimes/engine/public-run-control.test.ts'
 const LIVE_VARIABLE = 'VINAYA_SANDBOX_CONFORMANCE'
 
@@ -238,17 +238,16 @@ describe('an evidence entry naming a test file', () => {
 describe('an owed evidence entry', () => {
   it('gives its reason on one line, and never also names a test', () => {
     const row = rawGate(2)
-    row.backendEvidence = { standalone: { owed: 'No proof yet.' }, engine: { owed: 'No proof yet.\nStill none.' } }
+    row.backendEvidence = { engine: { owed: 'No proof yet.\nStill none.' } }
     expect(refusal(validate(row)).code).toBe('wrong_type')
-    row.backendEvidence = { standalone: { owed: 'No proof yet.' }, engine: { owed: 'TBD' } }
+    row.backendEvidence = { engine: { owed: 'TBD' } }
     expect(refusal(validate(row)).code).toBe('placeholder')
-    row.backendEvidence = {
-      standalone: { owed: 'No proof yet.' },
-      engine: { owed: 'No proof yet.', test: GATE_16_PROOF }
-    }
+    row.backendEvidence = { engine: { owed: 'No proof yet.', test: GATE_16_PROOF } }
     expect(refusal(validate(row)).code).toBe('wrong_type')
-    row.backendEvidence = { standalone: { owed: 'No proof yet.' }, engine: {} }
+    row.backendEvidence = { engine: {} }
     expect(refusal(validate(row)).code).toBe('missing_field')
+    row.backendEvidence = { standalone: { owed: 'No proof yet.' }, engine: { owed: 'No proof yet.' } }
+    expect(refusal(validate(row)).code).toBe('unknown_value')
   })
 
   it('is carried only by a fault-and-attack or cutover-gate row', () => {

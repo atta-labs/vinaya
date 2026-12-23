@@ -27,7 +27,7 @@ import {
 export const EXPECTED_SHARDS = ['typed-sources', 'contract-kinds', 'cutover-gates', 'fault-attack'] as const
 
 /** The row counts after the Operator-owned rows are excluded from this project's exit. */
-export const EXPECTED_COUNTS: Partial<Record<ComponentKind, number>> = { 'cutover-gate': 16, 'fault-attack': 56 }
+export const EXPECTED_COUNTS: Partial<Record<ComponentKind, number>> = { 'cutover-gate': 15, 'fault-attack': 56 }
 
 export interface ExitExclusion {
   kind: ComponentKind | 'check' | 'module'
