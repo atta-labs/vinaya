@@ -54,6 +54,8 @@ import {
   type RestoreGeneratedOutputsOutcome,
   verifyBranchGeneratedOutputs,
   type GeneratedCommitOutcome,
+  type GeneratedOutputListener,
+  type GeneratedOutputStep,
   type GeneratedOutputEvidence,
   type GeneratorContext,
   type GeneratedOutputsConfig
@@ -135,12 +137,43 @@ export const generatedOutputObservationsPath = (runtimeRoot: string, task: strin
  * list and the controller's own record of what it committed.
  */
 export type GeneratedOutputControl = {
-  produce: (head: string) => GeneratedCommitOutcome
-  verify: (head: string) => ReadonlySet<string>
+  /** The optional listener is told each step; a control that takes none, or a stand-in that ignores it, stays valid. */
+  produce: (head: string, onStep?: GeneratedOutputListener) => GeneratedCommitOutcome
+  verify: (head: string, onStep?: GeneratedOutputListener) => ReadonlySet<string>
   /** Every path the default branch's configuration declares as a generated output: the loop owns these paths. */
   outputPaths?: () => ReadonlySet<string>
   /** Puts a Developer's own edit to a declared output back (a new commit, never a rewrite) before `produce` runs. */
   restore?: (head: string) => RestoreGeneratedOutputsOutcome
+}
+
+const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`
+
+/** The driver line for one step of the regeneration or of a repeated proof; the same words on every agent. */
+export function generatedStepWords(step: GeneratedOutputStep): string {
+  if (step.step === 'start') return `Regenerating the generated files: ${step.generators.join(', ')}`
+  if (step.step === 'generator') {
+    const took = `took ${seconds(step.elapsedMs)}`
+    if (step.ending === 'committed')
+      return `Generator ${step.generator}: made a new commit ${step.detail ?? ''}; ${took}`
+    if (step.ending === 'current') return `Generator ${step.generator}: its output is already current; ${took}`
+    if (step.ending === 'nothing') return `Generator ${step.generator}: nothing to do (${step.detail ?? ''}); ${took}`
+    return `Generator ${step.generator}: refused (${step.detail ?? ''}); ${took}`
+  }
+  const took = `took ${seconds(step.elapsedMs)}`
+  return step.result === 'proven'
+    ? `Proved generated commit ${step.sha} of generator ${step.generator} again: it holds; ${took}`
+    : `Proved generated commit ${step.sha} of generator ${step.generator} again: refused (${step.detail ?? ''}); ${took}`
+}
+
+/** A listener that writes each step as one driver line; a line that cannot be written is dropped, never raised. */
+export function driverLogListener(loopLogPath: string): GeneratedOutputListener {
+  return (step) => {
+    try {
+      appendDriverLine(loopLogPath, generatedStepWords(step))
+    } catch {
+      // The log is a view: a write that fails changes no commit, exemption, refusal or push.
+    }
+  }
 }
 
 /** The control for one task's worktree: trusted config from the default branch, evidence under the runtime root. */
@@ -193,7 +226,7 @@ export function createGeneratedOutputControl(options: {
       if (base === null) return { ok: true, restored: [] }
       return restoreGeneratedOutputs({ worktree: options.worktree, base, head, paths: [...paths], history })
     },
-    produce: (head) => {
+    produce: (head, onStep) => {
       const config = trustedConfig()
       if (config === null || Object.keys(config).length === 0) return { ok: true, committed: null }
       return produceGeneratedCommit({
@@ -201,6 +234,7 @@ export function createGeneratedOutputControl(options: {
         commit: head,
         config,
         history,
+        ...(onStep ? { onStep } : {}),
         ...(options.scratchParent ? { scratchParent: options.scratchParent } : {}),
         // The default branch's tip as merged into the candidate: the base a generator measures its trigger against.
         context: (parent) => {
@@ -226,7 +260,7 @@ export function createGeneratedOutputControl(options: {
         }
       })
     },
-    verify: (head) => {
+    verify: (head, onStep) => {
       const config = trustedConfig()
       if (config === null || Object.keys(config).length === 0) return new Set()
       for (const ref of options.trustedRefs()) {
@@ -236,6 +270,7 @@ export function createGeneratedOutputControl(options: {
           baseRef: ref,
           head,
           evidence: readEvidence(),
+          ...(onStep ? { onStep } : {}),
           ...(options.runProgram ? { runProgram: options.runProgram } : {}),
           ...(options.scratchParent ? { scratchParent: options.scratchParent } : {})
         }).exempt
@@ -770,7 +805,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
               driverUnpushedCommit = { sha: restoredHead, parent: remoteHeadBefore }
             }
           }
-          const made = params.generatedOutputs.produce(generatorInput)
+          const made = params.generatedOutputs.produce(generatorInput, driverLogListener(loopLogPath))
           if (!made.ok) {
             return {
               ok: false,
@@ -809,7 +844,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         // A path a verified generated commit accounts for entirely is the
         // controller's own output, proven by rerunning its generator; it is
         // no Developer change for the protected-path policy to refuse.
-        const generated = params.generatedOutputs ? params.generatedOutputs.verify(localHead) : new Set<string>()
+        const generated = params.generatedOutputs
+          ? params.generatedOutputs.verify(localHead, driverLogListener(loopLogPath))
+          : new Set<string>()
         if (generated.size > 0) changedPaths = changedPaths.filter((path) => !generated.has(path))
         const blocking = blockingPaths(changedPaths, surface)
         const mainDrift = new Set(classified?.mainDrift ?? [])
