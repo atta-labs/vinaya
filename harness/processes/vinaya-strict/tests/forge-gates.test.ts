@@ -1052,9 +1052,23 @@ for (const agent of AGENTS) {
 }
 
 describe("the forge gates' poll limits", () => {
-  test('a task with no poll budget of its own polls within the limits the original loop reads', () => {
-    const poll = gatePollOf({} as TaskInput)
-    const loop = defaultDeps()
+  test('a task with no poll budget of its own polls 120 times, 15 seconds apart, the limits the original loop reads', () => {
+    const names = ['VINAYA_DEV_REVIEW_LOOP_GATE_POLL_MAX_ATTEMPTS', 'VINAYA_DEV_REVIEW_LOOP_GATE_POLL_INTERVAL_MS']
+    const saved = names.map((name) => process.env[name])
+    for (const name of names) delete process.env[name]
+    let poll: ReturnType<typeof gatePollOf>
+    let loop: ReturnType<typeof defaultDeps>
+    try {
+      poll = gatePollOf({} as TaskInput)
+      loop = defaultDeps()
+    } finally {
+      names.forEach((name, i) => {
+        if (saved[i] === undefined) delete process.env[name]
+        else process.env[name] = saved[i]
+      })
+    }
+    expect(poll.gatePollMaxAttempts).toBe(120)
+    expect(poll.gatePollIntervalMs).toBe(15_000)
     expect(poll.gatePollMaxAttempts).toBe(loop.gatePollMaxAttempts)
     expect(poll.gatePollIntervalMs).toBe(loop.gatePollIntervalMs)
     expect(poll.sleep).toBe(defaultSleep)
