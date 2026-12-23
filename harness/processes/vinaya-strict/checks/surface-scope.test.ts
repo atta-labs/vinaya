@@ -36,6 +36,7 @@ import {
   parseGeneratedOutputs,
   produceGeneratedCommit,
   proveDeterministicOutput,
+  runBuiltInGenerator,
   trustedGeneratedOutputs,
   verifyBranchGeneratedOutputs
 } from '../tools/task-contract/generated-output'
@@ -1268,6 +1269,174 @@ describe('surface-scope — a controller commit for each generator, judged by th
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('surface-scope — changes found against the pinned tree', () => {
+  const roots: string[] = []
+  const gitIn = (cwd: string, ...args: string[]): void => {
+    execFileSync(
+      'git',
+      ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args],
+      { stdio: 'ignore' }
+    )
+  }
+  const fixture = (setup: (root: string) => void): string => {
+    const root = mkdtempSync(join(tmpdir(), 'pinned-tree-'))
+    roots.push(root)
+    gitIn(root, 'init', '-q', '-b', 'main')
+    setup(root)
+    gitIn(root, 'add', '-A')
+    gitIn(root, 'commit', '-q', '-m', 'pinned')
+    return root
+  }
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true })
+  })
+  const program =
+    (change: (cwd: string) => void, seen: string[] = []): NonNullable<GeneratorContext['runProgram']> =>
+    (cwd) => {
+      seen.push(cwd)
+      change(cwd)
+      return { ok: true, output: '{"ok":true}' }
+    }
+  const counting = (root: string, fail?: (args: string[]) => boolean) => {
+    const started: string[][] = []
+    const history = createGitHistory(root, (args, cwd) => {
+      started.push(args)
+      if (fail?.(args)) return null
+      try {
+        return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'] })
+      } catch {
+        return null
+      }
+    })
+    return { started, history }
+  }
+  const run = (
+    id: 'managed-files' | 'config-golden',
+    root: string,
+    change: (cwd: string) => void,
+    fail?: (args: string[]) => boolean
+  ) => {
+    const { started, history } = counting(root, fail)
+    const context: GeneratorContext = {
+      ...gitGeneratorContext(root, 'HEAD', null, history),
+      runProgram: program(change)
+    }
+    return { started, result: runBuiltInGenerator(id, () => null, undefined, undefined, context) }
+  }
+
+  it('starts the same number of git processes for a tree of three files and one of sixty', () => {
+    const small = fixture((root) => {
+      for (const name of ['a.txt', 'b.txt', 'c.txt']) writeFileSync(join(root, name), `${name}\n`)
+    })
+    const large = fixture((root) => {
+      for (let i = 0; i < 60; i++) writeFileSync(join(root, `file-${i}.txt`), `${i}\n`)
+    })
+    const one = run('managed-files', small, (cwd) => writeFileSync(join(cwd, 'a.txt'), 'changed\n'))
+    const many = run('managed-files', large, (cwd) => writeFileSync(join(cwd, 'file-0.txt'), 'changed\n'))
+    expect(one.result.ok).toBe(true)
+    expect(many.result.ok).toBe(true)
+    expect(one.started.length).toBe(1)
+    expect(many.started.length).toBe(one.started.length)
+    expect(one.started[0]).toEqual(['ls-tree', '-r', '-z', 'HEAD'])
+  })
+
+  it('gives the changed files the byte comparison gives, for every kind of file', () => {
+    const root = fixture((tree) => {
+      writeFileSync(join(tree, '.gitattributes'), 'converted.txt export-subst\n')
+      writeFileSync(join(tree, 'converted.txt'), '$Format:%h$\n')
+      for (const name of [
+        'changed.txt',
+        'same.txt',
+        'rewritten.txt',
+        'deleted.txt',
+        'mode-only.txt',
+        'to-link.txt',
+        'with space.txt',
+        'ünï.txt',
+        'line\nbreak.txt',
+        'tab\there.txt'
+      ])
+        writeFileSync(join(tree, name), `${name}\n`)
+      writeFileSync(join(tree, 'binary.dat'), Buffer.from([0, 1, 2, 255, 0]))
+      writeFileSync(join(tree, 'empty.txt'), '')
+      writeFileSync(join(tree, 'exec.sh'), '#!/bin/sh\n')
+      chmodSync(join(tree, 'exec.sh'), 0o755)
+      symlinkSync('same.txt', join(tree, 'link-kept'))
+      symlinkSync('same.txt', join(tree, 'link-to-file'))
+      mkdirSync(join(tree, 'deep', 'er'), { recursive: true })
+      writeFileSync(join(tree, 'deep', 'er', 'inner.txt'), 'inner\n')
+    })
+    const { result } = run('config-golden', root, (cwd) => {
+      const write = (name: string, text: string | Buffer) => writeFileSync(join(cwd, name), text)
+      write('changed.txt', 'different\n')
+      write('added.txt', 'new\n')
+      write('rewritten.txt', 'rewritten.txt\n')
+      write('binary.dat', Buffer.from([0, 1, 2, 254, 0]))
+      write('empty.txt', 'not empty\n')
+      write('exec.sh', '#!/bin/sh\necho hi\n')
+      write('with space.txt', 'x\n')
+      write('ünï.txt', 'x\n')
+      write('line\nbreak.txt', 'x\n')
+      write('tab\there.txt', 'x\n')
+      write('deep/er/inner.txt', 'inner changed\n')
+      rmSync(join(cwd, 'deleted.txt'))
+      chmodSync(join(cwd, 'mode-only.txt'), 0o755)
+      rmSync(join(cwd, 'to-link.txt'))
+      symlinkSync('same.txt', join(cwd, 'to-link.txt'))
+      rmSync(join(cwd, 'link-to-file'))
+      write('link-to-file', 'now a file\n')
+    })
+    expect(result.ok).toBe(false)
+    const reason = result.ok ? '' : result.reason
+    const head = 'the configuration golden writer changed '
+    expect(reason.startsWith(head)).toBe(true)
+    expect(reason.slice(head.length).split(', ').sort()).toEqual(
+      [
+        'added.txt',
+        'binary.dat',
+        'changed.txt',
+        'converted.txt',
+        'deep/er/inner.txt',
+        'empty.txt',
+        'exec.sh',
+        'line\nbreak.txt',
+        'link-to-file',
+        'tab\there.txt',
+        'with space.txt',
+        'ünï.txt'
+      ].sort()
+    )
+  })
+
+  it('fails by name, and reports nothing as unchanged, when the pinned tree list cannot be read', () => {
+    const root = fixture((tree) => writeFileSync(join(tree, 'a.txt'), 'a\n'))
+    const { result } = run(
+      'managed-files',
+      root,
+      () => {},
+      (args) => args[0] === 'ls-tree'
+    )
+    expect(result.ok).toBe(false)
+    expect(result.ok ? '' : result.reason).toContain('the file list of the pinned tree could not be read')
+  })
+
+  it('runs each pass over its own extraction, with one list read per pass', () => {
+    const root = fixture((tree) => writeFileSync(join(tree, 'notes.txt'), 'a\n'))
+    const { started, history } = counting(root)
+    const seen: string[] = []
+    const context: GeneratorContext = {
+      ...gitGeneratorContext(root, 'HEAD', null, history),
+      runProgram: program((cwd) => writeFileSync(join(cwd, 'notes.txt'), 'b\n'), seen)
+    }
+    const proof = proveDeterministicOutput('managed-files', () => null, undefined, undefined, context, ['notes.txt'])
+    expect(proof.ok).toBe(true)
+    expect(proof.ok ? [...proof.outputs.keys()] : []).toEqual(['notes.txt'])
+    expect(seen.length).toBe(2)
+    expect(new Set(seen).size).toBe(2)
+    expect(started.length).toBe(2)
   })
 })
 

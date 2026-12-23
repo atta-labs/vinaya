@@ -221,16 +221,60 @@ export interface GeneratedOutputHistory {
   bytes(rev: string, path: string): Buffer | null
   /** Every file path `rev` tracks, in git's own order, or `null` when it cannot be read. */
   trackedPaths?(rev: string): string[] | null
+  /**
+   * The mode and object id of every file `rev` tracks, by path, from one read: links stay, a submodule and a name that
+   * is no valid UTF-8 are left out, and `null` means the list could not be read or holds an object id of no known length.
+   */
+  treeEntries?(rev: string): Map<string, TreeEntry> | null
 }
 
-export function createGitHistory(cwd: string): GeneratedOutputHistory {
-  const run = (args: string[]): Buffer | null => {
-    try {
-      return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 })
-    } catch {
-      return null
-    }
+/** Starts one git process in `cwd` and answers its output, or `null` when it fails; tests inject a counting stand-in. */
+export type GitStarter = (args: string[], cwd: string) => Buffer | null
+
+const startGit: GitStarter = (args, cwd) => {
+  try {
+    return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 })
+  } catch {
+    return null
   }
+}
+
+/** The files of an `ls-tree -r -z` listing: each entry splits at its first tab, because a name may hold a tab. */
+function parseTreeEntries(listing: Buffer): Map<string, TreeEntry> | null {
+  const entries = new Map<string, TreeEntry>()
+  let at = 0
+  while (at < listing.length) {
+    const found = listing.indexOf(0, at)
+    const end = found < 0 ? listing.length : found
+    const item = listing.subarray(at, end)
+    at = end + 1
+    if (item.length === 0) continue
+    const tab = item.indexOf(9)
+    const head = tab < 0 ? null : /^(\d{6}) (\w+) ([0-9a-f]+)$/.exec(item.subarray(0, tab).toString('latin1'))
+    if (head === null) return null
+    const [, mode, type, oid] = head as unknown as [string, string, string, string]
+    // A submodule is no file of the tree, so a file at its path stays reported.
+    if (type !== 'blob') continue
+    if (oid.length !== 40 && oid.length !== 64) return null
+    const nameBytes = item.subarray(tab + 1)
+    const name = nameBytes.toString('utf8')
+    // A name that does not survive decoding and encoding again would match through replacement characters.
+    if (!Buffer.from(name, 'utf8').equals(nameBytes)) continue
+    entries.set(name, { mode, oid })
+  }
+  return entries
+}
+
+/** The object id git gives a blob of these bytes, computed here: `blob`, a space, the length, a zero byte, the raw bytes. */
+function blobId(bytes: Buffer, idLength: number): string {
+  return createHash(idLength === 64 ? 'sha256' : 'sha1')
+    .update(`blob ${bytes.length}\0`)
+    .update(bytes)
+    .digest('hex')
+}
+
+export function createGitHistory(cwd: string, start: GitStarter = startGit): GeneratedOutputHistory {
+  const run = (args: string[]): Buffer | null => start(args, cwd)
   return {
     listCommits(base, head) {
       const list = run(['rev-list', '--reverse', '--topo-order', `${base}..${head}`])
@@ -266,6 +310,10 @@ export function createGitHistory(cwd: string): GeneratedOutputHistory {
     trackedPaths(rev) {
       const out = run(['ls-tree', '-r', '-z', '--name-only', rev])
       return out === null ? null : out.toString('utf8').split('\0').filter(Boolean)
+    },
+    treeEntries(rev) {
+      const out = run(['ls-tree', '-r', '-z', rev])
+      return out === null ? null : parseTreeEntries(out)
     }
   }
 }
@@ -300,6 +348,8 @@ export type GeneratorContext = {
   extractTree: (destination: string) => void
   /** Every path the pinned tree tracks, or `null` when git cannot say; the extracted tree holds no git folder to ask. */
   trackedPaths?: () => string[] | null
+  /** The mode and object id of every file the pinned tree tracks, from one git read, or `null` when git cannot say. */
+  pinnedEntries?: () => Map<string, TreeEntry> | null
   /** Replaces the `bun` program run over an extracted tree; tests inject a counting stand-in. */
   runProgram?: (cwd: string, args: string[], timeoutMs: number) => { ok: boolean; output: string }
   /** Said by the generator once it knows whether its trigger fired. */
@@ -329,13 +379,18 @@ export function mergeBaseOf(cwd: string, trustedRef: string, rev: string): strin
 }
 
 /** A context over the repository at `cwd`: `rev` is the pinned tree a generator reads, `base` the merged default-branch commit. */
-export function gitGeneratorContext(cwd: string, rev: string, base: string | null): GeneratorContext {
-  const history = createGitHistory(cwd)
+export function gitGeneratorContext(
+  cwd: string,
+  rev: string,
+  base: string | null,
+  history: GeneratedOutputHistory = createGitHistory(cwd)
+): GeneratorContext {
   return {
     readBase: (path) => (base === null ? null : history.bytes(base, path)),
     changedSinceBase: () => (base === null ? null : history.changedPaths(rev, base)),
     trigger: () => {},
     trackedPaths: () => history.trackedPaths?.(rev) ?? null,
+    pinnedEntries: () => history.treeEntries?.(rev) ?? null,
     extractTree: (destination) => {
       mkdirSync(destination, { recursive: true })
       const archive = execFileSync('git', ['archive', '--format=tar', rev], {
@@ -444,8 +499,14 @@ function assertNoEscapingLinks(tree: string): void {
   walk(tree)
 }
 
-/** The paths whose bytes the program changed, found by comparing the extracted tree with the pinned one, never from the program's own report. */
-function changedAgainstPinned(tree: string, readAt: (path: string) => Buffer | null): string[] {
+/**
+ * The paths whose bytes the program changed, found by comparing the extracted tree with the pinned one, never from the
+ * program's own report. The pinned tree's file list is read once; each file on disk is compared by the object id of its
+ * raw bytes, computed here, and a deleted file, a link and a change of mode alone are not reported.
+ */
+function changedAgainstPinned(tree: string, context: GeneratorContext): string[] {
+  const pinned = context.pinnedEntries?.() ?? null
+  if (pinned === null) throw new Error('the file list of the pinned tree could not be read')
   const changed: string[] = []
   const walk = (folder: string): void => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
@@ -454,8 +515,8 @@ function changedAgainstPinned(tree: string, readAt: (path: string) => Buffer | n
       if (entry.isDirectory()) {
         if (!(folder === tree && WALK_SKIPPED.has(entry.name))) walk(abs)
       } else if (entry.isFile()) {
-        const pinned = readAt(rel)
-        if (pinned === null || !pinned.equals(readFileSync(abs))) changed.push(rel)
+        const at = pinned.get(rel)
+        if (at === undefined || blobId(readFileSync(abs), at.oid.length) !== at.oid) changed.push(rel)
       } else if (!entry.isSymbolicLink()) changed.push(rel)
     }
   }
@@ -494,7 +555,7 @@ function processVersionOutputs(readAt: (path: string) => Buffer | null, context:
 const isTrackedConfigFile = (path: string): boolean => /(^|\/)vinaya\.config[^/]*\.json$/.test(path)
 
 /** The configuration golden, rendered by the tree's own renderer over the pinned tree's tracked configuration paths. */
-function configGoldenOutputs(readAt: (path: string) => Buffer | null, scratch: string, context: GeneratorContext) {
+function configGoldenOutputs(scratch: string, context: GeneratorContext) {
   const tracked = context.trackedPaths?.() ?? null
   if (tracked === null) {
     context.trigger(false, 'the tracked paths of the pinned tree could not be read')
@@ -510,7 +571,7 @@ function configGoldenOutputs(readAt: (path: string) => Buffer | null, scratch: s
   const run = (context.runProgram ?? runBun)(tree, args, CONFIG_GOLDEN_TIMEOUT_MS)
   if (!run.ok) throw new Error(`the configuration golden writer failed: ${run.output.slice(-2000)}`)
   assertNoEscapingLinks(tree)
-  const changed = changedAgainstPinned(tree, readAt)
+  const changed = changedAgainstPinned(tree, context)
   const stray = changed.filter((path) => path !== CONFIG_GOLDEN_SNAPSHOT_REL)
   if (stray.length > 0) throw new Error(`the configuration golden writer changed ${stray.join(', ')}`)
   return readOutputs(tree, [CONFIG_GOLDEN_SNAPSHOT_REL])
@@ -573,7 +634,7 @@ function managedFilesOutputs(readAt: (path: string) => Buffer | null, scratch: s
   if (!result.ok) throw new Error(`the managed-file regeneration refused: ${result.reason ?? 'no reason given'}`)
   // The program's own list is no authority: the changed set is what differs from the pinned tree.
   assertNoEscapingLinks(tree)
-  const changed = changedAgainstPinned(tree, readAt)
+  const changed = changedAgainstPinned(tree, context)
   const forbidden = changed.filter(
     (path) => MANAGED_WRITES_FORBIDDEN.includes(path) || path === '.git' || path.startsWith('.git/')
   )
@@ -635,7 +696,7 @@ export function runBuiltInGenerator(
     if (id === 'managed-files') return observed(managedFilesOutputs(readAt, scratch, observing))
     if (id === 'process-version') return observed(processVersionOutputs(readAt, observing))
     if (id === 'package-compat-snapshot') return observed(packageSnapshotOutputs(readAt, scratch, observing))
-    if (id === 'config-golden') return observed(configGoldenOutputs(readAt, scratch, observing))
+    if (id === 'config-golden') return observed(configGoldenOutputs(scratch, observing))
     if (id === 'loop-scenario-baseline') {
       const corpus = readAt(CORPUS_REL)
       if (corpus === null) return { ok: false, reason: `\`${CORPUS_REL}\` is not in the pinned tree` }
