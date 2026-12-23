@@ -49,6 +49,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -108,7 +109,10 @@ export type TestSchedule = {
   /** Why this schedule runs everything, or `null` for a selected run. */
   reason: string | null
   shardCount: number
-  /** Each place's groups, in the order they run. */
+  /**
+   * Each place's groups, in the order the grouping forms them. The command line lists and runs each place's groups
+   * in {@link largestFilesFirst} order.
+   */
   placements: Partial<Record<Placement, NativeGroup[]>>
   /** Every scheduled test under every configuration, once each, with its place. */
   accounting: ScheduleEntry[]
@@ -140,6 +144,30 @@ function isShardRun(identity: Pick<TestIdentity, 'owner' | 'runner' | 'kind'>): 
  * fewest files so far, the lowest number on a tie. A listed path that is not
  * a test of the listed owner, or one listed twice, is a problem.
  */
+/** The summed size in bytes of a group's test files in the checkout; a file the checkout does not hold counts as zero. */
+function groupFileBytes(repoRoot: string, group: NativeGroup): number {
+  return group.tests.reduce(
+    (sum, test) => sum + (statSync(join(repoRoot, test), { throwIfNoEntry: false })?.size ?? 0),
+    0
+  )
+}
+
+/**
+ * The same groups, ordered by the summed size of their test files in the checkout, largest first, and groups of
+ * equal size by their first test's path, then by id. Runners start in this order, so the longest files start first
+ * and no long file runs alone at the end while the other runners are idle. The sizes are read when the plan is made;
+ * a file the checkout does not hold counts as size zero and its group stays. No group is dropped, repeated or
+ * changed, and no size or order is stored for a later run.
+ */
+export function largestFilesFirst(repoRoot: string, groups: readonly NativeGroup[]): NativeGroup[] {
+  const sized = groups.map((group) => ({ group, bytes: groupFileBytes(repoRoot, group) }))
+  sized.sort(
+    (a, b) =>
+      b.bytes - a.bytes || compare(a.group.tests[0] ?? '', b.group.tests[0] ?? '') || compare(a.group.id, b.group.id)
+  )
+  return sized.map((entry) => entry.group)
+}
+
 export function assignShards(
   view: InventoryView,
   shardLists: readonly (readonly string[])[]
@@ -1287,6 +1315,8 @@ async function main(argv: readonly string[]): Promise<number> {
   const problems = checkSchedule(schedule, expected)
   for (const p of problems) process.stderr.write(`vinaya schedule: ${p.code} ${p.path}: ${p.detail}\n`)
   if (problems.length > 0) return 1
+  for (const [place, groups] of Object.entries(schedule.placements))
+    schedule.placements[place as Placement] = largestFilesFirst(repoRoot, groups ?? [])
 
   if (argv.includes('--json')) {
     process.stdout.write(`${JSON.stringify(schedule, null, 2)}\n`)

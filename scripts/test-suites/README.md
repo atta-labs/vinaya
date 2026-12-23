@@ -72,6 +72,16 @@ expected gain: a round testing alone
 ran forty files in 69.5 s instead of 216.5 s, about 3.1 times faster; when
 several rounds test at once each gets only its share of the cores (four of
 twelve with three rounds), so each is faster than before but by less.
+The plan lists its files largest first: `largestFilesFirst` in `schedule.ts`
+orders the runner groups by the summed size in bytes of their test files in
+the checkout, largest first, and groups of equal size by path. The plan a push
+and a review round freeze (`freezeLocalPlan`) is in that order, and the command
+line of `schedule.ts` puts every CI place in it after the schedule check, so
+`--dry-run`, `--json` and `--run` list and run the same order and no test
+changes place. A listed file the checkout does not hold counts as size zero
+and stays in the plan. The sizes are read when the plan is made; no duration
+or order is stored for a later run. A long file thus starts first instead of
+running alone at the end while the other runners are idle.
 Above one, runners start in plan order, never more than the
 setting at once, each with its own report, its own per-file limit and its own
 single retry, and each runner's output is captured and written as one block
@@ -80,7 +90,8 @@ never interleave their lines. Every file's report is still judged on its own,
 the result lists the files in plan order whatever order they ended in, and the
 failed-tests record is rewritten after each file ends. A push that stops after
 a failing file starts no further file, while files already running finish and
-are judged. The CI build job's literal repository-suite command in
+are judged: it has started only the first files of the ordered plan, and every
+file that never started stays unconfirmed for the next push. The CI build job's literal repository-suite command in
 `.github/workflows/ci.yml` is not scheduled and still runs its files in one
 `bun test`.
 
