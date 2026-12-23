@@ -1,15 +1,29 @@
 'use client'
 
-import { MotionProvider } from '@vinaya/ui'
+import { MotionProvider, type Pulse } from '@vinaya/ui'
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
-import type { MissionControlLinks } from '@vinaya/mission-control'
+import type { MissionControlLinks, MissionControlState } from '@vinaya/mission-control'
+import { boardState, livePulse } from '@/lib/live/board'
 import { type LiveReads, NO_READS, nextReadIn, type Standing, standingOf } from '@/lib/live/standing'
 import { createTerminalReader } from '@/lib/live/terminal-reader'
 import { LIVE_PICTURE_ROUTE, type LiveFailure, type LivePicture, parseLivePicture } from '@/lib/live/wire'
 
-type Live = { picture: LivePicture | null; standing: Standing; now: number }
+type Live = {
+  picture: LivePicture | null
+  standing: Standing
+  /** The picture as the board draws it, and the header's dot over it. */
+  state: MissionControlState
+  pulse: Pulse
+  now: number
+}
 
-const LiveContext = createContext<Live>({ picture: null, standing: 'loading', now: 0 })
+/** The live Brain as it stands for a picture; the visitor's own time zone is read only once there is one. */
+function liveOf(picture: LivePicture | null, standing: Standing): Omit<Live, 'now'> {
+  const state = boardState(picture, standing, picture ? visitorTimeZone() : undefined)
+  return { picture, standing, state, pulse: livePulse(state, standing) }
+}
+
+const LiveContext = createContext<Live>({ ...liveOf(null, 'loading'), now: 0 })
 
 /** The live picture and how it stands, under a `LiveProvider`. */
 export function useLive(): Live {
@@ -84,7 +98,9 @@ function useNow(): number {
 export function LiveProvider({ children }: { children: ReactNode }) {
   const reads = useReads()
   const now = useNow()
-  const live = useMemo(() => ({ picture: reads.picture, standing: standingOf(reads, now), now }), [reads, now])
+  const standing = standingOf(reads, now)
+  const shown = useMemo(() => liveOf(reads.picture, standing), [reads.picture, standing])
+  const live = useMemo(() => ({ ...shown, now }), [shown, now])
   return (
     <LiveContext.Provider value={live}>
       <MotionProvider>{children}</MotionProvider>

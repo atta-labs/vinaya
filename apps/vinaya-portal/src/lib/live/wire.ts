@@ -1,5 +1,4 @@
 import {
-  type MissionControlState,
   parseServerMessage,
   parseTerminalPage,
   type RepositoryView,
@@ -73,31 +72,4 @@ export function parseLiveTerminal(text: string): LiveTerminalReply | null {
   const page = parseTerminalPage(text)
   const reading = record(text)?.reading
   return page && typeof reading === 'string' ? { ...page, reading } : null
-}
-
-/**
- * The picture as the board's components take it, its times in `timeZone`. The live page states everything the reading
- * left out in words of its own under the board, so the board does not also call itself unsure of its source.
- */
-export function boardState(
-  { repository, readAt }: Pick<LivePicture, 'repository' | 'readAt'>,
-  tasks: readonly TaskView[],
-  { live, timeZone }: { live: boolean; timeZone: string }
-): MissionControlState {
-  return {
-    phase: 'open',
-    generation: 1,
-    lastUpdateAt: readAt,
-    attempts: 0,
-    repositories: {
-      [repository.id]: {
-        id: repository.id,
-        remote: repository.remote,
-        status: live ? repository.status : { live: false, connection: 'reconnecting', reason: null },
-        coverage: { limits: repository.coverage.limits, complete: true },
-        timeZone,
-        tasks: Object.fromEntries(tasks.map((task) => [task.task, { ...task, timeZone }]))
-      }
-    }
-  }
 }

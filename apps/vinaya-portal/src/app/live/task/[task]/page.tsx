@@ -7,7 +7,7 @@ type Params = { params: Promise<{ task: string }> }
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { task } = await params
-  return WHOLE_NUMBER.test(task) ? { title: `Task ${Number(task)} · Live · Vinaya Brain` } : {}
+  return WHOLE_NUMBER.test(task) ? { title: `Task ${Number(task)} · Vinaya Brain` } : {}
 }
 
 /** One task of the live board, with its rounds, its people and its terminal. */

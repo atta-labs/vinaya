@@ -1,12 +1,29 @@
 import { describe, expect, it } from 'bun:test'
+import { existsSync } from 'node:fs'
 import type { TaskView, TerminalLineView } from '@vinaya/mission-control'
-import { activityText, nextReadIn, NO_READS, sinceText, STALE_MS, standingOf } from './standing'
+import { BrainHeader, boardStatus, LiveList, ScreenPlaceholder } from '@vinaya/ui'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { boardState, livePulse, pulseText } from './board'
+import { LIVE_PLACEHOLDERS, liveScreens } from './screens'
+import { nextReadIn, NO_READS, sinceText, STALE_MS, standingOf } from './standing'
 import { createTerminalReader } from './terminal-reader'
-import type { LivePicture } from './wire'
+import { LIVE_REPOSITORY_ID, type LivePicture } from './wire'
 
 const NOW = 1_800_000_000_000
-const picture = (tasks: Partial<TaskView>[], finished: Partial<TaskView>[] = [], readAt = NOW): LivePicture =>
-  ({ repository: { tasks }, finished, readAt }) as unknown as LivePicture
+const LIMITED = { complete: false, limits: [{ kind: 'opening-limited', detail: 'older records are not shown.' }] }
+const picture = (tasks: Partial<TaskView>[], coverage: object = { complete: true, limits: [] }): LivePicture =>
+  ({
+    repository: {
+      id: LIVE_REPOSITORY_ID,
+      remote: LIVE_REPOSITORY_ID,
+      status: { live: true, connection: 'live', reason: null },
+      coverage,
+      tasks
+    },
+    finished: [],
+    readAt: NOW
+  }) as unknown as LivePicture
 
 describe('standingOf', () => {
   it('waits for a first answer, then tells a missing setting from an outage', () => {
@@ -33,19 +50,98 @@ describe('nextReadIn', () => {
   })
 })
 
-describe('activityText', () => {
-  it('counts what runs, and says when the last task ended if nothing does', () => {
-    expect(activityText(picture([{ state: 'running' }]), NOW)).toBe('1 task is running right now.')
-    expect(activityText(picture([{ state: 'needs_you', prStateSince: null }]), NOW)).toBe(
-      'Nothing is running right now.'
-    )
-    expect(activityText(picture([], [{ state: 'merged', prStateSince: NOW - 7_200_000 }]), NOW)).toBe(
-      'Nothing is running right now. The last task ended 2h ago.'
-    )
-  })
-
+describe('sinceText', () => {
   it('never shows an age below zero when this device’s clock is behind', () => {
     expect(sinceText(NOW, NOW + 5_000)).toBe('0s')
+  })
+})
+
+describe('the live Brain, standing by standing', () => {
+  const said = (held: LivePicture | null, standing: Parameters<typeof boardState>[1]) => {
+    const state = boardState(held, standing, 'UTC')
+    const pulse = livePulse(state, standing)
+    const board = renderToStaticMarkup(createElement(LiveList, { state, now: NOW }))
+    return { status: boardStatus(state).kind, pulse, title: pulseText(pulse, standing, held, NOW + 4_000), board }
+  }
+
+  it('says source-limited in Studio’s own badge while the reading leaves records out, and live when it does not', () => {
+    const limited = said(picture([], LIMITED), 'live')
+    expect(limited.status).toBe('source-limited')
+    expect(limited.board).toContain('data-board-badge="source-limited"')
+    expect(limited.pulse.tone).toBe('working')
+    expect(limited.title).toBe('source-limited · updated 4s ago')
+    const whole = said(picture([]), 'live')
+    expect(whole.pulse).toEqual({ tone: 'live', text: 'live' })
+    expect(whole.board).not.toContain('data-board-part="status"')
+  })
+
+  it('is never live without a picture that is, and never shows a task it was not given', () => {
+    for (const [held, standing, status, tone, text] of [
+      [null, 'loading', 'catching-up', 'idle', 'connecting'],
+      [null, 'offline', 'disconnected', 'down', 'offline'],
+      [picture([]), 'offline', 'disconnected', 'down', 'offline'],
+      [null, 'unavailable', 'disconnected', 'down', 'not available']
+    ] as const) {
+      const shown = said(held, standing)
+      expect(shown.status).toBe(status)
+      expect(shown.pulse).toEqual({ tone, text })
+      expect(shown.board).not.toContain('data-task-row')
+    }
+    expect(said(null, 'unavailable').board).toContain('has no access to Vinaya&#x27;s Log')
+    expect(said(picture([]), 'offline').title).toBe('offline · this picture is from 4s ago')
+  })
+})
+
+describe('the live Brain’s screens', () => {
+  it('has the Brain’s four tabs, with a task’s page on Mission Control', () => {
+    expect(liveScreens('/live').map(({ label, href, active }) => [label, href, active])).toEqual([
+      ['Mission Control', '/live', true],
+      ['Statistics', '/live/statistics', false],
+      ['Findings', '/live/findings', false],
+      ['Proposals', '/live/proposals', false]
+    ])
+    const activeOn = (path: string) =>
+      liveScreens(path)
+        .filter((screen) => screen.active)
+        .map((screen) => screen.label)
+    expect(activeOn('/live/task/7')).toEqual(['Mission Control'])
+    expect(activeOn('/live/statistics')).toEqual(['Statistics'])
+  })
+
+  it('says on every other tab why there is nothing there', () => {
+    const lines = LIVE_PLACEHOLDERS.map(({ label, line }) =>
+      renderToStaticMarkup(createElement(ScreenPlaceholder, { name: label }, line))
+    )
+    expect(lines[0]).toContain('Statistics is not on this page yet.')
+    expect(lines[1]).toContain('Findings is not built yet.')
+    expect(lines[2]).toContain('Proposals is not built yet.')
+  })
+
+  it('stands outside the site’s own bar and footer', () => {
+    const app = new URL('../../app/', import.meta.url)
+    expect(existsSync(new URL('live/page.tsx', app))).toBe(true)
+    expect(existsSync(new URL('(site)/live', app))).toBe(false)
+  })
+
+  it('lists only the repositories and workflows it is given, and reads an age on hover alone', () => {
+    const header = renderToStaticMarkup(
+      createElement(BrainHeader, {
+        homeHref: '/live',
+        screens: liveScreens('/live'),
+        repositories: [{ name: LIVE_REPOSITORY_ID, tasks: 1 }],
+        chosen: LIVE_REPOSITORY_ID,
+        onChoose: () => {},
+        workflows: ['vinaya-strict'],
+        workflow: 'vinaya-strict',
+        onChooseWorkflow: () => {},
+        pulse: { tone: 'live', text: 'live' },
+        pulseTitle: 'live · updated 4s ago'
+      })
+    )
+    expect(header).toContain(`data-header-field="repository-filter">${LIVE_REPOSITORY_ID}<`)
+    expect(header).toContain('title="live · updated 4s ago"')
+    expect(header).toContain('data-board-field="pulse-text">live<')
+    expect(header).not.toContain('Superpowers')
   })
 })
 

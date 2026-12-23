@@ -48,13 +48,3 @@ export function sinceText(now: number, at: number): string {
   if (seconds < 86_400) return `${Math.floor(seconds / 3_600)}h`
   return `${Math.floor(seconds / 86_400)}d`
 }
-
-/** What is happening on the board now, in one sentence. */
-export function activityText({ repository, finished }: LivePicture, now: number): string {
-  const tasks = repository.tasks
-  const running = tasks.filter((task) => task.state === 'running').length
-  if (running > 0) return `${running} ${running === 1 ? 'task is' : 'tasks are'} running right now.`
-  const last = Math.max(0, ...[...tasks, ...finished].map((task) => task.prStateSince ?? 0))
-  const lastEnd = last > 0 ? ` The last task ended ${sinceText(now, last)} ago.` : ''
-  return `Nothing is running right now.${lastEnd}`
-}
