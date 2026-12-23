@@ -38,6 +38,7 @@ import {
   TEST_TEMP_ROOT_ENV,
   type TestTempRun
 } from '../../harness/kernel/conformance/unit/test-temp.ts'
+import { resolveRealDeveloperDir } from '../../harness/kernel/isolation/confinement.ts'
 import { ROUND_TEST_FILE_CONCURRENCY } from '../../harness/processes/vinaya-strict/loops/dev-review/v2/round-test-lock.ts'
 import { type InventoryView, readTestInventory } from './inventory-check.ts'
 import {
@@ -60,6 +61,7 @@ import {
   outsideCallTests,
   type RunnerStart,
   readShardLists,
+  realGitPath,
   ruleScheduledFailures,
   runGroups,
   runnerCommand,
@@ -1438,6 +1440,23 @@ describe("each run's own test-temp root", () => {
   })
 })
 
+describe('the real git a runner finds ahead of the macOS wrapper', () => {
+  const tools = '/Developer/usr/bin'
+
+  test('the developer tools folder goes right before /usr/bin and keeps every earlier entry first', () => {
+    expect(realGitPath('/a:/opt/homebrew/bin:/usr/bin:/bin', '/Developer')).toBe(
+      `/a:/opt/homebrew/bin:${tools}:/usr/bin:/bin`
+    )
+  })
+
+  test('the path stays as it came with no developer folder, no /usr/bin, or the folder already ahead', () => {
+    expect(realGitPath('/a:/usr/bin', null)).toBe('/a:/usr/bin')
+    expect(realGitPath('/real/bin', '/Developer')).toBe('/real/bin')
+    expect(realGitPath(`${tools}:/usr/bin`, '/Developer')).toBe(`${tools}:/usr/bin`)
+    expect(realGitPath(undefined, '/Developer')).toBeUndefined()
+  })
+})
+
 describe('the gh stand-in a runner finds first on its PATH', () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'schedule-gh-guard-')))
   scratch.push(root)
@@ -1507,6 +1526,18 @@ describe('the gh stand-in a runner finds first on its PATH', () => {
     const result = await run('pkg/tests/quiet.test.ts', new Set())
     expect(result.failedRunners).toEqual([])
     expect(result.problems).toEqual([])
+  })
+
+  test('a runner starts with the real git ahead of the macOS wrapper', async () => {
+    const paths: (string | undefined)[] = []
+    const spawn: RunnerStart = async (_command, opts) => {
+      paths.push(opts.env.PATH)
+      return { status: 0, signal: null, timedOut: false, output: null }
+    }
+    const id = 'pkg/tests/quiet.test.ts'
+    const path = '/real/bin:/usr/bin:/bin'
+    await runGroups(root, plan(id), { log: () => {}, spawn, env: { PATH: path }, outsideCall: new Set([id]) })
+    expect(paths).toEqual([realGitPath(path, resolveRealDeveloperDir())])
   })
 
   test('a listed test runs without the stand-in; an unlisted one gets it prepended to the starting PATH', async () => {
