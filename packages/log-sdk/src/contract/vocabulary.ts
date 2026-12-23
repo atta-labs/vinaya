@@ -19,6 +19,11 @@ export const PAUSE_CAUSES = [
   'agent-launch-failed',
   'developer-stalled',
   'conflict-unresolved',
+  'forge-unreadable',
+  'ci-not-finished',
+  'ci-setup-failed',
+  'evidence-not-written',
+  'run-setup-failed',
   'other',
   'unknown'
 ] as const

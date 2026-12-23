@@ -66,6 +66,7 @@ import {
   pollUntil,
   renderDeveloperRoundComment
 } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import type { PauseCause } from '@harness/kernel/log/schema'
 import { type PauseCauseFacts, pauseCauseOf } from './pause-cause'
 import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
 import {
@@ -2490,10 +2491,16 @@ function assessGate(task: TaskInput, context: ActionContext): { exitCode: number
     exitCode,
     stdout: recordOutput(results, state, { counters: NO_COUNTERS, ...fields, events, decision })
   })
-  const paused = (decision: { reason: PauseReason; detail?: string }, sendBack: SendBack, error?: unknown) => {
+  const paused = (
+    decision: { reason: PauseReason; detail?: string },
+    sendBack: SendBack,
+    error?: unknown,
+    cause?: PauseCause
+  ) => {
     pauseThrough(task, 'assess-gate', {
       reason: decision.reason,
       detail: decision.detail ?? decision.reason,
+      ...(cause === undefined ? {} : { cause }),
       ...(error === undefined ? {} : { error })
     })
     return out(BACK, { type: 'pause', ...decision }, { sendBack })
@@ -2556,7 +2563,8 @@ function assessGate(task: TaskInput, context: ActionContext): { exitCode: number
     return paused(
       { reason: 'infrastructure', detail: ci.parentRedPause },
       { kind: 'gate-red', headBefore: ci.head ?? headNow() },
-      new Error(ci.parentRedPause)
+      new Error(ci.parentRedPause),
+      'ci-main-red'
     )
   }
 
@@ -2749,6 +2757,11 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
           changed === null
             ? 'the review inputs could not be read again before the verdicts were held, so neither verdict is kept'
             : inputsChangedDetail(task, reason, inputs.manifest, current!, round)
+        // Inputs that could not be read again are a forge read that failed; any other infrastructure reason names none.
+        const cause =
+          reason === 'infrastructure'
+            ? pauseCauseOf(changed === null ? { siteCause: 'forge-unreadable' } : {})
+            : undefined
         events.push(
           ...driverDecidedPauseEvents(
             loopIdOf(state),
@@ -2756,12 +2769,13 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
             round,
             worktreeStats(task.worktreePath, 0),
             reason,
-            reason === 'infrastructure' ? pauseCauseOf({}) : undefined
+            reason === 'infrastructure' ? cause : undefined
           )
         )
         pauseThrough(task, 'validate-reviewer-outputs', {
           reason,
           detail,
+          ...(reason === 'infrastructure' && cause !== undefined ? { cause } : {}),
           ...(reason === 'infrastructure' ? { error: new Error(detail) } : {})
         })
         return out(BACK, 'pause', { type: 'pause', reason })
@@ -3385,7 +3399,8 @@ export function refreshEvidenceStep(
   }
   return refuseThrough(task, 'refresh-evidence', {
     reason: 'infrastructure',
-    detail: `the Evidence block for head ${head} never reached pull request ${prNumber} after ${EVIDENCE_WRITE_ATTEMPTS} attempts: ${lastError}`
+    detail: `the Evidence block for head ${head} never reached pull request ${prNumber} after ${EVIDENCE_WRITE_ATTEMPTS} attempts: ${lastError}`,
+    cause: 'evidence-not-written'
   })
 }
 
@@ -3461,6 +3476,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         return refuse({
           reason: 'infrastructure',
           detail: `the review policy could not be read, so no verdict is cast under a default: ${reason}`,
+          cause: 'forge-unreadable',
           error
         })
       }
@@ -3480,7 +3496,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       ])
       if (!controls.active) {
         const detail = describeInactiveControls(controls)
-        return refuse({ reason: 'infrastructure', detail, error: new Error(detail) })
+        return refuse({ reason: 'infrastructure', detail, cause: 'run-setup-failed', error: new Error(detail) })
       }
       const readiness = await waitForDependencies(
         () => checkReadinessAcrossForgeOutage(task),
@@ -3503,6 +3519,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         return refuse({
           reason: 'infrastructure',
           detail: `the dependencies of the task worktree ${task.worktreePath} could not be installed: ${reason}`,
+          cause: 'run-setup-failed',
           error
         })
       }
@@ -3549,6 +3566,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         return refuseThrough(task, 'prepare-sources', {
           reason: 'infrastructure',
           detail: `the required sources could not be read: ${reason}`,
+          cause: 'run-setup-failed',
           error
         })
       }

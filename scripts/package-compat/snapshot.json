@@ -807,7 +807,7 @@
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DEFAULT_KEEP_DAYS": ["const DEFAULT_KEEP_DAYS = 90"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:ea8508898cc0ef9dda739097502f64ef70c178890f7ad1514879a9059a4554ec"],
+            "DevReviewLoopEventSchema": ["sha256:6cd531f5e94030cbb173b5bc924e0bfcbf237af7f30272c4da538844b3699594"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:e0a6cf1658d41319584299540444d884a3640e84d45265c47e7cd47c82ae73a2"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -909,7 +909,7 @@
               "type LocalCopyReport = { sent: number; setAside: Array<{ file: string; offset: number; reason: string; }>; failures: Array<{ file?: string; offset?: number; reason: string; }>; };"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:e3cc18d41b7e70ec492d28902fddcc4ccc46f31bc759c5359f8d78217eed8706"],
+            "LogEventSchema": ["sha256:e232568c00c3d80404a569be5e99a1a928f3ff387b4a0fa912e457bcbf88a3cf"],
             "LogHandle": ["sha256:83839d576742027d4568b0ab71abeb7dfca3ffad9713c9ef5bc676766c115544"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
@@ -943,7 +943,7 @@
               "type OverflowDiagnostic = { reason: 'capacity'; dropped: number; droppedIdentities: RecordIdentity[]; };"
             ],
             "PAUSE_CAUSES": [
-              "const PAUSE_CAUSES: readonly [\"forge-timeout\", \"forge-rate-limit\", \"ci-main-red\", \"build-race\", \"flaky-test\", \"checkpoint-mismatch\", \"dirty-worktree\", \"usage-limit\", \"sign-in-refused\", \"agent-launch-failed\", \"developer-stalled\", \"conflict-unresolved\", \"other\", \"unknown\"]"
+              "const PAUSE_CAUSES: readonly [\"forge-timeout\", \"forge-rate-limit\", \"ci-main-red\", \"build-race\", \"flaky-test\", \"checkpoint-mismatch\", \"dirty-worktree\", \"usage-limit\", \"sign-in-refused\", \"agent-launch-failed\", \"developer-stalled\", \"conflict-unresolved\", \"forge-unreadable\", \"ci-not-finished\", \"ci-setup-failed\", \"evidence-not-written\", \"run-setup-failed\", \"other\", \"unknown\"]"
             ],
             "PassedSettings": [
               "type PassedSettings = { destination?: LogsSetting; /** The keep window in days; it replaces the settings files' `logs.keepDays`. */ keepDays?: number; headers?: Record<string, string>; runtimeDir?: string; };"
@@ -1444,7 +1444,7 @@
             "CustomFieldType": ["type CustomFieldType = 'text' | 'number' | 'boolean' | string[];"],
             "CustomFieldValue": ["type CustomFieldValue = string | number | boolean;"],
             "DevReviewLoopEvent": ["type DevReviewLoopEvent = z.infer<typeof DevReviewLoopEventSchema>;"],
-            "DevReviewLoopEventSchema": ["sha256:ea8508898cc0ef9dda739097502f64ef70c178890f7ad1514879a9059a4554ec"],
+            "DevReviewLoopEventSchema": ["sha256:6cd531f5e94030cbb173b5bc924e0bfcbf237af7f30272c4da538844b3699594"],
             "DispatchEvent": ["type DispatchEvent = z.infer<typeof DispatchEventSchema>;"],
             "DispatchEventSchema": ["sha256:e0a6cf1658d41319584299540444d884a3640e84d45265c47e7cd47c82ae73a2"],
             "DispatchOutcome": ["type DispatchOutcome = z.infer<typeof DispatchOutcomeSchema>;"],
@@ -1502,7 +1502,7 @@
               "const LineageSchema: z.ZodObject<{ run: z.ZodNullable<z.ZodString>; attempt: z.ZodNullable<z.ZodNumber>; parent: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { run: string | null; attempt: number | null; parent: string | null; }, { run: string | null; attempt: number | null; parent: string | null; }>"
             ],
             "LogEvent": ["type LogEvent = z.infer<typeof LogEventSchema>;"],
-            "LogEventSchema": ["sha256:e3cc18d41b7e70ec492d28902fddcc4ccc46f31bc759c5359f8d78217eed8706"],
+            "LogEventSchema": ["sha256:e232568c00c3d80404a569be5e99a1a928f3ff387b4a0fa912e457bcbf88a3cf"],
             "LogRulingKind": ["type LogRulingKind = (typeof LOG_RULING_KINDS)[number];"],
             "LogStore": [
               "interface LogStore { /** Idempotently append records (raw ndjson strings or event objects). Redacts at this write (sink) boundary. */ append(records: readonly (string | object)[]): AppendOutcome; /** Read one page from `cursor` (validation + provenance + unknown-version preservation + transport-boundary redaction). */ readPage(cursor: number | null, limit: number): ReadPage; /** Remove exactly the named identities. Returns how many were present and removed. */ acknowledge(identities: readonly RecordIdentity[]): number; /** How many records are currently held. */ size(): number; }"
@@ -1517,7 +1517,7 @@
               "type OverflowDiagnostic = { reason: 'capacity'; dropped: number; droppedIdentities: RecordIdentity[]; };"
             ],
             "PAUSE_CAUSES": [
-              "const PAUSE_CAUSES: readonly [\"forge-timeout\", \"forge-rate-limit\", \"ci-main-red\", \"build-race\", \"flaky-test\", \"checkpoint-mismatch\", \"dirty-worktree\", \"usage-limit\", \"sign-in-refused\", \"agent-launch-failed\", \"developer-stalled\", \"conflict-unresolved\", \"other\", \"unknown\"]"
+              "const PAUSE_CAUSES: readonly [\"forge-timeout\", \"forge-rate-limit\", \"ci-main-red\", \"build-race\", \"flaky-test\", \"checkpoint-mismatch\", \"dirty-worktree\", \"usage-limit\", \"sign-in-refused\", \"agent-launch-failed\", \"developer-stalled\", \"conflict-unresolved\", \"forge-unreadable\", \"ci-not-finished\", \"ci-setup-failed\", \"evidence-not-written\", \"run-setup-failed\", \"other\", \"unknown\"]"
             ],
             "PauseCause": ["type PauseCause = (typeof PAUSE_CAUSES)[number];"],
             "Provenance": ["type Provenance = z.infer<typeof ProvenanceSchema>;"],

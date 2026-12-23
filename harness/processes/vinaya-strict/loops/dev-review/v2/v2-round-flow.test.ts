@@ -4630,3 +4630,80 @@ for (const agent of AGENTS) {
     })
   })
 }
+
+describe('pause cause', () => {
+  const REQUIRED_CI = { workflow: READY_CI.workflow, check: READY_CI.check }
+  /** The `paused` events a run wrote, which name the reason code and, for an infrastructure pause, the cause. */
+  const pausedEvents = (observed: Awaited<ReturnType<typeof runV2>>) =>
+    observed.rawEvents.filter((event) => event.event === 'paused')
+
+  test('an unreadable ready-tests policy names forge-unreadable, once', async () => {
+    const observed = await runV2('claude', { readyTests: 'unreadable', stagedBody: PLAN_BODY })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'forge-unreadable' })
+  })
+
+  test('an unreadable required-CI policy names forge-unreadable', async () => {
+    const observed = await runV2('claude', {
+      readyTests: { mode: 'local' },
+      requiredCiPolicy: 'unreadable',
+      stagedBody: PLAN_BODY
+    })
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'forge-unreadable' })
+  })
+
+  test('an unreadable required-CI read names forge-unreadable, once', async () => {
+    const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      stagedBody: PLAN_BODY,
+      requiredCi: [{ state: 'unreadable', detail: 'the workflow runs could not be read' }]
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'forge-unreadable' })
+  })
+
+  test('a driver with no strict required-CI reader names ci-setup-failed', async () => {
+    const observed = await runV2('claude', {
+      readyTests: { mode: 'local' },
+      requiredCiPolicy: REQUIRED_CI,
+      strictReader: false,
+      stagedBody: PLAN_BODY
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'ci-setup-failed' })
+  })
+
+  test('a queue that expired names ci-not-finished', async () => {
+    const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      stagedBody: PLAN_BODY,
+      requiredCi: [
+        {
+          state: 'stalled',
+          bound: 'queue',
+          job: 'Test (shared packages)',
+          jobId: 3,
+          url: null,
+          detail: 'the job Test (shared packages) has waited over 10 minutes for a runner'
+        }
+      ]
+    })
+    expect(pausedEvents(observed)).toHaveLength(1)
+    expect(pausedEvents(observed)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'ci-not-finished' })
+  })
+
+  test('required CI still pending on an unchanged red head names ci-not-finished', async () => {
+    const observed = await runV2('claude', {
+      readyTests: READY_CI,
+      developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined),
+      requiredCi: [codeRed, pendingRead],
+      ciPolls: 3
+    })
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(pausedEvents(observed).at(-1)).toMatchObject({ reason_code: 'infrastructure', cause: 'ci-not-finished' })
+  })
+})
