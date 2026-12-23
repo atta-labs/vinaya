@@ -50,8 +50,8 @@ import {
 } from '@harness/kernel/tools/catalog/task-tools'
 import { redact } from '@harness/kernel/log/redact'
 import type { FailedCheckLog } from '@harness/kernel/tools/failed-check-log.js'
-import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
-import { judgeWorkflowRuns, type RestWorkflowRun, sh } from '../standalone/dev-review-loop/gate-reading.js'
+import { markerComments } from '../driver/developer-dispatch.js'
+import { judgeWorkflowRuns, type RestWorkflowRun, sh } from '../driver/gate-reading.js'
 import { PRINCIPAL_TEST_PLAN_WAIT_CHECK_RUN_NAME } from '../principal-test-plan-wait-check-name.js'
 import {
   REVIEW_GATE_CHECK_RUN_NAME,

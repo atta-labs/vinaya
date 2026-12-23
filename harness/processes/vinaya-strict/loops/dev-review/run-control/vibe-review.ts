@@ -61,19 +61,19 @@ import {
   fetchRulings,
   NO_SOURCE_REVISION,
   resolveIssueObjectives
-} from '../standalone/dev-review-loop/developer-dispatch.js'
-import { defaultStartDevTools } from '../standalone/dev-review-loop/developer-defaults.js'
-import { fetchCiConclusion } from '../standalone/dev-review-loop/gate-reading.js'
-import { defaultRunSecurityScanSubprocess } from '../standalone/dev-review-loop/git-defaults.js'
+} from '../driver/developer-dispatch.js'
+import { defaultStartDevTools } from '../driver/developer-defaults.js'
+import { fetchCiConclusion } from '../driver/gate-reading.js'
+import { defaultRunSecurityScanSubprocess } from '../driver/git-defaults.js'
 import {
   decideSecurityScan,
   reviewerSourceFacts,
   type ReviewerPromptFacts,
   type SecurityScanOutcome
-} from '../standalone/dev-review-loop/reviewer-dispatch.js'
-import { cleanupReviewerIsolationForRound } from '../standalone/dev-review-loop/reviewer-isolation.js'
-import { dispatchReviewerRole } from '../standalone/dev-review-loop/reviewer-turn.js'
-import { resolveTrustAnchorSecurityScanCommand } from '../standalone/dev-review-loop/security-scan-command.js'
+} from '../driver/reviewer-dispatch.js'
+import { cleanupReviewerIsolationForRound } from '../driver/reviewer-isolation.js'
+import { dispatchReviewerRole } from '../driver/reviewer-turn.js'
+import { resolveTrustAnchorSecurityScanCommand } from '../driver/security-scan-command.js'
 
 export { secretScanStatusFromJobLog }
 

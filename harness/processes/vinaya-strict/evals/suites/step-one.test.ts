@@ -11,11 +11,8 @@ import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import {
   renderDeveloperDoctrineBlock,
   resolveDeveloperDoctrineText
-} from '../../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import {
-  joinReviewerPromptPieces,
-  roleDoctrinePieces
-} from '../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+} from '../../loops/dev-review/driver/developer-dispatch'
+import { joinReviewerPromptPieces, roleDoctrinePieces } from '../../loops/dev-review/driver/reviewer-dispatch'
 import { resolveRoleDoctrineText } from '../../integration/roles/plan'
 import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
 import {

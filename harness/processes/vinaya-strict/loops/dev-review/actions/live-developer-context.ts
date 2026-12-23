@@ -29,9 +29,9 @@ import {
   type DeveloperModelRun,
   readDeveloperModelRuns,
   withDeveloperModelsLine
-} from '../standalone/dev-review-loop/developer-dispatch.js'
-import { fastForwardedOntoDefaultTip, mergedMovedParent } from '../standalone/dev-review-loop/developer-publication.js'
-import { resolveHead } from '../standalone/dev-review-loop/gate-reading.js'
+} from '../driver/developer-dispatch.js'
+import { fastForwardedOntoDefaultTip, mergedMovedParent } from '../driver/developer-publication.js'
+import { resolveHead } from '../driver/gate-reading.js'
 import type { EngineDeveloperOperations, PushTaskBranchInput } from './engine-developer-operations.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
 import { devToolError, type DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
@@ -41,7 +41,7 @@ import {
   type DeveloperDevToolDeps,
   forgeOutageRefusal
 } from './developer-dev-tools-context.js'
-import { bodyErrorsAreOutage } from '../standalone/dev-review-loop/round-assess.js'
+import { bodyErrorsAreOutage } from '../driver/round-assess.js'
 import { createFetchDocumentationTool } from '@harness/kernel/tools/fetch-documentation.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {

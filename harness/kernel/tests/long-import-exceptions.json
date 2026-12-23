@@ -100,7 +100,7 @@
     "reason": "The target is a root script; no alias covers the root scripts folder."
   },
   {
-    "file": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-helpers.ts",
+    "file": "harness/processes/vinaya-strict/loops/dev-review/driver/driver-helpers.ts",
     "specifier": "../../../../../../../apps/cli/src/lib/package-root.js",
     "reason": "The target is a CLI package file; no alias covers the CLI package."
   },

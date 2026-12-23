@@ -8,7 +8,7 @@ import {
   PERMISSIBLE_RULING_DECISIONS,
   turnResultCorrectionPrompt,
   turnResultInstruction
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
+} from '@harness/workflow/loops/dev-review/driver/turn-result.js'
 import {
   type DeveloperTurnResult,
   developerTurnResultJsonSchema,

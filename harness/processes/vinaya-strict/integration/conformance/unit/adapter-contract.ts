@@ -8,7 +8,7 @@ import {
   type TurnRead,
   type TurnResultAdapter,
   type TurnResultRecord
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
+} from '@harness/workflow/loops/dev-review/driver/turn-result.js'
 import {
   type DispatchFailureReason,
   isReviewerResume,
@@ -48,7 +48,7 @@ import {
   developerDir,
   type LoopWorld,
   makeWorld
-} from '@harness/workflow/tests/standalone/lib/dev-review-loop-harness.js'
+} from '@harness/workflow/tests/driver/dev-review-loop-harness.js'
 import { vinayaToolGrantPolicy } from '../../policies/vinaya-policies.js'
 
 /**

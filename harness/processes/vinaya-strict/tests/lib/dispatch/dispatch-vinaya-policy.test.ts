@@ -49,7 +49,7 @@ import {
   agentConfigProtectedSubpaths,
   resolveOpenedAgentConfigPaths
 } from '@harness/kernel/adapters/agents/own-config-paths.js'
-import { surfaceOpenedAgentConfigPaths } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/driver-helpers.js'
+import { surfaceOpenedAgentConfigPaths } from '@harness/workflow/loops/dev-review/driver/driver-helpers.js'
 import { PROGRAMS, programCommandLine, programForBin } from '@harness/workflow/tools/programs.js'
 import { parse as parseYaml } from 'yaml'
 import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration.js'

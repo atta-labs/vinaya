@@ -50,12 +50,12 @@ import {
   resolveEscalation,
   writeDriverLock,
   writeEscalationRecord
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 import { abortableSleep, liveResumeDeps, type ResumeDeps, type RulingWatch } from '../bin/run-lifecycle'
-import { cancelPausedTask } from '../loops/dev-review/standalone/dev-review-loop/cancel'
-import { taskFromPrBody } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { rulingNamesEscalation } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import { cancelPausedTask } from '../loops/dev-review/driver/cancel'
+import { taskFromPrBody } from '../loops/dev-review/driver/developer-dispatch'
+import { rulingNamesEscalation } from '../loops/dev-review/driver/developer-dispatch'
 import {
   drainLogSink,
   LOG_FOLDER_ONLY_ENV,
@@ -63,7 +63,7 @@ import {
   type LogSinkDeps
 } from '@harness/kernel/log/log-sink'
 import { createVinayaLogSink } from '../integration/log/log-sink-factory'
-import { writeRunLifecycleEvent } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+import { writeRunLifecycleEvent } from '../loops/dev-review/driver/driver-lifecycle'
 import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, tasksExecutionRoot } from '@harness/kernel/run-paths'
 import {
   createEffectExecutor,
@@ -73,9 +73,9 @@ import {
 } from '@harness/kernel/effects/effects'
 import { createTaskCancelHandler } from '../loops/dev-review/run-control/cancel'
 import { readTaskRunner } from '../loops/dev-review/run-control/task-run-engine'
-import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
-import { heldVerdictPath } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
-import { handoffIdsInPrompt, OWNED_ENV_KEYS } from './standalone/lib/dev-review-loop-harness'
+import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
+import { heldVerdictPath } from '../loops/dev-review/driver/reviewer-dispatch'
+import { handoffIdsInPrompt, OWNED_ENV_KEYS } from './driver/dev-review-loop-harness'
 import { FIXTURE_REPO } from '@harness/kernel/conformance/unit/process-fixture'
 
 /** What one corpus scenario's run is judged on, in the corpus's portable vocabulary. */

@@ -1151,7 +1151,7 @@
             "harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-shadow.test.ts",
             "harness/processes/vinaya-strict/loops/dev-review/developer-ci-failure-detail.test.ts",
             "harness/processes/vinaya-strict/loops/dev-review/run-control/operator-state-actions.test.ts",
-            "harness/processes/vinaya-strict/loops/dev-review/standalone/after-turn-attribution.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/after-turn-attribution.test.ts",
             "harness/processes/vinaya-strict/loops/dev-review/v2/real-checks.test.ts",
             "harness/processes/vinaya-strict/tests/agents-skills-emitter.test.ts",
             "harness/processes/vinaya-strict/tests/completion.test.ts",
@@ -1168,15 +1168,15 @@
             "harness/processes/vinaya-strict/tests/replay.test.ts",
             "harness/processes/vinaya-strict/tests/round-decisions.test.ts",
             "harness/processes/vinaya-strict/tests/run-lifecycle.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-dispatch.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-publication.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/pause-resume.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/readiness-gate-adopter.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-dispatch.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-isolation.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/task-worktree-install.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/dev-review-engine-state-contract.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/developer-dispatch.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/developer-publication.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/pause-resume.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/readiness-gate-adopter.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/reviewer-dispatch.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/reviewer-isolation.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/task-worktree-install.test.ts",
             "harness/processes/vinaya-strict/tools/doctrine/doctrine-map-readers.test.ts",
             "harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.test.ts",
             "harness/processes/vinaya-strict/tools/pr-report/bin/pr-verify-evidence-cwd.test.ts",
@@ -1230,11 +1230,11 @@
             "harness/processes/vinaya-strict/tests/lib/dispatch-task.test.ts",
             "harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-helpers.test.ts",
             "harness/processes/vinaya-strict/tests/lib/forge-write.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-dispatch.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/readiness-gate-adopter.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-isolation.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/dev-review-engine-state-contract.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/developer-dispatch.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/readiness-gate-adopter.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/reviewer-isolation.test.ts",
             "harness/processes/vinaya-strict/tools/doc-owners.test.ts",
             "harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.test.ts",
             "harness/processes/vinaya-strict/tools/pr-report/bin/pr-verify-evidence-cwd.test.ts",
@@ -1445,7 +1445,7 @@
             "harness/processes/vinaya-strict/integration/log/client/loop-log.test.ts",
             "harness/processes/vinaya-strict/loops/dev-review/developer-ci-failure-detail.test.ts",
             "harness/processes/vinaya-strict/loops/dev-review/run-control/runner-repo-default.test.ts",
-            "harness/processes/vinaya-strict/loops/dev-review/standalone/after-turn-attribution.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/after-turn-attribution.test.ts",
             "harness/processes/vinaya-strict/tests/developer-session.test.ts",
             "harness/processes/vinaya-strict/tests/engine-log-identity.test.ts",
             "harness/processes/vinaya-strict/tests/flow-compiles.test.ts",
@@ -1458,12 +1458,12 @@
             "harness/processes/vinaya-strict/tests/round-assessment.test.ts",
             "harness/processes/vinaya-strict/tests/run-flow.test.ts",
             "harness/processes/vinaya-strict/tests/run-lifecycle.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/developer-publication.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/live-check.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/pause-resume.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/policy-integration.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/runner-version.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/task-worktree-install.test.ts"
+            "harness/processes/vinaya-strict/tests/driver/developer-publication.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/live-check.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/pause-resume.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/policy-integration.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/runner-version.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/task-worktree-install.test.ts"
           ]
         },
         {
@@ -1538,7 +1538,7 @@
             "roles/reviewer.md",
             "roles/security.md"
           ],
-          "tests": ["harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-dispatch.test.ts"]
+          "tests": ["harness/processes/vinaya-strict/tests/driver/reviewer-dispatch.test.ts"]
         },
         {
           "kind": "raw-bytes",
@@ -1712,7 +1712,7 @@
             "harness/processes/vinaya-strict/integration/test-selector-repository-policy.test.ts",
             "harness/processes/vinaya-strict/loops/dev-review/v2/real-checks.test.ts",
             "harness/processes/vinaya-strict/tests/lib/pr-report-engine.test.ts",
-            "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/readiness-gate-adopter.test.ts",
+            "harness/processes/vinaya-strict/tests/driver/readiness-gate-adopter.test.ts",
             "harness/processes/vinaya-strict/tools/doctrine/doctrine-map-readers.test.ts",
             "harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.test.ts",
             "harness/processes/vinaya-strict/tools/pr-report/bin/pr-verify-evidence-cwd.test.ts",
@@ -1779,9 +1779,7 @@
             "roles/security.md",
             "templates/brief-template.md"
           ],
-          "tests": [
-            "harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts"
-          ]
+          "tests": ["harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts"]
         }
       ],
       "reason": "Each test scans file contents across the tree, or across the doctrine the map names, and so reads these doctrine files whatever their text."

@@ -30,7 +30,7 @@ import { NO_RUN } from './batch-eligibility'
 import type { BatchRunReading } from './batch-eligibility'
 import { type BatchRecord, dispatchClaimPath, readDispatchClaim, readStartRefusal, recordBatch } from './batch-record'
 import type { LaunchOptions, StartRecord, TaskStartDeps } from './start'
-import { pauseMarker } from '../standalone/dev-review-loop/pause-resume.js'
+import { pauseMarker } from '../driver/pause-resume.js'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'published-plan'

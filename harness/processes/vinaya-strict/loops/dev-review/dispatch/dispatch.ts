@@ -115,7 +115,7 @@ import {
   type TurnResultAdapter,
   readClaudeTurnOutput,
   readCodexTurnOutput
-} from '../standalone/dev-review-loop/turn-result.js'
+} from '../driver/turn-result.js'
 import { loadConfig } from '@harness/workflow/integration/config/compose.js'
 import {
   RUN_AREA_DIRNAMES,

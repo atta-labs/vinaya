@@ -26,7 +26,7 @@ import { cliPackageRoot } from '../../../../../apps/cli/src/lib/package-root.js'
 import './log-roles'
 import { resolveBranchIssue } from './branch-issue.js'
 import { vinayaDoctrineIdentity } from './doctrine-version.js'
-import { writeRunLifecycleEvent } from '../../loops/dev-review/standalone/dev-review-loop/driver-lifecycle.js'
+import { writeRunLifecycleEvent } from '../../loops/dev-review/driver/driver-lifecycle.js'
 
 type BranchReadInputs = Pick<Partial<LogSinkDeps>, 'cwd' | 'env'>
 

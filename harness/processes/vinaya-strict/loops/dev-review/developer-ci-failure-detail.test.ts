@@ -10,13 +10,9 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { MAX_RETURNED_TEXT_CHARS } from '@harness/kernel/tools/catalog/task-tools'
-import {
-  failedCheckLogsOnHead,
-  failureSignaturePart,
-  renderFailedCheckLog
-} from './standalone/dev-review-loop/developer-defaults'
+import { failedCheckLogsOnHead, failureSignaturePart, renderFailedCheckLog } from './driver/developer-defaults'
 import { readFailedCheckLogs, readJobLogTail } from './run-control/pr-facts.js'
-import { cleanupWorlds } from '../../tests/standalone/lib/dev-review-loop-harness.js'
+import { cleanupWorlds } from '../../tests/driver/dev-review-loop-harness.js'
 
 afterEach(cleanupWorlds)
 

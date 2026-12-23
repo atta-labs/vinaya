@@ -56,7 +56,7 @@ import {
   readCodexTurnOutput,
   type TurnRead,
   turnResultCorrectionPrompt
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
+} from '@harness/workflow/loops/dev-review/driver/turn-result.js'
 import {
   vendorResumeArgs,
   vendorSessionArgs,

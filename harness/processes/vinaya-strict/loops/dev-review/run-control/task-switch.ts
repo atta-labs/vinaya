@@ -19,7 +19,7 @@ import {
   fetchIssueLabels,
   fetchIssueTitle,
   findOpenPrForBranch
-} from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/developer-dispatch.js'
 import {
   escalationIdFor,
   isDriverPidAlive,
@@ -27,8 +27,8 @@ import {
   readPauseState,
   readResolutionRecord,
   writePauseState
-} from '../standalone/dev-review-loop/pause-resume.js'
-import { runtimeDir as thisRepoRuntimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
+} from '../driver/pause-resume.js'
+import { runtimeDir as thisRepoRuntimeDir } from '../driver/reviewer-dispatch.js'
 import { appendDriverLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { engineRunDirectory, type RecordedRunner, readTaskRunner, removedRunnerRefusalText } from './task-run-engine.js'
 import { startBackgroundRun } from './task-run-background.js'

@@ -8,11 +8,11 @@ import {
   buildDeveloperFullPacket,
   renderContextPacket
 } from '../tools/task-contract/context-packet'
-import { developerContinuationFacts } from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
-import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
-import { renderDeveloperDoctrineBlock } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { renderConflictPrompt } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
-import { turnResultInstruction } from '../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { developerContinuationFacts } from '../loops/dev-review/driver/developer-defaults'
+import { publishingInstructionLine } from '../loops/dev-review/driver/driver-helpers'
+import { renderDeveloperDoctrineBlock } from '../loops/dev-review/driver/developer-dispatch'
+import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
+import { turnResultInstruction } from '../loops/dev-review/driver/turn-result'
 import { encodeLoopState } from '../executing/actions'
 import {
   conflictMergeText,

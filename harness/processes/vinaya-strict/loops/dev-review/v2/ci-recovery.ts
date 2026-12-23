@@ -1,4 +1,4 @@
-import { sh } from '../standalone/dev-review-loop/gate-reading'
+import { sh } from '../driver/gate-reading'
 import {
   ciJobLine,
   ciStateLine,

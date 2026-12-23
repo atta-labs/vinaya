@@ -54,9 +54,9 @@ import {
   readTaskRunner,
   removedRunnerRefusalText
 } from './task-run-engine.js'
-import { noPushResumeCommandFor } from '../standalone/dev-review-loop/pause-resume.js'
-import { findOpenPrForBranch } from '../standalone/dev-review-loop/developer-dispatch.js'
-import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
+import { noPushResumeCommandFor } from '../driver/pause-resume.js'
+import { findOpenPrForBranch } from '../driver/developer-dispatch.js'
+import { runtimeDir } from '../driver/reviewer-dispatch.js'
 import { DRIVER_LOCK_FILENAME, runPath, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { loopLogPathFor, loopsRoot, type LoopLogRepo } from '@harness/kernel/log/client/loop-log.js'
 import {
@@ -66,7 +66,7 @@ import {
   PAUSED_STAGE_ACTOR,
   STAGES
 } from '@harness/workflow/tools/follow-view.js'
-import { confidenceFromRecords, readTurnResultRecords } from '../standalone/dev-review-loop/turn-result.js'
+import { confidenceFromRecords, readTurnResultRecords } from '../driver/turn-result.js'
 import {
   phaseHistoryLookup,
   prCommentReaderForOneStatusRead,
@@ -85,7 +85,7 @@ import {
 } from './start.js'
 import { readTaskPrFacts, sanitizeForgeText, type TaskPrFacts, type TaskPrRead } from './pr-facts.js'
 import { getProcessSnapshot, type ProcessSnapshot } from '../dispatch/dispatch.js'
-import { describeUsageLimitPause } from '../standalone/dev-review-loop/round-assess.js'
+import { describeUsageLimitPause } from '../driver/round-assess.js'
 
 /**
  * The ceiling on one `gh` read this file makes — the SAME bounds

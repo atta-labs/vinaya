@@ -22,15 +22,12 @@ import {
   dispatchRole,
   type AgentVendor
 } from '../loops/dev-review/dispatch/dispatch'
-import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
+import { publishingInstructionLine } from '../loops/dev-review/driver/driver-helpers'
 import {
   renderDeveloperDoctrineBlock,
   resolveDeveloperDoctrineText
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import {
-  joinReviewerPromptPieces,
-  roleDoctrinePieces
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+} from '../loops/dev-review/driver/developer-dispatch'
+import { joinReviewerPromptPieces, roleDoctrinePieces } from '../loops/dev-review/driver/reviewer-dispatch'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 import { startDevToolsHost } from '@harness/kernel/tools/host/dev-tools-host'
 import { devToolsSocketPath, driverDevBridgeInvocation } from '@harness/kernel/tools/dev-tools-registration'
@@ -2273,9 +2270,7 @@ async function runAnswerCase(
   })
   try {
     const { developerTurnResultJsonSchema } = await import('../executing/developer/developer-turn-result')
-    const { readClaudeTurnOutput, readCodexTurnOutput } = await import(
-      '../loops/dev-review/standalone/dev-review-loop/turn-result'
-    )
+    const { readClaudeTurnOutput, readCodexTurnOutput } = await import('../loops/dev-review/driver/turn-result')
     const tools = await import('../executing/evals/tool-selection-suite')
     // The read-only turn the source-citation suite's live trial runs, launched
     // from its role's capabilities narrowed to what the case grants:

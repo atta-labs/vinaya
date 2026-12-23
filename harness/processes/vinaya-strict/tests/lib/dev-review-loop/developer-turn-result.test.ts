@@ -11,11 +11,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CONFIDENCE_REASON_MAX_LENGTH } from '@harness/kernel/log/schema'
-import { handoffFindings } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults.js'
+import { handoffFindings } from '@harness/workflow/loops/dev-review/driver/developer-defaults.js'
 import {
   defangReportedCommand,
   renderDeveloperRoundComment
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/round-assess.js'
+} from '@harness/workflow/loops/dev-review/driver/round-assess.js'
 import {
   confidenceFromRecords,
   DeveloperTurnResultPause,
@@ -26,10 +26,10 @@ import {
   type TurnResultRecord,
   turnResultCorrectionPrompt,
   writeTurnResultRecord
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
+} from '@harness/workflow/loops/dev-review/driver/turn-result.js'
 import { BLOCKER_KINDS, type DeveloperTurnResult } from '@harness/workflow/executing/developer/developer-turn-result.js'
 import { deliveredDocumentation } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
-import { cleanupWorlds } from '../../standalone/lib/dev-review-loop-harness.js'
+import { cleanupWorlds } from '../../driver/dev-review-loop-harness.js'
 
 afterEach(cleanupWorlds)
 

@@ -1,47 +1,43 @@
-# The standalone developer-review loop — invariant map and defect oracle
+# The developer-review loop — invariant map and defect oracle
 
 Status: draft
 
-Scope: the standalone developer-review loop as it ships today
-(`harness/processes/vinaya-strict/loops/dev-review/loop.md`), frozen as the behavioral oracle for the
-The Engine productionization described in the Linear "Tech spec —
-Developer-review on Vinaya Engine", revision 17, section 16. That design keeps the
-standalone path as oracle, fallback and regression source, but does not
-treat it as the ideal design: every valid guarantee must be preserved,
-and every demonstrated weakness must be replaced on purpose. This file
-says which behaviors are which. It changes no production behavior and
-designs no Engine state machine.
+Scope: the developer-review loop as it ships today
+(`harness/processes/vinaya-strict/loops/dev-review/loop.md`), as the behavioral
+oracle for the Engine described in the Linear "Tech spec —
+Developer-review on Vinaya Engine", revision 17, section 16. Every valid
+guarantee must be preserved, and every demonstrated weakness must be replaced
+on purpose. This file says which behaviors are which. It changes no production
+behavior and designs no Engine state machine.
 
 The data lives in
 `harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json`. Its
 architecture test,
-`harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts`,
+`harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts`,
 keeps the data honest against the checkout.
 
 ## The surface
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:return readdirSync(abs, { withFileTypes: true }) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:return readdirSync(abs, { withFileTypes: true }) -->
 The surface is found by listing directories, never by scanning source
 text:
 
 - implementation: every `.ts` file in
-  `harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/`, and every non-test `.ts` file in
+  `harness/processes/vinaya-strict/loops/dev-review/driver/`, and every non-test `.ts` file in
   `harness/processes/vinaya-strict/tools/dev-review-policy/`;
-- tests: every `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop*`
-  test file, every test file in
-  `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/` and
-  `harness/processes/vinaya-strict/tests/lib/dev-review-loop/`, and the
+- tests: every file in `harness/processes/vinaya-strict/tests/driver/` except
+  the five the test names as testing something beside a loop module, every
+  file in `harness/processes/vinaya-strict/tests/lib/dev-review-loop/`, and the
   `*.test.ts` files beside the policy layer in
   `harness/processes/vinaya-strict/tools/dev-review-policy/`.
 
-The original loop's command, its collecting module and the modules only it
-ran are deleted, so the baseline records the **12 implementation modules and
+The baseline records the **12 implementation modules and
 11 test files** of the original baseline that still exist, listed by path in
 the fixture's `baseline` block. Two files on the surface are neither: `fakes.ts`, the policy
 layer's test fakes, and `dev-review-loop-harness.ts`, the in-process
 harness. They are declared as support files, each with a reason.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:expect(implementation).toEqual(expectedImpl) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:expect(implementation).toEqual(expectedImpl) -->
 Files that landed after the baseline, such as the driver-side publication
 of each Developer turn (`developer-publication.ts`) and its test, are
 recorded under `addedSinceBaseline`, so the checkout now holds 25 modules
@@ -49,8 +45,8 @@ and 26 test files. The test fails when a file appears or
 disappears without a matching entry, so the baseline can never drift
 silently.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/turn-result.ts", -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/turn-result.ts contains:export function confidenceFromRecords( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"path": "harness/processes/vinaya-strict/loops/dev-review/driver/turn-result.ts", -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/turn-result.ts contains:export function confidenceFromRecords( -->
 The Developer's turn result moved onto each CLI's native structured
 output (`turn-result.ts`, with its test), also recorded under
 `addedSinceBaseline`. The confidence entry, `INV-013`, now names that
@@ -61,7 +57,7 @@ absent, never a made-up number. The guarantee is unchanged; only its
 source moved from the file the Developer wrote to the structured output
 the CLI returns.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:const excluded = new Set(inv.exclusions.filter((e) => e.reason.trim().length > 0).map((e) => e.path)) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:const excluded = new Set(inv.exclusions.filter((e) => e.reason.trim().length > 0).map((e) => e.path)) -->
 Every surface file is either cited by at least one invariant (as a
 source or as a test) or listed under `exclusions` with a concrete reason
 why it encodes no loop behavior. An invariant may also cite a file outside the
@@ -103,7 +99,7 @@ Each invariant records:
 
 ### The five classifications
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:function unknownClassifications(inv: Inventory): string[] { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:function unknownClassifications(inv: Inventory): string[] { -->
 The register uses one classification vocabulary: the five values below, the
 four kinds section 16.17's Outcome A asks the oracle to decide between
 (guarantees, implementation accidents, known defects, advisory mechanisms)
@@ -121,8 +117,8 @@ register alike.
 
 ### The classification and scope fields
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:if (!e.summary?.trim()) out.push(`${e.id}: summary`) -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:`defects by scope: ${SCOPES.map((s) => `${s} ${defectsByScope[s]}`).join(', ')}` -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:if (!e.summary?.trim()) out.push(`${e.id}: summary`) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:`defects by scope: ${SCOPES.map((s) => `${s} ${defectsByScope[s]}`).join(', ')}` -->
 Every entry of the invariant register and of the defect register carries two
 separate fields and a summary, and the architecture test fails on an entry
 missing any of the three. An invariant's summary is its `behavior`; a defect's
@@ -157,8 +153,8 @@ doctrine that contradicts the controller, the policy or another rule is
 
 ### Proof without the original loop
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:function guaranteesOnlyOnTheLoop(inv: Inventory, read: ReadSource): string[] { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:const LOOP_ENTRY_POINTS: Readonly<Record<string, readonly string[]>> = { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:function guaranteesOnlyOnTheLoop(inv: Inventory, read: ReadSource): string[] { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:const LOOP_ENTRY_POINTS: Readonly<Record<string, readonly string[]>> = { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/engine-guarantees.test.ts contains:describe('INV-054: the two reviewers fan out from one dispatch and join before any verdict is held', () => { -->
 Every `product-guarantee` names at least one test that proves it without
 running the original loop, and the architecture test fails, naming each
@@ -167,14 +163,14 @@ stays so no guarantee leans on it again. Whether a test runs the loop is read
 from its imports, never from its folder: a test runs it when it imports one of
 the in-process harness's loop runners, when a test-side helper it imports
 does, or when it spawns the loop's command. A type-only import runs nothing,
-and a test of a shared function in the `standalone` folder is valid proof. A
+and a test of a shared function in the `driver` folder is valid proof. A
 guarantee no other Engine test proved is proved in
 `harness/processes/vinaya-strict/tests/engine-guarantees.test.ts`, on the
 Engine's own Flow, actions and stored corpus runs.
 
 ### Retired entries
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:function retiredEntryProblems(inv: Inventory): string[] { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:function retiredEntryProblems(inv: Inventory): string[] { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"retired": { -->
 An entry that described only the original loop stops being a product
 guarantee and is kept as retired: it is reclassified `implementation-accident`
@@ -215,9 +211,9 @@ register's guarantees and its retired entries there.
 
 ## Control state versus telemetry
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts contains:export function recoverLoopState( -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts contains:export function readPauseState(root: string, task: number): PauseState | null { -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/journal-history.ts contains:export function fetchLoopHistory(prNumber: number | null): ReconstructedJournal { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts contains:export function recoverLoopState( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts contains:export function readPauseState(root: string, task: number): PauseState | null { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts contains:export function fetchLoopHistory(prNumber: number | null): ReconstructedJournal { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"id": "INV-096", -->
 The map treats the Vinaya Log as telemetry, never as control truth. The
 recovery reads the audit traced are the control store's loop state
@@ -227,20 +223,20 @@ recorded as `INV-096`, a product guarantee, and the Engine path must keep
 it.
 The Engine runner keeps it: its recovery reads reach only the forge, the prior
 launch record and the held verdict files, and the round journal comes from
-`fetchLoopHistory`. The functions the two runners share for the heartbeat, the
+`fetchLoopHistory`. The functions for the heartbeat, the
 exit record, the driver lock's keep-or-clear rule and the journal seeding
 (`INV-116`, `INV-106`, `INV-101`) are named in
-`dev-review-loop/driver-lifecycle.ts`, where the register's sources now point.
+`driver/driver-lifecycle.ts`, where the register's sources point.
 
-The Engine runner also completes a task through the standalone functions: it runs
+The Engine runner also completes a task through the driver functions: it runs
 the security scan before the reviewers and hands its output to the security
 prompt only (`INV-070`), runs the `[live]` Test Plan lines of an approved head
 (`INV-164`), writes `merged_ready` only after a successful publish and ends
 every other leg `stopped` (`INV-021`, `INV-041`), and opens the deferred-findings
 Issue from the publish step. The scan's command resolver is
-`dev-review-loop/security-scan-command.ts`, shared by both runners.
+`driver/security-scan-command.ts`.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"path": "harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/unpushed-work.ts", -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"path": "harness/processes/vinaya-strict/loops/dev-review/driver/unpushed-work.ts", -->
 The Engine runner decides every round through the shared assessment as well:
 a red gate is a gate observation (`INV-010`, `INV-016`), the time budget is
 checked on gate and mechanical-failure observations (`INV-020`), a confidence
@@ -251,10 +247,10 @@ rejected turn result earns one correction turn (`INV-013`, `INV-031`,
 before anything is held (`INV-062`, `INV-063`), a turn that publishes nothing
 is resumed once and stalls are bounded (`INV-023`, `INV-033`, `INV-042`), and
 the Flow's ceilings come from the review policy's round cap (`INV-005`). The
-reader of a Developer's unpushed work is `dev-review-loop/unpushed-work.ts`,
+reader of a Developer's unpushed work is `driver/unpushed-work.ts`,
 shared by both runners, where `INV-042`'s source now points.
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-assess.ts contains:export async function waitForOwnLoopLine( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/round-assess.ts contains:export async function waitForOwnLoopLine( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"id": "INV-111", -->
 Telemetry entries are therefore classified on their own terms (`INV-111`
 and its neighbours). A telemetry defect, such as the per-event wait in
@@ -321,7 +317,7 @@ ruling can, and that ruling's status is then recorded on the entry.
 ## Re-checked against revision 17
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"revision": 17, -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:function staleReasonCitations(inv: Inventory): string[] { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:function staleReasonCitations(inv: Inventory): string[] { -->
 The register's normative design is revision 17 of the Engine specification,
 and the fixture's `normativeDesign` names it with the sections the register
 rests on. This file, `harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md` and
@@ -368,7 +364,7 @@ pinned, and the entries they touched:
 
 ## Register counts
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:function computedCounts(inv: Inventory): Map<string, number> { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:function computedCounts(inv: Inventory): Map<string, number> { -->
 The architecture test computes every count below from the fixture and fails
 when a row here differs, is missing, or names a count it does not compute.
 
@@ -394,7 +390,7 @@ when a row here differs, is missing, or names a count it does not compute.
 
 ## Changing the map
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts contains:`unmapped paths: ${unmapped.length}`, -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts contains:`unmapped paths: ${unmapped.length}`, -->
 When a loop module or test file is added, removed or renamed, update the
 fixture in the same change: map the file to an invariant or exclude it
 with a reason. When a defect is fixed, keep its entry and set its status

@@ -3,7 +3,7 @@ import { takeHandoffCause } from './pause-cause'
 import { type DevReviewLoopEventInput, type LoopConfig, taskStartFields } from '../tools/dev-review-policy/types'
 import type { LogEventInput, LogProducers, RecordedSteps, RunEndContext } from '@harness/kernel/log/client/translate'
 import { decodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
-import type { DriverExitReason } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+import type { DriverExitReason } from '../loops/dev-review/driver/driver-lifecycle'
 import { localChecksRunEvent, phaseOfStep, phaseTimeEvent } from '../loops/dev-review/flow-v2-events'
 
 // The Log events the developer review Flow's run produces, for the harness

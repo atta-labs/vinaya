@@ -75,7 +75,7 @@ import {
   fetchNewestRulingAuthor,
   fetchNewestRulingOrdinal,
   fetchRulings
-} from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/developer-dispatch.js'
 import {
   escalationIdFor,
   escalationPrOf,
@@ -92,13 +92,13 @@ import {
   rulingAuthenticatesResume,
   StaleEscalationError,
   WrongTargetResolutionError
-} from '../standalone/dev-review-loop/pause-resume.js'
-import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
+} from '../driver/pause-resume.js'
+import { runtimeDir } from '../driver/reviewer-dispatch.js'
 import { engineContinuationArgv, removedRunnerRefusal } from './task-run-engine.js'
 import { newestPublishedRound } from './task-status.js'
 import { widenSurfaceContinuationFor } from './task-run.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
-import { taskFromEscalationId } from '../standalone/dev-review-loop/pause-resume.js'
+import { taskFromEscalationId } from '../driver/pause-resume.js'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log.js'
 import type { TaskToolCallResult } from './handlers.js'
 import { resolveIssueForRef } from './handlers.js'

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { policyDigest } from '../../tools/task-contract/review-input-manifest'
 import { diagnoseLocalOverride } from '../../../../../apps/cli/src/commands/doctor.js'
 import { LOCAL_OVERRIDABLE_KEYS, resolveLocalPacingOverride, type VinayaConfig } from './compose.js'
-import { reviewPolicyForLoop } from '../../loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
+import { reviewPolicyForLoop } from '../../loops/dev-review/driver/developer-dispatch.js'
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' })
 

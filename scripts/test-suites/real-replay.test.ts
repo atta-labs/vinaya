@@ -31,6 +31,33 @@ const PINS = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/real-replay
   string,
   { selected: string[]; staticCount: number }
 >
+/**
+ * The committed record is of a commit that kept the driver modules and their tests in folders since renamed, so the
+ * replayed selection names them by their old folders. The pins name them by the folders the checkout holds now: each
+ * replayed path is read through this table before it is compared.
+ */
+const OLD_FOLDER = 'standalone'
+const PROCESS = 'harness/processes/vinaya-strict'
+const RENAMED_FOLDERS: readonly (readonly [string, string])[] = [
+  [`${PROCESS}/loops/dev-review/${OLD_FOLDER}/dev-review-loop/`, `${PROCESS}/loops/dev-review/driver/`],
+  [`${PROCESS}/loops/dev-review/${OLD_FOLDER}/bin/`, `${PROCESS}/loops/dev-review/driver/bin/`],
+  [
+    `${PROCESS}/loops/dev-review/${OLD_FOLDER}/after-turn-attribution.test.ts`,
+    `${PROCESS}/tests/driver/after-turn-attribution.test.ts`
+  ],
+  [`${PROCESS}/tests/${OLD_FOLDER}/lib/dev-review-loop/`, `${PROCESS}/tests/driver/`],
+  [`${PROCESS}/tests/${OLD_FOLDER}/lib/`, `${PROCESS}/tests/driver/`],
+  [`${PROCESS}/tests/${OLD_FOLDER}/conformance/`, `${PROCESS}/tests/driver/`]
+]
+function asRenamed(paths: string[]): string[] {
+  return paths
+    .map((path) => {
+      for (const [from, to] of RENAMED_FOLDERS) if (path.startsWith(from)) return `${to}${path.slice(from.length)}`
+      return path
+    })
+    .sort()
+}
+
 const CHANGES = ['ccaf6e717', 'c943bc67f', '30fb6efbc', '4044a489f', '3aca29afb'] as const
 const reach = () => ({ record: RECORD, reason: 'the committed default-branch record of 350fe961d' })
 
@@ -153,11 +180,11 @@ describe('five real changes replayed onto the record’s commit', () => {
         reach,
         platform: 'linux'
       })
-      const selected = plannedTests(selectTests(input))
+      const selected = asRenamed(plannedTests(selectTests(input)))
       const pin = PINS[change] as { selected: string[]; staticCount: number }
       expect(selected).toEqual(pin.selected)
       // The static selection of the same change: what the plan would be with no record.
       expect(plannedTests(selectTests({ ...input, records: null })).length).toBe(pin.staticCount)
-      expect(pushPlanned(head)).toEqual(selected)
+      expect(asRenamed(pushPlanned(head))).toEqual(selected)
     }, 120_000)
 })

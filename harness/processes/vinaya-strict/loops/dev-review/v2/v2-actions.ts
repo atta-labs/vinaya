@@ -4,7 +4,7 @@ import type { PauseCause } from '@harness/kernel/log/schema'
 import type { ActionContext } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { runCli } from '@harness/kernel/gates/checks/run-checks'
 import { ciResultReadEvent, failedTestsRerunEvent, prOpenedEvent, readyPushEvent } from '../flow-v2-events'
-import { discardHeldVerdicts, writeRoundTestsSection } from '../standalone/dev-review-loop/reviewer-dispatch'
+import { discardHeldVerdicts, writeRoundTestsSection } from '../driver/reviewer-dispatch'
 import {
   checkPremiseAtHead,
   describeFailingCheckRun,
@@ -12,7 +12,7 @@ import {
   fetchFailedCheckWorkflowRunIds,
   fetchFailingCheckRuns,
   fetchSettledCiConclusion
-} from '../standalone/dev-review-loop/gate-reading'
+} from '../driver/gate-reading'
 import {
   MAX_FAILURE_EXCERPT_CHARS,
   MAX_FAILURE_EXCERPT_TOTAL_CHARS,
@@ -47,7 +47,7 @@ import {
   type RequiredCiRead,
   type RequiredCiView
 } from './ci-recovery'
-import { readUnpushedWorkDetail } from '../standalone/dev-review-loop/unpushed-work'
+import { readUnpushedWorkDetail } from '../driver/unpushed-work'
 import { spawnSync } from 'node:child_process'
 import { relative, resolve, sep } from 'node:path'
 import { runGit } from './git-read-memo'
@@ -69,8 +69,8 @@ import {
   parseMergeTreeConflictFiles,
   pollMergeableState,
   rerunFailedWorkflowJobs
-} from '../standalone/dev-review-loop/gate-reading'
-import { findOpenPrForBranch } from '../standalone/dev-review-loop/developer-dispatch'
+} from '../driver/gate-reading'
+import { findOpenPrForBranch } from '../driver/developer-dispatch'
 import {
   BACK,
   carriedApprovals,

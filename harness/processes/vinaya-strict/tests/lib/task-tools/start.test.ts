@@ -4,10 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  isDriverPidAlive,
-  readDriverLock
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import { isDriverPidAlive, readDriverLock } from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
 import {
   readTaskIssueFacts,
   resolveOpenTaskIssueForRef

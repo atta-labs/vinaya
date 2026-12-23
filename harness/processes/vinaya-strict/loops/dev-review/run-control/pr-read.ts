@@ -47,8 +47,8 @@ import {
   taskToolError,
   type TaskToolRef
 } from '@harness/kernel/tools/catalog/task-tools'
-import { markerComments, principalAllowlist } from '../standalone/dev-review-loop/developer-dispatch.js'
-import { sh } from '../standalone/dev-review-loop/gate-reading.js'
+import { markerComments, principalAllowlist } from '../driver/developer-dispatch.js'
+import { sh } from '../driver/gate-reading.js'
 import { resolveRowForRef, type TaskToolCallResult } from './handlers.js'
 import {
   buildReviewRecord,

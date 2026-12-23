@@ -12,16 +12,13 @@ import {
   pauseGrantsBareResume,
   readPauseState,
   type PauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import {
   DispatchSignInRefused,
   FORGE_OUTAGE_PAUSE_DETAIL,
   MAX_INFRASTRUCTURE_RETRIES
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
-import {
-  renderNoPushStopComment,
-  renderPauseComment
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/round-assess'
+import { renderNoPushStopComment, renderPauseComment } from '../loops/dev-review/driver/pause-resume'
 import { createActions, type TaskInput } from '../executing/actions'
 import { createHandoff, type Handoff, type HandoffRun } from '../executing/handoff'
 import { createVinayaLogProducers, handoffHaltReason } from '../executing/log-events'

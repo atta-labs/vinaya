@@ -11,7 +11,7 @@ import {
 } from '@harness/workflow/tools/task-contract/verdict-extraction.js'
 import type { ReviewGateComment, ReviewGateInput } from '@harness/workflow/tools/review-gate.js'
 import { SECRET_SCAN_CHECK } from '../bin/review-post.js'
-import { reviewerCandidateInputPaths } from '../standalone/dev-review-loop/reviewer-isolation.js'
+import { reviewerCandidateInputPaths } from '../driver/reviewer-isolation.js'
 import { reviewWorktreeArgs, runVibeReview, secretScanStatusFromJobLog } from './vibe-review.js'
 
 const HEAD = 'a'.repeat(40)
