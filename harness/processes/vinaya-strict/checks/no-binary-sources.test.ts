@@ -40,6 +40,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 const EXEMPT: Readonly<Record<string, string>> = {
   'scripts/test-suites/fixtures/read-record-350fe961d.json.gz':
     'gzipped read-record artifact the real-repository selection replay reads',
+  'scripts/test-suites/fixtures/real-replay-pins.json.gz':
+    'gzipped expected selections of the real-repository replay, whose lists name folders of the recorded commit',
   'apps/vinaya-portal/public/clips/desktop-claude-start.jpg': 'portal landing clip poster',
   'apps/vinaya-portal/public/clips/desktop-claude-start.mp4': 'portal landing clip',
   'apps/vinaya-portal/public/clips/desktop-codex-start.jpg': 'portal landing clip poster',
