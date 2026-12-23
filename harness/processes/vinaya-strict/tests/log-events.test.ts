@@ -40,7 +40,7 @@ import { AGENT_STEP_ROLES, createVinayaLogProducers, handoffHaltReason, toolJudg
 import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-tools-context'
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
-import { pauseCauseOf } from '../executing/pause-cause'
+import { noteHandoffCause, pauseCauseOf } from '../executing/pause-cause'
 import { driverDecidedPauseEvents, isHandleEvent } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
 import { recordedHandoff } from './handoff-fakes'
 import { writeRunLifecycleEvent } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
@@ -733,6 +733,106 @@ describe('the producers cover every end a run can come to', () => {
     const context = { outcome: { reason: 'failed', error: 'x' }, cancelled: false, steps: recorded } as const
     expect(names(run.runEnded?.(context))).toEqual([])
     expect(run.exit(context)).toEqual({ reason: 'paused', lastDecision: 'pause(confidence)' })
+  })
+
+  describe('a pause decided by a step that logged no paused event', () => {
+    const decided = (reason: string) => JSON.stringify({ decision: { type: 'pause', reason }, events: [] })
+    const recordedBy = (step: string, reason: string) => ({
+      [step]: { exitCode: 1, stdout: decided(reason), stderr: '' }
+    })
+    const pausedOf = (events: LogEventInput[] | undefined) => events?.filter((event) => event.event === 'paused') ?? []
+
+    test.each(['ready-push', 'read-ci-once'])(
+      'the %s pause is written once, with the cause its handoff noted',
+      (step) => {
+        const run = producers()
+        const steps = recordedBy(step, 'infrastructure')
+        run.legStarted?.({ resumed: false, steps: {} })
+        expect(names(run.nodeCompleted?.({ nodeId: step, runId: 'r', attempt: 1, steps }))).toEqual([])
+        noteHandoffCause('loop-test', 'ci-not-finished')
+        const ended = run.runEnded?.({
+          outcome: { reason: 'paused', haltReason: handoffHaltReason('infrastructure') },
+          cancelled: false,
+          steps
+        })
+        expect(pausedOf(ended)).toHaveLength(1)
+        expect(pausedOf(ended)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'ci-not-finished' })
+      }
+    )
+
+    test('a decided pause with no noted cause records unknown, and a failed step ending is written the same way', () => {
+      const run = producers()
+      const steps = recordedBy('read-ci-once', 'infrastructure')
+      run.nodeFailed?.({ nodeId: 'read-ci-once', runId: 'r', attempt: 1, steps, error: 'x' })
+      const ended = run.runEnded?.({ outcome: { reason: 'failed', error: 'x' }, cancelled: false, steps })
+      expect(pausedOf(ended)).toHaveLength(1)
+      expect(pausedOf(ended)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'unknown' })
+    })
+
+    test('a ready push that failed its tests is written once, with no cause', () => {
+      const run = producers()
+      const steps = recordedBy('ready-push', 'ready_push_failed')
+      run.nodeCompleted?.({ nodeId: 'ready-push', runId: 'r', attempt: 1, steps })
+      noteHandoffCause('loop-test', undefined)
+      const ended = run.runEnded?.({
+        outcome: { reason: 'paused', haltReason: handoffHaltReason('ready_push_failed') },
+        cancelled: false,
+        steps
+      })
+      expect(pausedOf(ended)).toHaveLength(1)
+      expect(pausedOf(ended)[0]).toMatchObject({ reason_code: 'ready_push_failed' })
+      expect(pausedOf(ended)[0]).not.toHaveProperty('cause')
+    })
+
+    test('a pause whose step logged its own paused event is written once', () => {
+      const run = producers()
+      const own = JSON.stringify({
+        decision: { type: 'pause', reason: 'infrastructure' },
+        events: [{ kind: 'dev_review_loop', loop_id: 'loop-test', event: 'paused', payload: {} }]
+      })
+      const steps = { 'read-ci-once': { exitCode: 1, stdout: own, stderr: '' } }
+      expect(pausedOf(run.nodeCompleted?.({ nodeId: 'read-ci-once', runId: 'r', attempt: 1, steps }))).toHaveLength(1)
+      expect(
+        names(
+          run.runEnded?.({
+            outcome: { reason: 'paused', haltReason: handoffHaltReason('infrastructure') },
+            cancelled: false,
+            steps
+          })
+        )
+      ).toEqual([])
+    })
+
+    test('a resumed leg that pauses again writes again', () => {
+      const run = producers()
+      const own = JSON.stringify({
+        decision: { type: 'pause', reason: 'infrastructure' },
+        events: [{ kind: 'dev_review_loop', loop_id: 'loop-test', event: 'paused', payload: {} }]
+      })
+      run.legStarted?.({ resumed: false, steps: {} })
+      run.nodeCompleted?.({
+        nodeId: 'read-ci-once',
+        runId: 'r',
+        attempt: 1,
+        steps: { 'read-ci-once': { exitCode: 1, stdout: own, stderr: '' } }
+      })
+      // The next leg's step decides a pause and logs none: the first leg's logged event never covers it.
+      run.legStarted?.({ resumed: true, steps: {} })
+      const steps = recordedBy('ready-push', 'infrastructure')
+      run.nodeCompleted?.({ nodeId: 'ready-push', runId: 'r', attempt: 1, steps })
+      const ended = run.runEnded?.({
+        outcome: { reason: 'paused', haltReason: handoffHaltReason('infrastructure') },
+        cancelled: false,
+        steps
+      })
+      expect(pausedOf(ended)).toHaveLength(1)
+    })
+
+    test('a crash with no decided pause still records unknown', () => {
+      const run = producers()
+      const ended = run.runEnded?.({ outcome: { reason: 'failed', error: 'x' }, cancelled: false, steps: {} })
+      expect(pausedOf(ended)[0]).toMatchObject({ reason_code: 'infrastructure', cause: 'unknown' })
+    })
   })
 
   test('a leg a handoff halted for an error ends on that pause reason', () => {

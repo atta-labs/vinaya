@@ -17,6 +17,8 @@ export interface PauseCauseFacts {
   forgeOutage?: boolean
   /** True when the default branch is red, as the CI read states it. */
   defaultBranchRed?: boolean
+  /** The cause the pause site itself names; read only where no typed error or fact above names one. */
+  siteCause?: PauseCause
 }
 
 const handoffCauses = new Map<string, PauseCause>()
@@ -36,7 +38,8 @@ export function takeHandoffCause(loopId: string): PauseCause | undefined {
 
 /**
  * Names the reported cause of an infrastructure pause from typed values alone: the error classes and predicates
- * `spendsInfrastructureRetry` reads, a red default branch, and a launch-continuity loss. Anything else is `unknown`.
+ * `spendsInfrastructureRetry` reads, a red default branch, and a launch-continuity loss. Where none names a cause, the
+ * cause the site itself hands on (`siteCause`) is the answer, and `unknown` when it hands none.
  * An infrastructure pause records its reported cause (`pauseCauseOf`).
  */
 export function pauseCauseOf(facts: PauseCauseFacts): PauseCause {
@@ -49,5 +52,5 @@ export function pauseCauseOf(facts: PauseCauseFacts): PauseCause {
   if (isGitHubRateLimitError(error)) return 'forge-rate-limit'
   if (isGitHubConnectionFailure(error)) return 'forge-timeout'
   if (error instanceof LaunchContinuityLost) return 'agent-launch-failed'
-  return 'unknown'
+  return facts.siteCause ?? 'unknown'
 }

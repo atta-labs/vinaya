@@ -24,7 +24,16 @@ test('every list ends in other and unknown and holds no duplicate', () => {
 })
 
 test('the lists hold the first version exactly', () => {
-  expect(PAUSE_CAUSES).toHaveLength(14)
+  expect(PAUSE_CAUSES).toHaveLength(19)
+  expect(PAUSE_CAUSES.slice(-7)).toEqual([
+    'forge-unreadable',
+    'ci-not-finished',
+    'ci-setup-failed',
+    'evidence-not-written',
+    'run-setup-failed',
+    'other',
+    'unknown'
+  ])
   expect(LOG_RULING_KINDS.slice(0, 11)).toEqual([
     'continue',
     'fresh-run',

@@ -182,7 +182,9 @@ export function createHandoff(run: HandoffRun, loopId: string, deps: HandoffDeps
       // The run-ended `paused` reads the cause noted here, so a pause the handoff halts names the cause its site holds.
       noteHandoffCause(
         loopId,
-        request.reason === 'infrastructure' ? (request.cause ?? pauseCauseOf({ error: request.error })) : undefined
+        request.reason === 'infrastructure'
+          ? pauseCauseOf({ error: request.error, ...(request.cause === undefined ? {} : { siteCause: request.cause }) })
+          : undefined
       )
       const pr = run.prNumber(request.detail)
       let generation: number | null = null

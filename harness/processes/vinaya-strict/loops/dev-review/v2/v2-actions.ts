@@ -1,5 +1,6 @@
 import { assessRound } from '@harness/workflow/tools/dev-review-policy/assess-round'
 import type { DevReviewLoopEventInput, PauseReason } from '@harness/workflow/tools/dev-review-policy/types'
+import type { PauseCause } from '@harness/kernel/log/schema'
 import type { ActionContext } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { runCli } from '@harness/kernel/gates/checks/run-checks'
 import { ciResultReadEvent, failedTestsRerunEvent, prOpenedEvent, readyPushEvent } from '../flow-v2-events'
@@ -892,7 +893,7 @@ export async function readyPush(
       policy = fns.readyTestsPolicy()
     } catch (error) {
       const detail = `the default branch's ready-tests policy could not be read, so the ready push of ${head} cannot tell whether its tests run locally or in required CI: ${error instanceof Error ? error.message : String(error)}. Nothing ran; resume once the forge read works.`
-      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail })
+      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -913,7 +914,7 @@ export async function readyPush(
       owedCi = fns.requiredCiPolicy()
     } catch (error) {
       const detail = `the default branch's required-CI policy could not be read, so the ready push of ${head} cannot tell which required check it owes: ${error instanceof Error ? error.message : String(error)}. Nothing ran; resume once the trusted read works.`
-      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail })
+      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -967,7 +968,7 @@ export async function readyPush(
     const approved = approvedTestPlanBody(fns)
     if (approved === null) {
       const detail = `the ready push of ${head} ${deferred ? 'deferred its selected tests' : noLocalTests ? 'ran no local tests' : 'ran its selected tests'}, but the approved Test Plan (the staged pull-request body) could not be read, so its explicit commands cannot run; the live body grants no command authority. Restore the staged body, then resume.`
-      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail })
+      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1002,7 +1003,7 @@ export async function readyPush(
       observed = fns.verifyReadyHead()
     } catch (error) {
       const detail = `the ready checks ran for ${head}, but the controller repository's task branch could not be read: ${String(error)}`
-      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail })
+      pauseThrough(task, 'ready-push', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
       return {
         exitCode: BACK,
         stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1479,7 +1480,7 @@ export async function readCiOnce(
   const evidence = await writeEvidenceFor(fns, pr, head)
   if (evidence !== null && !evidence.written) {
     const detail = `the Evidence block for pull request #${pr} at ${head} could not be written: ${evidence.reason.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
-    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail })
+    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
     return { exitCode: BACK, stdout: detail, refused: true }
   }
   const step = await readCiStep(task, context, open.number)
@@ -1522,7 +1523,7 @@ async function readCiStep(
     if (fns.readRequiredCi)
       return withCiProgress(fns, (progress) => readRequiredCiStep(task, context, open.number, owed, progress))
     const detail = `the head ${owed.head} owes the required check ${owed.check} (${owed.workflow}), and this driver has no strict required-CI reader, so no CI read can complete the run; the generic check read never stands in for it. Resume under a driver that reads required CI.`
-    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail })
+    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'ci-setup-failed' })
     return {
       exitCode: BACK,
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1663,12 +1664,13 @@ async function readRequiredCiStep(
   const pause = (
     detail: string,
     extra: Record<string, unknown>,
-    why: 'infrastructure' | 'poll-budget' = 'infrastructure'
+    why: 'infrastructure' | 'poll-budget' = 'infrastructure',
+    cause: PauseCause = 'ci-not-finished'
   ) => {
     // A stalled job already has its own queue or ceiling line.
     if (extra.stalled === undefined) progress?.paused(detail, why)
-    if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, recheck.autoRerun?.checks ?? [], detail)
-    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail })
+    if (recheck) return pauseOnUnchangedCiHead(task, results, recheck, recheck.autoRerun?.checks ?? [], detail, cause)
+    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause })
     return {
       exitCode: BACK,
       stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
@@ -1815,7 +1817,9 @@ async function readRequiredCiStep(
     if (strict.state === 'unreadable')
       return pause(
         `the required CI on ${owed.head} could not be read: ${strict.detail}. No Developer turn was sent and nothing was rerun; once the forge answers, resume — only a successful run on this head completes the task.`,
-        { unreadable: strict.detail }
+        { unreadable: strict.detail },
+        'infrastructure',
+        'forge-unreadable'
       )
     const generic = requiredRead(() => readGeneric(owed.head)) ?? 'pending'
     // A failing read of the run attempt a rerun was requested from is that attempt's old failure, never the rerun's
@@ -1902,7 +1906,9 @@ async function readRequiredCiStep(
         if (spent >= MAX_EXTERNAL_RERUNS_PER_HEAD)
           return pause(
             `${externalRerunCapDetail(owed.head, [owed.check], spent, ledger, { runId: strict.runId, runUrl: strict.runUrl, check: owed.check })} Failing: ${strict.failures.map(describeFailure).join('; ')}.`,
-            { failures: strict.failures, runId: strict.runId, rerunAttempts: spent }
+            { failures: strict.failures, runId: strict.runId, rerunAttempts: spent },
+            'infrastructure',
+            'ci-setup-failed'
           )
         let requested = true
         try {
@@ -1934,7 +1940,9 @@ async function readRequiredCiStep(
         const named = strict.failures.map(describeFailure).join('; ')
         return pause(
           `the required check ${owed.check} failed on ${owed.head} for a reason the driver reads as ${strict.failures.some((f) => f.kind === 'infrastructure') ? 'a CI setup or provider failure' : 'unclassified'}: ${named}. Run ${strict.runUrl ?? strict.runId}. No Developer turn was sent and nothing was rerun; rerun the job or fix the runner, then resume — only a successful run on this head completes the task.`,
-          { failures: strict.failures, runId: strict.runId }
+          { failures: strict.failures, runId: strict.runId },
+          'infrastructure',
+          'ci-setup-failed'
         )
       }
       const failingChecks = code.map(describeFailure)
@@ -2449,9 +2457,10 @@ function pauseOnUnchangedCiHead(
   results: Results,
   { head, sendBack, rulingRerun, autoRerun }: UnchangedCiHead,
   failingChecks: string[],
-  detail = `The Developer turn answering a red CI left the head at ${head}, so reviewing, pushing and reading CI again would judge the same commit. The checks that were red: ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`
+  detail = `The Developer turn answering a red CI left the head at ${head}, so reviewing, pushing and reading CI again would judge the same commit. The checks that were red: ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the runner or rerun the check, then resume.`,
+  cause: PauseCause = 'ci-setup-failed'
 ): { exitCode: number; stdout: string } {
-  pauseThrough(task, 'prove-conflict-repair', { reason: 'infrastructure', detail })
+  pauseThrough(task, 'prove-conflict-repair', { reason: 'infrastructure', detail, cause })
   const previous = latestRecord(results)
   return {
     exitCode: BACK,
