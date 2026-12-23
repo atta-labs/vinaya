@@ -340,7 +340,58 @@ export const COMMANDS: readonly Command[] = [
     details: [
       "Collects from the Log's local copy and, when `logs.otlp.url` is set, from the Log server (read with `logs.readHeaders`) through the statistics layer, then computes the findings. Every finding is observed, never a diagnosis.",
       "Read only: it never runs the forge facts sync and never writes an Issue, a comment, a Log event or a repository file; the only file it writes is the statistics layer's local summary store. The `findings` key of `vinaya.config.json` sets the thresholds.",
-      'The coverage report names each source read, a source that could not be read and why, and the time range covered.'
+      'The coverage report names each source read, a source that could not be read and why, and the time range covered.',
+      'A finding with stored council proposals also shows the id and decision of the newest one, in the text and in the `--json` document; a decision never hides or changes a finding.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'council investigate',
+    needs: [],
+    description:
+      'Investigate one finding with a fresh read-only agent session and print the stored proposal: the cause or that it is not established, its citations, what speaks against it, and the change proposed',
+    flags: [
+      { flag: '<finding key>', description: 'The key `vinaya findings` shows for the finding' },
+      {
+        flag: '--agent <claude|codex>',
+        description: 'The agent that runs the investigation; the `dispatch.agent` key, else Claude Code'
+      },
+      { flag: '--model <model>', description: "The model to run; absent, the agent's own default" }
+    ],
+    details: [
+      "Reads the findings as `vinaya findings` does, hands the agent the Log records of the newest runs behind the finding (at most `council.maxRuns`, 20 when absent) and a read-only copy of the repository, and stores one proposal under the repository's runtime folder, outside the repository.",
+      'A key that is not observed is refused by name and starts no session. An investigation that stores no proposal prints its reason and exits 1. It writes no Issue, no comment and no code, and starts no run.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'council list',
+    needs: [],
+    description:
+      'List every stored council proposal, newest first, with its id, finding key, date, whether a cause was established and its decision; read-only',
+    details: ["Reads the proposals under the repository's runtime folder and writes nothing."],
+    status: 'shipped'
+  },
+  {
+    name: 'council show',
+    needs: [],
+    description: 'Print one stored council proposal whole, with its decisions; read-only',
+    flags: [{ flag: '<proposal>', description: 'The id `vinaya council list` shows' }],
+    status: 'shipped'
+  },
+  {
+    name: 'council decide',
+    needs: [],
+    description: 'Record that a council proposal is accepted or dismissed, with a reason, under the Git user name',
+    flags: [
+      { flag: '<proposal>', description: 'The id `vinaya council list` shows' },
+      { flag: '--accept', description: 'Accept the proposal; exactly one of --accept and --dismiss is needed' },
+      { flag: '--dismiss', description: 'Dismiss the proposal' },
+      { flag: '--reason <text>', description: 'Why; required' }
+    ],
+    details: [
+      "Stores the decision, the repository's Git user name and the date on the proposal; earlier decisions are kept and the last one counts. Refused without a Git user name. It changes no code and starts no run.",
+      'An accepted proposal is turned into work by a person, like any other.'
     ],
     status: 'shipped'
   },

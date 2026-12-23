@@ -137,6 +137,7 @@ export const CONFIG_KEY_ORDER = [
   'runner',
   'logs',
   'findings',
+  'council',
   'decisionRecords',
   'generatedOutputs'
 ] as const

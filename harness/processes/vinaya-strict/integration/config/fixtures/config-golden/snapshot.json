@@ -27,6 +27,7 @@
     "runner",
     "logs",
     "findings",
+    "council",
     "decisionRecords",
     "generatedOutputs"
   ],
