@@ -128,22 +128,25 @@ const STILLS: Record<OpeningMark, Stills> = {
 
 /* The same pictures as text, for the page's own render: it carries its opening inside it, so the tile is finished the
    first time anything is painted and waits for no other file. React leaves the written picture as it finds it
-   (`suppressHydrationWarning`). Only a server reads them (next.config.ts sends them along); the browser's script never holds
-   the text, and a page reached without a render of its own shows the files. */
+   (`suppressHydrationWarning`). Only a server reads them, and the build ships the files because it can see them read: the
+   `require` calls and the whole path stay written out where they are used. The browser's script never holds the text, and a
+   page reached without a render of its own shows the files. */
 const FILES = 'src/app/(site)/_components/hero-tiles'
 const written = new Map<string, string>()
 function writtenStill(mark: OpeningMark, kind: keyof typeof SHOWN_ON): string | undefined {
   if (typeof window !== 'undefined') return undefined
-  const file = `${FILES}/tiles-still-${mark}-${kind.replace('Small', '-small')}.webp`
-  if (!written.has(file)) {
+  const name = `${mark}-${kind.replace('Small', '-small')}`
+  if (!written.has(name)) {
     try {
-      const bytes = process.getBuiltinModule('node:fs').readFileSync(file)
-      written.set(file, `data:image/webp;base64,${bytes.toString('base64')}`)
+      const { readFileSync } = require('node:fs') as typeof import('node:fs')
+      const { join } = require('node:path') as typeof import('node:path')
+      const bytes = readFileSync(join(process.cwd(), FILES, `tiles-still-${name}.webp`))
+      written.set(name, `data:image/webp;base64,${bytes.toString('base64')}`)
     } catch {
       return undefined
     }
   }
-  return written.get(file)
+  return written.get(name)
 }
 
 /**
