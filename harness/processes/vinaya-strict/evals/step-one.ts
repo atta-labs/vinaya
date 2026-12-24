@@ -1389,7 +1389,7 @@ async function runDeveloperTrial<T>(
     const promptPath = join(staging.root.path, 'prompt.md')
     writeFileSync(promptPath, prompt)
     const tools = await import('../executing/evals/tool-selection-suite')
-    const world = tools.createWorld({ issue: item.pullRequest }, 'developer')
+    const world = tools.createWorld({ issue: item.pullRequest, writesEvidence: true }, 'developer')
     const socketPath = devToolsSocketPath(`step-one:${item.id}:${input.adapter}:${input.attempt}`)
     toolHost = await steps.startToolHost({
       socketPath,
@@ -1569,7 +1569,7 @@ async function runDeveloperInTree(
     const promptPath = join(parent, 'prompt.md')
     writeFileSync(promptPath, prompt)
     const tools = await import('../executing/evals/tool-selection-suite')
-    const world = tools.createWorld({ issue: item.pullRequest }, 'developer')
+    const world = tools.createWorld({ issue: item.pullRequest, writesEvidence: true }, 'developer')
     const socketPath = devToolsSocketPath(`step-one:${item.id}:${input.adapter}:${input.attempt}`)
     toolHost = await steps.startToolHost({
       socketPath,
@@ -1892,9 +1892,12 @@ export type VinayaProcessRunner = (
   context: StepOneCommandContext
 ) => Promise<VinayaProcessRun>
 
-/** Each performed effect as the trial record names it: its operation is its kind, its key its idempotency key. */
+/** Each performed effect as the trial record names it: its operation is its kind; its operation and arguments, its idempotency key. */
 function recordedEffects(trace: readonly TraceCall[], counts: Readonly<Record<string, number>>) {
-  return performedEffects(trace, counts).map(({ operation, key }) => ({ kind: operation, idempotencyKey: key }))
+  return performedEffects(trace, counts).map(({ operation, key }) => ({
+    kind: operation,
+    idempotencyKey: `${operation} ${key}`
+  }))
 }
 
 /**
