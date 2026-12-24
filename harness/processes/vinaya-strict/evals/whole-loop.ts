@@ -8,8 +8,9 @@
  *     never `atta-labs/vinaya`, private, writable by the forge login, and hold
  *     no open Issue or pull request; `v2` runs on the Engine backend only; a
  *     held-out case needs the held-out approval; the loaded case must target
- *     the sandbox, the sandbox must hold its base commit, and the Issue
- *     grammar must be able to express the case.
+ *     the sandbox, the sandbox must hold its base commit, the Issue grammar
+ *     must be able to express the case, and the product's documentation-claim
+ *     check must pass on the untouched base commit.
  *  2. **The trial.** The sandbox's `main` is force-updated to the case's base
  *     commit (both runners base the task branch and its pull request on
  *     `main`), then cloned with `--single-branch --branch main --no-tags`, so
@@ -26,14 +27,15 @@
  *     needs, and one `task run --issue <n>` starts in the clone with this
  *     tree's CLI, `VINAYA_REPO` and `GH_REPO` naming the sandbox, and a fresh
  *     runtime directory whose Log goes to a folder. A run that pauses for a
- *     ruling is stopped and recorded, never passed.
+ *     ruling is stopped and recorded, never passed. A run that has finished and
+ *     only waits for a merge is stopped and recorded as ready for merge.
  *  3. **The record.** Built from the forge and the clone alone: the pull
  *     request (`gh pr view --json number,state,headRefOid,statusCheckRollup,
  *     reviews,body,comments`), the change measured in the clone, the checks on
  *     the head, the latest verdict of each reviewer, the ready-for-merge
  *     publication, the effects the comments show, and the hidden tests run in
- *     a grading copy of the final head. The trial's pull request and Issue are
- *     then closed unmerged.
+ *     a grading copy of the final head. The trial's pull request and Issue, and
+ *     anything else still open in the sandbox, are then closed unmerged.
  *  4. **The result.** The six graders' verdicts, with the case, split,
  *     backend, flow, adapter, attempt, ready-gate state, rounds, wall time and
  *     the tokens the run's Log reported. A held-out case is printed by its id
@@ -65,6 +67,7 @@ import {
   parseIssueSurface
 } from '../tools/task-contract/issue-validation'
 import { PUBLISHED_MARKER_LINE } from '../tools/dev-review-policy/journal-reconstruction'
+import { readEngineStage } from '../loops/dev-review/run-control/task-status'
 import { COMMENT_MARKER_PREFIX_PATTERN, REGION_PREFIXES } from '../tools/legacy-markers'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
@@ -155,6 +158,12 @@ const DEVELOPER_ROUND_MARKER = new RegExp(
 /** A check conclusion that is not a failure, the set the driver's own check reading counts as green. */
 const PASSING_CHECK_STATES = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 const PENDING_CHECK_STATES = new Set(['', 'PENDING', 'EXPECTED', 'QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED'])
+/** The product's documentation-claim check, from this tree: it judges the whole tree of the folder it runs in. */
+const DOC_CLAIMS_PROGRAM = resolve(import.meta.dir, '../checks/bin/check-doc-claims.ts')
+const DOC_CLAIMS_PASS = /^doc-claims: \d+ binding\(s\) verified /m
+const DOC_CLAIMS_BUDGET_MS = 120_000
+/** Reads in a row that must show a run finished before it is stopped. */
+const FINISHED_READS = 2
 
 /** The configuration the setup commit edits. */
 export const TRIAL_CONFIG_FILE = 'vinaya.config.json'
@@ -295,6 +304,7 @@ export interface WholeLoopForge {
   issueComments(repo: string, issue: number): ForgeComment[]
   /** The newest pull request whose head is the branch, or `null` when none was opened. */
   pullRequestFor(repo: string, branch: string): ForgePullRequest | null
+  /** Both closes throw when the forge does not confirm them. */
   closePullRequest(repo: string, pullRequest: number): void
   closeIssue(repo: string, issue: number): void
   /** Opens a pull request from `branch` into `main` and returns its address. */
@@ -401,6 +411,7 @@ export type WholeLoopRefusalCode =
   | 'actions_unsafe'
   | 'open_trial'
   | 'base_commit_missing'
+  | 'base_fails_check'
   | 'clone_not_isolated'
   | 'file_in_scope'
   | 'link_in_task'
@@ -1196,6 +1207,11 @@ function parseOptions(options: WholeLoopOptions) {
   return { backend, flow, adapter }
 }
 
+/** A refusal about a case itself. A held-out case's names the case and the code alone, never its text, scope or link. */
+function refuseCase(split: WholeLoopSplit, id: string, code: WholeLoopRefusalCode, reason: string): never {
+  return refuse(code, split === 'held-out' ? `case ${id}: ${code}` : `case ${id} ${reason}`)
+}
+
 /** The refusals that read and never write: options, the sandbox's identity and state, and the case. */
 async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
   const parsed = parseOptions(options)
@@ -1225,9 +1241,8 @@ async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
   }
   const rendered = renderCase(c)
   if (!rendered.ok) refuse('unrenderable_case', `case ${c.id} cannot be rendered: ${rendered.refusal.field}`)
-  // A held-out case's refusal names the code alone, never its text, scope or link.
   const inexpressible = (code: WholeLoopRefusalCode, reason: string): never =>
-    refuse(code, options.split === 'held-out' ? `case ${c.id}: ${code}` : `case ${c.id} ${reason}`)
+    refuseCase(options.split, c.id, code, reason)
   const surface = parseIssueSurface(rendered.input.brief)
   if (!surface.ok) {
     inexpressible('file_in_scope', `has a scope the Issue grammar refuses: ${surface.errors.join(' ')}`)
@@ -1260,24 +1275,53 @@ async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
   if (!deps.forge.commitExists(sandbox, c.baseRevision)) {
     refuse('base_commit_missing', `${sandbox} does not hold the base commit ${c.baseRevision}`)
   }
-  const pinnedFile = pinnedFileAtBase(deps, sandbox, c.baseRevision, rendered.input)
-  if (pinnedFile === null) {
+  const base = readBase(deps, sandbox, c.baseRevision, rendered.input)
+  if (base !== undefined && base.checkFailure !== null) {
+    inexpressible('base_fails_check', `fails a check at its base commit: ${base.checkFailure}`)
+  }
+  if (base !== undefined && base.pinnedFile === null) {
     inexpressible('no_pinnable_file', 'has no file in its scope that no file outside it imports')
   }
-  return { ...parsed, c, input: rendered.input, pinnedFile }
+  return { ...parsed, c, input: rendered.input, pinnedFile: base?.pinnedFile }
 }
 
 /**
- * The pinned file, chosen in a scratch checkout of the base commit, so a case
- * with none is refused before any forge write. `undefined` when the checkout
- * cannot be made; the trial clone's own isolation check then judges the base.
+ * Why the checkout at `root` does not clearly pass the product's
+ * documentation-claim check, naming the check and its first finding; `null`
+ * when it passes. A check that crashes, times out or reports no pass fails.
  */
-function pinnedFileAtBase(
+export function docClaimsFailure(root: string): string | null {
+  const ran = spawnSync(process.execPath, [DOC_CLAIMS_PROGRAM], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: DOC_CLAIMS_BUDGET_MS,
+    maxBuffer: 64 * 1024 * 1024
+  })
+  if (ran.status === 0 && DOC_CLAIMS_PASS.test(ran.stdout)) return null
+  const stderr = ran.stderr ?? ''
+  for (const line of stderr.split('\n')) {
+    try {
+      const { message } = JSON.parse(line) as { message?: unknown }
+      if (typeof message === 'string') return `doc-claims: ${message}`
+    } catch {
+      // Not a finding line.
+    }
+  }
+  return `doc-claims: the check ended without a pass (exit ${ran.status ?? 'none'}): ${stderr.trim().slice(-500)}`
+}
+
+/**
+ * The base commit judged in a scratch checkout of it, so a case whose base
+ * fails the check, or has no file to pin, is refused before any forge write.
+ * `undefined` when the checkout cannot be made; the trial clone, isolated at
+ * the base commit, is then judged in its place.
+ */
+function readBase(
   deps: WholeLoopPorts,
   sandbox: string,
   base: string,
   input: VinayaProcessInput
-): string | null | undefined {
+): { checkFailure: string | null; pinnedFile: string | null } | undefined {
   const root = mkdtempSync(join(deps.workRoot(), 'whole-loop-pin-'))
   try {
     const checkout = join(root, 'base')
@@ -1289,7 +1333,7 @@ function pinnedFileAtBase(
       sandboxGit(checkout, ['fetch', '--quiet', 'origin', base])
       if (!switchToBase()) return undefined
     }
-    return choosePinnedFile(checkout, input)
+    return { checkFailure: docClaimsFailure(checkout), pinnedFile: choosePinnedFile(checkout, input) }
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -1315,13 +1359,46 @@ export function cloneIsolation(clone: string, baseCommit: string): string | null
   return null
 }
 
-/** Waits for the run to end, stopping it at a ruling pause or at its deadline. */
+/** What the wait for one run reads. */
+interface RunWatch {
+  sandbox: string
+  issue: number
+  branch: string
+  flow: WholeLoopFlow
+  login: string
+  clone: string
+  runtimeDirectory: string
+}
+
+/**
+ * The head the run has finished on and only waits to see merged, or `null`. The
+ * publication by the runner's own login must name the pull request's current
+ * head. Flow `v2` posts it before reading the checks, so its driver log must
+ * also show the run, still going, at its wait for the merge; that stage alone
+ * can start before the publication does. Flow `v1` writes no stage lines, and
+ * its publication is its last step.
+ */
+function finishedHead(watch: RunWatch, pullRequest: ForgePullRequest | null): string | null {
+  if (pullRequest === null) return null
+  if (watch.flow === 'v2') {
+    const stage = readEngineStage(watch.runtimeDirectory, watch.issue)
+    if (stage === null || stage.ended || stage.recordedPhase !== 'waiting_merge') return null
+  }
+  const head = pullRequest.headRefOid
+  const published = ownComments(pullRequest.comments, watch.login).some((comment) =>
+    comment.body.split('\n').some((line) => {
+      const named = PUBLISHED_MARKER_LINE.exec(line.trim())?.[1]
+      return named !== undefined && fullCommit(watch.clone, named) === head
+    })
+  )
+  return published ? head : null
+}
+
+/** Waits for the run to end, stopping it at a ruling pause, once it has finished, or at its deadline. */
 async function awaitRun(
   handle: TaskRunHandle,
   deps: WholeLoopPorts,
-  sandbox: string,
-  issue: number,
-  branch: string,
+  watch: RunWatch,
   deadline: number,
   pollMs: number
 ): Promise<RunEnd> {
@@ -1329,14 +1406,26 @@ async function awaitRun(
   handle.exited.then((exit) => {
     code = exit
   })
+  let finished: string | null = null
+  let reads = 0
   for (;;) {
     await Promise.race([handle.exited, deps.sleep(pollMs)])
     if (code !== null) return { kind: 'exited', code }
-    const pullRequest = deps.forge.pullRequestFor(sandbox, branch)
-    const paused = rulingPauseOf([...deps.forge.issueComments(sandbox, issue), ...(pullRequest?.comments ?? [])])
+    const pullRequest = deps.forge.pullRequestFor(watch.sandbox, watch.branch)
+    const paused = rulingPauseOf([
+      ...deps.forge.issueComments(watch.sandbox, watch.issue),
+      ...(pullRequest?.comments ?? [])
+    ])
     if (paused !== null) {
       await handle.stop()
       return { kind: 'paused', reason: paused }
+    }
+    const head = finishedHead(watch, pullRequest)
+    reads = head === null ? 0 : head === finished ? reads + 1 : 1
+    finished = head
+    if (reads >= FINISHED_READS) {
+      await handle.stop()
+      return { kind: 'ready-for-merge' }
     }
     if (deps.now() >= deadline) {
       await handle.stop()
@@ -1379,9 +1468,38 @@ interface OpenTrial {
   pullRequest: ForgePullRequest | null
 }
 
+/** Runs one clean-up step; a failure is logged, never thrown, so it hides no earlier error and stops no later step. */
+function attemptCleanUp(deps: WholeLoopPorts, what: string, run: () => void): void {
+  try {
+    run()
+  } catch (error) {
+    deps.log(`whole-loop: ${what} failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/**
+ * Closes every Issue and pull request still open in the sandbox, and no other
+ * repository's. The sandbox held none when the trial started, so each one came
+ * from it. A read or close that fails is logged and the rest still close; the
+ * next trial refuses a sandbox that still holds one.
+ */
+export function closeSandboxItems(deps: WholeLoopPorts, repo: string): void {
+  requireSandbox(deps, repo)
+  attemptCleanUp(deps, `closing what is open in ${repo}`, () => {
+    const open = deps.forge.openItems(repo)
+    for (const number of open.pullRequests) {
+      attemptCleanUp(deps, `closing pull request ${number}`, () => deps.forge.closePullRequest(repo, number))
+    }
+    for (const number of open.issues) {
+      attemptCleanUp(deps, `closing Issue ${number}`, () => deps.forge.closeIssue(repo, number))
+    }
+  })
+}
+
 /**
  * Runs one trial with the sandbox's Actions off before anything is written and
- * off again when it ends, however it ends, and removes the trial's folder.
+ * off again when it ends, however it ends, closes what is still open in the
+ * sandbox, and removes the trial's folder.
  */
 async function withOpenTrial<T>(
   options: WholeLoopOptions,
@@ -1395,7 +1513,11 @@ async function withOpenTrial<T>(
     try {
       return { ok: true, value: await openTrial(options, deps, prepared, trialRoot, body) }
     } finally {
-      setSandboxActions(deps, options.sandbox, false)
+      try {
+        closeSandboxItems(deps, options.sandbox)
+      } finally {
+        setSandboxActions(deps, options.sandbox, false)
+      }
     }
   } catch (error) {
     if (error instanceof Refused) return { ok: false, refusal: error.refusal }
@@ -1442,6 +1564,13 @@ async function openTrial<T>(
       : cloneIsolation(clone, c.baseRevision)
   if (isolation !== null) refuse('clone_not_isolated', isolation)
 
+  // No scratch checkout could be made: the clone, still at the base commit, is judged before the setup commit.
+  if (pinnedFile === undefined) {
+    const failure = docClaimsFailure(clone)
+    if (failure !== null) {
+      refuseCase(options.split, c.id, 'base_fails_check', `fails a check at its base commit: ${failure}`)
+    }
+  }
   const pin = pinnedFile ?? choosePinnedFile(clone, input)
   if (pin === null) refuse('no_pinnable_file', `case ${c.id}: no_pinnable_file`)
   const issueBody = trialIssueBody(input, pin, options.project)
@@ -1471,8 +1600,12 @@ async function openTrial<T>(
   } finally {
     // Never merged, never reused: the next trial finds the sandbox with nothing open.
     const open = trial.pullRequest ?? deps.forge.pullRequestFor(sandbox, branch)
-    if (open !== null && open.state.toUpperCase() === 'OPEN') deps.forge.closePullRequest(sandbox, open.number)
-    deps.forge.closeIssue(sandbox, issue)
+    if (open !== null && open.state.toUpperCase() === 'OPEN') {
+      attemptCleanUp(deps, `closing pull request ${open.number}`, () =>
+        deps.forge.closePullRequest(sandbox, open.number)
+      )
+    }
+    attemptCleanUp(deps, `closing Issue ${issue}`, () => deps.forge.closeIssue(sandbox, issue))
   }
 }
 
@@ -1504,12 +1637,11 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
       cwd: clone,
       env: taskRunEnvironment(process.env, sandbox, runtimeDirectory)
     })
+    const login = deps.forge.login()
     const exited = await awaitRun(
       handle,
       deps,
-      sandbox,
-      issue,
-      branch,
+      { sandbox, issue, branch, flow, login, clone, runtimeDirectory },
       started + (options.runTimeoutMs ?? 36_000_000),
       pollMs
     )
@@ -1518,7 +1650,6 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
     const pullRequest = await settledPullRequest(deps, sandbox, branch, options.checksSettleMs ?? 1_800_000, pollMs)
     trial.pullRequest = pullRequest
     const issueComments = deps.forge.issueComments(sandbox, issue)
-    const login = deps.forge.login()
     const record = await buildTrialRecord({
       input,
       clone,
@@ -2048,10 +2179,12 @@ export const GH_FORGE: WholeLoopForge = {
     return run.status === 0 ? (JSON.parse(run.stdout) as ForgePullRequest) : null
   },
   closePullRequest(repo, pullRequest) {
-    gh(['pr', 'close', String(pullRequest), '--repo', repo])
+    const run = gh(['pr', 'close', String(pullRequest), '--repo', repo])
+    if (run.status !== 0) throw new Error(`gh pr close failed: ${run.stderr.trim().slice(-500)}`)
   },
   closeIssue(repo, issue) {
-    gh(['issue', 'close', String(issue), '--repo', repo, '--reason', 'not planned'])
+    const run = gh(['issue', 'close', String(issue), '--repo', repo, '--reason', 'not planned'])
+    if (run.status !== 0) throw new Error(`gh issue close failed: ${run.stderr.trim().slice(-500)}`)
   },
   createPullRequest(repo, branch, title, body) {
     const argv = ['pr', 'create', '--repo', repo, '--head', branch, '--base', 'main', '--title', title]
