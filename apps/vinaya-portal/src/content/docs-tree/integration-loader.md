@@ -2,7 +2,7 @@
 
 Summary: How the Vinaya process is packaged, selected, pinned into each Run and extended through the public loader.
 Parent: Integration
-Badges: Versioned package · Pinned per Run · No privileged path
+Badges: One package · Own version · No privileged path
 
 ## About how Vinaya is loaded
 
@@ -12,22 +12,22 @@ This page answers the generic [Loader](/docs/dev-process/loader) for the Vinaya 
 
 ```steps
 ### Package
-Vinaya is a namespaced, versioned process package with a digest and a compatible harness API.
+Vinaya's process ships in the Vinaya package, kept apart from the harness. It declares its id, version, flows and roles in a file that is checked before use.
 
 ### Selection
 The configuration names the process; Vinaya is the default.
 
 ### Pinning
-The process and policy versions are pinned into each Run. A running Run never changes version.
+Today a run resumes on the current code, and its records name every version that ran. Holding a run on the version it started with is planned.
 
 ### Extensions
 Its brief parser, Surface parser, required-source provider and 20 Vinaya-specific checks are registered as versioned extensions. The loader refuses what does not fit.
 ```
 
-Vinaya installs, pins, upgrades and resumes through the public loader, with no privileged default path.
+Vinaya's process gets no privileged path: it is loaded the way any other process would be.
 
 ```callout-note
-The loader is planned.
+Checking the declaration is built. Choosing, pinning and upgrading a process are planned.
 ```
 
 ## Configuration

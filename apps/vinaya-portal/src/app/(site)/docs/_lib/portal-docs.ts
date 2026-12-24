@@ -420,7 +420,7 @@ export const DOCS_NAV: DocsGroup[] = [
             'What every process must define, including the generic gates',
             '1.1.3.1-process-contract.md'
           ),
-          md(D, 'adapters', 'Adapters', 'Runtime, tracker, code host, Log destination', '1.1.3.2-adapters.md'),
+          md(D, 'adapters', 'Adapters', 'Tracker, forge, agents and the Log', '1.1.3.2-adapters.md'),
           md(D, 'loader', 'Loader', 'Install, pin, upgrade, resume', '1.1.3.3-loader.md'),
           md(D, 'conformance', 'Conformance', 'Proving a different process runs unchanged', '1.1.3.4-conformance.md'),
           md(D, 'logging', 'Logging', 'What a process supplies so the Log records its runs', 'dev-process-logging.md')

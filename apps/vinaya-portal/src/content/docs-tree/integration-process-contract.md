@@ -17,10 +17,10 @@ Vinaya is an opinionated process for planning software work, executing an Intent
 A GitHub Issue, through its frozen brief, becomes the Intent. See [Thinking](/docs/process/thinking).
 
 ### The Developer produces an exact Change
-One pull request against the declared parent branch. See [Executing](/docs/process/executing).
+One commit on the task branch. See [Executing](/docs/process/executing).
 
 ### Evidence and Reviews judge it
-Mechanical checks run on the exact head; Code and Security review it in parallel. See [Gates](/docs/process/gates).
+Mechanical checks run on that exact commit; Code and Security review it in parallel. Once both approve, the pull request opens and CI runs. See [Gates](/docs/process/gates).
 
 ### The controller decides
 Revise, pause, fail, cancel, exhaust, or publish the current revision as ready. The Principal merges, unless the [merge switch](/docs/process/executing/batches#merge) is on.
@@ -28,14 +28,16 @@ Revise, pause, fail, cancel, exhaust, or publish the current revision as ready. 
 
 ## The six elements
 
-| Generic element | Vinaya implementation |
+The harness defines the Intent, the pull request, the Evidence on it and the Run. Execution, Change, Review and Decision are Vinaya's own design inside its loop.
+
+| Element | Vinaya implementation |
 | --- | --- |
 | Intent | A frozen brief plus versioned objectives and rulings derived from a work item |
 | Execution | Developer, Reviewer, Security, Operator and other role runs against the brief, including current rulings and revision instructions |
-| Change | Repository, base revision, exact pull-request head and patch identity produced by change-producing Developer Executions |
+| Change | Repository, base revision, exact head and patch identity produced by change-producing Developer Executions |
 | Evidence | Mechanical checks, tests and source receipts bound to the current Change, recomputed or attested as declared |
 | Review | A fresh Code or Security assessment of one immutable review-input manifest, bound to the current Intent, Change and policy |
-| Decision | The controller's assessment: revise, pause, fail, cancel, exhaust, or publish as ready for the Principal to merge |
+| Decision | The controller's assessment: revise, pause, fail, cancel, exhaust, or publish as ready to merge |
 
 The harness Run groups Vinaya's execution legs, nodes and attempts under pinned inputs. Merge comes after the process publishes the current Change as ready. It is a Principal action, unless the merge switch is on.
 
@@ -54,7 +56,7 @@ Decision     run + round + Intent version + change binding
              + accepted Evidence/Reviews + policy digest
 ```
 
-A ruling invalidates the Evidence, Reviews and Decision that depend on it. A new head, base, patch, instruction, objective, ruling or policy version invalidates the artifacts bound to the value it replaces.
+A ruling that changes the scope invalidates the Reviews and Decision given before it. A new head, base, patch, instruction, objective or policy version invalidates the artifacts bound to the value it replaces.
 
 ## Lifecycle
 
@@ -63,14 +65,14 @@ work item → frozen Intent → Developer Execution → exact Change
           → mechanical Evidence → parallel Code and Security Reviews
           → controller assessment
               ├─ revise → same Developer session with current findings
-              ├─ pause → Operator remediation or Principal ruling
+              ├─ pause → the person who owns the environment, or a Principal ruling
               ├─ fail / cancel / exhaust
-              └─ publish current revision as ready for Principal merge
+              └─ open the pull request, run CI, publish as ready to merge
 ```
 
 ## Authority
 
-The Operator and the Principal are product actors. Vinaya requires Operator authority to start, to resume after remediation and to cancel, and Principal authority for plan approval, rulings, waivers, scope exceptions and merge. Vinaya does not define, grant or authenticate them. Workers receive neither Principal nor raw forge authority. See [Roles](/docs/process/roles).
+The Operator and the Principal are product actors. Vinaya requires Operator authority to start, to resume once a problem is fixed and to cancel, and Principal authority for plan approval, rulings, waivers, scope exceptions and merge. Vinaya does not define, grant or authenticate them. Workers receive neither Principal nor raw forge authority. See [Roles](/docs/process/roles).
 
 ## Declarations
 
