@@ -67,9 +67,13 @@ Parent: Reference
 
 **Round** — One pass of the loop: the Developer works, the gates run, the reviewers judge, the controller decides.
 
-**Ruling** — The Principal's answer to a pause. It becomes a new Intent version, so earlier evidence and reviews go stale.
+**Ruling** — The Principal's answer to a pause. Every ruling carries one kind. See [Pauses and rulings](/docs/process/executing/pauses-and-rulings).
+
+**Ruling kind** — The one kind every ruling names, from a closed list of eleven: continue, fresh-run, answer, send-back, rerun, cancel, dismiss-finding, plan-form-fix, widen-surface, change-objectives and waive. It is checked when the ruling is posted.
 
 **Run** — One task driven from its frozen brief to an outcome, under a pinned process and policy version.
+
+**Scope ruling** — A ruling of kind widen-surface, change-objectives or waive. It makes the reviews given before it stale. A ruling with no kind counts as a scope ruling.
 
 **Software factory** — What Vinaya is: Vinaya Harness and Vinaya Brain working as one line. A document goes in, merged code comes out, then the factory learns from its own runs and proposes how to work better. Its stages are Define, Build, Merge, Learn and Propose. See [the overview](/docs/start).
 
