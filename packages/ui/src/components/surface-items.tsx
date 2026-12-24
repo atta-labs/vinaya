@@ -27,16 +27,16 @@ const GLOW =
   'bg-radial-[circle_at_50%_15%] from-card to-foreground/8 to-75% dark:from-foreground/16 dark:to-transparent'
 const LINES = 'bg-foreground/4 dark:bg-foreground/8 texture-aluminium-sample'
 
-/** Left to right: the flat one between the two metals, so each stands against it. */
+/** Left to right: default first, flat last. */
 const MATERIALS = [
   { id: 'titanium', name: 'Titanium', swatch: textureClass('titanium', PLATE_TONE), light: GLOW },
-  { id: 'flat', name: 'Flat', swatch: 'bg-secondary', light: undefined },
   {
     id: 'aluminium',
     name: 'Brushed aluminium',
     swatch: textureClass('aluminium', PLATE_TONE),
     light: LINES
-  }
+  },
+  { id: 'flat', name: 'Flat', swatch: 'bg-secondary', light: undefined }
 ] as const satisfies readonly { id: PageMaterial; name: string; swatch?: string; light?: string }[]
 
 /** How long a pick's fade can take the page away from the pointer, in ms: the fade itself, timed at the end of

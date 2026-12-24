@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { FIRST_STARS } from './first-stars'
 import {
   FACTORY_TIMELINE,
   HARNESS_TIMELINE,
@@ -101,22 +103,23 @@ describe('the factory opening (the homepage’s default)', () => {
     const told = [f.appear, f.power, ...f.steps, f.shuts, f.over]
     for (const [from, to] of told) expect(to).toBeGreaterThan(from)
     for (let i = 1; i < told.length; i++) expect(told[i]?.[0]).toBeGreaterThanOrEqual(told[i - 1]?.[0] ?? 0)
-    // the hexagon is quick to come
-    expect(f.appear[1] - f.appear[0]).toBeLessThanOrEqual(0.5)
     for (let i = 1; i < f.steps.length; i++) expect(f.steps[i]?.[0]).toBe(f.steps[i - 1]?.[1] ?? 0)
     for (const [from, to] of f.steps) expect(to - from).toBeLessThanOrEqual(1.5)
     expect(f.over[0]).toBeGreaterThanOrEqual(f.steps[4][1])
+    // the hexagon is quick to come
+    expect(f.appear[1] - f.appear[0]).toBeLessThanOrEqual(0.5)
     // the display opens in a plain face, in time for the first page, and is closed again before the view turns
     expect(f.opens[0]).toBeGreaterThanOrEqual(f.appear[1])
     expect(f.opens[1]).toBeLessThan(f.steps[0][1])
     expect(f.shuts[0]).toBeGreaterThanOrEqual(f.steps[4][1])
     expect(f.over[0]).toBeGreaterThanOrEqual(f.shuts[1])
-    // its factory starts up as the display closes, and has had half a second and more by the time the view turns
-    expect(f.rises).toBeGreaterThan(f.shuts[0])
-    expect(f.rises).toBeLessThan(f.shuts[1])
+    // its factory starts up soon after the display has closed, as the one name is nearly gathered, and has had half a
+    // second and more by the time the view turns
+    expect(f.rises).toBeGreaterThan(f.shuts[1])
+    expect(f.rises).toBeLessThan(f.iterate[1])
     expect(f.over[0] - f.rises).toBeGreaterThan(0.5)
-    // the turn comes in six and a half seconds or so, the last name cools while the mark stands alone
-    expect(f.over[0]).toBeLessThanOrEqual(6.6)
+    // the turn comes in seven seconds or so, the ways on while the mark stands alone
+    expect(f.over[0]).toBeLessThanOrEqual(7.2)
     expect(f.settles[0]).toBeGreaterThan(f.over[0])
     expect(f.settles[1]).toBeLessThanOrEqual(f.over[1])
     expect(f.over[1]).toBeLessThanOrEqual(16)
@@ -134,7 +137,7 @@ describe('the factory opening (the homepage’s default)', () => {
     expect(to - slows).toBeLessThanOrEqual(0.4)
     // the energy starts up as the stacks come to their height, soon after the turn begins, and grows for all the rest of it
     expect(f.leaves).toBeGreaterThan(f.rises + 0.5)
-    expect(f.leaves).toBeLessThanOrEqual(6.5)
+    expect(f.leaves).toBeLessThanOrEqual(7.1)
     expect(to - f.leaves).toBeGreaterThan((to - from) * 0.7)
     expect(to - f.leaves).toBeLessThan(2.5)
     expect(f.forms[1] - f.forms[0]).toBeLessThanOrEqual(1.5)
@@ -144,6 +147,22 @@ describe('the factory opening (the homepage’s default)', () => {
     const settled = openingRealAt(RETRACT_TIMELINE, BEATS[5]?.[1] ?? 0, WAVE_AT)
     expect(f.over[1]).toBeGreaterThanOrEqual(f.over[0] + (settled - f.joins) / f.pace)
     expect(f.over[1]).toBeGreaterThanOrEqual(f.forms[1] + 2.1)
+  })
+
+  it('ends the row as one name: begun once the last of the five is lit, whole before the view turns', () => {
+    const f = FACTORY_TIMELINE.factory
+    if (!f) throw new Error('no factory beats')
+    expect(f.iterate[0]).toBeGreaterThanOrEqual(f.steps[4][0] + 0.5)
+    expect(f.iterate[1]).toBeGreaterThan(f.iterate[0])
+    expect(f.iterate[1]).toBeLessThan(f.over[0])
+  })
+
+  it('cools that name over a second and a half, from when the ways on are there and before the view is done', () => {
+    const f = FACTORY_TIMELINE.factory
+    if (!f) throw new Error('no factory beats')
+    expect(f.cools[0]).toBeGreaterThanOrEqual(f.settles[1])
+    expect(f.cools[1] - f.cools[0]).toBeCloseTo(1.5, 9)
+    expect(f.cools[1]).toBeLessThan(f.over[1])
   })
 
   it('joins the homepage’s opening well after its shock wave, from a scene that has played from its own start', () => {
@@ -211,5 +230,35 @@ describe('choosing the opening from the address', () => {
     }
     expect(opensAtOnce(SELF_PLAYING_TIMELINE)).toBe(true)
     expect(opensAtOnce(other)).toBe(false)
+  })
+})
+
+describe('the entrance', () => {
+  const css = readFileSync(new URL('./hero-core.css', import.meta.url), 'utf8')
+
+  it('draws the first stars from a script that stands on its own in the page, waiting for the words', () => {
+    const waiting: (() => void)[] = []
+    const page = {
+      document: { documentElement: { dataset: {} }, querySelector: () => null },
+      matchMedia: () => ({ matches: false }),
+      requestAnimationFrame: (fn: () => void) => waiting.push(fn)
+    }
+    // run with nothing but what a page has: a name left over from this module would throw
+    new Function(...Object.keys(page), FIRST_STARS)(...Object.values(page))
+    expect(waiting).toHaveLength(1)
+    waiting[0]?.()
+    expect(waiting).toHaveLength(2)
+  })
+
+  it('brings the stars first, and the words and the bar right behind them, all within 1.2 s, and needs no script to end', () => {
+    const [, starsFor] = css.match(/\[data-stars\]\[data-on\] \{\s*animation: hero-enter (\d+)ms/) ?? []
+    const [, wordsFor, wordsAt] =
+      css.match(
+        /\[data-factory-copy\],\s*\[data-bar-enters\] \{\s*animation: hero-enter (\d+)ms ease-out (\d+)ms backwards;/
+      ) ?? []
+    expect(Number(wordsAt)).toBeGreaterThan(0)
+    expect(Number(wordsAt)).toBeLessThanOrEqual(300)
+    expect(Number(wordsAt)).toBeLessThan(Number(starsFor))
+    expect(Number(wordsAt) + Number(wordsFor)).toBeLessThanOrEqual(1200)
   })
 })

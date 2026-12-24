@@ -173,6 +173,31 @@ html[data-hero-words="named"] [data-factory-copy] {
     animation: hero-ways-cap 1ms 15s forwards;
   }
 }
+/* The homepage's entrance: its stars come in first (first-stars.ts marks them once drawn), and right behind them, over
+   the last of that, its words and the top bar together. Opacity alone. It is all here, in the page's first styles, so nothing
+   shows and then hides, and it needs no script to end: with none, or no scene, the words and the bar are there all the
+   same. The scene waits for the words before it starts its story (factory-scene.js). With less motion asked for there is
+   none of it. */
+@keyframes hero-enter {
+  /* nothing to the eye, but painted: the browser never counts words first drawn at 0 as the page's main content, and would
+     report the page as ready seconds later than it is */
+  from {
+    opacity: 0.001;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-stars][data-on] {
+    animation: hero-enter 500ms ease-out backwards;
+  }
+  [data-factory-copy],
+  [data-bar-enters] {
+    animation: hero-enter 600ms ease-out 250ms backwards;
+  }
+}
+/* the scene stands over them whole by then, and has its own */
+[data-hero-factory] [data-stars] {
+  visibility: hidden;
+}
 /* the sky under the page has every point from the start; it stays dark until the opening's own canvas, which has
    its own, stands over it, so no point shows and then goes. It shows on its own after 15 s should the scene never play */
 @keyframes hero-sky-cap {

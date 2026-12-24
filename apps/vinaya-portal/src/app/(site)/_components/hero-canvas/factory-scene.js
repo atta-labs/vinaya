@@ -1,9 +1,9 @@
 /* the factory opening's scene (the homepage's default, hero-timeline.ts FACTORY_TIMELINE). One hexagonal
    unit of machined metal (factory-hexagon.js), seen from straight above, with what its display says laid on the glass as
    markup (FactoryOpening.tsx): a page is defined on it, built, merged, learned from, and proposed again, each step's
-   name joining the row over it (FactoryCopy.tsx). The display opens in the unit's plain face for that, and closes to plain
-   metal after it. Then the view turns, stacks and tanks rise out of the middle of the face (factory-parts.js), and what
-   rises out of the stacks (factory-stacks.js) makes the mark.
+   name joining the row over it (FactoryCopy.tsx), until the five become one (factory-word.js). The display
+   opens in the unit's plain face for that, and closes to plain metal after it. Then the view turns, stacks and tanks rise
+   out of the middle of the face (factory-parts.js), and what rises out of the stacks (factory-stacks.js) makes the mark.
 
    It stands in the homepage's own scene (hero-scene.js), in the place of the harness, which is never drawn here, nor is
    its loop. That scene's clock is led from here: held where its view is still from above while the story plays, then run
@@ -21,6 +21,7 @@ import { move } from '../hero-spec/motion'
 import { buildUnit, HEX_FS, HEX_VS } from './factory-hexagon'
 import { PARTS, PIPES } from './factory-parts'
 import { buildStacks, leans, THIN } from './factory-stacks'
+import { gatherWord } from './factory-word'
 
 /* how long the groove is, in the unit's own pixels */
 const GROOVE = 1148
@@ -60,10 +61,15 @@ const LIGHTS = 0.8
    they take to get there */
 const SPRAY = 42
 const SPRAY_IN = 0.7
-/* how fast the energy grows as it sets off, against growing evenly all the way */
-const SETS_OFF = 0.75
-/* how many beats of its pulses it runs ahead of the hero's own by, on the way up: even, so it ends on that one's */
-const AHEAD = 2
+/* the light that runs along a strand (intelligence.js strandPulse): its beats along the stream's length, and those the
+   clock alone sends up it in a second. What this scene adds makes that up to the energy's own speed */
+const BEATS_ALONG = 5
+const BEATS_SENT = 1.1
+/* how full the energy is against the hero's own, how wide where the three are one, and how wide each thread leaves its
+   mouth, in the unit's own pixels */
+const FULL = 2.4
+const WIDE = 1.15
+const BORE = 6
 /* when each part starts up out of the face (factory-parts.js PARTS), in seconds from the first, the big ones first; and
    when each pipe starts across to join them, once what it joins is up */
 const COMES = [0, 0.07, 0.12, 0.18, 0.04, 0.14]
@@ -73,8 +79,8 @@ const MARK = { share: 0.81, high: 2.08, wide: 1.8, up: 1.07 }
 /* how far back the homepage's view stands from the mark, and how far over it it aims, in those radii (hero-scene.js
    RING_FAR; the timeline's `logoLift`) */
 const MARK_FAR = 8
-/* how strong the row of steps stays under the headline once all is done */
-const QUIET = 0.78
+/* with less motion asked for, how long after the one name has come it cools */
+const READ = [0.8, 2.3]
 /* a layer no camera here looks at */
 const UNSEEN = 7
 
@@ -111,11 +117,10 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
   const copy = hero.querySelector('[data-factory-copy]')
   const part = (name) => copy.querySelector(`[data-part="${name}"]`)
   const ways = copy.querySelector('[data-ways]')
-  const names = [...copy.querySelectorAll('[data-step]')].map((el) => ({
-    el,
-    said: el.querySelector('[data-said]'),
-    lit: el.querySelector('[data-lit]')
-  }))
+  const named = (el) => ({ el, said: el.querySelector('[data-said]'), lit: el.querySelector('[data-lit]') })
+  const names = [...copy.querySelectorAll('[data-step]')].map(named)
+  /* the one name the five become (hero-timeline.ts `iterate`) */
+  const one = named(copy.querySelector('[data-iterate]'))
 
   const colour = () => ({ value: new THREE.Color() })
   const uni = {
@@ -147,6 +152,8 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     /* the metal's soft light, none on a flat page */
     uSoft: { value: 1 }
   }
+  /* the ink the one name of points is in, once cool */
+  const wordInk = colour()
   /* the unit, turning about the middle of its face: `lean` tips it, `unit` is its face's own pixels */
   const lean = new THREE.Group()
   const unit = new THREE.Group()
@@ -171,6 +178,9 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
   const points = led.flow.points
   const drawnAt = points.renderOrder
   points.renderOrder = 1.4
+  /* the one name, made of the points of the five; with less motion asked for it is plain lettering */
+  const gathered = still ? null : gatherWord({ ...uni, uInk: wordInk })
+  if (gathered) led.scene.add(gathered.points)
   /* from above the view stands nearer than the homepage's does there, among fewer of them: the same points once more,
      drawn in by as much, fill it as that one is filled, and go out one by one as it turns */
   const theirDots = points.material
@@ -194,6 +204,7 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     const blue = token(dark ? '--chart-3' : '--chart-2')
     uni.uDark.value = dark ? 1 : 0
     uni.uInk.value.copy(ink)
+    wordInk.value.copy(token('--muted-foreground'))
     uni.uCard.value.copy(card)
     uni.uFire.value.copy(token(COLORS.fire))
     uni.uPale.value.copy(token(COLORS.fire)).lerp(dark ? ink : card, FIRE.pale)
@@ -313,8 +324,41 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
         row.ends.push(to)
       } else rows.push({ top: el.offsetTop, first: i, last: i, ends: [to] })
     }
+    if (gathered) {
+      const row = part('steps').getBoundingClientRect()
+      const at = ({ el, said }, lit = false) => {
+        const own = said.offsetParent
+        const [x, y] = own === el ? [0, 0] : [own.offsetLeft, own.offsetTop]
+        const left = row.left - box.left + el.offsetLeft + x
+        return { el: said, left, top: row.top - box.top + el.offsetTop + y, high: own.offsetHeight, lit }
+      }
+      const from = names.map((name, i) => at(name, i === names.length - 1))
+      gathered.lay(from, at(one), [w, h], heroCanvas.height / h)
+    }
   }
   const rows = []
+
+  /* with less motion asked for the five names fade into the one, which stands in the current's colour a while, then cools */
+  const iterate = (t) => {
+    const done = within(beats.iterate, t)
+    const cool = within(READ, t - beats.iterate[1])
+    for (const { el } of names) fade(el, 1 - smoothstep(0.1, 0.9, done))
+    fade(one.el, smoothstep(0.1, 0.9, done))
+    fade(one.lit, 1 - smoothstep(0.35, 1, cool))
+    fade(one.said, smoothstep(0, 0.6, cool))
+  }
+
+  /* the five names go as their points take their places, and those gather */
+  const gather = (t) => {
+    const [from] = beats.iterate
+    const left = 1 - smoothstep(from, from + 0.16, t)
+    for (const { el } of names) fade(el, left)
+    gathered.pose(smoothstep(from - 0.06, from + 0.1, t), within(beats.iterate, t), within(beats.cools, t), t)
+  }
+  /* once the hero's own scene plays alone, the one name lives on by the time since */
+  const livesOn = () => {
+    if (over) gathered.pose(1, 1, 1, t + (performance.now() - leftAt) / 1000)
+  }
 
   /* ── the view: one turn, the unit as large on the screen all along, framed off its own middle by as much ── */
   let seen = still ? beats.over[1] : -1
@@ -352,6 +396,7 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
       resized = false
       layout()
     }
+    livesOn()
     const { camera } = led
     const [w, h] = [hero.clientWidth, hero.clientHeight]
     const { up, over } = faces(seen)
@@ -470,10 +515,8 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
   const PACE = [1.25, 1.3, 1.35, 1.25, 1.4]
   const EARLY = [0, 0.1, 0.1, 0.1, 0.17]
   const told = (t) => {
-    const { steps, settles } = beats
+    const { steps } = beats
     const end = beats.shuts[0]
-    /* once the mark is whole the row is a little quieter than the line over it */
-    const quiet = lerp(1, QUIET, smoothstep(0, 1, within(settles, t)))
     steps.forEach(([from, to], i) => {
       const last = i === steps.length - 1
       const next = last ? end : to
@@ -482,12 +525,12 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
       const on = since >= 0 ? (i ? smoothstep(0.09, 0.17, since) : 1) * (1 - gone) : 0
       fade(parts[`face${i}`], on)
       if (on > 0) show[i](since * PACE[i])
-      /* its name comes in the current's colour, and cools to the page's ink as the next one comes; the last one's once
-         the mark is whole. Then all five stand */
+      /* its name comes in the current's colour, and cools to the muted ink as the next one comes; the last one is
+         lit until the five become one, and only with less motion asked for is it read cool first */
       const come = smoothstep(from - 0.08, from + 0.14, t)
-      const cool = last ? within(settles, t) : clamp01((t - next + 0.1) / 0.36)
+      const cool = last ? Number(still) : clamp01((t - next + 0.1) / 0.36)
       fade(names[i].lit, come * (1 - smoothstep(0.35, 1, cool)))
-      fade(names[i].said, come * smoothstep(0, 0.6, cool) * quiet)
+      fade(names[i].said, come * smoothstep(0, 0.6, cool))
     })
     for (const { first, last, ends } of rows) {
       const off = (n) => (ends.at(-1) - ends[n]) / 2
@@ -531,6 +574,7 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
   let woven = thread.value
   let wove = -1
   let over = false
+  let leftAt = 0
   const eye = new THREE.Vector3()
   const pose = (t) => {
     const { appear, power, opens, shuts, over: turns } = beats
@@ -548,6 +592,8 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     dots.uniforms.uKeep.value = theirDots.uniforms.uKeep.value * (1 - smoothstep(beats.tilts[0], beats.tilts[2], t))
     nearer.visible = t < beats.tilts[2]
     told(t)
+    if (gathered) gather(t)
+    else iterate(words)
     /* once the view is level nothing of it is left in the frame */
     const standing = theirs(t) < LEVEL
     lean.visible = standing
@@ -579,7 +625,7 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
   /* the energy: out of the stacks as they come to their height, three streams that lean into one, which is the hero's own,
      as tall as it is there, and drawn up into the mark as it is */
   const stream = (u) => {
-    const { joined, leaves } = beats
+    const { leaves } = beats
     const arrives = beats.forms[0] - beats.over[0]
     if (seen < leaves) {
       stacks.streams.visible = false
@@ -592,37 +638,38 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     const base = mark.y - Math.cos(mark.tip) * mark.ring - tall
     energy.uTop.value.set(top.x, base, top.z - Math.sin(mark.tip) * mark.ring)
     energy.uTall.value = tall
-    energy.uHalf.value = R * 0.5
+    energy.uHalf.value = R * 0.5 * WIDE
     energy.uJoin.value = lift + JOIN * size
-    energy.uBore.value = size * 5
+    energy.uBore.value = size * BORE
     energy.uTime.value = clock.value
-    const left = 1 - within([leaves - beats.over[0], joined], u)
-    energy.uRun.value = -AHEAD * left * left
     /* and a little fuller, until the mark is about to form */
-    energy.uBold.value = 1 + 1.2 * (1 - smoothstep(arrives, arrives + 1.2, u))
+    energy.uBold.value = 1 + (FULL - 1) * (1 - smoothstep(arrives, arrives + 1.2, u))
     energy.uSpray.value = ((SPRAY * size) / tall) * move(within([leaves, leaves + SPRAY_IN], seen))
     /* how far up it is. What counts is how long it is on the screen, from the tallest stack's mouth to its tip: under the
-       turning view the stacks go down the screen while it grows, so it is led by that length, which grows from the moment it
-       leaves the mouth, a little faster all the way, and is there as the view comes to rest and the mark's first point is
-       drawn */
+       turning view the stacks go down the screen while it grows, so it is led by that length, which grows at one speed from
+       the moment it leaves the mouth, and is there as the view comes to rest and the mark's first point is drawn */
     const [from] = energy.uFrom.value
+    const mouth = (from.y - base) / tall
+    /* the light in it runs as fast as the energy itself comes up, and goes on so into the mark until all of it is there */
+    const speed = (1 - mouth) / (beats.forms[0] - leaves)
+    energy.uRun.value = BEATS_ALONG * speed * (seen - leaves) - BEATS_SENT * clock.value
     const over = energy.uJoin.value
     const rising = within([leaves, beats.forms[0]], seen)
     let head = rising
     if (rising > 0 && rising < 1) {
       const rests = seenAt(beats.forms[0])
-      const long =
-        rising * lerp(SETS_OFF, 1, rising) * (rests(from.y, from.z) - rests(base + tall, energy.uTop.value.z))
+      /* its end is half thinned out where it is seen to end, which is just over the mark's first point at the last */
+      const full = base + tall * (1 + THIN / 2)
+      const long = rising * (rests(from.y, from.z) - rests(full, energy.uTop.value.z))
       const now = seenAt(seen)
       const at = (height) => now(height, lerp(from.z, energy.uTop.value.z, leans((height - from.y) / (over - from.y))))
       const tip = at(from.y) - long
-      let [low, high] = [from.y, base + tall]
+      let [low, high] = [from.y, full]
       for (let i = 0; i < 20; i++) {
         const middle = (low + high) / 2
         if (at(middle) > tip) low = middle
         else high = middle
       }
-      const mouth = (from.y - base) / tall
       head = clamp01(((low - base) / tall + THIN / 2 - mouth) / (1 + THIN - mouth))
     }
     /* once the stacks are out of the frame, what of it is still in three is drawn up into the one */
@@ -648,6 +695,8 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
   /* CAPTURE ONLY (`&at=`): a frame of the story is drawn at once; a later one is played to, from where the hero's own
      scene is joined, so the page's own animations are where they would be */
   let t = still ? beats.over[1] : captureAt === undefined ? 0 : Math.min(captureAt, beats.over[0])
+  /* with less motion asked for the five names are read first, and then become the one, over the end standing still */
+  let words = beats.steps[4][1] - 1
   const draw = () => pose(t)
   const unseen = () => !near || heroCanvas.style.opacity === '0'
   const frame = (now) => {
@@ -660,6 +709,10 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     last = now
     if (unseen() && !resized) return
     if (still) {
+      if (words < beats.iterate[1] + READ[1]) {
+        words += took
+        stale = true
+      }
       if (resized || stale) draw()
       stale = false
       return
@@ -680,6 +733,7 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     } else if (t >= beats.over[1] && captureAt === undefined) {
       /* nothing of this is left but the way it frames the view */
       over = true
+      leftAt = performance.now()
       cancelAnimationFrame(raf)
       led.release(now)
       free()
@@ -762,6 +816,12 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
     }
     dress()
   })
+  /* the word of points stays when the rest of this has gone, and takes the theme's colours on its own */
+  const recolour =
+    gathered &&
+    onSurfaceChange(() => {
+      if (over) paint()
+    })
   redrawn.observe(stage, { childList: true, subtree: true })
 
   /* everything this opening holds, let go once the hero's own scene plays alone */
@@ -789,6 +849,11 @@ export function mountFactoryScene({ heroCanvas, root, stage, branch, fine, led, 
       sized.disconnect()
       delete hero.dataset.heroFactory
       free()
+      recolour?.()
+      if (gathered) {
+        led.scene.remove(gathered.points)
+        gathered.dispose()
+      }
     }
   }
 }

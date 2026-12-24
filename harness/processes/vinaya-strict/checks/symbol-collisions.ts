@@ -10,7 +10,7 @@
  * once in a verification pass that reached the right
  * conclusion for the wrong reason, once in a filed Issue that sent a reader to
  * the wrong file. `parse-registry.ts` was also binary to git at the time (see
- * `no-binary-sources.test.ts`), so `git grep` could not have shown its copy.
+ * `scripts/vinaya-checks/no-binary-sources.ts`), so `git grep` could not have shown its copy.
  *
  * The lint does not forbid the collision. Plenty are harmless — a `makeTask`
  * helper in two test files collides with nothing anyone reasons about. It
