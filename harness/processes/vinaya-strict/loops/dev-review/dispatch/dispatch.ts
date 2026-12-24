@@ -494,7 +494,7 @@ export type DispatchOpts = {
    * (whose Planner seat lists every tool) is never loaded; Codex via a
    * `[mcp_servers.vinaya-planner-tools]` table with `disabled_tools` in a
    * `config.toml` staged for this dispatch alone. Omitted by every caller but
-   * `vibe ship`, which changes no argument and stages nothing.
+   * `vibe ship` and `build`, which changes no argument and stages nothing.
    */
   plannerSeat?: PlannerSeatRegistration
   /**

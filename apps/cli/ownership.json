@@ -18,6 +18,7 @@
       "council decide",
       "eject",
       "doctrine",
+      "build",
       "batch run",
       "batch status",
       "task run",
@@ -36,6 +37,7 @@
   "files": {
     "human-command": [
       "src/commands/batch.ts",
+      "src/commands/build.ts",
       "src/commands/demo.ts",
       "src/commands/doctor.ts",
       "src/commands/doctrine.ts",

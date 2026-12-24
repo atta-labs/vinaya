@@ -840,6 +840,7 @@ describe('an edit after an approving round', () => {
       })
     ],
     ['the revision', (d) => ({ ...d, revision: 'f'.repeat(40) })],
+    ['the document it was cut from', (d) => ({ ...d, scopeDocument: 'A reader sees the first part.' })],
     ['the head', (d) => ({ ...d, head: 'e'.repeat(40) })],
     ['the question version', (d) => ({ ...d, reviewQuestionVersion: `${d.reviewQuestionVersion}-next` })],
     [

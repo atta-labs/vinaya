@@ -87,6 +87,13 @@ export const PlanDraftSchema = z
     closedTasks: z.array(ClosedTaskSchema).optional(),
     scope: z.array(ScopeItemSchema),
     /**
+     * The whole text of the document the plan was cut from, when it was cut
+     * from one: the source every scope item is read out of, so a review can
+     * find an item the scope leaves unmentioned. Part of the fingerprint when
+     * present; absent on a plan whose scope was agreed another way.
+     */
+    scopeDocument: z.string().min(1).optional(),
+    /**
      * Marks a draft of one task that becomes a single Issue outside any
      * tranche: its title is written as it is, with no tranche prefix and no
      * tranche label, and the draft's name is only the name it is stored and
@@ -202,6 +209,13 @@ export function parsePlanDraft(input: unknown): DraftParse {
   }
 }
 
+/** A document as a prompt carries it: inside a code fence longer than any run of backticks in it, so its text cannot close the fence. */
+export function fencedDocument(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length))
+  const fence = '`'.repeat(Math.max(3, longest + 1))
+  return [`${fence}text`, text, fence].join('\n')
+}
+
 // --- the fingerprint -----------------------------------------------------------
 
 /** Line endings carry no meaning: `\r\n` and a lone `\r` read as `\n`. */
@@ -240,6 +254,7 @@ export function canonicalDraft(draft: PlanDraft): string {
       .sort((a, b) => a.number - b.number)
       .map(({ issue: _issue, ...t }) => ({ ...t, labels: sorted(t.labels) })),
     scope: [...draft.scope].sort((a, b) => (a.item < b.item ? -1 : a.item > b.item ? 1 : 0)),
+    ...(draft.scopeDocument === undefined ? {} : { scopeDocument: draft.scopeDocument }),
     ...(draft.singleIssue === true ? { singleIssue: true } : {})
   })
 }

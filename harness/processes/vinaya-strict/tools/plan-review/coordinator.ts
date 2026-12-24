@@ -246,8 +246,8 @@ export function taskJudgedHash(task: DraftTask): string {
 
 /**
  * The hash of the parts of a whole draft the review judges: each task's
- * judged parts by task number, the agreed scope, the revision, the head, the
- * review question version, the tranche and the single-Issue marker. An edit
+ * judged parts by task number, the agreed scope and the document it was read
+ * out of, the revision, the head, the review question version, the tranche and the single-Issue marker. An edit
  * that leaves it unchanged — to a task's title, rationale prose, Parts, Check
  * decisions or `## Documentation` section — gives the draft a new fingerprint
  * but nothing new for the review to judge.
@@ -269,7 +269,9 @@ export function draftJudgedHash(draft: PlanDraft): string {
           s.disposition.kind === 'delivered'
             ? { kind: 'delivered', task: s.disposition.task }
             : { kind: 'left-out', reason: s.disposition.reason.replace(/\r\n?/g, '\n') }
-      }))
+      })),
+    // Only when present: a draft with no document keeps the hash its stored rounds recorded.
+    ...(draft.scopeDocument === undefined ? {} : { scopeDocument: draft.scopeDocument.replace(/\r\n?/g, '\n') })
   })
   return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`
 }
