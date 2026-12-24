@@ -2,7 +2,7 @@
    (factory-parts.js), each through a round opening of its own in the plain face (drawn in factory-hexagon.js), and the
    energy that rises out of the three tallest stacks. It is the hero's own stream (intelligence.js ENERGY_VS) taken
    apart: each of its three strands leaves by one stack, straight up, and a short way over them the three lean together
-   and are that stream, point for point, on up to the mark. Measured in the unit's own pixels, as factory-hexagon.js
+   and are that stream, fuller, on up to the mark. Measured in the unit's own pixels, as factory-hexagon.js
    is; the energy is in the scene's. */
 import * as THREE from 'three'
 import { smoothstep } from '@vinaya/ui'
@@ -14,6 +14,8 @@ import { MOUTHS, PART_FS, PART_VS, PARTS, PIPES, partShape, pipeShape } from './
 const DEEP = 2
 /* and how many times as many points again the three have before they are one */
 const MORE = 2
+/* and the share of those still there once they are one, so the energy is denser than the hero's own */
+const KEPT = 0.35
 /* how much of the stream its ends thin out over */
 export const THIN = 0.06
 /* how much of the way from a mouth to the join is straight up, before that stream leans in: as a share of it */
@@ -65,8 +67,8 @@ const STREAM_VS = `
     head += ahead;
     float reach = (1.0 - smoothstep(head - ${THIN}, head, s)) * step(from.y, y) * smoothstep(uLow - ${THIN}, uLow, s);
     reach *= mix(1.0, smoothstep(uDrain - ${THIN}, uDrain, s), step(0.0001, uDrain));
-    /* apart, each has points of its own to be as full as the one they make; those are gone where they are one */
-    reach *= mix(1.0, 1.0 - smoothstep(0.25, 0.8, t), aMore) * (1.0 - 0.6 * meet * (1.0 - loosed));
+    /* apart, each has points of its own to be as full as the one they make; most of those are gone where they are one */
+    reach *= mix(1.0, 1.0 - ${1 - KEPT} * smoothstep(0.25, 0.8, t), aMore) * (1.0 - 0.6 * meet * (1.0 - loosed));
     float base = mix(0.42, 0.22, joined) * uBold;
     vA = (base + (1.0 - base) * pulse) * reach * (1.0 - mix(thread * 0.2, aStrand * 0.25, joined));
     vPale = 0.22 * pulse * (1.0 - joined);

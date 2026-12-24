@@ -262,11 +262,12 @@ export function ShowcaseElement({
         )}
       >
         {/* a window drawn inside (`ChromeFrame`, a console or a file) drops its own border, the band already sets it
-            apart, and in the dark scheme sits on black: the page's own colour darkened, laid under its content so its text
-            keeps its ink; in the light scheme it keeps the card's own fill */}
+            apart, and in the dark scheme sits on black: the page's own colour darkened; in the light scheme it keeps
+            the card's own fill. The dark is the window's own background, never a layer inside it: a window that scrolls
+            would carry a layer away with its content and show the card under it */}
         <div
           className={cn(
-            'h-full *:h-full [&_[data-slot=chrome-frame]]:relative [&_[data-slot=chrome-frame]]:isolate [&_[data-slot=chrome-frame]]:border-transparent dark:[&_[data-slot=chrome-frame]]:bg-transparent dark:[&_[data-slot=chrome-frame]]:before:absolute dark:[&_[data-slot=chrome-frame]]:before:inset-0 dark:[&_[data-slot=chrome-frame]]:before:-z-10 dark:[&_[data-slot=chrome-frame]]:before:bg-background dark:[&_[data-slot=chrome-frame]]:before:brightness-[0.3]',
+            'h-full *:h-full [&_[data-slot=chrome-frame]]:relative [&_[data-slot=chrome-frame]]:isolate [&_[data-slot=chrome-frame]]:border-transparent [&_[data-slot=chrome-frame]]:bg-clip-padding dark:[&_[data-slot=chrome-frame]]:bg-[color(from_var(--background)_srgb_calc(r*0.3)_calc(g*0.3)_calc(b*0.3))]',
             fade && 'mask-b-from-60%',
             bottom && SHOWCASE_FOOT[end]
           )}

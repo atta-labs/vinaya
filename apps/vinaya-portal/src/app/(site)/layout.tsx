@@ -21,8 +21,8 @@ import { TopBarChromeHost } from './_components/TopBarChromeHost'
 // bar has the menu's band instead (`after:`), `--secondary` as every frame's band is, so the band runs between the bar
 // and the menu's blocks as it runs between the blocks. It shows only while a menu is open: docked at rest the bar
 // stays plain glass. Neither the bar's fill nor its band fades: both switch at once with the menu, and the glass's blur
-// drops while it is open, so no soft edge shows round the band. Bare (landing
-// cold-open, `data-bare="true"` on the `TopBarChromeHost` ancestor): no surface at all —
+// drops while it is open, so no soft edge shows round the band. Bare (`data-bare="true"` on
+// the `TopBarChromeHost` ancestor, which no page renders now): no surface at all —
 // background, shadow AND the backdrop blur all drop, so the canvas paints straight through
 // the bar. The blur has to go too: over a transparent background it still smears the
 // fabric's fine grid lines into a flat, bar-shaped band. The `[[data-bare=true]_&]:`
@@ -84,8 +84,7 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
       <TopBarChromeHost>
         <TopBar
           logo={
-            // `lg:min-w-[10.75rem]` keeps the lockup's full width while it sits bare in the
-            // hero, so the left-aligned links never jump when it flips into the bar.
+            // `lg:min-w-[10.75rem]` is the room the logo holds in the bar, whatever stands in it.
             <NextLink href='/' variant='unstyled' className='flex items-center gap-2 lg:min-w-[10.75rem]'>
               <HeroLockup logoUrl={logoUrl} logoMarkup={logoMarkup} />
             </NextLink>
