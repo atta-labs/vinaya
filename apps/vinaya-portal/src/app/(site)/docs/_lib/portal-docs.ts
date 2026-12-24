@@ -189,7 +189,7 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Working with it',
             href: `${P}/working-with-it`,
-            line: 'The three commands, rulings, Studio',
+            line: 'The three commands, rulings, Mission Control',
             source: '1.2.6-working-with-it.md'
           }
         ]
@@ -265,19 +265,19 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Overview',
             href: `${F}/brain`,
-            line: 'What the Brain shows and measures; finding and proposing are planned',
+            line: 'What the Brain shows, measures, finds and proposes',
             source: 'brain-overview.md'
           },
           {
             title: 'Telemetry',
             href: `${F}/telemetry`,
-            line: 'The record, counted: cost, time, review strictness',
+            line: 'The engine under Statistics and findings',
             source: 'telemetry.md'
           },
           {
-            title: 'Studio',
+            title: 'Run Vinaya Brain',
             href: `${F}/studio`,
-            line: 'The readers of the record',
+            line: 'On your machine, or on a server for your team',
             source: '1.1.2-studio.md',
             children: [
               md(
@@ -291,29 +291,23 @@ export const DOCS_NAV: DocsGroup[] = [
                 `${F}/studio`,
                 'dashboard-and-statistics',
                 'Statistics',
-                'Planned work and measures',
+                'Ten questions answered from the Log',
                 '1.1.2.2-dashboard-and-statistics.md'
               ),
               md(
                 `${F}/studio`,
                 'many-repositories',
                 'Many repositories',
-                'One Studio across repositories',
+                'One page across repositories',
                 '1.1.2.3-many-repositories.md'
               )
             ]
           },
-          md(
-            F,
-            'studio/findings',
-            'Findings',
-            'Planned: investigate recurring patterns in the Log',
-            'brain-findings.md'
-          ),
+          md(F, 'studio/findings', 'Findings', 'What keeps repeating across runs', 'brain-findings.md'),
           {
             title: 'Proposals',
             href: `${F}/proposals`,
-            line: 'Planned: the Log turns runs into proposals; the Principal approves',
+            line: 'One finding, one proposed change, one decision',
             source: '1.1.4-self-improvement.md'
           }
         ]
@@ -438,7 +432,7 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Harness commands',
             href: C,
-            line: 'Install, gates, the Log, Studio and rulings, help',
+            line: 'Install, run tasks, work live, rulings, Vinaya Brain',
             source: '1.1.6-cli.md'
           },
           md(C, 'vinaya-process', 'Vinaya process commands', 'The three agent commands', 'cli-vinaya-process.md')
