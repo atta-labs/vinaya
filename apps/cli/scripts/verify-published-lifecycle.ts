@@ -544,6 +544,8 @@ export const EXEMPTIONS: Record<string, string> = {
     '`task run` makes FORGE WRITES and starts a live Developer session on a SUBSCRIPTION LOGIN, neither of which ' +
     "this script's credential-free boundary allows. Its logic is proven in harness/processes/vinaya-strict/tests/commands/task-run.test.ts, " +
     'harness/processes/vinaya-strict/tests/lib/task-run.test.ts and harness/processes/vinaya-strict/tests/task-run-engine.test.ts.',
+  'vibe check':
+    "Installs the dependencies of a throwaway worktree of the person's repository from the registry and runs its own lint, registered checks and type check, which needs a whole repository with a lockfile and network access to the registry. The private commit, the throwaway worktree, every step's findings and the worktree left unchanged are exercised against fixture repositories in harness/processes/vinaya-strict/integration/vibe-check.test.ts.",
   'vibe review':
     'Runs the code and security reviewers on an open pull request and posts their verdicts, which requires reviewer logins, live CI and a Principal forge credential. The verdict path is exercised with a fake forge and fake dispatches in harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.test.ts.',
   'vibe ship':
