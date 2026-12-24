@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { connect } from '@attalabs/vinaya-log-sdk/writer'
@@ -41,11 +41,11 @@ import {
   type WholeLoopForge,
   type WholeLoopOptions
 } from './whole-loop'
+import { spawnBudgetedAsync } from '@harness/kernel/conformance/unit/process-fixture'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 
 const SANDBOX = 'example-owner/whole-loop-sandbox'
 const LOGIN = 'trial-bot'
-const REPOSITORY_ROOT = resolve(import.meta.dir, '../../../..')
 /** A base commit's configuration: it names no Principal, and it sends the Log to a server. */
 const BASE_CONFIG =
   '{\n  "runner": "vinaya-engine",\n  "logs": {\n    "keepDays": 3,\n    "url": "https://log.example/events"\n  }\n}\n'
@@ -779,7 +779,7 @@ describe('one setup commit names the Principal', () => {
     expect(seen?.main).toBe(outcome.result.setupCommit)
     expect(seen?.parents).toBe(`${outcome.result.setupCommit} ${repository.base}`)
     expect(seen?.changed).toBe(TRIAL_CONFIG_FILE)
-    expect(seen?.config).toEqual({ runner: 'vinaya-engine', principals: [LOGIN] })
+    expect(seen?.config).toEqual({ runner: 'vinaya-engine', logs: { keepDays: 3 }, principals: [LOGIN] })
   })
 })
 
@@ -1010,6 +1010,9 @@ interface StandInState {
   comments: { body: string; author: string }[]
 }
 
+/** Longest one run of the start checks may take before it is killed. */
+const START_CHECKS_BUDGET_MS = 120_000
+
 /** Runs the product's start checks in `clone`, with `gh` answering from `state`; the output says how it ended. */
 async function startChecks(clone: string, state: StandInState): Promise<string> {
   const root = fixtureDir('whole-loop-start-checks')
@@ -1018,33 +1021,34 @@ async function startChecks(clone: string, state: StandInState): Promise<string> 
   chmodSync(join(root, 'gh'), 0o755)
   writeFileSync(join(root, 'state.json'), JSON.stringify(state))
   writeFileSync(join(root, 'start.ts'), startCheckScript(state.issue.number))
-  const child = spawn(process.execPath, [join(root, 'start.ts')], {
-    cwd: clone,
-    env: {
-      PATH: `${root}:${process.env.PATH}`,
-      HOME: root,
-      TMPDIR: tmpdir(),
-      GH_STAND_IN_STATE: join(root, 'state.json'),
-      VINAYA_REPO: state.repo,
-      GH_REPO: state.repo,
-      // The sandbox's `origin` is a local path here, so the repository the Principal read names comes from this.
-      GITHUB_REPOSITORY: state.repo,
-      VINAYA_RUNTIME_DIR: join(root, 'runtime'),
-      VINAYA_LOG_FOLDER_ONLY: '1'
-    }
-  })
-  let output = ''
-  child.stdout.on('data', (chunk) => (output += chunk))
-  child.stderr.on('data', (chunk) => (output += chunk))
-  await new Promise((done) => child.on('close', done))
-  return output
+  const run = await spawnBudgetedAsync(
+    [process.execPath, join(root, 'start.ts')],
+    {
+      cwd: clone,
+      env: {
+        PATH: `${root}:${process.env.PATH}`,
+        HOME: root,
+        TMPDIR: tmpdir(),
+        GH_STAND_IN_STATE: join(root, 'state.json'),
+        VINAYA_REPO: state.repo,
+        GH_REPO: state.repo,
+        // The sandbox's `origin` is a local path here, so the repository the Principal read names comes from this.
+        GITHUB_REPOSITORY: state.repo,
+        VINAYA_RUNTIME_DIR: join(root, 'runtime'),
+        VINAYA_LOG_FOLDER_ONLY: '1'
+      }
+    },
+    START_CHECKS_BUDGET_MS
+  )
+  return `${run.stdout}${run.stderr}`
 }
 
 /** A bare sandbox holding this repository's own history, so a case starts from its real base commit. */
 function realSandbox(): string {
   const root = fixtureDir('whole-loop-real-sandbox')
   const bare = join(root, 'sandbox.git')
-  sh(root, ['clone', '-q', '--bare', '--shared', REPOSITORY_ROOT, bare])
+  // Resolved here, never at file level: this test clones the repository and reads no folder of its tree.
+  sh(root, ['clone', '-q', '--bare', '--shared', resolve(import.meta.dir, '../../../..'), bare])
   // `main` is the sandbox's default branch, whatever this checkout has out.
   sh(bare, ['update-ref', 'refs/heads/main', 'HEAD'])
   sh(bare, ['symbolic-ref', 'HEAD', 'refs/heads/main'])
@@ -1135,6 +1139,36 @@ describe('the trial Issue body passes the Issue grammar', () => {
       refusal: { code: 'link_in_task', detail: `case ${developmentCase.id}: link_in_task` }
     })
     expect(forge.writes).toEqual([])
+  })
+})
+
+describe('a trial refused for its base leaves nothing behind', () => {
+  it('refuses a scope with no file to pin, writing nothing', async () => {
+    const { forge, deps, started } = harness()
+    deps.loadCases = async () => [
+      {
+        ...developmentCase,
+        authorizedScope: { in: ['apps/cli/src/absent'], excluded: [], protected: [] }
+      } as NeutralCase
+    ]
+    const outcome = await runWholeLoopTrial(options(), deps)
+    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'no_pinnable_file' } })
+    expect(forge.writes).toEqual([])
+    expect(started).toEqual([])
+  })
+
+  it('refuses a setup commit the sandbox main does not show, before any Issue opens', async () => {
+    const { forge, deps, started } = harness()
+    const workRoot = fixtureDir('whole-loop-trial')
+    deps.workRoot = () => workRoot
+    forge.pushMain = (repo) => {
+      forge.writes.push({ op: 'push-main', repo })
+    }
+    const outcome = await runWholeLoopTrial(options(), deps)
+    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'bad_setup_commit' } })
+    expect(forge.writes.map((write) => write.op)).toEqual(['move-main', 'push-main'])
+    expect(started).toEqual([])
+    expect(readdirSync(workRoot)).toEqual([])
   })
 })
 

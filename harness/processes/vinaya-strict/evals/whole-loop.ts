@@ -557,15 +557,34 @@ function topLevelMembers(text: string): { key: string; text: string }[] {
   return members
 }
 
+/** The members of `logs` that name where records are sent, or the credentials for it. */
+const LOG_DESTINATION_KEYS = new Set(['folder', 'url', 'headers', 'readHeaders', 'otlp'])
+
+/**
+ * A `logs` member without its destination, its other settings keeping their own
+ * text; `null` when nothing else is left.
+ */
+function withoutLogDestination(member: string): string | null {
+  const value = member.slice(member.indexOf(':') + 1).trim()
+  if (!value.startsWith('{')) return null
+  const kept = topLevelMembers(value).filter((setting) => !LOG_DESTINATION_KEYS.has(setting.key))
+  return kept.length === 0 ? null : `"logs": {\n    ${kept.map((setting) => setting.text).join(',\n    ')}\n  }`
+}
+
 /**
  * The configuration a trial runs under: `login` as the only Principal and no
- * Log destination. Every other member keeps its own text, so the file stays as
+ * Log destination. Every other setting keeps its own text, so the file stays as
  * the base commit's formatter left it.
  */
 export function trialConfiguration(text: string, login: string): string {
   JSON.parse(text)
-  const kept = topLevelMembers(text).filter((member) => member.key !== 'principals' && member.key !== 'logs')
-  const members = [...kept.map((member) => member.text), `"principals": [${JSON.stringify(login)}]`]
+  const kept = topLevelMembers(text).flatMap((member) => {
+    if (member.key === 'principals') return []
+    if (member.key !== 'logs') return [member.text]
+    const logs = withoutLogDestination(member.text)
+    return logs === null ? [] : [logs]
+  })
+  const members = [...kept, `"principals": [${JSON.stringify(login)}]`]
   return `{\n  ${members.join(',\n  ')}\n}\n`
 }
 
