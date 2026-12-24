@@ -102,7 +102,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 8
+export const SUMMARY_VERSION = 9
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -626,35 +626,6 @@ function runWritersOf(records: readonly OtelRecord[]): Set<string | null> {
   return new Set(records.filter((r) => !forgeFact(r)).map((r) => r.writerId))
 }
 
-/**
- * How many rounds a run's round starts name. A start counts as a new round unless it re-opens a round the run still
- * holds open: a resumed process starting the round it paused in writes the same round span again, and that is one
- * round, not two. A start whose span an earlier round already ended (a later process restarting its numbers at 1)
- * is a new round.
- */
-function countRoundStarts(records: readonly OtelRecord[]): number {
-  const starts = records.filter((r) => r.kind === 'started' && r.name === E.roundStarted).sort(byTime)
-  const ends = records.filter((r) => isSpan(r, S.round))
-  const lastStart = new Map<string, OtelRecord>()
-  let count = 0
-  for (const start of starts) {
-    const key = `${start.traceId}:${start.spanId}`
-    const previous = lastStart.get(key)
-    const at = ns(start.time) ?? 0n
-    const endedSince =
-      previous !== undefined &&
-      ends.some((end) => {
-        const endAt = ns(end.time)
-        return (
-          `${end.traceId}:${end.spanId}` === key && endAt !== null && endAt >= (ns(previous.time) ?? 0n) && endAt <= at
-        )
-      })
-    if (previous === undefined || endedSince) count += 1
-    lastStart.set(key, start)
-  }
-  return count
-}
-
 /** The highest round number any of a run's records names, by its round number or its round stamp; `null` for none. */
 function highestRoundNamed(records: readonly OtelRecord[]): number | null {
   let highest: number | null = null
@@ -818,16 +789,10 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     .sort(byTime)
     .at(-1)
   // A run carried on by more than one process (it exited and a later process took it up) ends with the figures of
-  // its last process alone: its rounds, total and time to green are read over the whole run instead.
+  // its last process alone. Read the total and time to green over the whole run.
   const legs = records.filter((r) => isEvent(r, E.exited)).length
   const carried = legs > 1
-  // The highest round number the records name is the run's round count, never a recorded count above it: a runner
-  // that counted every round ending recorded one more round each time a failed ready push reopened the round. A carried
-  // run also counts its round starts, for a later process that restarted its numbers at 1. The recorded count stands
-  // in only when no record names a round.
-  const highestRound = highestRoundNamed(records)
-  const namedRounds = carried ? Math.max(highestRound ?? 0, countRoundStarts(records)) || null : highestRound
-  const recordedRounds = namedRounds ?? num(ownAttrs, A.runRounds)
+  const rounds = highestRoundNamed(records) ?? num(ownAttrs, A.runRounds)
   const total = carried ? null : num(spanAttrs, A.runTotalMs)
   // The run's own approval, never the one the forge sync writes when it first sees the merge: that one is stamped
   // with the time the sync ran, which may be days after the run went green.
@@ -923,7 +888,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
       stop === undefined
         ? unknown('no stop rule recorded')
         : figureOf(str(stop.attributes, A.rule), 'the stop rule names no rule'),
-    rounds: ended(recordedRounds ?? (roundRecords.length > 0 ? roundRecords.length : null), 'no round count recorded'),
+    rounds: ended(rounds, 'no round count recorded'),
     totalMs: !finished
       ? unknown(notEnded)
       : total !== null

@@ -682,8 +682,8 @@ describe('a summary is never replaced by part of its run', () => {
 })
 
 describe('the summary version', () => {
-  /** Stores the run whole from the server, then rewrites it as a summary built before versions were kept. */
-  async function outdated() {
+  /** Stores the run whole from the server, then replaces it with an older summary. */
+  async function outdated(version: number | null = 8) {
     const paths = dirs()
     const route = fakeRoute()
     route.add('started', 'run-v', startedDocument('run-v', 'w2'))
@@ -693,9 +693,8 @@ describe('the summary version', () => {
     const store = createStatisticsStore(paths.storeDir)
     const current = await store.get(traceIdFor('run-v'))
     expect(current?.summaryVersion).toBe(SUMMARY_VERSION)
-    // Summarized differently then: no version, and no seats.
-    const { summaryVersion: _none, ...rest } = current as RunSummary
-    const old = { ...rest, seats: [] }
+    const { summaryVersion: _currentVersion, ...rest } = current as RunSummary
+    const old = version === null ? rest : { ...rest, summaryVersion: version }
     await store.put(old, { replaceFinished: true })
     expect(await store.get(traceIdFor('run-v'))).toEqual(old)
     return { ...paths, route, store, current, old }
@@ -708,8 +707,8 @@ describe('the summary version', () => {
     expect((await createStatisticsStore(storeDir).get(traceIdFor('run-a')))?.summaryVersion).toBe(SUMMARY_VERSION)
   })
 
-  test('a stored summary of an older version is read again whole from the server and replaced, once', async () => {
-    const { folder, storeDir, route, store, current } = await outdated()
+  test.each([8, null])('a stored summary with version %s is rebuilt once from the server', async (version) => {
+    const { folder, storeDir, route, store, current } = await outdated(version)
     route.requests.length = 0
     const report = await collectSummaries({ folder, storeDir, server: route.server() })
     expect(report).toMatchObject({ runsRead: 1, summariesAdded: 0, unfinished: 0, noRunStart: 0 })
