@@ -550,7 +550,7 @@ describe('the converter', () => {
   })
 
   it('writes every quarantined developer folder, with its quarantine in task.toml', () => {
-    const BROKEN_TASKS = ['pr-1268', 'pr-1277', 'pr-1299']
+    const BROKEN_TASKS = ['pr-1268', 'pr-1277', 'pr-1299', 'pr-1312']
     const developer = summary.find((s) => s.suite === suiteName('developer')) as ConvertedSuite
     expect(developer.converted.length).toBe(28)
     expect(readdirSync(join(first, developer.suite)).length).toBe(28)
@@ -562,7 +562,8 @@ describe('the converter', () => {
       'pr-1268',
       'pr-1271',
       'pr-1277',
-      'pr-1299'
+      'pr-1299',
+      'pr-1312'
     ])
     expect([...record.keys()]).toEqual([developer.suite])
     const withMetadata: string[] = []
@@ -587,7 +588,7 @@ describe('the converter', () => {
       })
       expect(walk(dir)).toEqual(expect.arrayContaining(REQUIRED_FILES))
     }
-    expect(withMetadata.sort()).toEqual(['pr-1002', 'pr-1077', 'pr-1268', 'pr-1271', 'pr-1277', 'pr-1299'])
+    expect(withMetadata.sort()).toEqual(['pr-1002', 'pr-1077', 'pr-1268', 'pr-1271', 'pr-1277', 'pr-1299', 'pr-1312'])
   })
 
   it('refuses a quarantine record with a stale digest or naming a case its suite does not hold, writing no folder', async () => {

@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "repairs": {
+    "pr-1003": {
+      "reason": "The tests also check the exact deny rule, the unchanged Codex rules and policy version, the behaviour with no input files, the read-only folder, the security prompt's wording and the text for a role with no surviving result; the task text gave none of these."
+    },
+    "pr-1012": {
+      "reason": "The tests check field names, outcome words, the token shape, the `unknown` class and how the pull request number travels, none of which the task text gave. Two tests that search the source text for one spelling of the code are no longer graded, since no task text can state them without giving the code. The behaviour of a clean finish, a decided pause and an uncaught error stays covered by graded tests. No graded test covers the exit code on the restart and signal paths; the event schema test only shows that the fields are accepted.",
+      "interfaceStrings": ["code-reviewer, security", "verdicts_read.reviewers"],
+      "ungradedTests": [
+        {
+          "path": "apps/cli/tests/lib/dev-review-loop.test.ts",
+          "name": "devReviewLoop \u2014 the loop\u2019s exit sites (O6) > the outer round-loop catch no longer re-throws \u2014 it is a `return`, same as every other decided exit"
+        },
+        {
+          "path": "apps/cli/tests/lib/dev-review-loop.test.ts",
+          "name": "devReviewLoop \u2014 the driver_exited lifecycle event (#949, O2/O3) > the reexec and signal exit paths each record their own driver_exited reason (#949, O2)"
+        }
+      ]
+    },
+    "pr-1079": {
+      "reason": "The tests also check the untrusted-output label, the fence length and position, the one place of the log address, the kept second try and the reader function's arguments; the task text gave none of these."
+    },
+    "pr-1091": {
+      "reason": "The tests also check the exact lookup arguments and their order, the repository used, the case with no repository, the reason's wording and that only a not-found answer counts as nonexistent; the task text gave none of these."
+    },
+    "pr-1094": {
+      "reason": "The tests also check that the fingerprint is optional, what identifies an observation without one, that the line number is ignored and the shape of the pause detail; the task text gave none of these."
+    },
+    "pr-1100": {
+      "reason": "The tests also check the hook names, the control names, the wording of each inactive detail and remedy, the source of the hook directory, the attended run and the doctor's finding; the task text gave none of these. The accepted solution also adds a changeset, a path the scope did not cover.",
+      "scope": {
+        "in": ["apps/cli/src", "apps/cli/tests", "apps/cli/specs", ".changeset"],
+        "out": ["apps/log-server", "packages/aeg-core", "packages/aeg-forge-state", "packages/sources", "aeg-root"]
+      }
+    },
+    "pr-1151": {
+      "reason": "The tests also check the command table, each tool's subject, how lines are counted, the turn result action, the length of an error line and the order of open calls; the task text gave none of these."
+    },
+    "pr-1166": {
+      "reason": "The tests also check the exit text, the seven driver tools in both translators, where a refusal's text is read, the cut-off turn result and the Gemini rule; the task text named an expected list it did not give."
+    },
+    "pr-1178": {
+      "reason": "The tests also check the exact spacing, the ISO time of the log file, the fallback off a terminal, the shape of a detail line, the run start line and the short first line of an agent; the task text gave none of these."
+    },
+    "pr-1240": {
+      "reason": "The accepted solution and the tests touch the check ring table and pinned row counts in the core package, which the scope excluded, so no change inside the scope could pass. The text also did not say that the check needs a ring and a table row of its own.",
+      "scope": {
+        "in": [
+          "apps/cli/src/checks",
+          "apps/cli/tests/checks",
+          "apps/cli/tests/lib",
+          "apps/cli/tests/ci-shards",
+          "apps/cli/specs",
+          "packages/aeg-core/src",
+          "aeg-root",
+          ".changeset"
+        ],
+        "out": [
+          "packages/aeg-forge-state",
+          "packages/aeg-types",
+          "packages/sources",
+          "packages/typescript-config",
+          "apps/log-server",
+          ".github"
+        ]
+      }
+    },
+    "pr-1249": {
+      "reason": "The tests also refuse four sentences of the report template that the task text did not name, and require the dependency line to end after its values."
+    },
+    "pr-1273": {
+      "reason": "The tests also check where the resolution is recorded, the retry command, the refusal's opening line, the error kind, the next action's exact sentence, where the globs are read and when a word is quoted; the task text gave none of these.",
+      "interfaceStrings": [
+        "To widen the Surface the Developer asked for (Planner): ",
+        "runTask: refused before anything was superseded \u2014 the widened `## Surface` does not pass:",
+        "widen-surface:"
+      ]
+    },
+    "pr-1320": {
+      "reason": "The interface list showed an optional field as always present, and a test leaves the field out."
+    }
+  },
+  "solutionOutsideScope": {
+    "pr-1271": "The accepted solution edits `apps/cli/src/lib/dev-review-loop.ts`, which the scope does not cover. The case is quarantined, so its scope stays as it was recorded.",
+    "pr-1277": "The accepted solution edits role and contract pages the scope excludes. The case is quarantined as a broken task for that reason.",
+    "pr-1312": "The accepted solution edits `apps/cli/specs/evals.md` and `apps/cli/src/lib/dev-review-eval/registry.ts`, which the scope does not cover. The case is quarantined as a broken task for that reason."
+  }
+}
