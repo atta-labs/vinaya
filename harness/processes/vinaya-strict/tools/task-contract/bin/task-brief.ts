@@ -109,7 +109,7 @@ async function updateVibeIssueCommand(
     )
     process.exit(2)
   }
-  const { updateVibeIssue } = await import('../../../thinking/planner/tools/planner-operations.js')
+  const { updateVibeIssue } = await import('@harness/workflow/thinking/planner/tools/planner-operations')
   const outcome = await updateVibeIssue({ issue, body, reason: supersede.reason })
   process.stdout.write(`${JSON.stringify(outcome)}\n`)
   if (!outcome.ok) process.exit(3)
