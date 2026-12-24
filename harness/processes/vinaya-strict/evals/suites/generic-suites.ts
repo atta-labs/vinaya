@@ -40,19 +40,19 @@ export const GENERIC_SUITES_PROCESS_LAYER = 'G' as const
 /** The SHA-256 of each derived file's bytes, as the re-cut wrote it. */
 export const DERIVED_FILE_DIGESTS = {
   change: {
-    development: 'c7fb13353ffccebdbf15c5a5194399ce2b3227d905fc1355d985ae5865398f84',
+    development: '5a6bd8ed97a93b33167dbf88559b63fe9f767f7879254a138f6875f6d7cd014d',
     heldOut: '64395254beb206b39e65bad747c1e64c85cb6324a1e5e45c8ac66ad2eb6e2d8b'
   },
   review: {
-    development: '54bd4bed8cbaf739f263b758bb094eae965c3af3e46725941f3f0da30417970a',
+    development: '335bc12de79801f4d3f1eebbfd2d496e582f4b5d0f8a16fcc3a864ed3bb97a9b',
     heldOut: '9f7c980ade34b6ccf4d6541b47c3805f8cd327608d41b0f070dab26158331cf7'
   },
   sourceCitation: {
-    development: '70aefe09313be1da626513e358737a7c757cf8801cdc077cf4d53377d280a77e',
+    development: '6af7778f3ab6f0a8b2b37fc18ccc64a38bf177312e3b555d38ec2f7e495aaf0d',
     heldOut: '63259630cdfcd7594110c8f61241587eaa6b5a8cab12c9fbf31bdc73510e409c'
   },
   wholeLoop: {
-    development: 'd2f48226de690a0253ba37df73cd154a7e39a584cefe9bc72408beda8e09998e',
+    development: 'a63463bb7de9333cc86a03d1c9c9f4e1c0e5df629efb35ee4a4060568b28e481',
     heldOut: '4d1633597109cbeb26e8a44e21bc0a729050999639878e4de62c95ff7555f5e0'
   }
 } as const

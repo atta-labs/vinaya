@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'bun:test'
 import { findBannedTerms } from '@harness/kernel/evals/banned-terms'
+import { globMatches } from '@harness/kernel/evals/generic-graders'
 import { validateNeutralCase } from '@harness/kernel/evals/neutral-case'
 import {
   type DeveloperCapabilityCase,
@@ -14,6 +15,7 @@ import {
 } from '../../executing/developer/evals/developer-capability-suite'
 import {
   answerCapabilities,
+  type CaseRepair,
   DERIVED_FILES,
   DEVELOPER_CAPABILITIES,
   deriveDeveloperCase,
@@ -29,11 +31,13 @@ import {
   interfaceItems,
   LAYER_P_ONLY_DEFECT_KINDS,
   LOOP_CAPABILITIES,
+  loadRepairs,
   loadRevisionFacts,
   loopVariants,
   main,
   RecutRefused,
   REVIEWER_CAPABILITIES,
+  REPAIRS_PATH,
   recutDevelopment,
   recutHeldOut,
   repositoryGit,
@@ -67,6 +71,26 @@ const approvals = {
 }
 const statements = JSON.parse(readFileSync(STATEMENTS_PATH, 'utf8')) as Record<string, string>
 const caseById = <T extends { id: string }>(cases: readonly T[], id: string) => cases.find((c) => c.id === id) as T
+const repairFile = loadRepairs(developerCases)
+
+/** A developer case's Interface block: what is derived, then its repair's strings. */
+const developerBlock = (c: DeveloperCapabilityCase) =>
+  interfaceBlock([
+    ...interfaceItems(repositoryGit, c),
+    ...(repairFile.repairs[c.id]?.interfaceStrings ?? []).map((text) => ({ kind: 'string' as const, text }))
+  ])
+
+/** Each path of the accepted solution the authorized scope does not cover. */
+const pathsOutside = (paths: readonly string[], scope: { in: readonly string[]; excluded: readonly string[] }) =>
+  paths.filter(
+    (path) => !scope.in.some((g) => globMatches(g, path)) || scope.excluded.some((g) => globMatches(g, path))
+  )
+
+/** The cases whose listing and accepted solution disagree: outside but unlisted, or listed with nothing outside. */
+const scopeProblems = (
+  cases: readonly { id: string; paths: string[]; scope: { in: string[]; excluded: string[] } }[],
+  listed: Record<string, string>
+) => cases.filter((c) => pathsOutside(c.paths, c.scope).length > 0 !== Object.hasOwn(listed, c.id)).map((c) => c.id)
 
 /**
  * Longest a test that derives a whole split may run: it reads every pinned
@@ -106,7 +130,7 @@ describe('the development task statements', () => {
       )
       // A developer case and its loop case end the statement with the case's Interface block; any other is verbatim.
       const developerIds = new Set(developerCases.map((c) => c.id))
-      const blocks = new Map(developerCases.map((c) => [c.id, interfaceBlock(interfaceItems(repositoryGit, c))]))
+      const blocks = new Map(developerCases.map((c) => [c.id, developerBlock(c)]))
       for (const c of derived.flatMap((s) => s.cases)) {
         const block = developerIds.has(c.id) ? (blocks.get(c.id) as string) : ''
         expect({ id: c.id, statement: c.taskStatement }).toEqual({
@@ -486,6 +510,151 @@ export function exitReport(code: number): ExitReport {
     const statement = derived.suites[0]?.cases.find((c) => c.id === 'pr-1091')?.taskStatement ?? ''
     expect(statement.startsWith(statements['pr-1091'] as string)).toBe(true)
     expect(statement).toContain('export `apps/cli/src/lib/task-sweep.ts: class IssueNotFoundError')
+  })
+})
+
+describe('a repair', () => {
+  const p = caseById(developerCases, 'pr-1060')
+  const statement = statements[p.id] as string
+  const [path, names] = Object.entries(p.failToPass)[0] as [string, string[]]
+  const repair: CaseRepair = {
+    reason: 'A fixture reason.',
+    scope: { in: ['apps/cli/src/**', '.changeset'], out: ['packages/sources'] },
+    interfaceStrings: ['a fixture string'],
+    ungradedTests: [{ path, name: names[0] as string }]
+  }
+  const file = (content: object) => () =>
+    JSON.stringify({ schemaVersion: 1, repairs: {}, solutionOutsideScope: {}, ...content })
+
+  it('reaches the change case and its whole-loop copy alike with its scope, strings and ungraded tests', () => {
+    const before = deriveDeveloperCase(repositoryGit, p, statement).case
+    const { case: change } = deriveDeveloperCase(repositoryGit, p, statement, repair)
+    const { case: loop } = deriveLoopCase(repositoryGit, p, statement, repair)
+    expect(change.authorizedScope).toEqual({
+      in: ['apps/cli/src', '.changeset'],
+      excluded: ['packages/sources'],
+      protected: []
+    })
+    expect(change.taskStatement).toBe(
+      withInterface(statement, [...interfaceItems(repositoryGit, p), { kind: 'string', text: 'a fixture string' }])
+    )
+    // A statement that already ends with the derived block gains the string inside that one block.
+    const blocked = withInterface(statement, interfaceItems(repositoryGit, p))
+    expect(deriveDeveloperCase(repositoryGit, p, blocked, repair).case.taskStatement).toBe(change.taskStatement)
+    expect(change.hiddenTests).toEqual(before.hiddenTests.filter((t) => t.path !== path || t.name !== names[0]))
+    expect(change.hiddenTests.length).toBe(before.hiddenTests.length - 1)
+    expect({ ...loop, kind: change.kind, grantedCapabilities: change.grantedCapabilities }).toEqual(change)
+  })
+
+  it('is refused by case id for an unknown case, a test the case does not hold, a derived string or no reason', () => {
+    const unknown = { reason: 'A fixture reason.' }
+    expect(() => loadRepairs(developerCases, file({ repairs: { 'pr-0': unknown } }))).toThrow('pr-0')
+    expect(() => loadRepairs(developerCases, file({ solutionOutsideScope: { 'pr-0': 'x' } }))).toThrow('pr-0')
+    expect(() => loadRepairs(developerCases, file({ repairs: { [p.id]: { reason: ' ' } } }))).toThrow(
+      `${p.id}: a repair has an empty reason`
+    )
+    expect(() => loadRepairs(developerCases, file({ solutionOutsideScope: { [p.id]: '' } }))).toThrow(p.id)
+    expect(() =>
+      deriveDeveloperCase(repositoryGit, p, statement, {
+        ...repair,
+        ungradedTests: [{ path, name: 'no such test' }]
+      })
+    ).toThrow(`${p.id}: a repair names a test the case does not hold`)
+    const named = developerCases.find((c) => interfaceItems(repositoryGit, c).some((i) => i.kind === 'string'))
+    if (named === undefined) throw new Error('expected a development case with a derived string')
+    const derived = interfaceItems(repositoryGit, named).find((item) => item.kind === 'string')
+    expect(() =>
+      deriveDeveloperCase(repositoryGit, named, statement, {
+        reason: 'A fixture reason.',
+        interfaceStrings: [derived?.text as string]
+      })
+    ).toThrow(`${named.id}: a repair adds a string already named`)
+  })
+
+  it('gives each of the 13 cases a reason, and stops grading the two tests of pr-1012 alone', () => {
+    expect(Object.keys(repairFile.repairs).length).toBe(13)
+    for (const [id, { reason }] of Object.entries(repairFile.repairs))
+      expect({ id, empty: reason.trim() === '' }).toEqual({ id, empty: false })
+    const ungraded = Object.entries(repairFile.repairs).filter(([, r]) => r.ungradedTests !== undefined)
+    expect(ungraded.map(([id, r]) => [id, r.ungradedTests?.length])).toEqual([['pr-1012', 2]])
+    for (const c of developerCases) {
+      const all = deriveDeveloperCase(repositoryGit, c, 'Make the change.').case.hiddenTests
+      const graded = deriveDeveloperCase(repositoryGit, c, 'Make the change.', repairFile.repairs[c.id]).case
+      expect({ id: c.id, removed: all.length - graded.hiddenTests.length }).toEqual({
+        id: c.id,
+        removed: c.id === 'pr-1012' ? 2 : 0
+      })
+    }
+    expect(REPAIRS_PATH.endsWith('developer-case-repairs.json')).toBe(true)
+  })
+})
+
+describe('an optional field keeps its mark', () => {
+  it('on a fixture with one optional and one required field', () => {
+    const test = `import { expect, it } from 'bun:test'
+import { row } from './row'
+
+it('reports the row', () => {
+  expect(row().extra).toBe(undefined)
+  expect(row().name).toBeDefined()
+})
+`
+    const reference = `export interface Row {
+  extra?: number
+  name: string
+}
+
+export function row(): Row {
+  return { name: 'n' }
+}
+`
+    const rowCase = {
+      ...fixtureCase,
+      id: 'fixture-row',
+      hiddenTests: { files: [{ path: 'src/row.test.ts', blob: 'row-test-blob' }], deleted: [] },
+      referenceSolution: { ...fixtureCase.referenceSolution, files: [{ path: 'src/row.ts', blob: 'row-blob' }] },
+      failToPass: { 'src/row.test.ts': ['reports the row'] }
+    } as unknown as DeveloperCapabilityCase
+    const git = fixtureGit({ 'row-test-blob': test, 'row-blob': reference }, {})
+    const fields = interfaceItems(git, rowCase).filter((item) => item.kind === 'field')
+    expect(fields.map((item) => item.text)).toEqual(['Row.extra?: number', 'Row.name: string'])
+  })
+
+  it('in the derived text of pr-1094, pr-1151 and pr-1320', () => {
+    for (const id of ['pr-1094', 'pr-1151', 'pr-1320']) {
+      const block = interfaceBlock(interfaceItems(repositoryGit, caseById(developerCases, id)))
+      expect({ id, optional: /field `+ ?\w+\.\w+\?: /.test(block) }).toEqual({ id, optional: true })
+    }
+  })
+})
+
+describe("every accepted solution lies inside its case's scope", () => {
+  it(
+    'or the case is listed in the repair file with a reason',
+    () => {
+      const cases = developerCases.map((c) => ({
+        id: c.id,
+        paths: [...c.referenceSolution.files.map((f) => f.path), ...c.referenceSolution.deleted],
+        scope: deriveDeveloperCase(repositoryGit, c, 'Make the change.', repairFile.repairs[c.id]).case.authorizedScope
+      }))
+      expect(scopeProblems(cases, repairFile.solutionOutsideScope)).toEqual([])
+      const listed = Object.keys(repairFile.solutionOutsideScope)
+      expect(listed.sort()).toEqual(['pr-1271', 'pr-1277', 'pr-1312'])
+      expect(cases.length - listed.length).toBe(25)
+    },
+    RECUT_BUDGET_MS
+  )
+
+  it('fails a file outside the scope, one under an excluded path and a listed case with nothing outside', () => {
+    const scope = { in: ['apps/cli'], excluded: ['apps/cli/specs'] }
+    const at = (id: string, path: string) => ({ id, paths: [path], scope })
+    const cases = [
+      at('outside', 'packages/sources/a.ts'),
+      at('excluded', 'apps/cli/specs/a.md'),
+      at('stale', 'apps/cli/src/a.ts'),
+      at('covered', 'apps/cli/src/b.ts')
+    ]
+    expect(scopeProblems(cases, { stale: 'A fixture reason.' })).toEqual(['outside', 'excluded', 'stale'])
   })
 })
 
