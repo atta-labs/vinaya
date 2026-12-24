@@ -34,7 +34,7 @@
  */
 
 import { EVIDENCE_SUMMARY_PREFIX, summariseNumstat } from '@harness/kernel/connectors/git/numstat'
-import { type ResolvedRegion, summaryLineIndex } from '@harness/kernel/gates/checks/scan-context'
+import { type ResolvedRegion, decodeNamedEntities, summaryLineIndex } from '@harness/kernel/gates/checks/scan-context'
 
 export type EvidenceCompareResult = { status: 'pass' } | { status: 'fail'; errors: string[] }
 
@@ -237,8 +237,12 @@ export function compareEvidenceBlock(
       const match = COMMAND_HEADING_LINE.exec(rawLines[i] as string)
       if (match) storedCommands.push(match[1] as string)
     }
-    const expected = expectedGroupCCommandLines
-    const mismatch = storedCommands.length !== expected.length || storedCommands.some((c, i) => c !== expected[i])
+    // The stored headings come from a region `resolveAnchoredRegion` already decoded, and the expected list is read
+    // off the raw body: both sides are decoded the same way before they are compared, so a command that holds a
+    // written entity (`&quot;`, `&amp;`) compares as itself, and a different command still does not.
+    const stored = storedCommands.map(decodeNamedEntities)
+    const expected = expectedGroupCCommandLines.map(decodeNamedEntities)
+    const mismatch = stored.length !== expected.length || stored.some((c, i) => c !== expected[i])
     if (mismatch) {
       errors.push(
         [
