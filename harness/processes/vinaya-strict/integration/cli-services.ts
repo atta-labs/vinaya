@@ -42,7 +42,7 @@ export function registerOperationRecord(argv: readonly string[]): void {
     }
   })
 }
-export async function runVibeReview(input: { pr: number; agent: 'claude' | 'codex' }) {
+export async function runVibeReview(input: { pr: number; agent: 'claude' | 'codex'; full?: boolean }) {
   const { runVibeReview } = await import('../loops/dev-review/run-control/vibe-review.js')
   return runVibeReview(input)
 }

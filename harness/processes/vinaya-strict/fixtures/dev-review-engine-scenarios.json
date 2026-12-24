@@ -50,7 +50,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-turn.ts",
-        "sha256": "f7de6673b18f7f910f91d7d2656923789872b4906cf50f4b46efa5031cd6cb03"
+        "sha256": "236cdbabc80bbcb76e938907dfb744e02a13ffa86d9c775919be4790f15b7c4a"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/round-assess.ts",

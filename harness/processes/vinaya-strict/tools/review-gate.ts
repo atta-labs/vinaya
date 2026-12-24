@@ -97,6 +97,7 @@ import {
   type EchoedManifest,
   type ReviewInputManifest
 } from './task-contract/review-input-manifest'
+import { type Objective, objectivesVersion } from './task-contract/objectives'
 
 export type ReviewGateVerdict = 'pass' | 'fail'
 
@@ -648,6 +649,122 @@ export function decideApprovalCarry(input: {
     return { kind: 'none', reason: 'the own patches at the judged and the repaired head could not be compared' }
   if (judged === repaired && bindings.every((binding) => binding.bound)) return { kind: 'carry', judgedHead }
   return { kind: 'interdiff', judgedHead }
+}
+
+/**
+ * What a vibe review judges: `change` — only the change between the pull request's own patch at the commit both
+ * approvals name (`judgedHead`) and its own patch at the current head, with those approvals; `whole` — the whole pull
+ * request, with why.
+ *
+ * `interdiff` is `null` when the two own patches carry the same lines: the code is unchanged and only the outcomes
+ * the approvals never judged (`newObjectiveIds`) are new. `judgedObjectives` is how many of today's outcomes, from the
+ * first, the approvals judged word for word and in order.
+ */
+export type VibeReviewScope =
+  | {
+      kind: 'change'
+      judgedHead: string
+      interdiff: string | null
+      judgedObjectives: number
+      newObjectiveIds: string[]
+    }
+  | { kind: 'whole'; reason: string }
+
+/** A full commit id, as every rendered verdict writes its judged head. */
+const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+
+/**
+ * Whether a vibe review may judge only the change since the newest approval pair, or must judge the whole pull
+ * request. A vibe review is its only caller: the review loop keeps `decideApprovalCarry` above, which never judges
+ * new work by its change, and the merge gate reads neither decision.
+ *
+ * `change` only when every condition holds, in this order; the first that fails is the `whole` reason:
+ * no `full` request; a code-review and a security-review verdict, `APPROVE` and `PASS`, clean under today's `policy`;
+ * both naming one full commit, which is not the current head and from which the current head descends
+ * (`isAncestor`); the scope ruling, its pause binding, the manifest version and the policy unchanged, compared by the
+ * same `compareManifest` the gate reads; both naming one brief whose hash is among `frozenBriefHashes`, the briefs a
+ * configured Principal froze on the Issue; both naming one outcomes version that is `objectivesVersion` of the first
+ * `k ≥ 1` of today's `objectives`, today's whole list matching the current manifest; and both own patches readable.
+ *
+ * Pure: the caller supplies `isAncestor`, `patchIdOf` and `interdiff`, read from git against the base the manifest
+ * froze (`ownPatchReader`). `null` from any of them is a whole review, never "no change": `interdiff` is read only
+ * after both patches are, so its `null` there means the two own patches carry the same lines.
+ */
+export function decideVibeReviewScope(input: {
+  full: boolean
+  verdicts: PostedVerdictBodies
+  current: ReviewInputManifest
+  policy: ReviewPolicy
+  objectives: readonly Objective[]
+  frozenBriefHashes: readonly string[] | null
+  isAncestor: (ancestor: string, head: string) => boolean | null
+  patchIdOf: (sha: string) => string | null
+  interdiff: (before: string, after: string) => string | null
+}): VibeReviewScope {
+  const whole = (reason: string): VibeReviewScope => ({ kind: 'whole', reason })
+  const { verdicts, current, policy } = input
+  if (input.full) return whole('a whole review was asked for with --full')
+  if (verdicts.reviewer === null || verdicts.security === null)
+    return whole('no code-review and security-review verdict pair is posted')
+  const codeReview = extractCodeReviewVerdict([verdicts.reviewer])
+  const security = extractSecurityReviewVerdict([verdicts.security])
+  if (codeReview.value !== 'APPROVE' || security.value !== 'PASS')
+    return whole(`the newest verdicts are ${codeReview.value} and ${security.value}, not APPROVE and PASS`)
+  try {
+    const code = evaluateCodeReview(consequentialFindings(codeReview.findingSeverities), policy)
+    const sec = evaluateSecurityReview(consequentialFindings(security.findingSeverities), policy)
+    if (code.outcome !== 'clean' || sec.outcome !== 'clean')
+      return whole("an approval carries a finding at or above today's review policy threshold")
+  } catch (err) {
+    return whole(`a verdict's findings do not evaluate: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  const judgedHead = codeReview.headSha
+  if (judgedHead === null || judgedHead !== security.headSha || !FULL_COMMIT.test(judgedHead))
+    return whole('the two approvals do not name one full commit')
+  if (judgedHead === current.headSha) return whole(`the approvals already name the current head ${judgedHead}`)
+  const descends = input.isAncestor(judgedHead, current.headSha)
+  if (descends === null) return whole(`whether ${current.headSha} descends from ${judgedHead} could not be read`)
+  if (!descends) return whole(`${current.headSha} does not descend from the approved commit ${judgedHead}`)
+  const echoed = (v: VerdictExtraction): EchoedManifest => ({
+    manifestVersion: v.manifestVersion,
+    headSha: v.headSha,
+    baseSha: v.baseSha,
+    briefHash: v.briefHash,
+    objectivesVersion: v.objectivesVersion,
+    rulingOrdinal: v.rulingOrdinal,
+    ...(v.pauseBoundRuling === undefined ? {} : { pauseBoundRuling: v.pauseBoundRuling }),
+    policyDigest: v.policyDigest
+  })
+  const bindings = [codeReview, security].map((v) => compareManifest(echoed(v), current))
+  const moved = (['rulingOrdinal', 'pauseBoundRuling', 'manifestVersion', 'policyDigest'] as const).filter((field) =>
+    bindings.some((binding) => !binding[field])
+  )
+  if (moved.length > 0) return whole(`the review inputs moved since the approvals: ${moved.join(', ')}`)
+  if (input.frozenBriefHashes === null) return whole("the Issue's frozen briefs could not be read")
+  const brief = codeReview.briefHash
+  if (brief === null || brief !== security.briefHash) return whole('the two approvals do not name one brief')
+  if (!input.frozenBriefHashes.includes(brief))
+    return whole(`the approvals name brief ${brief}, which no configured Principal froze on this Issue`)
+  const approved = codeReview.objectivesVersion
+  if (approved === null || approved !== security.objectivesVersion)
+    return whole('the two approvals do not name one outcomes version')
+  if (current.objectivesVersion === null || objectivesVersion([...input.objectives]) !== current.objectivesVersion)
+    return whole("today's outcomes do not match the review input")
+  let judgedObjectives = 0
+  for (let k = 1; k <= input.objectives.length && judgedObjectives === 0; k++) {
+    if (objectivesVersion(input.objectives.slice(0, k)) === approved) judgedObjectives = k
+  }
+  if (judgedObjectives === 0)
+    return whole('an outcome the approvals judged is no longer there word for word and in the same order')
+  if (input.patchIdOf(judgedHead) === null || input.patchIdOf(current.headSha) === null)
+    return whole(`the own patches at ${judgedHead} and at ${current.headSha} could not both be read`)
+  return {
+    kind: 'change',
+    judgedHead,
+    interdiff: input.interdiff(judgedHead, current.headSha),
+    judgedObjectives,
+    newObjectiveIds: input.objectives.slice(judgedObjectives).map((objective) => objective.id)
+  }
 }
 
 /** A ruling binding as the gate's failure text names it: `<ruling>|<pause>|<digest>`, `(none)`, or `(absent)` when no slot was echoed at all. */

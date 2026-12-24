@@ -50,6 +50,11 @@ type ReviewerRoleInput = {
     role: ReviewerDispatchRole
   ) => Promise<{ bridge: NonNullable<DispatchOpts['devToolsBridge']>; close: () => Promise<void> } | null>
   afterAttempt?: (role: ReviewerDispatchRole, handle: DispatchHandle) => void
+  /**
+   * One paragraph appended to the end of each attempt's prompt, written from that attempt's staged input paths: what
+   * the staged files hold when they are not the whole pull request. Absent, the prompt is exactly the shared one.
+   */
+  promptParagraph?: (paths: ReturnType<typeof reviewerCandidateInputPaths> | null) => string
   log?: (line: string) => void
 }
 
@@ -79,10 +84,14 @@ export async function dispatchReviewerRole(
   for (let attempt = 1; attempt <= 2; attempt++) {
     const { dir: scratchDir, paths: candidateInputPaths } = input.stageAttempt(attempt)
     const basePrompt = renderReviewerDispatchPrompt(role, facts, roleDoctrine, candidateInputPaths)
-    const prompt =
+    const sharedPrompt =
       role === 'security' && input.securityScanFact !== undefined
         ? `${basePrompt}\n\nThe CI line is the overall pull request CI status. For the secrets line, use the individual atta-labs/secret-scan status on the judged head (${input.securityScanFact}) independently of the overall CI status. Only cite a pass when the individual status is pass.`
         : basePrompt
+    const prompt =
+      input.promptParagraph === undefined
+        ? sharedPrompt
+        : `${sharedPrompt}\n\n${input.promptParagraph(candidateInputPaths)}`
     const sourceTools = await input.beforeAttempt?.(dispatchRoleName)
     let handle: DispatchHandle
     try {

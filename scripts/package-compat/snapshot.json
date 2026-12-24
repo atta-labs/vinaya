@@ -843,7 +843,7 @@
               "const FlowSchema: z.ZodObject<{ id: z.ZodNullable<z.ZodString>; version: z.ZodNullable<z.ZodString>; }, \"strict\", z.ZodTypeAny, { id: string | null; version: string | null; }, { id: string | null; version: string | null; }>"
             ],
             "FolderSourceOptions": [
-              "type FolderSourceOptions = { /** The Log folder holding the local copy's files. */ folder: string; /** The run whose files are read. */ runId: string; name?: string; /** Defaults to `false`: the local copy is the SDK's own. */ foreign?: boolean; home?: string; /** Runs after the folder is listed and before any file is opened; a test's way to let a writer move in between. */ afterListing?: () => void | Promise<void>; /** The caller already resolved the folder and expects it to remain at this path. */ canonicalFolder?: boolean; };"
+              "type FolderSourceOptions = { /** The Log folder holding the local copy's files. */ folder: string; /** The run whose files are read. */ runId: string; name?: string; /** Defaults to `false`: the local copy is the SDK's own. */ foreign?: boolean; home?: string; /** Runs after the folder is listed and before any file is opened; a test's way to let a writer move in between. */ afterListing?: () => void | Promise<void>; /** * Runs after each file the first pass reads and before the next is opened, never in the second look; a test's way to * let a writer move between two files. */ afterFile?: (file: string) => void | Promise<void>; /** The caller already resolved the folder and expects it to remain at this path. */ canonicalFolder?: boolean; };"
             ],
             "ForgeOp": ["type ForgeOp = z.infer<typeof ForgeOpSchema>;"],
             "ForgeOpSchema": [
@@ -1826,7 +1826,7 @@
             ],
             "Attributes": ["type Attributes = Readonly<Record<string, AttributeValue>>;"],
             "FolderSourceOptions": [
-              "type FolderSourceOptions = { /** The Log folder holding the local copy's files. */ folder: string; /** The run whose files are read. */ runId: string; name?: string; /** Defaults to `false`: the local copy is the SDK's own. */ foreign?: boolean; home?: string; /** Runs after the folder is listed and before any file is opened; a test's way to let a writer move in between. */ afterListing?: () => void | Promise<void>; /** The caller already resolved the folder and expects it to remain at this path. */ canonicalFolder?: boolean; };"
+              "type FolderSourceOptions = { /** The Log folder holding the local copy's files. */ folder: string; /** The run whose files are read. */ runId: string; name?: string; /** Defaults to `false`: the local copy is the SDK's own. */ foreign?: boolean; home?: string; /** Runs after the folder is listed and before any file is opened; a test's way to let a writer move in between. */ afterListing?: () => void | Promise<void>; /** * Runs after each file the first pass reads and before the next is opened, never in the second look; a test's way to * let a writer move between two files. */ afterFile?: (file: string) => void | Promise<void>; /** The caller already resolved the folder and expects it to remain at this path. */ canonicalFolder?: boolean; };"
             ],
             "LineProblem": [
               "type LineProblem = { reason: 'not_json' | 'not_a_log_line' | 'unknown_version' | 'invalid_earlier_line' | 'conversion_failed'; detail: string; };"
