@@ -19,7 +19,7 @@ backlog
 
 ```steps
 ### Write the backlog Issue
-In your agent, run `/vinaya planner` and describe what you found. The Planner reads the code and writes one backlog Issue: the evidence pasted, every fact about code as a checked fact, one or two objectives, the files it may touch and how to prove it. No tranche.
+In your agent, run `/vinaya planner` and describe what you found. The Planner reads the code and drafts one backlog Issue: the evidence pasted, every fact about code as a checked fact, one or two objectives, the files it may touch and how to prove it. No tranche. A Plan reviewer judges the draft and you approve it before the Issue is written.
 
 ### Run it
 Run the Issue through the loop with `vinaya task run --issue <n>`, or let the Operator start it.

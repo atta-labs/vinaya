@@ -19,16 +19,16 @@ medium
 
 ```steps
 ### Plan the tranche
-In your agent, run `/vinaya planner` and describe the feature. The Planner reads the code, cuts the work into tasks, and writes each as a GitHub Issue carrying the tranche label, with dependencies and conflicts declared. You approve before anything is written.
+In your agent, run `/vinaya planner` and describe the feature. The Planner reads the code, cuts the work into tasks and declares dependencies and conflicts. A Plan reviewer judges the whole draft, and you approve the exact plan it approved. Only then is each task written as a GitHub Issue carrying the tranche label.
 
 ### Choose where it lands
-Every Issue has a parent branch. By default it is `main`. To test the whole feature together first, use an integration branch as the parent of every task in the tranche. See [Parent and integration branches](/docs/process/executing/parent-and-integration-branches).
+Today every task lands on `main`. An integration branch, to test the whole feature together first, is planned. See [Parent and integration branches](/docs/process/executing/parent-and-integration-branches).
 
 ### Run the tasks
-Run `/vinaya operator`. Each task runs through the same loop, in parallel where the plan allows. To run one task yourself, use `vinaya task run <tranche> <n>`.
+Run the whole tranche with `vinaya batch run <tranche> --agent <claude|codex>`. It starts each task when it is ready, in parallel up to the capacity you allow. Or run `/vinaya operator` to have an agent start single tasks. To run one task yourself, use `vinaya task run <tranche> <n>`.
 
 ### Rule and merge
-Answer any pause that is yours with `vinaya pr rule`. Merge each pull request when it is ready, unless the [merge switch](/docs/process/executing/batches#merge) is on. Then Vinaya does.
+Answer any pause that is yours with `vinaya pr rule`, or `vinaya task rule` before there is a pull request. Merge each pull request when it is ready, unless the [merge switch](/docs/process/executing/batches#merge) is on. Then Vinaya does.
 ```
 
 ## What you get
