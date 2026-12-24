@@ -186,9 +186,15 @@ export type TaskSignals = {
   pause: { code: string | null; reason: string | null } | null
   /** An open handoff to a person, by its class. */
   handoff: { class: string } | null
-  /** A stop condition met and not yet followed by a new round: its condition, as recorded. */
+  /**
+   * A stop condition met and not yet followed by a new round, or the stopped end of a vibe task's newest review: its
+   * condition, as recorded. A vibe review's ready end clears it.
+   */
   stop: { condition: string } | null
-  /** The loop ended ready: a green stop, a ready journal, or a finished driver. */
+  /**
+   * The loop ended ready: a green stop, a ready journal, or a finished driver; or a vibe task's newest review ended
+   * ready. A vibe review's stopped end clears it.
+   */
   endedReady: boolean
   /** The newest driver exit, while no other loop record came after it. */
   exit: { reason: string; lastDecision: string } | null
@@ -386,6 +392,13 @@ export type Picture = {
   tasks: TaskPicture[]
   /** Which task each loop belongs to. */
   loops: Record<string, number>
+  /**
+   * Tasks the picture holds only a merged or closed record of, by task number: kept off the board, since such a row
+   * would have no title, no rounds and no pull request, until another record of the task arrives and the task joins
+   * `tasks` with its end already read. One leaves an hour after its end record like any merged or closed task. Absent
+   * while none is held; never part of what the page receives.
+   */
+  endOnly?: Record<string, TaskPicture>
 }
 
 export function emptyPicture(): Picture {
