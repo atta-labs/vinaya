@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
@@ -12,12 +12,20 @@ import {
   composeVibeBody,
   liveMarkCommand,
   readShortRecord,
+  requiredChecksStateOf,
   runVibeShip,
+  shipRunId,
   VIBE_WORKFLOW,
   type VibeShipDeps,
   vibeDraftName,
   WITHHELD_PLANNER_TOOLS
 } from './vibe-ship.js'
+import {
+  parseDeferralMarker,
+  READY_TESTS_CHECK,
+  READY_TESTS_WORKFLOW,
+  readyCiPlanCommand
+} from '@harness/workflow/tools/pre-push-ready-policy.js'
 
 const FINGERPRINT = 'fp-reviewed'
 const ISSUE = 42
@@ -268,6 +276,9 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
         : { kind: 'posted', message: 'Both verdicts posted.' }
     },
     vibeCheck: (cwd) => runVibeCheck({ cwd, committed: true }, checkDeps),
+    requiredChecks: async () => ({ state: 'running' }),
+    // A fixed start time: the identity a live read would give, without asking `ps`.
+    processIdentity: () => ({ pid: process.pid, startTime: 'the test process' }),
     out: () => {}
   }
   return {
@@ -798,6 +809,167 @@ describe('vibe ship --approve pushes and fills evidence where dependencies resol
     expect(result.kind, result.message).toBe('opened')
     expect(seen).toEqual([true, false])
     expect(git(w.remote, 'rev-parse', `refs/heads/task/issue-${ISSUE}`)).toBe(git(w.work, 'rev-parse', 'HEAD'))
+  })
+})
+
+describe('vibe ship --approve leaves its tests to required CI through a ship marker', () => {
+  /**
+   * A pre-push hook that copies the marker it finds to `seen`, and — standing in for an opted-in default branch —
+   * writes the deferred-tests record the real hook writes for the pushed commit, then exits with `exit`.
+   */
+  function shipHook(w: World, opts: { defer: boolean; exit: number }): string {
+    const seen = join(dirname(w.remote), 'seen-marker')
+    const hooks = join(git(w.main, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks')
+    mkdirSync(hooks, { recursive: true })
+    const record = [
+      'record="$(git rev-parse --git-path vinaya/ready-tests-deferred.json)"',
+      'mkdir -p "$(dirname "$record")"',
+      `printf '{"version":1,"kind":"ship","head":"%s","branch":"task/issue-${ISSUE}","runId":"${shipRunId(ISSUE)}","workflow":"${READY_TESTS_WORKFLOW}","check":"${READY_TESTS_CHECK}","recordedAt":"now"}\\n' "$lsha" > "$record"`
+    ]
+    writeFileSync(
+      join(hooks, 'pre-push'),
+      [
+        '#!/bin/sh',
+        'read lref lsha rref rsha',
+        'marker="$(git rev-parse --git-path vinaya/ready-deferral)"',
+        `if [ -f "$marker" ]; then cp "$marker" "${seen}"; fi`,
+        ...(opts.defer ? record : []),
+        `exit ${opts.exit}`,
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    )
+    return seen
+  }
+
+  /** Whether the marker is still under the throwaway worktree's git directory when the report program runs. */
+  function markerAtReport(w: World): boolean[] {
+    const left: boolean[] = []
+    const runProgram = w.deps.runProgram
+    w.deps.runProgram = (name, args, cwd) => {
+      if (name === 'pr-report')
+        left.push(existsSync(git(cwd, 'rev-parse', '--path-format=absolute', '--git-path', 'vinaya/ready-deferral')))
+      return runProgram(name, args, cwd)
+    }
+    return left
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`on ${agent}, the marker names this process, the branch and the commit during the push, and is gone after it`, async () => {
+      const w = world()
+      const seen = shipHook(w, { defer: true, exit: 0 })
+      const left = markerAtReport(w)
+      await runVibeShip({ agent }, w.deps)
+      const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(result.kind, result.message).toBe('opened')
+      const head = git(w.work, 'rev-parse', 'HEAD')
+      const marker = parseDeferralMarker(readFileSync(seen, 'utf8'))
+      expect(marker).toMatchObject({ kind: 'ship', branch: `task/issue-${ISSUE}`, head, runId: shipRunId(ISSUE) })
+      expect(marker?.driver.pid).toBe(process.pid)
+      expect(Date.parse(marker?.expiresAt ?? '')).toBeGreaterThan(Date.now())
+      expect(left).toEqual([false])
+      // The body names the pending required check, from the record the hook left.
+      const body = w.programCwds.body as string
+      const line = readyCiPlanCommand({ workflow: READY_TESTS_WORKFLOW, check: READY_TESTS_CHECK })
+      expect(body).toContain(['```', line, '```'].join('\n'))
+      expect(body).not.toContain('Test Plan: unit-tests-only')
+    })
+
+    it(`on ${agent}, a failed push removes the marker too`, async () => {
+      const w = world()
+      const seen = shipHook(w, { defer: false, exit: 1 })
+      await runVibeShip({ agent }, w.deps)
+      // The checkout the push ran in goes with the refusal: read its git directory while the hook still sees it.
+      const gitDirs: string[] = []
+      const install = w.deps.install
+      w.deps.install = (checkout) => {
+        gitDirs.push(git(checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'vinaya/ready-deferral'))
+        return install(checkout)
+      }
+      const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain('pushing')
+      expect(parseDeferralMarker(readFileSync(seen, 'utf8'))).toMatchObject({ kind: 'ship' })
+      expect(gitDirs).toHaveLength(1)
+      expect(existsSync(gitDirs[0] as string)).toBe(false)
+    })
+  }
+
+  it('a push the hook left no record for keeps the old sentinel, and never names a check', async () => {
+    const w = world()
+    shipHook(w, { defer: false, exit: 0 })
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('opened')
+    const body = w.programCwds.body as string
+    expect(body).toContain('Test Plan: unit-tests-only')
+    expect(body).not.toContain('required-ci')
+  })
+})
+
+describe('vibe ship --approve ends saying how the required checks stand', () => {
+  const NOT_READY = 'The pull request is not ready to merge while its required checks are not green.'
+  it.each([
+    ['green', { state: 'green' as const }, 'green. Every required check passed.', false],
+    ['red', { state: 'red' as const, failed: ['Vinaya CI'] }, 'red (Vinaya CI failed).', true],
+    ['still running', { state: 'running' as const }, 'still running.', true]
+  ])('%s prints its sentence on the last line', async (_name, state, sentence, notReady) => {
+    const w = world()
+    const reads: string[] = []
+    w.deps.requiredChecks = async (pr, head) => {
+      reads.push(`${pr} ${head}`)
+      return state
+    }
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    const head = git(w.work, 'rev-parse', 'HEAD')
+    expect(reads).toEqual([`7 ${head}`])
+    const last = result.message.split('\n').at(-1) as string
+    expect(last).toContain(`Required checks on ${head}: ${sentence}`)
+    expect(last.includes(NOT_READY)).toBe(notReady)
+  })
+
+  it('a read that throws is printed as unreadable, and the pull request is not ready', async () => {
+    const w = world()
+    w.deps.requiredChecks = async () => {
+      throw new Error('forge unreachable')
+    }
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    const result = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(result.kind, result.message).toBe('opened')
+    expect(result.message).toContain('could not be read (forge unreachable)')
+    expect(result.message).toContain(NOT_READY)
+  })
+
+  it('reads the rollup: a failed required check is red, an unfinished or missing one runs, others are ignored', () => {
+    const HEAD = 'c'.repeat(40)
+    const run = (name: string, status: string, conclusion: string | null, required = true, startedAt = '1') => ({
+      name,
+      required,
+      status,
+      conclusion,
+      stepCount: 1,
+      checkSuiteId: null,
+      startedAt
+    })
+    const of = (
+      runs: ReturnType<typeof run>[],
+      statuses: { context: string; required: boolean; state: string }[] = []
+    ) => requiredChecksStateOf({ head: HEAD, runs, statuses }, HEAD)
+    expect(of([run('Vinaya CI', 'COMPLETED', 'SUCCESS'), run('lint', 'COMPLETED', 'FAILURE', false)])).toEqual({
+      state: 'green'
+    })
+    expect(of([run('Vinaya CI', 'COMPLETED', 'FAILURE')])).toEqual({ state: 'red', failed: ['Vinaya CI'] })
+    expect(of([run('Vinaya CI', 'IN_PROGRESS', null)])).toEqual({ state: 'running' })
+    expect(of([])).toEqual({ state: 'running' })
+    expect(of([], [{ context: 'ci', required: true, state: 'PENDING' }])).toEqual({ state: 'running' })
+    expect(of([], [{ context: 'ci', required: true, state: 'ERROR' }])).toEqual({ state: 'red', failed: ['ci'] })
+    // A rerun decides over the run it replaced.
+    expect(
+      of([run('Vinaya CI', 'COMPLETED', 'FAILURE', true, '1'), run('Vinaya CI', 'IN_PROGRESS', null, true, '2')])
+    ).toEqual({ state: 'running' })
+    expect(requiredChecksStateOf(null, HEAD).state).toBe('unreadable')
+    expect(requiredChecksStateOf({ head: 'd'.repeat(40), runs: [], statuses: [] }, HEAD).state).toBe('unreadable')
   })
 })
 

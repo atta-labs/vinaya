@@ -165,6 +165,68 @@ describe('the hook’s deferral decision', () => {
     expect(decide({ marker: repair, pushMode: 'storage' }).decision).toMatchObject({ defer: false })
   })
 
+  describe('the ship kind', () => {
+    const ship = (fields: Record<string, unknown> = {}) => marker({ kind: 'ship', runId: 'vibe-1', ...fields })
+    const shipDecide = (over: Partial<Parameters<typeof resolveReadyTestsDeferral>[0]> = {}) =>
+      decide({ marker: ship(), pushMode: 'default', ...over })
+
+    it('a live ship command’s marker for its task/issue branch and exact commit defers, with or without an open pull request', () => {
+      for (const open of [[], [9]]) {
+        const { decision, asked } = shipDecide({ openPullRequests: () => open })
+        expect(decision).toMatchObject({ defer: true, policy: CI, marker: { kind: 'ship', head: HEAD } })
+        // A ship marker never asks the forge for a pull request: only the trusted policy.
+        expect(asked).toEqual(['policy'])
+      }
+    })
+
+    it.each([
+      ['an ended ship process', { isDriverAlive: () => false }],
+      ['a reused pid', { isDriverAlive: (d: { startTime: string }) => d.startTime === 'another' }],
+      ['another branch', { branch: 'task/issue-2' }],
+      ['a tranche task branch', { branch: 'task/some-tranche/1', marker: ship({ branch: 'task/some-tranche/1' }) }],
+      ['a non-task branch', { branch: 'main', marker: ship({ branch: 'main' }) }],
+      ['another commit', { pushedHead: 'b'.repeat(40) }],
+      ['an expired time', { now: NOW + 60_000 }],
+      ['a ready push', { pushMode: 'ready' }],
+      ['a storage push', { pushMode: 'storage' }],
+      ['a push with no mode', { pushMode: undefined }]
+    ])('%s gives a local run, and never reads the policy', (_name, over) => {
+      const { decision, asked } = shipDecide(over as never)
+      expect(decision).toMatchObject({ defer: false })
+      expect(asked).not.toContain('policy')
+    })
+
+    it('a default branch that does not opt in runs the tests; a setting that cannot be read stops the push', () => {
+      expect(shipDecide({ readPolicy: () => ({ mode: 'local' }) }).decision).toMatchObject({ defer: false })
+      expect(
+        shipDecide({
+          readPolicy: () => {
+            throw new Error('the trust anchor could not be read')
+          }
+        }).decision
+      ).toMatchObject({ refuse: expect.stringContaining('could not be read') })
+    })
+
+    it('a ship marker must name the commit; the record of a ship parses like the other kinds', () => {
+      expect(parseDeferralMarker(ship())).toMatchObject({ kind: 'ship', head: HEAD })
+      expect(parseDeferralMarker(ship({ head: undefined }))).toBeNull()
+      expect(parseDeferralMarker(marker({ kind: 'other' }))).toBeNull()
+      const record = (kind: string) =>
+        JSON.stringify({
+          version: 1,
+          kind,
+          head: HEAD,
+          branch: 'task/issue-1',
+          runId: 'vibe-1',
+          workflow: 'w',
+          check: 'c',
+          recordedAt: 'now'
+        })
+      expect(parseDeferredTestsRecord(record('ship'), { head: HEAD })).toMatchObject({ kind: 'ship' })
+      expect(parseDeferredTestsRecord(record('other'), { head: HEAD })).toBeNull()
+    })
+  })
+
   it('a default branch that does not opt in runs the tests; a failed policy read behind a live marker refuses', () => {
     expect(decide({ readPolicy: () => ({ mode: 'local' }) }).decision).toMatchObject({ defer: false })
     const refused = decide({

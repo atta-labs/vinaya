@@ -46,7 +46,7 @@ import {
   type TestRunCacheRecord,
   testRunCacheKey
 } from '../../tools/pr-report/pr-report-engine'
-import { readyCiPlanCommand } from '../../tools/pre-push-ready-policy'
+import { parseDeferredTestsRecord, readyCiPlanCommand } from '../../tools/pre-push-ready-policy'
 import {
   isNativeRunCommand,
   nativeRunCommand,
@@ -580,6 +580,45 @@ describe('the report engine on a head whose tests are deferred to required CI', 
     await expect(
       resolveDeferredGroupC([readyCiPlanCommand({ ...POLICY, check: 'Other' })], undefined, store(), deps())
     ).rejects.toThrow('must carry exactly one')
+  })
+
+  describe('a ship record, as the hook writes it for `vinaya vibe ship`', () => {
+    const shipText = (head: string) => JSON.stringify({ ...RECORD, kind: 'ship', head, branch: 'task/issue-7' })
+    // The record is read through the same parser the worktree read uses, so the ship kind is the parser's to accept.
+    const fromText = (text: string | null) =>
+      deps({ readRecord: (_cwd, head) => parseDeferredTestsRecord(text, { head }) })
+
+    it('gives a pending line on the pushed commit, never a pass', async () => {
+      const groupC = await resolveDeferredGroupC([ciLine], undefined, store(), fromText(shipText(HEAD)))
+      expect(groupC?.commands).toEqual([
+        expect.objectContaining({
+          command: ciLine,
+          exitCode: null,
+          pendingCi: { workflow: POLICY.workflow, check: POLICY.check, head: HEAD }
+        })
+      ])
+      expect(groupCFailed(groupC as GroupC)).toBe(false)
+      expect(renderGroupC(groupC as GroupC)).toContain('[pending in required CI]')
+    })
+
+    it.each([
+      ['a missing record', null],
+      ['a foreign record (another commit’s)', shipText('d'.repeat(40))],
+      ['a record of an unknown kind', JSON.stringify({ ...RECORD, kind: 'other' })]
+    ])('refuses the required-CI line on %s', async (_name, text) => {
+      await expect(resolveDeferredGroupC([ciLine], undefined, store(), fromText(text))).rejects.toThrow(
+        'no deferred-tests record names head'
+      )
+    })
+
+    it('refuses a ship commit whose Test plan does not hold exactly the one required-CI line', async () => {
+      await expect(resolveDeferredGroupC([], undefined, store(), fromText(shipText(HEAD)))).rejects.toThrow(
+        'must carry exactly one'
+      )
+      await expect(
+        resolveDeferredGroupC([ciLine, ciLine], undefined, store(), fromText(shipText(HEAD)))
+      ).rejects.toThrow('must carry exactly one')
+    })
   })
 
   it('a named explicit command outside CI selection with no receipt is refused, never discharged as pending CI', async () => {

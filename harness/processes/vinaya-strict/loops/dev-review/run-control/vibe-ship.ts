@@ -26,7 +26,13 @@
  *    `task/issue-<n>`, fills the pull request's evidence and opens it, marks
  *    the current session's Log run with the Issue and workflow `vibe`, then
  *    waits for the pull request's secret scan and runs the code and security
- *    review with the agent the draft was made with.
+ *    review with the agent the draft was made with. Its one push carries a
+ *    ship marker (`pre-push-ready-policy.ts`): when the default branch lets a
+ *    ready push leave its tests to required CI, the push runs every check and
+ *    the type check and leaves the selected tests to that check, and the Test
+ *    plan and Evidence name it as pending on the pushed commit. Its last line
+ *    says whether the required checks on that commit are green, red or still
+ *    running.
  *
  * No checkout of the person's is switched, fast-forwarded, stashed or required
  * to be clean for the brief: every step that needs another revision runs in a
@@ -54,8 +60,19 @@ import {
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
 import { cliEntryFor, programFile } from '@harness/workflow/tools/programs.js'
 import { formatVibeCheck, runVibeCheck, type VibeCheckReport } from '@harness/workflow/integration/vibe-check.js'
+import { gitPath } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
+import { identityOf, type ProcessIdentity } from '@harness/kernel/conformance/unit/process-registry.js'
+import {
+  DEFERRAL_MARKER_TTL_MS,
+  type DeferredTestsRecord,
+  deferralMarkerText,
+  READY_DEFERRAL_MARKER,
+  readDeferredTestsRecord,
+  readyCiPlanCommand
+} from '@harness/workflow/tools/pre-push-ready-policy.js'
 import { readSecretScan, SECRET_SCAN_WAIT_BOUND_MS, SECRET_SCAN_WAIT_INTERVAL_MS } from '../bin/review-post.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
+import type { MergeChecks } from './batch-merge.js'
 
 /** The workflow name a shipped session's Log run is marked with. */
 export const VIBE_WORKFLOW = 'vibe'
@@ -133,7 +150,99 @@ export type VibeShipDeps = {
   review: (pr: number, agent: 'claude' | 'codex') => Promise<{ kind: 'posted' | 'refused'; message: string }>
   /** Runs the lint, the registered checks and the type check `vinaya vibe check --committed` runs, on the last commit at `cwd`. */
   vibeCheck: (cwd: string) => Promise<VibeCheckReport>
+  /** How the code host's required checks of pull request `pr` stand on the pushed commit `head`, read once. */
+  requiredChecks: (pr: number, head: string) => Promise<RequiredChecksState>
+  /** This process's identity (pid and start time) for the ship marker, or `null` when it cannot be read. */
+  processIdentity: () => ProcessIdentity | null
   out: (line: string) => void
+}
+
+/** Where the required checks of the pushed commit stand: never an error while they still run. */
+export type RequiredChecksState =
+  | { state: 'green' }
+  | { state: 'red'; failed: string[] }
+  | { state: 'running' }
+  | { state: 'unreadable'; reason: string }
+
+const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
+
+/**
+ * Pure: the state of the required checks in one rollup read of the pull request, for the pushed commit `head`. Of
+ * several runs of one check the latest started decides. Red when a required check or status failed, running while
+ * one has not finished or none has reported yet, green only when every required one passed.
+ */
+export function requiredChecksStateOf(checks: MergeChecks | null, head: string): RequiredChecksState {
+  if (checks === null) return { state: 'unreadable', reason: "the pull request's checks could not be read" }
+  if (checks.head !== head)
+    return { state: 'unreadable', reason: `the pull request's head is ${checks.head ?? 'unknown'}, not ${head}` }
+  const latest = new Map<string, (typeof checks.runs)[number]>()
+  for (const run of checks.runs.filter((r) => r.required)) {
+    const seen = latest.get(run.name)
+    if (!seen || (run.startedAt ?? '') >= (seen.startedAt ?? '')) latest.set(run.name, run)
+  }
+  const runs = [...latest.values()]
+  const statuses = checks.statuses.filter((s) => s.required)
+  const failed = [
+    ...runs.filter((r) => r.status === 'COMPLETED' && !PASSING_CONCLUSIONS.has(r.conclusion ?? '')).map((r) => r.name),
+    ...statuses.filter((s) => s.state === 'FAILURE' || s.state === 'ERROR').map((s) => s.context)
+  ]
+  if (failed.length > 0) return { state: 'red', failed }
+  if (runs.length + statuses.length === 0) return { state: 'running' }
+  const unfinished =
+    runs.some((r) => r.status !== 'COMPLETED') || statuses.some((s) => s.state === 'PENDING' || s.state === 'EXPECTED')
+  return unfinished ? { state: 'running' } : { state: 'green' }
+}
+
+/** The closing lines of a ship: how the required checks on the pushed commit stand, and whether the pull request may merge. */
+export function requiredChecksMessage(head: string, checks: RequiredChecksState): string {
+  const notReady = 'The pull request is not ready to merge while its required checks are not green.'
+  if (checks.state === 'green') return `Required checks on ${head}: green. Every required check passed.`
+  if (checks.state === 'red') return `Required checks on ${head}: red (${checks.failed.join(', ')} failed). ${notReady}`
+  if (checks.state === 'running') return `Required checks on ${head}: still running. ${notReady}`
+  return `Required checks on ${head}: could not be read (${checks.reason}). ${notReady}`
+}
+
+/** The run name a ship's marker and the hook's deferred-tests record carry. */
+export const shipRunId = (issue: number): string => `vibe-ship-${issue}`
+
+/**
+ * Writes the ship marker under the git directory of `checkout`: this process, its task branch, the exact commit it
+ * pushes and a short expiry. The hook defers the push's selected tests to required CI only on it, and only when the
+ * default branch opts in. Returns false when this process's identity cannot be read: no marker, the tests run locally.
+ */
+function beginShipDeferral(
+  checkout: string,
+  driver: ProcessIdentity | null,
+  input: { branch: string; head: string; runId: string }
+): boolean {
+  const path = gitPath(checkout, READY_DEFERRAL_MARKER)
+  if (!path || driver === null) return false
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(
+    path,
+    deferralMarkerText({
+      kind: 'ship',
+      ...input,
+      driver,
+      expiresAt: new Date(Date.now() + DEFERRAL_MARKER_TTL_MS).toISOString()
+    }),
+    { mode: 0o600 }
+  )
+  return true
+}
+
+function endShipDeferral(checkout: string): void {
+  const path = gitPath(checkout, READY_DEFERRAL_MARKER)
+  if (path) rmSync(path, { force: true })
+}
+
+/** One rollup read of the pull request's required checks, on the repository the command runs in. */
+async function liveRequiredChecks(pr: number, head: string): Promise<RequiredChecksState> {
+  const repository = LIVE.readRepository()
+  const [owner, repo] = repository?.split('/') ?? []
+  if (!owner || !repo) return { state: 'unreadable', reason: 'the repository could not be read' }
+  const { fetchMergeChecks } = await import('./batch-merge.js')
+  return requiredChecksStateOf(fetchMergeChecks({ owner, repo }, pr), head)
 }
 
 function git(cwd: string, args: readonly string[]): string {
@@ -298,6 +407,8 @@ const LIVE: VibeShipDeps = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   review: async (pr, agent) => (await import('./vibe-review.js')).runVibeReview({ pr, agent }),
   vibeCheck: (cwd) => runVibeCheck({ cwd, committed: true }),
+  requiredChecks: (pr, head) => liveRequiredChecks(pr, head),
+  processIdentity: () => identityOf(process.pid),
   out: (line) => process.stdout.write(`${line}\n`)
 }
 
@@ -697,10 +808,22 @@ function pullRequestTitle(brief: string, issueTitle: string): string {
 /**
  * The pull request report body for a shipped branch, in the report template's
  * anchored form, with an empty Evidence block the report program fills.
+ *
+ * When the hook left a deferred-tests record for the pushed commit, the Test plan carries the one required-CI line
+ * that names its check, which the report program reports as pending on that commit, never as passed. The line comes
+ * from the record the push left, never from the setting: no record, no line.
  */
-export function vibePullRequestBody(input: { issue: number; brief: string; issueBody: string }): string {
+export function vibePullRequestBody(input: {
+  issue: number
+  brief: string
+  issueBody: string
+  deferred?: DeferredTestsRecord | null
+}): string {
   const plan = parseIssueTestPlan(input.issueBody)
-  const lines = plan.ok && plan.value.kind === 'commands' ? plan.value.lines : []
+  const lines = [
+    ...(plan.ok && plan.value.kind === 'commands' ? plan.value.lines : []),
+    ...(input.deferred ? [readyCiPlanCommand(input.deferred)] : [])
+  ]
   const testPlan = lines.length > 0 ? ['```', ...lines, '```'].join('\n') : 'Test Plan: unit-tests-only'
   const tier = briefField(input.brief, 'Tier') ?? '1'
   return [
@@ -857,7 +980,27 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
     }
   }
   const reviewing = await reviewPullRequest(deps, { record, link, branch: `task/issue-${n}`, head: shippedHead, path })
-  return { kind: 'opened', message: [`Published Issue #${n} and opened ${link}`, marking, reviewing].join('\n') }
+  // After the reviews, one read of the required checks on the pushed commit: the code host may let a person merge
+  // with red tests, so these closing lines are what tell them. A check still running is printed, never waited for.
+  const pr = Number(/\/pull\/(\d+)/.exec(link)?.[1])
+  let checks: RequiredChecksState
+  if (!(Number.isInteger(pr) && pr > 0)) checks = { state: 'unreadable', reason: `no pull request number in ${link}` }
+  else {
+    try {
+      checks = await deps.requiredChecks(pr, shippedHead)
+    } catch (error) {
+      checks = { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
+    }
+  }
+  return {
+    kind: 'opened',
+    message: [
+      `Published Issue #${n} and opened ${link}`,
+      marking,
+      reviewing,
+      requiredChecksMessage(shippedHead, checks)
+    ].join('\n')
+  }
 }
 
 /**
@@ -931,13 +1074,21 @@ function openPullRequest(
       const install = deps.install(checkout)
       if (install.status !== 0)
         refuse(after(`installing its dependencies failed: ${programFailure('bun install', install)}.`))
+      // The ship marker asks the hook to leave the selected tests to required CI for this one push; it goes when
+      // the push ends, however it ends. Whether the hook deferred is read from the record it left, never assumed.
+      const runId = shipRunId(n)
+      beginShipDeferral(checkout, deps.processIdentity(), { branch, head: fit.head, runId })
       try {
         git(checkout, ['push', 'origin', `${fit.head}:refs/heads/${branch}`])
       } catch (error) {
         refuse(after(`pushing \`${branch}\` failed: ${error instanceof Error ? error.message : String(error)}.`))
+      } finally {
+        endShipDeferral(checkout)
       }
+      const recorded = readDeferredTestsRecord(checkout, { head: fit.head, runId })
+      const deferred = recorded?.kind === 'ship' && recorded.branch === branch ? recorded : null
       const bodyFile = join(dirname(checkout), 'pull-request-body.md')
-      writeFileSync(bodyFile, vibePullRequestBody({ issue: n, brief, issueBody: task.body }))
+      writeFileSync(bodyFile, vibePullRequestBody({ issue: n, brief, issueBody: task.body, deferred }))
       const report = deps.runProgram('pr-report', ['--write', bodyFile], checkout)
       if (report.status !== 0) refuse(after(`filling the evidence failed: ${programFailure('pr-report', report)}.`))
       const create = deps.runProgram(
