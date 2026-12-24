@@ -115,12 +115,21 @@ import {
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import { topLevelSectionText } from '@attalabs/harness/issue-documentation'
 import {
+  boundaryAccount,
+  boundaryOutText,
+  boundaryPinnedFiles,
   frozenSectionsChanged,
+  globCoversPath,
   isTaskIssueBodyShaped,
   isTaskIssueLabelSet,
+  isVibeSingleIssue,
+  objectivesEditCommentRefusal,
   parseIssueParts,
+  parseIssueSurface,
   type SurfaceForcedSet
 } from '@harness/workflow/tools/task-contract/issue-validation'
+import { isProtectedAdminPath, PROTECTED_ADMIN_PATHS } from '@harness/workflow/tools/task-contract/protected-paths'
+import { COMMENT_MARKER_PREFIX } from '@harness/workflow/tools/legacy-markers'
 import {
   type Objective,
   objectivesOf,
@@ -1380,6 +1389,291 @@ async function editDocumentationOrRefuse(
   )
   if (!written.ok) return written
   return { ok: true, briefUrl: written.supersedeUrl as string, recordUrl: written.url }
+}
+
+// --- vibe update -------------------------------------------------------------
+
+const RETRY_VIBE_UPDATE = 'vinaya task brief --issue <n> --supersede --reason <text> --body-file <path>'
+/** The opening of a vibe update's record marker: `<!-- vinaya:vibe-update:v<k> -->`. A family of its own, written only under the current prefix. */
+const VIBE_UPDATE_MARKER_PREFIX = `<!-- ${COMMENT_MARKER_PREFIX.current}:vibe-update:v`
+
+/** The published vibe Issue, its whole new body and the one-line reason. */
+export type VibeUpdateInput = { issue: number; body: string; reason: string }
+
+/** What one update adds to, and takes from, a published vibe Issue. */
+export type VibeUpdateChanges = {
+  addedFolders: string[]
+  removedFolders: string[]
+  addedFiles: string[]
+  removedFiles: string[]
+  addedOutcomes: Objective[]
+  /** The Project line before and after, or `null` when it stayed. */
+  project: { previous: string; now: string } | null
+}
+
+export type VibeUpdateOutcome =
+  | { ok: true; written: false; message: string }
+  | {
+      ok: true
+      written: true
+      briefUrl: string
+      recordUrl: string
+      changes: VibeUpdateChanges
+      /** Each protected administrative path the new Surface covers and the published one did not: the Principal decides on each. */
+      protectedPaths: string[]
+    }
+  | { ok: false; findings: CheckError[] }
+
+/**
+ * Brings a published vibe Issue level with a new body, after its brief is
+ * frozen. Principal-only. The new body may add or remove Surface folders,
+ * change the pinned files and the Project line, and add outcome sentences
+ * after the existing ones; any other change is refused with nothing written.
+ * The body goes through the whole Issue write gate, the frozen brief is
+ * superseded with `reason`, and a marked record lists what was added. A body
+ * whose parts equal the published ones writes nothing.
+ */
+export async function updateVibeIssue(
+  input: VibeUpdateInput,
+  io: PlannerIo = {},
+  deps: ObjectivesDeps = realObjectivesDeps
+): Promise<VibeUpdateOutcome> {
+  const r = await captureRefusal(() => updateVibeIssueOrRefuse(input, io, deps))
+  return r.ok ? r.value : { ok: false, findings: r.errors }
+}
+
+function refuseVibeUpdate(check: string, message: string, recovery: string): never {
+  refuse([makeCheckError(check, message, recovery)])
+}
+
+const PROJECT_LINE_RE = /^\*\*Project(?:\(s\))?:?\*\*/i
+
+/** One outcome sentence as it is compared: each run of whitespace folded to one space. */
+const normalizedText = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/** The body's `**Project:**` line, folded, or the empty string when it has none. */
+function projectLineOf(body: string): string {
+  const line = body
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .find((l) => PROJECT_LINE_RE.test(l.trim()))
+  return line === undefined ? '' : normalizedText(line)
+}
+
+/**
+ * The body without the parts an update may change: the Project line, the
+ * outcome sentences, the Surface `in:` line and the Boundary field (its
+ * account and `Out:` clause are compared on their own). Each remaining line is
+ * folded, blank lines go: what is left is every other section, compared whole.
+ */
+function vibeResidual(body: string): string[] {
+  const out: string[] = []
+  let section = ''
+  let inBoundary = false
+  for (const raw of body.replace(/\r\n/g, '\n').split('\n')) {
+    const line = raw.trim()
+    const heading = /^##[ \t]+(.+?)[ \t]*$/.exec(line)
+    if (inBoundary && (line === '' || heading !== null || /^\*\*[A-Z]/.test(line))) inBoundary = false
+    if (heading !== null) section = (heading[1] as string).toLowerCase()
+    if (/^\*\*Boundary\*\*/i.test(line)) inBoundary = true
+    if (inBoundary || line === '' || PROJECT_LINE_RE.test(line)) continue
+    if (section === 'objectives' && /^O\d+\./.test(line)) continue
+    if (section === 'surface' && /^in\s*:/i.test(line)) continue
+    out.push(normalizedText(line))
+  }
+  return out
+}
+
+const listed = (items: readonly string[]): string =>
+  items.length === 0 ? 'none' : items.map((i) => `\`${i}\``).join(', ')
+
+/**
+ * The protected administrative paths the `in:` globs cover: each entry of the
+ * shared protected list, and each pinned file the shared protected-path
+ * function names protected.
+ */
+function protectedPathsCovered(inGlobs: readonly string[], pinned: readonly string[]): Set<string> {
+  const candidates = [...PROTECTED_ADMIN_PATHS, ...pinned.filter((p) => isProtectedAdminPath(p))]
+  return new Set(candidates.filter((p) => inGlobs.some((g) => globCoversPath(g, p))))
+}
+
+async function updateVibeIssueOrRefuse(
+  input: VibeUpdateInput,
+  io: PlannerIo,
+  deps: ObjectivesDeps
+): Promise<VibeUpdateOutcome> {
+  const { reason } = input
+  if (reason.trim().length === 0) {
+    refuseVibeUpdate('forge-args', 'A vibe update requires a non-empty reason.', 'Give a one-line reason.')
+  }
+  if (/[\r\n]/.test(reason)) {
+    refuseVibeUpdate(
+      'forge-args',
+      "The reason must be a single line: it becomes one line of the superseding brief's header.",
+      'Remove the newline from the reason.'
+    )
+  }
+  if (input.body.trim().length === 0) {
+    refuseVibeUpdate('forge-args', 'A vibe update requires the whole new Issue body.', 'Give the new body.')
+  }
+
+  deps.requirePrincipal(RETRY_VIBE_UPDATE)
+
+  const issueRef = String(input.issue)
+  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  if (!isVibeSingleIssue(labels)) {
+    refuseVibeUpdate(
+      'vibe-update-not-vibe',
+      `Issue ${issueRef} is not a single vibe Issue (labels: ${labels.join(', ') || 'none'}): only a vibe Issue with no tranche label follows its branch.`,
+      "A planned task's Issue changes through the plan: `task_objectives_edit`, `task_documentation_edit` or a widened Surface on `vinaya task brief`."
+    )
+  }
+  const allowlist = deps.resolvePrincipals('principal-only', RETRY_VIBE_UPDATE)
+  const frozen = resolveNewestFrozenBrief(comments, allowlist)
+  if (frozen === null) {
+    refuseVibeUpdate(
+      'vibe-update-not-frozen',
+      `Issue ${issueRef} has no frozen brief, so its body is not locked.`,
+      'Change the body with `task_issue_edit`, which edits any section before the brief is frozen.'
+    )
+  }
+
+  const newBody = input.body.replace(/\r\n/g, '\n')
+  const oldObjectives = objectivesOf(body)
+  const newObjectives = objectivesOf(newBody)
+  const oldSurface = parseIssueSurface(body)
+  const newSurface = parseIssueSurface(newBody)
+  if (!oldObjectives.ok || !oldSurface.ok) {
+    refuseVibeUpdate(
+      'vibe-update-parse',
+      `Issue ${issueRef}'s published outcome sentences or Surface do not parse, so an update cannot be compared with them.`,
+      'Escalate to the Principal.'
+    )
+  }
+  if (!newObjectives.ok) {
+    refuseVibeUpdate(
+      'vibe-update-parse',
+      `The new body's outcome sentences do not parse: ${newObjectives.errors.join(' ')}`,
+      'Keep the published sentences and number each added one after them.'
+    )
+  }
+  if (!newSurface.ok) {
+    refuseVibeUpdate(
+      'vibe-update-parse',
+      `The new body's \`## Surface\` does not parse: ${newSurface.errors.join(' ')}`,
+      'Write its `in:` and `out:` lines.'
+    )
+  }
+
+  // The published outcome sentences, by id and folded text, must open the new list unchanged.
+  const previous = oldObjectives.objectives
+  const updated = newObjectives.objectives
+  for (const [i, o] of previous.entries()) {
+    const n = updated[i]
+    if (n === undefined || n.id !== o.id || normalizedText(n.text) !== normalizedText(o.text)) {
+      refuseVibeUpdate(
+        'vibe-update-outcome-changed',
+        `The new body ${n === undefined ? 'drops' : 'rewords or moves'} the published outcome sentence ${o.id} ("${normalizedText(o.text)}"): an update only adds sentences after the published ones.`,
+        'Keep every published sentence as it is, in its place.'
+      )
+    }
+  }
+  if (boundaryAccount(body) !== boundaryAccount(newBody)) {
+    refuseVibeUpdate(
+      'vibe-update-account-changed',
+      `The new body changes the Boundary's account of Issue ${issueRef}, which the Principal approved: an update changes only its pinned files.`,
+      'Keep the account text as it is published.'
+    )
+  }
+  const others: string[] = []
+  if (normalizedText(boundaryOutText(body)) !== normalizedText(boundaryOutText(newBody)))
+    others.push("the Boundary's `Out:` clause")
+  const sameSet = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n')
+  if (!sameSet(oldSurface.value.out, newSurface.value.out)) others.push("the Surface's `out:` line")
+  if (vibeResidual(body).join('\n') !== vibeResidual(newBody).join('\n')) others.push('another section')
+  if (others.length > 0) {
+    refuseVibeUpdate(
+      'vibe-update-other-section',
+      `The new body changes ${others.join(' and ')} of Issue ${issueRef}: an update changes only the Surface folders, the pinned files, the Project line and added outcome sentences.`,
+      'Keep every other part as it is published.'
+    )
+  }
+  const objectivesRecord = objectivesEditCommentRefusal(body, newBody, comments, allowlist, MARKER_PREFIXES)
+  if (objectivesRecord !== null)
+    refuseVibeUpdate('vibe-update-objectives-record', objectivesRecord, 'Escalate to the Principal.')
+
+  const oldPinned = boundaryPinnedFiles(body)
+  const newPinned = boundaryPinnedFiles(newBody)
+  const without = (a: readonly string[], b: readonly string[]) => a.filter((x) => !b.includes(x))
+  const oldProject = projectLineOf(body)
+  const newProject = projectLineOf(newBody)
+  const changes: VibeUpdateChanges = {
+    addedFolders: without(newSurface.value.in, oldSurface.value.in),
+    removedFolders: without(oldSurface.value.in, newSurface.value.in),
+    addedFiles: without(newPinned, oldPinned),
+    removedFiles: without(oldPinned, newPinned),
+    addedOutcomes: updated.slice(previous.length),
+    project: oldProject === newProject ? null : { previous: oldProject, now: newProject }
+  }
+  const nothingChanged =
+    changes.addedFolders.length + changes.removedFolders.length + changes.addedFiles.length === 0 &&
+    changes.removedFiles.length + changes.addedOutcomes.length === 0 &&
+    changes.project === null
+  if (nothingChanged) {
+    return {
+      ok: true,
+      written: false,
+      message: `Issue ${issueRef} already holds this body: nothing was written, and its frozen brief stays.`
+    }
+  }
+
+  const coveredBefore = protectedPathsCovered(oldSurface.value.in, oldPinned)
+  const protectedPaths = [...protectedPathsCovered(newSurface.value.in, newPinned)].filter((p) => !coveredBefore.has(p))
+
+  const k =
+    countMarkerComments(
+      comments.map((c) => c.body),
+      [VIBE_UPDATE_MARKER_PREFIX]
+    ) + 1
+  const recordBody = [
+    `Added folders: ${listed(changes.addedFolders)}`,
+    `Removed folders: ${listed(changes.removedFolders)}`,
+    `Added files: ${listed(changes.addedFiles)}`,
+    `Removed files: ${listed(changes.removedFiles)}`,
+    ...(changes.project === null ? [] : [`Project: ${changes.project.previous} → ${changes.project.now}`]),
+    'Added outcomes:',
+    changes.addedOutcomes.length === 0 ? 'none' : formatList(changes.addedOutcomes),
+    '',
+    `Reason: ${reason}`
+  ].join('\n')
+  const written = await writeFrozenSection(
+    {
+      issueRef,
+      number,
+      title,
+      labels,
+      previousBody: body,
+      newBody,
+      reason,
+      frozen,
+      retryCommand: RETRY_VIBE_UPDATE,
+      sectionNoun: 'vibe record',
+      recordMarker: `${VIBE_UPDATE_MARKER_PREFIX}${k} -->`,
+      recordBody
+    },
+    io,
+    deps
+  )
+  if (!written.ok) return written
+  return {
+    ok: true,
+    written: true,
+    briefUrl: written.supersedeUrl as string,
+    recordUrl: written.url,
+    changes,
+    protectedPaths
+  }
 }
 
 // --- the plan draft --------------------------------------------------------------

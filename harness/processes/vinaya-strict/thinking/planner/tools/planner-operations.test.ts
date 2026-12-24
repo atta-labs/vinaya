@@ -52,7 +52,8 @@ import {
   publishedIssueDrift,
   publishedRecords,
   readStoredPlanReviewStatusWithDrift,
-  renderBrief
+  renderBrief,
+  updateVibeIssue
 } from './planner-operations'
 
 const reviewedOf = (text: IssueText) => ({ parts: issueReviewedPartsHash(text), scope: issueScopeHashes(text) })
@@ -755,6 +756,222 @@ describe('editDocumentation with a stubbed forge', () => {
       /supersede refused[\s\S]*Restoring Issue 7's previous body also failed[\s\S]*Documentation section/
     )
     expect(posted).toEqual([])
+  })
+})
+
+describe('vibe update with a stubbed forge', () => {
+  const A = 'apps/cli/src/lib/a.ts'
+  const B = 'apps/cli/src/commands/b.ts'
+  /** A published vibe body, as the vibe ship composes it. */
+  const vibeBody = (
+    o: {
+      project?: string
+      outcomes?: string[]
+      in?: string
+      out?: string
+      account?: string
+      files?: string[]
+      tail?: string
+    } = {}
+  ) =>
+    [
+      `**Project:** ${o.project ?? 'cli'}`,
+      '',
+      '## Objectives',
+      '',
+      ...(o.outcomes ?? ['A lib reads the config.', 'The command prints it.']).map((t, i) => `O${i + 1}. ${t}`),
+      '',
+      '## Surface',
+      '',
+      `in: ${o.in ?? 'apps/cli/src/lib'}`,
+      `out: ${o.out ?? 'node_modules'}`,
+      '',
+      `**Boundary** — ${o.account ?? 'The config is read once.'} Pinned files: ${(o.files ?? [A]).map((f) => `\`${f}\``).join(', ')}.`,
+      ...(o.tail === undefined ? [] : ['', o.tail]),
+      ''
+    ].join('\n')
+  const published = vibeBody()
+  const grown = vibeBody({
+    in: 'apps/cli/src/lib, apps/cli/src/commands',
+    files: [A, B],
+    outcomes: ['A lib reads the config.', 'The command prints it.', 'The command names a missing key.']
+  })
+  const frozenComment = { body: '<!-- vinaya:brief:v1 -->\nBrief hash: abc\nold brief', url: 'u', author: 'someone' }
+
+  function vibeDeps(over: Partial<ObjectivesDeps> & { labels?: string[]; comments?: unknown[]; body?: string } = {}) {
+    const bodies: string[] = []
+    const supersedes: unknown[] = []
+    const posted: { marker: string; body: string }[] = []
+    const labels = over.labels ?? ['vinaya/vibe']
+    const forge = stubForge({
+      fetchLabels: () => ({ labels }),
+      ghWrite: (_cmd, args) => {
+        bodies.push(readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8'))
+        return { ok: true as const, url: 'https://example.test/issues/9' }
+      }
+    })
+    const deps: ObjectivesDeps = {
+      forge,
+      requirePrincipal: () => {},
+      resolvePrincipals: () => ['someone'],
+      fetchIssue: () => ({
+        number: 9,
+        body: over.body ?? published,
+        title: 'Feat(cli): The command prints the config',
+        labels,
+        comments: (over.comments ?? [frozenComment]) as never
+      }),
+      supersede: (async (input: unknown) => {
+        supersedes.push(input)
+        return { commentUrl: 'https://example.test/brief-v2' }
+      }) as never,
+      postComment: (_kind, _ref, marker, body) => {
+        posted.push({ marker, body })
+        return 'https://example.test/record'
+      },
+      ...over
+    }
+    return { deps, bodies, supersedes, posted }
+  }
+  const input = (body: string, reason = 'the branch grew') => ({ issue: 9, body, reason })
+  const marker = '<!-- vinaya:vibe-update:v'
+
+  it('vibe update: an added folder, file and sentence give one Issue write, one superseding brief and one record', async () => {
+    const { deps, bodies, supersedes, posted } = vibeDeps()
+    const out = await updateVibeIssue(input(grown), {}, deps)
+    expect(out).toEqual({
+      ok: true,
+      written: true,
+      briefUrl: 'https://example.test/brief-v2',
+      recordUrl: 'https://example.test/record',
+      changes: {
+        addedFolders: ['apps/cli/src/commands'],
+        removedFolders: [],
+        addedFiles: [B],
+        removedFiles: [],
+        addedOutcomes: [{ id: 'O3', text: 'The command names a missing key.' }],
+        project: null
+      },
+      protectedPaths: []
+    })
+    expect(bodies).toEqual([grown])
+    expect(supersedes).toEqual([{ issue: 9, supersede: { reason: 'the branch grew' } }])
+    expect(posted).toEqual([
+      {
+        marker: `${marker}1 -->`,
+        body: [
+          'Added folders: `apps/cli/src/commands`',
+          'Removed folders: none',
+          `Added files: \`${B}\``,
+          'Removed files: none',
+          'Added outcomes:',
+          'O3. The command names a missing key.',
+          '',
+          'Reason: the branch grew'
+        ].join('\n')
+      }
+    ])
+  })
+
+  it('vibe update: numbers its record after earlier ones and records a changed Project line', async () => {
+    const earlier = { body: `${marker}1 -->\nAdded folders: none`, url: 'r1', author: 'someone' }
+    const { deps, posted } = vibeDeps({ comments: [frozenComment, earlier] })
+    const out = await updateVibeIssue(input(vibeBody({ project: 'cli, vinaya' })), {}, deps)
+    expect(out.ok && out.written).toBe(true)
+    expect(posted[0]?.marker).toBe(`${marker}2 -->`)
+    expect(posted[0]?.body).toContain('Project: **Project:** cli → **Project:** cli, vinaya')
+  })
+
+  it('vibe update: a removed folder and file are allowed and recorded', async () => {
+    const two = vibeBody({ in: 'apps/cli/src/lib, apps/cli/src/commands', files: [A, B] })
+    const { deps, posted } = vibeDeps({ body: two })
+    const out = await updateVibeIssue(input(vibeBody({ files: [A] })), {}, deps)
+    expect(out.ok && out.written && out.changes.removedFolders).toEqual(['apps/cli/src/commands'])
+    expect(posted[0]?.body).toContain(`Removed files: \`${B}\``)
+  })
+
+  it('vibe update: a body equal to the published one writes nothing and says so', async () => {
+    const { deps, bodies, supersedes, posted } = vibeDeps()
+    const out = await updateVibeIssue(input(published.replace('in: ', 'in:  ')), {}, deps)
+    expect(out.ok && !out.written && out.message).toContain('nothing was written')
+    expect([bodies, supersedes, posted]).toEqual([[], [], []])
+  })
+
+  const refused: Array<[string, string, string]> = [
+    [
+      'a reworded sentence',
+      vibeBody({ outcomes: ['A lib reads the whole config.', 'The command prints it.'] }),
+      'vibe-update-outcome-changed'
+    ],
+    ['a dropped sentence', vibeBody({ outcomes: ['A lib reads the config.'] }), 'vibe-update-outcome-changed'],
+    [
+      'a moved sentence',
+      vibeBody({ outcomes: ['The command prints it.', 'A lib reads the config.'] }),
+      'vibe-update-outcome-changed'
+    ],
+    ['a changed account', vibeBody({ account: 'The config is read twice.' }), 'vibe-update-account-changed'],
+    ['a changed out: line', vibeBody({ out: 'node_modules, dist' }), 'vibe-update-other-section'],
+    ['another section added', vibeBody({ tail: '## Test plan\n\nunit-tests-only' }), 'vibe-update-other-section']
+  ]
+  for (const [what, body, check] of refused) {
+    it(`vibe update: refuses ${what} and writes nothing`, async () => {
+      const { deps, bodies, supersedes, posted } = vibeDeps()
+      const out = await updateVibeIssue(input(body), {}, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.check).toBe(check)
+      expect([bodies, supersedes, posted]).toEqual([[], [], []])
+    })
+  }
+
+  it('vibe update: refuses a planned task, an Issue without a brief and a stranger, writing nothing', async () => {
+    const cases: Array<[Parameters<typeof vibeDeps>[0], string]> = [
+      [{ labels: ['vinaya/vibe', 'vinaya/tranche:demo'] }, 'vibe-update-not-vibe'],
+      [{ labels: ['vinaya/tranche:demo'] }, 'vibe-update-not-vibe'],
+      [{ comments: [] }, 'vibe-update-not-frozen'],
+      [{ requirePrincipal: () => refuse([finding('principal-only')]) }, 'principal-only']
+    ]
+    for (const [over, check] of cases) {
+      const { deps, bodies, supersedes, posted } = vibeDeps(over)
+      const out = await updateVibeIssue(input(grown), {}, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.check).toBe(check)
+      expect([bodies, supersedes, posted]).toEqual([[], [], []])
+    }
+  })
+
+  it('vibe update: refuses an empty or two-line reason before any read', async () => {
+    for (const reason of [' ', 'one\ntwo']) {
+      const { deps, bodies } = vibeDeps({
+        fetchIssue: () => {
+          throw new Error('unreachable')
+        }
+      })
+      const out = await updateVibeIssue(input(grown, reason), {}, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.check).toBe('forge-args')
+      expect(bodies).toEqual([])
+    }
+  })
+
+  it('vibe update: a failed brief puts the published text back and posts no record', async () => {
+    const { deps, bodies, posted } = vibeDeps({
+      supersede: (async () => {
+        throw new Error('supersede refused')
+      }) as never
+    })
+    await expect(updateVibeIssue(input(grown), {}, deps)).rejects.toThrow('supersede refused')
+    expect(bodies).toEqual([grown, published])
+    expect(posted).toEqual([])
+  })
+
+  it('vibe update: names each protected administrative path the new Surface newly covers', async () => {
+    const { deps } = vibeDeps()
+    const out = await updateVibeIssue(
+      input(vibeBody({ in: 'apps/cli/src/lib, .github/workflows', files: [A, '.github/workflows/ci.yml'] })),
+      {},
+      deps
+    )
+    expect(out.ok && out.written && out.protectedPaths).toEqual(['.github/', '.github/workflows/ci.yml'])
   })
 })
 

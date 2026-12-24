@@ -1321,11 +1321,13 @@ export function checkIssueBriefSections(
 ): IssueSectionResult {
   if (options.light === true) {
     // A light vibe record carries its Surface and one to three objectives; Parts, Test plan, Stop conditions and Documentation are not asked of it.
+    // The limit of three holds while the record has no Issue number yet: an update of a published record may
+    // add outcome sentences past it.
     const lightErrors: string[] = []
     const lightSurface = parseIssueSurface(body)
     if (!lightSurface.ok) lightErrors.push(...lightSurface.errors.map((e) => `issue-validation Surface: ${e}`))
     const lightObjectives = objectivesOf(body)
-    if (lightObjectives.ok && lightObjectives.objectives.length > MAX_LIGHT_OBJECTIVES) {
+    if (issueNumber === null && lightObjectives.ok && lightObjectives.objectives.length > MAX_LIGHT_OBJECTIVES) {
       lightErrors.push(
         `issue-validation objectives: a light vibe Issue carries one to ${MAX_LIGHT_OBJECTIVES} objectives, found ${lightObjectives.objectives.length}.`
       )
@@ -3363,6 +3365,22 @@ export function checkSchemaAndConfigSplit(body: string, schemaFiles: readonly st
  * needs the same list to resolve each file's importers from the tree, and two
  * parsers for "what did the Boundary pin" would drift.
  */
+/**
+ * The Boundary's account: its prose without the field's label and before its
+ * `Pinned files:` and `Out:` clauses, with each run of whitespace folded to
+ * one space. Read with the same field reader as `boundaryPinnedFiles`, so the
+ * two split one Boundary the same way.
+ */
+export function boundaryAccount(body: string): string {
+  const boundary = rationaleFieldText(PATH_TEXT(body), 'Boundary').replace(
+    /^\s*(?:\*\*Boundary\*\*|#{1,4}\s+Boundary)\s*[—–:-]?\s*/i,
+    ''
+  )
+  const starts = [boundary.search(/\bPinned files\s*:/i), boundary.search(/\bOut\s*:/i)].filter((i) => i !== -1)
+  const prose = starts.length === 0 ? boundary : boundary.slice(0, Math.min(...starts))
+  return prose.replace(/\s+/g, ' ').trim()
+}
+
 export function boundaryPinnedFiles(body: string): string[] {
   const boundary = rationaleFieldText(PATH_TEXT(body), 'Boundary')
   const excluded = new Set(namedPathsIn(boundaryOutText(body)))
