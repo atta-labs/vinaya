@@ -50,6 +50,11 @@ export async function runVibeShip(input: { agent: 'claude' | 'codex' } | { appro
   const { runVibeShip } = await import('../loops/dev-review/run-control/vibe-ship.js')
   return runVibeShip(input)
 }
+export async function runVibeCheck(input: { cwd: string; committed: boolean }) {
+  const { formatVibeCheck, runVibeCheck: run } = await import('./vibe-check.js')
+  const report = await run(input)
+  return { ok: report.ok, text: formatVibeCheck(report) }
+}
 export async function runCouncil(subcommand: string, args: string[]) {
   const { runCouncilLive } = await import('./council-command.js')
   return runCouncilLive(subcommand, args)

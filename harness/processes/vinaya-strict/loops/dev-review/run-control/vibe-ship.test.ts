@@ -7,6 +7,7 @@ import type { PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
 import { checkBareDigits } from '@harness/workflow/tools/body-bare-digits-logic.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { validateIssueContent } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import { LIVE_VIBE_CHECK, runVibeCheck, type VibeCheckDeps } from '@harness/workflow/integration/vibe-check.js'
 import {
   composeVibeBody,
   liveMarkCommand,
@@ -94,6 +95,8 @@ type World = {
   scanReads: string[]
   sleeps: number[]
   reviews: string[]
+  /** The commit each vibe check judged, and the files its registered checks read there. */
+  checkRuns: { commit: string; files: string[] }[]
 }
 
 /**
@@ -139,6 +142,25 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
   const scanReads: string[] = []
   const sleeps: number[] = []
   const reviews: string[] = []
+  const checkRuns: { commit: string; files: string[] }[] = []
+  // The real vibe check on a throwaway checkout, whose registered checks refuse any tracked file that says CHECK_ERROR.
+  const checkDeps: VibeCheckDeps = {
+    ...LIVE_VIBE_CHECK,
+    checkProgram: () => 'check.ts',
+    run: async (_command, _args, cwd) => {
+      const files = git(cwd, 'ls-files').split('\n').filter(Boolean)
+      checkRuns.push({ commit: git(cwd, 'rev-parse', 'HEAD'), files })
+      const bad = files.filter((file) => readFileSync(join(cwd, file), 'utf8').includes('CHECK_ERROR'))
+      const checks = [
+        {
+          name: 'ui-rules',
+          status: bad.length > 0 ? 'fail' : 'pass',
+          errors: bad.map((file) => ({ severity: 'error', message: `${file} breaks a UI rule` }))
+        }
+      ]
+      return { status: bad.length > 0 ? 1 : 0, stdout: JSON.stringify({ schema: 1, data: { checks } }), stderr: '' }
+    }
+  }
   const draftOf = (name: string): PlanDraft =>
     ({
       schemaVersion: 1,
@@ -245,6 +267,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
         ? { kind: 'refused', message: opts.reviewRefusal }
         : { kind: 'posted', message: 'Both verdicts posted.' }
     },
+    vibeCheck: (cwd) => runVibeCheck({ cwd, committed: true }, checkDeps),
     out: () => {}
   }
   return {
@@ -261,7 +284,8 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
     scanQueue,
     scanReads,
     sleeps,
-    reviews
+    reviews,
+    checkRuns
   }
 }
 
@@ -568,6 +592,38 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
         trackedFiles: changed
       }).filter((e) => e.severity !== 'warning')
       expect(errors).toEqual([])
+    })
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`on ${agent}, a commit whose checks fail stops the ship with every finding before any Planner starts`, async () => {
+      const w = world()
+      writeFileSync(join(w.work, 'src', 'broken.ts'), 'CHECK_ERROR\n')
+      writeFileSync(join(w.work, 'apps', 'cli', 'broken.ts'), 'CHECK_ERROR\n')
+      git(w.work, 'add', '.')
+      git(w.work, 'commit', '-m', 'broken')
+      const result = await runVibeShip({ agent }, w.deps)
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain('no Planner started')
+      expect(result.message).toContain('ui-rules: apps/cli/broken.ts breaks a UI rule')
+      expect(result.message).toContain('ui-rules: src/broken.ts breaks a UI rule')
+      expect(result.message).toContain('No test ran: the tests run in CI.')
+      expect(w.calls).toEqual([])
+      expect(w.toolsCalled).toEqual([])
+      expect(existsSync(w.runtime)).toBe(false)
+    })
+
+    it(`on ${agent}, an uncommitted trial file beside the commit changes nothing in the answer`, async () => {
+      const w = world()
+      writeFileSync(join(w.work, 'src', 'trial.ts'), 'CHECK_ERROR\n')
+      const head = git(w.work, 'rev-parse', 'HEAD')
+      const result = await runVibeShip({ agent }, w.deps)
+      expect(result.kind, result.message).toBe('stopped')
+      expect(w.calls).toEqual([`dispatch planner ${agent} withheld=plan_approve,plan_publish`])
+      expect(w.checkRuns).toHaveLength(1)
+      expect(w.checkRuns[0]?.commit).toBe(head)
+      expect(w.checkRuns[0]?.files).not.toContain('src/trial.ts')
+      expect(existsSync(join(w.work, 'src', 'trial.ts'))).toBe(true)
     })
   }
 
