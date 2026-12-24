@@ -19,6 +19,11 @@ export type FolderSourceOptions = {
   home?: string
   /** Runs after the folder is listed and before any file is opened; a test's way to let a writer move in between. */
   afterListing?: () => void | Promise<void>
+  /**
+   * Runs after each file the first pass reads and before the next is opened, never in the second look; a test's way to
+   * let a writer move between two files.
+   */
+  afterFile?: (file: string) => void | Promise<void>
   /** The caller already resolved the folder and expects it to remain at this path. */
   canonicalFolder?: boolean
 }
@@ -97,6 +102,39 @@ function writePosition(places: Map<string, Places>): string {
 
 type Segment = { writer: string; index: number; signal: Signal; file: string }
 
+/** The problem that names the indices from `expected` up to the one before `index`, whose files are not in the folder. */
+function filesMissing(writer: string, expected: number, index: number): SourceProblem {
+  return {
+    kind: 'file_missing',
+    writerId: writer,
+    place: `writer ${writer} files ${expected}${index - 1 > expected ? `–${index - 1}` : ''}`,
+    detail: `the files of writer ${writer} numbered before ${index} are gone from the folder`
+  }
+}
+
+/** The problem that names a half-written line the writer never finished, at its place. */
+function lineAbandoned(writer: string, place: string): SourceProblem {
+  return {
+    kind: 'unreadable_line',
+    writerId: writer,
+    place,
+    detail: 'a last line was left half-written and the writer continued in a later file'
+  }
+}
+
+/** The highest index a writer's places have reached, `-1` when they hold none. */
+function highestIndex(entry: Places): number {
+  return Math.max(-1, ...SIGNALS.map((signal) => entry[signal]?.[0] ?? -1))
+}
+
+function parsedLine(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
 async function bytesFrom(path: string, offset: number): Promise<{ bytes: Buffer; size: number }> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
@@ -140,6 +178,14 @@ async function bytesFrom(path: string, offset: number): Promise<{ bytes: Buffer;
  * signal the line is abandoned and reported. A numbered file that is missing
  * is reported. A position saved with one place per writer, as the earlier
  * source saved it, is read as that place for both signals.
+ *
+ * The files are read one after another while the writer goes on, so the pass
+ * can hand a record and miss an earlier one, saved meanwhile in a file it had
+ * already passed or did not list. A writer numbers and saves each record in
+ * one step, so by then every lower number is on disk. Each read therefore
+ * takes a second look: it lists the folder again, reads on from the places
+ * just reached, and takes only the lines numbered below the highest number
+ * the pass handed for that writer. Every other line waits for the next read.
  */
 export function createFolderSource(options: FolderSourceOptions): RecordSource {
   const name = options.name ?? `local copy of ${options.runId}`
@@ -168,6 +214,65 @@ export function createFolderSource(options: FolderSourceOptions): RecordSource {
     return byWriter
   }
 
+  /**
+   * The second look at one writer's files: hands the lines numbered below `limit` that the pass did not see. A place
+   * moves, and what it moves past is reported, only when a line is taken; everything else is left to the next read.
+   */
+  async function lookAgain(
+    folder: string,
+    list: Segment[],
+    entry: Places,
+    limit: number,
+    records: OtelRecord[],
+    problems: SourceProblem[]
+  ): Promise<void> {
+    // A signal stops at the first line not taken: a later file of it would move its place past that line.
+    const stopped = new Set<Signal>()
+    // The half-written last lines of files a signal's place has not moved past yet.
+    const halves = new Map<Signal, SourceProblem[]>()
+    for (const segment of list) {
+      const { writer, signal, index, file } = segment
+      const place = entry[signal]
+      if (stopped.has(signal) || (place !== undefined && index < place[0])) continue
+      const offset = place !== undefined && index === place[0] ? place[1] : 0
+      let bytes: Buffer
+      try {
+        bytes = (await bytesFrom(join(folder, file), offset)).bytes
+      } catch {
+        stopped.add(signal)
+        continue
+      }
+      let start = 0
+      for (;;) {
+        const end = bytes.indexOf(NEWLINE, start)
+        if (end === -1) break
+        // Judged by its parsed document: the line reader would remember an earlier-format line that is then left.
+        const found = lines.readDocument(parsedLine(bytes.subarray(start, end).toString('utf8'))) ?? []
+        const below = found.every(({ writerId, seq }) => writerId === writer && seq !== null && seq < limit)
+        if (found.length === 0 || !below) {
+          stopped.add(signal)
+          break
+        }
+        records.push(...found)
+        start = end + 1
+      }
+      if (start > 0) {
+        let expected = highestIndex(entry) + 1
+        for (const listed of list) {
+          if (listed.index < expected || listed.index > index) continue
+          if (listed.index > expected) problems.push(filesMissing(writer, expected, listed.index))
+          expected = listed.index + 1
+        }
+        problems.push(...(halves.get(signal) ?? []))
+        halves.delete(signal)
+        entry[signal] = [index, offset + start]
+      }
+      if (start < bytes.length && !stopped.has(signal)) {
+        halves.set(signal, [...(halves.get(signal) ?? []), lineAbandoned(writer, `${file}@${offset + start}`)])
+      }
+    }
+  }
+
   return {
     name,
     foreign: options.foreign ?? false,
@@ -180,6 +285,8 @@ export function createFolderSource(options: FolderSourceOptions): RecordSource {
         : await realpath(options.folder).catch(() => options.folder)
       const byWriter = await segments()
       await options.afterListing?.()
+      // The highest number this pass handed for each writer, by the numbers the writer itself gave.
+      const limits = new Map<string, number>()
 
       for (const writer of [...byWriter.keys()].sort()) {
         const list = byWriter.get(writer) as Segment[]
@@ -189,7 +296,7 @@ export function createFolderSource(options: FolderSourceOptions): RecordSource {
         const entry: Places = { ...places.get(writer) }
         places.set(writer, entry)
         // Every index up to the highest place was seen in an earlier read; only files numbered after it are new.
-        const high = Math.max(-1, ...SIGNALS.map((signal) => entry[signal]?.[0] ?? -1))
+        const high = highestIndex(entry)
         let expected = high + 1
         for (const segment of list) {
           const place = entry[segment.signal]
@@ -197,12 +304,7 @@ export function createFolderSource(options: FolderSourceOptions): RecordSource {
           const current = place !== undefined && segment.index === place[0]
           if (segment.index > high) {
             if (segment.index > expected) {
-              problems.push({
-                kind: 'file_missing',
-                writerId: writer,
-                place: `writer ${writer} files ${expected}${segment.index - 1 > expected ? `–${segment.index - 1}` : ''}`,
-                detail: `the files of writer ${writer} numbered before ${segment.index} are gone from the folder`
-              })
+              problems.push(filesMissing(writer, expected, segment.index))
             }
             expected = segment.index + 1
           }
@@ -232,6 +334,9 @@ export function createFolderSource(options: FolderSourceOptions): RecordSource {
             if (text !== '') {
               const result = lines.readLine(text)
               records.push(...result.records)
+              for (const { writerId, seq } of result.records) {
+                if (writerId === writer && seq !== null) limits.set(writer, Math.max(seq, limits.get(writer) ?? seq))
+              }
               if (result.problem !== null) {
                 problems.push({
                   kind: 'unreadable_line',
@@ -246,15 +351,19 @@ export function createFolderSource(options: FolderSourceOptions): RecordSource {
           }
           if (start < bytes.length && segment.index !== lastOf.get(segment.signal)) {
             // The writer finished this file with a half-written line and went on in a later file of the same signal.
-            problems.push({
-              kind: 'unreadable_line',
-              writerId: writer,
-              place: `${segment.file}@${offset + start}`,
-              detail: 'a last line was left half-written and the writer continued in a later file'
-            })
+            problems.push(lineAbandoned(writer, `${segment.file}@${offset + start}`))
             consumed = bytes.length
           }
           entry[segment.signal] = [segment.index, offset + consumed]
+          await options.afterFile?.(segment.file)
+        }
+      }
+
+      if (limits.size > 0) {
+        const listedAgain = await segments()
+        for (const [writer, limit] of limits) {
+          const list = listedAgain.get(writer) ?? []
+          await lookAgain(folder, list, places.get(writer) as Places, limit, records, problems)
         }
       }
       return { records, problems, position: writePosition(places) }

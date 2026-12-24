@@ -64,6 +64,201 @@ function snapshot(path: string): Record<string, string> {
   )
 }
 
+/** A hook that lets the writer move once, at the first moment the source offers. */
+function once(move: () => void): () => void {
+  let moved = false
+  return () => {
+    if (moved) return
+    moved = true
+    move()
+  }
+}
+
+test('a span file created after the listing is read in the same read as the later event, with no gap', async () => {
+  const path = folder()
+  writeFileSync(join(path, name('a', 0)), line('a', 1, 1))
+  const afterListing = once(() => {
+    writeFileSync(join(path, name('a', 1, 'traces')), line('a', 2, 2))
+    appendFileSync(join(path, name('a', 0)), line('a', 3, 3))
+  })
+  const reader = createReader(createFolderSource({ folder: path, runId: 'run-1', afterListing }), { patience: 1 })
+  const first = await reader.pull()
+  expect(labels(first.records)).toEqual(['a1', 'a2', 'a3'])
+  expect(first.gaps).toEqual([])
+  const second = await reader.pull()
+  expect(second.records).toEqual([])
+  expect(second.gaps).toEqual([])
+})
+
+test('an append to a file already read is read in the same read as the later record, with no gap', async () => {
+  const path = folder()
+  writeFileSync(join(path, name('a', 0)), line('a', 1, 1))
+  writeFileSync(join(path, name('a', 1, 'traces')), '')
+  const afterFile = once(() => {
+    appendFileSync(join(path, name('a', 0)), line('a', 2, 2))
+    appendFileSync(join(path, name('a', 1, 'traces')), line('a', 3, 3))
+  })
+  const reader = createReader(createFolderSource({ folder: path, runId: 'run-1', afterFile }), { patience: 1 })
+  const first = await reader.pull()
+  expect(labels(first.records)).toEqual(['a1', 'a2', 'a3'])
+  expect(first.gaps).toEqual([])
+  const second = await reader.pull()
+  expect(second.records).toEqual([])
+  expect(second.gaps).toEqual([])
+})
+
+test('a record that is in no file still gives its gap in the first read at a patience of 1', async () => {
+  const path = folder()
+  writeFileSync(join(path, name('a', 0)), line('a', 1, 1))
+  writeFileSync(join(path, name('a', 1, 'traces')), line('a', 3, 3))
+  const reader = createReader(createFolderSource({ folder: path, runId: 'run-1' }), { patience: 1 })
+  const first = await reader.pull()
+  expect(labels(first.records)).toEqual(['a1', 'a3'])
+  expect(first.gaps.map(({ kind, place }) => [kind, place])).toEqual([['sequence', 'writer a sequence 2']])
+  expect((await reader.pull()).gaps).toEqual([])
+})
+
+test('a line numbered above what the first pass handed is left, and handed once by the next read or a new reader', async () => {
+  const path = folder()
+  writeFileSync(join(path, name('a', 0)), line('a', 1, 1))
+  writeFileSync(join(path, name('a', 1, 'traces')), line('a', 2, 2))
+  let files = 0
+  const afterFile = () => {
+    files += 1
+    // Between the two files: number 3 in the one already read, number 4 in the one still ahead.
+    if (files === 1) {
+      appendFileSync(join(path, name('a', 0)), line('a', 3, 3))
+      appendFileSync(join(path, name('a', 1, 'traces')), line('a', 4, 4))
+    }
+    // After both: number 5 in the first, and in a later file of it number 6, both above the 4 already handed.
+    if (files === 2) {
+      appendFileSync(join(path, name('a', 0)), line('a', 5, 5))
+      writeFileSync(join(path, name('a', 2)), line('a', 6, 6))
+    }
+  }
+  const reader = createReader(createFolderSource({ folder: path, runId: 'run-1', afterFile }), { patience: 1 })
+  const first = await reader.pull()
+  expect(labels(first.records)).toEqual(['a1', 'a2', 'a3', 'a4'])
+  expect(first.gaps).toEqual([])
+  const resumed = createReader(createFolderSource({ folder: path, runId: 'run-1' }), {
+    position: first.position as string,
+    patience: 1
+  })
+  for (const next of [reader, resumed]) {
+    const update = await next.pull()
+    expect(labels(update.records)).toEqual(['a5', 'a6'])
+    expect(update.gaps).toEqual([])
+    expect((await next.pull()).records).toEqual([])
+  }
+})
+
+test('the second look reports the half line and the missing file its place moves past, each once', async () => {
+  const path = folder()
+  const half = line('a', 9, 9).slice(0, 30)
+  writeFileSync(join(path, name('a', 0, 'traces')), line('a', 1, 1) + half)
+  writeFileSync(join(path, name('a', 1)), '')
+  const afterFile = once(() => {
+    // The writer goes on in a later span file, one index is gone, and its events file grows after it.
+    writeFileSync(join(path, name('a', 3, 'traces')), line('a', 2, 2))
+    appendFileSync(join(path, name('a', 1)), line('a', 3, 3))
+  })
+  const reader = createReader(createFolderSource({ folder: path, runId: 'run-1', afterFile }), { patience: 1 })
+  const first = await reader.pull()
+  expect(labels(first.records)).toEqual(['a1', 'a2', 'a3'])
+  expect(first.gaps.map(({ kind, place }) => [kind, place])).toEqual([
+    ['file_missing', 'writer a files 2'],
+    ['unreadable_line', `${name('a', 0, 'traces')}@${line('a', 1, 1).length}`]
+  ])
+  const second = await reader.pull()
+  expect(second.records).toEqual([])
+  expect(second.gaps).toEqual([])
+})
+
+test('a second look that takes nothing reports nothing and leaves the half line, the missing file and a bad line to the next read', async () => {
+  const path = folder()
+  writeFileSync(join(path, name('a', 0, 'traces')), line('a', 1, 1) + line('a', 9, 9).slice(0, 30))
+  writeFileSync(join(path, name('a', 1)), '')
+  const afterFile = once(() => {
+    appendFileSync(join(path, name('a', 1)), line('a', 2, 2))
+    writeFileSync(join(path, name('a', 3, 'traces')), `not json\n${line('a', 3, 3)}`)
+  })
+  const reader = createReader(createFolderSource({ folder: path, runId: 'run-1', afterFile }), { patience: 1 })
+  const first = await reader.pull()
+  expect(labels(first.records)).toEqual(['a1', 'a2'])
+  expect(first.gaps).toEqual([])
+  const second = await reader.pull()
+  expect(labels(second.records)).toEqual(['a3'])
+  expect(second.gaps.map(({ kind, place }) => [kind, place])).toEqual([
+    ['unreadable_line', `${name('a', 0, 'traces')}@${line('a', 1, 1).length}`],
+    ['file_missing', 'writer a files 2'],
+    ['unreadable_line', `${name('a', 3, 'traces')}@0`]
+  ])
+  expect((await reader.pull()).gaps).toEqual([])
+})
+
+test('a follow of a process that alternates events and spans while it reads hands every record once, in sequence', async () => {
+  const pairs = 1000
+  const runtimeDir = folder()
+  const path = join(runtimeDir, 'logs', 'unresolved')
+  const connectUrl = new URL('../src/writer/connect.ts', import.meta.url).href
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      '-e',
+      `import { connect } from ${JSON.stringify(connectUrl)};
+       const handle = connect({
+         runId: 'run-1',
+         repoRoot: ${JSON.stringify(folder())},
+         runtimeDir: ${JSON.stringify(runtimeDir)},
+         destination: {},
+         onError: (error) => console.error(error)
+       });
+       for (let i = 0; i < ${pairs}; i++) {
+         handle.run.alive();
+         handle.checks.local({ passed: true });
+         if (i % 10 === 0) await Bun.sleep(1);
+       }
+       await handle.shutdown();`
+    ],
+    { stdout: 'ignore', stderr: 'pipe' }
+  )
+  let running = true
+  const ended = child.exited.then((code) => {
+    running = false
+    return code
+  })
+  const kept = createReader(createFolderSource({ folder: path, runId: 'run-1' }), { patience: 1 })
+  const followed: (number | null)[] = []
+  const resumed: (number | null)[] = []
+  const gaps: unknown[] = []
+  let position: string | undefined
+  let reads = 0
+  for (let last = false; ; ) {
+    const update = await kept.pull()
+    followed.push(...update.records.map(({ seq }) => seq))
+    // A new reader for every read, each going on from the position the one before it saved.
+    const fresh = createReader(createFolderSource({ folder: path, runId: 'run-1' }), {
+      patience: 1,
+      ...(position === undefined ? {} : { position })
+    })
+    const next = await fresh.pull()
+    resumed.push(...next.records.map(({ seq }) => seq))
+    position = next.position
+    gaps.push(...update.gaps, ...next.gaps)
+    if (update.records.length > 0) reads += 1
+    if (last) break
+    last = !running
+  }
+  expect(await new Response(child.stderr).text()).toBe('')
+  expect(await ended).toBe(0)
+  expect(gaps).toEqual([])
+  const every = Array.from({ length: pairs * 2 }, (_, index) => index + 1)
+  expect(followed).toEqual(every)
+  expect(resumed).toEqual(every)
+  // The writer was still writing while the follow read.
+  expect(reads).toBeGreaterThan(1)
+}, 60_000)
+
 test("a run's local copy is read whole, in each writer's order, across every file of each writer", async () => {
   const path = folder()
   writeFileSync(join(path, name('a', 0)), line('a', 0, 10) + line('a', 1, 30))
