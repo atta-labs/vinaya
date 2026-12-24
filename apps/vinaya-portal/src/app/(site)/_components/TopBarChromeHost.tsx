@@ -1,39 +1,14 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { type ReactNode, useEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { usesDocsShell } from './docs-shell-route'
 import { useHeroLockupRegister } from './hero-lockup-context'
 import { isLandingRoute } from './landing-route'
 
 /**
- * The color scheme toggle, which on landing stays hidden until the lockup has docked
- * (`data-bare` is `false`). `ColorSchemeToggle` (shared, untouched) carries no data attribute,
- * but its `title` is always `Switch to light mode` / `Switch to dark mode` on both of its render
- * paths, so `[title^=Switch][title$=mode]` finds it in the desktop group and the mobile bar row.
- * The whole BUTTON is hidden, not just the titled node: the active UI library's toggle draws
- * its background as a separate `bg-accent` highlight element beside the titled node, and
- * hiding only the titled node left an empty box on screen. `invisible` also removes it from
- * hit-testing and the tab order. The menu sheet's copy is portalled outside the bar and is
- * covered in `hero-canvas/hero-core.css`.
- */
-const TOGGLE_DOCK_CLASS =
-  '[&[data-bare=true]_:is(button:has([title^=Switch][title$=mode]),[title^=Switch][title$=mode])]:invisible'
-
-/**
- * While the lockup is in its hero state (`data-bare` is `true`) it is the big "Vinaya /
- * Development harness" title in the middle of the hero, but its DOM node still lives inside this
- * fixed bar. The page scrolls in `SiteContentPad`, which is a SIBLING of the bar, not its
- * ancestor, so a wheel or touch that starts on an element inside the bar has no scrollable
- * ancestor and scrolls nothing: the hero title felt blocked under the cursor. The lockup takes no
- * pointer events while bare, so the gesture lands on the hero beneath it; once it docks it is
- * the small logo link and is clickable again.
- */
-const LOCKUP_BARE_CLASS = '[&[data-bare=true]_[data-hero-lockup]]:pointer-events-none'
-
-/**
- * The same reason applies to the bar itself: its strip (and any open nav panel) sits over the
- * content but outside the scroller, so a wheel or a touch drag that starts on it scrolled
+ * The bar's strip (and any open nav panel) sits over the content but outside the scroller
+ * (`SiteContentPad`, its sibling), so a wheel or a touch drag that starts on it scrolled
  * nothing. A wheel or a vertical drag on the bar is handed to the scroller (`[data-site-scroll]`).
  * Nothing is prevented, so clicks, taps and hover menus behave as before. Nothing is handed on while the landing's
  * intro holds the page at the top (`data-hero-hold`, VinayaHeroEmblem.tsx): `scrollBy` would move it anyway.
@@ -77,20 +52,13 @@ function useForwardScrollToPage(barRef: { current: HTMLElement | null }, pathnam
  * other route compensates with `SiteContentPad`'s `pt-14`, carried on the shell's scroll
  * container itself (see its own doc comment for how that interacts with `sticky`).
  *
- * Registers itself as the `bar` node the landing hero's `dockImmediately` writes
- * `data-bare` onto — the bare-state flag described in `hero-lockup-context.tsx`. The
- * SSR'd initial value is derived from the route, not hardcoded `'false'`; the hero docks
- * the lockup and sets `bare='false'` from its mount effect, before its first paint. No
- * other route has JS that ever changes the flag, so this is a no-op there.
+ * Registers itself as the `bar` node the landing hero writes to (`hero-lockup-context.tsx`), and finds it by
+ * `data-bare`, which says the bar has no surface of its own. No page renders it so: the landing's bar is the same bar,
+ * logo and all, from the page's own render on.
  *
- * The bar's nav and menu button are visible from the first render, over the transparent bare
- * bar. Only the color scheme toggle follows `data-bare` (`TOGGLE_DOCK_CLASS`), so on
- * landing it is SSR'd hidden and appear in the same frame the lockup docks; elsewhere `data-bare` is
- * `'false'` and they are visible from first paint.
- *
- * The SSR'd `data-bare` hangs on `isLandingRoute`, not a bare `pathname === '/'`: a background
- * regeneration of the prerendered landing page can render it under Next's internal
- * `/index` name, and a `'/'`-only test caches that HTML with the toggle visible.
+ * On a first load of the landing the bar fades in with the hero's words, right behind the stars: `data-bar-enters`, in
+ * the page's own render, is all that asks for it (hero-canvas/hero-core.css). It is only ever there on that load: gone
+ * once another page is visited, and not back on a return, so the bar never fades again as the visitor moves about.
  *
  * Renders nothing on a docs-shell route (`usesDocsShell`): there the bar lives inside the
  * docs body, scoped to its width and without the logo, because the wordmark sits at the
@@ -101,8 +69,10 @@ export function TopBarChromeHost({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? ''
   const barRef = useRef<HTMLDivElement | null>(null)
   useForwardScrollToPage(barRef, pathname)
-  if (usesDocsShell(pathname)) return null
   const isLanding = isLandingRoute(pathname)
+  const [enters, setEnters] = useState(isLanding)
+  if (enters && !isLanding) setEnters(false)
+  if (usesDocsShell(pathname)) return null
 
   return (
     <div
@@ -110,8 +80,9 @@ export function TopBarChromeHost({ children }: { children: ReactNode }) {
         barRef.current = el
         setNode('bar', el)
       }}
-      data-bare={isLanding ? 'true' : 'false'}
-      className={`fixed inset-x-0 top-0 z-30 ${TOGGLE_DOCK_CLASS} ${LOCKUP_BARE_CLASS}`}
+      data-bare='false'
+      data-bar-enters={enters ? '' : undefined}
+      className='fixed inset-x-0 top-0 z-30'
     >
       {children}
     </div>

@@ -1,8 +1,5 @@
 {
   "baseline": {
-    "apps/vinaya-portal/src/app/(site)/_components/HeroLockup.tsx": {
-      "arbitrary spacing": 1
-    },
     "apps/vinaya-portal/src/app/(site)/_components/hero-canvas/SkyPage.tsx": {
       "arbitrary spacing": 1
     },
