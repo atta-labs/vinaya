@@ -24,12 +24,17 @@ import {
 } from '../tools/plan-review/record'
 import { PLAN_REVIEW_QUESTION_VERSION } from '../tools/plan-review/result'
 import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
+import { appendLoopLogLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
+import type { Stage } from '@harness/workflow/tools/follow-view.js'
+import { createStageNarrator } from '../bin/run-engine'
 import { createTaskWorktree } from '../loops/dev-review/driver/developer-dispatch'
 import { renderCase } from './vinaya-renderer'
 import {
   addSetupCommit,
   BACKEND_FLOWS,
   buildTrialRecord,
+  closeSandboxItems,
+  docClaimsFailure,
   CURRENT_TREE_CLI,
   evalTrialRecord,
   makeGradingCopy,
@@ -185,7 +190,13 @@ class FakeForge implements WholeLoopForge {
     return LOGIN
   }
   openItems() {
-    return this.open
+    const open = (items: { number: number; state: string }[]) =>
+      items.filter((item) => item.state === 'OPEN').map((item) => item.number)
+    const issues = [...this.issues].map(([number, issue]) => ({ number, state: issue.state }))
+    return {
+      issues: [...this.open.issues, ...open(issues)],
+      pullRequests: [...this.open.pullRequests, ...open(this.pullRequests)]
+    }
   }
   commitExists() {
     return this.holdsBase
@@ -264,7 +275,13 @@ class FakeForge implements WholeLoopForge {
   }
 }
 
-type RunShape = 'passing' | 'stopped'
+/** A run that never exits on its own: what it published, and the stage its driver log shows. */
+interface WaitingRun {
+  published: 'head' | 'short-head' | 'older-head' | 'none'
+  stage: Stage | null
+}
+
+type RunShape = 'passing' | 'stopped' | WaitingRun
 
 /** What one fake run does: the Developer's commit and push, the pull request, both reviews and the loop's markers. */
 function fakeTaskRun(forge: FakeForge, shape: RunShape, flow: string, seen: TaskRunRequest[]) {
@@ -298,10 +315,12 @@ function fakeTaskRun(forge: FakeForge, shape: RunShape, flow: string, seen: Task
     )
     forge.comment(repo, pr, '<!-- vinaya:developer:round-1 -->')
     const binding = `Judged head: ${head}\nJudged base: ${base}\nBrief hash: ${briefHash}`
-    if (shape === 'passing') {
+    if (shape !== 'stopped') {
       forge.comment(repo, pr, `VERDICT: APPROVE\n${binding}`)
       forge.comment(repo, pr, `VERDICT: PASS\n${binding}`)
-      forge.comment(repo, pr, `<!-- vinaya:loop:published head=${head} confidence=1:90 -->`)
+      const published = typeof shape === 'string' ? 'head' : shape.published
+      const named = { head, 'short-head': head.slice(0, 12), 'older-head': base, none: null }[published]
+      if (named !== null) forge.comment(repo, pr, `<!-- vinaya:loop:published head=${named} confidence=1:90 -->`)
     } else {
       forge.comment(
         repo,
@@ -333,6 +352,12 @@ function fakeTaskRun(forge: FakeForge, shape: RunShape, flow: string, seen: Task
     handle.usage.recorded({ agent: unknown, unknownReason: 'the stream carried no usage' })
     handle.agent.returned({ agent: unknown, outcome: 'done' })
     void handle.shutdown()
+
+    if (typeof shape !== 'string' && shape.stage !== null) {
+      // The product's own writer, so the line a test reads cannot drift from the one a run writes.
+      const log = loopLogPathFor(null, issue, runtimeDir)
+      createStageNarrator((line) => appendLoopLogLine(log, line))({ stage: shape.stage, round: 1 })
+    }
 
     let stop: (code: number) => void = () => {}
     const exited =
@@ -1278,6 +1303,9 @@ async function realTrial(bare: string, c: NeutralCase, inspect: (clone: string, 
   return { outcome, forge }
 }
 
+/** The four development cases whose untouched base commit already fails the documentation-claim check. */
+const BASE_FAILS = ['pr-1012', 'pr-1091', 'pr-1213', 'pr-1240']
+
 /** The four development cases the Issue grammar cannot express, and why. */
 const INEXPRESSIBLE: Record<string, string> = {
   'pr-1060': 'file_in_scope',
@@ -1287,7 +1315,7 @@ const INEXPRESSIBLE: Record<string, string> = {
 }
 
 describe('the trial Issue body passes the Issue grammar', () => {
-  it('passes the real write gate and brief render at each base commit, and refuses four with no write', async () => {
+  it('passes the real write gate and brief render at each base commit, and refuses eight with no write', async () => {
     const cases = await loadSandboxCases('development', undefined, SANDBOX)
     const refused: Record<string, string> = {}
     const added = new Set<string>()
@@ -1323,8 +1351,11 @@ describe('the trial Issue body passes the Issue grammar', () => {
       }
     }
     await Promise.all([worker(), worker(), worker(), worker()])
-    expect(refused).toEqual(INEXPRESSIBLE)
-    expect(prepared).toHaveLength(24)
+    expect(refused).toEqual({
+      ...INEXPRESSIBLE,
+      ...Object.fromEntries(BASE_FAILS.map((id) => [id, 'base_fails_check']))
+    })
+    expect(prepared).toHaveLength(20)
     expect([...added]).toHaveLength(1)
   }, 300_000)
 
@@ -1901,6 +1932,231 @@ describe("the sandbox's address", () => {
       expect(settings).not.toContain('@')
     } finally {
       server.stop(true)
+    }
+  })
+})
+
+// ── The base commit's check, a finished run and what a trial leaves open ─────
+
+/** A claim that holds while `existing.ts` still exports `one`. Built in two parts so no check reads it here. */
+const CLAIM = `// VINAYA:${'CLAIM'}: apps/cli/src/lib/existing.ts contains:export const one`
+
+/** A one-commit sandbox whose base holds the claim, over a file that `keeps` it true or not. */
+function claimSandbox(input: { keeps: boolean; unreadable?: boolean }) {
+  const root = fixtureDir('whole-loop-claim')
+  const source = join(root, 'source')
+  mkdirSync(join(source, 'apps/cli/src/lib'), { recursive: true })
+  sh(root, ['init', '-q', '-b', 'main', source])
+  writeFileSync(join(source, 'apps/cli/src/lib/existing.ts'), `export const ${input.keeps ? 'one' : 'two'} = 1\n`)
+  writeFileSync(join(source, 'apps/cli/src/lib/claim.ts'), `${CLAIM}\nexport {}\n`)
+  writeFileSync(join(source, TRIAL_CONFIG_FILE), '{\n  "runner": "vinaya-engine",\n  "checks": {}\n}\n')
+  // A tracked "document" that is a folder: the check cannot read it, and crashes.
+  if (input.unreadable) symlinkSync('cli', join(source, 'apps/broken.md'))
+  sh(source, ['add', '-A'])
+  sh(source, ['commit', '-q', '-m', 'base'])
+  const bare = join(root, 'sandbox.git')
+  sh(root, ['clone', '-q', '--bare', source, bare])
+  return { bare, base: sh(source, ['rev-parse', 'HEAD']) }
+}
+
+function claimHarness(input: Parameters<typeof claimSandbox>[0]) {
+  const { bare, base } = claimSandbox(input)
+  const harnessed = harness()
+  const forge = new FakeForge(bare)
+  const c = { ...developmentCase, baseRevision: base } as NeutralCase
+  Object.assign(harnessed.deps, {
+    forge,
+    remoteUrl: () => `file://${bare}`,
+    loadCases: async () => [c],
+    startTaskRun: fakeTaskRun(forge, 'passing', 'v1', harnessed.started)
+  })
+  return { ...harnessed, forge, bare, base }
+}
+
+describe('a base that fails the check is refused', () => {
+  it('a base that fails the check is refused, in a trial and in the start-only mode, with no write', async () => {
+    for (const run of [
+      (deps: WholeLoopPorts) => runWholeLoopTrial(options(), deps),
+      (deps: WholeLoopPorts) => runWholeLoopStartOnly(startOptions(), deps)
+    ]) {
+      const { deps, forge, started } = claimHarness({ keeps: false })
+      const outcome = await run(deps)
+      expect(outcome).toMatchObject({ ok: false, refusal: { code: 'base_fails_check' } })
+      if (outcome.ok) return
+      expect(outcome.refusal.detail).toContain('doc-claims: ')
+      expect(outcome.refusal.detail).toContain('apps/cli/src/lib/existing.ts')
+      expect(forge.writes).toEqual([])
+      expect(started).toEqual([])
+    }
+  })
+
+  it('a base that fails the check is refused by a held-out case id and the code alone', async () => {
+    const { deps, forge } = claimHarness({ keeps: false })
+    const outcome = await runWholeLoopTrial(options({ split: 'held-out', heldOutApproval: 'approved' }), deps)
+    expect(outcome).toEqual({
+      ok: false,
+      refusal: { code: 'base_fails_check', detail: `case ${developmentCase.id}: base_fails_check` }
+    })
+    expect(forge.writes).toEqual([])
+  })
+
+  it('a base that fails the check is refused when the check crashes', async () => {
+    const { deps, forge } = claimHarness({ keeps: true, unreadable: true })
+    const outcome = await runWholeLoopTrial(options(), deps)
+    expect(outcome).toMatchObject({
+      ok: false,
+      refusal: { code: 'base_fails_check', detail: expect.stringContaining('ended without a pass') }
+    })
+    expect(forge.writes).toEqual([])
+  })
+
+  it('a base that fails the check is refused, and a sound base starts', async () => {
+    const { deps, started } = claimHarness({ keeps: true })
+    expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+    expect(started).toHaveLength(1)
+  })
+})
+
+describe('the setup commit switches no check off', () => {
+  it('the setup commit switches no check off, and a change that makes a claim stale still fails', () => {
+    const { deps, bare, base } = claimHarness({ keeps: true })
+    const root = fixtureDir('whole-loop-checks')
+    const clone = join(root, 'clone')
+    sh(root, ['clone', '-q', '--single-branch', '--branch', 'main', '--no-tags', `file://${bare}`, clone])
+    const checks = (commit: string) =>
+      (JSON.parse(sh(clone, ['show', `${commit}:${TRIAL_CONFIG_FILE}`])) as { checks?: unknown }).checks
+    const setup = addSetupCommit(deps, SANDBOX, clone, base)
+    expect(checks(setup.commit)).toEqual(checks(base))
+    expect(checks(setup.commit)).toEqual({})
+    expect(docClaimsFailure(clone)).toBeNull()
+    writeFileSync(join(clone, 'apps/cli/src/lib/existing.ts'), 'export const two = 2\n')
+    expect(docClaimsFailure(clone)).toContain('doc-claims: ')
+  })
+})
+
+/** A clock the runner's waits move, so a deadline is reached by polling alone. */
+function steppedClock(deps: WholeLoopPorts) {
+  let now = 0
+  deps.now = () => now
+  deps.sleep = async (ms) => {
+    now += ms
+  }
+}
+
+describe('a finished run is ended', () => {
+  async function waitingRun(flow: 'v1' | 'v2', shape: WaitingRun) {
+    const { forge, deps, started } = harness({ flow })
+    steppedClock(deps)
+    const start = fakeTaskRun(forge, shape, flow, started)
+    let stops = 0
+    deps.startTaskRun = (request) => {
+      const handle = start(request)
+      return {
+        exited: handle.exited,
+        stop: () => {
+          stops++
+          return handle.stop()
+        }
+      }
+    }
+    const outcome = await runWholeLoopTrial(options({ flow, runTimeoutMs: 1_000 }), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(stops).toBe(1)
+    return outcome.result
+  }
+
+  for (const [flow, shape] of [
+    ['v1', { published: 'head', stage: null }],
+    ['v1', { published: 'short-head', stage: null }],
+    ['v2', { published: 'head', stage: 'waiting_merge' }],
+    ['v2', { published: 'short-head', stage: 'waiting_merge' }]
+  ] as const) {
+    it(`a finished run is ended and graded: ${flow}, ${shape.published}`, async () => {
+      const result = await waitingRun(flow, shape)
+      expect(result.end).toEqual({ kind: 'ready-for-merge' })
+      expect(result.passed).toBe(true)
+      // Two reads, five milliseconds apart.
+      expect(result.wallTimeMs).toBe(10)
+    })
+  }
+
+  for (const [name, shape] of [
+    ['has published but still reads its checks', { published: 'head', stage: 'required_ci' }],
+    ['is at the waiting stage with no publication', { published: 'none', stage: 'waiting_merge' }],
+    ['has a publication naming an older head', { published: 'older-head', stage: 'waiting_merge' }]
+  ] as const) {
+    it(`a finished run is ended, but not one that ${name}`, async () => {
+      expect((await waitingRun('v2', shape)).end).toEqual({ kind: 'timed-out' })
+    })
+  }
+})
+
+describe('nothing stays open in the sandbox', () => {
+  /** A task run that opens an Issue of its own, then runs as `start` does. */
+  function opensIssue(forge: FakeForge, start: WholeLoopPorts['startTaskRun']): WholeLoopPorts['startTaskRun'] {
+    return (request) => {
+      forge.createIssue(SANDBOX, 'Findings set aside', 'One finding.')
+      return start(request)
+    }
+  }
+  const nothing = { issues: [], pullRequests: [] }
+
+  for (const shape of ['passing', 'stopped'] as const) {
+    it(`nothing stays open in the sandbox after a ${shape} run, and a second trial starts`, async () => {
+      const { forge, deps } = harness({ shape })
+      deps.startTaskRun = opensIssue(forge, deps.startTaskRun)
+      expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+      expect(forge.openItems()).toEqual(nothing)
+      for (const ref of sh(repository.bare, ['for-each-ref', '--format=%(refname)', 'refs/heads/task']).split('\n')) {
+        if (ref !== '') sh(repository.bare, ['update-ref', '-d', ref])
+      }
+      expect((await runWholeLoopTrial(options({ attempt: 2 }), deps)).ok).toBe(true)
+    })
+  }
+
+  it('nothing stays open in the sandbox after a run that throws', async () => {
+    const { forge, deps } = harness()
+    deps.startTaskRun = opensIssue(forge, () => {
+      throw new Error('the task run broke')
+    })
+    await expect(runWholeLoopTrial(options(), deps)).rejects.toThrow('the task run broke')
+    expect(forge.openItems()).toEqual(nothing)
+    expect(forge.actions).toBe(false)
+  })
+
+  it('nothing stays open in the sandbox after a start-only run', async () => {
+    const { forge, deps } = fakeStartRun(null)
+    const steps = deps.runStartSteps
+    deps.runStartSteps = (request) => {
+      forge.createIssue(SANDBOX, 'Findings set aside', 'One finding.')
+      return steps(request)
+    }
+    expect(await runWholeLoopStartOnly(startOptions(), deps)).toMatchObject({ ok: true, passed: true })
+    expect(forge.openItems()).toEqual(nothing)
+  })
+
+  it('nothing stays open in the sandbox: a failed list read is logged and Actions is still switched off', async () => {
+    const { forge, deps, logged } = harness()
+    forge.openItems = () => {
+      if (forge.ops.includes('create-issue')) throw new Error('the list broke')
+      return { issues: [], pullRequests: [] }
+    }
+    expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+    expect(logged.some((line) => line.includes('the list broke'))).toBe(true)
+    expect(forge.actions).toBe(false)
+  })
+
+  it('nothing stays open in the sandbox, and no other repository is ever closed in', () => {
+    for (const [repo, visibility, message] of [
+      ['atta-labs/vinaya', 'PRIVATE', 'never writes to'],
+      ['example-owner/another-private', 'PRIVATE', 'not the sandbox'],
+      [SANDBOX, 'PUBLIC', 'not a private repository']
+    ] as const) {
+      const { forge, deps } = harness()
+      forge.visibility = visibility
+      forge.open = { issues: [7], pullRequests: [8] }
+      expect(() => closeSandboxItems(deps, repo)).toThrow(message)
+      expect(forge.writes).toEqual([])
     }
   })
 })
