@@ -17,6 +17,7 @@ import {
 import { objectivesOf, objectivesVersion } from './objectives'
 import { fenceShapes } from '../../tests/fixtures/fence-shapes'
 import {
+  boundaryAccount,
   boundaryPinnedFiles,
   BRIEF_SECTIONS_SINCE_ISSUE,
   checkBlastRadiusScope,
@@ -4788,6 +4789,21 @@ out: harness/kernel
     const tooMany = checkIssueBriefSections(four, null, null, null, { light: true })
     expect(tooMany.status).toBe('fail')
     expect(tooMany.errors.join(' ')).toContain('one to 3 objectives')
+  })
+
+  it('refuses four outcome sentences without an Issue number and accepts them for a published Issue', () => {
+    const four = LIGHT.replace('O1.', 'O1. One.\nO2. Two.\nO3. Three.\nO4.')
+    const draft = checkIssueBriefSections(four, null, null, null, { light: true })
+    expect(draft.status).toBe('fail')
+    expect(draft.errors.join(' ')).toContain('found 4')
+    expect(checkIssueBriefSections(four, 3148, null, null, { light: true })).toEqual({ status: 'pass', errors: [] })
+  })
+
+  it("reads the Boundary's account apart from its pinned files", () => {
+    expect(boundaryAccount(LIGHT)).toBe('The Issue gate for one fix.')
+    expect(boundaryAccount(LIGHT.replace('Pinned files:', 'Out: `packages`. Pinned files:'))).toBe(
+      'The Issue gate for one fix.'
+    )
   })
 
   it('meets none of the skipped content findings, and the same body without the light subset is refused', () => {
