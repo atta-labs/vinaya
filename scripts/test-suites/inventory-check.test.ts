@@ -102,7 +102,7 @@ describe('the committed inventory validates against this repository', () => {
         'harness/processes/vinaya-strict/integration/test-preload.ts'
       ],
       [
-        'harness/processes/vinaya-strict/checks/no-binary-sources.test.ts',
+        'harness/processes/vinaya-strict/checks/registry-gates.test.ts',
         'process-vinaya',
         'bun',
         'harness/processes/vinaya-strict',
