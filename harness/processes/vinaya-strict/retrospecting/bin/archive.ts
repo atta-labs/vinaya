@@ -39,6 +39,7 @@ import { closeStdin, promptYesNo } from '@harness/kernel/effects/prompt.js'
 import { loadConfig, PrincipalsUnresolvedError, resolveTrustedPrincipals } from '../../integration/config/compose.js'
 import { declaredTranches, milestoneCloseDecision, type TrancheLifecycle } from '../archivist/milestone-close-hold.js'
 import { realDeps as meteringRealDeps } from '../../tools/pr-report/tokens/bin/tokens.js'
+import { runRecorder, type RunRecorder } from '@harness/kernel/log/run-recorder.js'
 
 // `rings.ring2_asyncAudits` means what it says: `true` (the default — an
 // absent key resolves the same way) RUNS the async audits, so the
@@ -73,6 +74,11 @@ export type ArchiveDeps = {
    * could be read.
    */
   collectLog: () => Promise<RetrospectiveLog>
+  /**
+   * The process's run recorder: the merged record is written on a handle it opens and sent by its drain. Injected so
+   * tests never write a real local copy or reach a real Log server.
+   */
+  recorder: () => Pick<RunRecorder, 'handle' | 'drain'>
 }
 
 /**
@@ -119,7 +125,8 @@ function realDeps(): ArchiveDeps {
     detectRepo: detectGitRepo,
     meteringCapability: () => resolveMeteringCapability(meteringRealDeps()),
     trancheLifecycle: async (owner, repo, slug) => (await deriveTrancheFromForge(owner, repo, slug)).lifecycle,
-    principalAllowlist: () => resolveTrustedPrincipals()
+    principalAllowlist: () => resolveTrustedPrincipals(),
+    recorder: () => runRecorder()
   }
 }
 
@@ -220,8 +227,64 @@ type PrView = {
   number: number
   headRefName: string
   body: string
-  mergedAt: string
+  mergedAt: string | null
+  mergedBy?: { login?: string } | null
   comments: { body: string; author?: { login?: string } | null }[]
+}
+
+/**
+ * The task Issue a merged pull request names, or `null` when none can be named: the Issue its body closes, or else
+ * the Issue a `task/issue-<n>` branch carries. A tranche task branch carries a tranche and a task number, never an
+ * Issue, so only its body can name one. The pull request's own number is never taken for the task. A pull request
+ * on no task branch names a task only when the Issue its body closes carries a tranche label.
+ */
+export function mergedTaskIssue(
+  ref: { tranche: string | null; taskId: string } | null,
+  closedIssue: number | null,
+  issueLabels: string[]
+): number | null {
+  if (!isEligibleForProvenance(ref, issueLabels)) return null
+  if (closedIssue !== null) return closedIssue
+  if (ref !== null && ref.tranche === null) {
+    const issue = Number(ref.taskId)
+    return Number.isInteger(issue) && issue > 0 ? issue : null
+  }
+  return null
+}
+
+/** The run id the post-merge job writes a pull request's merge on: the same for every run of the job on that merge. */
+export function mergeRunId(repository: string, pr: number): string {
+  return `vinaya-archive merge ${repository}#${pr}`
+}
+
+/**
+ * Writes one `log.change.merged` record for a task's merged pull request, on a Log handle opened for the task's work
+ * reference, stamped with the merge's own time and the login that merged it, then drains the recorder so the record
+ * is sent before the program returns: a workflow runner keeps no local copy. A recorder that is off (no Log
+ * configured), an absent token or a server that does not answer sends nothing, and no failure of the write or the
+ * drain ever reaches the caller.
+ */
+export async function recordTaskMerge(
+  merge: { repository: string; pr: number; issue: number; mergedAt: string; mergedBy: string | undefined },
+  recorder: () => Pick<RunRecorder, 'handle' | 'drain'>
+): Promise<void> {
+  try {
+    const when = Date.parse(merge.mergedAt)
+    const rec = recorder()
+    const log = rec.handle(mergeRunId(merge.repository, merge.pr), merge.repository, String(merge.issue))
+    if (log !== undefined) {
+      log.change.merged({
+        ...(Number.isFinite(when) ? { when } : {}),
+        ...(merge.mergedBy ? { by: merge.mergedBy } : {})
+      })
+      process.stdout.write(`[vinaya-archive] merge of PR #${merge.pr} recorded for Issue #${merge.issue}.\n`)
+    }
+    await rec.drain()
+  } catch (err) {
+    process.stdout.write(
+      `[vinaya-archive] merge of PR #${merge.pr} not recorded in the Log — ${err instanceof Error ? err.message : String(err)}\n`
+    )
+  }
 }
 
 function parseMergeSha(args: string[]): string | null {
@@ -284,7 +347,7 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
     '-R',
     repoFlag,
     '--json',
-    'number,headRefName,body,mergedAt,comments'
+    'number,headRefName,body,mergedAt,mergedBy,comments'
   ])
 
   // Same OR-of-two-signals eligibility as archive-task.ts: a
@@ -307,6 +370,22 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
         'labels'
       ]).labels.map((l) => l.name)
     }
+  }
+
+  // The merge is written into the Log before any skip below: a task reviewed outside a loop run and merged by a
+  // person has no other writer of its merged record, and its branch is exactly a non-tranche one.
+  const mergedIssue = pr.mergedAt ? mergedTaskIssue(ref, candidateIssue, issueLabels) : null
+  if (mergedIssue !== null && pr.mergedAt) {
+    await recordTaskMerge(
+      {
+        repository: repoFlag,
+        pr: pr.number,
+        issue: mergedIssue,
+        mergedAt: pr.mergedAt,
+        mergedBy: pr.mergedBy?.login || undefined
+      },
+      deps.recorder
+    )
   }
 
   if (!isEligibleForProvenance(ref, issueLabels)) {
@@ -342,7 +421,7 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
     number: pr.number,
     headRefName: pr.headRefName,
     body: pr.body,
-    mergedAt: pr.mergedAt,
+    mergedAt: pr.mergedAt ?? '',
     mergeSha,
     comments,
     briefCommentUrl
