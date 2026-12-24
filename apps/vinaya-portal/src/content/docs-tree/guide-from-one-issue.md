@@ -25,7 +25,7 @@ In your agent, run `/vinaya planner` and describe what you found. The Planner re
 Run the Issue through the loop with `vinaya task run --issue <n>`, or let the Operator start it.
 
 ### Merge
-When the pull request is ready, merge it. The Issue closes on merge.
+When the pull request is ready, merge it. With the [merge switch](/docs/process/executing/batches#merge) on, Vinaya does. The Issue closes on merge.
 ```
 
 ```callout-note

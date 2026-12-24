@@ -23,7 +23,7 @@ One pull request against the declared parent branch. See [Executing](/docs/proce
 Mechanical checks run on the exact head; Code and Security review it in parallel. See [Gates](/docs/process/gates).
 
 ### The controller decides
-Revise, pause, fail, cancel, exhaust, or publish the current revision as ready. The Principal merges.
+Revise, pause, fail, cancel, exhaust, or publish the current revision as ready. The Principal merges, unless the [merge switch](/docs/process/executing/batches#merge) is on.
 ```
 
 ## The six elements
@@ -37,7 +37,7 @@ Revise, pause, fail, cancel, exhaust, or publish the current revision as ready. 
 | Review | A fresh Code or Security assessment of one immutable review-input manifest, bound to the current Intent, Change and policy |
 | Decision | The controller's assessment: revise, pause, fail, cancel, exhaust, or publish as ready for the Principal to merge |
 
-The harness Run groups Vinaya's execution legs, nodes and attempts under pinned inputs. Merge is a Principal action after the process publishes the current Change as ready.
+The harness Run groups Vinaya's execution legs, nodes and attempts under pinned inputs. Merge comes after the process publishes the current Change as ready. It is a Principal action, unless the merge switch is on.
 
 ## Identities
 

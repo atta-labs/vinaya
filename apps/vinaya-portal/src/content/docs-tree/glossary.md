@@ -29,6 +29,10 @@ Parent: Reference
 
 **Execution** — Work performed by an actor against an Intent: a Developer turn, a review, a planning pass.
 
+**Factory mode** — Today, the `factoryMode` key: the merge switch. With it on, Vinaya merges an approved, green pull request with no person. Planned: factory mode will mean every factory switch is on. See [Merge](/docs/process/executing/batches#merge).
+
+**Factory switch** — The setting that decides whether a station waits for a person or goes on alone. Off by default, and read from the default branch only. It never removes a check or a review. Today only the merge switch exists; the other two are planned.
+
 **Forge** — The Git hosting platform (GitHub, here), treated as the source of truth for a task's state. No status is written anywhere else.
 
 **Frozen brief** — The brief as it was when the task was dispatched, its facts re-checked and pinned. It is never edited; a change becomes a new Intent version with a reason.
@@ -55,7 +59,7 @@ Parent: Reference
 
 **Planner** — The role that reads the code first, cuts work into tasks, and writes each as an Issue with its facts, scope and relations.
 
-**Principal** — The person accountable for what merges. Approves the plan, rules on pauses, enters hot mode and merges.
+**Principal** — The person accountable for what merges. Approves the plan, rules on pauses, enters hot mode, and merges unless the merge switch is on.
 
 **Provenance** — A durable record, left on a merged pull request, that the work was reviewed and closed out, not just merged.
 
@@ -68,6 +72,10 @@ Parent: Reference
 **Ruling** — The Principal's answer to a pause. It becomes a new Intent version, so earlier evidence and reviews go stale.
 
 **Run** — One task driven from its frozen brief to an outcome, under a pinned process and policy version.
+
+**Software factory** — What Vinaya is: Vinaya Harness and Vinaya Brain working as one line. A document goes in, merged code comes out, then the factory learns from its own runs and proposes how to work better. Its stages are Define, Build, Merge, Learn and Propose. See [the overview](/docs/start).
+
+**Station** — A point in the software factory where the line waits for a person or goes on alone. There are three: plan approval, merge and proposal approval.
 
 **Surface** — The files and paths a task declares it may change. Paths beyond it are recorded and judged by the reviewers; protected paths are refused.
 

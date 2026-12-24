@@ -28,7 +28,7 @@ Every Issue has a parent branch. By default it is `main`. To test the whole feat
 Run `/vinaya operator`. Each task runs through the same loop, in parallel where the plan allows. To run one task yourself, use `vinaya task run <tranche> <n>`.
 
 ### Rule and merge
-Answer any pause that is yours with `vinaya pr rule`. Merge each pull request when it is ready.
+Answer any pause that is yours with `vinaya pr rule`. Merge each pull request when it is ready, unless the [merge switch](/docs/process/executing/batches#merge) is on. Then Vinaya does.
 ```
 
 ## What you get

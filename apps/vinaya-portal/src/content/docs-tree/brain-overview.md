@@ -41,7 +41,7 @@ A failure that repeats across runs becomes a finding, with what it costs and the
 The Council, the Brain's agent loop, turns a finding into one proposed change.
 
 ### A named person approves (planned)
-Nothing changes without that approval, unless factory mode is on. An approved proposal is planned like any other work and goes through the same gates. Once merged, it is a new workflow version.
+Nothing changes without that approval. A switch that lets the factory go on without it is planned too. An approved proposal is planned like any other work and goes through the same gates. Once merged, it is a new workflow version.
 
 ### The loop closes (planned)
 The next runs write the Log under the new version, and the Brain measures whether the change helped.

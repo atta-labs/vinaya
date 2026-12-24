@@ -32,7 +32,7 @@ Run `/vinaya operator`. The Operator starts each ready task through the loop: a 
 A run that needs a decision pauses and says who must act. Infrastructure problems retry by themselves, and the Operator repairs the environment. A policy or scope question is yours: answer it with `vinaya pr rule`. See [Pauses and rulings](/docs/process/executing/pauses-and-rulings).
 
 ### Merge
-Each pull request ends ready for merge, with every gate green and both reviews current. You merge. Nobody else does.
+Each pull request ends ready for merge, with every gate green and both reviews current. You merge, unless the [merge switch](/docs/process/executing/batches#merge) is on. Then Vinaya does.
 ```
 
 ## What you get
