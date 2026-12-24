@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parse } from 'yaml'
 import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary'
 import type { ArchiveDeps } from './archive.js'
+import { ARCHIVIST_WORKFLOW_PATH, buildInitOps } from '../../integration/artifacts.js'
 import { PrincipalsUnresolvedError } from '../../integration/config/compose.js'
 import { milestoneCloseDecision } from '../archivist/milestone-close-hold.js'
 import { trancheLabel } from '../../tools/task-contract/forge/labels'
@@ -30,6 +32,81 @@ const INCAPABLE: MeteringCapability = {
   reason: 'no-transcript-resolved',
   detail: 'test default — no transcript pointer set up'
 }
+
+it('the generated archive step resolves the default branch Log address on a CI host', () => {
+  const anchor = 'https://default.example'
+  const workflow = buildInitOps({
+    owner: 'acme',
+    repo: 'widget',
+    hookDir: '.vinaya/hooks',
+    selfHost: null,
+    ciSetup: null,
+    agents: new Set()
+  }).find((op) => op.kind === 'create-file' && op.path === ARCHIVIST_WORKFLOW_PATH)
+  if (workflow?.kind !== 'create-file') throw new Error('missing generated archivist workflow')
+  const { jobs } = parse(workflow.content) as {
+    jobs: { 'post-merge': { steps: { name?: string; env?: Record<string, string> }[] } }
+  }
+  const stepEnv = jobs['post-merge'].steps.find((step) => step.name === 'Run vinaya-archive')?.env
+  if (!stepEnv) throw new Error('missing archive step environment')
+  const secrets: Record<string, string> = { GITHUB_TOKEN: 'forge-token', VINAYA_LOG_TOKEN: 'log-token' }
+  const env = Object.fromEntries(
+    Object.entries(stepEnv).map(([key, value]) => {
+      const secret = /^\$\{\{ secrets\.(\w+) \}\}$/.exec(value)?.[1]
+      return [key, secret === undefined ? value : (secrets[secret] ?? '')]
+    })
+  )
+
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-log-'))
+  try {
+    const config = {
+      logs: {
+        otlp: {
+          url: anchor,
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: a settings reference resolved by the address rule
+          headers: { authorization: 'Bearer ${VINAYA_LOG_TOKEN}' }
+        }
+      }
+    }
+    const encoded = Buffer.from(JSON.stringify(config)).toString('base64')
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh
+[ "$GH_TOKEN" = forge-token ] && [ "$*" = 'api repos/acme/widget/contents/vinaya.config.json --jq .content' ] || exit 1
+echo '${encoded}'
+`,
+      { mode: 0o755 }
+    )
+    const resolveAddress = (stepEnv: NodeJS.ProcessEnv) => {
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          '--eval',
+          `import { resolveProcessOtlpAddress } from './harness/kernel/log/log-sink.ts'
+           import { loadConfig } from './harness/processes/vinaya-strict/integration/config/compose.ts'
+           console.log(JSON.stringify(await resolveProcessOtlpAddress({ readConfig: loadConfig, env: () => process.env })))`
+        ],
+        {
+          cwd: join(import.meta.dir, '../../../../..'),
+          env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'acme/widget', ...stepEnv }
+        }
+      )
+      expect(result.stderr.toString()).toBe('')
+      expect(result.exitCode).toBe(0)
+      return JSON.parse(result.stdout.toString())
+    }
+
+    expect(resolveAddress(env)).toEqual({
+      kind: 'address',
+      url: anchor,
+      headers: { authorization: 'Bearer log-token' }
+    })
+    delete env.VINAYA_UNATTENDED
+    expect(resolveAddress(env)).toEqual({ kind: 'none', reason: 'default branch settings unavailable' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 /** Runs `fn` with `process.stdout.write` captured, returning what it printed and its exit code. */
 async function runCaptured(fn: () => Promise<number>): Promise<{ exit: number; stdout: string }> {
