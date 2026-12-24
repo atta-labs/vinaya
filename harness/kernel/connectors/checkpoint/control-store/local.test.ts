@@ -1200,6 +1200,73 @@ describe('the task lock, when its holder pid now belongs to another process', ()
   })
 })
 
+// A holder that names this process's own pid: either a hold of this process's
+// own, or one left by a dead process whose pid this process was given.
+describe('the task lock, when its holder pid is the pid of this process', () => {
+  function lockPathOf(task: number): string {
+    return join(dir, String(task), 'control', 'task.lock')
+  }
+
+  function writeLock(task: number, processStart?: string | null): string {
+    mkdirSync(join(dir, String(task), 'control'), { recursive: true, mode: 0o700 })
+    const raw = JSON.stringify({
+      pid: process.pid,
+      host: hostname(),
+      token: `t-${task}`,
+      acquiredAt: clock.toISOString(),
+      processStart
+    })
+    writeFileSync(lockPathOf(task), raw)
+    return raw
+  }
+
+  it('a lock recording another start, read the same way, is taken over and the hold names the dead holder', () => {
+    writeLock(751, 'ticks:100')
+    const hold = acquireTaskLock(deps, 751, { waitMs: 50, readProcessStart: () => 'ticks:200' })
+    expect(hold.tookOverFrom?.token).toBe('t-751')
+    expect(hold.tookOverFrom?.pid).toBe(process.pid)
+    hold.release()
+    expect(existsSync(lockPathOf(751))).toBe(false)
+  })
+
+  const liveCases: [string, number, string | null | undefined, string | null][] = [
+    ['an equal start', 752, 'ticks:100', 'ticks:100'],
+    ['an absent recorded start', 753, undefined, 'ticks:200'],
+    ['a null recorded start', 754, null, 'ticks:200'],
+    ['a start that cannot be read now', 755, 'ticks:100', null],
+    ['a start read another way', 756, 'ticks:100', 'lstart:Mon Nov 30 10:00:00 2026']
+  ]
+
+  for (const [name, task, recorded, now] of liveCases) {
+    it(`${name} counts as a live holder: the call throws and the lock file is unchanged`, () => {
+      const raw = writeLock(task, recorded)
+      expect(() => acquireTaskLock(deps, task, { waitMs: 50, readProcessStart: () => now })).toThrow(
+        TaskLockTimeoutError
+      )
+      expect(readFileSync(lockPathOf(task), 'utf8')).toBe(raw)
+    })
+  }
+
+  it('a lock this process holds is never taken over by a second request from it', () => {
+    const hold = acquireTaskLock(deps, 757)
+    const raw = readFileSync(lockPathOf(757), 'utf8')
+    expect(() => acquireTaskLock(deps, 757, { waitMs: 50 })).toThrow(TaskLockTimeoutError)
+    expect(readFileSync(lockPathOf(757), 'utf8')).toBe(raw)
+    hold.release()
+  })
+
+  // A sandbox can refuse the program that reads a start; with none read, the holder counts as live.
+  it.skipIf(readLiveProcessStart(process.pid) === null)(
+    'with no reader passed, a lock recording another start than the one of this process is taken over',
+    () => {
+      writeLock(758, `${readLiveProcessStart(process.pid)} earlier`)
+      const hold = acquireTaskLock(deps, 758, { waitMs: 50 })
+      expect(hold.tookOverFrom?.token).toBe('t-758')
+      hold.release()
+    }
+  )
+})
+
 // The live reader against real processes. Where `/proc` exists the start must
 // be read; elsewhere `ps` may be refused by a sandbox, so a start is checked
 // for its form only when one was read.
