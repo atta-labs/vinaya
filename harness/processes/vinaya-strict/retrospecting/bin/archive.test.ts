@@ -56,6 +56,7 @@ function archiveDeps(overrides: Partial<ArchiveDeps> = {}): ArchiveDeps {
     principalAllowlist: () => ['principal'],
     // No Log readable — the forge's archivist case.
     collectLog: async () => ({ readable: false, summaries: [] }),
+    resolveLogAddress: async () => ({ kind: 'address', url: 'https://collector.example' }),
     // Recording off — the case of a repository with no Log configured.
     recorder: () => ({ handle: () => undefined, drain: async () => {} }),
     ...overrides
@@ -1429,7 +1430,11 @@ describe('vinaya archive — the merge is recorded in the Log (fake `gh` on PATH
   it('a merged pull request on a vibe task branch writes one change merged record for its Issue, and drains', async () => {
     const rec = recordingRecorder()
     await withFakeGh(VIBE_PR, async (calls) => {
-      expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))).toBe(0)
+      const { exit, stdout } = await runCaptured(() =>
+        runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))
+      )
+      expect(exit).toBe(0)
+      expect(stdout).toContain('[vinaya-archive] merge of PR #42 recorded for Issue #77.\n')
       expect(calls()).toContain('pr view 42 -R acme/widget --json number,headRefName,body,mergedAt,mergedBy,comments')
       expect(calls().filter((c) => c.startsWith('pr view'))).toHaveLength(1)
     })
@@ -1526,18 +1531,45 @@ describe('vinaya archive — the merge is recorded in the Log (fake `gh` on PATH
     expect(rec.handles).toEqual([])
   })
 
-  for (const [name, options] of [
-    ['a recorder that throws', { handleThrows: true }],
-    ['a drain that rejects', { drainRejects: true }]
+  for (const reason of [
+    'default branch has no logs.otlp address',
+    'CI is missing an OpenTelemetry header credential',
+    'default branch settings unavailable'
+  ]) {
+    it(`reports ${reason} once and continues the provenance close-out`, async () => {
+      const rec = recordingRecorder()
+      const deps = archiveDeps({ recorder: rec.recorder, resolveLogAddress: async () => ({ kind: 'none', reason }) })
+      await withFakeGh(PR_WITHOUT_PROVENANCE, async (calls, postedBody) => {
+        const { exit, stdout } = await runCaptured(() => runArchive(['--merge-sha=deadbeef'], deps))
+        expect(exit).toBe(0)
+        expect(stdout.split('\n').filter((line) => line.includes('merge of PR'))).toEqual([
+          `[vinaya-archive] merge of PR #42 not recorded in the Log — ${reason}`
+        ])
+        expect(postedBody()).toContain('Tokens: 6: archive')
+        expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
+      })
+      expect(rec.handles).toEqual([])
+      expect(rec.drains()).toBe(0)
+    })
+  }
+
+  for (const [name, options, reason] of [
+    ['an address decision that throws', {}, 'address decision broke'],
+    ['a recorder that throws', { handleThrows: true }, 'recorder broke'],
+    ['a drain that rejects', { drainRejects: true }, 'the Log server did not answer']
   ] as const) {
     it(`${name} leaves the exit code and the provenance steps as before`, async () => {
       const rec = recordingRecorder(options)
+      const deps = archiveDeps({ recorder: rec.recorder })
+      if (name === 'an address decision that throws') {
+        deps.resolveLogAddress = async () => {
+          throw new Error(reason)
+        }
+      }
       await withFakeGh({ ...PR_WITHOUT_PROVENANCE, mergedBy: { login: 'merger' } }, async (calls, postedBody) => {
-        const { exit, stdout } = await runCaptured(() =>
-          runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))
-        )
+        const { exit, stdout } = await runCaptured(() => runArchive(['--merge-sha=deadbeef'], deps))
         expect(exit).toBe(0)
-        expect(stdout).toContain('not recorded in the Log')
+        expect(stdout).toContain(`not recorded in the Log — ${reason}`)
         expect(postedBody()).toContain('Tokens: 6: archive')
         expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
         expect(stdout).toContain('[vinaya-archive] PASS.')

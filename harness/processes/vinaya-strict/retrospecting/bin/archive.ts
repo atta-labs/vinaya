@@ -40,6 +40,7 @@ import { loadConfig, PrincipalsUnresolvedError, resolveTrustedPrincipals } from 
 import { declaredTranches, milestoneCloseDecision, type TrancheLifecycle } from '../archivist/milestone-close-hold.js'
 import { realDeps as meteringRealDeps } from '../../tools/pr-report/tokens/bin/tokens.js'
 import { runRecorder, type RunRecorder } from '@harness/kernel/log/run-recorder.js'
+import { resolveProcessOtlpAddress } from '@harness/kernel/log/log-sink.js'
 
 // `rings.ring2_asyncAudits` means what it says: `true` (the default — an
 // absent key resolves the same way) RUNS the async audits, so the
@@ -74,6 +75,7 @@ export type ArchiveDeps = {
    * could be read.
    */
   collectLog: () => Promise<RetrospectiveLog>
+  resolveLogAddress: () => ReturnType<typeof resolveProcessOtlpAddress>
   /**
    * The process's run recorder: the merged record is written on a handle it opens and sent by its drain. Injected so
    * tests never write a real local copy or reach a real Log server.
@@ -126,6 +128,7 @@ function realDeps(): ArchiveDeps {
     meteringCapability: () => resolveMeteringCapability(meteringRealDeps()),
     trancheLifecycle: async (owner, repo, slug) => (await deriveTrancheFromForge(owner, repo, slug)).lifecycle,
     principalAllowlist: () => resolveTrustedPrincipals(),
+    resolveLogAddress: () => resolveProcessOtlpAddress({ readConfig: () => loadConfig(), env: () => process.env }),
     recorder: () => runRecorder()
   }
 }
@@ -261,14 +264,19 @@ export function mergeRunId(repository: string, pr: number): string {
  * Writes one `log.change.merged` record for a task's merged pull request, on a Log handle opened for the task's work
  * reference, stamped with the merge's own time and the login that merged it, then drains the recorder so the record
  * is sent before the program returns: a workflow runner keeps no local copy. A recorder that is off (no Log
- * configured), an absent token or a server that does not answer sends nothing, and no failure of the write or the
- * drain ever reaches the caller.
+ * configured) or an absent token is reported by the address decision before the write. Failures of the Log
+ * leave the rest of the archive program running.
  */
 export async function recordTaskMerge(
   merge: { repository: string; pr: number; issue: number; mergedAt: string; mergedBy: string | undefined },
-  recorder: () => Pick<RunRecorder, 'handle' | 'drain'>
+  { resolveLogAddress, recorder }: Pick<ArchiveDeps, 'resolveLogAddress' | 'recorder'>
 ): Promise<void> {
   try {
+    const address = await resolveLogAddress()
+    if (address.kind === 'none') {
+      process.stdout.write(`[vinaya-archive] merge of PR #${merge.pr} not recorded in the Log — ${address.reason}\n`)
+      return
+    }
     const when = Date.parse(merge.mergedAt)
     const rec = recorder()
     const log = rec.handle(mergeRunId(merge.repository, merge.pr), merge.repository, String(merge.issue))
@@ -384,7 +392,7 @@ export async function runArchive(args: string[], deps: ArchiveDeps): Promise<num
         mergedAt: pr.mergedAt,
         mergedBy: pr.mergedBy?.login || undefined
       },
-      deps.recorder
+      deps
     )
   }
 
