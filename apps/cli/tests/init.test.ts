@@ -809,6 +809,31 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     return n
   }
 
+  /** The steps of the archivist workflow that name the Log token, each by its `name:`. */
+  function archivistStepsWithLogToken(): string[] {
+    const wf = readFileSync(join(root, ARCHIVIST_WORKFLOW_PATH), 'utf-8')
+    return wf
+      .split(/\n(?= {6}- )/)
+      .filter((step) => step.includes('VINAYA_LOG_TOKEN'))
+      .map((step) => /- (?:name|uses): (.+)/.exec(step)?.[1] ?? step)
+  }
+
+  for (const [form, prepare] of [
+    ['an adopter', () => {}],
+    ['this repository', () => vendorVinaya()]
+  ] as const) {
+    it(`${form}: the archivist workflow gives the Log token to the post-merge archive step and no other step`, async () => {
+      prepare()
+      await captureStdout(() => runInit(['--yes'], makeDeps()))
+      const wf = readFileSync(join(root, ARCHIVIST_WORKFLOW_PATH), 'utf-8')
+      expect(archivistStepsWithLogToken()).toEqual(['Run vinaya-archive'])
+      expect(wf.split('\n').filter((line) => line.includes('VINAYA_LOG_TOKEN'))).toHaveLength(1)
+      expect(wf).toContain(expr('VINAYA_LOG_TOKEN', 'secrets.VINAYA_LOG_TOKEN'))
+      const postMerge = wf.split('\n  post-merge:')[1]?.split('\n  issue-closed:')[0] ?? ''
+      expect(postMerge).toContain('VINAYA_LOG_TOKEN')
+    })
+  }
+
   it('ordinary adopter: published npx invocation everywhere, and NO build step', async () => {
     // The constraint: an adopter has no local copy to build and must not pay
     // for a problem they do not have.

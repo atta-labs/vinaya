@@ -19,7 +19,7 @@ Every task is in exactly one of eight states. The board sorts them in this order
 4. **Needs a look** — the loop paused for a reason Studio does not recognise. The row shows the last decision, word for word, and its now-line reads the reason as the same plain sentence when one is known.
 5. **Running** — the loop is working.
 6. **Ready to merge** — the loop ended ready, or a vibe task's newest review ended ready.
-7. **Merged** — the loop's own record says the pull request was merged. Studio never asks the forge: a task is merged only when the loop wrote that record.
+7. **Merged** — a change merged record says the pull request was merged. Studio never asks the forge: a task is merged only when a merged record names it. A loop run that watches its pull request writes one, and the archivist's post-merge job records the merge of every task's pull request too, on its own trace joined to the task by its work reference, so a task reviewed outside a loop run and merged by a person still reaches Merged; a task with both records shows one merge, at the merge's own time.
 8. **Closed** — the loop's own record says the pull request was closed without merging.
 
 A merged or closed task stays on the board for one hour after that record, then leaves it. A later record of the same run, such as the driver's exit written just after the merge, never brings it back while Studio still remembers that run; it remembers the latest 500 runs of tasks that left the board, the oldest forgotten first. A new run of the task brings it back. A board opened more than an hour after a merge never shows that task.

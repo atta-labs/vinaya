@@ -1025,6 +1025,8 @@ const ACTIONS_PATH = 'harness/processes/vinaya-strict/executing/actions.ts'
 const OUTSIDE_LOG_PATH = 'harness/kernel/log/outside-log.ts'
 const FORGE_WRITE_PATH = 'harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts'
 const CLI_SERVICES_PATH = 'harness/processes/vinaya-strict/integration/cli-services.ts'
+/** The archivist's post-merge program, the one writer of a task's merge besides the loop's own watch. */
+const ARCHIVE_PROGRAM_PATH = 'harness/processes/vinaya-strict/retrospecting/bin/archive.ts'
 const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   agents: [DISPATCH_PATH, RUN_ENGINE_PATH, ACTIONS_PATH],
   usage: [DISPATCH_PATH, RUN_ENGINE_PATH],
@@ -1045,8 +1047,10 @@ const SUBJECT_OWNERS: Record<string, readonly string[]> = {
   review: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
   // The change: saved, pushed, opened, conflicted, recovered, and the merge or close from the run's own watch of its
   // pull request; the earlier `storage_push`, `ready_push`, `pr_opened`, `conflict_reentry` and
-  // `unpushed_work_resume` lines are never written for them.
-  change: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
+  // `unpushed_work_resume` lines are never written for them. The archivist's post-merge program writes the merge of
+  // every task's pull request too, on its own trace joined to the task by its work reference, since a task merged
+  // with no run watching it has no other writer of that record.
+  change: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH, ARCHIVE_PROGRAM_PATH],
   // Checks: a run of the registered checks (its span and each check that did not pass) from the check runner, and the
   // loop's own local checks, CI read and failed-test rerun from the driver lifecycle module; the earlier `gate`
   // `checked` and `summary` lines and the `local_checks_run`, `ci_result_read` and `failed_tests_rerun` lines are never
@@ -1377,8 +1381,12 @@ describe('log-callers — agents and usage are written through the run handle, o
   })
 
   it('names the owner of the round, review and change subjects', () => {
-    for (const subject of ['round', 'review', 'change'])
+    for (const subject of ['round', 'review'])
       expect(SUBJECT_OWNERS[subject]).toEqual([DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH])
+  })
+
+  it('names the driver lifecycle module and the archivist post-merge program as the owners of the change subject', () => {
+    expect(SUBJECT_OWNERS.change).toEqual([DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH, ARCHIVE_PROGRAM_PATH])
   })
 })
 

@@ -1367,6 +1367,12 @@ ${graphqlBudgetStep('start')}      - uses: actions/checkout@v4
 ${vinayaSetupSteps(selfHost)}      - name: Run vinaya-archive
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          # The write-only Log ingest token, so the merge of a task's pull
+          # request reaches the Log server the default branch's own
+          # \`vinaya.config.json\` declares. Only this step holds it. A
+          # repository without the secret gets an empty value, and nothing is
+          # sent; the job never fails for it.
+          VINAYA_LOG_TOKEN: \${{ secrets.VINAYA_LOG_TOKEN }}
         run: ${vinayaRun(selfHost, 'archive')} --merge-sha=\${{ github.sha }}
       - name: Self-archive the tranche once its last task merges (O4)
         # \`vinaya-archive tranche\` already IS the "any open task Issue left"

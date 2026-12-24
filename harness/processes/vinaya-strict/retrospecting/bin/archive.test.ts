@@ -8,6 +8,7 @@ import type { RunSummary } from '@harness/kernel/telemetry/statistics/summary'
 import type { ArchiveDeps } from './archive.js'
 import { PrincipalsUnresolvedError } from '../../integration/config/compose.js'
 import { milestoneCloseDecision } from '../archivist/milestone-close-hold.js'
+import { trancheLabel } from '../../tools/task-contract/forge/labels'
 import {
   appendRetrospectiveSection,
   fetchMilestoneIssueStates,
@@ -55,6 +56,8 @@ function archiveDeps(overrides: Partial<ArchiveDeps> = {}): ArchiveDeps {
     principalAllowlist: () => ['principal'],
     // No Log readable — the forge's archivist case.
     collectLog: async () => ({ readable: false, summaries: [] }),
+    // Recording off — the case of a repository with no Log configured.
+    recorder: () => ({ handle: () => undefined, drain: async () => {} }),
     ...overrides
   }
 }
@@ -126,7 +129,9 @@ function withFakeGh<T>(
   fn: (calls: () => string[], postedBody: () => string | null) => Promise<T>,
   // The answer to `gh issue view --json comments`: a comments payload, or
   // `'fail'` for a read that exits non-zero.
-  issueComments: unknown[] | 'fail' = []
+  issueComments: unknown[] | 'fail' = [],
+  // The pull requests the merge commit belongs to, and the labels of the Issue a pull request closes.
+  forge: { associated?: unknown[]; labels?: string[] } = {}
 ): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'vinaya-archive-fakegh-'))
   const logPath = join(dir, 'calls.log')
@@ -137,11 +142,15 @@ function withFakeGh<T>(
   const commentsPath = join(dir, 'issue-comments.json')
   writeFileSync(commentsPath, JSON.stringify({ comments: issueComments === 'fail' ? [] : issueComments }))
   const commentsAnswer = issueComments === 'fail' ? 'exit 1' : `cat "${commentsPath}"`
+  const associatedPath = join(dir, 'associated.json')
+  writeFileSync(associatedPath, JSON.stringify(forge.associated ?? [{ number: 42 }]))
+  const labelsPath = join(dir, 'labels.json')
+  writeFileSync(labelsPath, JSON.stringify({ labels: (forge.labels ?? []).map((name) => ({ name })) }))
   const script = `#!/usr/bin/env bash
 echo "$*" >> "${logPath}"
 case "$1 $2" in
   "api "*)
-    echo '[{"number":42}]'
+    cat "${associatedPath}"
     ;;
   "pr view")
     cat "${prViewPath}"
@@ -152,6 +161,7 @@ case "$1 $2" in
   "issue view")
     case "$*" in
       *"--json comments"*) ${commentsAnswer} ;;
+      *"--json labels"*) cat "${labelsPath}" ;;
       *) echo '{"state":"CLOSED"}' ;;
     esac
     ;;
@@ -1376,6 +1386,161 @@ describe('vinaya archive — unresolved Principal list (fake `gh` on PATH)', () 
         expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps())).toBe(0)
         expect(calls().some((c) => c.startsWith('pr comment'))).toBe(true)
         expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
+      })
+    })
+  }
+})
+
+/** A run recorder that keeps what was written on it: each handle opened, each merged record, and each drain. */
+function recordingRecorder(options: { handleThrows?: boolean; drainRejects?: boolean } = {}): {
+  recorder: ArchiveDeps['recorder']
+  handles: unknown[][]
+  merged: unknown[]
+  drains: () => number
+} {
+  const handles: unknown[][] = []
+  const merged: unknown[] = []
+  let drains = 0
+  const recorder: ArchiveDeps['recorder'] = () => ({
+    handle: ((...args: unknown[]) => {
+      if (options.handleThrows) throw new Error('recorder broke')
+      handles.push(args)
+      return { change: { merged: (detail: unknown) => void merged.push(detail) } }
+    }) as unknown as ReturnType<ArchiveDeps['recorder']>['handle'],
+    drain: async () => {
+      drains += 1
+      if (options.drainRejects) throw new Error('the Log server did not answer')
+    }
+  })
+  return { recorder, handles, merged, drains: () => drains }
+}
+
+const MERGED_AT = '2026-02-03T04:05:06Z'
+const VIBE_PR = {
+  number: 42,
+  headRefName: 'task/issue-77',
+  body: 'Closes #77\n\n**Tier:** 1',
+  mergedAt: MERGED_AT as string | null,
+  mergedBy: { login: 'merger' },
+  comments: [] as { body: string }[]
+}
+
+describe('vinaya archive — the merge is recorded in the Log (fake `gh` on PATH)', () => {
+  it('a merged pull request on a vibe task branch writes one change merged record for its Issue, and drains', async () => {
+    const rec = recordingRecorder()
+    await withFakeGh(VIBE_PR, async (calls) => {
+      expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))).toBe(0)
+      expect(calls()).toContain('pr view 42 -R acme/widget --json number,headRefName,body,mergedAt,mergedBy,comments')
+      expect(calls().filter((c) => c.startsWith('pr view'))).toHaveLength(1)
+    })
+    expect(rec.handles).toEqual([['vinaya-archive merge acme/widget#42', 'acme/widget', '77']])
+    expect(rec.merged).toEqual([{ when: Date.parse(MERGED_AT), by: 'merger' }])
+    expect(rec.drains()).toBe(1)
+  })
+
+  it('a vibe task branch whose body names no Issue takes the Issue its branch names', async () => {
+    const rec = recordingRecorder()
+    await withFakeGh({ ...VIBE_PR, body: 'no closing line' }, async () => {
+      expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))).toBe(0)
+    })
+    expect(rec.handles.map((h) => h[2])).toEqual(['77'])
+    expect(rec.merged).toHaveLength(1)
+  })
+
+  it('a second run of the job on the same merge writes on the same trace', async () => {
+    const rec = recordingRecorder()
+    await withFakeGh(VIBE_PR, async () => {
+      await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))
+      await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))
+    })
+    expect(rec.handles).toHaveLength(2)
+    expect(rec.handles[0]?.[0]).toBe(rec.handles[1]?.[0])
+  })
+
+  it('a tranche task merge writes one record for the Issue its body closes, even with provenance already present', async () => {
+    const rec = recordingRecorder()
+    await withFakeGh({ ...PR_WITH_PROVENANCE, mergedBy: { login: 'merger' } }, async (calls) => {
+      expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))).toBe(0)
+      expect(calls().some((c) => c.startsWith('pr comment'))).toBe(false)
+    })
+    expect(rec.handles.map((h) => h[2])).toEqual(['99'])
+    expect(rec.merged).toEqual([{ when: Date.parse(PR_WITH_PROVENANCE.mergedAt), by: 'merger' }])
+    expect(rec.drains()).toBe(1)
+  })
+
+  it('a pull request on no task branch whose closed Issue carries a tranche label writes a record for that Issue', async () => {
+    const rec = recordingRecorder()
+    await withFakeGh(
+      { ...VIBE_PR, headRefName: 'feature/thing', body: 'Closes #55' },
+      async () => {
+        expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))).toBe(0)
+      },
+      [],
+      { labels: [trancheLabel('some-tranche')] }
+    )
+    expect(rec.handles.map((h) => h[2])).toEqual(['55'])
+  })
+
+  it('a commit with no pull request writes nothing', async () => {
+    const rec = recordingRecorder()
+    await withFakeGh(
+      VIBE_PR,
+      async () => {
+        expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))).toBe(0)
+      },
+      [],
+      { associated: [] }
+    )
+    expect(rec.handles).toEqual([])
+    expect(rec.drains()).toBe(0)
+  })
+
+  it('a pull request on no task branch closing an Issue with no Vinaya label writes nothing', async () => {
+    const rec = recordingRecorder()
+    await withFakeGh(
+      { ...VIBE_PR, headRefName: 'feature/thing', body: 'Closes #55' },
+      async () => {
+        expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))).toBe(0)
+      },
+      [],
+      { labels: ['bug'] }
+    )
+    expect(rec.handles).toEqual([])
+    expect(rec.drains()).toBe(0)
+  })
+
+  it('a tranche task branch whose pull request body names no Issue writes nothing, never the pull request number', async () => {
+    const rec = recordingRecorder()
+    await withFakeGh({ ...PR_WITHOUT_PROVENANCE, body: 'no closing line' }, async () => {
+      expect(await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))).toBe(0)
+    })
+    expect(rec.handles).toEqual([])
+    expect(rec.merged).toEqual([])
+  })
+
+  it('a pull request that was not merged writes nothing', async () => {
+    const rec = recordingRecorder()
+    await withFakeGh({ ...VIBE_PR, mergedAt: null }, async () => {
+      await runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))
+    })
+    expect(rec.handles).toEqual([])
+  })
+
+  for (const [name, options] of [
+    ['a recorder that throws', { handleThrows: true }],
+    ['a drain that rejects', { drainRejects: true }]
+  ] as const) {
+    it(`${name} leaves the exit code and the provenance steps as before`, async () => {
+      const rec = recordingRecorder(options)
+      await withFakeGh({ ...PR_WITHOUT_PROVENANCE, mergedBy: { login: 'merger' } }, async (calls, postedBody) => {
+        const { exit, stdout } = await runCaptured(() =>
+          runArchive(['--merge-sha=deadbeef'], archiveDeps({ recorder: rec.recorder }))
+        )
+        expect(exit).toBe(0)
+        expect(stdout).toContain('not recorded in the Log')
+        expect(postedBody()).toContain('Tokens: 6: archive')
+        expect(calls().some((c) => c.startsWith('issue close'))).toBe(true)
+        expect(stdout).toContain('[vinaya-archive] PASS.')
       })
     })
   }
