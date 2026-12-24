@@ -48,6 +48,8 @@ function event(
   return { ...span(name, 0, time, attributes, null, spanId), kind, startTime: null, time: at(time) }
 }
 
+const writer = (record: OtelRecord, writerId: string): OtelRecord => ({ ...record, writerId })
+
 const RUN = 'run0000000000001'
 
 function baseRun(extra: Attrs = {}) {
@@ -179,10 +181,7 @@ describe('summarizeRun: the run', () => {
     expect(summary?.waitedMs.known).toBe(false)
   })
 
-  test('a run carried on by a second process reads its rounds, total and time to green over the whole run', () => {
-    // The first process ran three rounds and exited; the second restarted its rounds at 1, ran one, and ended the run
-    // with its own figures alone: one round, three minutes.
-    const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
+  test('a later round-one start leaves the carried run at three rounds and both times cover the whole run', () => {
     const [start, run] = baseRun({ [A.runRounds]: 1, [A.runTotalMs]: 180_000, [A.runTimeToGreenMs]: 180_000 }) as [
       OtelRecord,
       OtelRecord
@@ -201,13 +200,12 @@ describe('summarizeRun: the run', () => {
       writer(event(E.exited, 400, { [A.exitKind]: 'finished' }), 'second')
     ]
     const summary = summarizeRun(records)
-    expect(summary?.rounds).toEqual({ known: true, value: 4 })
+    expect(summary?.rounds).toEqual({ known: true, value: 3 })
     expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
     expect(summary?.timeToGreenMs).toEqual({ known: true, value: 200_000 })
   })
 
   test("a carried run's time to green ends at its own approval, not the one a later forge sync writes", () => {
-    const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
     const [start, run] = baseRun({ [A.runTimeToGreenMs]: 90_000 }) as [OtelRecord, OtelRecord]
     const records = [
       start,
@@ -221,8 +219,7 @@ describe('summarizeRun: the run', () => {
     expect(summarizeRun(records)?.timeToGreenMs).toEqual({ known: true, value: 200_000 })
   })
 
-  test('a resumed process re-opening the round it paused in counts that round once', () => {
-    const writer = (r: OtelRecord, w: string): OtelRecord => ({ ...r, writerId: w })
+  test('a resumed process opening round one and continuing round three leaves the run at three rounds', () => {
     const [start, run] = baseRun({ [A.runRounds]: 3 }) as [OtelRecord, OtelRecord]
     const records = [
       start,
@@ -233,6 +230,7 @@ describe('summarizeRun: the run', () => {
       writer(span(S.round, 150, 180, { [A.roundNumber]: 2 }, null, 'round-2'), 'first'),
       writer(event(E.roundStarted, 190, { [A.roundNumber]: 3 }, 'started', 'round-3'), 'first'),
       writer(event(E.exited, 200, { [A.exitKind]: 'paused' }), 'first'),
+      writer(event(E.roundStarted, 210, { [A.roundNumber]: 1 }, 'started', 'round-1'), 'second'),
       writer(event(E.roundStarted, 250, { [A.roundNumber]: 3 }, 'started', 'round-3'), 'second'),
       writer(span(S.round, 190, 290, { [A.roundNumber]: 3 }, null, 'round-3'), 'second'),
       writer(event(E.stopRuleMet, 300, { [A.rule]: 'approved' }), 'second'),
@@ -241,12 +239,31 @@ describe('summarizeRun: the run', () => {
     expect(summarizeRun(records)?.rounds).toEqual({ known: true, value: 3 })
   })
 
-  test('a run one process ran keeps the figures it recorded', () => {
+  test('a pause after round two and repeated starts on resume leave the run at two rounds', () => {
+    const records = [
+      ...baseRun({ [A.runRounds]: 4 }),
+      writer(event(E.roundStarted, 110, { [A.roundNumber]: 1 }, 'started', 'round-1'), 'first'),
+      writer(span(S.round, 110, 140, { [A.roundNumber]: 1 }, null, 'round-1'), 'first'),
+      writer(event(E.roundStarted, 150, { [A.roundNumber]: 2 }, 'started', 'round-2'), 'first'),
+      writer(span(S.round, 150, 180, { [A.roundNumber]: 2 }, null, 'round-2'), 'first'),
+      writer(event(E.exited, 200, { [A.exitKind]: 'paused' }), 'first'),
+      writer(event(E.roundStarted, 210, { [A.roundNumber]: 1 }, 'started', 'round-1'), 'second'),
+      writer(event(E.roundStarted, 220, { [A.roundNumber]: 2 }, 'started', 'round-2'), 'second'),
+      writer(event(E.roundStarted, 260, { [A.roundNumber]: 2 }, 'started', 'round-2'), 'second'),
+      writer(event(E.roundStarted, 300, { [A.roundNumber]: 2 }, 'started', 'round-2'), 'second'),
+      writer(event(E.exited, 400, { [A.exitKind]: 'finished' }), 'second')
+    ]
+    expect(summarizeRun(records)?.rounds).toEqual({ known: true, value: 2 })
+  })
+
+  test('a run naming no round keeps its recorded count with one process or two', () => {
     const records = [...baseRun(), event(E.stopRuleMet, 390, { [A.rule]: 'approved' }), event(E.exited, 400, {})]
     const summary = summarizeRun(records)
     expect(summary?.rounds).toEqual({ known: true, value: 2 })
     expect(summary?.totalMs).toEqual({ known: true, value: 300_000 })
     expect(summary?.timeToGreenMs).toEqual({ known: true, value: 250_000 })
+    const carried = [...records, writer(event(E.exited, 200, { [A.exitKind]: 'paused' }), 'first')]
+    expect(summarizeRun(carried)?.rounds).toEqual({ known: true, value: 2 })
   })
 
   test('a run whose recorded count is 4 and whose records name rounds 1 and 2 reads 2 rounds', () => {
@@ -265,13 +282,15 @@ describe('summarizeRun: the run', () => {
     expect(summarizeRun(carried)?.rounds).toEqual({ known: true, value: 2 })
   })
 
-  test('the highest round number any record names counts, not only the round spans', () => {
+  test('a check naming round four sets the count when the run only started rounds one through three', () => {
     const records = [
-      ...baseRun({ [A.runRounds]: 1 }),
-      span(S.round, 110, 140, { [A.roundNumber]: 1 }, null, 'round-1'),
-      event(E.checkRead, 200, { [A.round]: 2 })
+      ...baseRun({ [A.runRounds]: 3 }),
+      event(E.roundStarted, 110, { [A.roundNumber]: 1 }, 'started'),
+      event(E.roundStarted, 150, { [A.roundNumber]: 2 }, 'started'),
+      event(E.roundStarted, 190, { [A.roundNumber]: 3 }, 'started'),
+      event(E.checkRead, 200, { [A.round]: 4 })
     ]
-    expect(summarizeRun(records)?.rounds).toEqual({ known: true, value: 2 })
+    expect(summarizeRun(records)?.rounds).toEqual({ known: true, value: 4 })
   })
 
   test('the summary version is raised past the version that read the recorded round count', () => {
@@ -438,8 +457,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     } else throw new Error('expected judged')
   })
 
-  test('the summary version is 8', () => {
-    expect(SUMMARY_VERSION).toBe(8)
+  test('the summary version is 9', () => {
+    expect(SUMMARY_VERSION).toBe(9)
   })
 })
 
