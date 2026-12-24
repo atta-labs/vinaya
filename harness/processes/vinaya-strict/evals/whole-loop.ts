@@ -36,6 +36,14 @@
  *     the tokens the run's Log reported. A held-out case is printed by its id
  *     alone, and its verdicts carry no reason.
  *
+ * **Start-only mode** (`--start-only`) is the same sandbox, record and Issue,
+ * and then, in one child process in the trial clone, the product's own steps
+ * in the loop's order up to the task branch's first push in flow `v2`: freeze
+ * the brief, check readiness, make the worktree, install its dependencies,
+ * append one placeholder line to the pinned file, build a missing command
+ * line, commit and push. It starts no agent, grades nothing and writes no
+ * result.
+ *
  * Every forge and process step is a port (`WholeLoopPorts`), so the whole
  * runner is driven in tests by a fake forge, a local repository and a fake
  * task run.
@@ -58,7 +66,16 @@ import { installProcess } from '@harness/kernel/dev-process-socket/contract/inst
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import {
   extractCodeReviewVerdict,
@@ -247,6 +264,8 @@ export interface WholeLoopPorts {
   loadCases(split: WholeLoopSplit, approval: string | undefined, sandbox: string): Promise<NeutralCase[]>
   startTaskRun(request: TaskRunRequest): TaskRunHandle
   runHiddenTests(request: HiddenTestRequest): Promise<TestResult[]>
+  /** Runs the start-only steps in one child process and returns what each reported. */
+  runStartSteps(request: StartRequest): Promise<StartStepReport[]>
   /** The directory each trial's own folder is made under. */
   workRoot(): string
   now(): number
@@ -267,7 +286,8 @@ export interface WholeLoopOptions {
   attempt: number
   /** The sandbox repository, `owner/name`. */
   sandbox: string
-  resultPath: string
+  /** Required for a trial; refused in a start-only run. */
+  resultPath?: string
   model?: string
   /** The `**Project:**` the trial Issue declares. */
   project?: string
@@ -1185,24 +1205,36 @@ async function settledPullRequest(
 /** The CLI entry of this tree, which the trial runs — the Engine runner loads its process from the CLI's own tree. */
 export const CURRENT_TREE_CLI = resolve(import.meta.dir, '../../../../apps/cli/src/index.ts')
 
-/** Runs one whole-loop trial and writes its result, or refuses before any forge write. */
-export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLoopPorts): Promise<WholeLoopOutcome> {
-  let prepared: Awaited<ReturnType<typeof preflight>>
-  try {
-    prepared = await preflight(options, deps)
-  } catch (error) {
-    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
-    throw error
-  }
-  const { backend, flow, adapter, c, input, pinnedFile } = prepared
+/** An open trial: its clone, its runtime directory and its Issue, all of which the clean-up removes. */
+interface OpenTrial {
+  trialRoot: string
+  clone: string
+  runtimeDirectory: string
+  setup: TrialSetup
+  pinnedFile: string
+  issue: number
+  branch: string
+  /** The pull request the clean-up closes, when the body already read it. */
+  pullRequest: ForgePullRequest | null
+}
+
+/**
+ * Opens a trial (the sandbox's `main` at the case's base, the isolated clone,
+ * the setup commit, the Issue and its eval-trial record), runs `body` in it,
+ * and always closes what it opened and removes its folder.
+ */
+async function withOpenTrial<T>(
+  options: WholeLoopOptions,
+  deps: WholeLoopPorts,
+  prepared: Awaited<ReturnType<typeof preflight>>,
+  body: (trial: OpenTrial) => Promise<T>
+): Promise<{ ok: true; value: T } | { ok: false; refusal: WholeLoopRefusal }> {
+  const { c, input, pinnedFile } = prepared
   const sandbox = options.sandbox
-  const heldOut = options.split === 'held-out'
-  const pollMs = options.pollMs ?? 30_000
   const trialRoot = mkdtempSync(join(deps.workRoot(), 'whole-loop-'))
   const clone = join(trialRoot, 'clone')
   const runtimeDirectory = join(trialRoot, 'runtime')
   mkdirSync(runtimeDirectory, { recursive: true })
-  deps.log(`whole-loop: ${c.id} (${options.split}) on ${backend} ${flow} ${adapter}, attempt ${options.attempt}`)
 
   // Only the sandbox's `main` moves, and only while no trial is open.
   deps.forge.moveMain(sandbox, c.baseRevision)
@@ -1227,11 +1259,13 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
   }
 
   let setup: TrialSetup
-  let body: string
+  let pin: string
+  let issueBody: string
   try {
-    const pin = pinnedFile ?? choosePinnedFile(clone, input)
-    if (pin === null) refuse('no_pinnable_file', `case ${c.id}: no_pinnable_file`)
-    body = trialIssueBody(input, pin, options.project)
+    const chosen = pinnedFile ?? choosePinnedFile(clone, input)
+    if (chosen === null) refuse('no_pinnable_file', `case ${c.id}: no_pinnable_file`)
+    pin = chosen
+    issueBody = trialIssueBody(input, pin, options.project)
     setup = addSetupCommit(deps, sandbox, clone, c.baseRevision)
   } catch (error) {
     rmSync(trialRoot, { recursive: true, force: true })
@@ -1240,15 +1274,58 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
   }
 
   const title = `Whole-loop trial ${c.id} attempt ${options.attempt}`
-  const issue = deps.forge.createIssue(sandbox, title, body)
+  const issue = deps.forge.createIssue(sandbox, title, issueBody)
   const branch = issueBranchName(issue)
-  let pullRequest: ForgePullRequest | null = null
+  const trial: OpenTrial = {
+    trialRoot,
+    clone,
+    runtimeDirectory,
+    setup,
+    pinnedFile: pin,
+    issue,
+    branch,
+    pullRequest: null
+  }
   try {
     postEvalTrialRecord(deps, sandbox, issue)
     // A single-branch clone records no pushed branch and refuses it as an upstream. Name this one branch, never a
     // pattern: the sandbox's other branches can hold commits outside the base commit's history. No fetch here, since
     // the branch exists on the sandbox only after the run's first push.
     git(clone, ['config', '--add', 'remote.origin.fetch', `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
+    return { ok: true, value: await body(trial) }
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
+    throw error
+  } finally {
+    // Never merged, never reused: the next trial finds the sandbox with nothing open.
+    const open = trial.pullRequest ?? deps.forge.pullRequestFor(sandbox, branch)
+    if (open !== null && open.state.toUpperCase() === 'OPEN') deps.forge.closePullRequest(sandbox, open.number)
+    deps.forge.closeIssue(sandbox, issue)
+    rmSync(trialRoot, { recursive: true, force: true })
+  }
+}
+
+/** Runs one whole-loop trial and writes its result, or refuses before any forge write. */
+export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLoopPorts): Promise<WholeLoopOutcome> {
+  let prepared: Awaited<ReturnType<typeof preflight>>
+  const resultPath = options.resultPath
+  if (resultPath === undefined) {
+    return { ok: false, refusal: { code: 'bad_option', detail: '--result is required for a trial' } }
+  }
+  try {
+    prepared = await preflight(options, deps)
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
+    throw error
+  }
+  const { backend, flow, adapter, c, input } = prepared
+  const sandbox = options.sandbox
+  const heldOut = options.split === 'held-out'
+  const pollMs = options.pollMs ?? 30_000
+  deps.log(`whole-loop: ${c.id} (${options.split}) on ${backend} ${flow} ${adapter}, attempt ${options.attempt}`)
+
+  const ran = await withOpenTrial(options, deps, prepared, async (trial) => {
+    const { trialRoot, clone, runtimeDirectory, setup, issue, branch } = trial
     const started = deps.now()
     const handle = deps.startTaskRun({
       cli: CURRENT_TREE_CLI,
@@ -1267,7 +1344,8 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
     )
     const wallTimeMs = deps.now() - started
 
-    pullRequest = await settledPullRequest(deps, sandbox, branch, options.checksSettleMs ?? 1_800_000, pollMs)
+    const pullRequest = await settledPullRequest(deps, sandbox, branch, options.checksSettleMs ?? 1_800_000, pollMs)
+    trial.pullRequest = pullRequest
     const issueComments = deps.forge.issueComments(sandbox, issue)
     const login = deps.forge.login()
     const record = await buildTrialRecord({
@@ -1321,20 +1399,336 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
       wallTimeMs,
       tokens: tokensReported(join(runtimeDirectory, 'logs'))
     }
-    mkdirSync(dirname(options.resultPath), { recursive: true })
-    writeFileSync(options.resultPath, `${JSON.stringify(result, null, 2)}\n`)
+    mkdirSync(dirname(resultPath), { recursive: true })
+    writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`)
     deps.log(`whole-loop: ${c.id} ${result.passed ? 'passed' : 'failed'} (${result.end.kind})`)
-    return { ok: true, result }
+    return result
+  })
+  return ran.ok ? { ok: true, result: ran.value } : ran
+}
+
+// ── Start-only mode ─────────────────────────────────────────────────────────
+
+export const START_STEP_NAMES = [
+  'brief',
+  'readiness',
+  'worktree',
+  'install',
+  'edit',
+  'build',
+  'commit',
+  'push'
+] as const
+export type StartStepName = (typeof START_STEP_NAMES)[number]
+
+export interface StartStepReport {
+  step: StartStepName
+  passed: boolean
+  /** The step's own message. */
+  message: string
+}
+
+/** What the child process that runs the steps is given. */
+export interface StartRequest {
+  /** The trial clone: the child's folder. */
+  cwd: string
+  /** The environment a task run gets. */
+  env: Record<string, string>
+  issue: number
+  branch: string
+  pinnedFile: string
+  /** A folder of the trial's own, outside the clone, for the request and the reports. */
+  workDirectory: string
+  runtimeDirectory: string
+  timeoutMs: number
+}
+
+/** What one step reads, and what it leaves for the next. */
+export interface StartContext {
+  clone: string
+  worktree: string
+  issue: number
+  branch: string
+  pinnedFile: string
+  runtimeDirectory: string
+  /** The commit the commit step made. */
+  commit?: string
+}
+
+export interface StartStep {
+  name: StartStepName
+  /** Returns the step's message; throws with it when the step fails. */
+  run(context: StartContext): string | Promise<string>
+}
+
+/** The two steps that talk to GitHub directly and cannot run on a local folder. */
+export interface StartNetwork {
+  readiness(context: StartContext): { ready: boolean; output: string } | Promise<{ ready: boolean; output: string }>
+  push(context: StartContext & { commit: string }): void | Promise<void>
+}
+
+const START_COMMIT_HEADER = 'Chore(evals): Prove a trial can start'
+const MESSAGE_LIMIT = 2_000
+
+/** One comment line in the file's own syntax; a kind with none is refused, so the edit never breaks the file. */
+export function placeholderLine(file: string): string {
+  const text = 'start-only placeholder: no agent ran'
+  if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file)) return `// ${text}`
+  if (/\.mdx?$/.test(file)) return `<!-- ${text} -->`
+  if (/\.(ya?ml|toml|sh)$/.test(file)) return `# ${text}`
+  if (/\.css$/.test(file)) return `/* ${text} */`
+  throw new Error(`no placeholder line is known for ${file}`)
+}
+
+/** The product's own steps, in the loop's order. */
+export function startSteps(network: StartNetwork): StartStep[] {
+  return [
+    {
+      name: 'brief',
+      async run({ issue }) {
+        const { programInvocation } = await import('../tools/programs')
+        const { command, argv } = programInvocation('task-brief', ['--issue', String(issue)])
+        const ran = spawnSync(command, argv, { env: process.env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+        if (ran.status !== 0) throw new Error(`${ran.stderr ?? ''}${ran.stdout ?? ''}`.trim().slice(-MESSAGE_LIMIT))
+        return /^Posted .*$/m.exec(ran.stdout)?.[0] ?? 'the brief is frozen'
+      }
+    },
+    {
+      name: 'readiness',
+      async run(context) {
+        const { ready, output } = await network.readiness(context)
+        if (!ready) throw new Error(output.slice(-MESSAGE_LIMIT))
+        return 'ready'
+      }
+    },
+    {
+      name: 'worktree',
+      async run({ branch, worktree }) {
+        const { createTaskWorktree } = await import('../loops/dev-review/driver/developer-dispatch')
+        createTaskWorktree(branch)
+        return `the task worktree is on ${git(worktree, ['rev-parse', '--abbrev-ref', 'HEAD']).trim()}`
+      }
+    },
+    {
+      name: 'install',
+      async run({ worktree }) {
+        const { defaultInstallWorktreeDependencies } = await import('../loops/dev-review/driver/developer-defaults')
+        defaultInstallWorktreeDependencies(worktree)
+        return existsSync(join(worktree, 'bun.lock')) ? 'dependencies installed' : 'no lock file, nothing to install'
+      }
+    },
+    {
+      name: 'edit',
+      run({ worktree, pinnedFile }) {
+        const path = join(worktree, safeRelativePath(pinnedFile))
+        const text = readFileSync(path, 'utf8')
+        const separator = text === '' || text.endsWith('\n') ? '' : '\n'
+        writeFileSync(path, `${text}${separator}${placeholderLine(pinnedFile)}\n`)
+        return `one placeholder line added to ${pinnedFile}`
+      }
+    },
+    {
+      name: 'build',
+      async run({ worktree }) {
+        const { defaultBuildVendoredCliIfMissing } = await import('../loops/dev-review/driver/developer-defaults')
+        defaultBuildVendoredCliIfMissing(worktree)
+        return 'the command line is built'
+      }
+    },
+    {
+      name: 'commit',
+      async run(context) {
+        const { defaultCommitWorktree } = await import('../loops/dev-review/driver/developer-defaults')
+        const committed = defaultCommitWorktree(context.worktree, START_COMMIT_HEADER)
+        if (!committed.ok) throw new Error(`${committed.errorLine}\n${committed.output}`.slice(0, MESSAGE_LIMIT))
+        context.commit = committed.sha
+        return `committed ${committed.sha}`
+      }
+    },
+    {
+      name: 'push',
+      async run(context) {
+        const { commit, branch, clone } = context
+        if (commit === undefined) throw new Error('there is no commit to push')
+        await network.push({ ...context, commit })
+        const read = spawnSync('git', ['ls-remote', 'origin', `refs/heads/${branch}`], {
+          cwd: clone,
+          env: process.env,
+          encoding: 'utf8'
+        })
+        if (read.status !== 0) throw new Error(`reading the sandbox branch failed: ${read.stderr.trim()}`)
+        const head = read.stdout.split('\t')[0]?.trim() ?? ''
+        if (head !== commit) {
+          throw new Error(`the sandbox's ${branch} is at ${head || 'nothing'}, not the commit ${commit}`)
+        }
+        return `${branch} on the sandbox is at ${commit}`
+      }
+    }
+  ]
+}
+
+/** Runs the steps in order, reporting each, and stops at the first failure. */
+export async function runStartSteps(
+  steps: readonly StartStep[],
+  context: StartContext,
+  report: (step: StartStepReport) => void
+): Promise<void> {
+  for (const step of steps) {
+    try {
+      report({ step: step.name, passed: true, message: await step.run(context) })
+    } catch (error) {
+      report({ step: step.name, passed: false, message: error instanceof Error ? error.message : String(error) })
+      return
+    }
+  }
+}
+
+const reportsFile = (workDirectory: string) => join(workDirectory, 'start-reports.jsonl')
+
+/** The child's work: the steps over the request in `requestFile`, each report written as soon as its step ends. */
+export async function runStartChild(requestFile: string, steps: readonly StartStep[]): Promise<void> {
+  const request = JSON.parse(readFileSync(requestFile, 'utf8')) as StartRequest
+  await runStartSteps(
+    steps,
+    {
+      clone: process.cwd(),
+      worktree: join(process.cwd(), '.worktrees', request.branch),
+      issue: request.issue,
+      branch: request.branch,
+      pinnedFile: request.pinnedFile,
+      runtimeDirectory: request.runtimeDirectory
+    },
+    (step) => appendFileSync(reportsFile(request.workDirectory), `${JSON.stringify(step)}\n`)
+  )
+}
+
+/**
+ * Runs `argv` as the child that performs the start-only steps, in its own
+ * process group, and reads its reports. A child that ends before every step
+ * passed or one failed is reported as the failure of the step it was in.
+ */
+export async function spawnStartSteps(
+  request: StartRequest,
+  argv: (requestFile: string) => string[]
+): Promise<StartStepReport[]> {
+  const requestFile = join(request.workDirectory, 'start-request.json')
+  writeFileSync(requestFile, JSON.stringify(request))
+  const child = spawn(process.execPath, argv(requestFile), {
+    cwd: request.cwd,
+    env: request.env,
+    detached: true,
+    stdio: ['ignore', 'inherit', 'inherit']
+  })
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    try {
+      if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      // Already gone.
+    }
+  }, request.timeoutMs)
+  const code = await new Promise<number | null>((done) => {
+    child.on('exit', (exit) => done(exit))
+    child.on('error', () => done(null))
+  })
+  clearTimeout(timer)
+  const file = reportsFile(request.workDirectory)
+  const reports = existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as StartStepReport)
+    : []
+  const next = START_STEP_NAMES[reports.length]
+  if (next !== undefined && reports.every((r) => r.passed)) {
+    const how = timedOut ? 'was stopped at its time limit' : `ended (exit ${code ?? 'none'})`
+    reports.push({ step: next, passed: false, message: `the process running the steps ${how} during this step` })
+  }
+  return reports
+}
+
+/** The loop's own readiness check, and its own version 2 transport for the push. */
+export const PRODUCTION_START_NETWORK: StartNetwork = {
+  async readiness({ branch }) {
+    const { checkTaskDispatchReadiness } = await import('../loops/dev-review/driver/developer-dispatch')
+    return checkTaskDispatchReadiness(branch)
+  },
+  async push({ clone, worktree, branch, issue, commit, runtimeDirectory }) {
+    const { bindPublicationGit } = await import('../bin/run-engine')
+    const { pushBranchClassified } = await import('../loops/dev-review/driver/developer-defaults')
+    const { beginStoragePushes, endStoragePushes } = await import('../loops/dev-review/v2/flow-v2-live')
+    const origin = git(clone, ['config', '--local', '--no-includes', '--get', 'remote.origin.url']).trim()
+    const publication = await bindPublicationGit(clone, runtimeDirectory, issue, origin)
+    const objects = git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'objects']).trim()
+    beginStoragePushes(worktree, { runId: `start-only-${issue}`, branch })
+    try {
+      pushBranchClassified(worktree, branch, undefined, {
+        remoteUrl: origin,
+        sha: commit,
+        tracePath: join(runtimeDirectory, 'start-only-push.jsonl'),
+        gitDir: publication.gitDir,
+        env: {
+          ...publication.env,
+          GIT_OBJECT_DIRECTORY: objects,
+          VINAYA_PUBLICATION_WORKTREE: worktree,
+          VINAYA_PUBLICATION_HOOK: publication.hookPath
+        }
+      })
+    } finally {
+      endStoragePushes(worktree)
+    }
+  }
+}
+
+export type StartOnlyOutcome =
+  | { ok: true; passed: boolean; issue: number; steps: StartStepReport[] }
+  | { ok: false; refusal: WholeLoopRefusal }
+
+const NOT_A_TRIAL = 'no agent ran and no model was called; this is not a trial: nothing was graded or written'
+
+/**
+ * The start-only mode: every refusal of a trial, then an open trial in which
+ * the start steps run in place of a task run. It writes no result and grades
+ * nothing.
+ */
+export async function runWholeLoopStartOnly(
+  options: WholeLoopOptions,
+  deps: WholeLoopPorts
+): Promise<StartOnlyOutcome> {
+  let prepared: Awaited<ReturnType<typeof preflight>>
+  try {
+    if (options.resultPath !== undefined) refuse('bad_option', '--start-only writes no result: drop --result')
+    if (options.split === 'held-out') refuse('bad_option', '--start-only runs a development case alone')
+    if (options.flow !== 'v2') refuse('bad_option', '--start-only runs on --flow v2 alone')
+    prepared = await preflight(options, deps)
   } catch (error) {
     if (error instanceof Refused) return { ok: false, refusal: error.refusal }
     throw error
-  } finally {
-    // Never merged, never reused: the next trial finds the sandbox with nothing open.
-    const open = pullRequest ?? deps.forge.pullRequestFor(sandbox, branch)
-    if (open !== null && open.state.toUpperCase() === 'OPEN') deps.forge.closePullRequest(sandbox, open.number)
-    deps.forge.closeIssue(sandbox, issue)
-    rmSync(trialRoot, { recursive: true, force: true })
   }
+  const { c } = prepared
+  deps.log(`whole-loop start-only: ${c.id}; ${NOT_A_TRIAL}`)
+  const ran = await withOpenTrial(options, deps, prepared, async (trial) => {
+    const steps = await deps.runStartSteps({
+      cwd: trial.clone,
+      env: taskRunEnvironment(process.env, options.sandbox, trial.runtimeDirectory),
+      issue: trial.issue,
+      branch: trial.branch,
+      pinnedFile: trial.pinnedFile,
+      workDirectory: mkdtempSync(join(trial.trialRoot, 'start-')),
+      runtimeDirectory: trial.runtimeDirectory,
+      timeoutMs: options.runTimeoutMs ?? 1_800_000
+    })
+    for (const { step, passed, message } of steps) {
+      deps.log(`whole-loop start-only: ${step} ${passed ? 'passed' : 'failed'}: ${message}`)
+    }
+    return { issue: trial.issue, steps }
+  })
+  if (!ran.ok) return ran
+  const { issue, steps } = ran.value
+  const passed = steps.length === START_STEP_NAMES.length && steps.every((step) => step.passed)
+  deps.log(`whole-loop start-only: ${passed ? 'every step passed' : 'a step failed'}; ${NOT_A_TRIAL}`)
+  return { ok: true, passed, issue, steps }
 }
 
 // ── Production ports ────────────────────────────────────────────────────────
@@ -1569,6 +1963,8 @@ export function productionWholeLoopPorts(): WholeLoopPorts {
     loadCases: loadSandboxCases,
     startTaskRun: spawnTaskRun,
     runHiddenTests: runHiddenTestsInGradingCopy,
+    runStartSteps: (request) =>
+      spawnStartSteps(request, (file) => [resolve(import.meta.dir, 'whole-loop.ts'), '--start-child', file]),
     workRoot: () => stepOneWorkRoot(),
     now: () => Date.now(),
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
@@ -1595,16 +1991,28 @@ export async function loadSandboxCases(
 // ── Command ─────────────────────────────────────────────────────────────────
 
 export const WHOLE_LOOP_USAGE =
-  'usage: whole-loop.ts --case <id> --split development|held-out [--held-out-approval <digest>] --backend engine --flow v1|v2 --adapter claude-code|codex --attempt <n> --sandbox <owner/name> --result <file> [--model <model>] [--project <name>]'
+  'usage: whole-loop.ts --case <id> --split development|held-out [--held-out-approval <digest>] --backend engine --flow v1|v2 --adapter claude-code|codex --attempt <n> --sandbox <owner/name> --result <file> [--model <model>] [--project <name>]\n       whole-loop.ts --start-only --case <id> --split development --backend engine --flow v2 --adapter claude-code|codex --attempt <n> --sandbox <owner/name>'
 
 const flag = (argv: readonly string[], name: string): string | undefined => {
   const index = argv.indexOf(`--${name}`)
   return index === -1 ? undefined : argv[index + 1]
 }
 
-/** The command entry: exit 0 when the trial recorded its result, 2 on a refusal. */
+/**
+ * The command entry: exit 0 when the trial recorded its result, or every
+ * start-only step passed; 1 when a start-only step failed; 2 on a refusal.
+ */
 export async function wholeLoopCommand(argv: readonly string[], deps?: WholeLoopPorts): Promise<number> {
-  const required = ['case', 'split', 'backend', 'flow', 'adapter', 'attempt', 'sandbox', 'result'] as const
+  // The start-only mode's own child process, never typed by hand.
+  const childRequest = flag(argv, 'start-child')
+  if (childRequest !== undefined) {
+    await runStartChild(childRequest, startSteps(PRODUCTION_START_NETWORK))
+    return 0
+  }
+  const startOnly = argv.includes('--start-only')
+  const required = ['case', 'split', 'backend', 'flow', 'adapter', 'attempt', 'sandbox'].concat(
+    startOnly ? [] : ['result']
+  )
   const missing = required.filter((name) => flag(argv, name) === undefined)
   if (missing.length > 0) {
     process.stderr.write(`${WHOLE_LOOP_USAGE}\nmissing: ${missing.map((name) => `--${name}`).join(', ')}\n`)
@@ -1615,23 +2023,21 @@ export async function wholeLoopCommand(argv: readonly string[], deps?: WholeLoop
   const model = flag(argv, 'model')
   const project = flag(argv, 'project')
   const approval = flag(argv, 'held-out-approval')
-  const outcome = await runWholeLoopTrial(
-    {
-      caseId: flag(argv, 'case') as string,
-      split: flag(argv, 'split') as WholeLoopSplit,
-      backend: flag(argv, 'backend') as string,
-      flow: flag(argv, 'flow') as string,
-      adapter: flag(argv, 'adapter') as string,
-      attempt: Number(flag(argv, 'attempt')),
-      sandbox,
-      resultPath: flag(argv, 'result') as string,
-      ...(approval === undefined ? {} : { heldOutApproval: approval }),
-      ...(model === undefined ? {} : { model }),
-      ...(project === undefined ? {} : { project })
-    },
-    ports
-  )
-  if (outcome.ok) return 0
+  const options: WholeLoopOptions = {
+    caseId: flag(argv, 'case') as string,
+    split: flag(argv, 'split') as WholeLoopSplit,
+    backend: flag(argv, 'backend') as string,
+    flow: flag(argv, 'flow') as string,
+    adapter: flag(argv, 'adapter') as string,
+    attempt: Number(flag(argv, 'attempt')),
+    sandbox,
+    ...(argv.includes('--result') ? { resultPath: flag(argv, 'result') ?? '' } : {}),
+    ...(approval === undefined ? {} : { heldOutApproval: approval }),
+    ...(model === undefined ? {} : { model }),
+    ...(project === undefined ? {} : { project })
+  }
+  const outcome = startOnly ? await runWholeLoopStartOnly(options, ports) : await runWholeLoopTrial(options, ports)
+  if (outcome.ok) return 'passed' in outcome && !outcome.passed ? 1 : 0
   process.stderr.write(`whole-loop refused (${outcome.refusal.code}): ${outcome.refusal.detail}\n`)
   return 2
 }

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { connect } from '@attalabs/vinaya-log-sdk/writer'
 import { dirname, join, resolve } from 'node:path'
@@ -30,7 +30,18 @@ import {
   type ForgePullRequest,
   loadSandboxCases,
   productionWholeLoopPorts,
+  runStartSteps,
+  runWholeLoopStartOnly,
   runWholeLoopTrial,
+  spawnStartSteps,
+  START_STEP_NAMES,
+  startSteps,
+  type StartContext,
+  type StartNetwork,
+  type StartStep,
+  type StartStepName,
+  type StartStepReport,
+  wholeLoopCommand,
   type TaskRunHandle,
   type TaskRunRequest,
   targetSandbox,
@@ -315,6 +326,9 @@ function harness(input: { shape?: RunShape; flow?: string; loadCases?: WholeLoop
       const loop = request.neutralCase as Extract<NeutralCase, { kind: 'loop' }>
       return loop.hiddenTests.map((t) => ({ path: t.path, name: t.name, result: 'pass' as const }))
     },
+    runStartSteps: async () => {
+      throw new Error('a trial runs no start-only step')
+    },
     workRoot: () => fixtureDir('whole-loop-trial'),
     now: () => Date.now(),
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
@@ -376,7 +390,7 @@ describe('a whole-loop trial, end to end against a fake forge, repository and ta
         sandbox: { repository: SANDBOX }
       })
       expect(result.wallTimeMs).toBeGreaterThanOrEqual(0)
-      expect(JSON.parse(readFileSync(opts.resultPath, 'utf8'))).toEqual(result)
+      expect(JSON.parse(readFileSync(opts.resultPath as string, 'utf8'))).toEqual(result)
 
       const [run] = started
       expect(started).toHaveLength(1)
@@ -1193,4 +1207,266 @@ describe("the product's own start checks", () => {
     expect(ended.changedTitle).toContain('cannot start a new run')
     expect(ended.changedTitle).not.toEqual(ended.noRecord)
   }, 300_000)
+})
+
+// ── Start-only mode ─────────────────────────────────────────────────────────
+
+/**
+ * A repository whose commit hook refuses while the command line's built file is
+ * absent and logs one line when it passes, and whose command line has a build
+ * script that writes that file. It has no lock file, so the install returns
+ * without the network.
+ */
+function startRepository(): { bare: string; base: string } {
+  const root = fixtureDir('whole-loop-start-sandbox')
+  const source = join(root, 'source')
+  sh(root, ['init', '-q', '-b', 'main', source])
+  const files: Record<string, string> = {
+    [TRIAL_CONFIG_FILE]: BASE_CONFIG,
+    '.gitignore': 'dist/\n.worktrees/\n',
+    'package.json': '{ "name": "fixture", "private": true, "workspaces": ["apps/*"] }\n',
+    'apps/cli/package.json': `${JSON.stringify({
+      name: '@attalabs/vinaya',
+      bin: { vinaya: 'dist/index.js' },
+      scripts: { build: 'mkdir -p dist && echo built > dist/index.js' }
+    })}\n`,
+    'apps/cli/src/lib/existing.ts': 'export const one = 1\n',
+    '.githooks/pre-commit':
+      '#!/bin/sh\ntest -f apps/cli/dist/index.js || { echo "the command line is not built" >&2; exit 1; }\necho pass >> "$HOOK_LOG"\n'
+  }
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(source, path)), { recursive: true })
+    writeFileSync(join(source, path), content)
+  }
+  chmodSync(join(source, '.githooks/pre-commit'), 0o755)
+  sh(source, ['add', '-A'])
+  sh(source, ['commit', '-q', '-m', 'base'])
+  const base = sh(source, ['rev-parse', 'HEAD'])
+  const bare = join(root, 'sandbox.git')
+  sh(root, ['clone', '-q', '--bare', source, bare])
+  return { bare, base }
+}
+
+/** The child of the local test: the product's own steps, with the two network steps replaced. */
+function startChildScript(skipped: string | null): string {
+  return `
+import { spawnSync } from 'node:child_process'
+import { installProcess } from ${JSON.stringify(Bun.resolveSync('@harness/kernel/dev-process-socket/contract/install-process', import.meta.dir))}
+import { vinayaProcessIntegration } from ${JSON.stringify(join(import.meta.dir, '../integration/process/process-integration'))}
+import { runStartChild, startSteps } from ${JSON.stringify(join(import.meta.dir, 'whole-loop'))}
+
+installProcess(vinayaProcessIntegration, ['log'])
+const run = (args) => {
+  const ran = spawnSync('git', args, { encoding: 'utf8' })
+  if (ran.status !== 0) throw new Error(ran.stderr)
+}
+const network = {
+  // The loop's readiness check also routes git at the tracked hooks.
+  readiness: () => {
+    run(['config', 'core.hooksPath', '.githooks'])
+    return { ready: true, output: 'ready' }
+  },
+  push: ({ branch, commit }) => run(['push', '--quiet', '--no-verify', 'origin', commit + ':refs/heads/' + branch])
+}
+await runStartChild(process.argv[2], startSteps(network).filter((step) => step.name !== ${JSON.stringify(skipped)}))
+process.exit(0)
+`
+}
+
+async function localStartRun(skipped: StartStepName | null) {
+  const { bare, base } = startRepository()
+  const forge = new FakeForge(bare)
+  const { deps, started } = harness()
+  // A case that delivers no document: the fixture repository holds none of this repository's.
+  const plain = (await loadSandboxCases('development', undefined, SANDBOX)).find((found) => {
+    const rendered = renderCase(found)
+    return rendered.ok && rendered.input.sources.length === 0 && !found.taskStatement.includes('://')
+  })
+  if (plain === undefined) throw new Error('no development case without a document')
+  const c = {
+    ...plain,
+    baseRevision: base,
+    authorizedScope: { in: ['apps/cli/src/lib'], excluded: [], protected: [] }
+  } as NeutralCase
+  const root = fixtureDir('whole-loop-start-child')
+  const statePath = join(root, 'state.json')
+  const hookLog = join(root, 'hook.log')
+  writeFileSync(join(root, 'gh.mjs'), GH_STAND_IN)
+  writeFileSync(join(root, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${join(root, 'gh.mjs')}" "$@"\n`)
+  chmodSync(join(root, 'gh'), 0o755)
+  writeFileSync(join(root, 'child.ts'), startChildScript(skipped))
+  const seen: { worktreeBranch?: string; built?: boolean; parent?: string; main?: string; comments?: string[] } = {}
+  Object.assign(deps, { forge, remoteUrl: () => bare, loadCases: async () => [c] })
+  deps.runStartSteps = async (request) => {
+    const found = forge.issues.get(request.issue)
+    if (found === undefined) throw new Error('no trial Issue')
+    const state: StandInState = {
+      repo: SANDBOX,
+      login: LOGIN,
+      bare,
+      ref: 'refs/heads/main',
+      issue: { number: request.issue, title: found.title, body: found.body },
+      comments: found.comments.map((comment) => ({ body: comment.body, author: LOGIN }))
+    }
+    writeFileSync(statePath, JSON.stringify(state))
+    const reports = await spawnStartSteps(
+      {
+        ...request,
+        env: {
+          ...request.env,
+          PATH: `${root}:${process.env.PATH}`,
+          HOME: root,
+          GH_STAND_IN_STATE: statePath,
+          GITHUB_REPOSITORY: SANDBOX,
+          HOOK_LOG: hookLog,
+          GIT_AUTHOR_NAME: 'Trial',
+          GIT_AUTHOR_EMAIL: 'trial@example.com',
+          GIT_COMMITTER_NAME: 'Trial',
+          GIT_COMMITTER_EMAIL: 'trial@example.com'
+        }
+      },
+      (file) => [join(root, 'child.ts'), file]
+    )
+    const worktree = join(request.cwd, '.worktrees', request.branch)
+    seen.comments = (JSON.parse(readFileSync(statePath, 'utf8')) as StandInState).comments.map((x) => x.body)
+    if (existsSync(worktree)) {
+      seen.worktreeBranch = sh(worktree, ['rev-parse', '--abbrev-ref', 'HEAD'])
+      seen.built = existsSync(join(worktree, 'apps/cli/dist/index.js'))
+      seen.parent = sh(worktree, ['rev-parse', 'HEAD^'])
+    }
+    seen.main = sh(bare, ['rev-parse', 'refs/heads/main'])
+    return reports
+  }
+  const outcome = await runWholeLoopStartOnly(options({ caseId: c.id, flow: 'v2', resultPath: undefined }), deps)
+  const hookLines = existsSync(hookLog) ? readFileSync(hookLog, 'utf8').trim().split('\n') : []
+  return { outcome, seen, hookLines, started }
+}
+
+/** The product's step list with every local step replaced, the two network steps kept over a fake network. */
+function fakeStartRun(failing: StartStepName | null) {
+  const harnessed = harness()
+  const { deps } = harnessed
+  const workRoot = fixtureDir('whole-loop-trial')
+  deps.workRoot = () => workRoot
+  const calls: string[] = []
+  let pushed: string | undefined
+  const fail = (name: StartStepName) => {
+    if (name === failing) throw new Error(`the ${name} step broke`)
+  }
+  const network: StartNetwork = {
+    readiness: () => {
+      calls.push('readiness')
+      return { ready: failing !== 'readiness', output: 'the readiness step broke' }
+    },
+    push: ({ branch, commit }) => {
+      calls.push('push')
+      pushed = commit
+      fail('push')
+      sh(repository.bare, ['update-ref', `refs/heads/${branch}`, commit])
+    }
+  }
+  const steps: StartStep[] = startSteps(network).map((step) =>
+    step.name === 'readiness' || step.name === 'push'
+      ? step
+      : {
+          name: step.name,
+          run: (context: StartContext) => {
+            calls.push(step.name)
+            fail(step.name)
+            if (step.name === 'commit') context.commit = repository.base
+            return `${step.name} done`
+          }
+        }
+  )
+  deps.runStartSteps = async (request) => {
+    const reports: StartStepReport[] = []
+    await runStartSteps(
+      steps,
+      { ...request, clone: request.cwd, worktree: join(request.cwd, '.worktrees', request.branch) },
+      (report) => reports.push(report)
+    )
+    return reports
+  }
+  return { ...harnessed, calls, workRoot, pushed: () => pushed }
+}
+
+const startOptions = (overrides: Partial<WholeLoopOptions> = {}) =>
+  options({ flow: 'v2', resultPath: undefined, ...overrides })
+
+describe('a start-only run', () => {
+  it("a start-only run goes through the product's own local steps", async () => {
+    const { outcome, seen, hookLines, started } = await localStartRun(null)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(outcome.steps.filter((step) => !step.passed)).toEqual([])
+    expect(outcome.steps.map((step) => step.step)).toEqual([...START_STEP_NAMES])
+    expect(outcome.passed).toBe(true)
+    expect(seen.comments?.some((body) => /^Brief hash: [0-9a-f]{64}/m.test(body))).toBe(true)
+    expect(seen.worktreeBranch).toBe(`task/issue-${outcome.issue}`)
+    expect(seen.built).toBe(true)
+    expect(seen.parent).toBe(seen.main)
+    expect(hookLines).toEqual(['pass'])
+    expect(started).toEqual([])
+
+    // With the build taken out, so that nothing builds before the commit, the hook's refusal is what is reported.
+    const unbuilt = await localStartRun('build')
+    if (!unbuilt.outcome.ok) throw new Error(unbuilt.outcome.refusal.detail)
+    expect(unbuilt.outcome.passed).toBe(false)
+    expect(unbuilt.outcome.steps.at(-1)).toMatchObject({
+      step: 'commit',
+      passed: false,
+      message: expect.stringContaining('the command line is not built')
+    })
+    expect(unbuilt.hookLines).toEqual([])
+  }, 120_000)
+
+  it('a start-only run calls every step in order and starts no task run', async () => {
+    const { deps, calls, started, pushed } = fakeStartRun(null)
+    const outcome = await runWholeLoopStartOnly(startOptions(), deps)
+    expect(outcome).toMatchObject({ ok: true, passed: true })
+    expect(calls).toEqual(['brief', 'readiness', 'worktree', 'install', 'edit', 'build', 'commit', 'push'])
+    expect(pushed()).toBe(repository.base)
+    expect(started).toEqual([])
+  })
+
+  it('a start-only run stops at the first failed step', async () => {
+    for (const [index, name] of START_STEP_NAMES.entries()) {
+      const { deps, forge, calls, logged, workRoot, started } = fakeStartRun(name)
+      const outcome = await runWholeLoopStartOnly(startOptions(), deps)
+      if (!outcome.ok) throw new Error(outcome.refusal.detail)
+      expect(outcome.passed).toBe(false)
+      expect(outcome.steps.at(-1)).toEqual({ step: name, passed: false, message: `the ${name} step broke` })
+      expect(logged).toContain(`whole-loop start-only: ${name} failed: the ${name} step broke`)
+      expect(calls).toEqual(START_STEP_NAMES.slice(0, index + 1))
+      expect(forge.issues.get(outcome.issue)?.state).toBe('CLOSED')
+      expect(readdirSync(workRoot)).toEqual([])
+      expect(started).toEqual([])
+    }
+  })
+
+  it('a start-only run is never a trial', async () => {
+    const { deps, logged, hiddenRuns } = fakeStartRun(null)
+    const resultPath = join(fixtureDir('whole-loop-result'), 'result.json')
+    const argv = [
+      ...['--start-only', '--case', developmentCase.id, '--split', 'development', '--backend', 'engine'],
+      ...['--flow', 'v2', '--adapter', 'claude-code', '--attempt', '1', '--sandbox', SANDBOX]
+    ]
+    expect(await wholeLoopCommand(argv, deps)).toBe(0)
+    expect(hiddenRuns).toEqual([])
+    expect(logged.at(-1)).toContain('no agent ran')
+
+    const refused: Partial<WholeLoopOptions>[] = [
+      { resultPath },
+      { split: 'held-out', heldOutApproval: 'approved' },
+      { flow: 'v1' }
+    ]
+    for (const overrides of refused) {
+      const run = fakeStartRun(null)
+      const outcome = await runWholeLoopStartOnly(startOptions(overrides), run.deps)
+      expect(outcome).toMatchObject({ ok: false, refusal: { code: 'bad_option' } })
+      expect(run.forge.writes).toEqual([])
+      expect(run.calls).toEqual([])
+    }
+    expect(await wholeLoopCommand([...argv, '--result', resultPath], deps)).toBe(2)
+    expect(existsSync(resultPath)).toBe(false)
+  })
 })
