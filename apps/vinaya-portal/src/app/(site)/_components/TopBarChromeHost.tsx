@@ -57,7 +57,7 @@ function useForwardScrollToPage(barRef: { current: HTMLElement | null }, pathnam
  * logo and all, from the page's own render on.
  *
  * On a first load of the landing the bar fades in with the hero's words, right behind the stars: `data-bar-enters`, in
- * the page's own render, is all that asks for it (hero-canvas/hero-core.css). It is only ever there on that load: gone
+ * the page's own render, marks it as one that does (hero-canvas/hero-core.css). It is only ever there on that load: gone
  * once another page is visited, and not back on a return, so the bar never fades again as the visitor moves about.
  *
  * Renders nothing on a docs-shell route (`usesDocsShell`): there the bar lives inside the
