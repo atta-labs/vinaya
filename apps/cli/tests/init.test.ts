@@ -832,6 +832,21 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
       const postMerge = wf.split('\n  post-merge:')[1]?.split('\n  issue-closed:')[0] ?? ''
       expect(postMerge).toContain('VINAYA_LOG_TOKEN')
     })
+
+    it(`${form}: only the post-merge archive step runs unattended`, async () => {
+      prepare()
+      await captureStdout(() => runInit(['--yes'], makeDeps()))
+      const wf = readFileSync(join(root, ARCHIVIST_WORKFLOW_PATH), 'utf-8')
+      const { jobs } = parse(wf) as {
+        jobs: Record<string, { steps: { name?: string; env?: Record<string, string> }[] }>
+      }
+      const unattendedSteps = Object.entries(jobs).flatMap(([job, { steps }]) =>
+        steps
+          .filter((step) => step.env?.VINAYA_UNATTENDED !== undefined)
+          .map((step) => [job, step.name, step.env?.VINAYA_UNATTENDED])
+      )
+      expect(unattendedSteps).toEqual([['post-merge', 'Run vinaya-archive', '1']])
+    })
   }
 
   it('ordinary adopter: published npx invocation everywhere, and NO build step', async () => {

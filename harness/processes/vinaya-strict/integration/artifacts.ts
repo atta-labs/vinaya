@@ -1367,6 +1367,8 @@ ${graphqlBudgetStep('start')}      - uses: actions/checkout@v4
 ${vinayaSetupSteps(selfHost)}      - name: Run vinaya-archive
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          # Read the Log address from the default branch's settings.
+          VINAYA_UNATTENDED: '1'
           # The write-only Log ingest token, so the merge of a task's pull
           # request reaches the Log server the default branch's own
           # \`vinaya.config.json\` declares. Only this step holds it. A
