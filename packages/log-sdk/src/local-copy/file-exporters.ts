@@ -192,9 +192,6 @@ export function createFileExporters(options: FileCopyOptions): { spans: SpanExpo
       // so a writer's files stay numbered without a gap, and each record's sequence number keeps record order.
       // An oversized record occupies one whole file, and the next record of its signal rolls over.
       if (!previous) nextIndex += 1
-      // If a write fails, leave any partial line at the end of this file.
-      // Later records of this signal start a new segment and retain their original sequence numbers.
-      active.delete(signal)
       let offset = 0
       while (offset < line.length) {
         const count = writeSync(fd, line, offset, line.length - offset)
@@ -215,7 +212,17 @@ export function createFileExporters(options: FileCopyOptions): { spans: SpanExpo
     const folder = directory()
     const current = active.get(signal)
     const reuse = current !== undefined && current.bytes + line.length <= MAX_BYTES ? current : undefined
-    write(folder, signal, line, reuse)
+    // The signal's file is forgotten before it is checked and remembered only after a whole line is written. After
+    // a refused or failed write the next record starts a new file; a partial line stays at the end of the old one.
+    active.delete(signal)
+    try {
+      write(folder, signal, line, reuse)
+    } catch (error) {
+      // Only a missing remembered file is recovered from: nothing was written, so the record goes to a new file.
+      const { code, path } = error as NodeJS.ErrnoException
+      if (reuse === undefined || code !== 'ENOENT' || path !== reuse.path) throw error
+      write(folder, signal, line)
+    }
   }
 
   function exporter<Record>(signal: Signal, serialize: (records: Record[]) => Uint8Array | undefined) {
