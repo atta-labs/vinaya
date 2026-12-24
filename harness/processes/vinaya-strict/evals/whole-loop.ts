@@ -190,6 +190,9 @@ const TRIAL_WORKFLOW = [
   '    timeout-minutes: 20',
   '    steps:',
   '      - uses: actions/checkout@v4',
+  '        with:',
+  // The next steps run the change's own code, which must find no token in the checkout.
+  '          persist-credentials: false',
   `      - uses: ./${dirname(TRIAL_ACTION_FILE)}`,
   ''
 ].join('\n')
@@ -286,6 +289,8 @@ export interface WholeLoopForge {
   pullRequestFor(repo: string, branch: string): ForgePullRequest | null
   closePullRequest(repo: string, pullRequest: number): void
   closeIssue(repo: string, issue: number): void
+  /** Opens a pull request from `branch` into `main` and returns its address. */
+  createPullRequest(repo: string, branch: string, title: string, body: string): string
   /** Whether GitHub Actions is enabled on the repository. */
   actionsEnabled(repo: string): boolean
   setActionsEnabled(repo: string, enabled: boolean): void
@@ -840,6 +845,13 @@ export function evalTrialRecord(issue: IssueText): string {
 export function postEvalTrialRecord(deps: WholeLoopPorts, repo: string, issue: number): void {
   requireSandbox(deps, repo)
   deps.forge.createIssueComment(repo, issue, evalTrialRecord(deps.forge.issueText(repo, issue)))
+}
+
+/** Opens the start-only run's pull request, on the sandbox alone. */
+export function openStartPullRequest(deps: WholeLoopPorts, repo: string, branch: string, issue: number): string {
+  requireSandbox(deps, repo)
+  const title = `Whole-loop start-only run for Issue ${issue}`
+  return deps.forge.createPullRequest(repo, branch, title, START_PULL_REQUEST_BODY)
 }
 
 /** A rollup entry's conclusion, as the renderer reads a check. */
@@ -1864,20 +1876,8 @@ export const PRODUCTION_START_NETWORK: StartNetwork = {
       endStoragePushes(worktree)
     }
   },
-  openPullRequest({ clone, branch, issue }) {
-    const repo = process.env.GH_REPO
-    if (repo === undefined || repo.toLowerCase() === PROTECTED_REPOSITORY) {
-      throw new Error('no sandbox is named to open a pull request in')
-    }
-    const title = `Whole-loop start-only run for Issue ${issue}`
-    const argv = ['pr', 'create', '--repo', repo, '--head', branch, '--base', 'main', '--title', title]
-    const run = spawnSync('gh', [...argv, '--body', START_PULL_REQUEST_BODY], {
-      cwd: clone,
-      env: process.env,
-      encoding: 'utf8'
-    })
-    if (run.status !== 0) throw new Error(`opening the pull request failed: ${(run.stderr ?? '').trim().slice(-500)}`)
-    return run.stdout.trim()
+  openPullRequest({ branch, issue }) {
+    return openStartPullRequest(productionWholeLoopPorts(), process.env.GH_REPO ?? '', branch, issue)
   },
   async ciConclusion(head) {
     const { fetchCiConclusion } = await import('../loops/dev-review/driver/gate-reading')
@@ -2048,6 +2048,12 @@ export const GH_FORGE: WholeLoopForge = {
   },
   closeIssue(repo, issue) {
     gh(['issue', 'close', String(issue), '--repo', repo, '--reason', 'not planned'])
+  },
+  createPullRequest(repo, branch, title, body) {
+    const argv = ['pr', 'create', '--repo', repo, '--head', branch, '--base', 'main', '--title', title]
+    const run = gh([...argv, '--body', body])
+    if (run.status !== 0) throw new Error(`opening the pull request failed: ${run.stderr.trim().slice(-500)}`)
+    return run.stdout.trim()
   },
   actionsEnabled: (repo) => ghJson<{ enabled: boolean }>(['api', `repos/${repo}/actions/permissions`]).enabled,
   setActionsEnabled(repo, enabled) {

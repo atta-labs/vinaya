@@ -36,6 +36,7 @@ import {
   postEvalTrialRecord,
   setupCommitRefusal,
   disableSandboxWorkflow,
+  openStartPullRequest,
   setSandboxActions,
   TRIAL_ACTION_FILE,
   TRIAL_CHECK_NAME,
@@ -141,6 +142,10 @@ class FakeForge implements WholeLoopForge {
   /** Every write in order, without the repository. */
   get ops() {
     return this.writes.map((w) => w.op)
+  }
+  createPullRequest(repo: string, branch: string) {
+    this.write('create-pull-request', repo)
+    return `https://forge.example/${repo}/pull/${branch}`
   }
   actionsEnabled() {
     return this.actions
@@ -868,7 +873,10 @@ describe('one setup commit names the Principal and adds the trial check', () => 
     expect(workflow.permissions).toEqual({ contents: 'read' })
     const jobs = Object.values(workflow.jobs)
     expect(jobs.map((job) => [job.name, job['timeout-minutes']])).toEqual([[TRIAL_CHECK_NAME, 20]])
-    expect(jobs[0]?.steps).toEqual([{ uses: 'actions/checkout@v4' }, { uses: './.github/actions/whole-loop-trial' }])
+    expect(jobs[0]?.steps as unknown).toEqual([
+      { uses: 'actions/checkout@v4', with: { 'persist-credentials': false } },
+      { uses: './.github/actions/whole-loop-trial' }
+    ])
     const action = Bun.YAML.parse(actionText) as { runs: { steps: { run?: string }[] } }
     expect(action.runs.steps.flatMap((step) => (step.run === undefined ? [] : [step.run]))).toEqual([
       'bun install --frozen-lockfile',
@@ -945,6 +953,7 @@ describe('Actions settings are written only to the named sandbox', () => {
       const { forge, deps } = harness()
       forge.visibility = visibility
       for (const write of settingsWrites(deps, repo)) expect(write).toThrow(message)
+      expect(() => openStartPullRequest(deps, repo, 'task/issue-1', 1)).toThrow(message)
       expect(forge.writes).toEqual([])
     }
   })
