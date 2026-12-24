@@ -2017,6 +2017,38 @@ describe('a base that fails the check is refused', () => {
   })
 })
 
+describe('a base that fails the check is refused in the trial clone when no scratch checkout can be made', () => {
+  /** The first read of the sandbox's address is the scratch checkout's, which this makes fail. */
+  function withoutScratchCheckout(keeps: boolean) {
+    const harnessed = claimHarness({ keeps })
+    let reads = 0
+    harnessed.deps.remoteUrl = () => (reads++ === 0 ? `file://${harnessed.bare}.absent` : `file://${harnessed.bare}`)
+    return harnessed
+  }
+
+  for (const split of ['development', 'held-out'] as const) {
+    it(`a base that fails the check is refused in the clone before the setup commit: ${split}`, async () => {
+      const { deps, forge, started } = withoutScratchCheckout(false)
+      const overrides = split === 'held-out' ? { split, heldOutApproval: 'approved' } : {}
+      const outcome = await runWholeLoopTrial(options(overrides), deps)
+      expect(outcome).toMatchObject({ ok: false, refusal: { code: 'base_fails_check' } })
+      if (outcome.ok) return
+      const redacted = `case ${developmentCase.id}: base_fails_check`
+      if (split === 'held-out') expect(outcome.refusal.detail).toBe(redacted)
+      else expect(outcome.refusal.detail).toContain('apps/cli/src/lib/existing.ts')
+      // `main` has moved; no setup commit, Issue or run follows.
+      expect(forge.ops).toEqual(['actions-off', 'move-main', 'actions-off'])
+      expect(started).toEqual([])
+    })
+  }
+
+  it('a base that fails the check is refused in the clone, and a sound one starts there', async () => {
+    const { deps, started } = withoutScratchCheckout(true)
+    expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+    expect(started).toHaveLength(1)
+  })
+})
+
 describe('the setup commit switches no check off', () => {
   it('the setup commit switches no check off, and a change that makes a claim stale still fails', () => {
     const { deps, bare, base } = claimHarness({ keeps: true })
@@ -2145,6 +2177,67 @@ describe('nothing stays open in the sandbox', () => {
     expect(logged.some((line) => line.includes('the list broke'))).toBe(true)
     expect(forge.actions).toBe(false)
   })
+
+  it('nothing stays open in the sandbox: a close that fails is logged and the trial still ends', async () => {
+    const { forge, deps, logged } = harness()
+    const start = deps.startTaskRun
+    let opened: number | undefined
+    deps.startTaskRun = (request) => {
+      opened = forge.createIssue(SANDBOX, 'Findings set aside', 'One finding.')
+      return start(request)
+    }
+    const close = forge.closeIssue.bind(forge)
+    forge.closeIssue = (repo, issue) => {
+      if (issue === opened) throw new Error('rate limited')
+      close(repo, issue)
+    }
+    const outcome = await runWholeLoopTrial(options(), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(logged).toContain(`whole-loop: closing Issue ${opened} failed: rate limited`)
+    expect(forge.openItems()).toEqual({ issues: [opened as number], pullRequests: [] })
+    expect(forge.issues.get(outcome.result.sandbox.issue)?.state).toBe('CLOSED')
+    expect(forge.actions).toBe(false)
+  })
+
+  it("nothing stays open in the sandbox: a failed close never hides the run's own error", async () => {
+    const { forge, deps } = harness()
+    forge.closeIssue = () => {
+      throw new Error('rate limited')
+    }
+    deps.startTaskRun = () => {
+      throw new Error('the task run broke')
+    }
+    await expect(runWholeLoopTrial(options(), deps)).rejects.toThrow('the task run broke')
+    expect(forge.actions).toBe(false)
+  })
+
+  it("nothing stays open in the sandbox unreported: the real forge's closes throw when `gh` fails", async () => {
+    const root = fixtureDir('whole-loop-close')
+    writeFileSync(join(root, 'gh'), '#!/bin/sh\necho "rate limited" >&2\nexit 1\n')
+    chmodSync(join(root, 'gh'), 0o755)
+    writeFileSync(
+      join(root, 'close.ts'),
+      `import { GH_FORGE } from ${JSON.stringify(join(import.meta.dir, 'whole-loop'))}
+for (const close of [GH_FORGE.closeIssue, GH_FORGE.closePullRequest]) {
+  try {
+    close('${SANDBOX}', 1)
+    console.log('silent')
+  } catch (error) {
+    console.log(error.message)
+  }
+}
+`
+    )
+    const run = await spawnBudgetedAsync(
+      [process.execPath, join(root, 'close.ts')],
+      { cwd: root, env: { PATH: `${root}:${process.env.PATH}`, HOME: root, TMPDIR: tmpdir() } },
+      30_000
+    )
+    expect(run.stdout.trim().split('\n')).toEqual([
+      'gh issue close failed: rate limited',
+      'gh pr close failed: rate limited'
+    ])
+  }, 60_000)
 
   it('nothing stays open in the sandbox, and no other repository is ever closed in', () => {
     for (const [repo, visibility, message] of [

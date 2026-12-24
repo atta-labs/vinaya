@@ -304,6 +304,7 @@ export interface WholeLoopForge {
   issueComments(repo: string, issue: number): ForgeComment[]
   /** The newest pull request whose head is the branch, or `null` when none was opened. */
   pullRequestFor(repo: string, branch: string): ForgePullRequest | null
+  /** Both closes throw when the forge does not confirm them. */
   closePullRequest(repo: string, pullRequest: number): void
   closeIssue(repo: string, issue: number): void
   /** Opens a pull request from `branch` into `main` and returns its address. */
@@ -1206,6 +1207,11 @@ function parseOptions(options: WholeLoopOptions) {
   return { backend, flow, adapter }
 }
 
+/** A refusal about a case itself. A held-out case's names the case and the code alone, never its text, scope or link. */
+function refuseCase(split: WholeLoopSplit, id: string, code: WholeLoopRefusalCode, reason: string): never {
+  return refuse(code, split === 'held-out' ? `case ${id}: ${code}` : `case ${id} ${reason}`)
+}
+
 /** The refusals that read and never write: options, the sandbox's identity and state, and the case. */
 async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
   const parsed = parseOptions(options)
@@ -1235,9 +1241,8 @@ async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
   }
   const rendered = renderCase(c)
   if (!rendered.ok) refuse('unrenderable_case', `case ${c.id} cannot be rendered: ${rendered.refusal.field}`)
-  // A held-out case's refusal names the code alone, never its text, scope or link.
   const inexpressible = (code: WholeLoopRefusalCode, reason: string): never =>
-    refuse(code, options.split === 'held-out' ? `case ${c.id}: ${code}` : `case ${c.id} ${reason}`)
+    refuseCase(options.split, c.id, code, reason)
   const surface = parseIssueSurface(rendered.input.brief)
   if (!surface.ok) {
     inexpressible('file_in_scope', `has a scope the Issue grammar refuses: ${surface.errors.join(' ')}`)
@@ -1463,6 +1468,15 @@ interface OpenTrial {
   pullRequest: ForgePullRequest | null
 }
 
+/** Runs one clean-up step; a failure is logged, never thrown, so it hides no earlier error and stops no later step. */
+function attemptCleanUp(deps: WholeLoopPorts, what: string, run: () => void): void {
+  try {
+    run()
+  } catch (error) {
+    deps.log(`whole-loop: ${what} failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 /**
  * Closes every Issue and pull request still open in the sandbox, and no other
  * repository's. The sandbox held none when the trial started, so each one came
@@ -1471,19 +1485,14 @@ interface OpenTrial {
  */
 export function closeSandboxItems(deps: WholeLoopPorts, repo: string): void {
   requireSandbox(deps, repo)
-  const attempt = (what: string, run: () => void) => {
-    try {
-      run()
-    } catch (error) {
-      deps.log(`whole-loop: ${what} failed: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-  attempt(`closing what is open in ${repo}`, () => {
+  attemptCleanUp(deps, `closing what is open in ${repo}`, () => {
     const open = deps.forge.openItems(repo)
     for (const number of open.pullRequests) {
-      attempt(`closing pull request ${number}`, () => deps.forge.closePullRequest(repo, number))
+      attemptCleanUp(deps, `closing pull request ${number}`, () => deps.forge.closePullRequest(repo, number))
     }
-    for (const number of open.issues) attempt(`closing Issue ${number}`, () => deps.forge.closeIssue(repo, number))
+    for (const number of open.issues) {
+      attemptCleanUp(deps, `closing Issue ${number}`, () => deps.forge.closeIssue(repo, number))
+    }
   })
 }
 
@@ -1559,11 +1568,7 @@ async function openTrial<T>(
   if (pinnedFile === undefined) {
     const failure = docClaimsFailure(clone)
     if (failure !== null) {
-      const reason = `fails a check at its base commit: ${failure}`
-      refuse(
-        'base_fails_check',
-        options.split === 'held-out' ? `case ${c.id}: base_fails_check` : `case ${c.id} ${reason}`
-      )
+      refuseCase(options.split, c.id, 'base_fails_check', `fails a check at its base commit: ${failure}`)
     }
   }
   const pin = pinnedFile ?? choosePinnedFile(clone, input)
@@ -1595,8 +1600,12 @@ async function openTrial<T>(
   } finally {
     // Never merged, never reused: the next trial finds the sandbox with nothing open.
     const open = trial.pullRequest ?? deps.forge.pullRequestFor(sandbox, branch)
-    if (open !== null && open.state.toUpperCase() === 'OPEN') deps.forge.closePullRequest(sandbox, open.number)
-    deps.forge.closeIssue(sandbox, issue)
+    if (open !== null && open.state.toUpperCase() === 'OPEN') {
+      attemptCleanUp(deps, `closing pull request ${open.number}`, () =>
+        deps.forge.closePullRequest(sandbox, open.number)
+      )
+    }
+    attemptCleanUp(deps, `closing Issue ${issue}`, () => deps.forge.closeIssue(sandbox, issue))
   }
 }
 
@@ -2170,10 +2179,12 @@ export const GH_FORGE: WholeLoopForge = {
     return run.status === 0 ? (JSON.parse(run.stdout) as ForgePullRequest) : null
   },
   closePullRequest(repo, pullRequest) {
-    gh(['pr', 'close', String(pullRequest), '--repo', repo])
+    const run = gh(['pr', 'close', String(pullRequest), '--repo', repo])
+    if (run.status !== 0) throw new Error(`gh pr close failed: ${run.stderr.trim().slice(-500)}`)
   },
   closeIssue(repo, issue) {
-    gh(['issue', 'close', String(issue), '--repo', repo, '--reason', 'not planned'])
+    const run = gh(['issue', 'close', String(issue), '--repo', repo, '--reason', 'not planned'])
+    if (run.status !== 0) throw new Error(`gh issue close failed: ${run.stderr.trim().slice(-500)}`)
   },
   createPullRequest(repo, branch, title, body) {
     const argv = ['pr', 'create', '--repo', repo, '--head', branch, '--base', 'main', '--title', title]
