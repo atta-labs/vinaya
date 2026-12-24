@@ -834,21 +834,26 @@ type HolderLiveness = { isDead(holder: TaskLockHolder): boolean }
 
 /**
  * A holder is dead when it names this host and either no process has its pid, or the process now at its pid started
- * at another time than the holder recorded: the holder died and the system gave its pid to another process. Whenever
- * the holder cannot be told apart from the process at its pid it counts as live: a holder on another host, a holder
- * with no recorded start, a start that cannot be read now, or two starts read two different ways. The start at a
- * live holder's pid is read at most once per hold (per `token`) for the life of one checker, so a wait reads it once
- * for each hold it meets, never on every slice.
+ * at another time than the holder recorded: the holder died and the system gave its pid to another process. That
+ * includes this process's own pid, which a restarted container often hands out again under the same host name: a
+ * holder that recorded another start than this process's is a dead one, while a hold of this process's own records the
+ * start this process keeps and so always matches it. That kept value answers for this process's pid unless the caller
+ * passed a reader, which then answers for every pid. Whenever the holder cannot be told apart from the process at its
+ * pid it counts as live: a holder on another host, a holder with no recorded start, a start that cannot be read now,
+ * or two starts read two different ways. The start at a live holder's pid is read at most once per hold (per `token`)
+ * for the life of one checker, so a wait reads it once for each hold it meets, never on every slice.
  */
-function holderLiveness(readProcessStart: ProcessStartReader): HolderLiveness {
+function holderLiveness(readProcessStart?: ProcessStartReader): HolderLiveness {
+  const startAt: ProcessStartReader =
+    readProcessStart ?? ((pid) => (pid === process.pid ? readOwnProcessStart() : readLiveProcessStart(pid)))
   const startsRead = new Map<string, string | null>()
   return {
     isDead(holder) {
-      if (holder.host !== osHostname() || holder.pid === process.pid) return false
+      if (holder.host !== osHostname()) return false
       if (!isPidAlive(holder.pid)) return true
       const recorded = holder.processStart
       if (typeof recorded !== 'string') return false
-      if (!startsRead.has(holder.token)) startsRead.set(holder.token, readProcessStart(holder.pid))
+      if (!startsRead.has(holder.token)) startsRead.set(holder.token, startAt(holder.pid))
       const now = startsRead.get(holder.token)
       if (typeof now !== 'string' || startSource(now) !== startSource(recorded)) return false
       return now !== recorded
@@ -925,7 +930,7 @@ function sleepSyncMs(ms: number): void {
  */
 export function acquireTaskLock(deps: ControlStoreDeps, task: number, options: TaskLockOptions = {}): TaskLockHold {
   const waitMs = options.waitMs ?? TASK_LOCK_WAIT_MS
-  const liveness = holderLiveness(options.readProcessStart ?? readLiveProcessStart)
+  const liveness = holderLiveness(options.readProcessStart)
   const path = taskLockPath(deps.root(), task)
   const mine = newHolder(deps)
   const started = Date.now()
