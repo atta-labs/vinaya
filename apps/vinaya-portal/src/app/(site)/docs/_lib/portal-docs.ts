@@ -483,17 +483,33 @@ export const DOCS_NAV: DocsGroup[] = [
 ]
 
 /** Top-level config keys by half; nested keys follow their parent. Removed keys are not shown. */
-export const HARNESS_KEYS = ['logs', 'runtimeDir', 'dispatch', 'principals', 'releaseActor', 'managed', 'ci', 'tokens']
+export const HARNESS_KEYS = [
+  'logs',
+  'runtimeDir',
+  'dispatch',
+  'runner',
+  'principals',
+  'releaseActor',
+  'managed',
+  'ci',
+  'tokens',
+  'findings',
+  'council'
+]
 export const PROCESS_KEYS = [
   'roles',
   'briefSchema',
   'reviewPolicy',
+  'factoryMode',
+  'batch',
+  'scopeBoundary',
   'planning',
   'projects',
   'blastRadius',
   'checks',
   'rings',
   'prePush',
+  'generatedOutputs',
   'securityScan',
   'gateCutovers',
   'proseGates',
