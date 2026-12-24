@@ -13,7 +13,8 @@ A record belongs to a task by the work reference it is stamped with, or, when it
 
 - **A round** opens with its started record and closes with its span, which gives the round's outcome and its own wall time. Checks read, the Developer's stated confidence and the review verdicts set the round's checks, confidence and reviewers.
 - **A seat** starts working with its agent's started record. Its agent span ends it: done, needs a person when the turn ended in an escalation, no word back when the turn ended with an error. A reviewer's recorded verdict is its seat's state: done when it approved, changes requested otherwise, no word back when it did not review. A seat the run listed and the round has not started is not started; a seat the run did not list is added after the listed ones, by the name it was recorded under.
-- **A pause** opens with its started record and ends with its span. A recorded person asked opens a handoff, and its span ends it. The stop rules, a cancel and the run's exit set the stop and exit signals the state rules read. A decision the board shows for needs a look is the recorded word: the pause's reason, or the exit's kind and error type.
+- **A pause** opens with its started record and ends with its span. A recorded person asked opens a handoff, and its span ends it. The stop rules, a cancel and the run's exit set the stop and exit signals the state rules read. A loop run's stop is cleared only by a started round. A decision the board shows for needs a look is the recorded word: the pause's reason, or the exit's kind and error type.
+- **A vibe review's end** — the run span of a vibe-stamped run — replaces what an earlier review's end set, since a review writes no round: the newest review decides. Ready sets the ended-ready signal and clears the stop; stopped sets the stop and clears ended-ready. Like the other end signals it is a watermark, so a review end recorded before the newest end of the task and delivered after it changes nothing.
 - **The pull request** is the change the records are stamped with, or the one the change opened record names. Its web address comes from that opening record alone and is `null` when absent.
 - **Merged and closed** come only from `change merged` and `change closed` records: the loop's own, which the loop writes after a run, and, for a merge, the one the archivist's post-merge job records for every task's pull request, on its own trace and joined to the task by its work reference, stamped with the merge's own time; a revert and an incident are read past. The picture never asks the forge. A merged or closed task leaves the picture an hour after that record, and the picture keeps its runs, up to the latest `LEFT_RUNS_KEPT` (500) runs of tasks that left, the oldest dropped first: a later record of the same run, such as the exit written just after the merge or the run's start read after its end, is read past, so the task never comes back as ready. A new run of the task, on its own trace, comes back.
 
@@ -25,7 +26,7 @@ Order is the event's position, never the time it was received. The caller delive
 
 ## Which tasks it shows
 
-By line, a task enters the picture with its first `dev_review_loop` record. Its dispatch and handoff records then add to it. Gate runs, usage observations and other families are read past, so an Issue with no loop record has no task. By record, a task enters with any record of a run that names its task. Queued tasks are not shown. A merged or closed task is shown for one hour after the loop's record of its end, then leaves the picture: a tick at or after that hour removes it, and a task already that old when it is read is not kept.
+By line, a task enters the picture with its first `dev_review_loop` record. Its dispatch and handoff records then add to it. Gate runs, usage observations and other families are read past, so an Issue with no loop record has no task. By record, a task enters with any record of a run that names its task, except a merged or closed record: an end record alone adds no row, since that row would have no title, no rounds and no pull request. The picture holds such a task off the board (`endOnly`), its end read, and the task joins the board, already merged or closed, when another record of it arrives, since the Log may hand over the end written by another writer of the run before the run's start; a held task leaves an hour after its end record like any other. The end record of a task the picture holds is read as usual. Queued tasks are not shown. A merged or closed task is shown for one hour after the loop's record of its end, then leaves the picture: a tick at or after that hour removes it, and a task already that old when it is read is not kept.
 
 ## The eight states
 
@@ -33,10 +34,10 @@ Every task is in exactly one state. Screens list them in this order:
 
 1. **Needs you** — a handoff to a person is open, or the loop paused for a reason a person must answer.
 2. **Presumed dead** — the last sign of life is ten minutes old or more, and no exit was recorded after it.
-3. **Stopped itself** — a stop condition other than green was met, with its condition as the reason.
+3. **Stopped itself** — a stop condition other than green was met, with its condition as the reason; for a vibe task, its newest review ended stopped.
 4. **Needs a look** — the loop paused for a reason the reading does not recognise, or its driver exited with nothing recorded that explains why. It carries the loop's last decision word for word.
 5. **Running** — the last sign of life is under ten minutes old, and no exit was recorded after it.
-6. **Ready to merge** — the loop ended ready: a green stop, a ready journal, or a finished driver.
+6. **Ready to merge** — the loop ended ready: a green stop, a ready journal, or a finished driver; for a vibe task, its newest review ended ready.
 7. **Merged** — the loop's own record says the pull request was merged. Nothing else competes with it, and nobody acts.
 8. **Closed** — the loop's own record says the pull request was closed without merging.
 

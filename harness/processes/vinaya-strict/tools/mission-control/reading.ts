@@ -543,11 +543,18 @@ export function tick(
     }
     tasks.push(next)
   }
+  // A held end-only task leaves an hour after its end record too, keeping its loops like any task that left.
+  let loops = picture.loops
+  let endOnly: Picture['endOnly']
+  for (const [key, held] of Object.entries(picture.endOnly ?? {})) {
+    if (hasLeft(held, now)) loops = withLoops(loops, held.loopIds, held.task)
+    else endOnly = { ...endOnly, [key]: held }
+  }
   // A task that left keeps its loops, so a later record of the same run is known as the run of a task that left and is
   // not read into a fresh task (`reduceRecord`). The runs of tasks that left are kept up to a fixed count, the oldest
   // dropped first, so a server that runs for months holds a bounded map.
   return {
-    picture: { ...picture, now, tasks: ordered(tasks), loops: boundedLoops(picture.loops, tasks) },
+    picture: withEndOnly({ ...picture, now, tasks: ordered(tasks), loops: boundedLoops(loops, tasks) }, endOnly),
     changed: changed.sort((a, b) => a - b),
     removed: removed.sort((a, b) => a - b)
   }
@@ -942,6 +949,15 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     signals.exit = { reason, lastDecision: safeWord(a[A.errorType]) ?? reason }
     if (reason === 'finished') signals.endedReady = true
     markEnd()
+  } else if (isSpanOf(record, S.run) && isVibeRecord(record)) {
+    // A vibe task is reviewed by separate review runs, none of which writes a round: the newest review's end replaces
+    // what an earlier review's end set, and an end delivered behind a newer end of the task changes nothing.
+    const outcome = a[A.runOutcome]
+    if (!late && (outcome === 'ready' || outcome === 'stopped')) {
+      signals.endedReady = outcome === 'ready'
+      signals.stop = outcome === 'stopped' ? { condition: 'stopped' } : null
+      markEnd()
+    }
   } else if (isSpanOf(record, S.run)) {
     if (a[A.runOutcome] === 'ready') {
       signals.endedReady = true
@@ -1227,7 +1243,12 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   if (known === undefined && record.traceId !== '' && read.loops[record.traceId] === id) {
     return read
   }
-  let task = known ?? newTask(id, event.receivedAt)
+  // A merged or closed record alone adds no row: a task the picture holds no other record of would have no title, no
+  // rounds and no pull request. It is held off the board, its end read, until another record of the task arrives.
+  const held = known === undefined ? read.endOnly?.[String(id)] : undefined
+  const endRecord = record.name === E.changeMerged || record.name === E.changeClosed
+  const holdsEndOnly = known === undefined && endRecord
+  let task = known ?? held ?? newTask(id, event.receivedAt)
   // A run started on another trace begins the task over. A vibe task's review and session runs are traces of one task,
   // so a start of either joins what the other recorded (its pull request, its merge) and never begins it over.
   if (
@@ -1249,12 +1270,37 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   task = addStory(task, record, event)
   task = addTerminal(task, event)
 
-  const loops =
-    record.traceId !== '' && read.loops[record.traceId] !== id ? { ...read.loops, [record.traceId]: id } : read.loops
-  const others = read.tasks.filter((t) => t.task !== id)
   const settled = settle(task, read.now)
-  const kept = hasLeft(settled, read.now) ? others : [...others, settled]
-  return { ...read, loops, tasks: ordered(kept) }
+  const left = hasLeft(settled, read.now)
+  const endOnly = withoutHeld(read.endOnly, id)
+  if (holdsEndOnly && !left) return { ...read, endOnly: { ...endOnly, [String(id)]: settled } }
+  // The record's run belongs to the task; a task that was held also keeps the runs its held end was read on.
+  const loops = withLoops(read.loops, held === undefined ? [record.traceId] : task.loopIds, id)
+  const others = read.tasks.filter((t) => t.task !== id)
+  const kept = left ? others : [...others, settled]
+  return withEndOnly({ ...read, loops, tasks: ordered(kept) }, endOnly)
+}
+
+/** The picture holding the end-only tasks given; with no `endOnly` key at all when there are none. */
+function withEndOnly(picture: Picture, endOnly: Picture['endOnly']): Picture {
+  const { endOnly: _previous, ...rest } = picture
+  return endOnly === undefined ? rest : { ...rest, endOnly }
+}
+
+/** The held end-only tasks without one task; absent when none is left. */
+function withoutHeld(endOnly: Picture['endOnly'], id: number): Picture['endOnly'] {
+  if (endOnly === undefined || !(String(id) in endOnly)) return endOnly
+  const { [String(id)]: _gone, ...rest } = endOnly
+  return Object.keys(rest).length > 0 ? rest : undefined
+}
+
+/** The loops map with each of the runs given belonging to the task; the same map when it already says so. */
+function withLoops(loops: Picture['loops'], traces: readonly string[], id: number): Picture['loops'] {
+  const missing = traces.filter((trace) => trace !== '' && loops[trace] !== id)
+  if (missing.length === 0) return loops
+  const next = { ...loops }
+  for (const trace of missing) next[trace] = id
+  return next
 }
 
 /** Reads records in the order given; the same records in the same order always give the same picture. */

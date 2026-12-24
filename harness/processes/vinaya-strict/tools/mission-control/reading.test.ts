@@ -1532,6 +1532,76 @@ describe('the record reading — one Issue across separate vibe review and sessi
     expect(picture.tasks.map((x) => x.task)).toEqual([41])
   })
 
+  /** One vibe review run of the Issue, written as the vibe review writes its end: ready and finished, or stopped and an error. */
+  async function reviewRun(outcome: 'ready' | 'stopped', ref = ISSUE_REF): Promise<string> {
+    runCounter += 1
+    const runId = `review-${outcome}-${runCounter}`
+    const review = vibeHandle(runId, ref)
+    review.run.started({ process: 'vibe', seats: [{ seat: 'code-reviewer', model: 'opus' }] })
+    if (outcome === 'ready') {
+      review.run.ended({ outcome: 'ready' })
+      review.run.exited({ kind: 'finished', code: 0 })
+    } else {
+      review.run.ended({ outcome: 'stopped', errorType: 'review_failed' })
+      review.run.exited({ kind: 'error', code: 1, errorType: 'review_failed' })
+    }
+    await review.shutdown()
+    return runId
+  }
+
+  it('shows a task ready to merge when a review ends ready after one that ended stopped', async () => {
+    const stopped = await reviewRun('stopped')
+    const ready = await reviewRun('ready')
+    let picture = reduceAllRecords(emptyPicture(), await recordsOf(stopped, T0))
+    expect(only(picture).state).toBe('stopped_itself')
+    picture = reduceAllRecords(picture, tagged(await recordsOf(ready, T0 + 10 * MIN), 10_000))
+    expect(only(picture).state).toBe('ready_to_merge')
+  })
+
+  it('shows a task stopped itself when a review ends stopped after one that ended ready', async () => {
+    const ready = await reviewRun('ready')
+    const stopped = await reviewRun('stopped')
+    let picture = reduceAllRecords(emptyPicture(), await recordsOf(ready, T0))
+    expect(only(picture).state).toBe('ready_to_merge')
+    picture = reduceAllRecords(picture, tagged(await recordsOf(stopped, T0 + 10 * MIN), 10_000))
+    expect(only(picture).state).toBe('stopped_itself')
+  })
+
+  it('changes neither state for a review end delivered behind a newer end of the task', async () => {
+    const stoppedFirst = await reviewRun('stopped')
+    const readyNext = await reviewRun('ready')
+    let picture = reduceAllRecords(emptyPicture(), await recordsOf(stoppedFirst, T0))
+    picture = reduceAllRecords(picture, tagged(await recordsOf(readyNext, T0 + 10 * MIN), 10_000))
+    picture = reduceAllRecords(picture, tagged(await recordsOf(stoppedFirst, T0), 20_000))
+    expect(only(picture).state).toBe('ready_to_merge')
+
+    const readyFirst = await reviewRun('ready', 'acme/widgets#44')
+    const stoppedNext = await reviewRun('stopped', 'acme/widgets#44')
+    let other = reduceAllRecords(emptyPicture(), await recordsOf(readyFirst, T0))
+    other = reduceAllRecords(other, tagged(await recordsOf(stoppedNext, T0 + 10 * MIN), 10_000))
+    other = reduceAllRecords(other, tagged(await recordsOf(readyFirst, T0), 20_000))
+    expect(only(other).state).toBe('stopped_itself')
+  })
+
+  it('adds no row for a merged or a closed record of a task the picture has not seen', async () => {
+    runCounter += 1
+    const mergedId = `merged-only-${runCounter}`
+    const merged = vibeHandle(mergedId, 'acme/widgets#45')
+    merged.change.merged({ when: T0 })
+    const closedId = `closed-only-${runCounter}`
+    const closed = vibeHandle(closedId, 'acme/widgets#46')
+    closed.change.closed({ when: T0 })
+    await Promise.all([merged.shutdown(), closed.shutdown()])
+    const mergedRecords = await recordsOf(mergedId, T0)
+    const closedRecords = await recordsOf(closedId, T0)
+    expect(mergedRecords.some((e) => e.record.name === E.changeMerged)).toBe(true)
+    expect(closedRecords.some((e) => e.record.name === E.changeClosed)).toBe(true)
+    let picture = tick(emptyPicture(), T0).picture
+    picture = reduceAllRecords(picture, mergedRecords)
+    picture = reduceAllRecords(picture, tagged(closedRecords, 10_000))
+    expect(picture.tasks).toEqual([])
+  })
+
   it('still marks a silent open vibe task presumed dead', async () => {
     const t = await vibeTask()
     await t.session.shutdown()

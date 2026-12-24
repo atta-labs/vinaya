@@ -15,10 +15,10 @@ Every task is in exactly one of eight states. The board sorts them in this order
 
 1. **Needs you** — a loop paused for a decision only a person can make. The row shows why, how long it has waited, and the exact command to run.
 2. **Presumed dead** — no sign of life for ten minutes, and no exit.
-3. **Stopped itself** — the loop stopped by its own rules. The row shows the reason as a plain sentence.
+3. **Stopped itself** — the loop stopped by its own rules, or a vibe task's newest review ended stopped. The row shows the reason as a plain sentence.
 4. **Needs a look** — the loop paused for a reason Studio does not recognise. The row shows the last decision, word for word, and its now-line reads the reason as the same plain sentence when one is known.
 5. **Running** — the loop is working.
-6. **Ready to merge** — the loop ended ready.
+6. **Ready to merge** — the loop ended ready, or a vibe task's newest review ended ready.
 7. **Merged** — a change merged record says the pull request was merged. Studio never asks the forge: a task is merged only when a merged record names it. A loop run that watches its pull request writes one, and the archivist's post-merge job records the merge of every task's pull request too, on its own trace joined to the task by its work reference, so a task reviewed outside a loop run and merged by a person still reaches Merged; a task with both records shows one merge, at the merge's own time.
 8. **Closed** — the loop's own record says the pull request was closed without merging.
 
@@ -26,7 +26,7 @@ A merged or closed task stays on the board for one hour after that record, then 
 
 ## Where the picture comes from
 
-The board is read from the Log's OpenTelemetry records: a run's records say what the loop is doing, and the board holds nothing the records do not say. A task is known by the work reference its run's records carry, and a record that names none belongs to the task its run was first seen on. A reference is a task number or an Issue qualified by the repository the record is stamped with (`owner/repo#N`); a vibe task's review run and session run carry the same qualified Issue and are one row, showing the title, reviewer models and exit its records recorded and nothing they do not. A fact no record carries is shown as unknown.
+The board is read from the Log's OpenTelemetry records: a run's records say what the loop is doing, and the board holds nothing the records do not say. A task is known by the work reference its run's records carry, and a record that names none belongs to the task its run was first seen on. A reference is a task number or an Issue qualified by the repository the record is stamped with (`owner/repo#N`); a vibe task's review run and session run carry the same qualified Issue and are one row, showing the title, reviewer models and exit its records recorded and nothing they do not. A vibe task is reviewed by separate review runs, so the newest review decides whether it is ready to merge or stopped itself: a review that ends ready after one that ended stopped makes it ready, a review that ends stopped after one that ended ready makes it stopped, and a review end delivered behind a newer one changes nothing. A merged or closed record alone adds no row: a task the board holds no other record of is not shown, and it appears, already merged or closed, once another record of it arrives. A fact no record carries is shown as unknown.
 
 Each round shows its seats: the Developer, code review, security, and any other seat by the name it was recorded under. A seat is **not started**, **working**, **done**, **changes requested**, **needs a person** or **no word back**, as its agent's records and its review verdict say.
 
