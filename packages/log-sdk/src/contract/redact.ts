@@ -31,6 +31,7 @@
  *      keyword-anchor approach as (2), extended to any secret-shaped field
  *      with no fixed-prefix format of its own.
  *  13. The whole home directory at a path boundary → `~`, including within text.
+ *      A home made only of separators names no directory, so no path is shortened.
  */
 export function redact<T>(value: T, home: string): T {
   if (typeof value === 'string') {
@@ -52,7 +53,7 @@ export function redact<T>(value: T, home: string): T {
         '$1<redacted>'
       )
     const windowsPath = /^[A-Za-z]:[/\\]|^\\\\/.test(home)
-    const directory = home.replace(windowsPath ? /[/\\]+$/ : /\/+$/, '') || home
+    const directory = home.replace(windowsPath ? /[/\\]+$/ : /\/+$/, '')
     if (directory.length > 0 && out.includes(directory)) {
       const escaped = directory.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       const separator = windowsPath ? String.raw`[/\\]` : '/'
