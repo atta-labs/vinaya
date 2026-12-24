@@ -73,9 +73,16 @@ export const COMMANDS: readonly Command[] = [
     name: 'vibe review',
     needs: ['forge'],
     description: 'Run the code and security reviewers on an open vibe pull request',
-    flags: [{ flag: '--agent <claude|codex>', description: 'Reviewer vendor for both roles' }],
+    flags: [
+      { flag: '--agent <claude|codex>', description: 'Reviewer vendor for both roles' },
+      {
+        flag: '--full',
+        description: 'Judge the whole pull request even when an approval pair covers an earlier commit'
+      }
+    ],
     details: [
       'Run `vinaya vibe review <pr> --agent <claude|codex>` on an open pull request with a `task/issue-<n>` head branch and a frozen Issue brief. Both roles judge the same pull request head using the review loop’s staged inputs and reviewer prompts.',
+      'When both newest verdicts approve an earlier commit, the reviewers judge only what is new: the change between the pull request’s own patch at that commit and at the head, with no line the default branch alone brought in, beside the two approvals; they can still read every file of the head, and their verdicts name it. That holds only when both approvals are clean under today’s policy and name one commit the head descends from, no newer scope ruling exists, they name a brief a configured Principal froze for the Issue, and every outcome they judged is still there, word for word and in the same order. An outcome added since is judged in full, and each outcome the change touches is judged again. Otherwise, and with `--full`, the whole pull request is judged. The command prints which kind of review ran and why, and after a review of the change one comment on the pull request names the commit it started from.',
       'When both reviews approve and `atta-labs/secret-scan` passes on that head, a configured Principal can publish the verdict pair. The command re-reads both comments through the merge gate. Otherwise it reports the findings or the reason it refused publication. Reviewer runs are logged against the Issue under the `vibe` workflow.'
     ],
     status: 'shipped'

@@ -1,18 +1,38 @@
-import { describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   briefHash,
   compareManifest,
   policyDigest
 } from '@harness/workflow/tools/task-contract/review-input-manifest.js'
 import { DEFAULT_REVIEW_POLICY } from '@harness/workflow/tools/task-contract/review-policy.js'
+import { briefMarkerFor } from '@harness/workflow/tools/task-contract/brief-validation.js'
+import { type Objective, objectivesVersion } from '@harness/workflow/tools/task-contract/objectives.js'
 import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict
 } from '@harness/workflow/tools/task-contract/verdict-extraction.js'
-import type { ReviewGateComment, ReviewGateInput } from '@harness/workflow/tools/review-gate.js'
+import {
+  checkReviewGate,
+  newestVerdictBodies,
+  type ReviewGateComment,
+  type ReviewGateInput
+} from '@harness/workflow/tools/review-gate.js'
 import { SECRET_SCAN_CHECK } from '../bin/review-post.js'
+import { lintReviewerPrompt } from '../driver/reviewer-dispatch.js'
 import { reviewerCandidateInputPaths } from '../driver/reviewer-isolation.js'
-import { reviewWorktreeArgs, runVibeReview, secretScanStatusFromJobLog } from './vibe-review.js'
+import {
+  type ChangeReader,
+  frozenBriefHashes,
+  gitChangeReader,
+  reviewWorktreeArgs,
+  runVibeReview,
+  secretScanStatusFromJobLog,
+  VIBE_CHANGE_COMMENT_MARKER
+} from './vibe-review.js'
 
 const HEAD = 'a'.repeat(40)
 const BASE = 'b'.repeat(40)
@@ -49,24 +69,45 @@ function world(
     agent?: 'claude' | 'codex'
     titleFails?: boolean
     logFails?: boolean
+    /** The judged head, base and brief; the shared constants when absent. */
+    head?: string
+    base?: string
+    brief?: string
+    /** Today's outcomes; one outcome, under the fixed version, when absent. */
+    objectives?: Objective[]
+    /** Comments already on the pull request before the review. */
+    comments?: ReviewGateComment[]
+    /** The task Issue's comments, or a read that fails. */
+    issueComments?: ReviewGateComment[] | 'fails'
+    change?: (base: string) => ChangeReader
+    full?: boolean
+    /** The comment naming the starting commit cannot be posted. */
+    scopeCommentFails?: boolean
   } = {}
 ) {
+  const head = options.head ?? HEAD
+  const base = options.base ?? BASE
+  const brief = options.brief ?? BRIEF
+  const objectives = options.objectives ?? [{ id: 'O1', text: 'Ship the change.' }]
+  const objectivesVer = options.objectives === undefined ? OBJECTIVES : objectivesVersion(objectives)
+  const prompts: Record<string, string> = {}
+  const checkouts: { priorFindings: string; changeDiff: string | null }[] = []
   const events: string[] = []
   const runLog: { started?: Record<string, unknown>; ended?: unknown; exited?: unknown; flushed: number } = {
     flushed: 0
   }
   const models = { 'code-reviewer': 'opus-fixture', security: 'sonnet-fixture' }
   const dispatchedModels: Record<string, string | undefined> = {}
-  const posts: ReviewGateComment[] = []
+  const posts: ReviewGateComment[] = [...(options.comments ?? [])]
   const readbacks: number[] = []
   const dispatches: { role: string; agent: string; workRef: string | undefined; flow: string | undefined }[] = []
   const gate: ReviewGateInput = {
     manifestVersion: 2,
-    headSha: HEAD,
-    baseSha: BASE,
-    briefHash: briefHash(BRIEF),
+    headSha: head,
+    baseSha: base,
+    briefHash: briefHash(brief),
     policy: DEFAULT_REVIEW_POLICY,
-    objectivesVersion: OBJECTIVES,
+    objectivesVersion: objectivesVer,
     rulingOrdinal: 3,
     pauseBoundRuling: { rulingId: 'ruling', pauseId: 'pause', contentDigest: 'd'.repeat(64) },
     principalAllowlist: ['principal'],
@@ -115,7 +156,7 @@ function world(
     readPr: () => ({
       state: options.state ?? 'OPEN',
       body: `Closes #${ISSUE}`,
-      headRefOid: options.moved && reads++ > 0 ? BASE : HEAD,
+      headRefOid: options.moved && reads++ > 0 ? BASE : head,
       headRefName: `task/issue-${ISSUE}`,
       baseRefName: 'main',
       isCrossRepository: false
@@ -123,16 +164,22 @@ function world(
     readBrief: (issue) => {
       expect(issue).toBe(ISSUE)
       if (options.noBrief) throw new Error('No frozen brief on the Issue.')
-      return BRIEF
+      return brief
     },
     readGate: () => ({ ok: true, input: gate }),
     readActor: () => 'principal',
     readObjectives: () => ({
-      version: OBJECTIVES,
-      text: 'O1. Ship the change.',
-      objectives: [{ id: 'O1', text: 'Ship the change.' }],
+      version: objectivesVer,
+      text: objectives.map((o) => `${o.id}. ${o.text}`).join('\n'),
+      objectives,
       edit: null
     }),
+    readIssueComments: (issue) => {
+      expect(issue).toBe(ISSUE)
+      if (options.issueComments === 'fails') throw new Error('The Issue comments could not be read.')
+      return options.issueComments ?? []
+    },
+    readChange: options.change ?? (() => ({ isAncestor: () => null, patchIdOf: () => null, interdiff: () => null })),
     readRulings: () => ['A Principal ruling.'],
     readCi: () => 'red',
     scanConfig: () => ({ kind: 'ran', output: 'Configuration scanner output' }),
@@ -175,19 +222,20 @@ function world(
       // A scan that is pending must settle before any reviewer starts.
       expect(dispatches).toEqual([])
     },
-    readScan: (pr, branch, head) => {
-      expect([pr, branch, head]).toEqual([PR, `task/issue-${ISSUE}`, HEAD])
+    readScan: (pr, branch, scanned) => {
+      expect([pr, branch, scanned]).toEqual([PR, `task/issue-${ISSUE}`, head])
       if (options.pendingReads !== undefined && sleeps < options.pendingReads) return { status: 'pending' }
       const status = scanReads++ > 0 ? (options.scanAfter ?? options.scan) : options.scan
       if (status) return { status }
       return {
         status: 'pass',
-        evidence: `${SECRET_SCAN_CHECK} passed on ${options.foreignScan ? BASE : HEAD} (Actions job ID 82)`
+        evidence: `${SECRET_SCAN_CHECK} passed on ${options.foreignScan ? BASE : head} (Actions job ID 82)`
       }
     },
-    checkout: ({ manifest, brief }) => {
-      expect(brief).toBe(BRIEF)
-      expect(manifest.headSha).toBe(HEAD)
+    checkout: ({ manifest, brief: checkedOutBrief, priorFindings, changeDiff }) => {
+      expect(checkedOutBrief).toBe(brief)
+      expect(manifest.headSha).toBe(head)
+      checkouts.push({ priorFindings, changeDiff })
       const staged = (dir: string) => ({ dir, paths: reviewerCandidateInputPaths(dir) })
       return {
         sourceStore: '/workspace/sources',
@@ -201,6 +249,7 @@ function world(
     },
     dispatch: async (role, agent, prompt, opts) => {
       events.push(`dispatch:${role}`)
+      prompts[role] = prompt
       dispatchedModels[role] = opts.model
       dispatches.push({ role, agent, flow: process.env.VINAYA_FLOW, workRef: process.env.VINAYA_WORK_REF })
       expect(opts.task).toBe(ISSUE)
@@ -235,7 +284,11 @@ function world(
         objectiveResults:
           role === 'security' && options.rejected
             ? []
-            : [{ id: 'O1', status: 'MET', evidence: 'src/example.ts:12 returns the recorded result.' }]
+            : objectives.map(({ id }) => ({
+                id,
+                status: 'MET',
+                evidence: 'src/example.ts:12 returns the recorded result.'
+              }))
       }
       return {
         exitCode: 0,
@@ -251,7 +304,11 @@ function world(
       }
     },
     resolveDoctrine: async () => 'Reviewer doctrine for the fixture.',
-    post: (_pr, body) => posts.push({ author: 'principal', body: options.tamper?.(body) ?? body }),
+    post: (_pr, body) => {
+      if (options.scopeCommentFails && body.startsWith(VIBE_CHANGE_COMMENT_MARKER))
+        throw new Error('The forge refused the comment.')
+      return posts.push({ author: 'principal', body: options.tamper?.(body) ?? body })
+    },
     readComment: (id) => {
       readbacks.push(id)
       const comment = posts[id - 1]
@@ -260,7 +317,13 @@ function world(
     }
   }
   return {
-    run: () => runVibeReview({ pr: PR, agent: options.agent ?? 'codex' }, deps),
+    run: () =>
+      runVibeReview(
+        { pr: PR, agent: options.agent ?? 'codex', ...(options.full === undefined ? {} : { full: options.full }) },
+        deps
+      ),
+    prompts,
+    checkouts,
     events,
     runLog,
     models,
@@ -451,5 +514,189 @@ describe('vibe review', () => {
     expect(result.kind).toBe('refused')
     expect(result.message).toContain('manifest')
     expect(fixture.posts).toHaveLength(1)
+  })
+})
+
+/**
+ * A real repository: the default branch, a pull request commit both reviewers approved, a commit on the default
+ * branch merged into the pull request, and one new commit on top.
+ */
+function changeRepository() {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-vibe-change-'))
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'core.hooksPath=/dev/null',
+        ...args
+      ],
+      { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+    ).trim()
+  const write = (file: string, text: string) => writeFileSync(join(dir, file), text)
+  const commit = (message: string) => {
+    git('add', '-A')
+    git('commit', '-q', '-m', message)
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q', '-b', 'main')
+  write('app.txt', 'one\ntwo\nthree\n')
+  write('lib.txt', 'lib\n')
+  const start = commit('start')
+  git('checkout', '-q', '-b', 'task')
+  write('app.txt', 'one\napproved line\ntwo\nthree\n')
+  const approved = commit('approved work')
+  git('checkout', '-q', 'main')
+  write('lib.txt', 'lib\nline from the default branch\n')
+  const mainTip = commit('default branch work')
+  git('checkout', '-q', 'task')
+  git('merge', '-q', '--no-edit', 'main')
+  write('new.txt', 'new line\n')
+  const head = commit('new work')
+  return { dir, start, approved, mainTip, head }
+}
+
+describe('vibe review of the change since an approval', () => {
+  const repo = changeRepository()
+  afterAll(() => rmSync(repo.dir, { recursive: true, force: true }))
+  const O1: Objective = { id: 'O1', text: 'Ship the change.' }
+  const O2: Objective = { id: 'O2', text: 'Name the starting commit.' }
+  const BRIEF_BEFORE = 'The frozen brief the approvals judged.'
+  const BRIEF_NOW = 'The frozen brief after the update.'
+  const frozen = [
+    { author: 'principal', body: `${briefMarkerFor(1)}\nBrief hash: x\n${BRIEF_BEFORE}` },
+    { author: 'principal', body: `${briefMarkerFor(2)}\nBrief hash: y\nSupersedes: earlier — update\n${BRIEF_NOW}` }
+  ]
+  const reader = (base: string) => gitChangeReader(base, { cwd: repo.dir })
+
+  /** The approvals of the approved commit, posted by a first, whole review. */
+  async function approvals(agent: 'claude' | 'codex'): Promise<ReviewGateComment[]> {
+    const first = world({ agent, head: repo.approved, base: repo.start, brief: BRIEF_BEFORE, objectives: [O1] })
+    const result = await first.run()
+    expect(result.kind).toBe('posted')
+    expect(result.message).toContain('Judged the whole pull request: no code-review and security-review verdict pair')
+    return first.posts
+  }
+
+  const second = async (agent: 'claude' | 'codex', extra: Partial<NonNullable<Parameters<typeof world>[0]>> = {}) =>
+    world({
+      agent,
+      head: repo.head,
+      base: repo.mainTip,
+      brief: BRIEF_NOW,
+      objectives: [O1, O2],
+      comments: await approvals(agent),
+      issueComments: frozen,
+      change: reader,
+      ...extra
+    })
+
+  const changedLines = (diff: string) =>
+    diff.split('\n').filter((line) => /^[+-]/.test(line) && !/^(?:\+\+\+|---) own patch at /.test(line))
+
+  it.each(['claude', 'codex'] as const)(
+    'stages only the new line beside both approvals, judges the added outcome, and names the start (%s)',
+    async (agent) => {
+      const fixture = await second(agent)
+      const approved = newestVerdictBodies(fixture.posts, ['principal'])
+      const result = await fixture.run()
+      expect(result.kind).toBe('posted')
+      expect(result.message).toContain(`Judged only what is new since ${repo.approved}, the commit both approvals name`)
+      expect(result.message).toContain('O2')
+
+      const [staged] = fixture.checkouts
+      const diff = staged?.changeDiff ?? ''
+      const changed = changedLines(diff)
+      expect(changed.some((line) => line.includes('new line'))).toBe(true)
+      expect(changed.some((line) => line.includes('approved line'))).toBe(false)
+      expect(diff).not.toContain('line from the default branch')
+      expect(staged?.priorFindings).toContain(approved.reviewer as string)
+      expect(staged?.priorFindings).toContain(approved.security as string)
+      expect(staged?.priorFindings).toContain('Outcomes added after the approval, each judged in full: O2.')
+
+      for (const role of ['code-reviewer', 'security']) {
+        const prompt = fixture.prompts[role] ?? ''
+        const paragraph = prompt.slice(prompt.indexOf('## This review judges the change since an approval'))
+        expect(paragraph).toStartWith('## This review judges the change since an approval')
+        expect(paragraph).toContain(repo.approved)
+        expect(paragraph).toContain(`return a verdict for ${repo.head}`)
+        expect(paragraph).toContain('O2')
+        expect(lintReviewerPrompt(paragraph)).toEqual([])
+      }
+
+      // Both verdicts name the new commit and bind the current manifest; the gate passes on every comment posted.
+      const posted = newestVerdictBodies(fixture.posts, ['principal'])
+      expect(extractCodeReviewVerdict([posted.reviewer as string]).headSha).toBe(repo.head)
+      expect(extractSecurityReviewVerdict([posted.security as string]).headSha).toBe(repo.head)
+      const comment = fixture.posts.at(-1)?.body ?? ''
+      expect(comment.startsWith(VIBE_CHANGE_COMMENT_MARKER)).toBe(true)
+      expect(comment).toContain(`started from ${repo.approved}`)
+      expect(fixture.posts.filter((c) => c.body.startsWith(VIBE_CHANGE_COMMENT_MARKER))).toHaveLength(1)
+      expect(extractCodeReviewVerdict([comment]).danglingNote).toStartWith('no ')
+      expect(extractSecurityReviewVerdict([comment]).danglingNote).toStartWith('no ')
+      expect(
+        checkReviewGate({ ...fixture.gate, comments: fixture.posts, labels: [], waiverLabelActor: null }).verdict
+      ).toBe('pass')
+    }
+  )
+
+  it.each(['claude', 'codex'] as const)('stages the whole pull request with --full (%s)', async (agent) => {
+    const fixture = await second(agent, { full: true })
+    const before = fixture.posts.length
+    const result = await fixture.run()
+    expect(result.kind).toBe('posted')
+    expect(result.message).toContain('Judged the whole pull request: a whole review was asked for with --full.')
+    expect(fixture.checkouts[0]?.changeDiff).toBeNull()
+    for (const role of ['code-reviewer', 'security'])
+      expect(fixture.prompts[role]).not.toContain('## This review judges the change')
+    expect(fixture.posts).toHaveLength(before + 2)
+    expect(fixture.posts.some((c) => c.body.startsWith(VIBE_CHANGE_COMMENT_MARKER))).toBe(false)
+  })
+
+  const wholeRows: [string, Partial<NonNullable<Parameters<typeof world>[0]>>, string][] = [
+    [
+      'a brief no Principal froze',
+      { issueComments: [frozen[1] as ReviewGateComment] },
+      'no configured Principal froze'
+    ],
+    ['an unreadable Issue', { issueComments: 'fails' }, "the Issue's frozen briefs could not be read"],
+    ['a changed outcome', { objectives: [{ id: 'O1', text: 'Ship another change.' }, O2] }, 'word for word'],
+    [
+      'a head that does not descend',
+      { change: (base: string): ChangeReader => ({ ...reader(base), isAncestor: () => false }) },
+      'does not descend'
+    ]
+  ]
+  it.each(wholeRows)('reads the whole pull request and prints why: %s', async (_name, extra, reason) => {
+    const fixture = await second('codex', extra)
+    const result = await fixture.run()
+    expect(result.kind).toBe('posted')
+    expect(result.message).toContain('Judged the whole pull request:')
+    expect(result.message).toContain(reason)
+    expect(fixture.checkouts[0]?.changeDiff).toBeNull()
+    expect(fixture.posts.some((c) => c.body.startsWith(VIBE_CHANGE_COMMENT_MARKER))).toBe(false)
+  })
+
+  it('keeps both verdicts and warns when the comment naming the start cannot be posted', async () => {
+    const fixture = await second('claude', { scopeCommentFails: true })
+    const result = await fixture.run()
+    expect(result.kind).toBe('posted')
+    expect(result.message).toContain(
+      `Warning: the comment naming the starting commit ${repo.approved} could not be posted`
+    )
+  })
+
+  it('counts only the briefs a configured Principal froze', () => {
+    const forged = { author: 'drive-by', body: `${briefMarkerFor(1)}\nBrief hash: z\nAnother brief.` }
+    expect(frozenBriefHashes([...frozen, forged], ['principal'])).toEqual([
+      briefHash(BRIEF_BEFORE),
+      briefHash(BRIEF_NOW)
+    ])
   })
 })

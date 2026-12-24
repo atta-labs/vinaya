@@ -27,13 +27,20 @@ import { loadTrustAnchorConfig } from '@harness/workflow/integration/config/comp
 import { REGION_PREFIXES } from '@harness/workflow/tools/legacy-markers.js'
 import {
   checkReviewGate,
+  decideVibeReviewScope,
   newestVerdictBodies,
+  type PostedVerdictBodies,
   type ReviewGateComment,
-  type ReviewGateInput
+  type ReviewGateInput,
+  type VibeReviewScope
 } from '@harness/workflow/tools/review-gate.js'
+import { fetchFromOrigin, type OwnPatchOptions, ownPatchReader } from '@harness/kernel/connectors/git/patch-id.js'
 import { extractSourceRevision } from '@harness/workflow/tools/task-contract/brief-render.js'
+import { frozenBriefContent, parseBriefMarkerVersion } from '@harness/workflow/tools/task-contract/brief-validation.js'
 import { resolveModelFromRationale } from '@harness/workflow/tools/task-contract/dispatch-task.js'
+import type { Objective } from '@harness/workflow/tools/task-contract/objectives.js'
 import {
+  briefHash,
   buildReviewInputManifest,
   compareManifest,
   manifestAsEchoed,
@@ -57,6 +64,7 @@ import { dispatchRole } from '../dispatch/dispatch.js'
 import { assembleReviewGateInput } from '../review-gate-input.js'
 import {
   fetchFrozenBrief,
+  fetchIssueComments,
   fetchIssueRulingsAfterBrief,
   fetchRulings,
   NO_SOURCE_REVISION,
@@ -71,7 +79,7 @@ import {
   type ReviewerPromptFacts,
   type SecurityScanOutcome
 } from '../driver/reviewer-dispatch.js'
-import { cleanupReviewerIsolationForRound } from '../driver/reviewer-isolation.js'
+import { cleanupReviewerIsolationForRound, type reviewerCandidateInputPaths } from '../driver/reviewer-isolation.js'
 import { dispatchReviewerRole } from '../driver/reviewer-turn.js'
 import { resolveTrustAnchorSecurityScanCommand } from '../driver/security-scan-command.js'
 
@@ -143,6 +151,10 @@ type VibeReviewDeps = {
   prepareSources: typeof prepareSources
   startTools: typeof defaultStartDevTools
   readActor: () => string
+  /** Every comment on the task Issue, with its author; throws when they cannot be read. */
+  readIssueComments: (task: number) => ReviewGateComment[]
+  /** The git reads the review's scope is decided by, against the base the manifest froze. */
+  readChange: (base: string) => ChangeReader
   checkout: (input: {
     pr: number
     task: number
@@ -150,6 +162,8 @@ type VibeReviewDeps = {
     manifest: ReviewInputManifest
     brief: string
     priorFindings: string
+    /** The staged diff file's text for a review of the change; `null` stages the whole pull request's diff. */
+    changeDiff: string | null
   }) => ReviewCheckout
   dispatch: typeof dispatchRole
   resolveDoctrine: typeof resolveRoleDoctrineText
@@ -182,7 +196,8 @@ function checkoutReview({
   candidate,
   manifest,
   brief,
-  priorFindings
+  priorFindings,
+  changeDiff
 }: Parameters<VibeReviewDeps['checkout']>[0]): ReviewCheckout {
   const root = mkdtempSync(join(tmpdir(), 'vinaya-vibe-review-'))
   const worktreePath = join(root, 'judged')
@@ -209,8 +224,10 @@ function checkoutReview({
     ])
     // Compute the candidate's own patch before staging. A diff read failure
     // must refuse this command instead of dispatching with a placeholder.
+    // A review of the change stages that change instead; the changed paths below stay the whole pull request's.
     const base = shell('git', ['merge-base', baseSha, headSha]).trim()
-    const diff = shell('git', ['diff', '--no-ext-diff', '--no-textconv', base, headSha, '--'])
+    const diff =
+      changeDiff === null ? shell('git', ['diff', '--no-ext-diff', '--no-textconv', base, headSha, '--']) : changeDiff
     shell('git', reviewWorktreeArgs(worktreePath, headSha))
     added = true
     const stager = createVinayaReviewInputStager({
@@ -235,6 +252,136 @@ function checkoutReview({
     close()
     throw error
   }
+}
+
+/** The git reads a vibe review's scope is decided by: ancestry, and the pull request's own patches against one base. */
+export type ChangeReader = {
+  isAncestor: (ancestor: string, head: string) => boolean | null
+  patchIdOf: (sha: string) => string | null
+  interdiff: (before: string, after: string) => string | null
+}
+
+/**
+ * The scope reads against `base`, the base the review-input manifest froze: `git merge-base --is-ancestor` for
+ * ancestry (`null` on any answer but yes or no), and `ownPatchReader` for the own patches and the change between them.
+ * Each revision is fetched once, through `options.fetch`, before it is read.
+ */
+export function gitChangeReader(base: string, options: OwnPatchOptions = {}): ChangeReader {
+  const fetched = new Set<string>()
+  const fetchOnce = (rev: string): void => {
+    if (fetched.has(rev)) return
+    fetched.add(rev)
+    try {
+      options.fetch?.(rev)
+    } catch {
+      // Non-fatal on its own: the object may already be local. The reads are the real test.
+    }
+  }
+  const patches = ownPatchReader(base, { ...(options.cwd === undefined ? {} : { cwd: options.cwd }), fetch: fetchOnce })
+  return {
+    isAncestor: (ancestor, head) => {
+      fetchOnce(ancestor)
+      fetchOnce(head)
+      try {
+        execFileSync('git', ['merge-base', '--is-ancestor', ancestor, head], {
+          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+          stdio: ['ignore', 'ignore', 'ignore']
+        })
+        return true
+      } catch (error) {
+        return (error as { status?: unknown }).status === 1 ? false : null
+      }
+    },
+    patchIdOf: patches.patchIdOf,
+    interdiff: patches.interdiff
+  }
+}
+
+/** The hash of every brief a configured Principal froze on the Issue, in either marker spelling, oldest first. */
+export function frozenBriefHashes(comments: readonly ReviewGateComment[], principals: readonly string[]): string[] {
+  const hashes: string[] = []
+  for (const comment of comments) {
+    if (!isPrincipal(comment.author, principals as string[])) continue
+    const version = parseBriefMarkerVersion(comment.body.split('\n')[0] ?? '')
+    if (version !== null) hashes.push(briefHash(frozenBriefContent(comment.body, version)))
+  }
+  return hashes
+}
+
+type ChangeScope = Extract<VibeReviewScope, { kind: 'change' }>
+
+/** The outcomes added after the approval, as the staged files and the prompt name them. */
+function addedOutcomes(scope: ChangeScope): string {
+  return scope.newObjectiveIds.length === 0
+    ? 'No outcome was added after the approval.'
+    : `Outcomes added after the approval, each judged in full: ${scope.newObjectiveIds.join(', ')}.`
+}
+
+/** The staged diff file of a review of the change: what it holds, then the change itself, or that the code is unchanged. */
+export function vibeChangeDiff(scope: ChangeScope, head: string): string {
+  if (scope.interdiff === null) {
+    return [
+      '# The change since both approvals',
+      '',
+      `Both reviewers approved ${scope.judgedHead}, an earlier commit of this pull request. The pull request's own patch carries the same lines at ${scope.judgedHead} and at ${head}: its code is unchanged. Every file of ${head} is in the staged candidate.`,
+      '',
+      addedOutcomes(scope),
+      ''
+    ].join('\n')
+  }
+  return [
+    '# The change since both approvals',
+    '',
+    `Both reviewers approved ${scope.judgedHead}, an earlier commit of this pull request. Below is the change between the pull request's own patch at ${scope.judgedHead} and at ${head}: each own patch is the zero-context diff from its own merge base with the default branch, with line positions left out, so no line the default branch alone brought in appears here. Every file of ${head} is in the staged candidate.`,
+    '',
+    scope.interdiff,
+    ''
+  ].join('\n')
+}
+
+/** The staged prior-findings file of a review of the change: how the change is judged, then both approvals as posted. */
+export function vibeChangeBaseline(
+  scope: ChangeScope,
+  approvals: { reviewer: string; security: string },
+  head: string
+): string {
+  return [
+    '# The approvals this change is judged against',
+    '',
+    `These two approvals judged ${scope.judgedHead}. The staged diff file holds the change from there to ${head}. Each outcome result below that the change does not touch stays as recorded; each outcome the change touches is judged again against ${head}. ${addedOutcomes(scope)} The verdict is for ${head}.`,
+    '',
+    '## The code review, as posted',
+    '',
+    approvals.reviewer,
+    '',
+    '## The security review, as posted',
+    '',
+    approvals.security,
+    ''
+  ].join('\n')
+}
+
+/** The one prompt paragraph of a review of the change: what the staged files hold, and what is judged. */
+export function vibeChangeParagraph(
+  scope: ChangeScope,
+  head: string,
+  paths: ReturnType<typeof reviewerCandidateInputPaths> | null
+): string {
+  const diffFile = paths === null ? 'The staged diff file' : `The staged diff file (${paths.diff})`
+  const priorFile =
+    paths === null ? 'the staged prior-findings file' : `the staged prior-findings file (${paths.priorFindings})`
+  const holds =
+    scope.interdiff === null
+      ? `says the pull request's own code is unchanged from ${scope.judgedHead} to ${head}`
+      : `holds only the change from the pull request's own patch at ${scope.judgedHead} to its own patch at ${head}, with no line the default branch alone brought in`
+  return `## This review judges the change since an approval\n\nBoth reviewers approved ${scope.judgedHead}, an earlier commit of this pull request. ${diffFile} ${holds}; ${priorFile} holds both approvals and their findings as posted. The staged candidate holds every file of ${head}. ${addedOutcomes(scope)} Keep each outcome result the change does not touch, judge again each outcome the change touches, and return a verdict for ${head}.\n`
+}
+
+/** The comment a review of the change leaves once its verdict pair is verified: the commit it started from, and no verdict line. */
+export const VIBE_CHANGE_COMMENT_MARKER = '<!-- vinaya:vibe:change-reviewed -->'
+
+export function vibeChangeComment(judgedHead: string, head: string): string {
+  return `${VIBE_CHANGE_COMMENT_MARKER}\nThis vibe review started from ${judgedHead}, the commit both earlier approvals name, and judged the change from there to ${head}.`
 }
 
 const LIVE: VibeReviewDeps = {
@@ -284,6 +431,8 @@ const LIVE: VibeReviewDeps = {
   prepareSources,
   startTools: defaultStartDevTools,
   readActor: () => ghApiGet<{ login: string }>('user').login,
+  readIssueComments: (task) => fetchIssueComments(task, 'vibe review').map(({ body, author }) => ({ body, author })),
+  readChange: (base) => gitChangeReader(base, { fetch: fetchFromOrigin }),
   checkout: checkoutReview,
   dispatch: dispatchRole,
   resolveDoctrine: resolveRoleDoctrineText,
@@ -337,7 +486,8 @@ async function runReviewers(
   scan: ScanResult,
   rejected: string[],
   runId: string,
-  models: Partial<Record<ReviewerSeat, string>>
+  models: Partial<Record<ReviewerSeat, string>>,
+  promptParagraph: Parameters<typeof dispatchReviewerRole>[0]['promptParagraph']
 ) {
   {
     const results = await Promise.allSettled(
@@ -393,7 +543,9 @@ async function runReviewers(
             const staged = checkout.stager.stageAttempt(ROUND, role, attempt)
             if (!staged?.paths) throw new Error(`Could not stage the judged head for the ${role} attempt.`)
             return staged
-          }
+          },
+          // Present only for a review of the change: the whole review's prompt is the shared one, byte for byte.
+          ...(promptParagraph === undefined ? {} : { promptParagraph })
         })
       )
     )
@@ -495,12 +647,68 @@ function reviewProblems(results: Awaited<ReturnType<typeof runReviewers>>): stri
 
 export type VibeReviewResult = { kind: 'posted' | 'refused'; message: string }
 
+/**
+ * The review's scope, decided by `decideVibeReviewScope` over the posted approvals, the Issue's frozen briefs and git
+ * read against the manifest's base. A read that throws is a whole review naming it, never a review of the change.
+ */
+function vibeScope(
+  deps: VibeReviewDeps,
+  input: {
+    full: boolean
+    task: number
+    prior: PostedVerdictBodies
+    manifest: ReviewInputManifest
+    policy: NonNullable<ReviewGateInput['policy']>
+    objectives: readonly Objective[]
+    principals: readonly string[]
+  }
+): VibeReviewScope {
+  if (input.full) return { kind: 'whole', reason: 'a whole review was asked for with --full' }
+  try {
+    let briefs: string[] | null
+    try {
+      briefs = frozenBriefHashes(deps.readIssueComments(input.task), input.principals)
+    } catch {
+      briefs = null
+    }
+    const { baseSha } = input.manifest
+    if (!baseSha) return { kind: 'whole', reason: 'the review-input manifest froze no base' }
+    const change = deps.readChange(baseSha)
+    return decideVibeReviewScope({
+      full: false,
+      verdicts: input.prior,
+      current: input.manifest,
+      policy: input.policy,
+      objectives: input.objectives,
+      frozenBriefHashes: briefs,
+      isAncestor: change.isAncestor,
+      patchIdOf: change.patchIdOf,
+      interdiff: change.interdiff
+    })
+  } catch (error) {
+    return {
+      kind: 'whole',
+      reason: `the change could not be read: ${error instanceof Error ? error.message : String(error)}`
+    }
+  }
+}
+
+/** The line that says which kind of review ran, and why. */
+function scopeLine(scope: VibeReviewScope, head: string): string {
+  if (scope.kind === 'whole') return `Judged the whole pull request: ${scope.reason}.`
+  const added =
+    scope.newObjectiveIds.length === 0 ? '' : `, and in full the outcomes ${scope.newObjectiveIds.join(', ')}`
+  const what = scope.interdiff === null ? 'its code is unchanged' : `judged only the change to ${head}`
+  return `Judged only what is new since ${scope.judgedHead}, the commit both approvals name: ${what}${added}.`
+}
+
 /** Review the current pull request head and publish only a clean, manifest-bound verdict pair. */
 export async function runVibeReview(
-  { pr, agent }: { pr: number; agent: 'claude' | 'codex' },
+  { pr, agent, full = false }: { pr: number; agent: 'claude' | 'codex'; full?: boolean },
   deps: VibeReviewDeps = LIVE
 ): Promise<VibeReviewResult> {
   let posts = 0
+  let said: string | undefined
   const runId = randomUUID()
   let recording: ReturnType<typeof reviewRun> | undefined
   // Each reviewer dispatch's Log sink reads the run, work reference and flow from the parent environment. They stay
@@ -573,13 +781,32 @@ export async function runVibeReview(
       policy
     }
     const prior = newestVerdictBodies(gate.comments, gate.principalAllowlist)
+    const scope = vibeScope(deps, {
+      full,
+      task,
+      prior,
+      manifest,
+      policy,
+      objectives: objectives?.objectives ?? [],
+      principals: gate.principalAllowlist
+    })
+    said = scopeLine(scope, manifest.headSha)
+    const change = scope.kind === 'change' && prior.reviewer !== null && prior.security !== null ? scope : null
     const checkout = deps.checkout({
       pr,
       task,
       candidate,
       manifest,
       brief,
-      priorFindings: [prior.reviewer, prior.security].filter(Boolean).join('\n\n') || '(No prior review verdicts.)'
+      priorFindings:
+        change === null
+          ? [prior.reviewer, prior.security].filter(Boolean).join('\n\n') || '(No prior review verdicts.)'
+          : vibeChangeBaseline(
+              change,
+              { reviewer: prior.reviewer as string, security: prior.security as string },
+              manifest.headSha
+            ),
+      changeDiff: change === null ? null : vibeChangeDiff(change, manifest.headSha)
     })
     let results: Awaited<ReturnType<typeof runReviewers>>
     const rejected: string[] = []
@@ -596,7 +823,19 @@ export async function runVibeReview(
       if (sources.unavailable.length > 0) throw new RequiredSourcesUnavailable(sources.unavailable)
       facts.requiredSources = reviewerSourceFacts(sources.manifest, null)
       facts.configScan = deps.scanConfig(staged.dir, checkout.changedPaths)
-      results = await runReviewers(deps, checkout, task, pr, agent, facts, scan, rejected, runId, models)
+      results = await runReviewers(
+        deps,
+        checkout,
+        task,
+        pr,
+        agent,
+        facts,
+        scan,
+        rejected,
+        runId,
+        models,
+        change === null ? undefined : (paths) => vibeChangeParagraph(change, manifest.headSha, paths)
+      )
     } finally {
       checkout.close()
     }
@@ -678,16 +917,27 @@ export async function runVibeReview(
     const current = ensureCurrent()
     const evaluation = checkReviewGate({ ...current, labels: [], waiverLabelActor: null, patchIdOf: undefined })
     if (evaluation.verdict !== 'pass') throw new Error(evaluation.reason)
+    // After the verified pair only, the comment that names the commit the review of the change started from. It
+    // carries no verdict line, so no verdict reader counts it; a failure to post it leaves the verdicts standing.
+    let warning = ''
+    if (change !== null) {
+      try {
+        deps.post(pr, vibeChangeComment(change.judgedHead, manifest.headSha))
+      } catch (error) {
+        warning = `\nWarning: the comment naming the starting commit ${change.judgedHead} could not be posted: ${error instanceof Error ? error.message : String(error)}`
+      }
+    }
     await recording?.end('posted')
-    return { kind: 'posted', message: `Posted both review verdicts on pull request #${pr} at ${manifest.headSha}.` }
+    return {
+      kind: 'posted',
+      message: `${said}\nPosted both review verdicts on pull request #${pr} at ${manifest.headSha}.${warning}`
+    }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     await recording?.end({ refused: error instanceof ReviewRefused })
-    return {
-      kind: 'refused',
-      message:
-        posts === 0 ? reason : `${reason}\nPosted ${posts} verdict comment(s) before publication verification failed.`
-    }
+    const refusal =
+      posts === 0 ? reason : `${reason}\nPosted ${posts} verdict comment(s) before publication verification failed.`
+    return { kind: 'refused', message: said === undefined ? refusal : `${said}\n${refusal}` }
   } finally {
     for (const [key, value] of previous) {
       if (value === undefined) delete process.env[key]

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
 import {
   checkReviewGate,
   decideApprovalCarry,
+  decideVibeReviewScope,
   isChangesetsReleasePr,
   isReviewGateExemptBranch,
   newestVerdictBodies
@@ -9,6 +12,7 @@ import {
 import { newestScopeRulingOrdinal } from './task-contract/ruling-ordinal'
 import { policyDigest, type ReviewInputManifest } from './task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from './task-contract/review-policy'
+import { objectivesVersion } from './task-contract/objectives'
 
 import type { ReviewGateComment } from './review-gate'
 
@@ -1622,5 +1626,189 @@ describe('approvals carried to a repaired head', () => {
     expect(refused.verdict).toBe('fail')
     expect(refused.reason).toContain(`covers ${JUDGED}`)
     expect(gate(() => null, claims).verdict).toBe('fail')
+  })
+})
+
+describe('a vibe review judges only the change since an approval pair', () => {
+  const JUDGED = '1'.repeat(40)
+  const HEAD = '2'.repeat(40)
+  const OLD_BRIEF = 'a'.repeat(64)
+  const NEW_BRIEF = 'b'.repeat(64)
+  const O1 = { id: 'O1', text: 'Ship the change.' }
+  const O2 = { id: 'O2', text: 'Name the starting commit.' }
+  const today = [O1, O2]
+  const pause = { rulingId: 'pr#1', pauseId: 'p1', contentDigest: 'd'.repeat(64) }
+  const verdict = (
+    value: 'APPROVE' | 'PASS' | 'REQUEST_CHANGES' | 'FAIL',
+    fields: { head?: string; brief?: string; objectives?: string; findings?: string } = {}
+  ) =>
+    `VERDICT: ${value}\n\nJudged head: ${fields.head ?? JUDGED}\n\nObjectives version: ${fields.objectives ?? objectivesVersion([O1])}\n\nRuling ordinal: 0\n\nBrief hash: ${fields.brief ?? OLD_BRIEF}\n\nPolicy digest: ${DEFAULT_POLICY_DIGEST}\n\nJudged base: (none)\n\nManifest version: 2\n\nPause-bound ruling: (none)${fields.findings ?? ''}`
+  const approvals = { reviewer: verdict('APPROVE'), security: verdict('PASS') }
+  const current: ReviewInputManifest = {
+    manifestVersion: 2,
+    headSha: HEAD,
+    baseSha: '9'.repeat(40),
+    briefHash: NEW_BRIEF,
+    objectivesVersion: objectivesVersion(today),
+    rulingOrdinal: 0,
+    pauseBoundRuling: null,
+    policyDigest: DEFAULT_POLICY_DIGEST
+  }
+  type Input = Parameters<typeof decideVibeReviewScope>[0]
+  const base: Input = {
+    full: false,
+    verdicts: approvals,
+    current,
+    policy: DEFAULT_REVIEW_POLICY,
+    objectives: today,
+    frozenBriefHashes: [OLD_BRIEF, NEW_BRIEF],
+    isAncestor: (ancestor, head) => ancestor === JUDGED && head === HEAD,
+    patchIdOf: (sha) => (sha === JUDGED ? 'judged' : sha === HEAD ? 'head' : null),
+    interdiff: () => '+the new line'
+  }
+  const decide = (overrides: Partial<Input> = {}) => decideVibeReviewScope({ ...base, ...overrides })
+  const changedO1 = [{ id: 'O1', text: 'Ship another change.' }, O2]
+
+  it('gives the change, the commit it starts from and the outcomes added since, in the one allowed case', () => {
+    expect(decide()).toEqual({
+      kind: 'change',
+      judgedHead: JUDGED,
+      interdiff: '+the new line',
+      judgedObjectives: 1,
+      newObjectiveIds: ['O2']
+    })
+    // Unchanged code under a moved brief is still a review of the change: no lines, and the outcome that is new.
+    expect(decide({ interdiff: () => null })).toMatchObject({
+      kind: 'change',
+      interdiff: null,
+      newObjectiveIds: ['O2']
+    })
+  })
+
+  const rows: [string, Partial<Input>, string][] = [
+    ['--full', { full: true }, '--full'],
+    ['no pair', { verdicts: { reviewer: approvals.reviewer, security: null } }, 'no code-review'],
+    [
+      'a negative code review',
+      { verdicts: { reviewer: verdict('REQUEST_CHANGES'), security: approvals.security } },
+      'not APPROVE and PASS'
+    ],
+    [
+      'a failing security review',
+      { verdicts: { reviewer: approvals.reviewer, security: verdict('FAIL') } },
+      'not APPROVE and PASS'
+    ],
+    [
+      'an approval not clean under policy',
+      {
+        verdicts: {
+          reviewer: verdict('APPROVE', { findings: '\n\nFINDINGS:\n1. [BLOCKER] src/a.ts:1 — open: drops a result.' }),
+          security: approvals.security
+        }
+      },
+      'policy threshold'
+    ],
+    [
+      'two judged commits',
+      { verdicts: { reviewer: approvals.reviewer, security: verdict('PASS', { head: '3'.repeat(40) }) } },
+      'one full commit'
+    ],
+    [
+      'an abbreviated commit',
+      {
+        verdicts: { reviewer: verdict('APPROVE', { head: '1234567' }), security: verdict('PASS', { head: '1234567' }) }
+      },
+      'one full commit'
+    ],
+    [
+      'approvals of the current head',
+      { verdicts: { reviewer: verdict('APPROVE', { head: HEAD }), security: verdict('PASS', { head: HEAD }) } },
+      'already name'
+    ],
+    ['a head that does not descend', { isAncestor: () => false }, 'does not descend'],
+    ['an unreadable ancestry', { isAncestor: () => null }, 'could not be read'],
+    ['a newer scope ruling', { current: { ...current, rulingOrdinal: 1 } }, 'rulingOrdinal'],
+    ['a new pause binding', { current: { ...current, pauseBoundRuling: pause } }, 'pauseBoundRuling'],
+    ['a moved policy', { current: { ...current, policyDigest: 'e'.repeat(64) } }, 'policyDigest'],
+    ['an unreadable Issue', { frozenBriefHashes: null }, 'frozen briefs could not be read'],
+    ['a brief no Principal froze', { frozenBriefHashes: [NEW_BRIEF] }, 'no configured Principal froze'],
+    [
+      'two briefs',
+      { verdicts: { reviewer: approvals.reviewer, security: verdict('PASS', { brief: NEW_BRIEF }) } },
+      'one brief'
+    ],
+    [
+      'two outcome versions',
+      {
+        verdicts: { reviewer: approvals.reviewer, security: verdict('PASS', { objectives: objectivesVersion(today) }) }
+      },
+      'one outcomes version'
+    ],
+    ['outcomes that do not match the manifest', { objectives: changedO1 }, "today's outcomes do not match"],
+    [
+      'a changed judged outcome',
+      { objectives: changedO1, current: { ...current, objectivesVersion: objectivesVersion(changedO1) } },
+      'word for word'
+    ],
+    [
+      'reordered outcomes',
+      { objectives: [O2, O1], current: { ...current, objectivesVersion: objectivesVersion([O2, O1]) } },
+      'word for word'
+    ],
+    [
+      'an unreadable patch',
+      { patchIdOf: (sha: string) => (sha === JUDGED ? 'judged' : null) },
+      'could not both be read'
+    ]
+  ]
+  it.each(rows)('reads the whole pull request and names why: %s', (_name, overrides, reason) => {
+    const scope = decide(overrides)
+    expect(scope.kind).toBe('whole')
+    expect(scope.kind === 'whole' && scope.reason).toContain(reason)
+  })
+
+  it('leaves the loop’s carry decision and the gate as they were: new work is never judged by its change', () => {
+    // The carry decision still refuses a moved brief or moved outcomes; a changed own patch is a repair's interdiff only.
+    const carry = (manifest: ReviewInputManifest) =>
+      decideApprovalCarry({
+        verdicts: approvals,
+        current: manifest,
+        policy: DEFAULT_REVIEW_POLICY,
+        patchIdOf: base.patchIdOf
+      })
+    expect(carry({ ...current, briefHash: OLD_BRIEF, objectivesVersion: objectivesVersion([O1]) })).toEqual({
+      kind: 'interdiff',
+      judgedHead: JUDGED
+    })
+    expect(carry({ ...current, objectivesVersion: objectivesVersion([O1]) }).kind).toBe('none')
+    expect(carry({ ...current, briefHash: OLD_BRIEF }).kind).toBe('none')
+    // The gate never passes approvals of an earlier commit for a head whose own patch differs.
+    const gate = checkReviewGate({
+      principalAllowlist: PRINCIPALS,
+      comments: [principal(approvals.reviewer), principal(approvals.security)],
+      labels: [],
+      waiverLabelActor: null,
+      headSha: HEAD,
+      objectivesVersion: objectivesVersion([O1]),
+      rulingOrdinal: 0,
+      manifestVersion: 2,
+      pauseBoundRuling: null,
+      briefHash: OLD_BRIEF,
+      patchIdOf: base.patchIdOf
+    })
+    expect(gate.verdict).toBe('fail')
+    expect(gate.reason).toContain(`covers ${JUDGED}`)
+  })
+
+  it('is read by the vibe review alone, never by the review loop or a gate', () => {
+    const root = join(import.meta.dir, '..')
+    const readers = execFileSync('git', ['grep', '-l', 'decideVibeReviewScope', '--', '*.ts'], {
+      cwd: root,
+      encoding: 'utf8'
+    })
+      .split('\n')
+      .filter((path) => path !== '' && !path.endsWith('.test.ts'))
+      .sort()
+    expect(readers).toEqual(['loops/dev-review/run-control/vibe-review.ts', 'tools/review-gate.ts'])
   })
 })
