@@ -29,7 +29,9 @@
  * fields; a held-out run writes only the derived files and prints only case
  * counts, ids and digests, never case content. Either statement of a
  * developer case, and of its loop case, ends with the case's Interface block
- * (`interfaceItems`) when it has one.
+ * (`interfaceItems`) when it has one. A development developer case's repair,
+ * from `developer-case-repairs.json`, may replace its scope, add strings to
+ * that block and stop grading named tests; the held-out run never reads it.
  *
  *     bun harness/processes/vinaya-strict/evals/suites/recut-generic-cases.ts development
  *     bun harness/processes/vinaya-strict/evals/suites/recut-generic-cases.ts held-out --approve-developer <sha256> --approve-reviewer <sha256> --approve-source-citation <sha256>
@@ -78,6 +80,9 @@ const SPAWN_BUDGET_MS = 120_000
 export const REPOSITORY = 'atta-labs/vinaya'
 
 export const STATEMENTS_PATH = join(import.meta.dir, '../../../../kernel/evals/suites/generic-task-statements.json')
+
+/** The written corrections of development developer cases, which only the development re-cut reads. */
+export const REPAIRS_PATH = join(import.meta.dir, '../../../../kernel/evals/suites/developer-case-repairs.json')
 
 /** The layer-`G` suites the re-cut fills, by their registry name and version. */
 export const GENERIC_SUITE_IDS = {
@@ -252,8 +257,82 @@ function hiddenTests(c: DeveloperCapabilityCase) {
   ]
 }
 
-export function deriveDeveloperCase(git: Git, c: DeveloperCapabilityCase, taskStatement: string) {
+/** One case's correction: why it was made, and what it changes beyond the task text. */
+export interface CaseRepair {
+  reason: string
+  scope?: { in: string[]; out: string[] }
+  interfaceStrings?: string[]
+  ungradedTests?: { path: string; name: string }[]
+}
+
+export interface CaseRepairs {
+  schemaVersion: 1
+  repairs: Record<string, CaseRepair>
+  /** Each case whose accepted solution reaches outside its scope, with the reason. */
+  solutionOutsideScope: Record<string, string>
+}
+
+/**
+ * The repair file, refused when it names a case `cases` does not hold or gives
+ * an empty reason.
+ */
+export function loadRepairs(
+  cases: readonly { id: string }[],
+  read = (path: string) => readFileSync(path, 'utf8')
+): CaseRepairs {
+  const file = JSON.parse(read(REPAIRS_PATH)) as CaseRepairs
+  if (file.schemaVersion !== 1) throw new RecutRefused('the repair file has an unknown schema version')
+  const reasons = [
+    ...Object.entries(file.repairs).map(([id, repair]) => [id, repair.reason] as const),
+    ...Object.entries(file.solutionOutsideScope)
+  ]
+  for (const [id, reason] of reasons) {
+    if (!cases.some((c) => c.id === id)) throw new RecutRefused(`a repair names the unknown case ${id}`)
+    if (typeof reason !== 'string' || reason.trim() === '')
+      throw new RecutRefused(`${id}: a repair has an empty reason`)
+  }
+  return file
+}
+
+/** The hidden tests still graded once a repair's ungraded ones are removed. */
+function gradedTests(c: DeveloperCapabilityCase, repair: CaseRepair | undefined) {
+  const all = hiddenTests(c)
+  const ungraded = repair?.ungradedTests ?? []
+  for (const { path, name } of ungraded) {
+    if (!all.some((t) => t.path === path && t.name === name))
+      throw new RecutRefused(`${c.id}: a repair names a test the case does not hold`)
+  }
+  return all.filter((t) => !ungraded.some(({ path, name }) => t.path === path && t.name === name))
+}
+
+/**
+ * The statement with a repair's strings as `string` items after the derived
+ * ones of its Interface block, whether or not it already ends with that block.
+ */
+function withRepairStrings(
+  git: Git,
+  c: DeveloperCapabilityCase,
+  statement: string,
+  repair: CaseRepair | undefined
+): string {
+  const strings = repair?.interfaceStrings ?? []
+  if (strings.length === 0) return statement
+  const derived = interfaceItems(git, c)
+  const items = [...derived]
+  const named = new Set(derived.filter((item) => item.kind === 'string').map((item) => item.text))
+  for (const text of strings) {
+    if (named.has(text)) throw new RecutRefused(`${c.id}: a repair adds a string already named`)
+    named.add(text)
+    items.push({ kind: 'string', text })
+  }
+  const block = interfaceBlock(derived)
+  const bare = statement.endsWith(block) ? statement.slice(0, statement.length - block.length) : statement
+  return withInterface(bare, items)
+}
+
+export function deriveDeveloperCase(git: Git, c: DeveloperCapabilityCase, taskStatement: string, repair?: CaseRepair) {
   const { documents, undeliverable } = deliveredDocuments(git, c)
+  const scope = repair?.scope ?? c.scope
   return {
     case: {
       id: c.id,
@@ -261,15 +340,15 @@ export function deriveDeveloperCase(git: Git, c: DeveloperCapabilityCase, taskSt
       kind: 'change',
       repository: REPOSITORY,
       baseRevision: c.baseCommit,
-      taskStatement,
+      taskStatement: withRepairStrings(git, c, taskStatement, repair),
       authorizedScope: {
-        in: c.scope.in.map(surfaceEntryPaths),
-        excluded: c.scope.out.map(surfaceEntryPaths),
+        in: scope.in.map(surfaceEntryPaths),
+        excluded: scope.out.map(surfaceEntryPaths),
         protected: []
       },
       deliveredDocuments: documents,
       grantedCapabilities: [...DEVELOPER_CAPABILITIES],
-      hiddenTests: hiddenTests(c),
+      hiddenTests: gradedTests(c, repair),
       referenceSolution: { patchDigest: c.referenceSolution.digest }
     },
     undeliverable
@@ -280,8 +359,8 @@ export function deriveDeveloperCase(git: Git, c: DeveloperCapabilityCase, taskSt
  * The whole-loop case of a developer case: its `change` case taken through
  * review to a decision, every field kept and the loop's capabilities granted.
  */
-export function deriveLoopCase(git: Git, c: DeveloperCapabilityCase, taskStatement: string) {
-  const { case: change, undeliverable } = deriveDeveloperCase(git, c, taskStatement)
+export function deriveLoopCase(git: Git, c: DeveloperCapabilityCase, taskStatement: string, repair?: CaseRepair) {
+  const { case: change, undeliverable } = deriveDeveloperCase(git, c, taskStatement, repair)
   return { case: { ...change, kind: 'loop', grantedCapabilities: [...LOOP_CAPABILITIES] }, undeliverable }
 }
 
@@ -1188,7 +1267,8 @@ function declaredFields(file: ts.SourceFile): DeclaredField[] {
     const owner = ownerOf(node)
     if (owner === null) return
     const name = node.name.text
-    fields.push({ name, text: `${owner}.${name}: ${oneLine(fieldType(file, node.type))}` })
+    const optional = node.questionToken === undefined ? '' : '?'
+    fields.push({ name, text: `${owner}.${name}${optional}: ${oneLine(fieldType(file, node.type))}` })
   })
   return fields
 }
@@ -1581,20 +1661,21 @@ function reviewerSuites(git: Git, splits: readonly ReviewerSplit[], statementOf:
 export function recutDevelopment(git: Git = repositoryGit): Recut {
   const statementFor = loadStatements()
   const developerFile = loadDeveloperCaseFile()
+  const { repairs } = loadRepairs(developerFile.cases)
   const developerStatement = new Map(
     developerFile.cases.map((c) => [c.id, withInterface(statementFor(c.id), interfaceItems(git, c))])
   )
   const statementOf = (c: DeveloperCapabilityCase) => developerStatement.get(c.id) as string
   let undeliverable = 0
   const developerCases = developerFile.cases.map((c) => {
-    const derived = deriveDeveloperCase(git, c, statementOf(c))
+    const derived = deriveDeveloperCase(git, c, statementOf(c), repairs[c.id])
     undeliverable += derived.undeliverable
     return derived.case
   })
   const developer = derivedFile(
     DERIVED_FILES.change.development,
     'development',
-    [DEVELOPER_CASES_PATH, STATEMENTS_PATH],
+    [DEVELOPER_CASES_PATH, STATEMENTS_PATH, REPAIRS_PATH],
     [{ suite: GENERIC_SUITE_IDS.developer, cases: developerCases, layerPOnly: [] }],
     undeliverable
   )
@@ -1636,11 +1717,11 @@ export function recutDevelopment(git: Git = repositoryGit): Recut {
     ],
     0
   )
-  const loopCases = developerFile.cases.map((c) => deriveLoopCase(git, c, statementOf(c)).case)
+  const loopCases = developerFile.cases.map((c) => deriveLoopCase(git, c, statementOf(c), repairs[c.id]).case)
   const wholeLoop = derivedFile(
     DERIVED_FILES.wholeLoop.development,
     'development',
-    [DEVELOPER_CASES_PATH, STATEMENTS_PATH, REVISION_FACTS_PATH],
+    [DEVELOPER_CASES_PATH, STATEMENTS_PATH, REPAIRS_PATH, REVISION_FACTS_PATH],
     [
       {
         suite: GENERIC_SUITE_IDS.wholeLoop,
