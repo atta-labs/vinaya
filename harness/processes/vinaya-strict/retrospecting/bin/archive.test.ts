@@ -1,5 +1,6 @@
 import { parseTokensLines } from '../../tools/pr-report/tokens/parse-token-report'
 import type { MeteringCapability } from '@harness/kernel/adapters/agents/claude-code/claude-code-transcript'
+import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture.js'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -77,23 +78,32 @@ echo '${encoded}'
 `,
       { mode: 0o755 }
     )
+    const logSink = join(import.meta.dir, '../../../../kernel/log/log-sink.ts')
+    const compose = join(import.meta.dir, '../../integration/config/compose.ts')
     const resolveAddress = (stepEnv: NodeJS.ProcessEnv) => {
-      const result = Bun.spawnSync(
+      const result = spawnSyncBudgeted(
+        process.execPath,
         [
-          process.execPath,
           '--eval',
-          `import { resolveProcessOtlpAddress } from './harness/kernel/log/log-sink.ts'
-           import { loadConfig } from './harness/processes/vinaya-strict/integration/config/compose.ts'
+          `import { resolveProcessOtlpAddress } from ${JSON.stringify(logSink)}
+           import { loadConfig } from ${JSON.stringify(compose)}
            console.log(JSON.stringify(await resolveProcessOtlpAddress({ readConfig: loadConfig, env: () => process.env })))`
         ],
         {
-          cwd: join(import.meta.dir, '../../../../..'),
-          env: { PATH: `${dir}:/usr/bin:/bin`, GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'acme/widget', ...stepEnv }
+          cwd: dir,
+          encoding: 'utf8',
+          env: {
+            HOME: dir,
+            PATH: `${dir}:/usr/bin:/bin`,
+            GITHUB_ACTIONS: 'true',
+            GITHUB_REPOSITORY: 'acme/widget',
+            ...stepEnv
+          }
         }
       )
-      expect(result.stderr.toString()).toBe('')
-      expect(result.exitCode).toBe(0)
-      return JSON.parse(result.stdout.toString())
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stderr).toBe('')
+      return JSON.parse(result.stdout)
     }
 
     expect(resolveAddress(env)).toEqual({
