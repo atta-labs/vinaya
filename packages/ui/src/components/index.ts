@@ -102,6 +102,13 @@ export {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from './dropdown-menu'
+export {
+  EngravedMark,
+  type EngravedMarkProps,
+  type Engraving,
+  type EngravingStroke,
+  VINAYA_ENGRAVING
+} from './engraved-mark'
 export { FadeSwap, type FadeSwapProps } from './fade-swap'
 export { Input, type InputProps } from './input'
 export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover'
@@ -135,10 +142,13 @@ export {
 } from './sheet'
 export {
   SHOWCASE_BACKDROP,
+  SHOWCASE_TILE_HOVER,
+  SHOWCASE_TILE_LIT,
   ShowcaseBackdrop,
   ShowcaseClose,
   type ShowcaseColor,
   ShowcaseElement,
+  type ShowcaseFoot,
   ShowcaseGrid,
   ShowcaseHead,
   ShowcaseHeading,
@@ -176,13 +186,21 @@ export {
   type TableProps,
   TableRow
 } from './table'
-export { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs'
+export {
+  Tabs,
+  TabsContent,
+  TabsList,
+  type TabsListProps,
+  TabsTrigger,
+  type TabsTriggerProps,
+  type TabsVariant
+} from './tabs'
 export { TerminalCommand } from './terminal-command'
 export { Toggle, type ToggleProps, toggleVariants } from './toggle'
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip'
 export { Logo, type LogoProps } from './display/logo'
 export { Flex, type FlexProps } from './layout/flex'
-export { FRAME_BAND, Frame, FrameFoot, type FrameSize, type FrameTint, type FrameTintFrom } from './frame'
+export { FRAME_BAND, Frame, FrameFoot, FrameSurface, type FrameSize, type FrameTint, type FrameTintFrom } from './frame'
 export { Heading } from './typography/heading'
 export {
   closeNavigationMenus,
@@ -197,4 +215,5 @@ export {
 export { Text } from './typography/text'
 export { toneClasses } from './typography/type-classes'
 export { ShowcaseTint } from './showcase-tint'
+export { CraftedHexagon, type CraftedHexagonProps } from './crafted-hexagon'
 export { ThemeSwitch, ThemeSwitchRow, type ThemeSwitchProps, type ThemeSwitchRowProps } from './theme-switch'

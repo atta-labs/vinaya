@@ -1,6 +1,7 @@
 'use client'
 
-import { clamp01, cn, Frame as Band, ShowcaseElement, ShowcaseTint, Text } from '@vinaya/ui'
+import { clamp01, cn, Frame as Band, ShowcaseTint, Text } from '@vinaya/ui'
+import { memo, type Ref, useLayoutEffect, useRef } from 'react'
 import { ChevronDown, Undo2 } from 'lucide-react'
 import { iconForName } from '../../icons/registry'
 import { type At, BACK, OK, STATIONS, type Station, StationTile, WHY } from './HarnessShot'
@@ -125,42 +126,40 @@ function LoopArc({ loop }: { loop: (typeof LOOPS)[number] }) {
 export function ShippingDetail({ progress = 0 }: { progress?: number }) {
   const position = clamp01(progress) * SHIPPING_STEPS.length
   const index = Math.min(SHIPPING_STEPS.length - 1, Math.floor(position))
+  const travel = clamp01((position - index - 0.55) / 0.45)
+  const onWire = index < SHIPPING_STEPS.length - 1 && travel > 0 && travel < 1
+  // The particle moves with every step of the scroll, straight on its element; the diagram renders again only when
+  // the agent at work changes.
+  const particle = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const el = particle.current
+    if (!el) return
+    el.style.left = centre(index + travel)
+    el.style.opacity = onWire ? String(Math.min(1, travel * 6, (1 - travel) * 6)) : '0'
+  }, [index, travel, onWire])
+  return <ShippingDiagram index={index} particle={particle} />
+}
+
+const ShippingDiagram = memo(function ShippingDiagram({
+  index,
+  particle
+}: {
+  index: number
+  particle: Ref<HTMLSpanElement>
+}) {
   const frame = SHIPPING_STEPS[index]
   if (!frame) return null
   const stage = STAGES.find((each) => frame.card >= each.from && frame.card <= each.to) ?? STAGES[0]
-  const travel = clamp01((position - index - 0.55) / 0.45)
-  const onWire = index < SHIPPING_STEPS.length - 1 && travel > 0 && travel < 1
   return (
-    // One panel, top to bottom: the stage, the agents with the ways back over them and their names under them, then
-    // the card. The life cycle moves its own line onto the agents' row, wherever the panel puts it.
+    // One panel, top to bottom: the agents with the ways back over them and their names under them, then what the one
+    // at work is doing, on the plate. The stage reads from which agents are lit; the page's own line names it.
     // In a frame's band like the Product cards on either side of it, washed grey to black to grey across its middle,
     // the card inside it sharing the same wash
     <Band className='w-full'>
       <ShowcaseTint value={{}}>
-        <div className='relative flex flex-col items-center rounded-xl bg-card px-6 pt-6 pb-5 max-sm:px-4 max-sm:pt-4'>
-          {/* Every stage measures the same header slot, including on narrow screens. */}
-          <div className='mb-36 grid w-full max-sm:mb-6'>
-            {STAGES.map((entry) => (
-              <div
-                key={entry.n}
-                aria-hidden={entry !== stage}
-                className={cn(
-                  'col-start-1 row-start-1 flex flex-col items-center gap-3 text-center transition-opacity duration-200 motion-reduce:transition-none max-sm:gap-2',
-                  entry !== stage && 'opacity-0'
-                )}
-              >
-                <span className='inline-flex items-center gap-3 text-4xl font-semibold tracking-tight text-foreground max-sm:text-3xl'>
-                  <span className='inline-flex size-12 items-center justify-center rounded-full border border-foreground/50 font-mono text-xl max-sm:size-8 max-sm:text-base'>
-                    {entry.n}
-                  </span>
-                  {entry.name}
-                </span>
-                <span className='text-lg text-muted-foreground max-sm:text-base'>{entry.line}</span>
-              </div>
-            ))}
-          </div>
+        <div className='relative flex flex-col items-center rounded-xl px-6 pt-6 pb-5 max-sm:px-4 max-sm:pt-4'>
           {/* the agents across the line, their names under them */}
-          <div className='relative w-full pb-12 max-sm:pb-0'>
+          <div className='relative mt-36 w-full pb-12 max-sm:mt-2 max-sm:pb-0'>
             {AGENTS.slice(1).map((agent, i) => (
               <div
                 key={agent.key}
@@ -172,14 +171,12 @@ export function ShippingDetail({ progress = 0 }: { progress?: number }) {
                 style={{ left: centre(i), width: `${100 / AGENTS.length}%` }}
               />
             ))}
-            {onWire && (
-              <span
-                aria-hidden
-                data-handoff-particle=''
-                className='pointer-events-none absolute top-8 size-2 -translate-1/2 rounded-full bg-ring motion-reduce:hidden'
-                style={{ left: centre(index + travel), opacity: Math.min(1, travel * 6, (1 - travel) * 6) }}
-              />
-            )}
+            <span
+              ref={particle}
+              aria-hidden
+              data-handoff-particle=''
+              className='pointer-events-none absolute top-8 size-2 -translate-1/2 rounded-full bg-ring opacity-0 motion-reduce:hidden'
+            />
             {LOOPS.map((loop) => (
               <LoopArc key={loop.words} loop={loop} />
             ))}
@@ -247,26 +244,25 @@ export function ShippingDetail({ progress = 0 }: { progress?: number }) {
             ))}
           </ol>
           {/* The detail cards share one aligned grid cell. Its tallest entry sets the height for the entire sequence. */}
-          <div aria-live='polite' className='mt-6 grid w-full max-w-2xl max-sm:mt-5'>
+          <div aria-live='polite' className='mt-10 grid w-full max-w-2xl max-sm:mt-5'>
             {SHIPPING_STEPS.map((entry) => {
               const reason = REASONS[entry.card]
               if (!reason) return null
               return (
-                <ShowcaseElement
+                <div
                   key={entry.card}
+                  aria-hidden={entry !== frame}
                   className={cn(
-                    'col-start-1 row-start-1 transition-opacity duration-200 motion-reduce:transition-none',
+                    'col-start-1 row-start-1 flex flex-col items-center gap-1.5 text-center transition-opacity duration-200 motion-reduce:transition-none',
                     entry !== frame && 'opacity-0'
                   )}
                 >
-                  <div aria-hidden={entry !== frame} className='flex flex-col gap-2 p-4 sm:p-5'>
-                    <span className={cn('font-mono text-xs', entry.tone ?? 'text-muted-foreground')}>
-                      {entry.name}: {entry.note}
-                    </span>
-                    <span className='text-xl font-semibold leading-snug text-foreground'>{reason.title}</span>
-                    <span className='text-base leading-normal text-muted-foreground'>{reason.line}</span>
-                  </div>
-                </ShowcaseElement>
+                  <span className={cn('font-mono text-xs', entry.tone ?? 'text-muted-foreground')}>
+                    {entry.name}: {entry.note}
+                  </span>
+                  <span className='text-xl font-semibold leading-snug text-foreground'>{reason.title}</span>
+                  <span className='text-base leading-normal text-muted-foreground'>{reason.line}</span>
+                </div>
               )
             })}
           </div>
@@ -274,4 +270,4 @@ export function ShippingDetail({ progress = 0 }: { progress?: number }) {
       </ShowcaseTint>
     </Band>
   )
-}
+})

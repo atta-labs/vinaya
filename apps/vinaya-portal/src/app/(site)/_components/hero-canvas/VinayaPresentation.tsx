@@ -512,16 +512,28 @@ export function VinayaSections({
   useEffect(() => {
     const el = box.current
     if (!el) return
-    const on = () => screens.set(-el.getBoundingClientRect().top / (window.innerHeight || 1))
+    // only the backdrop pinned behind the sections reads `screens`: under a shared sky there is none, and off screen
+    // nothing shows it, so a scroll elsewhere on the page measures nothing here
+    if (sky) return
+    let near = true
+    const on = () => {
+      if (near) screens.set(-el.getBoundingClientRect().top / (window.innerHeight || 1))
+    }
     on()
+    const watch = new IntersectionObserver((entries) => {
+      near = entries.some((e) => e.isIntersecting)
+      on()
+    })
+    watch.observe(el)
     // a scroll anywhere in the page, whichever element scrolls it, reaches window in its capture phase
     window.addEventListener('scroll', on, { capture: true, passive: true })
     window.addEventListener('resize', on)
     return () => {
+      watch.disconnect()
       window.removeEventListener('scroll', on, { capture: true })
       window.removeEventListener('resize', on)
     }
-  }, [screens])
+  }, [screens, sky])
   return (
     // under a shared sky the box clips only sideways: the last section's aura (AuraGlow.tsx) reaches past its bottom
     // and fades into the portals below instead of ending on this box's edge

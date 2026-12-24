@@ -38,8 +38,8 @@ function Part({ part, order, side }: { part: HarnessPart; order: number; side: '
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, delay: reduced ? 0 : 0.2 + order * 0.12, ease: 'easeOut' }}
     >
-      <Flex as='span' direction='column' align={side} gap={1} className='whitespace-nowrap'>
-        <Text as='span' variant='eyebrow' tone='accent' leading='none'>
+      <Flex as='span' direction='column' align={side} gap={2} className='whitespace-nowrap'>
+        <Text as='span' size='sm' weight='medium' leading='none'>
           {part.name}
         </Text>
         <Text as='span' size='xs' tone='muted' leading='none'>

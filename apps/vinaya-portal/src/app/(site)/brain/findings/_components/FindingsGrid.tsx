@@ -9,6 +9,7 @@ import {
   ShowcaseTile,
   ShowcaseTilePicture
 } from '@vinaya/ui'
+import { FINDINGS_ENGRAVING } from '@/app/(site)/_components/engravings'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
 import { PartBadge } from '../../_components/PartBadge'
 import { CoverageShot, EvidenceShot, FindingShot, ManyRunsShot, ProposalShot, QuestionsShot } from './shots'
@@ -41,8 +42,8 @@ export function FindingsGrid() {
         title='One finding, the whole pattern'
         line='What keeps happening, how often, what it costs, and the runs and Log events behind it, so you can check the claim yourself.'
       >
-        <ShowcasePanel colors={['amber', 'purple']} height='h-190 md:h-160'>
-          <ShowcasePiece height='md:h-140'>
+        <ShowcasePanel colors={['amber', 'purple']} height='h-190 md:h-160' light='top-left' mark={FINDINGS_ENGRAVING}>
+          <ShowcasePiece at='md:left-[3%] md:top-24 md:w-[74%]' height='md:h-140'>
             <FindingShot />
           </ShowcasePiece>
           <ShowcasePiece front height='md:h-110'>

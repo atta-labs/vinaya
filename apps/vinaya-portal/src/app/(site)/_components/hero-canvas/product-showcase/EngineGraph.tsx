@@ -3,7 +3,7 @@
 import { ChromeFrame, Text, cn } from '@vinaya/ui'
 import { Bot, Cog, Save } from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 /* The graph Vinaya's own developer review flow (engine-files.ts) compiles to, its main steps drawn down the panel
    and running. An agent step is a Claude Code or Codex process with its own grant file; a mechanical step runs code,
@@ -52,10 +52,40 @@ const RUN: readonly { at: number; saved: number; back?: 0 | 1; note: string }[] 
 const PITCH = 3.5
 const FIRST = 1.25 + 1.25
 
-function Node({ step, running, saved }: { step: Step; running: boolean; saved: boolean }) {
+/**
+ * The ways back on a phone, measured: there the steps of a shared row stand one under the other and what a step runs
+ * may take more than one line, so the rows' centres are read from the graph as laid out, in px from its box's top.
+ */
+function usePhoneWaysBack(graph: RefObject<HTMLDivElement | null>) {
+  const [ways, setWays] = useState<readonly { top: number; height: number }[]>([])
+  useLayoutEffect(() => {
+    const box = graph.current
+    if (!box) return
+    const measure = () => {
+      const top = box.getBoundingClientRect().top
+      // each row's centre: its first step's tile, whatever the row's height
+      const centres = [...box.querySelectorAll<HTMLElement>('[data-step-tile]')]
+        .filter((tile) => tile.dataset.stepTile === '0')
+        .map((tile) => {
+          const at = tile.getBoundingClientRect()
+          return (at.top + at.bottom) / 2 - top
+        })
+      const first = centres[0] ?? 0
+      setWays(BACK.map((way) => ({ top: first, height: (centres[way.from] ?? first) - first })))
+    }
+    measure()
+    const resize = new ResizeObserver(measure)
+    resize.observe(box)
+    return () => resize.disconnect()
+  }, [graph])
+  return ways
+}
+
+function Node({ step, first, running, saved }: { step: Step; first: boolean; running: boolean; saved: boolean }) {
   return (
     <span className='flex min-w-0 items-center gap-3'>
       <span
+        data-step-tile={first ? '0' : '1'}
         className={cn(
           'inline-flex size-10 shrink-0 items-center justify-center border transition-colors duration-500',
           step.kind === 'mechanical' ? 'rotate-45 scale-[0.82] rounded-md' : 'rounded-xl',
@@ -76,7 +106,8 @@ function Node({ step, running, saved }: { step: Step; running: boolean; saved: b
       </span>
       <span className='flex min-w-0 flex-col'>
         <span className='truncate font-mono text-sm text-foreground'>{step.id}</span>
-        <span className='truncate font-mono text-xs text-muted-foreground'>
+        {/* on a phone, whole, on as many lines as it takes */}
+        <span className='truncate font-mono text-xs text-muted-foreground max-md:whitespace-normal'>
           {step.kind} · {step.what}
         </span>
       </span>
@@ -92,45 +123,71 @@ export function EngineGraph() {
     const timer = setInterval(() => setTick((t) => (t + 1) % RUN.length), 1300)
     return () => clearInterval(timer)
   }, [reduced])
+  const graph = useRef<HTMLDivElement>(null)
+  const phoneWays = usePhoneWaysBack(graph)
   const frame = RUN[tick] ?? RUN[0]
   if (!frame) return null
   return (
     <ChromeFrame variant='window' className='h-full overflow-y-auto'>
-      <div className='flex items-center gap-2.5 border-b border-border px-4 py-3 font-mono text-xs'>
-        <Text as='span' size='xs' tone='muted'>
+      {/* one line, whatever the run says: the run's note keeps its words and the label gives way, so the rows under it
+          never move as the note changes */}
+      {/* on a phone the two take a line each, both whole, so the bar keeps one height */}
+      <div className='flex items-center gap-2.5 border-b border-border px-4 py-3 font-mono text-xs max-md:flex-wrap max-md:gap-y-1'>
+        <Text as='span' size='xs' tone='muted' className='min-w-0 truncate max-md:basis-full'>
           Illustrative flow · selected steps
         </Text>
         <span className='grow' />
         <span
-          className={cn('transition-colors duration-500', frame.back === undefined ? 'text-ring' : 'text-destructive')}
+          className={cn(
+            'shrink-0 whitespace-nowrap transition-colors duration-500',
+            frame.back === undefined ? 'text-ring' : 'text-destructive'
+          )}
         >
           {frame.note}
         </span>
       </div>
-      <div className='relative py-5 pr-6 pl-24'>
-        {/* the ways back, nested down the left: each a dashed arc from its deciding row up to develop */}
-        {BACK.map((way, i) => (
-          <span
-            key={way.words}
-            aria-hidden
-            className={cn(
-              'absolute rounded-l-xl border-y border-l border-dashed transition-colors duration-500',
-              frame.back === i ? 'border-destructive' : 'border-border'
-            )}
-            style={{
-              top: `${FIRST}rem`,
-              height: `${way.from * PITCH}rem`,
-              left: `${4.5 - i * 1.5}rem`,
-              width: `${1.5 + i * 1.5}rem`
-            }}
-          />
-        ))}
+      {/* on a phone the graph sits nearer the left edge, its ways back with it, so the steps' names fit whole */}
+      <div ref={graph} className='relative py-5 pr-6 pl-24 max-md:pr-4 max-md:pl-16'>
+        {/* the ways back, nested down the left: each a dashed arc from its deciding row up to develop; on a phone, as
+            measured from the rows there */}
+        {BACK.flatMap((way, i) => {
+          const phone = phoneWays[i]
+          const arc = (top: string, height: string, at: string) => (
+            <span
+              key={`${way.words}-${at}`}
+              aria-hidden
+              className={cn(
+                'absolute rounded-l-xl border-y border-l border-dashed transition-colors duration-500',
+                frame.back === i ? 'border-destructive' : 'border-border',
+                'max-md:-translate-x-8',
+                at
+              )}
+              style={{
+                top,
+                height,
+                left: `${4.5 - i * 1.5}rem`,
+                width: `${1.5 + i * 1.5}rem`
+              }}
+            />
+          )
+          return [
+            arc(`${FIRST}rem`, `${way.from * PITCH}rem`, 'max-md:hidden'),
+            ...(phone ? [arc(`${phone.top}px`, `${phone.height}px`, 'md:hidden')] : [])
+          ]
+        })}
         <ol className='m-0 flex list-none flex-col gap-4 p-0'>
           {ROWS.map((row, i) => {
             const running = frame.at === i
             const saved = i < frame.saved && !running
             return (
-              <li key={row[0]?.id} className='relative flex items-center gap-6'>
+              <li
+                key={row[0]?.id}
+                className={cn(
+                  'relative flex items-center gap-6 max-md:gap-3',
+                  // on a phone a shared row's steps stand one under the other, one pitch apart, the line running on
+                  row.length > 1 && 'max-md:flex-col max-md:items-start max-md:gap-4'
+                )}
+              >
                 {i < ROWS.length - 1 && (
                   <span
                     aria-hidden
@@ -140,13 +197,23 @@ export function EngineGraph() {
                     )}
                   />
                 )}
-                {row.map((step) => (
-                  <Node key={step.id} step={step} running={running} saved={saved} />
+                {row.length > 1 && (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'absolute top-10 left-5 h-4 w-px transition-colors duration-500 md:hidden',
+                      saved ? 'bg-success/60' : 'bg-border'
+                    )}
+                  />
+                )}
+                {row.map((step, at) => (
+                  <Node key={step.id} step={step} first={at === 0} running={running} saved={saved} />
                 ))}
                 <Save
                   aria-hidden
                   className={cn(
                     'ml-auto size-4 shrink-0 transition-opacity duration-500',
+                    row.length > 1 && 'max-md:absolute max-md:top-3 max-md:right-0',
                     saved ? 'text-success opacity-100' : 'opacity-0'
                   )}
                   strokeWidth={1.75}

@@ -7,13 +7,13 @@ body:has([data-bare="true"])
   visibility: hidden;
 }
 
-/* The portal landing's top bar (HeroPortalCopy.tsx): over the hero only the menus show. The logo and the
-   colour-scheme switch paint in once the page is past the hero (`data-portal-bar="past"`). Server-rendered as
-   "hold", so neither shows for a frame before the scripts run. */
-body:has([data-portal-bar]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"]) {
+/* The portal landing's top bar (HeroPortalCopy.tsx): over the hero the logo and the menus show, still, from the
+   first frame. The colour-scheme switch paints in once the page is past the hero (`data-portal-bar="past"`).
+   Server-rendered as "hold", so it does not show for a frame before the scripts run. */
+body:has([data-portal-bar]) [data-bare] button[aria-label="Dark mode"] {
   transition: opacity 600ms ease-out;
 }
-body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"]) {
+body:has([data-portal-bar="hold"]) [data-bare] button[aria-label="Dark mode"] {
   opacity: 0;
   pointer-events: none;
 }
@@ -141,4 +141,46 @@ body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-labe
     overflow-y: hidden;
     animation: hero-hold-cap 1ms 15s forwards;
   }
+}
+
+/* The homepage's words (FactoryCopy.tsx) are in the page from the server, for its default opening. An opening asked for
+   by name has the hero's older words, which come once the scripts run; until then a mark on <html>, set before the first
+   paint (VinayaHeroEmblem.tsx), keeps these out of sight. */
+html[data-hero-words="named"] [data-factory-copy] {
+  display: none;
+}
+/* with no scripts at all there is no scene to bring the steps in, so they are simply there */
+@media (scripting: none) {
+  [data-factory-copy] [data-said] {
+    opacity: 1;
+  }
+}
+/* the ways on come in with the whole mark (factory-scene.js, which sets them on the element itself). Until then they can be
+   neither seen nor reached; they are there from the start with no scripts or with less motion asked for, and on their own
+   after 15 s should the scene never play */
+@keyframes hero-ways-cap {
+  to {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-factory-copy] [data-ways] {
+    opacity: 0;
+    visibility: hidden;
+  }
+  html:not(:has([data-hero-factory])) [data-factory-copy] [data-ways] {
+    animation: hero-ways-cap 1ms 15s forwards;
+  }
+}
+/* the sky under the page has every point from the start; it stays dark until the opening's own canvas, which has
+   its own, stands over it, so no point shows and then goes. It shows on its own after 15 s should the scene never play */
+@keyframes hero-sky-cap {
+  to {
+    opacity: 1;
+  }
+}
+html:not([data-hero-words="named"]):has([data-factory-copy]):not(:has([data-hero-factory])) [data-sky] {
+  opacity: 0;
+  animation: hero-sky-cap 1ms 15s forwards;
 }

@@ -12,7 +12,7 @@ import {
   type TokensView
 } from '@vinaya/mission-control'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
-import { createContext, type ReactNode, useContext, useState } from 'react'
+import { createContext, memo, type ReactNode, useContext, useState } from 'react'
 import {
   ACTIVITY_GLYPH_STATE_LABELS,
   ActivityGlyph,
@@ -311,7 +311,8 @@ function RoundCard({
   )
 }
 
-function Rounds({ task, onChoose }: { task: TaskView; onChoose: (turn: TerminalTurn) => void }) {
+/** The run's rounds: drawn again when the task changes, not when the clock ticks. */
+const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoose: (turn: TerminalTurn) => void }) {
   const latest = task.rounds.at(-1)?.n ?? 0
   const unreached = Math.max(0, (task.roundLimit ?? latest) - latest)
   return (
@@ -351,7 +352,7 @@ function Rounds({ task, onChoose }: { task: TaskView; onChoose: (turn: TerminalT
       </div>
     </section>
   )
-}
+})
 
 type Detail = [label: string, value: string]
 

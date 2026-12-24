@@ -46,6 +46,7 @@ const activeTab = 'border-input bg-secondary text-foreground'
 export function NextLink({ variant = 'prose', active, className, ...props }: NextLinkProps) {
   return (
     <NextLinkPrimitive
+      aria-current={active ? 'page' : undefined}
       className={cn(
         variants[variant],
         variant === 'nav' && active && activeNav,

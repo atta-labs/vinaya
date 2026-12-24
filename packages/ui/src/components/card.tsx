@@ -1,4 +1,5 @@
 import type { HTMLAttributes } from 'react'
+import { CARD_TONE, type Texture, type TextureTone, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
 
 type CardProps = HTMLAttributes<HTMLDivElement>
@@ -41,11 +42,42 @@ const cardVariants: Record<CardVariant, string> = {
   destructive: 'border-destructive/50 bg-destructive/8 shadow-none'
 }
 
-function Card({ variant = 'default', className, ...props }: CardProps & { variant?: CardVariant }) {
+/**
+ * The variants that are objects on the page: made of bead-blasted titanium on their own card colour, unless the
+ * call site names another material or `texture={false}`. The others (a window, a terminal, a callout, a slot) hold
+ * content and stay flat, so text and data never sit on grain.
+ */
+const MATERIAL_VARIANTS: ReadonlySet<CardVariant> = new Set(['default', 'hover', 'link'])
+
+function Card({
+  variant = 'default',
+  texture,
+  textureTone,
+  className,
+  ...props
+}: CardProps & {
+  variant?: CardVariant
+  /**
+   * The material the card is made of, laid under its content (`Texture`). Without one, a `default`, `hover` or `link`
+   * card is titanium on its own colour; `false` keeps it flat.
+   */
+  texture?: Texture | false
+  /** The theme colour the material is laid over (`TextureTone`); the material's own grey when not given. */
+  textureTone?: TextureTone
+}) {
+  const material =
+    texture === false ? undefined : (texture ?? (MATERIAL_VARIANTS.has(variant) ? 'titanium' : undefined))
+  const tone = textureTone ?? (texture === undefined && material ? CARD_TONE : undefined)
   return (
     <div
       data-slot='card'
-      className={cn('rounded-lg border border-border bg-card text-card-foreground', cardVariants[variant], className)}
+      data-texture={material}
+      className={cn(
+        'rounded-lg border border-border bg-card text-card-foreground',
+        cardVariants[variant],
+        textureClass(material, tone),
+        className
+      )}
       {...props}
     />
   )

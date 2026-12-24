@@ -10,7 +10,18 @@ import {
   useRef,
   useState
 } from 'react'
-import { closeNavigationMenus, cn, type IconProps, type IconSize, NavigationMenuLink, NextLink, Text } from '@vinaya/ui'
+import {
+  Card,
+  closeNavigationMenus,
+  cn,
+  type IconProps,
+  type IconSize,
+  NavigationMenuLink,
+  NextLink,
+  SHOWCASE_TILE_HOVER,
+  SHOWCASE_TILE_LIT,
+  Text
+} from '@vinaya/ui'
 
 /**
  * A menu's icon, at a size of its family, its drawing against the start of its box: every row's icon and the overview
@@ -45,11 +56,12 @@ export interface PreviewMenuEntry {
 export function PreviewMenu({ list, panel, gap }: { list: ReactNode; panel: ReactNode; gap: string }) {
   // as far apart as the menu's band is thick: the caller passes its band's gap (`FRAME_BAND`)
   return (
-    <div className={cn('grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)]', gap)}>
+    <div className={cn('grid grid-cols-[minmax(0,14rem)_minmax(0,1fr)]', gap)}>
       {list}
-      {/* the panel is laid over its cell, so it never makes the row taller than the list */}
+      {/* the panel is laid over its cell, so it never makes the row taller than the list; it stands clear of the
+          plate's edge by the list's own inset */}
       <div className='relative'>
-        <div className='absolute inset-0'>{panel}</div>
+        <div className='absolute inset-y-1.5 right-1.5 left-0'>{panel}</div>
       </div>
     </div>
   )
@@ -58,19 +70,19 @@ export function PreviewMenu({ list, panel, gap }: { list: ReactNode; panel: Reac
 /** The left-hand list: its rows one under the other, each the same height. */
 export function PreviewMenuList({ children }: { children: ReactNode }) {
   // one tile on the menu's band, its rows inside it
-  return <ul className='flex flex-col gap-2 rounded-xl bg-popover p-1.5'>{children}</ul>
+  return <ul className='flex flex-col gap-2 rounded-xl p-1.5'>{children}</ul>
 }
 
-/** A menu link's states, the same on every row and on the overview card above them. */
-export const MENU_LINK =
-  'outline-none transition-colors hover:bg-accent hover:text-accent-foreground data-[active]:bg-accent data-[active-item]:bg-accent'
+/** A menu link's states, the same on every row and on the overview card above them. The current page's link keeps the
+ * light it takes under the pointer. */
+export const MENU_LINK = cn(SHOWCASE_TILE_HOVER, 'data-active:tile-lit')
 
 /** How far a menu link's icon sits in from the panel's edge, the same on every row and on the overview card, so their
  * icons line up. */
 export const MENU_INSET = 'px-2.5'
 
 /** One row: its icon beside its eyebrow and label, its badge after the eyebrow (after the label in a row with none), its
- * line under both. */
+ * line under both, all three on one left edge. */
 export function PreviewMenuItem({
   entry,
   active,
@@ -104,11 +116,13 @@ export function PreviewMenuItem({
           'grid h-full grid-cols-[auto_minmax(0,1fr)] content-center items-center gap-x-3 gap-y-1 rounded-xl py-2.5 text-foreground',
           MENU_INSET,
           MENU_LINK,
-          pointed && 'bg-accent'
+          pointed && SHOWCASE_TILE_LIT
         )}
       >
         {entry.icon && (
-          <span className={cn('size-7 self-start', entry.eyebrow && 'row-span-2')}>{menuIcon(entry.icon, 'row')}</span>
+          <span className={cn('size-7 self-start', entry.eyebrow ? 'row-span-3' : 'row-span-2')}>
+            {menuIcon(entry.icon, 'row')}
+          </span>
         )}
         {entry.eyebrow && (
           <span className='col-start-2 flex items-center gap-2'>
@@ -125,7 +139,7 @@ export function PreviewMenuItem({
           {!entry.eyebrow && entry.badge}
         </span>
         {entry.description && (
-          <Text as='span' size='xs' tone='muted' leading='snug' className='col-span-full'>
+          <Text as='span' size='xs' tone='muted' leading='snug' className='col-start-2'>
             {entry.description}
           </Text>
         )}
@@ -135,7 +149,8 @@ export function PreviewMenuItem({
 }
 
 /**
- * The right-hand panel: the pointed-at row's name, its title and line, and its picture in the fixed picture area. The
+ * The right-hand panel: a card of its own, so the rows read as the choice and this as what the choice shows. It holds
+ * the pointed-at row's title and line, and its picture in the fixed picture area; the lit row names it already. The
  * card itself stays put while the pointer moves from row to row; only what is inside it fades to the new row's.
  */
 export function PreviewMenuPanel({ entry }: { entry: PreviewMenuEntry }) {
@@ -161,17 +176,19 @@ export function PreviewMenuPanel({ entry }: { entry: PreviewMenuEntry }) {
       tabIndex={-1}
       aria-hidden='true'
       onClick={() => closeNavigationMenus()}
-      className='grid h-full min-h-0 grid-cols-1 grid-rows-1 overflow-hidden rounded-xl bg-popover p-2.5 text-foreground'
+      className='block h-full text-foreground'
     >
-      {layers.map((layer) => (
-        <PreviewMenuContent key={layer.href} entry={layer} leaving={layer !== entry} />
-      ))}
+      <Card className='grid h-full min-h-0 grid-cols-1 grid-rows-1 overflow-hidden rounded-xl p-4 shadow-none'>
+        {layers.map((layer) => (
+          <PreviewMenuContent key={layer.href} entry={layer} leaving={layer !== entry} />
+        ))}
+      </Card>
     </NextLink>
   )
 }
 
 // How long the panel's content takes to cross-fade from one row's to the next.
-const CROSS_FADE_MS = 150
+const CROSS_FADE_MS = 75
 
 /** One row's content in the panel: fading in while it is the pointed-at row's, fading out once it is not. */
 function PreviewMenuContent({ entry, leaving }: { entry: PreviewMenuEntry; leaving: boolean }) {
@@ -179,15 +196,12 @@ function PreviewMenuContent({ entry, leaving }: { entry: PreviewMenuEntry; leavi
   return (
     <span
       className={cn(
-        'col-start-1 row-start-1 flex min-h-0 flex-col justify-between gap-2 duration-150 ease-out motion-reduce:animate-none motion-reduce:transition-none',
+        'col-start-1 row-start-1 flex min-h-0 flex-col justify-between gap-4 duration-75 ease-out motion-reduce:animate-none motion-reduce:transition-none',
         leaving ? 'pointer-events-none opacity-0 transition-opacity' : 'animate-in fade-in'
       )}
     >
       <span className='flex flex-col gap-1.5'>
-        <Text tracking='widest' caps as='span' size='xs' family='mono' tone='accent'>
-          {entry.label}
-        </Text>
-        <Text tracking='tight' as='span' size='xl' leading='tight'>
+        <Text tracking='tight' as='span' size='lg' weight='medium' leading='tight'>
           {preview?.title ?? entry.label}
         </Text>
         {(preview?.line ?? entry.description) && (

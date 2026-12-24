@@ -2,6 +2,7 @@ import { ArrowUpRight, Check, GitCommitHorizontal, GitPullRequest, ScanSearch } 
 import {
   Button,
   Frame,
+  FrameSurface,
   NextLink,
   ShowcaseClose,
   ShowcaseGrid,
@@ -155,10 +156,10 @@ export function Team() {
       line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: three decisions stay with you.'
     >
       <ShowcaseSection colors={['green', 'orange']}>
-        {/* the three stages and the decisions are tiles on one frame's band, as far apart as the band is thick */}
+        {/* the three stages and the decisions, each a titanium surface on one band, as far apart as its edge is thick */}
         <Frame className='grid rounded-none lg:grid-cols-3'>
           {TEAM.map((group) => (
-            <div key={group.stage} className='flex flex-col gap-6 rounded-xl bg-card p-6 lg:p-8'>
+            <FrameSurface key={group.stage} className='flex flex-col gap-6 p-6 lg:p-8'>
               <h3 className='m-0'>
                 <Text as='span' size='sm' tone='muted'>
                   {group.stage}
@@ -179,9 +180,9 @@ export function Team() {
                   </li>
                 ))}
               </ul>
-            </div>
+            </FrameSurface>
           ))}
-          <div className='rounded-xl bg-background p-6 lg:col-span-3 lg:p-8'>
+          <FrameSurface className='p-6 lg:col-span-3 lg:p-8'>
             <h3 className='m-0 mb-5'>
               <Text as='span' size='sm' tone='accent'>
                 You decide
@@ -202,7 +203,7 @@ export function Team() {
                 </li>
               ))}
             </ul>
-          </div>
+          </FrameSurface>
         </Frame>
       </ShowcaseSection>
     </ShowcaseHeading>

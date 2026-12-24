@@ -2,9 +2,10 @@
 
 import type { ReactNode } from 'react'
 import { useState } from 'react'
+import type { Texture, TextureTone } from '../lib/texture'
 import { cn } from '../lib/utils'
 import { Frame } from './frame'
-import { type ShowcaseColor, ShowcasePanel } from './showcase'
+import { SHOWCASE_FOOT, type ShowcaseColor, type ShowcaseFoot, ShowcasePanel } from './showcase'
 import { Heading } from './typography/heading'
 import { Text } from './typography/text'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs'
@@ -35,12 +36,25 @@ export function ShowcaseTabs({
   tabs,
   footer,
   layout = 'words-right',
+  framed = false,
+  texture,
+  textureTone,
+  // below a wide screen the picked tab's words follow the picture, so it stands on no edge there
+  foot = 'lg',
   className
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
+  /** The panel with no band (the default): tabs and picture stand on it as cards; `true` sets it in its band (`ShowcasePanel`). */
+  framed?: boolean
+  /** The material the panel's surface is made of (`Texture`). */
+  texture?: Texture
+  /** The theme colour the material is laid over (`TextureTone`); the material's own grey when not given. */
+  textureTone?: TextureTone
   tabs: readonly ShowcaseTab[]
   footer?: ReactNode
   layout?: ShowcaseTabsLayout
+  /** How the picture ends where it stands on the panel's floor (`ShowcaseFoot`): square by default. */
+  foot?: ShowcaseFoot
   className?: string
 }) {
   const [picked, setPicked] = useState(0)
@@ -48,12 +62,23 @@ export function ShowcaseTabs({
   const count = (at: number) => `${String(at + 1).padStart(2, '0')} / ${String(tabs.length).padStart(2, '0')}`
   return (
     <Tabs value={String(picked)} onValueChange={(value) => setPicked(Number(value))} className={className}>
-      <ShowcasePanel colors={colors} height='h-auto' floor light={right ? 'right' : 'left'}>
+      <ShowcasePanel
+        colors={colors}
+        height='h-auto'
+        floor
+        framed={framed}
+        texture={texture}
+        textureTone={textureTone}
+        light={right ? 'right' : 'left'}
+      >
         {/* On a wide screen the tabs and the picture's window are tiles on the panel's band: the panel's own frame is
             the band round the edge, and this one fills the gaps between them, as thick. */}
         <Frame
           className={cn(
             'grid max-lg:gap-5 max-lg:rounded-none max-lg:bg-transparent max-lg:p-0 lg:items-end lg:gap-4 lg:rounded-none lg:p-0',
+            // no band: the gaps show the panel's own surface, the tabs and the picture's window stand on it as cards
+            !framed &&
+              'bg-transparent lg:gap-6 lg:px-6 lg:pt-6 lg:[&_[data-slot=chrome-frame]]:shadow-lg lg:[&_[role=tab]]:border lg:[&_[role=tab]]:border-border lg:[&_[role=tab]]:shadow-md',
             right ? 'lg:grid-cols-[minmax(0,1fr)_--spacing(75)]' : 'lg:grid-cols-[--spacing(75)_minmax(0,1fr)]'
           )}
         >
@@ -87,7 +112,7 @@ export function ShowcaseTabs({
           </div>
           <div className='grid min-w-0 overflow-x-clip px-3 lg:px-0'>
             {tabs.map((item, at) => (
-              <TabsContent key={item.label} value={String(at)} className='mt-0'>
+              <TabsContent key={item.label} value={String(at)} className={cn('mt-0', SHOWCASE_FOOT[foot])}>
                 {item.picture}
               </TabsContent>
             ))}

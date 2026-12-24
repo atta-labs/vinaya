@@ -132,3 +132,153 @@
     box-shadow: var(--shadow-2xl);
   }
 }
+
+/* Material textures, picked by a component's `texture` prop (`textureClass` in `src/lib/texture.ts`); the surface keeps
+   its own fill underneath while the image loads, and keeps its ink. */
+/* Aluminium, brushed: one rendered, lit sheet, its lines strongest where the light falls. Laid at its own size
+   (1600 × 1000), and stretched on whichever side the surface is larger, so it always reaches every edge. */
+@utility texture-aluminium {
+  background-image: url("./textures/aluminium-light.webp");
+  background-size: max(100%, 1600px) max(100%, 1000px);
+  background-position: center;
+  background-repeat: no-repeat;
+  @variant dark {
+    background-image: url("./textures/aluminium-dark.webp");
+  }
+}
+/* Titanium, bead-blasted: a grain with nothing in it to recognise, so a 256-pixel square of it repeats unseen, shown at
+   128px so each grain is one device pixel on a sharp screen. Its light is drawn over it, not baked in: a soft bright
+   wash from the top left, in the theme's own colours. */
+@utility texture-titanium {
+  background-image:
+    radial-gradient(120% 90% at 25% 10%, color-mix(in oklch, var(--card) 45%, transparent), transparent 70%),
+    url("./textures/titanium-grain-light.webp");
+  background-size: 100% 100%, 128px 128px;
+  background-repeat: no-repeat, repeat;
+  @variant dark {
+    background-image:
+      radial-gradient(120% 90% at 25% 10%, color-mix(in oklch, var(--foreground) 7%, transparent), transparent 70%),
+      url("./textures/titanium-grain-dark.webp");
+  }
+}
+/* The same materials as see-through layers, for a surface that keeps a theme colour of its own (`textureTone`): each
+   pixel a little lighter or darker than what is under it, so the grain and its light sit on any fill. */
+@utility texture-titanium-toned {
+  /* light in a light scheme: the far side shaded a touch toward the ink, since a light fill has no room to brighten */
+  background-image:
+    radial-gradient(120% 90% at 25% 10%, transparent 35%, color-mix(in oklch, var(--foreground) 5%, transparent)),
+    url("./textures/titanium-grain-overlay.webp");
+  background-size: 100% 100%, 128px 128px;
+  background-repeat: no-repeat, repeat;
+  @variant dark {
+    background-image:
+      radial-gradient(120% 90% at 25% 10%, color-mix(in oklch, var(--foreground) 7%, transparent), transparent 70%),
+      url("./textures/titanium-grain-overlay.webp");
+  }
+}
+/* Brushed aluminium the same way: its lines, which join themselves on every side so they fill a surface of any size, under
+   the very light titanium has. */
+@utility texture-aluminium-toned {
+  background-image:
+    radial-gradient(120% 90% at 25% 10%, transparent 35%, color-mix(in oklch, var(--foreground) 5%, transparent)),
+    url("./textures/aluminium-overlay.webp");
+  background-size: 100% 100%, 1600px 800px;
+  background-repeat: no-repeat, repeat;
+  @variant dark {
+    background-image:
+      radial-gradient(120% 90% at 25% 10%, color-mix(in oklch, var(--foreground) 7%, transparent), transparent 70%),
+      url("./textures/aluminium-overlay.webp");
+  }
+}
+/* The brushed lines for a sample a few dozen pixels wide (the surface switch): the same picture, finer and laid over
+   itself, so the brushing shows on a piece too small for a page's own faint lines. */
+@utility texture-aluminium-sample {
+  background-image:
+    url("./textures/aluminium-overlay.webp"), url("./textures/aluminium-overlay.webp"),
+    url("./textures/aluminium-overlay.webp"), url("./textures/aluminium-overlay.webp");
+  background-size: 800px 400px, 800px 400px, 1100px 550px, 1100px 550px;
+  background-position: 0 0, 0 0, 0 -120px, 0 -120px;
+}
+/* The one grain: the bead-blasted titanium's see-through square, for a surface that is not made of a material but
+   catches a panel's light (`ShowcaseLight`), so every grain on the site is the same. */
+@utility texture-grain {
+  background-image: url("./textures/titanium-grain-overlay.webp");
+  background-size: 128px 128px;
+  background-repeat: repeat;
+}
+/* The one light a tile that opens somewhere takes, everywhere: a grid's tiles under the pointer (with the moving glow
+   of `ShowcaseGridWash` over it), a menu's rows, any linked tile. A faint wash of the site's accent (the orange in the
+   light scheme, `--primary` in the dark) and a hairline round it in the same colour. `tile-rest` is the same hairline,
+   fainter, for a tile drawn at rest (`ShowcaseGrid`'s `bordered`). No shadow: tiles stand so close that their shadows
+   would run together into a haze between them. */
+@utility tile-lit {
+  background-color: color-mix(in oklch, var(--ring) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ring) 30%, transparent);
+  @variant dark {
+    background-color: color-mix(in oklch, var(--primary) 8%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 30%, transparent);
+  }
+}
+@utility tile-edge {
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ring) 30%, transparent);
+  @variant dark {
+    box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 30%, transparent);
+  }
+}
+@utility tile-rest {
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 9%, transparent);
+}
+/* A box that stands on a panel's bottom edge (`ShowcaseElement`, `ShowcaseTabs`): it runs into that edge, so it has no
+   bottom corners and no bottom line of its own, and neither has the window it holds, whatever that is made of (a card,
+   an app window, a video). Only the outermost window: what a window holds keeps its own corners. */
+@utility foot-flat {
+  &&&,
+  &&& > *,
+  &&& :is([data-slot="chrome-frame"], [data-slot="card"], [data-slot="window"], video):not(
+      [data-slot="chrome-frame"] *,
+      [data-slot="card"] *,
+      [data-slot="window"] *
+    ) {
+    border-bottom-width: 0;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+}
+/* A pointy-topped hexagon, the site's own shape, cut out of any box. */
+@utility clip-hexagon {
+  clip-path: polygon(50% 0%, 93.3% 25%, 93.3% 75%, 50% 100%, 6.7% 75%, 6.7% 25%);
+}
+
+/* The material a visitor picked (`ThemeSwitch`'s textured half): marked on <html>, it takes the place of the default one on every
+   textured surface. The switch's own swatches (`data-swatch`) keep theirs. */
+html[data-material="aluminium"] :is(.texture-titanium, .texture-titanium-toned):not([data-swatch]) {
+  @apply texture-aluminium-toned;
+}
+html[data-material="aluminium"] .texture-grain {
+  background-image: url("./textures/aluminium-overlay.webp");
+  background-size: 1600px 800px;
+}
+/* flat is every surface without its material: no sheet, and no light on it, whoever draws that (`data-material-light`) */
+html[data-material="flat"] [data-material-light] {
+  display: none;
+}
+html[data-material="flat"]
+  :is(
+    .texture-titanium,
+    .texture-titanium-toned,
+    .texture-aluminium,
+    .texture-aluminium-toned,
+    .texture-grain
+  ):not([data-swatch]) {
+  background-image: none;
+}
+/* a plate on the page's own colour is told apart by its material alone, so without one it takes the card's */
+html[data-material="flat"] :is(.texture-titanium-toned, .texture-aluminium-toned).bg-background {
+  background-color: var(--card);
+}
+/* Picking another material fades the page from one to the other (`SURFACE_FADE_MS` allows for this time). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 450ms;
+  animation-timing-function: ease-in-out;
+}

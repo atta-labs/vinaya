@@ -47,9 +47,6 @@
     "apps/vinaya-portal/src/process/diagram/mocks.tsx": {
       "arbitrary font size": 8
     },
-    "packages/ui/src/mission-control/live-list.tsx": {
-      "arbitrary leading": 1
-    },
     "packages/ui/src/statistics/answer-card.tsx": {
       "arbitrary font size": 2,
       "arbitrary tracking": 1

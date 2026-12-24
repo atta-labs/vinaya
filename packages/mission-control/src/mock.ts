@@ -1,3 +1,16 @@
+import {
+  mockBlocks,
+  MOCK_LOOP,
+  MOCK_PLACES,
+  type MockFinding,
+  type MockPlace,
+  type MockReviewer,
+  type MockRun,
+  type MockStep,
+  type MockTimes,
+  mockTimes,
+  mockTokens
+} from './mock-runs'
 import type {
   FindingCountsView,
   NarrationKindName,
@@ -5,7 +18,6 @@ import type {
   ReviewerView,
   RoundView,
   SeatStateName,
-  StoryEntryView,
   TaskStateName,
   TaskView,
   TerminalLineView,
@@ -17,384 +29,358 @@ import type { MissionControlState, RepositoryState, TerminalFetch } from './stat
 
 /**
  * The mock engine: a made-up Mission Control picture that plays by itself, for a demo or a landing page. It is a pure
- * function of the clock: every page that asks at the same moment draws the same board, and each task replays its
- * script on its own loop, so the board always has something moving. Nothing here reads a Log.
+ * function of the clock: every page that asks at the same moment draws the same board. The board's places (`MOCK_PLACES`
+ * in `mock-runs.ts`) each replay their runs on a loop of one length, started at different points, so something on the
+ * board always moves and it never starts over as a whole. Nothing here reads a Log.
  */
 
 /** The repository the mock tasks belong to. */
 export const MOCK_REPOSITORY = 'atta-labs/vinaya'
 
-type Seat = 'developer' | 'code-reviewer' | 'security'
+type Seat = 'developer' | MockReviewer
+const SEATS: readonly Seat[] = ['developer', 'code-reviewer', 'security']
 
-/** One moment of a task's script: what changes, said as the Log would narrate it. */
+/** One moment of a run's story: what changes on the board, said as the Log would narrate it. */
 type Beat = {
-  /** Seconds into the task's loop. */
+  /** Seconds from the run's start. */
   at: number
   kind: NarrationKindName
   /** The story line, and the row's now-line from this beat on. */
   text: string
   whoActs: string
+  round: number
   state?: TaskStateName
-  /** The round this beat belongs to, with the seats it changes. */
-  round?: number
   seats?: Partial<Record<Seat, SeatStateName>>
-  /** Ends the round with this outcome. */
-  outcome?: RoundView['outcome']
+  /** Closes the round with its outcome. */
+  closes?: true
   pr?: PullRequestStateName
   reason?: string | null
   command?: string | null
-  /** The decision the waiting person is asked for. */
   decision?: string | null
   personNeeded?: boolean
-  /** The terminal lines the beat writes, besides its story line. */
-  terminal?: { seat: string; mark: TerminalMarkName; words: string }[]
+  /** Whether the task has been quiet too long from this beat on; the beat is then the server's clock, no sign of life. */
+  amber?: boolean
 }
 
-type Script = {
-  task: number
-  title: string
-  milestone: string
-  group: string
-  model: string
-  /** Seconds one loop of the script lasts, and where in it the first page starts. */
-  loop: number
-  offset: number
-  beats: Beat[]
-}
+type Line = Omit<TerminalLineView, 'n' | 'at'> & { at: number }
 
-const RESUME = (task: number) => `vinaya task run --issue ${task} --resume`
+/** One run ready to play: its moments, its story and its terminal, each oldest first and counted from its start. */
+type Played = { run: MockRun; times: MockTimes; beats: readonly Beat[]; lines: readonly Line[] }
 
-const SCRIPTS: Script[] = [
-  {
-    task: 2611,
-    title: 'Studio fills the window',
-    milestone: 'Mission Control',
-    group: 'studio-canvas-v1',
-    model: 'claude-sonnet-5-5',
-    loop: 240,
-    offset: 30,
-    beats: [
-      {
-        at: 0,
-        kind: 'starting',
-        text: 'Run started; round 1 of 6.',
-        whoActs: 'Developer',
-        state: 'running',
-        round: 1,
-        seats: { developer: 'working' }
-      },
-      {
-        at: 20,
-        kind: 'working',
-        text: 'Developer is editing the layout.',
-        whoActs: 'Developer',
-        terminal: [{ seat: 'Developer', mark: 'working', words: 'Edited apps/vinaya-studio/src/app/layout.tsx' }]
-      },
-      {
-        at: 50,
-        kind: 'done',
-        text: 'Developer pushed; pull request opened.',
-        whoActs: 'Reviewers',
-        round: 1,
-        seats: { developer: 'done', 'code-reviewer': 'working', security: 'working' },
-        pr: 'in_review',
-        terminal: [{ seat: 'Developer', mark: 'done', words: 'Finished bun test in 41.2s, no test failed' }]
-      },
-      {
-        at: 90,
-        kind: 'done',
-        text: 'Security reviewer approved.',
-        whoActs: 'Code reviewer',
-        round: 1,
-        seats: { security: 'done' }
-      },
-      {
-        at: 120,
-        kind: 'done',
-        text: 'Code reviewer approved; ready to merge.',
-        whoActs: 'Principal',
-        state: 'ready_to_merge',
-        round: 1,
-        seats: { 'code-reviewer': 'done' },
-        outcome: 'green',
-        pr: 'approved'
-      },
-      { at: 190, kind: 'done', text: 'Pull request merged.', whoActs: 'Nobody', state: 'merged', pr: 'merged' }
-    ]
-  },
-  {
-    task: 2597,
-    title: 'Planner names a wait truly',
-    milestone: 'Planner',
-    group: 'planner-v2',
-    model: 'gpt-6.1-terra',
-    loop: 480,
-    offset: 140,
-    // Four rounds sent back, then approved in the fifth: the row and the task page fill five round columns.
-    beats: fiveRounds()
-  },
-  {
-    task: 2588,
-    title: 'Log server retries a refused batch',
-    milestone: 'Log',
-    group: 'log-delivery-v2',
-    model: 'claude-sonnet-5-5',
-    loop: 360,
-    offset: 200,
-    beats: [
-      {
-        at: 0,
-        kind: 'starting',
-        text: 'Run started; round 1 of 6.',
-        whoActs: 'Developer',
-        state: 'running',
-        round: 1,
-        seats: { developer: 'working' }
-      },
-      {
-        at: 45,
-        kind: 'done',
-        text: 'Developer pushed.',
-        whoActs: 'Reviewers',
-        round: 1,
-        seats: { developer: 'done', 'code-reviewer': 'working', security: 'working' },
-        pr: 'in_review'
-      },
-      {
-        at: 100,
-        kind: 'paused',
-        text: 'Paused: the reviewers disagree on the retry limit.',
-        whoActs: 'Principal',
-        state: 'needs_you',
-        round: 1,
-        seats: { 'code-reviewer': 'needs_you', security: 'done' },
-        reason: 'Reviewers disagree on the retry limit; a ruling is needed.',
-        command: 'vinaya pr rule 2593 --file ruling.md',
-        decision: 'Rule on the retry limit: three attempts, or five with backoff.',
-        personNeeded: true,
-        terminal: [{ seat: 'Loop', mark: 'waiting', words: 'Waiting for a ruling' }]
-      },
-      {
-        at: 300,
-        kind: 'starting',
-        text: 'Ruling read; round 2 started.',
-        whoActs: 'Developer',
-        state: 'running',
-        round: 2,
-        seats: { developer: 'working' },
-        reason: null,
-        command: null
-      }
-    ]
-  },
-  {
-    task: 2604,
-    title: 'Terminal keeps its place while you read',
-    milestone: 'Mission Control',
-    group: 'studio-canvas-v1',
-    model: 'claude-opus-5-5',
-    loop: 270,
-    offset: 90,
-    beats: [
-      {
-        at: 0,
-        kind: 'starting',
-        text: 'Run started; round 1 of 6.',
-        whoActs: 'Developer',
-        state: 'running',
-        round: 1,
-        seats: { developer: 'working' }
-      },
-      {
-        at: 60,
-        kind: 'failed',
-        text: 'A test failed; Developer is fixing it.',
-        whoActs: 'Developer',
-        terminal: [{ seat: 'Developer', mark: 'failed', words: 'Failed bun test after 38.4s, 1 test failed' }]
-      },
-      {
-        at: 110,
-        kind: 'done',
-        text: 'Developer pushed.',
-        whoActs: 'Reviewers',
-        round: 1,
-        seats: { developer: 'done', 'code-reviewer': 'working', security: 'working' },
-        pr: 'in_review',
-        terminal: [{ seat: 'Developer', mark: 'done', words: 'Finished bun test in 40.1s, no test failed' }]
-      },
-      {
-        at: 170,
-        kind: 'done',
-        text: 'Both reviewers approved; ready to merge.',
-        whoActs: 'Principal',
-        state: 'ready_to_merge',
-        round: 1,
-        seats: { 'code-reviewer': 'done', security: 'done' },
-        outcome: 'green',
-        pr: 'approved'
-      }
-    ]
-  },
-  {
-    task: 2609,
-    title: 'Statistics read run summaries',
-    milestone: 'Statistics',
-    group: 'statistics-otel-v1',
-    model: 'gpt-6.1-terra',
-    loop: 330,
-    offset: 10,
-    beats: [
-      {
-        at: 0,
-        kind: 'starting',
-        text: 'Run started; round 1 of 3.',
-        whoActs: 'Developer',
-        state: 'running',
-        round: 1,
-        seats: { developer: 'working' }
-      },
-      {
-        at: 40,
-        kind: 'done',
-        text: 'Developer pushed.',
-        whoActs: 'Reviewers',
-        round: 1,
-        seats: { developer: 'done', 'code-reviewer': 'working', security: 'working' },
-        pr: 'in_review'
-      },
-      {
-        at: 80,
-        kind: 'information',
-        text: 'Changes requested: 1 blocking.',
-        whoActs: 'Developer',
-        round: 1,
-        seats: { 'code-reviewer': 'changes_requested', security: 'done' },
-        outcome: 'changes_requested'
-      },
-      {
-        at: 90,
-        kind: 'starting',
-        text: 'Round 2 started.',
-        whoActs: 'Developer',
-        round: 2,
-        seats: { developer: 'working' }
-      },
-      {
-        at: 150,
-        kind: 'information',
-        text: 'Changes requested again: 1 blocking.',
-        whoActs: 'Developer',
-        round: 2,
-        seats: { developer: 'done', 'code-reviewer': 'changes_requested', security: 'done' },
-        outcome: 'changes_requested'
-      },
-      {
-        at: 160,
-        kind: 'starting',
-        text: 'Round 3 started.',
-        whoActs: 'Developer',
-        round: 3,
-        seats: { developer: 'working' }
-      },
-      {
-        at: 230,
-        kind: 'blocked',
-        text: 'Stopped: round limit.',
-        whoActs: 'Principal',
-        state: 'stopped_itself',
-        round: 3,
-        seats: { developer: 'done', 'code-reviewer': 'changes_requested', security: 'done' },
-        outcome: 'escalated',
-        reason: 'stopped: round limit',
-        command: RESUME(2609),
-        personNeeded: true
-      }
-    ]
+/** The pull request a run opens: a number of its own, never a task's. */
+export const mockPullRequest = (run: MockRun): number => run.task + 412
+
+function verdictBeat(seat: MockReviewer, n: number, at: number, findings: readonly MockFinding[] = []): Beat {
+  const blocking = findings.filter(mockBlocks).length
+  return {
+    at,
+    kind: blocking > 0 ? 'information' : 'done',
+    text: `${seatTitle(seat)} ${blocking > 0 ? `asked for ${blocking} ${blocking === 1 ? 'change' : 'changes'}.` : 'approved.'}`,
+    whoActs: 'Reviewers',
+    round: n,
+    seats: { [seat]: blocking > 0 ? 'changes_requested' : 'done' }
   }
-]
+}
 
-/** A run its reviewers send back four times before both approve in round five. */
-function fiveRounds(): Beat[] {
-  const beats: Beat[] = [
-    {
-      at: 0,
-      kind: 'starting',
-      text: 'Run started; round 1 of 6.',
-      whoActs: 'Developer',
-      state: 'running',
-      round: 1,
-      seats: { developer: 'working' }
-    }
-  ]
-  for (let n = 1; n <= 5; n += 1) {
-    const start = (n - 1) * 80
-    if (n > 1) {
-      beats.push({
-        at: start,
+/** A run's story, as beats. */
+function beatsOf(run: MockRun, times: MockTimes): Beat[] {
+  const beats: Beat[] = []
+  const { silentFrom } = times
+  for (const { n, round, ...when } of times.rounds) {
+    const lastRound = n === times.rounds.length
+    beats.push(
+      {
+        at: when.from,
         kind: 'starting',
-        text: `Round ${n} started.`,
+        text: n === 1 ? `The run started; round 1 of ${run.roundLimit}.` : `Round ${n} started.`,
         whoActs: 'Developer',
         round: n,
-        seats: { developer: 'working' },
-        terminal: [{ seat: 'Loop', mark: 'round', words: `Round ${n}` }]
-      })
-    }
-    beats.push({
-      at: start + 35,
-      kind: 'done',
-      text: n === 1 ? 'Developer pushed; pull request opened.' : 'Developer pushed the fix.',
-      whoActs: 'Reviewers',
-      round: n,
-      seats: { developer: 'done', 'code-reviewer': 'working', security: 'working' },
-      ...(n === 1 ? { pr: 'in_review' as const } : {})
-    })
-    beats.push(
-      n < 5
-        ? {
-            at: start + 70,
-            kind: 'information',
-            text: `Changes requested in round ${n}: ${5 - n} blocking.`,
-            whoActs: 'Developer',
-            round: n,
-            seats: { 'code-reviewer': 'changes_requested', security: n % 2 === 0 ? 'changes_requested' : 'done' },
-            outcome: 'changes_requested'
-          }
-        : {
-            at: start + 70,
-            kind: 'done',
-            text: 'Both reviewers approved in round 5; ready to merge.',
-            whoActs: 'Principal',
-            state: 'ready_to_merge',
-            round: n,
-            seats: { 'code-reviewer': 'done', security: 'done' },
-            outcome: 'green',
-            pr: 'approved'
-          }
+        state: 'running',
+        seats: { developer: 'working' }
+      },
+      {
+        at: when.sent,
+        kind: 'working',
+        text: n === 1 ? 'Developer is working on round 1.' : 'Developer is fixing the findings.',
+        whoActs: 'Developer',
+        round: n
+      }
     )
+    if (silentFrom !== null && lastRound) {
+      beats.push(
+        {
+          at: silentFrom + 300,
+          kind: 'waiting',
+          text: 'No sign of life for five minutes or more.',
+          whoActs: 'Developer',
+          round: n,
+          amber: true
+        },
+        {
+          at: silentFrom + 600,
+          kind: 'waiting',
+          text: 'No sign of life for 10 min; presumed dead.',
+          whoActs: 'Principal',
+          round: n,
+          state: 'presumed_dead',
+          amber: true,
+          seats: { developer: 'no_word' },
+          reason: 'No sign of life for ten minutes or more, and no exit recorded.',
+          command: resumeCommand(run)
+        }
+      )
+      break
+    }
+    const testing = when.steps.find((step) => step.seat === 'developer' && step.kind === 'running tests')
+    if (testing)
+      beats.push({
+        at: testing.from,
+        kind: 'working',
+        text: 'Developer is running the tests.',
+        whoActs: 'Developer',
+        round: n
+      })
+    if (when.failedAt !== null)
+      beats.push({
+        at: when.failedAt,
+        kind: 'failed',
+        text: `The ${round.fails?.[0]} failed; fixing.`,
+        whoActs: 'Developer',
+        round: n
+      })
+    beats.push(
+      {
+        at: when.pushed,
+        kind: 'done',
+        text: n === 1 ? 'Developer pushed the change.' : 'Developer pushed the fix.',
+        whoActs: 'Loop',
+        round: n,
+        seats: { developer: 'done' }
+      },
+      {
+        at: when.checked,
+        kind: 'done',
+        text: n === 1 ? `Checks passed; PR ${mockPullRequest(run)} opened.` : `Round ${n}: the checks passed.`,
+        whoActs: 'Loop',
+        round: n,
+        ...(n === 1 ? { pr: 'in_review' as const } : {})
+      },
+      {
+        at: when.reviewFrom,
+        kind: 'working',
+        text: `Reviewers are reading round ${n}.`,
+        whoActs: 'Reviewers',
+        round: n,
+        seats: { 'code-reviewer': 'working', security: 'working' }
+      }
+    )
+    const { ruling } = round
+    const verdicts = [
+      verdictBeat('security', n, when.securityTo, round.security),
+      verdictBeat('code-reviewer', n, when.codeTo, round.code)
+    ].map((beat): Beat => {
+      if (!ruling || !beat.seats || !(ruling.by in beat.seats)) return beat
+      const text = `${seatTitle(ruling.by)} asked a question.`
+      return { ...beat, kind: 'waiting', text, seats: { [ruling.by]: 'needs_you' } }
+    })
+    beats.push(...verdicts.sort((a, b) => a.at - b.at))
+    if (ruling)
+      beats.push(
+        {
+          at: when.to,
+          kind: 'blocked',
+          text: `Paused: ${ruling.ask}.`,
+          whoActs: 'Principal',
+          round: n,
+          state: 'needs_you',
+          closes: true,
+          reason: `Paused: ${ruling.ask}. A ruling is needed.`,
+          decision: ruling.decision,
+          command: `vinaya pr rule ${mockPullRequest(run)} --file ruling.md`,
+          personNeeded: true
+        },
+        {
+          at: when.resumedAt ?? when.to,
+          kind: 'information',
+          text: 'Ruling read; the loop goes on.',
+          whoActs: 'Loop',
+          round: n,
+          state: 'running',
+          seats: { [ruling.by]: 'done' },
+          reason: null,
+          decision: null,
+          command: null
+        }
+      )
+    else if (when.outcome === 'changes_requested') {
+      beats.push({
+        at: when.to,
+        kind: 'information',
+        text: `Round ${n} ended: changes requested.`,
+        whoActs: 'Developer',
+        round: n,
+        closes: true
+      })
+      if (when.resumedAt !== null)
+        beats.push(
+          {
+            at: when.to + 1,
+            kind: 'paused',
+            text: 'Paused itself: main moved past the loop’s code.',
+            whoActs: 'Loop',
+            round: n,
+            state: 'needs_a_look',
+            reason: 'Paused: the base branch moved past the driver code.',
+            command: resumeCommand(run)
+          },
+          {
+            at: when.resumedAt,
+            kind: 'information',
+            text: 'Restarted itself on the new code.',
+            whoActs: 'Loop',
+            round: n,
+            state: 'running',
+            reason: null,
+            command: null
+          }
+        )
+    }
   }
-  return beats
+  const n = times.rounds.length
+  if (times.stoppedAt !== null)
+    beats.push({
+      at: times.stoppedAt,
+      kind: 'blocked',
+      text: `Stopped itself: round limit, ${run.roundLimit} of ${run.roundLimit}.`,
+      whoActs: 'Principal',
+      round: n,
+      state: 'stopped_itself',
+      reason: 'Stopped: round limit. The last round still has one blocking finding.',
+      command: resumeCommand(run),
+      personNeeded: true
+    })
+  if (times.readyAt !== null)
+    beats.push({
+      at: times.readyAt,
+      kind: 'done',
+      text: 'Both approved; ready to merge.',
+      whoActs: 'Principal',
+      round: n,
+      state: 'ready_to_merge',
+      closes: true,
+      pr: 'approved'
+    })
+  if (times.mergedAt !== null)
+    beats.push({
+      at: times.mergedAt,
+      kind: 'done',
+      text: `Pull request ${mockPullRequest(run)} merged.`,
+      whoActs: 'Nobody',
+      round: n,
+      state: 'merged',
+      pr: 'merged'
+    })
+  return beats.sort((a, b) => a.at - b.at)
 }
 
-const SEATS: Seat[] = ['developer', 'code-reviewer', 'security']
+const resumeCommand = (run: MockRun): string => `vinaya task run --issue ${run.task} --resume`
+
 const TERMINAL_MARK: Record<NarrationKindName, TerminalMarkName> = {
-  starting: 'working',
+  starting: 'round',
   working: 'working',
   done: 'done',
   failed: 'failed',
   waiting: 'waiting',
   paused: 'waiting',
-  blocked: 'failed',
-  information: 'done'
+  blocked: 'waiting',
+  information: 'round'
 }
 
-/** Where a task's script stands at a moment: which loop it is in, when that loop began, and the beats played so far. */
-function playhead(script: Script, now: number) {
-  const loopMs = script.loop * 1000
-  const shifted = now + script.offset * 1000
-  const cycle = Math.floor(shifted / loopMs)
-  const loopStart = cycle * loopMs - script.offset * 1000
-  const played = script.beats.filter((beat) => loopStart + beat.at * 1000 <= now)
-  return { cycle, loopStart, played }
+const took = (ms: number): string => (ms < 1_000 ? `${Math.round(ms)}ms` : `${(ms / 1_000).toFixed(1)}s`)
+const capital = (words: string): string => `${words[0]?.toUpperCase() ?? ''}${words.slice(1)}`
+
+/** A step's two lines, in the words the shell follower uses: what it starts, and how it ended. */
+function linesOfStep(step: MockStep, round: number): Line[] {
+  const what = `${step.kind} ${step.target}`
+  const ms = (step.to - step.from) * 1_000
+  const seat = seatTitle(step.seat)
+  const tests = step.kind === 'running tests' ? (step.failed ? ', 1 test failed' : ', no test failed') : ''
+  const line = (at: number, mark: TerminalMarkName, words: string, detail: string | null = null): Line => ({
+    recordName: 'execute_tool',
+    at,
+    mark,
+    seat,
+    round,
+    words,
+    detail
+  })
+  // A finding is one line, with what is wrong under it.
+  if (step.kind === 'reporting') return [line(step.to, step.blocking ? 'waiting' : 'done', capital(what), step.detail)]
+  return [
+    line(step.from, 'working', capital(what)),
+    line(
+      step.to,
+      step.failed ? 'failed' : 'done',
+      `${step.failed ? `Failed ${what} after` : `Finished ${what} in`} ${took(ms)}${tests}`,
+      step.detail
+    )
+  ]
+}
+
+function linesOf(times: MockTimes, beats: readonly Beat[]): Line[] {
+  const lines = times.rounds.flatMap((round) => round.steps.flatMap((step) => linesOfStep(step, round.n)))
+  for (const beat of beats)
+    lines.push({
+      at: beat.at,
+      mark: TERMINAL_MARK[beat.kind],
+      seat: 'Loop',
+      round: beat.round,
+      words: beat.text,
+      detail: null
+    })
+  return lines.sort((a, b) => a.at - b.at)
+}
+
+function play(run: MockRun): Played {
+  const times = mockTimes(run)
+  const beats = beatsOf(run, times)
+  return { run, times, beats, lines: linesOf(times, beats) }
+}
+
+/** The board's places with every run ready to play, and the moment of the loop each run starts at. */
+const PLACES = MOCK_PLACES.map((place: MockPlace) => {
+  let at = 0
+  const runs = place.runs.map((script, i) => {
+    const played = play(script)
+    const skipped = i === 0 && place.before ? (played.times.rounds[place.before]?.from ?? 0) : 0
+    const from = at - skipped
+    at = from + played.times.to
+    return { played, from, shows: from + skipped }
+  })
+  return { offset: place.offset, runs }
+})
+
+/** The last item, of items in order, that `began`. */
+function newest<Item>(items: readonly Item[], began: (item: Item) => boolean): Item | undefined {
+  let found: Item | undefined
+  for (const item of items) {
+    if (!began(item)) break
+    found = item
+  }
+  return found
+}
+
+type Playhead = { played: Played; cycle: number; startedAt: number; seconds: number }
+
+/** The run a place shows at `now`: which loop it is in, when that run began, and how far into it the moment falls. */
+function playhead({ offset, runs }: (typeof PLACES)[number], now: number): Playhead {
+  const loopMs = MOCK_LOOP * 1_000
+  const cycle = Math.floor((now + offset * 1_000) / loopMs)
+  const loopStart = cycle * loopMs - offset * 1_000
+  const inLoop = (now - loopStart) / 1_000
+  const shown = newest(runs, (run) => run.shows <= inLoop) ?? (runs[0] as (typeof runs)[number])
+  const startedAt = Math.round(loopStart + shown.from * 1_000)
+  return { played: shown.played, cycle, startedAt, seconds: (now - startedAt) / 1_000 }
 }
 
 /** A stable 24-hex id for a story entry, as the protocol asks. */
@@ -402,56 +388,49 @@ function storyId(task: number, cycle: number, index: number): string {
   return [task, cycle, index].map((n) => (n >>> 0).toString(16).padStart(8, '0')).join('')
 }
 
-function tokensFor(rounds: number, beats: number): TokensView {
-  const base = 18_000 * rounds + 2_500 * beats
-  return {
-    developer: { input: base * 6, output: Math.round(base * 0.9), unknownTurns: 0 },
-    'code-reviewer': { input: base * 2, output: Math.round(base * 0.2), unknownTurns: 0 },
-    security: { input: Math.round(base * 1.5), output: Math.round(base * 0.15), unknownTurns: 0 }
+function countsOf(findings: readonly MockFinding[]): FindingCountsView {
+  const severities: Record<string, number> = {}
+  for (const [severity] of findings) severities[severity] = (severities[severity] ?? 0) + 1
+  const blocking = findings.filter(mockBlocks).length
+  return { blocking, nonBlocking: findings.length - blocking, unclassified: 0, severities }
+}
+
+function reviewersOf(round: RoundView, findingsOf: (seat: MockReviewer) => readonly MockFinding[]): ReviewerView[] {
+  return round.seats.flatMap(({ seat, state }): ReviewerView[] => {
+    if (seat === 'developer') return []
+    const given = state === 'done' || state === 'changes_requested'
+    const findings = given ? countsOf(findingsOf(seat as MockReviewer)) : null
+    const outcome = !given ? 'not_reviewed' : state === 'done' ? 'approve' : 'changes_requested'
+    return [{ role: seat, outcome, blocking: findings?.blocking ?? null, findings, shared: false }]
+  })
+}
+
+function addTokens(total: TokensView, round: TokensView): void {
+  for (const [seat, { input, output }] of Object.entries(round)) {
+    const held = total[seat]
+    total[seat] = {
+      input: (held?.input ?? 0) + (input ?? 0),
+      output: (held?.output ?? 0) + (output ?? 0),
+      unknownTurns: 0
+    }
   }
 }
 
-function reviewersOf(seats: RoundView['seats']): ReviewerView[] {
-  return seats
-    .filter(({ seat }) => seat !== 'developer')
-    .map(({ seat, state }) => {
-      const asked = state === 'changes_requested'
-      const outcome: ReviewerView['outcome'] =
-        state === 'done' ? 'approve' : asked ? 'changes_requested' : 'not_reviewed'
-      const findings: FindingCountsView | null = asked
-        ? { blocking: 1, nonBlocking: 1, unclassified: 0, severities: { major: 1, minor: 1 } }
-        : state === 'done'
-          ? { blocking: 0, nonBlocking: 1, unclassified: 0, severities: { nit: 1 } }
-          : null
-      return {
-        role: seat,
-        outcome,
-        blocking: asked ? 1 : state === 'done' ? 0 : null,
-        findings,
-        shared: false
-      }
-    })
-}
-
-/** One task as its script has played it by `now`. */
-function mockTask(script: Script, now: number): TaskView {
-  const { cycle, loopStart, played } = playhead(script, now)
-  const at = (beat: Beat) => loopStart + beat.at * 1000
+/** One task as its run has played it by `now`. */
+function taskAt({ played, cycle, startedAt, seconds }: Playhead): TaskView {
+  const { run, times, lines } = played
+  const at = (second: number) => Math.round(startedAt + second * 1_000)
   const rounds = new Map<number, RoundView>()
   const task: TaskView = {
-    task: script.task,
-    title: script.title,
+    task: run.task,
+    title: run.title,
     tracker: 'GitHub',
-    trackerUrl: `https://github.com/${MOCK_REPOSITORY}/issues/${script.task}`,
-    group: script.group,
-    milestone: script.milestone,
-    sources: [
-      'apps/vinaya-studio/specs/mission-control.md',
-      'apps/vinaya-studio/specs/studio.md',
-      'https://ui.shadcn.com/docs/theming'
-    ],
-    startedAt: loopStart,
-    roundLimit: script.beats[0]?.text.includes('of 3') ? 3 : 6,
+    trackerUrl: `https://github.com/${MOCK_REPOSITORY}/issues/${run.task}`,
+    group: run.group,
+    milestone: run.milestone,
+    sources: [...run.sources],
+    startedAt,
+    roundLimit: run.roundLimit,
     readyAt: null,
     waitedMs: 0,
     state: 'running',
@@ -463,36 +442,39 @@ function mockTask(script: Script, now: number): TaskView {
     prState: null,
     prStateSince: null,
     nowLine: '',
-    lastSign: loopStart,
+    lastSign: startedAt,
     whoActs: 'Developer',
     command: null,
-    model: script.model,
-    machine: script.task % 2 === 0 ? 'mac' : 'linux',
+    model: run.model,
+    machine: run.machine,
     reviewerRoles: ['code-reviewer', 'security'],
     attentionSince: null,
     story: [],
     rounds: [],
     tokens: {}
   }
-  played.forEach((beat, index) => {
-    const time = at(beat)
+  for (const [index, beat] of played.beats.entries()) {
+    if (beat.at > seconds) break
+    const time = at(beat.at)
     if (beat.state && beat.state !== task.state) {
-      if (task.state === 'needs_you' && task.attentionSince !== null)
-        task.waitedMs = (task.waitedMs ?? 0) + time - task.attentionSince
+      if (task.attentionSince !== null) task.waitedMs = (task.waitedMs ?? 0) + time - task.attentionSince
       task.state = beat.state
-      task.attentionSince = beat.state === 'needs_you' || beat.state === 'stopped_itself' ? time : null
+      const waits = beat.state !== 'running' && beat.state !== 'ready_to_merge' && beat.state !== 'merged'
+      task.attentionSince = waits ? time : null
       if (beat.state === 'ready_to_merge') task.readyAt = time
     }
     if (beat.reason !== undefined) task.reason = beat.reason
     if (beat.decision !== undefined) task.decision = beat.decision
     if (beat.command !== undefined) task.command = beat.command
+    if (beat.amber !== undefined) task.amber = beat.amber
     if (beat.pr) {
-      task.pr ??= script.task + 3
+      task.pr = mockPullRequest(run)
       task.prUrl = `https://github.com/${MOCK_REPOSITORY}/pull/${task.pr}`
-      if (beat.pr !== task.prState) task.prStateSince = beat.pr === 'merged' || beat.pr === 'closed' ? time : null
+      if (beat.pr !== task.prState) task.prStateSince = beat.pr === 'merged' ? time : null
       task.prState = beat.pr
     }
-    if (beat.round !== undefined) {
+    const script = times.rounds[beat.round - 1]
+    if (script) {
       const round = rounds.get(beat.round) ?? {
         n: beat.round,
         startedAt: time,
@@ -504,52 +486,90 @@ function mockTask(script: Script, now: number): TaskView {
         seats: SEATS.map((seat) => ({ seat, state: 'not_started' as SeatStateName, startedAt: null, endedAt: null })),
         confidence: null,
         reviewers: [],
-        findings: null
+        findings: null,
+        tokens: {}
       }
+      rounds.set(beat.round, round)
       for (const seat of round.seats) {
         const next = beat.seats?.[seat.seat as Seat]
         if (!next) continue
-        if (next === 'working') seat.startedAt = time
-        else seat.endedAt = time
         seat.state = next
+        if (next === 'working') seat.startedAt = time
+        else if (next !== 'no_word' && !seat.endedAt) {
+          seat.endedAt = time
+          const { input, output } = mockTokens(run, script.round, beat.round, seat.seat as Seat)
+          if (round.tokens) round.tokens[seat.seat] = { input, output, unknownTurns: 0 }
+          if (seat.seat === 'developer') round.confidence = script.round.confidence ?? null
+        }
       }
-      round.reviewers = reviewersOf(round.seats)
-      if (beat.outcome) {
-        round.outcome = beat.outcome
-        round.endedAt = time
-        round.wallMs = time - (round.startedAt ?? time)
-        round.checksGreen = beat.outcome === 'green'
-        round.confidence = beat.outcome === 'green' ? 86 : 41
-        const blocking = round.reviewers.reduce((sum, r) => sum + (r.blocking ?? 0), 0)
-        round.findings = { blocking, nonBlocking: blocking, unclassified: 0 }
+      if (beat.at >= script.checked) round.checksGreen = true
+      round.reviewers = reviewersOf(
+        round,
+        (seat) => (seat === 'security' ? script.round.security : script.round.code) ?? []
+      )
+      if (beat.closes) {
+        round.outcome = script.outcome
+        round.endedAt = at(script.to)
+        round.wallMs = Math.round((script.to - script.from) * 1_000)
+        round.findings = countsOf([...(script.round.code ?? []), ...(script.round.security ?? [])])
       }
-      round.tokens = tokensFor(1, index + 1)
-      rounds.set(beat.round, round)
     }
-    const entry: StoryEntryView = {
-      id: storyId(script.task, cycle, index),
+    task.story.push({
+      id: storyId(run.task, cycle, index),
       at: time,
       kind: beat.kind,
       text: beat.text,
       personNeeded: beat.personNeeded === true,
       command: beat.command ?? null
-    }
-    task.story.push(entry)
+    })
     task.nowLine = beat.text
     task.whoActs = beat.whoActs
-    task.lastSign = time
-  })
-  // A working seat shows signs of life between beats, so a running row's last sign stays fresh.
-  if (task.state === 'running') task.lastSign = Math.max(task.lastSign, now - ((now / 1000) % 9) * 1000)
+    if (!beat.amber) task.lastSign = time
+  }
+  // Every step an agent takes is a sign of life too, so a running row's last sign counts from its newest line.
+  if (task.state === 'running' && !task.amber) {
+    const line = newest(lines, (each) => each.at <= seconds)
+    if (line) task.lastSign = Math.max(task.lastSign, at(line.at))
+  }
   task.rounds = [...rounds.values()]
-  task.tokens = tokensFor(task.rounds.length, played.length)
+  // A round still going has lasted until its newest sign.
+  const latest = task.rounds.at(-1)
+  if (latest && latest.outcome === null)
+    latest.wallMs = Math.max(0, task.lastSign - (latest.startedAt ?? task.lastSign))
+  for (const round of task.rounds) addTokens(task.tokens, round.tokens ?? {})
   return task
 }
 
-/** The whole mock picture at `now`: one repository, five tasks, every one at its own point in its loop. */
+/** How many moments of each place's runs are kept, for the few pictures of one page that stand a little apart. */
+const KEPT = 4
+const kept = new Map<(typeof PLACES)[number], Map<string, TaskView>>()
+
+/**
+ * One task as its run has played it by `now`. Between two of its lines nothing on a task changes, so the same object is
+ * given again and a board draws only the rows that moved. Still a pure function of the clock: the moment names the task.
+ */
+function mockTask(place: (typeof PLACES)[number], now: number): TaskView {
+  const head = playhead(place, now)
+  const { beats, lines, run } = head.played
+  const began = (items: readonly { at: number }[]) => items.filter((item) => item.at <= head.seconds).length
+  const key = `${run.task}:${head.cycle}:${began(beats)}:${began(lines)}`
+  const tasks = kept.get(place) ?? new Map<string, TaskView>()
+  kept.set(place, tasks)
+  const task = tasks.get(key) ?? taskAt(head)
+  // the newest used stays last, the oldest goes first
+  tasks.delete(key)
+  tasks.set(key, task)
+  if (tasks.size > KEPT) tasks.delete(tasks.keys().next().value as string)
+  return task
+}
+
+/** The whole mock picture at `now`: one repository, one task in each place, every one at its own point in its loop. */
 export function mockMissionControl(now: number): MissionControlState {
   const tasks: Record<number, TaskView> = {}
-  for (const script of SCRIPTS) tasks[script.task] = mockTask(script, now)
+  for (const place of PLACES) {
+    const task = mockTask(place, now)
+    tasks[task.task] = task
+  }
   const repository: RepositoryState = {
     id: 'mock',
     remote: MOCK_REPOSITORY,
@@ -560,83 +580,23 @@ export function mockMissionControl(now: number): MissionControlState {
   return { phase: 'open', generation: 1, repositories: { [repository.id]: repository }, lastUpdateAt: now, attempts: 0 }
 }
 
-type Step = { after: number; seat: string; mark: TerminalMarkName; words: string; detail?: string }
-
-/** The tool steps a seat takes after a beat sets it working, so the terminal reads like a real run between beats. */
-function stepsOf(beat: Beat): Step[] {
-  const steps: Step[] = []
-  if (beat.seats?.developer === 'working') {
-    steps.push(
-      { after: 4, seat: 'Developer', mark: 'working', words: 'Reading the task brief and its sources' },
-      {
-        after: 9,
-        seat: 'Developer',
-        mark: 'done',
-        words: 'Finished read apps/vinaya-studio/specs/mission-control.md in 0.2s'
-      },
-      { after: 15, seat: 'Developer', mark: 'working', words: 'Editing packages/ui/src/mission-control/live-list.tsx' },
-      { after: 24, seat: 'Developer', mark: 'done', words: 'Finished bun run typecheck in 18.6s' },
-      { after: 30, seat: 'Developer', mark: 'working', words: 'Running bun test apps/vinaya-studio/src' }
-    )
-  }
-  for (const seat of ['code-reviewer', 'security'] as const) {
-    if (beat.seats?.[seat] !== 'working') continue
-    const title = seatTitle(seat)
-    steps.push(
-      { after: 6, seat: title, mark: 'working', words: 'Reading the pull request diff' },
-      { after: 14, seat: title, mark: 'done', words: 'Finished git diff origin/main...HEAD in 0.4s' }
-    )
-  }
-  return steps
-}
-
-/** The terminal lines a task's script has written by `now`, numbered so a new loop's lines follow the last loop's. */
+/**
+ * The terminal lines a task's run has written by `now`, oldest first and numbered so a new loop's lines follow the last
+ * loop's. A task that shares its place with another writes none while the other one runs.
+ */
 export function mockTerminalLines(task: number, now: number): TerminalLineView[] {
-  const script = SCRIPTS.find((s) => s.task === task)
-  if (!script) return []
-  const { cycle, loopStart, played } = playhead(script, now)
-  const lines: TerminalLineView[] = []
-  for (const beat of played) {
-    const at = loopStart + beat.at * 1000
-    const seat =
-      beat.whoActs === 'Reviewers' || beat.whoActs === 'Principal' || beat.whoActs === 'Nobody' ? 'Loop' : beat.whoActs
-    lines.push({
-      n: 0,
-      at,
-      mark: TERMINAL_MARK[beat.kind],
-      seat,
-      round: beat.round ?? null,
-      words: beat.text,
-      detail: null
-    })
-    for (const step of stepsOf(beat)) {
-      const stepAt = at + step.after * 1000
-      if (stepAt > now) continue
-      lines.push({
-        n: 0,
-        recordName: 'execute_tool',
-        position: lines.length,
-        at: stepAt,
-        mark: step.mark,
-        seat: step.seat,
-        round: beat.round ?? null,
-        words: step.words,
-        detail: step.detail ?? null
-      })
-    }
-    for (const extra of beat.terminal ?? []) {
-      lines.push({
-        n: 0,
-        at,
-        mark: extra.mark,
-        seat: extra.seat,
-        round: beat.round ?? null,
-        words: extra.words,
-        detail: null
-      })
-    }
-  }
-  return lines.map((line, index) => ({ ...line, n: cycle * 1000 + index + 1 }))
+  const place = PLACES.find(({ runs }) => runs.some(({ played }) => played.run.task === task))
+  if (!place) return []
+  const { played, cycle, startedAt, seconds } = playhead(place, now)
+  if (played.run.task !== task) return []
+  return played.lines
+    .filter((line) => line.at <= seconds)
+    .map((line, index) => ({
+      ...line,
+      n: cycle * 1_000 + index + 1,
+      position: index,
+      at: Math.round(startedAt + line.at * 1_000)
+    }))
 }
 
 /** A terminal reader for one mock task, on the page's clock: the lines after the cursor, oldest first. */

@@ -3,9 +3,11 @@
 import { useEffect, useRef } from 'react'
 import { ArrowDown } from 'lucide-react'
 import { Button, clamp01, Heading, TerminalCommand, Text } from '@vinaya/ui'
+import { BrandIcon } from '@/process/components/BrandIcon'
 import { ButtonLink } from '../landing/ButtonLink'
+import { DOCS_NAV } from '../../docs/_lib/portal-docs'
 import { LetterText } from './LetterText'
-import { type HeroTimeline, LANDING_TIMELINE } from './hero-timeline'
+import { type HeroTimeline, heroOpening, LANDING_TIMELINE, opensAtOnce } from './hero-timeline'
 import { LOOP_PATH } from './loop-glyph'
 
 /* The portal test's words over the scene (the hero's `portal` option). The name, big, at the bottom left: its letters
@@ -14,8 +16,8 @@ import { LOOP_PATH } from './loop-glyph'
    up with it and out at the top, and the line of what Vinaya does follows from below, each of its lines lighting as it
    comes up into view, gone before the ring above the harness becomes Vinaya's mark. Once the mark is whole (the
    viewport's `data-hero-at-ring`), the title comes up above it, its letters flickering in.
-   The top bar slides away while the page scrolls down and comes back as soon as it scrolls up, and shows only the
-   menus: no logo, no colour-scheme switch. */
+   The top bar slides away while the page scrolls down and comes back as soon as it scrolls up, and shows its logo and
+   its menus: no colour-scheme switch. */
 
 const NAME = ['Vinaya', 'Development intelligence']
 /* the line after the name, word by word (each word lights as it comes up); "loop" draws its o's as the infinity */
@@ -47,18 +49,26 @@ const NAME_BOTTOM_LEFT =
 const LETTER_SPREAD = 1.6
 const LETTER_IN = 0.7
 const LETTER_FLICKER = 11
+/* on one screen the words are read before the scene plays: their letters all land within the first second, and the
+   install command and the ways on fade in under them as the last letters settle (seconds from the page's start) */
+const FIRST_SPREAD = 0.45
+const FIRST_IN = 0.4
+const INSTALL_AT = 0.55
+/* where the hero sends a visitor: the code, then the docs */
+export const GITHUB = 'https://github.com/atta-labs/vinaya'
+export const DOCS_HOME = DOCS_NAV.find((group) => group.id === 'start')?.href ?? '/docs'
 /* a line lights over this share of the viewport's height as it rises from the bottom */
 const LINE_LIGHT = 0.3
 
 /* The top bar, found afresh each frame (its own component may re-render or remount): slid away by an inline
    transform, which no re-render of the bar overwrites since the bar sets no style of its own. It slides away while
-   the page scrolls down and back as it scrolls up, and stays while the mark's title is up. Over the hero it shows only
-   the menus; once the page is past the hero, its logo (the link home), and its colour-scheme switch paint in, each in
-   its place, so nothing moves.
-   What shows is CSS (hero-core.css), keyed on this copy's server-rendered `data-portal-bar`, so the hidden parts
-   are hidden from the first paint and on any node the bar mounts later; the loop only flips the key. */
+   the page scrolls down and back as it scrolls up, and stays while the mark's title is up. Over the hero it shows its
+   logo (the link home) and the menus, both still from the first frame; once the page is past the hero its
+   colour-scheme switch paints in, in its place, so nothing moves.
+   What shows is CSS (hero-core.css), keyed on this copy's server-rendered `data-portal-bar`, so the hidden part
+   is hidden from the first paint and on any node the bar mounts later; the loop only flips the key. */
 const BAR = '[data-bare]'
-const BAR_LATER = 'a[href="/"], button[aria-label="Dark mode"]'
+const BAR_LATER = 'button[aria-label="Dark mode"]'
 const BAR_SLIDE = 'transform 600ms ease-out'
 
 /* "loop" with its two o's drawn as the hero's infinity (loop-glyph.js; styled in hero-core.css) */
@@ -99,17 +109,26 @@ function setData(el: HTMLElement, key: string, value: string) {
   if (el.dataset[key] !== value) el.dataset[key] = value
 }
 
-export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: HeroTimeline }) {
+export function HeroPortalCopy({
+  timeline = LANDING_TIMELINE,
+  words: worded = true
+}: {
+  timeline?: HeroTimeline
+  /** without them this only runs the top bar over the hero, whose words are then another's (FactoryCopy.tsx) */
+  words?: boolean
+}) {
   const firstScreen = timeline.firstScreen
   /* on one screen the title of what Vinaya is stands at the bottom left from the first moment, and the name comes
      with the mark, over it */
   const opening = firstScreen ? TITLE : NAME
+  /* the page's own render, before any script: on the homepage the words and buttons are there from the first paint */
+  const atFirst = opensAtOnce(timeline)
+  const letterClass = atFirst ? 'inline-block whitespace-pre' : 'inline-block whitespace-pre opacity-0'
   const rootRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const ringRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLDivElement>(null)
   const installRef = useRef<HTMLDivElement>(null)
-  const shrinkRef = useRef<HTMLDivElement>(null)
   const seeMoreRef = useRef<HTMLDivElement>(null)
   const letterRefs = useRef<(HTMLSpanElement | null)[]>([])
   const lineRefs = useRef<(HTMLSpanElement | null)[]>([])
@@ -120,11 +139,24 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
     const viewport = root?.closest<HTMLElement>('[data-hero-viewport]')
     if (!root || !track || !viewport) return
     /* each letter's own start (after the wave) and flicker phase, drawn once per visit */
-    const letters = letterRefs.current.map(() => ({ at: Math.random() * LETTER_SPREAD, phase: Math.random() * 10 }))
+    const spread = firstScreen ? FIRST_SPREAD : LETTER_SPREAD
+    const letterIn = firstScreen ? FIRST_IN : LETTER_IN
+    /* under reduced motion the words are simply there */
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    /* the homepage's openings that stand assembled (the factory one, retract): the words and buttons are simply there from the
+       first frame; the build-first one (`?opening=original`) brings them in with its wave */
+    const atOnce = reduced || heroOpening(timeline).openingAtOnce === true
+    if (installRef.current) {
+      if (atOnce && !reduced) installRef.current.dataset.opening = 'at-once'
+      else delete installRef.current.dataset.opening
+    }
+    const letters = letterRefs.current.map(() => ({ at: Math.random() * spread, phase: Math.random() * 10 }))
     let waveAt = -1
     let last = 0
     let hidden = false
     let raf = 0
+    /* past the hero its words are off screen: drawn once more on the way out, then left alone until it is back */
+    let left = false
     const frame = () => {
       raf = requestAnimationFrame(frame)
       const now = performance.now() / 1000
@@ -132,6 +164,14 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
       const span = rect.height - window.innerHeight
       const scrolled = Math.max(0, Math.min(span, -rect.top))
       const p = span > 0 ? scrolled / span : 0
+      const atRing = viewport.dataset.heroAtRing === 'on'
+      const away = rect.bottom <= 0
+      if (!away || !left) words(now, scrolled)
+      left = away
+      /* a hero one screen tall has no track to finish: it is past once it has scrolled out */
+      slideBar(-rect.top, span > 0 ? p >= 0.999 : -rect.top >= rect.height - 1, atRing)
+    }
+    const words = (now: number, scrolled: number) => {
       /* the words ride the page */
       if (scrollRef.current) scrollRef.current.style.transform = `translateY(${(-scrolled).toFixed(1)}px)`
       /* on one screen the name over the mark rides the page too, so it leaves with the rest while the scene stays */
@@ -146,16 +186,15 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
       const diving = viewport.dataset.heroDiscover === 'on'
       root.style.opacity = diving ? '0' : '1'
       if (root.inert !== diving) root.inert = diving
-      const atRing = viewport.dataset.heroAtRing === 'on'
       /* the title comes in while the mark's last particles land (the viewport's `data-hero-title`, hero-scene.js), so
          it is there as the hexagon closes; its letters play each time, and are ready to play again once it is gone */
       const titled = viewport.dataset.heroTitle === 'on'
       if (ringRef.current) setData(ringRef.current, 'on', titled ? 'on' : 'off')
-      /* on one screen the title stays from the first moment; the install command joins it as the mark closes */
-      if (shrinkRef.current) setData(shrinkRef.current, 'on', firstScreen && titled ? 'on' : 'off')
+      /* on one screen the title stays from the first moment, and the install command joins it as its letters land */
       if (installRef.current) {
-        setData(installRef.current, 'on', titled ? 'on' : 'off')
-        if (installRef.current.inert !== !titled) installRef.current.inert = !titled
+        const shown = atOnce || (waveAt >= 0 && now - waveAt >= INSTALL_AT)
+        setData(installRef.current, 'on', shown ? 'on' : 'off')
+        if (installRef.current.inert !== !shown) installRef.current.inert = !shown
       }
       const title = titleRef.current
       if (title && titled !== 'play' in title.dataset) {
@@ -168,7 +207,7 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
       letterRefs.current.forEach((el, i) => {
         const l = letters[i]
         if (!el || !l) return
-        const a = waveAt < 0 ? 0 : clamp01((now - waveAt - l.at) / LETTER_IN)
+        const a = atOnce ? 1 : waveAt < 0 ? 0 : clamp01((now - waveAt - l.at) / letterIn)
         const flicker = a < 1 ? (Math.sin((now + l.phase) * LETTER_FLICKER * 6.283) > -0.2 ? 1 : 0.35) : 1
         el.style.opacity = (a * a * flicker).toFixed(3)
       })
@@ -179,17 +218,17 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
         const top = el.getBoundingClientRect().top
         el.style.opacity = clamp01((h * 0.95 - top) / (h * LINE_LIGHT)).toFixed(3)
       }
+    }
+    const slideBar = (pos: number, past: boolean, atRing: boolean) => {
       /* the bar: away while scrolling down, back the moment the scroll turns up, and back with the mark's title */
       const bar = document.querySelector<HTMLElement>(BAR)
-      const pos = -rect.top
       if (bar) {
         if (bar.style.transition !== BAR_SLIDE) bar.style.transition = BAR_SLIDE
         if (pos > last + 0.5 && pos > 4) hidden = true
         else if (pos < last - 0.5 || pos <= 4) hidden = false
         if (atRing) hidden = false
-        bar.style.transform = hidden ? 'translateY(-100%)' : ''
-        /* a hero one screen tall has no track to finish: it is past once it has scrolled out */
-        const past = span > 0 ? p >= 0.999 : pos >= rect.height - 1
+        const slid = hidden ? 'translateY(-100%)' : ''
+        if (bar.style.transform !== slid) bar.style.transform = slid
         setData(root, 'portalBar', past ? 'past' : 'hold')
         // written only when it changes: setting `inert` every frame makes the browser redo its work for the whole bar
         for (const el of bar.querySelectorAll<HTMLElement>(BAR_LATER)) if (el.inert !== !past) el.inert = !past
@@ -206,7 +245,9 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
         for (const el of bar.querySelectorAll<HTMLElement>(BAR_LATER)) el.inert = false
       }
     }
-  }, [firstScreen])
+  }, [firstScreen, timeline])
+
+  if (!worded) return <div ref={rootRef} data-portal-bar='hold' hidden />
 
   let k = 0
   let n = 0
@@ -273,13 +314,12 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
       <div ref={scrollRef} className='absolute inset-x-0 top-0'>
         {/* the first screen: the name at its bottom left */}
         <div className='relative h-dvh'>
-          <div className={NAME_BOTTOM_LEFT}>
-            {/* on one screen the title steps back as the name arrives over the mark: it shrinks toward its own corner,
-                clear of the mark, and leaves the name the largest words on screen */}
+          <div data-hero-words className={NAME_BOTTOM_LEFT}>
+            {/* on one screen the title stands a step down from the start, toward its own corner, clear of the mark,
+                so the name that later arrives over the mark is the largest words on screen and nothing resizes while
+                it is read; on a phone it keeps its full size, the narrow column already holds it small */}
             <div
-              ref={shrinkRef}
-              data-on='off'
-              className='origin-bottom-left transition-transform duration-1000 ease-in-out data-[on=on]:scale-[0.55] max-md:origin-bottom'
+              className={firstScreen ? 'origin-bottom-left scale-75 max-md:origin-bottom max-md:scale-100' : undefined}
             >
               <Heading
                 level={1}
@@ -306,7 +346,7 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
                               ref={(el) => {
                                 letterRefs.current[i] = el
                               }}
-                              className='inline-block whitespace-pre opacity-0'
+                              className={letterClass}
                             >
                               {ch}
                             </span>
@@ -328,7 +368,7 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
                       ref={(el) => {
                         letterRefs.current[i] = el
                       }}
-                      className='inline-block whitespace-pre opacity-0'
+                      className={letterClass}
                     >
                       {ch}
                     </span>
@@ -337,32 +377,32 @@ export function HeroPortalCopy({ timeline = LANDING_TIMELINE }: { timeline?: Her
               </Text>
             ) : null}
             {firstScreen ? (
-              /* closed, it takes no room, so the title sits at the bottom; it opens slowly, lifting the title as the
-                 command comes in under it */
+              /* it holds its room from the first frame, so the title never moves; it fades in where it stands, under
+                 the title, as the title's last letters land */
               <div
                 ref={installRef}
-                data-on='off'
-                className='pointer-events-auto invisible grid grid-rows-[0fr] opacity-0 transition-[grid-template-rows,opacity,visibility] duration-1000 ease-in-out data-[on=on]:visible data-[on=on]:grid-rows-[1fr] data-[on=on]:opacity-100'
+                data-on={atFirst ? 'on' : 'off'}
+                data-opening={atFirst ? 'at-once' : undefined}
+                className='pointer-events-auto invisible opacity-0 transition-[opacity,visibility] duration-500 ease-out data-[on=on]:visible data-[on=on]:opacity-100 data-[opening=at-once]:transition-none motion-reduce:transition-none'
               >
-                <div className='min-h-0 overflow-hidden'>
-                  <div className='pt-6'>
-                    <Text size='sm' tone='foreground' className='m-0 mb-3 max-md:hidden'>
-                      {PITCH}
-                    </Text>
-                    <div className='max-md:hidden'>
-                      <TerminalCommand command={INSTALL} size='sm' />
-                    </div>
-                    <Text size='sm' tone='muted' className='m-0 mt-3 max-md:hidden'>
-                      Runs inside Claude Code or Codex, on your own subscription.
-                    </Text>
-                    <div className='mt-4 flex flex-wrap gap-3 max-md:justify-center'>
-                      <ButtonLink href='/harness' size='default'>
-                        Explore the Harness
-                      </ButtonLink>
-                      <ButtonLink href='/docs/start/get-started' variant='outline' size='default'>
-                        Get started
-                      </ButtonLink>
-                    </div>
+                <div className='pt-5'>
+                  <Text size='lg' tone='foreground' className='m-0 mb-4 max-md:hidden'>
+                    {PITCH}
+                  </Text>
+                  <div className='max-md:hidden'>
+                    <TerminalCommand command={INSTALL} size='sm' />
+                  </div>
+                  <Text size='sm' tone='muted' className='m-0 mt-3 max-md:hidden'>
+                    Runs inside Claude Code or Codex, on your own subscription.
+                  </Text>
+                  <div className='mt-5 flex flex-wrap gap-3 max-md:justify-center'>
+                    <ButtonLink href={GITHUB} size='default'>
+                      <BrandIcon brand='github' />
+                      View on GitHub
+                    </ButtonLink>
+                    <ButtonLink href={DOCS_HOME} variant='outline' size='default'>
+                      Read the docs
+                    </ButtonLink>
                   </div>
                 </div>
               </div>

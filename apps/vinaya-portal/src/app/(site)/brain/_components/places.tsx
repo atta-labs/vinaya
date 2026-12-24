@@ -1,8 +1,9 @@
 'use client'
 
 import type { CMSTheme } from '@vinaya/cms'
-import { mockMissionControl, mockTerminalLines, type TerminalLineView } from '@vinaya/mission-control'
-import { DEFAULT_STATISTICS_FILTERS, snapshotStatisticsPicture, statisticsPageLinks } from '@vinaya/statistics'
+import { MOCK_LOOP, mockMissionControl, mockTerminalLines, type TerminalLineView } from '@vinaya/mission-control'
+import { DEFAULT_STATISTICS_FILTERS, statisticsPageLinks } from '@vinaya/statistics'
+import { demoStatisticsPicture } from '@vinaya/statistics/demo'
 import {
   LiveList,
   MOCK_LINKS,
@@ -12,7 +13,8 @@ import {
   Text,
   ThemeSwitch,
   VinayaBrainIcon,
-  cn
+  cn,
+  useNearBuild
 } from '@vinaya/ui'
 import { MousePointer2 } from 'lucide-react'
 import { motion, useInView, useReducedMotion } from 'motion/react'
@@ -22,22 +24,23 @@ import { createContext, memo, type ReactNode, useContext, useEffect, useId, useR
    that laptop opens it: a laptop with Mission Control on its screen. Team Brain runs on a team's own server, which has
    no screen: a rack, and beside it the browser each person on the team opens it in, through the team's login. */
 
-/* the moment the boards show: one fixed picture, drawn once. Redrawing the whole board costs a frame's worth of work
-   many times over, so it never ticks; the board's slow scroll is what keeps it alive */
+/* the moment the boards show: one fixed picture, its rows drawn once. Only its ages count, on the show's clock */
 const BOARD_AT = Date.UTC(2026, 0, 1, 12, 0, 0)
 const BOARD_STATE = mockMissionControl(BOARD_AT)
 
-/* the task the screen opens, and every line its terminal records over one whole run of its story */
-const SHOW_TASK = 2604
+/* the task the screen opens, and the last lines its terminal records over one whole run of its story: as many as the
+   show has time to write */
+const SHOW_TASK = 2592
+const SHOWN_LINES = 28
 const SHOW_LINES: readonly TerminalLineView[] = (() => {
   let most: TerminalLineView[] = []
-  for (let after = 0; after < 600_000; after += 5_000) {
+  for (let after = 0; after < MOCK_LOOP * 1_000; after += 5_000) {
     const lines = mockTerminalLines(SHOW_TASK, BOARD_AT + after)
     if (lines.length > most.length) most = lines
   }
-  return most
+  return most.slice(-SHOWN_LINES)
 })()
-const STATS_PICTURE = snapshotStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+const STATS_PICTURE = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
 const STATS_LINKS = statisticsPageLinks('/brain/statistics', null)
 
 /* Brain's screens, as its header names them */
@@ -71,6 +74,13 @@ function sceneAt(beat: number, still: boolean): Scene {
   }
 }
 
+/** How long the board has been on show at a beat, in whole seconds: it counts on from one run of the show into the next,
+ * and starts over behind Statistics, out of sight. */
+function secondsAt(beat: number): number {
+  const since = (beat - (CLICK_MISSION + 1) + SHOW_LENGTH) % SHOW_LENGTH
+  return Math.floor((since * BEAT) / 1_000)
+}
+
 function sameScene(a: Scene, b: Scene) {
   return a.onStats === b.onStats && a.drawer === b.drawer && a.pressed === b.pressed && a.target === b.target
 }
@@ -85,12 +95,11 @@ function targetAt(beat: number): Target {
   return 'mission'
 }
 
-/** The board, drawn once and never again: its picture never changes, so the show's beats never redraw it. */
-const StillBoard = memo(function StillBoard() {
-  return <LiveList state={BOARD_STATE} now={BOARD_AT} links={MOCK_LINKS} />
+/** The board: its picture never changes, so its rows are drawn once and only the ages count, `seconds` past its moment. */
+const StillBoard = memo(function StillBoard({ seconds }: { seconds: number }) {
+  return <LiveList state={BOARD_STATE} now={BOARD_AT + seconds * 1_000} links={MOCK_LINKS} ages='seconds' />
 })
 
-/** Statistics' board on the snapshot of real answers, drawn once. */
 /* the terminal with every line of the run, drawn once; the show's clock hides the lines not yet written, so writing a
    line costs one attribute, never a redraw of the terminal */
 const StillTerminal = memo(function StillTerminal() {
@@ -108,6 +117,7 @@ const StillTerminal = memo(function StillTerminal() {
   )
 })
 
+/** Statistics' board on the demo's answers, drawn once. */
 const StillStatistics = memo(function StillStatistics() {
   return <StatisticsBoard picture={STATS_PICTURE} links={STATS_LINKS} processChips={false} asPicture />
 })
@@ -144,42 +154,36 @@ function StudioBar({ on }: { on: 'Mission Control' | 'Statistics' }) {
 type Opening = 'mission' | 'stats'
 const ON_STATISTICS: Scene = { onStats: true, drawer: false, pressed: false, target: 'rest' }
 
-function Board({ still, opens = 'mission' }: { still: boolean; opens?: Opening }) {
+function Board({ still, off, opens = 'mission' }: { still: boolean; off: boolean; opens?: Opening }) {
   const box = useRef<HTMLDivElement>(null)
-  const [near, setNear] = useState(false)
+  // built well before it scrolls into view, dark until it is switched on, and kept: building it is long work, never
+  // done in the middle of the move that brings it in. A screen that only ever shows Statistics builds nothing else;
+  // the others build Mission Control, then the terminal, then Statistics
+  const whole = opens === 'mission'
+  const built = useNearBuild(box, { steps: whole ? 3 : 1, margin: '200% 0px' })
   const [inView, setInView] = useState(false)
   const [scene, setScene] = useState<Scene>(() => (opens === 'stats' ? ON_STATISTICS : sceneAt(0, still)))
+  const [seconds, setSeconds] = useState(0)
   const terminal = useRef<HTMLDivElement>(null)
   const [spots, setSpots] = useState<Partial<Record<Target, { x: number; y: number }>>>({})
-  // built once, well before it scrolls into view, and kept: building it is a long piece of work, so it is done while
-  // the page is still a screen and more away, never in the middle of the move that brings it in
   useEffect(() => {
     const element = box.current
     if (!element) return
-    const near = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) setNear(true)
-      },
-      { rootMargin: '200% 300%' }
-    )
     const seen = new IntersectionObserver(([entry]) => setInView(entry?.isIntersecting ?? false))
-    near.observe(element)
     seen.observe(element)
-    return () => {
-      near.disconnect()
-      seen.disconnect()
-    }
+    return () => seen.disconnect()
   }, [])
   // the show's clock runs outside React: each beat it shows the terminal lines written so far, and it redraws the
   // screen only when what the screen shows changes
   useEffect(() => {
-    if (still || !inView || opens === 'stats') return
+    if (still || off || !inView || opens === 'stats') return
     let beat = 0
     let shown = -1
     const tick = () => {
       beat = (beat + 1) % SHOW_LENGTH
       const next = sceneAt(beat, still)
       setScene((previous) => (sameScene(previous, next) ? previous : next))
+      if (!next.onStats) setSeconds(secondsAt(beat))
       const written = next.drawer ? Math.min(beat - OPEN + 1, SHOW_LINES.length) : 0
       if (written === shown) return
       shown = written
@@ -189,11 +193,11 @@ function Board({ still, opens = 'mission' }: { still: boolean; opens?: Opening }
     tick()
     const timer = setInterval(tick, BEAT)
     return () => clearInterval(timer)
-  }, [still, inView, opens])
+  }, [still, off, inView, opens])
   // where the pointer's targets sit on the screen, read once the screen is in view
   useEffect(() => {
     const element = box.current
-    if (!element || !inView || !near) return
+    if (!element || !inView || built === 0) return
     const frame = element.getBoundingClientRect()
     const at = (selector: string, dx = 0.5, dy = 0.5) => {
       const found = element.querySelector(selector)
@@ -208,19 +212,28 @@ function Board({ still, opens = 'mission' }: { still: boolean; opens?: Opening }
       stats: at('[data-tab="Statistics"]', 0.4, 0.6),
       mission: at('[data-tab="Mission Control"]', 0.4, 0.6)
     })
-  }, [inView, near])
+  }, [inView, built])
   const { onStats, drawer, pressed } = scene
   const spot = spots[scene.target] ?? spots.rest
   return (
-    <div ref={box} inert aria-hidden='true' className='relative size-full overflow-hidden bg-background'>
-      {near && (
+    <div
+      ref={box}
+      inert
+      aria-hidden='true'
+      className={cn(
+        // contained, so a change in it never lays out the page; always painted, so a fast scroll never finds it dark
+        'relative size-full overflow-hidden bg-background transition-opacity duration-700 contain-content',
+        off && 'opacity-0'
+      )}
+    >
+      {built > 0 && (
         <MotionProvider>
           {/* the app, drawn at twice the size and scaled to half, so a full screen of it fits */}
           <div className='absolute top-0 left-0 flex h-[200%] w-[200%] origin-top-left scale-50 flex-col'>
             <StudioBar on={onStats ? 'Statistics' : 'Mission Control'} />
             <div className='relative min-h-0 flex-1'>
               <div className={cn('absolute inset-0 overflow-hidden p-4', onStats && 'invisible')}>
-                <StillBoard />
+                {whole && <StillBoard seconds={seconds} />}
               </div>
               <motion.div
                 className='absolute inset-y-0 right-0 flex w-1/2 flex-col border-l border-border bg-popover text-popover-foreground shadow-xl'
@@ -233,11 +246,11 @@ function Board({ still, opens = 'mission' }: { still: boolean; opens?: Opening }
                     atta-labs/vinaya · #{SHOW_TASK}
                   </Text>
                   <Text as='span' size='sm' weight='medium'>
-                    Terminal keeps its place while you read
+                    {BOARD_STATE.repositories.mock?.tasks[SHOW_TASK]?.title}
                   </Text>
                 </div>
                 <div ref={terminal} className='flex min-h-0 flex-1 flex-col p-3'>
-                  <StillTerminal />
+                  {whole && built > 1 && <StillTerminal />}
                 </div>
               </motion.div>
               <div className={cn('absolute inset-0 overflow-hidden p-6', !onStats && 'invisible')}>
@@ -246,7 +259,7 @@ function Board({ still, opens = 'mission' }: { still: boolean; opens?: Opening }
                   animate={{ y: onStats ? '-35%' : '0%' }}
                   transition={onStats ? { duration: 6, ease: 'easeInOut', delay: 0.6 } : { duration: 0 }}
                 >
-                  <StillStatistics />
+                  {(!whole || built > 2) && <StillStatistics />}
                 </motion.div>
               </div>
             </div>
@@ -368,11 +381,7 @@ export function Laptop({
         <div className='min-h-0 w-full flex-1 bg-border p-px [clip-path:polygon(0.75rem_0,calc(100%-0.75rem)_0,100%_0.75rem,100%_100%,0_100%,0_0.75rem)]'>
           <div className='size-full bg-card p-2.5 pb-3 [clip-path:polygon(0.7rem_0,calc(100%-0.7rem)_0,100%_0.7rem,100%_100%,0_100%,0_0.7rem)]'>
             <div className={cn('size-full overflow-hidden rounded-sm', off && 'bg-background')}>
-              {!off && (
-                <div className='size-full transition-opacity duration-700 starting:opacity-0'>
-                  <Board still={still} opens={opens} />
-                </div>
-              )}
+              <Board still={still} off={off} opens={opens} />
             </div>
           </div>
         </div>
@@ -485,11 +494,7 @@ export function Browser({
         </Text>
       </div>
       <div className={cn('min-h-0 flex-1', off && 'bg-background')}>
-        {!off && (
-          <div className='size-full transition-opacity duration-700 starting:opacity-0'>
-            <Board still={still} opens={opens} />
-          </div>
-        )}
+        <Board still={still} off={off} opens={opens} />
       </div>
     </div>
   )

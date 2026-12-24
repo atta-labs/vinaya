@@ -1,18 +1,27 @@
 import { ArrowUpRight } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useId } from 'react'
+import { Children, cloneElement, isValidElement, useId } from 'react'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 import { Button } from './button'
+import { EngravedMark, type Engraving } from './engraved-mark'
 import { Heading } from './typography/heading'
 import { Text } from './typography/text'
-import { ShowcaseDrift, ShowcaseGridWash, ShowcaseSlide, ShowcaseWhenNear } from './showcase-motion'
+import { ShowcaseDrift, ShowcaseGridWash, ShowcaseDrawer, ShowcaseWhenNear } from './showcase-motion'
 import { Frame, type FrameTint, type FrameTintFrom } from './frame'
 import { ShowcaseOneBand } from './showcase-one-band'
 import { ShowcaseTint, TintedFoot, TintedFrame } from './showcase-tint'
+import {
+  CONTAINER_MATERIAL,
+  CONTAINER_TONE,
+  PLATE_TONE,
+  type Texture,
+  type TextureTone,
+  textureClass
+} from '../lib/texture'
 
 /* Showcase framing for landing pages: a section's frame (ShowcaseSection), a piece laid over another (ShowcaseElement),
-   and a bento grid of tiles on one frame (ShowcaseGrid, ShowcaseTile); and the page they sit on, told one way on every page:
+   and a bento grid of tiles on one frame or as cards of their own (ShowcaseGrid, ShowcaseTile); and the page they sit on, told one way on every page:
    a head (ShowcaseHead), one thing per section, each a big title and a line over a panel or a bento (ShowcaseHeading),
    then a close (ShowcaseClose), in one column (ShowcasePage). Styled with Tailwind on the theme's variables only. */
 
@@ -60,13 +69,19 @@ export function ShowcaseSection({
   colors,
   lights,
   quiet,
+  texture,
+  textureTone,
   className,
   contentClassName,
   children
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
+  /** The material the section's surface is made of (`Texture`); flat card colour when not given. */
+  texture?: Texture
+  /** The theme colour the material is laid over (`TextureTone`); the material's own grey when not given. */
+  textureTone?: TextureTone
   lights?: boolean
-  /** No border and no streak, on a frame's band where the band already tells it apart. */
+  /** No border and no streak of its own: a tile in a grid, which draws the hairline round it. */
   quiet?: boolean
   className?: string
   contentClassName?: string
@@ -74,6 +89,10 @@ export function ShowcaseSection({
 }) {
   const seed = seedOf(useId())
   const shown = colors.slice(0, 3)
+  // every section is the container plate (`CONTAINER_MATERIAL` on `CONTAINER_TONE`), a grid's quiet tile too:
+  // the hairline the grid draws round it tells it apart from the page
+  const material = texture ?? CONTAINER_MATERIAL
+  const tone = textureTone ?? (texture === undefined ? CONTAINER_TONE : undefined)
   return (
     <div className={cn('relative isolate overflow-hidden rounded-xl p-px', !quiet && 'bg-border', className)}>
       {/* One arc per colour, each trailing the one before; a runtime start point on the turn puts each frame's
@@ -105,15 +124,35 @@ export function ShowcaseSection({
         />
       )}
       <div
+        data-slot='showcase-surface'
+        data-texture={material}
         className={cn(
-          'relative isolate h-full overflow-hidden rounded-[calc(var(--radius-2xl)-1px)] bg-card',
+          // the frame's own corner, so the border round it is one even line, never a second curve inside the first
+          'relative isolate h-full overflow-hidden rounded-[inherit]',
+          !quiet && 'bg-card',
+          textureClass(material, tone),
           contentClassName
         )}
       >
+        {/* no light of its own: the material's one soft light (`texture-*-toned`) is every container's, as a frame's is,
+            so a section and a frame never read lit from different sides */}
         {children}
       </div>
     </div>
   )
+}
+
+/**
+ * How a piece ends at its foot. It stands on the panel's bottom edge, so its corners there are square: at every size
+ * (`flat`), or from the width at which it reaches that edge (`md`, `lg`). `round` keeps them round.
+ */
+export type ShowcaseFoot = 'flat' | 'md' | 'lg' | 'round'
+
+export const SHOWCASE_FOOT: Record<ShowcaseFoot, string> = {
+  flat: 'foot-flat',
+  md: 'md:foot-flat',
+  lg: 'lg:foot-flat',
+  round: ''
 }
 
 /**
@@ -128,6 +167,7 @@ export function ShowcaseElement({
   behind,
   tintFrom,
   fade,
+  foot: end = 'md',
   className,
   children
 }: {
@@ -145,6 +185,8 @@ export function ShowcaseElement({
   /** The piece's own direction for the panel's tint: given, the piece is washed on its own, from that side. */
   tintFrom?: FrameTintFrom
   fade?: boolean
+  /** How the piece ends where it stands on the panel's floor (`ShowcaseFoot`): square by default. */
+  foot?: ShowcaseFoot
   className?: string
   children: ReactNode
 }) {
@@ -213,7 +255,11 @@ export function ShowcaseElement({
       {/* on the band, the card needs no border of its own */}
       <div
         data-slot='showcase-piece-content'
-        className={cn('h-full overflow-hidden rounded-xl', behind ? 'bg-background' : 'bg-card')}
+        className={cn(
+          'h-full overflow-hidden rounded-xl',
+          behind ? 'bg-background' : 'bg-card',
+          bottom && SHOWCASE_FOOT[end]
+        )}
       >
         {/* a window drawn inside (`ChromeFrame`, a console or a file) drops its own border, the band already sets it
             apart, and in the dark scheme sits on black: the page's own colour darkened, laid under its content so its text
@@ -221,7 +267,8 @@ export function ShowcaseElement({
         <div
           className={cn(
             'h-full *:h-full [&_[data-slot=chrome-frame]]:relative [&_[data-slot=chrome-frame]]:isolate [&_[data-slot=chrome-frame]]:border-transparent dark:[&_[data-slot=chrome-frame]]:bg-transparent dark:[&_[data-slot=chrome-frame]]:before:absolute dark:[&_[data-slot=chrome-frame]]:before:inset-0 dark:[&_[data-slot=chrome-frame]]:before:-z-10 dark:[&_[data-slot=chrome-frame]]:before:bg-background dark:[&_[data-slot=chrome-frame]]:before:brightness-[0.3]',
-            fade && 'mask-b-from-60%'
+            fade && 'mask-b-from-60%',
+            bottom && SHOWCASE_FOOT[end]
           )}
         >
           {children}
@@ -261,11 +308,6 @@ export function ShowcaseBackdrop({
     </div>
   )
 }
-
-/** A fine film grain: white specks of noise with no colour of their own (an SVG noise filter), laid over a panel's
- * grey light to give it texture. */
-const GRAIN =
-  'bg-[url("data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%27160%27%20height=%27160%27%3E%3Cfilter%20id=%27g%27%3E%3CfeTurbulence%20type=%27fractalNoise%27%20baseFrequency=%270.9%27%20numOctaves=%273%27%20stitchTiles=%27stitch%27/%3E%3CfeColorMatrix%20values=%270%200%200%200%201%200%200%200%200%201%200%200%200%200%201%200%200%200%200.9%200%27/%3E%3C/filter%3E%3Crect%20width=%27100%25%27%20height=%27100%25%27%20filter=%27url(%23g)%27/%3E%3C/svg%3E")] bg-size-[160px_160px]'
 
 /** Where a panel's grey light falls from and how far it reaches: its glow, and the mask that lays its grain under the
  * same light, and the side it falls on. One is picked per panel, from those on its `light` side when it names one. */
@@ -310,8 +352,9 @@ export function ShowcaseLight({ light: side }: { light?: 'left' | 'right' | 'top
   const light = corner ?? lights[seed % lights.length] ?? PANEL_LIGHTS[0]
   return (
     <ShowcaseDrift seed={seed}>
-      <div className={cn('absolute inset-0', light.glow)} />
-      <div className={cn('absolute inset-0 opacity-20', GRAIN, light.grain)} />
+      <div data-material-light className={cn('absolute inset-0', light.glow)} />
+      {/* the one grain (`texture-grain`), under the same light; a surface made of a material already has it */}
+      <div className={cn('absolute inset-0 texture-grain in-data-texture:hidden', light.grain)} />
     </ShowcaseDrift>
   )
 }
@@ -329,10 +372,23 @@ export function ShowcasePanel({
   tintFrom,
   tintTo,
   oneBand = true,
+  framed = false,
+  texture,
+  textureTone,
   light: side,
+  mark,
   head,
   children
 }: {
+  /**
+   * No band (the default): the panel is a surface of its own with a soft shadow, and its pieces stand on it as cards,
+   * each with a hairline and a shadow. `true`: the panel in its band (`Frame`), its pieces in the same band.
+   */
+  framed?: boolean
+  /** The material the panel's surface is made of (`Texture`), under its light; the page's own fill when not given. */
+  texture?: Texture
+  /** The theme colour the material is laid over (`TextureTone`); the material's own grey when not given. */
+  textureTone?: TextureTone
   /** Kept for the callers; the panel's band (`Frame`) carries no colour streak. */
   colors: [ShowcaseColor, ...ShowcaseColor[]]
   height?: string
@@ -341,6 +397,11 @@ export function ShowcasePanel({
   floor?: boolean
   /** The side the grey light falls on, where nothing covers it, or the top corner it falls from; any side when not given. */
   light?: 'left' | 'right' | 'top-left' | 'top-right'
+  /**
+   * A small mark cut into the panel's bare metal, in the top corner its light falls from; a fire cuts it as the panel
+   * comes into view. Left out on a phone, where the pieces cover that corner.
+   */
+  mark?: Engraving
   /** On a wide screen, lay the pieces out mirrored: what the page places on the right sits on the left. */
   flip?: boolean
   /** A colour washed into the panel's band from one side (`Frame`'s `tint`). */
@@ -352,39 +413,69 @@ export function ShowcasePanel({
   oneBand?: boolean
   children: ReactNode
 }) {
-  return (
-    // One band, shared: the panel stands in a frame (`Frame`) and its pieces sit in the same band (`ShowcaseElement`).
-    // The lit panel draws no border of its own, so where a piece stands on the panel's edge its band and the frame's
-    // run together into one, never two bands with a line or a strip of the panel between them.
-    <Frame tint={tint} tintFrom={tintFrom} tintTo={tintTo}>
-      <ShowcaseTint value={{ tint, tintFrom, tintTo, oneBand }}>
-        <div
-          className={cn(
-            'relative overflow-hidden rounded-xl',
-            SHOWCASE_BACKDROP,
-            !head && height,
-            // mirrored as a whole, each piece's contents mirrored back, so the pieces swap sides and still read the right
-            // way while their bands and joins stay mirrored with them, against the walls they now stand on
-            flip && 'md:-scale-x-100 md:[&_[data-slot=showcase-piece-content]]:-scale-x-100'
-          )}
-        >
-          <ShowcaseLight light={side} />
-          {/* the band twice, one gradient: every band under every piece, then the front pieces' bands again over the
+  // With no band (the default) the panel stands alone, its pieces cards on it. Framed (`framed`), one band is shared:
+  // the panel stands in a frame (`Frame`) and its pieces sit in the same band (`ShowcaseElement`). The lit panel draws
+  // no border of its own, so where a piece stands on the panel's edge its band and the frame's run together into one,
+  // never two bands with a line or a strip of the panel between them.
+  const banded = framed && oneBand
+  const surface = (
+    <ShowcaseTint value={framed ? { tint, tintFrom, tintTo, oneBand } : { oneBand: true, framed: false }}>
+      <div
+        className={cn(
+          'relative overflow-hidden',
+          framed
+            ? 'rounded-xl'
+            : // no band: the panel stands alone, and each piece on it is a card a hairline and a soft shadow lift
+              'rounded-3xl border border-border shadow-lg [&_[data-slot=showcase-piece-content]]:border [&_[data-slot=showcase-piece-content]]:border-border [&_[data-slot=showcase-piece-content]]:shadow-lg',
+          SHOWCASE_BACKDROP,
+          // the panel's own surface is the plate on the page colour, unless it names another material
+          textureClass(
+            texture ?? CONTAINER_MATERIAL,
+            textureTone ?? (texture === undefined ? CONTAINER_TONE : undefined)
+          ),
+          !head && height,
+          // on a phone, pieces that stack (ShowcasePiece's `stack`) stand in the panel's flow, so it is as tall as they are
+          'max-md:has-[>[data-stack]]:h-auto',
+          // mirrored as a whole, each piece's contents mirrored back, so the pieces swap sides and still read the right
+          // way while their bands and joins stay mirrored with them, against the walls they now stand on
+          flip && 'md:-scale-x-100 md:[&_[data-slot=showcase-piece-content]]:-scale-x-100'
+        )}
+      >
+        <ShowcaseLight light={side} />
+        {mark && (
+          <EngravedMark
+            engraving={mark}
+            fire
+            className={cn(
+              'absolute! top-5 w-10 max-md:hidden lg:w-14',
+              side === 'right' || side === 'top-right' ? 'right-5' : 'left-5',
+              // a mirrored panel's mark is mirrored back
+              flip && '-scale-x-100'
+            )}
+          />
+        )}
+        {/* the band twice, one gradient: every band under every piece, then the front pieces' bands again over the
               piece behind them (between it and the front pieces), so a front piece's band shows where it lies on it */}
-          {oneBand && <ShowcaseOneBand tint={tint} tintFrom={tintFrom} tintTo={tintTo} />}
-          {oneBand && <ShowcaseOneBand tint={tint} tintFrom={tintFrom} tintTo={tintTo} front />}
-          {/* a head lies on the same light, above what the panel holds, which then takes the panel's height */}
-          {head && <div className='relative z-[3]'>{head}</div>}
-          {head ? <div className={cn('relative', height)}>{children}</div> : children}
-          {!floor && (
-            <div
-              aria-hidden
-              className='pointer-events-none absolute inset-x-0 bottom-0 z-10 h-32 bg-linear-to-t from-card from-35% to-transparent'
-            />
-          )}
-        </div>
-      </ShowcaseTint>
+        {banded && <ShowcaseOneBand tint={tint} tintFrom={tintFrom} tintTo={tintTo} />}
+        {banded && <ShowcaseOneBand tint={tint} tintFrom={tintFrom} tintTo={tintTo} front />}
+        {/* a head lies on the same light, above what the panel holds, which then takes the panel's height */}
+        {head && <div className='relative z-[3]'>{head}</div>}
+        {head ? <div className={cn('relative', height)}>{children}</div> : children}
+        {!floor && (
+          <div
+            aria-hidden
+            className='pointer-events-none absolute inset-x-0 bottom-0 z-10 h-32 bg-linear-to-t from-card from-35% to-transparent'
+          />
+        )}
+      </div>
+    </ShowcaseTint>
+  )
+  return framed ? (
+    <Frame tint={tint} tintFrom={tintFrom} tintTo={tintTo}>
+      {surface}
     </Frame>
+  ) : (
+    surface
   )
 }
 
@@ -402,16 +493,21 @@ const PIECE_PLACE = {
  * its lower half, in a ShowcaseElement so it reads as on top. On a wide screen the bigger piece behind sits wide and
  * high on the left and the smaller piece in front low on the right, barely overlapping (`at`, md: position and width, places one elsewhere),
  * and every piece runs down into the panel's floor. `height` sizes each on a phone. `fade` fades the piece out at its
- * foot (a front piece inside its border, which stays). `tall` runs a piece in front down the panel's whole height; on a phone
- * it is a drawer that slides in from the right as the panel is scrolled into view.
+ * foot (a front piece inside its border, which stays). `tall` runs a piece in front down the panel's whole height: a drawer that
+ * opens from the side, once, when the panel is scrolled into view. `stack` sets the pieces one under
+ * the other on a phone instead, each whole and full width at its `height`, the piece behind first, and the panel takes
+ * their height; a wide screen lays them out as without it.
  */
 export function ShowcasePiece({
   front,
   tintFrom,
   tall,
+  stack,
   at,
   height,
   fade,
+  // on a phone only a stacked piece in front, the last in the panel, comes down to the panel's floor
+  foot = stack && front ? 'flat' : 'md',
   inert,
   className,
   children
@@ -420,9 +516,13 @@ export function ShowcasePiece({
   /** This piece's own direction for the panel's tint (see `ShowcaseElement`). */
   tintFrom?: FrameTintFrom
   tall?: boolean
+  /** On a phone, stand in the panel's flow, full width, under the piece before it, so neither covers the other. */
+  stack?: boolean
   at?: string
   height: string
   fade?: boolean
+  /** How the piece ends where it stands on the panel's floor (`ShowcaseFoot`): square by default. */
+  foot?: ShowcaseFoot
   inert?: boolean
   className?: string
   children: ReactNode
@@ -439,16 +539,21 @@ export function ShowcasePiece({
       inert={inert}
       data-slot='showcase-piece'
       data-front={front ? '' : undefined}
+      data-stack={stack ? '' : undefined}
       className={cn(
         'absolute md:inset-x-auto',
-        // on a phone a `tall` piece is a drawer over the piece behind, sliding in from the right as the panel is
-        // scrolled into view; any other piece in front is laid over the lower half of the one behind
-        front
-          ? tall
-            ? 'top-3 right-0 z-[2] h-110 w-[85%] sm:w-[70%]'
-            : 'inset-x-0 top-72 z-[2] h-115'
-          : // on a phone the piece behind sits flush on the left, as on a wide screen, leaving the top right to the light
-            'left-0 top-16 h-110 w-[72%]',
+        // on a phone a stacked piece stands in the panel's flow, full width: the piece behind under the panel's light,
+        // the piece in front under it, its band's width apart; a `tall` piece is otherwise a drawer over the piece
+        // behind, opening from the side; any other piece in front is laid over
+        // the lower half of the one behind
+        stack
+          ? cn('max-md:relative max-md:w-full', front ? 'z-[2] max-md:mt-2' : 'max-md:mt-16')
+          : front
+            ? tall
+              ? 'top-3 right-0 z-[2] h-110 w-[85%] sm:w-[70%]'
+              : 'inset-x-0 top-72 z-[2] h-115'
+            : // on a phone the piece behind sits flush on the left, as on a wide screen, leaving the top right to the light
+              'left-0 top-16 h-110 w-[72%]',
         place,
         height,
         // on a wide screen every piece stands on the panel's floor, so its band shows all the way round
@@ -457,18 +562,18 @@ export function ShowcasePiece({
       )}
     >
       {front && tall ? (
-        <ShowcaseSlide>
-          <ShowcaseElement edges={edges} tintFrom={tintFrom} fade={fade} className='h-full'>
+        <ShowcaseDrawer phone={!stack}>
+          <ShowcaseElement edges={edges} tintFrom={tintFrom} fade={fade} foot={foot} className='h-full'>
             {children}
           </ShowcaseElement>
-        </ShowcaseSlide>
+        </ShowcaseDrawer>
       ) : front ? (
-        <ShowcaseElement edges={edges} tintFrom={tintFrom} fade={fade} className='h-full'>
+        <ShowcaseElement edges={edges} tintFrom={tintFrom} fade={fade} foot={foot} className='h-full'>
           {children}
         </ShowcaseElement>
       ) : (
-        <ShowcaseElement edges={edges} tintFrom={tintFrom} behind className='h-full'>
-          <div className={cn('h-full *:h-full', fade && 'mask-b-from-72%')}>{children}</div>
+        <ShowcaseElement edges={edges} tintFrom={tintFrom} behind foot={foot} className='h-full'>
+          <div className={cn('h-full *:h-full', fade && 'mask-b-from-72%', SHOWCASE_FOOT[foot])}>{children}</div>
         </ShowcaseElement>
       )}
     </div>
@@ -506,7 +611,12 @@ export function ShowcaseSplit({
               {half.label}
             </Heading>
             {/* each half's window stands on the panel's floor in its own band, as a piece does */}
-            <ShowcaseElement edges={['bottom']} className='min-h-0 flex-1'>
+            <ShowcaseElement
+              edges={['bottom']}
+              // stacked, only the second half comes down to the panel's floor
+              foot={at === 1 ? 'flat' : 'lg'}
+              className='min-h-0 flex-1'
+            >
               {half.children}
             </ShowcaseElement>
           </div>
@@ -516,42 +626,110 @@ export function ShowcaseSplit({
   )
 }
 
+/** How a ShowcaseGrid sets its tiles out: on one frame's band, or each as a card of its own straight on the page. */
+export type ShowcaseGridVariant = 'frame' | 'cards'
+
 /**
  * A bento grid of showcase tiles on six tracks. A wide screen sets tiles side by side by their size; a tablet halves
  * the sizes (small and medium tiles two to a row, large and full ones alone); a phone stacks every tile. Every tile's
  * picture is cut at the same height, so the tiles of a row always line up, whatever the picture holds.
+ *
+ * `variant='frame'` (the default) floats the tiles on the page, with no plate behind them unless a `tint` or a `texture`
+ * asks for one (`Frame`'s band). `variant='cards'`
+ * draws no band: each tile is a card straight on the page, with its own thin border and slow streak in its colours
+ * (`ShowcaseSection`), lit under the pointer when it is a link. The grid hands the variant to each `ShowcaseTile` among
+ * its children, so the call site sets it once, here.
  */
 export function ShowcaseGrid({
+  variant = 'frame',
   tint,
   tintFrom,
   tintTo,
   alive,
+  bordered = true,
+  texture,
+  textureTone,
   className,
   children
 }: {
-  /** A colour washed into the band from one side (`Frame`'s `tint`). */
+  /**
+   * Each tile drawn at rest with the faint hairline of the one tile light (`tile-rest`), so the tiles read as separate
+   * things before the pointer finds them, and on a touch screen, which has no pointer. On by default; `false` for a
+   * band whose tiles must read as one surface. The band's only.
+   */
+  bordered?: boolean
+  /**
+   * The material (`Texture`): with `frame` the band is made of it, with `cards` every card is (unless a tile names its
+   * own).
+   */
+  texture?: Texture
+  /** The theme colour the material is laid over (`TextureTone`); the material's own grey when not given. */
+  textureTone?: TextureTone
+  /** The tiles on one band (`frame`, the default) or each a card of its own on the page (`cards`). */
+  variant?: ShowcaseGridVariant
+  /** A colour washed into the band from one side (`Frame`'s `tint`). The band's only: does nothing with `cards`. */
   tint?: FrameTint
+  /** The band's only, as `tint`. */
   tintFrom?: FrameTintFrom
+  /** The band's only, as `tint`. */
   tintTo?: 'band' | 'black'
-  /** For tiles that open somewhere: a soft light over the tile under the pointer, strongest at the pointer (`ShowcaseGridWash`). */
+  /**
+   * For tiles that open somewhere: a soft light over the tile under the pointer, strongest at the pointer
+   * (`ShowcaseGridWash`). The band's only: with `cards` each linked card lights its own border instead.
+   */
   alive?: boolean
   className?: string
   children: ReactNode
 }) {
-  // The tiles share one surface, the frame's band, and the band between them is as thick as its edge: the same
-  // line that runs between the footer's two cards.
+  if (variant === 'cards') {
+    // No band: the tiles stand on the page, as far apart as they were on the band, and the grid's edge is the cards'
+    // edge, so they line up with what sits above them.
+    return (
+      <div data-slot='showcase-grid' className={cn('grid grid-cols-1 gap-2 md:grid-cols-6', className)}>
+        {Children.map(children, (child) =>
+          isValidElement<{ card?: boolean; texture?: Texture; textureTone?: TextureTone }>(child) &&
+          child.type === ShowcaseTile
+            ? cloneElement(child, {
+                card: true,
+                texture: child.props.texture ?? texture,
+                textureTone: child.props.textureTone ?? textureTone
+              })
+            : child
+        )}
+      </div>
+    )
+  }
+  // By default no plate: the page itself shows between the tiles, its colour or its sky, and each tile floats on it by
+  // its own hairline (`tile-rest`). A `tint` or a `texture` asks for a plate, and gets the frame's band.
+  const plate = tint !== undefined || texture !== undefined
   return (
     <Frame
       tint={tint}
       tintFrom={tintFrom}
       tintTo={tintTo}
-      className={cn('grid grid-cols-1 md:grid-cols-6', alive && 'relative isolate', className)}
+      texture={texture}
+      textureTone={textureTone ?? (texture && PLATE_TONE)}
+      className={cn(
+        'grid grid-cols-1 md:grid-cols-6',
+        !plate && 'gap-3 rounded-xl bg-transparent p-0',
+        alive && 'relative isolate',
+        // every tile, not the light laid over them
+        bordered && '[&>:not([aria-hidden])]:tile-rest',
+        className
+      )}
     >
       {alive && <ShowcaseGridWash />}
       {children}
     </Frame>
   )
 }
+
+/** A tile lit, held still: the one tile light (`tile-lit` in the global stylesheet), for a tile pointed at by state. */
+export const SHOWCASE_TILE_LIT = 'tile-lit'
+
+/** The one tile light under the pointer, on keyboard focus, and on a menu's highlighted item. */
+export const SHOWCASE_TILE_HOVER =
+  'outline-none transition-[background-color,box-shadow] duration-100 hover:tile-lit focus-visible:tile-lit data-[active-item]:tile-lit'
 
 /** How many of the six tracks a tile takes on a wide screen: a third, a half, two thirds or all of the row. */
 type TileSize = 'sm' | 'md' | 'lg' | 'full'
@@ -575,21 +753,43 @@ export function ShowcaseTile({
   icon,
   title,
   picture,
+  live,
   href,
   wordsFirst,
   compact,
+  pictureClassName,
+  card,
+  texture,
+  textureTone,
   className,
   children
 }: {
   colors: [ShowcaseColor, ...ShowcaseColor[]]
+  /** The material the tile's surface is made of (`Texture`); a `cards` grid's `texture` sets it on every tile. */
+  texture?: Texture
+  /** The theme colour the material is laid over (`TextureTone`); the material's own grey when not given. */
+  textureTone?: TextureTone
+  /**
+   * A card of its own on the page, not a tile on a band: its own border and streak, lit under the pointer when it is a
+   * link. Set by the grid (`ShowcaseGrid`'s `variant='cards'`), not at the call site.
+   */
+  card?: boolean
   /** The title and line above the picture rather than under it. */
   wordsFirst?: boolean
   /** A short picture: a tile in a summary of a page, not one that stands for a whole section. */
   compact?: boolean
+  /** Classes for the box the picture is cut to, after its own: another height, or no fade at its foot. */
+  pictureClassName?: string
   size?: TileSize
   icon?: ReactNode
   title: ReactNode
   picture?: ReactNode
+  /**
+   * The picture runs, and is long work to build (a ticking board, a live feed): it is built after the page has loaded
+   * and its clocks stop off screen (`ShowcaseWhenNear`). A still picture needs none of it: it is in the page from the
+   * start, so no scroll ever finds it empty.
+   */
+  live?: boolean
   /** Where the tile leads: the whole tile is the link; the band round it does the rest. */
   href?: string
   className?: string
@@ -598,7 +798,10 @@ export function ShowcaseTile({
   const tile = (
     <ShowcaseSection
       colors={colors}
-      quiet
+      quiet={!card}
+      texture={texture}
+      textureTone={textureTone}
+      lights={card && href !== undefined ? true : undefined}
       className={cn('min-w-0', href ? 'h-full' : cn(SPAN[size], className))}
       contentClassName={cn('flex flex-col p-4', compact ? 'gap-4 lg:p-5' : 'gap-5 lg:p-6')}
     >
@@ -606,10 +809,11 @@ export function ShowcaseTile({
         <div
           className={cn(
             'relative overflow-hidden mask-b-from-[calc(100%-56px)]',
-            compact ? 'h-36 lg:h-40' : 'h-75 lg:h-85'
+            compact ? 'h-36 lg:h-40' : 'h-75 lg:h-85',
+            pictureClassName
           )}
         >
-          <ShowcaseWhenNear className='h-full'>{picture}</ShowcaseWhenNear>
+          {live ? <ShowcaseWhenNear className='h-full'>{picture}</ShowcaseWhenNear> : picture}
         </div>
       )}
       <div
@@ -629,10 +833,11 @@ export function ShowcaseTile({
         <div
           className={cn(
             'relative mt-auto overflow-hidden mask-b-from-[calc(100%-56px)]',
-            compact ? 'h-36 lg:h-40' : 'h-75 lg:h-85'
+            compact ? 'h-36 lg:h-40' : 'h-75 lg:h-85',
+            pictureClassName
           )}
         >
-          <ShowcaseWhenNear className='h-full'>{picture}</ShowcaseWhenNear>
+          {live ? <ShowcaseWhenNear className='h-full'>{picture}</ShowcaseWhenNear> : picture}
         </div>
       )}
     </ShowcaseSection>

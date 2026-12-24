@@ -2,12 +2,11 @@
 
 import { ChromeFrame, Tabs, TabsContent, TabsList, TabsTrigger, cn } from '@vinaya/ui'
 import { FileCode2, FileText } from 'lucide-react'
-import { useReducedMotion } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ENGINE_FILES, type EngineFile } from './engine-files'
 
 /* The Engine's files in an editor window, one tab each: the flow, the grant files that say what an agent may do and
-   which tools it gets, and the Developer's doctrine. The tabs (the library's Tabs) turn on their own; a click picks one and holds it. The
+   which tools it gets, and the Developer's doctrine. The tabs (the library's Tabs) stay on the flow; a click opens another file. The
    window shows the top of each file, cut at its foot: no scrolling. The flow opens at its agents, where the steps
    name the roles the grant files define. */
 
@@ -59,31 +58,12 @@ function Page({ file }: { file: EngineFile }) {
 }
 
 export function EngineEditor() {
-  const reduced = useReducedMotion()
+  // the editor holds still on the flow, so its lines can be read while the graph beside it runs; a tab opens another
+  // file, which replaces the one shown at once, never laid over it
   const [shown, setShown] = useState(ENGINE_FILES[0]?.key ?? 'flow')
-  const [held, setHeld] = useState(false)
-  useEffect(() => {
-    if (reduced || held) return
-    const timer = setInterval(
-      () =>
-        setShown((key) => {
-          const at = ENGINE_FILES.findIndex((file) => file.key === key)
-          return ENGINE_FILES[(at + 1) % ENGINE_FILES.length]?.key ?? key
-        }),
-      4500
-    )
-    return () => clearInterval(timer)
-  }, [reduced, held])
   return (
     <ChromeFrame variant='window' className='h-full'>
-      <Tabs
-        value={shown}
-        onValueChange={(key) => {
-          setShown(key)
-          setHeld(true)
-        }}
-        className='flex h-full flex-col'
-      >
+      <Tabs value={shown} onValueChange={setShown} className='flex h-full flex-col'>
         {/* the tabs, one to a file, the open one lit like an editor's */}
         <TabsList aria-label='Engine files' className='shrink-0 overflow-x-auto border-border'>
           {ENGINE_FILES.map((file) => (
@@ -102,7 +82,11 @@ export function EngineEditor() {
           ))}
         </TabsList>
         {ENGINE_FILES.map((file) => (
-          <TabsContent key={file.key} value={file.key} className='mt-0 min-h-0 overflow-hidden max-md:overflow-auto'>
+          <TabsContent
+            key={file.key}
+            value={file.key}
+            className='mt-0 min-h-0 overflow-hidden transition-none duration-0'
+          >
             <Page file={file} />
           </TabsContent>
         ))}

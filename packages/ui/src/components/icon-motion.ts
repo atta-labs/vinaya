@@ -2,6 +2,7 @@
 
 import { useReducedMotion, type TargetAndTransition, type Transition } from 'motion/react'
 
+import { useLive } from '../lib/near'
 import type { GlyphAlign, GlyphWeight, IconSize } from './glyph'
 
 /**
@@ -17,8 +18,10 @@ export type IconProps = {
   still?: boolean
 }
 
+/** Whether an icon rests: asked to, under reduced motion, or while the picture it is part of is off screen (`useLive`). */
 export function useIconStill(still: boolean) {
-  return Boolean(useReducedMotion()) || still
+  const live = useLive()
+  return Boolean(useReducedMotion()) || still || !live
 }
 
 const stepEnd = (progress: number) => (progress < 1 ? 0 : 1)

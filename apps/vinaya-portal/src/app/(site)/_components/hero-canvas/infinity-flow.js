@@ -56,8 +56,15 @@ const columnOf = (deg) => {
   return -1
 }
 
-export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors, fabric, pace = 1 }) {
+export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors, fabric, pace = 1, hubR }) {
   const { rOut, rIn, k, gripR } = dims
+  /* COMPARISON VARIANT ONLY (hero-timeline.ts RETRACT_TIMELINE, a harness with no arms): `hubR` moves the points the
+     current plugs into from the corner bolts (dims.rMid) in to that radius round the centre, draws each strand in to
+     there, and never shows the column currents (there are no columns). Absent, everything is as it always was. */
+  const plugR = hubR ?? dims.rMid
+  // its plugs' outer faces (a bolt head's apothem out from its centre); the strands are drawn from there out
+  const hubFace = plugR + 20 * k * Math.cos(Math.PI / 6)
+  const drawFrom = hubR === undefined ? rOut * 0.9 : hubFace
   // packets run at FLOW_U along the lead strand's own length, times `pace` (the portal test runs a little slower)
   const loopLen = sampleStrand(STRANDS[0], rOut).at(-1).len
   const SPEED = (FLOW_U * pace) / loopLen // loops per second
@@ -77,6 +84,7 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
     uHead: { value: 0 },
     uBorn: { value: 0 },
     uROut: { value: rOut },
+    uDrawFrom: { value: drawFrom },
     uC1: { value: new THREE.Vector3() },
     uC2: { value: new THREE.Vector3() },
     uC3: { value: new THREE.Vector3() }
@@ -85,8 +93,7 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
      there (below). Same plan mapping as the strands: (cos, −sin). */
   const BOLT_A = 20 * k * Math.cos(Math.PI / 6) + 0.002 // the bolt head's apothem (harness-model.js: hex r 20k)
   const bolts = COLUMN_DEG.map(
-    (deg) =>
-      new THREE.Vector2(Math.cos((deg * Math.PI) / 180) * dims.rMid, -Math.sin((deg * Math.PI) / 180) * dims.rMid)
+    (deg) => new THREE.Vector2(Math.cos((deg * Math.PI) / 180) * plugR, -Math.sin((deg * Math.PI) / 180) * plugR)
   )
   /* signed distance (plan) from a point to the nearest bolt head's hex: negative inside. The hex's flat faces sit at
      its radial direction and every 60° from it. */
@@ -131,7 +138,7 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
       const dp = boltDist(p.x, p.z)
       const dq = boltDist(q.x, q.z)
       if (dp < 0 === dq < 0) continue
-      if (Math.hypot(p.x, p.z) < dims.rMid) continue // the inner crossing is under the column
+      if (Math.hypot(p.x, p.z) < plugR) continue // the inner crossing is under the column
       const f = dp / (dp - dq)
       const x = p.x + (q.x - p.x) * f
       const z = p.z + (q.z - p.z) * f
@@ -291,7 +298,7 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
         }`,
       fragmentShader: `
         uniform float uTime; uniform float uHead; uniform float uBorn; uniform float uPhase;
-        uniform float uAlpha; uniform float uExit; uniform float uROut;
+        uniform float uAlpha; uniform float uExit; uniform float uROut; uniform float uDrawFrom;
         uniform vec3 uC1; uniform vec3 uC2; uniform vec3 uC3;
         uniform vec2 uBolt[4]; uniform float uBoltA; uniform vec2 uBoltY;
         varying float vU; varying float vR; varying float vSide; varying vec2 vXZ; varying vec3 vW;
@@ -335,7 +342,7 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
           return mix(uC3, uC1, s - 2.0);
         }
         void main() {
-          if (vR < uROut * 0.9) discard; // never drawn inside the ring: the columns carry it there
+          if (vR < uDrawFrom) discard; // never drawn inside the ring: the columns carry it there
           float hb = boltDist(vXZ);
           if (hb < 0.0) discard; // it goes into the bolt, through a socket on its face
           if (behindBolt(vW)) discard;
@@ -362,7 +369,8 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
     mesh.renderOrder = 6
     mesh.visible = false
     group.add(mesh)
-    const exit = pts.find((p) => p.u > 0 && p.r > rOut).u
+    /* where the strand first shows: past the ring, or (hubR) just past the collar the current leaves */
+    const exit = pts.find((p) => p.u > 0 && p.r > (hubR === undefined ? rOut : hubFace)).u
     mat.uniforms.uExit.value = exit
     // u → sample lookup, for where a packet head is inside the harness
     const lut = new Int32Array(1001)
@@ -583,9 +591,18 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
       for (let i = 0; i < n; i++) {
         const p = pts[i]
         fabric.sample(p.x, p.z, disp)
-        rideX[i] = p.x + disp[0]
-        rideY[i] = Math.max(restY[i], disp[1] + RIDE)
-        rideZ[i] = p.z + disp[2]
+        if (hubR === undefined) {
+          rideX[i] = p.x + disp[0]
+          rideY[i] = Math.max(restY[i], disp[1] + RIDE)
+          rideZ[i] = p.z + disp[2]
+        } else {
+          /* (hubR) inside the ring a strand runs to the collar beside main: a wave lifting it there would throw it
+             across main, so it rides the waves less the nearer main it lies */
+          const w = smoothstep(hubFace, rOut, p.r)
+          rideX[i] = p.x + disp[0] * w
+          rideY[i] = Math.max(restY[i], restY[i] + (disp[1] + RIDE - restY[i]) * w)
+          rideZ[i] = p.z + disp[2] * w
+        }
       }
       const pos = st.mesh.geometry.attributes.position
       const next = st.mesh.geometry.attributes.nextPos
@@ -617,7 +634,8 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
     group.visible = true
     const d = settled ? Number.POSITIVE_INFINITY : (t - start) * FLOW_U * rush
     const fill = Math.min(1, d / ne.len)
-    const head = Math.max(0, (d - ne.len - underBolt) / loopLen)
+    /* with no columns (hubR) the front leaves the collar at the release itself */
+    const head = Math.max(0, (hubR === undefined ? d - ne.len - underBolt : d) / loopLen)
     const born = head >= 1
     for (const s of strands) s.mesh.visible = head > 0
     shared.uTime.value = t
@@ -626,7 +644,7 @@ export function buildInfinityFlow(THREE, { dims, seatY, dishDepth, dishR, colors
 
     for (const col of columns) {
       col.mat.uniforms.uFill.value = fill
-      col.mesh.visible = true
+      col.mesh.visible = hubR === undefined
     }
     if (fabric) ride()
   }

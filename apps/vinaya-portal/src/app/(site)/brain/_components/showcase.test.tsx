@@ -42,10 +42,12 @@ describe('ShowcaseTabs', () => {
     }
   })
 
-  it('lays the side bar and the picture on one frame inside the panel’s, the side bar on either side', () => {
+  it('lays the side bar and the picture on one frame, on a panel with no band of its own, the side bar on either side', () => {
     const right = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} layout='words-right' />)
     const left = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} layout='words-left' />)
-    for (const html of [right, left]) expect(html.match(/data-slot="frame"/g)).toHaveLength(2)
+    for (const html of [right, left]) expect(html.match(/data-slot="frame"/g)).toHaveLength(1)
+    const banded = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} framed />)
+    expect(banded.match(/data-slot="frame"/g)).toHaveLength(2)
     expect(right).toContain('lg:order-2')
     expect(left).not.toContain('lg:order-2')
   })
@@ -59,8 +61,17 @@ describe('ShowcasePanel', () => {
       </ShowcasePanel>
     )
     expect(lightSides(html).length).toBe(1)
-    expect(html.match(/data-slot="frame"/g)).toHaveLength(1)
+    expect(html).not.toContain('data-slot="frame"')
     expect(html).toContain('piece')
+  })
+
+  it('stands in a band only when framed', () => {
+    const html = renderToStaticMarkup(
+      <ShowcasePanel colors={['green']} framed>
+        <p>piece</p>
+      </ShowcasePanel>
+    )
+    expect(html.match(/data-slot="frame"/g)).toHaveLength(1)
   })
 
   it('mirrors its pieces on a wide screen when flipped', () => {

@@ -1,7 +1,7 @@
-import { ChevronDown } from 'lucide-react'
+import { Hexagon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
-import { DOCS_NAV } from '../docs/_lib/portal-docs'
+import { DOCS_NAV, DOCS_PAGES } from '../docs/_lib/portal-docs'
 
 import { NamedIcon } from './icons'
 import { Badge } from '@vinaya/ui'
@@ -31,11 +31,16 @@ const DOCS_GET_STARTED = '/docs/start/get-started'
  * Every row carries a drawn icon of the site's own family, found by the row's name, and a line short enough to sit
  * on one line beside it.
  */
-/** A group's trigger: its name and the chevron that turns while the panel is open. */
+/** A group's trigger: its name and a small outlined hexagon, filled with the accent while pointed at or open, and for
+ * as long as the page being read is one of the menu's. */
 const group = (name: string): ReactNode => (
-  <span className='flex items-center gap-1'>
+  <span className='flex items-center gap-1.5'>
     {name}
-    <ChevronDown className='size-3.5 transition-transform duration-200' aria-hidden />
+    <span className='relative size-2.5' aria-hidden>
+      <Hexagon className='size-2.5 text-muted-foreground' />
+      {/* the filled one, over the outline: it fades in and out by opacity, in step with the name's pill */}
+      <Hexagon className='absolute inset-0 size-2.5 fill-ring text-ring opacity-0 transition-opacity duration-200 ease-out group-hover:opacity-100 group-hover:duration-100 group-data-[state=open]:duration-100 group-focus-visible:opacity-100 group-data-[state=open]:opacity-100 group-data-active:opacity-100 motion-reduce:transition-none' />
+    </span>
   </span>
 )
 
@@ -50,6 +55,8 @@ const row = (label: string, href: string, description: string, iconName = label)
 /** One menu as the footer lists it too: its name and its blocks of rows. */
 export interface SiteMenu {
   name: string
+  /** The name's short form, for the top bar; the full name stays in the menu's own heading and in the footer. */
+  short?: string
   sections: TopBarGroupSection[]
   /** How the footer lists the menu, when not as the top bar does. */
   footer?: TopBarGroupSection[]
@@ -60,7 +67,8 @@ const menuLink = (
   menu: SiteMenu,
   panel: Pick<TopBarLinkGroup, 'sectionsLayout' | 'columns' | 'dense' | 'aside' | 'note' | 'panelClassName'> = {}
 ): TopBarLinkGroup => ({
-  label: group(menu.name),
+  label: group(menu.short ?? menu.name),
+  accessibleName: menu.name,
   items: menu.sections.flatMap((section) => section.items),
   sections: menu.sections,
   ...panel
@@ -70,8 +78,8 @@ const LOOP_HREF = DEV_REVIEW_LOOP_HREF
 const PLAN_REVIEW_HREF = PLAN_REVIEW_LOOP_HREF
 // Each menu is as wide as what it holds, no wider: the list and its preview; the list and its preview; two
 // columns of cards under the docs' overview.
-const HARNESS_WIDTH = 'w-[min(40rem,calc(100vw-2rem))]'
-const BRAIN_WIDTH = 'w-[min(40rem,calc(100vw-2rem))]'
+const HARNESS_WIDTH = 'w-[min(43rem,calc(100vw-2rem))]'
+const BRAIN_WIDTH = 'w-[min(43rem,calc(100vw-2rem))]'
 const DOCS_WIDTH = 'w-[min(34rem,calc(100vw-2rem))]'
 
 /** A row of the footer's map: a name behind its own small icon. The map sends each row to the docs page that
@@ -138,7 +146,7 @@ const HARNESS_STEPS: TopBarGroupItem[] = [
     eyebrow: 'Plan',
     preview: {
       title: 'A doc in, approved tasks out',
-      line: 'The Planner drafts, a Reviewer judges, round after round.',
+      line: 'Drafted and judged, round after round.',
       art: <LoopPreview kind='plan' />
     }
   },
@@ -147,7 +155,7 @@ const HARNESS_STEPS: TopBarGroupItem[] = [
     eyebrow: 'Build',
     preview: {
       title: 'A task in, a merged PR out',
-      line: 'The Developer builds, a Reviewer judges, until it merges.',
+      line: 'Built and judged, until it merges.',
       art: <LoopPreview kind='dev' />
     }
   },
@@ -169,6 +177,7 @@ const HARNESS_STEPS: TopBarGroupItem[] = [
 
 const HARNESS: SiteMenu = {
   name: 'Vinaya Harness',
+  short: 'Harness',
   sections: [
     {
       title: 'Vinaya Harness',
@@ -179,7 +188,7 @@ const HARNESS: SiteMenu = {
         exact: true,
         preview: {
           title: 'Your agents, run under one harness',
-          line: 'Ways of work, a life cycle, agents and the gates around them.',
+          line: 'Four parts, from an issue to a merged change.',
           art: <HarnessScene />
         }
       },
@@ -195,7 +204,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     eyebrow: 'See',
     preview: {
       title: 'See every run in flight',
-      line: 'Each task, agent and review round, live in Mission Control.',
+      line: 'Each task, agent and review round, live.',
       art: <StudioScene />
     }
   },
@@ -213,7 +222,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     eyebrow: 'Learn',
     preview: {
       title: 'See what keeps costing the team',
-      line: 'Planned: a failure that repeats, with its cost and its proof. The scene is an example.',
+      line: 'Planned. The scene is an example.',
       art: <FindingScene />
     }
   },
@@ -222,7 +231,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     eyebrow: 'Improve',
     preview: {
       title: 'One change per finding. You approve.',
-      line: 'Planned: nothing ships until someone approves it. The scene is an example.',
+      line: 'Planned. The scene is an example.',
       art: <ProposalScene />
     }
   }
@@ -230,6 +239,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
 
 const BRAIN: SiteMenu = {
   name: 'Vinaya Brain',
+  short: 'Brain',
   sections: [
     {
       title: 'Vinaya Brain',
@@ -285,7 +295,14 @@ const DOCS_SECTIONS: TopBarGroupSection[] = [
       // the front page is the overview above; Get started leads to the setup itself
       const label = id === 'start' ? 'Get started' : title
       const to = id === 'start' ? DOCS_GET_STARTED : href
-      return { label, href: to, icon: <NamedIcon name={label} size='row' />, description: DOCS_CAPTIONS[id] }
+      return {
+        label,
+        href: to,
+        // a docs set's pages do not all sit under its entry page's address
+        pages: DOCS_PAGES.filter((page) => page.group.id === id && page.href !== DOCS_HOME).map((page) => page.href),
+        icon: <NamedIcon name={label} size='row' />,
+        description: DOCS_CAPTIONS[id]
+      }
     })
   }
 ]

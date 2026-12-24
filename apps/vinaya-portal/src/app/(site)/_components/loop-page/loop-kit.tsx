@@ -1,6 +1,6 @@
 'use client'
 
-import { Badge, type BadgeTone, Text, cn } from '@vinaya/ui'
+import { Badge, type BadgeTone, Text, cn, textureClass } from '@vinaya/ui'
 import { Check } from 'lucide-react'
 import { type HTMLMotionProps, motion, useInView, useReducedMotion } from 'motion/react'
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
@@ -14,14 +14,15 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'rea
 /** How long one tick lasts, in ms. */
 export const TICK = 280
 
-const CARD = 'absolute rounded-lg border border-border bg-card text-card-foreground'
+// every card in a picture is the site's titanium on the card colour, as a library Card is
+const CARD = cn('absolute rounded-lg border border-border text-card-foreground', textureClass('titanium', 'card'))
 
 /**
  * A card in a picture: the one surface every part of every picture is drawn on, placed by its caller (a position and
  * a size). Its contents are placed by the caller too, always 16px in from the border (`inset-x-4`, `px-4`, `p-4`).
  */
 export function ArtCard({ className, ...props }: HTMLMotionProps<'span'>) {
-  return <motion.span className={cn(CARD, className)} {...props} />
+  return <motion.span data-texture='titanium' className={cn(CARD, className)} {...props} />
 }
 
 /** A place a card will take, still empty: a dashed outline of the same size. */

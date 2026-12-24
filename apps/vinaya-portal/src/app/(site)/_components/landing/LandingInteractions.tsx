@@ -109,14 +109,14 @@ export function useViewportHeight(): number {
 // so the copy target and the reference stay one tap apart.
 export function LabeledCommandCopy({ href, label, command }: { href: string; label: string; command: string }) {
   return (
-    <div className='flex w-full min-w-0 max-w-full flex-col items-center gap-2.5 min-[820px]:w-auto [&>button]:w-full min-[820px]:[&>button]:w-auto'>
+    <div className='flex w-full min-w-0 max-w-full flex-col items-start gap-2.5 sm:w-auto [&>button]:w-full sm:[&>button]:w-auto'>
       <NextLink href={href} variant='unstyled' className='inline-flex items-center gap-1.5'>
         <Text as='span' variant='eyebrow' tone='muted'>
           {label}
         </Text>
         <ArrowUpRight className='size-4 shrink-0' />
       </NextLink>
-      <TerminalCommand command={command} />
+      <TerminalCommand command={command} size='sm' />
     </div>
   )
 }

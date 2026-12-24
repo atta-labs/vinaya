@@ -9,6 +9,7 @@ import {
   ShowcaseTile,
   ShowcaseTilePicture
 } from '@vinaya/ui'
+import { PROPOSALS_ENGRAVING } from '@/app/(site)/_components/engravings'
 import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
 import { PartBadge } from '../../_components/PartBadge'
 import { ApproveShot, KindsShot, ProposalShot, QuestionsShot, VersionShot } from './shots'
@@ -40,7 +41,13 @@ export function ProposalsGrid() {
         title='What changes, and why'
         line='Planned, shown as an example: each proposal names one change and the finding behind it. Nothing applies itself: a named person approves.'
       >
-        <ShowcasePanel colors={['orange', 'green']} height='h-190 md:h-160' flip>
+        <ShowcasePanel
+          colors={['orange', 'green']}
+          height='h-190 md:h-160'
+          light='top-right'
+          mark={PROPOSALS_ENGRAVING}
+          flip
+        >
           <ShowcasePiece height='md:h-140'>
             <ProposalShot />
           </ShowcasePiece>

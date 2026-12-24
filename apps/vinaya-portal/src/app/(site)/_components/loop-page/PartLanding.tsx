@@ -1,4 +1,4 @@
-import { Frame, ShowcaseHead, ShowcaseHeading, ShowcaseLight, Text, cn } from '@vinaya/ui'
+import { Frame, FrameSurface, ShowcaseHead, ShowcaseHeading, Text, cn } from '@vinaya/ui'
 import { ArrowRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ButtonLink } from '../landing/ButtonLink'
@@ -126,13 +126,13 @@ export function PartBlock({ block, index, auras }: { block: PartBlockContent; in
 export function PartFigures({ stats, stack, next }: Pick<PartLandingContent, 'stats' | 'stack' | 'next'>) {
   return (
     <section className={cn(SECTION, 'relative')}>
-      {/* as the footer: one frame in the page's column, its cards on its band (the figures, what the part runs on, the
-          next part) */}
+      {/* one band in the page's column, its pieces titanium surfaces on it (the figures, what the part runs on,
+          the next part) */}
       <div className={WRAP}>
         <Frame className='flex flex-col'>
           <Figures stats={stats} />
-          {/* a plain card as the figures' tiles are, its tools as pills on the card's own fill */}
-          <div className='rounded-xl bg-background py-8'>
+          {/* its tools as pills */}
+          <FrameSurface className='py-8'>
             <div className='flex flex-col items-center gap-4 px-4'>
               <Text as='span' variant='eyebrow' size='sm' tone='muted'>
                 Runs on
@@ -150,10 +150,8 @@ export function PartFigures({ stats, stack, next }: Pick<PartLandingContent, 'st
                 ))}
               </ul>
             </div>
-          </div>
-          {/* lit as the footer's site map is, from the top right */}
-          <div className='relative overflow-hidden rounded-xl bg-background py-16 md:py-20'>
-            <ShowcaseLight light='top-right' />
+          </FrameSurface>
+          <FrameSurface className='relative overflow-hidden py-16 md:py-20'>
             <div className='relative flex flex-col items-center gap-8 px-4'>
               {next.mark}
               <ShowcaseHeading
@@ -176,7 +174,7 @@ export function PartFigures({ stats, stack, next }: Pick<PartLandingContent, 'st
                 </div>
               </ShowcaseHeading>
             </div>
-          </div>
+          </FrameSurface>
         </Frame>
       </div>
     </section>

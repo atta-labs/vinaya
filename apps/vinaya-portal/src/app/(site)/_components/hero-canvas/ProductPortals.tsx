@@ -120,7 +120,8 @@ export function ProductPortals({ sky = false }: { sky?: boolean }) {
                 onPointerLeave={() => setHovered((at) => (at === i ? null : at))}
               />
             </span>
-            <Text size='sm' tone='muted' className='m-0 max-w-xs'>
+            {/* balanced and held in from the column's edges, so neighbouring lines never run into each other */}
+            <Text size='sm' tone='muted' className='m-0 max-w-xs text-balance md:mx-4'>
               {door.line}
             </Text>
           </NextLink>

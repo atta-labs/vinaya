@@ -23,4 +23,16 @@ export * from './mission-control'
 export * from './statistics'
 export { ThemeProvider, useTheme } from './lib/theme-context'
 export { cn } from './lib/utils'
+export { LiveProvider, useLive, useNearBuild } from './lib/near'
+export { ENGRAVING_CUT, ENGRAVING_FIRE } from './lib/engraving'
+export {
+  containerColor,
+  type MaterialSheet,
+  materialSheet,
+  onSurfaceChange,
+  PAGE_MATERIALS,
+  type PageMaterial,
+  pageMaterial
+} from './lib/material'
+export { CONTAINER_MATERIAL, CONTAINER_TONE, type Texture, type TextureTone, textureClass } from './lib/texture'
 export * from './types'
