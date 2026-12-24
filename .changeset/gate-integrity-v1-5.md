@@ -1,5 +1,0 @@
----
-'@attalabs/vinaya': minor
----
-
-`vinaya upgrade` now saves what it will change and restores it when the upgrade makes things worse. After you confirm and before it writes, it saves the content and mode of every file it will write or remove, which files did not exist, and the `core.hooksPath` setting, inside the repository's git folder. It reads the findings `vinaya doctor` reports from the repository and its git settings alone (never a GitHub, log server or host check) before and after its writes; when a warning or an error appears that was not there before, it puts everything back, prints each new finding and exits non-zero. A finding that was already there never causes a restore, and an upgrade that adds none removes the saved copy. If an upgrade is interrupted, the next `vinaya upgrade` says so and, after you confirm (or with `--yes`), restores the saved state before it plans anything; a copy that was never completed is discarded. `--dry-run` writes nothing, the saved copy included.
