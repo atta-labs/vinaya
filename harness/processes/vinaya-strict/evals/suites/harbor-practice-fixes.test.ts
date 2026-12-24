@@ -21,8 +21,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { publishingInstructionLine } from '../../loops/dev-review/standalone/dev-review-loop/driver-helpers'
-import { renderDeveloperDoctrineBlock } from '../../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import { publishingInstructionLine } from '../../loops/dev-review/driver/driver-helpers'
+import { renderDeveloperDoctrineBlock } from '../../loops/dev-review/driver/developer-dispatch'
 import { type GradingSpec, gradeTrial, isTestFile, measureChange, runHiddenTests, splitRecord } from '../harbor-grade'
 import {
   ARCHIVE_DIGEST_PATH,
@@ -683,27 +683,19 @@ describe("the verifier's hidden-test runs", () => {
 describe("a change trial's publishing instruction and its pull request", () => {
   it('imports the review loop’s one publishing instruction, defined once at module level', () => {
     const loop = readFileSync(
-      join(
-        REPOSITORY_ROOT,
-        'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-helpers.ts'
-      ),
+      join(REPOSITORY_ROOT, 'harness/processes/vinaya-strict/loops/dev-review/driver/driver-helpers.ts'),
       'utf8'
     )
     expect(loop.match(/function publishingInstructionLine\(/g)?.length).toBe(1)
     expect(loop).toContain('\nexport function publishingInstructionLine(): string {\n')
     expect(
       readFileSync(
-        join(
-          REPOSITORY_ROOT,
-          'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-prompts.ts'
-        ),
+        join(REPOSITORY_ROOT, 'harness/processes/vinaya-strict/executing/developer-prompt.ts'),
         'utf8'
       ).match(/publishingInstructionLine\(\)/g)?.length
     ).toBeGreaterThan(1)
     const stepOne = readFileSync(join(REPOSITORY_ROOT, 'harness/processes/vinaya-strict/evals/step-one.ts'), 'utf8')
-    expect(stepOne).toContain(
-      "import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'"
-    )
+    expect(stepOne).toContain("import { publishingInstructionLine } from '../loops/dev-review/driver/driver-helpers'")
     expect(stepOne).not.toContain(publishingInstructionLine())
   })
 

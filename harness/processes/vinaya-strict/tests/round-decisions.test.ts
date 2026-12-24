@@ -12,16 +12,11 @@ import type { SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { keepLogLocal, QUIET_FORGE_GATES, SCENARIO_ENV_KEYS, testForge, useRuntimeDir } from './round-fakes'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
-import {
-  clearDriverLock,
-  pauseMarker,
-  readPauseState,
-  writePauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { controlStoreRootFor, heldVerdictPath } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
-import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
-import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
-import { readUnpushedWorkDetail } from '../loops/dev-review/standalone/dev-review-loop/unpushed-work'
+import { clearDriverLock, pauseMarker, readPauseState, writePauseState } from '../loops/dev-review/driver/pause-resume'
+import { controlStoreRootFor, heldVerdictPath } from '../loops/dev-review/driver/reviewer-dispatch'
+import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/driver/round-assess'
+import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
+import { readUnpushedWorkDetail } from '../loops/dev-review/driver/unpushed-work'
 import { engineDeveloperOperations } from '../loops/dev-review/actions/engine-developer-operations'
 import {
   liveTaskInput,
@@ -43,10 +38,7 @@ import {
   type TaskInput
 } from '../executing/actions'
 import { initialLoopState } from '../tools/dev-review-policy/types'
-import {
-  engineRateLimitPauseDetail,
-  FORGE_OUTAGE_PAUSE_DETAIL
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { engineRateLimitPauseDetail, FORGE_OUTAGE_PAUSE_DETAIL } from '../loops/dev-review/driver/round-assess'
 import {
   isInBriefQuestionRejection,
   isWidenNotNeededRejection,

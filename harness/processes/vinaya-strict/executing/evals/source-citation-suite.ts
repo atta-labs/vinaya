@@ -24,10 +24,7 @@ import {
   type DeveloperTurnResult
 } from '../developer/developer-turn-result'
 import { passHatK } from '@harness/kernel/evals/estimators'
-import {
-  readClaudeTurnOutput,
-  readCodexTurnOutput
-} from '../../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { readClaudeTurnOutput, readCodexTurnOutput } from '../../loops/dev-review/driver/turn-result'
 import {
   injectedDeliveryReceipts,
   SOURCE_REVISION_POLICY,

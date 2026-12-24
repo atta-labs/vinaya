@@ -21,7 +21,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { isGitHubConnectionFailure } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { isGitHubConnectionFailure } from '../loops/dev-review/driver/round-assess'
 
 /** The waits before the first, second and third retry of a connection failure. */
 export const RETRY_WAITS_MS: readonly number[] = [10_000, 30_000, 60_000]

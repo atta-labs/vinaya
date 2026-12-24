@@ -13,7 +13,7 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { createEffectExecutor } from '@harness/kernel/effects/effects'
 import type { ProcessSnapshot } from '../dispatch/dispatch'
-import { fenceStartedEffectsAsUncertain } from '../standalone/dev-review-loop/pause-resume'
+import { fenceStartedEffectsAsUncertain } from '../driver/pause-resume'
 import {
   BackgroundUnsupportedError,
   ControllerConflictError,

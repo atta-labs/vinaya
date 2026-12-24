@@ -60,7 +60,11 @@ export function ownPatchAt(base: string, sha: string, options: OwnPatchOptions =
 
 /** `git patch-id --stable` of `sha`'s own patch against `base` (`ownPatchAt`); null when that patch is. */
 export function ownPatchIdAt(base: string, sha: string, options: OwnPatchOptions = {}): string | null {
-  const diff = ownPatchAt(base, sha, options)
+  return patchIdOfPatch(ownPatchAt(base, sha, options), options)
+}
+
+/** `git patch-id --stable` of an own patch already read (`ownPatchAt`); null when it is null. */
+function patchIdOfPatch(diff: string | null, options: OwnPatchOptions): string | null {
   if (diff === null) return null
   try {
     const id = git(['patch-id', '--stable'], options, diff).trim().split(/\s+/)[0] ?? ''
@@ -98,13 +102,42 @@ export function ownPatchInterdiff(
   after: string,
   options: OwnPatchOptions = {}
 ): string | null {
-  const old = ownPatchAt(base, before, options)
-  const now = ownPatchAt(base, after, options)
+  return interdiffOfPatches(ownPatchAt(base, before, options), ownPatchAt(base, after, options), before, after)
+}
+
+/** The interdiff of two own patches already read (`ownPatchInterdiff`). */
+function interdiffOfPatches(old: string | null, now: string | null, before: string, after: string): string | null {
   if (old === null || now === null) return null
   const oldLines = positionFree(old).split('\n')
   const newLines = positionFree(now).split('\n')
   if (oldLines.join('\n') === newLines.join('\n')) return null
   return [`--- own patch at ${before}`, `+++ own patch at ${after}`, ...lineDiff(oldLines, newLines)].join('\n')
+}
+
+/**
+ * The own patches one decision compares, all against one frozen `base`: each commit's patch, and its identity, is
+ * read from git once, however often the decision asks for it. Make one per decision and drop it with the decision:
+ * it never sees a repository change, so it holds no answer past the comparison it was made for.
+ */
+export function ownPatchReader(
+  base: string,
+  options: OwnPatchOptions = {}
+): { patchIdOf: (sha: string) => string | null; interdiff: (before: string, after: string) => string | null } {
+  const once = (read: (sha: string) => string | null) => {
+    const kept = new Map<string, string | null>()
+    return (sha: string): string | null => {
+      const known = kept.get(sha)
+      if (known !== undefined) return known
+      const value = read(sha)
+      kept.set(sha, value)
+      return value
+    }
+  }
+  const patchOf = once((sha) => ownPatchAt(base, sha, options))
+  return {
+    patchIdOf: once((sha) => patchIdOfPatch(patchOf(sha), options)),
+    interdiff: (before, after) => interdiffOfPatches(patchOf(before), patchOf(after), before, after)
+  }
 }
 
 /** The largest middle section (old lines times new lines) the line diff matches line by line. */

@@ -507,20 +507,12 @@
       "notObserved": "The zero-seeded counts are written to the Log, not to the forge; the bundle's confidence pause comments carry no counts to inspect."
     },
     {
-      "defect": "DEF-05",
-      "category": "work-unpublished"
-    },
-    {
       "defect": "DEF-06",
       "category": "instructions-contradict-controller"
     },
     {
       "defect": "DEF-07",
       "category": "doc-code-drift"
-    },
-    {
-      "defect": "DEF-08",
-      "notObserved": "No bundle record shows a reviewer's workspace removed while its sibling reviewer was still running; the reviewer pauses it records are parse and sign-in failures."
     },
     {
       "defect": "DEF-09",
@@ -543,48 +535,12 @@
       "category": "forge-read-failure"
     },
     {
-      "defect": "DEF-14",
-      "notObserved": "No bundle record shows a reviewer dispatched against a head whose gate was red; the stale-head reviews it records come from unpublished commits, mapped under work-unpublished."
-    },
-    {
       "defect": "DEF-15",
       "notObserved": "The pause-state file is local to the driver's host; no forge comment records it written partially or read as absent."
     },
     {
-      "defect": "DEF-16",
-      "category": "ruling-not-applied"
-    },
-    {
-      "defect": "DEF-17",
-      "category": "ruling-not-applied"
-    },
-    {
-      "defect": "DEF-18",
-      "category": "ruling-not-applied"
-    },
-    {
-      "defect": "DEF-19",
-      "category": "ruling-not-applied"
-    },
-    {
-      "defect": "DEF-20",
-      "notObserved": "Command-line parsing of a valueless --agent leaves no forge trace; no bundle record shows a run started on a default agent the operator did not name."
-    },
-    {
-      "defect": "DEF-21",
-      "category": "driver-lifecycle-conflict"
-    },
-    {
-      "defect": "DEF-22",
-      "notObserved": "The crash handler's own logging happens on the host and in the Log, not on the forge, so the bundle cannot show it escaping its guard."
-    },
-    {
       "defect": "DEF-23",
       "notObserved": "A per-event wait on the Log destination costs time on the host; no forge comment records that wait."
-    },
-    {
-      "defect": "DEF-24",
-      "category": "doc-code-drift"
     },
     {
       "defect": "DEF-25",
@@ -667,14 +623,6 @@
       "category": "confinement-mismatch"
     },
     {
-      "defect": "DEF-45",
-      "category": "instructions-contradict-controller"
-    },
-    {
-      "defect": "DEF-46",
-      "category": "report-not-supported"
-    },
-    {
       "defect": "DEF-47",
       "category": "brief-scope-defect"
     },
@@ -693,10 +641,6 @@
     {
       "defect": "DEF-51",
       "notObserved": "Planner doctrine is exercised when Issues are written, which the bundle does not hold; no pull-request comment shows a Planner following the missing command."
-    },
-    {
-      "defect": "DEF-52",
-      "category": "ruling-not-applied"
     }
   ]
 }

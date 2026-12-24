@@ -10,7 +10,7 @@ import {
   TOOL_REFUSAL_SCHEMA
 } from '@harness/kernel/tools/tool-catalog.js'
 import { createDevToolsMcpServer, type DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
-import { projectPrChecks, projectPrReviews } from '../../loops/dev-review/standalone/dev-review-loop.js'
+import { projectPrChecks, projectPrReviews } from '../../loops/dev-review/driver/developer-defaults'
 import { vinayaToolGrantPolicy } from '../policies/vinaya-policies.js'
 
 const required = [

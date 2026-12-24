@@ -8,10 +8,11 @@ import {
   buildDeveloperFullPacket,
   renderContextPacket
 } from '../tools/task-contract/context-packet'
-import { developerContinuationFacts, publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop'
-import { renderDeveloperDoctrineBlock } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { renderConflictPrompt } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
-import { turnResultInstruction } from '../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { developerContinuationFacts } from '../loops/dev-review/driver/developer-defaults'
+import { publishingInstructionLine } from '../loops/dev-review/driver/driver-helpers'
+import { renderDeveloperDoctrineBlock } from '../loops/dev-review/driver/developer-dispatch'
+import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
+import { turnResultInstruction } from '../loops/dev-review/driver/turn-result'
 import { encodeLoopState } from '../executing/actions'
 import {
   conflictMergeText,
@@ -56,7 +57,7 @@ const reviewResults = {
 }
 const SESSION = 'session-1'
 
-// Today's loop prompts for the same inputs, assembled as `dev-review-loop.ts` assembles them: the round-1
+// Today's loop prompts for the same inputs, assembled as the driver assembles them: the round-1
 // prompt of its fresh dispatch (`round1Prompt`, sent with `skipResumeContext`), and `dispatchDeveloper`'s
 // later-round prompt over the review-findings text. Its `issueRulingsBlock`, `keptWorkNote`,
 // `resumeContextBlock` and findings prompt are closures no caller can import, so their text is spelled here.

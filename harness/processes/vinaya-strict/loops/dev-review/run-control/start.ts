@@ -75,7 +75,7 @@
  *     `handlers.ts`'s frozen-brief-filtered `resolveIssueForRef`) — launches
  *     the run detached, and waits, bounded, for that Issue's own driver lock
  *     (`driver.pid.json`) to appear and name a live pid — the observable
- *     `devReviewLoop` itself produces once its entry gate clears, right after
+ *     the run itself produces once its entry gate clears, right after
  *     `runTask`'s own preparation step (which can take several seconds of
  *     forge calls, and can itself refuse — e.g. a checkout behind the default
  *     branch). Only a run that EXITS first — a missing `--agent` binary
@@ -145,7 +145,7 @@ import {
   readEscalationRecord,
   readPauseState,
   rulingAuthenticatesResume
-} from '../standalone/dev-review-loop/pause-resume.js'
+} from '../driver/pause-resume.js'
 import {
   checkTaskDispatchReadiness,
   developerBranchFor,
@@ -154,7 +154,7 @@ import {
   fetchNewestRulingOrdinal,
   fetchRulings,
   findOpenPrForBranch
-} from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/developer-dispatch.js'
 import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { repoRoot as gitRepoRoot } from '@harness/kernel/connectors/git/diff-evidence.js'
@@ -1508,7 +1508,7 @@ export function createTaskStartHandler(
       // authorizes — the continuation is `task_resume`'s own, and this tool
       // HANDS it there rather than relaunching through `launch`. That is what
       // keeps the ordinal-freshness check the loop's bare `--resume` omits
-      // (`dev-review-loop.ts`'s own resume gate checks ruling PRESENCE only),
+      // (the driver's own resume gate checks ruling PRESENCE only),
       // and what records the same resolution and the same `operation:
       // task_resume` Log event a resume records — never a second copy. The
       // start claim this call already wrote STAYS (so a repeat of the same

@@ -24,7 +24,7 @@ import {
   writeDriverLock,
   writePauseState,
   type PauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { ACTION_BINDINGS, classifyGateResult, dispatchReviewers, type TaskInput } from '../executing/actions'
 import {
@@ -1055,10 +1055,10 @@ describe('the watch for a ruling spaces its forge reads', () => {
 
 describe('a run-engine --resume start ends the person span an earlier process asked', () => {
   test('claimResume with the real resolver: one asked event, one whole person span, no handoff', async () => {
-    const harness = await import('./standalone/lib/dev-review-loop-harness')
-    const support = await import('./standalone/lib/person-span-support')
+    const harness = await import('./driver/dev-review-loop-harness')
+    const support = await import('./driver/person-span-support')
     const { claimResume } = await import('../bin/run-lifecycle')
-    const { escalationIdFor } = await import('../loops/dev-review/standalone/dev-review-loop/pause-resume')
+    const { escalationIdFor } = await import('../loops/dev-review/driver/pause-resume')
     const world = harness.makeWorld()
     try {
       const facts = support.escalationFactsFor(world)
@@ -1135,8 +1135,8 @@ describe('resolving an escalation while a newer claim takes the ownership number
 
   /** Runs `body` in a world whose pause's escalation record is written, and returns what stderr received. */
   async function withEscalation<T>(body: (pause: Pause) => Promise<T>): Promise<{ result: T; stderr: string }> {
-    const harness = await import('./standalone/lib/dev-review-loop-harness')
-    const support = await import('./standalone/lib/person-span-support')
+    const harness = await import('./driver/dev-review-loop-harness')
+    const support = await import('./driver/person-span-support')
     const world = harness.makeWorld()
     const written: string[] = []
     const write = process.stderr.write

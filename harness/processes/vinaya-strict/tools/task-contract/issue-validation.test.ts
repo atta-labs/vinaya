@@ -1,6 +1,6 @@
 import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
 import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
-import { normalizeSourceIdentity } from '../../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { normalizeSourceIdentity } from '../../loops/dev-review/driver/turn-result'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { amendRationaleDeps } from '../../thinking/planner/tools/amend-rationale-deps'
@@ -4241,6 +4241,17 @@ describe('checkNewLoopFilesCoverInvariantMap', () => {
     )
     expect(result.status).toBe('fail')
     expect(result.errors[0]).toContain('Add `harness/processes/vinaya-strict/loops/dev-review` to `in:`')
+  })
+
+  it('refuses a new file in the driver folders, and names the globs still missing', () => {
+    for (const pinned of [
+      'harness/processes/vinaya-strict/loops/dev-review/driver/fresh.ts',
+      'harness/processes/vinaya-strict/tests/driver/fresh.test.ts'
+    ]) {
+      const result = checkNewLoopFilesCoverInvariantMap(body('apps/cli/src/lib', pinned), tracked)
+      expect(result.status).toBe('fail')
+      expect(result.errors[0]).toContain('`harness/processes/vinaya-strict/fixtures`')
+    }
   })
 
   it('passes when both are reachable, for an existing loop file, and for a non-loop file', () => {

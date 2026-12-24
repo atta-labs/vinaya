@@ -927,7 +927,7 @@ describe("this repository's doctrine readers come from the doctrine map, with no
     const readers = impact.readers.map((r) => r.test)
     for (const kept of [
       'harness/processes/vinaya-strict/executing/developer/developer-doctrine-shape.test.ts',
-      'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts',
+      'harness/processes/vinaya-strict/tests/driver/developer-publication.test.ts',
       'apps/cli/tests/doctrine.test.ts',
       'scripts/package-compat/package-compat.test.ts',
       'harness/processes/vinaya-strict/checks/retired-vocabulary.test.ts'
@@ -941,9 +941,7 @@ describe("this repository's doctrine readers come from the doctrine map, with no
   test('a template edit reaches the template readers and not the review loop’s role readers', () => {
     const readers = edit(template).readers.map((r) => r.test)
     expect(readers).toContain('harness/processes/vinaya-strict/tests/lib/forge-write.test.ts')
-    expect(readers).not.toContain(
-      'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts'
-    )
+    expect(readers).not.toContain('harness/processes/vinaya-strict/tests/driver/developer-publication.test.ts')
   })
 })
 

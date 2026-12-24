@@ -11,7 +11,7 @@ import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { resolveRoleDoctrineText } from '../integration/roles/plan'
-import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
+import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
 import { ENGINE_SCENARIO_DRIVERS } from './dev-review-engine-loop-adapter'
 import {
   runEngine,
@@ -26,7 +26,7 @@ import { developerPrompt, type DeveloperPromptFacts } from '../executing/develop
 import { createVinayaLogProducers } from '../executing/log-events'
 import { readEffectiveResumedState, readExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { runIdentityOfTask } from '../bin/run-lifecycle'
-import { clearDriverLock } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+import { clearDriverLock } from '../loops/dev-review/driver/pause-resume'
 import { recordedHandoff } from './handoff-fakes'
 import { confidentTurn, heldReviews, PASSING_FORGE_GATES, testForge, vendorLines } from './round-fakes'
 

@@ -11,8 +11,7 @@
  * `assembleAndRenderBrief`/`postMarkedComment`/`resolveDispatchRole` rather
  * than hitting a real forge).
  *
- * A genuine end-to-end CLI-subprocess proof (mirroring
- * `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-test-support.ts`'s fake-`claude`/fake-`gh`
+ * A genuine end-to-end CLI-subprocess proof (a fake-`claude`/fake-`gh`
  * fixture) is not reachable for the fresh-task path here: `prepareTask`
  * always renders first (its own doc comment), and that render
  * (`assembleAndRenderBrief` -> `createForgeSource`/`fetchOpenIssuesByLabel`)
@@ -47,12 +46,8 @@ import {
   widenSurfaceEvidenceOf,
   widenSurfaceRequestOf
 } from '../../loops/dev-review/run-control/task-run.js'
-import {
-  readPauseState,
-  writePauseState,
-  type PauseState
-} from '../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import type { TurnResultRecord } from '../../loops/dev-review/standalone/dev-review-loop/turn-result.js'
+import { readPauseState, writePauseState, type PauseState } from '../../loops/dev-review/driver/pause-resume.js'
+import type { TurnResultRecord } from '../../loops/dev-review/driver/turn-result.js'
 import { DispatchTaskError, prepareTask, type PrepareTaskDeps } from '../../tools/task-contract/dispatch-task.js'
 
 function neverCalled(name: string) {
@@ -1459,10 +1454,10 @@ describe('widenSurfaceRequestOf / widenSurfaceCommandFor', () => {
 
 describe('vinaya task run ends the person span an earlier process asked', () => {
   it('records a widen-surface resolution through its real default: one asked event, one whole person span, no handoff', async () => {
-    const harness = await import('../standalone/lib/dev-review-loop-harness')
-    const support = await import('../standalone/lib/person-span-support')
+    const harness = await import('../driver/dev-review-loop-harness')
+    const support = await import('../driver/person-span-support')
     const { defaultRunTaskDeps } = await import('../../loops/dev-review/run-control/task-run')
-    const { escalationIdFor } = await import('../../loops/dev-review/standalone/dev-review-loop/pause-resume')
+    const { escalationIdFor } = await import('../../loops/dev-review/driver/pause-resume')
     const world = harness.makeWorld()
     try {
       const facts = support.escalationFactsFor(world, { pr: null })

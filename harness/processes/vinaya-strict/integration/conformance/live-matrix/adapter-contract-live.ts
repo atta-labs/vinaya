@@ -5,12 +5,15 @@ import { arch, homedir, tmpdir, type, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { redact } from '@harness/kernel/log/redact'
 import {
-  judgeTurnOutput,
-  type TurnResultControllerContext,
+  PERMISSIBLE_RULING_DECISIONS,
   turnResultCorrectionPrompt,
   turnResultInstruction
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result.js'
-import { developerTurnResultJsonSchema } from '@harness/workflow/executing/developer/developer-turn-result.js'
+} from '@harness/workflow/loops/dev-review/driver/turn-result.js'
+import {
+  type DeveloperTurnResult,
+  developerTurnResultJsonSchema,
+  validateDeveloperTurnResult
+} from '@harness/workflow/executing/developer/developer-turn-result.js'
 import {
   classifyRoleAttemptOutcome,
   type DispatchHandle,
@@ -201,13 +204,29 @@ type DispatchCaseResult = Map<string, ProofLine>
 /** Round 2 of a scripted task: one finding handed over, so a result citing none fails a completion precondition. */
 const KNOWN_FINDINGS = ['R1-CR-1']
 
-function controllerContext(handle: DispatchHandle): TurnResultControllerContext {
-  return {
-    round: 2,
+/**
+ * The controller's judgement of one scripted turn: the Engine's own validator against this round's handoff, plus
+ * the handoff rule a round that handed over findings applies — a completed result must name at least one.
+ */
+function judgeScriptedTurn(
+  handle: DispatchHandle
+): { ok: true; result: DeveloperTurnResult } | { ok: false; failures: string[] } {
+  const output = handle.turnOutput
+  if (output === undefined || output.adapter === null)
+    return { ok: false, failures: ['turnResult: this dispatch requested no native structured output'] }
+  if (output.event === null) return { ok: false, failures: ['turnResult: the turn ended without a structured result'] }
+  const validated = validateDeveloperTurnResult(output.raw, {
     knownFindingIds: KNOWN_FINDINGS,
-    requireAddressedFindings: true,
-    documentation: handle.documentation ?? { sources: [], countedReads: [] }
-  }
+    requiredSources: [],
+    permissibleDecisions: PERMISSIBLE_RULING_DECISIONS
+  })
+  if (!validated.ok) return { ok: false, failures: validated.errors }
+  if (validated.result.status === 'completed' && validated.result.addressedFindingIds.length === 0)
+    return {
+      ok: false,
+      failures: ['addressedFindingIds: required — name the finding ids from this handoff that this turn addressed']
+    }
+  return { ok: true, result: validated.result }
 }
 
 function scriptedPrompt(instruction: string): string {
@@ -277,7 +296,7 @@ export async function runContractDispatches(agent: ContractAdapter): Promise<Dis
     } else {
       record('host-readiness', 'FAIL', dispatchFailureDetail(first))
     }
-    const judgedFirst = judgeTurnOutput(first.turnOutput, controllerContext(first))
+    const judgedFirst = judgeScriptedTurn(first)
     if (judgedFirst.ok || first.resumeId === null) {
       record(
         'precondition-retry',
@@ -294,7 +313,7 @@ export async function runContractDispatches(agent: ContractAdapter): Promise<Dis
         }),
         first.resumeId
       )
-      const judgedSecond = judgeTurnOutput(correction.turnOutput, controllerContext(correction))
+      const judgedSecond = judgeScriptedTurn(correction)
       const sameSession = correction.resumeId === first.resumeId
       record(
         'precondition-retry',
@@ -338,7 +357,7 @@ export async function runContractDispatches(agent: ContractAdapter): Promise<Dis
         `Report status "completed" with summary exactly "redaction-${nonce} ${PLANTED_SECRET}" and addressedFindingIds ${JSON.stringify(KNOWN_FINDINGS)}.`
       )
     )
-    const judgedLeaky = judgeTurnOutput(leaky.turnOutput, controllerContext(leaky))
+    const judgedLeaky = judgeScriptedTurn(leaky)
     const composed = renderLiveReport({
       agent,
       version: 'redaction probe',

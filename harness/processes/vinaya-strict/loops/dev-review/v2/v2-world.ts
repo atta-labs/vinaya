@@ -23,10 +23,10 @@ import {
   useRuntimeDir
 } from '@harness/workflow/tests/round-fakes'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
-import { clearDriverLock, pauseMarker, writePauseState } from '../standalone/dev-review-loop/pause-resume'
-import { carriedVerdictEffectKey, verifyCarriedReadBack } from '../standalone/dev-review-loop/publication'
-import { cleanupAllReviewerIsolationArtifacts } from '../standalone/dev-review-loop/reviewer-isolation'
-import { parseMergeTreeConflictFiles } from '../standalone/dev-review-loop/gate-reading'
+import { clearDriverLock, pauseMarker, writePauseState } from '../driver/pause-resume'
+import { carriedVerdictEffectKey, verifyCarriedReadBack } from '../driver/publication'
+import { cleanupAllReviewerIsolationArtifacts } from '../driver/reviewer-isolation'
+import { parseMergeTreeConflictFiles } from '../driver/gate-reading'
 import {
   checkpointPath,
   liveTaskInput,

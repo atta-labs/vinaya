@@ -1,11 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  isDriverPidAlive,
-  readDriverLock,
-  readPauseState
-} from '../../loops/dev-review/standalone/dev-review-loop/pause-resume'
+import { isDriverPidAlive, readDriverLock, readPauseState } from '../../loops/dev-review/driver/pause-resume'
 import { runtimeDirForThisRepo, TASKS_EXECUTION_DIRNAME } from '@harness/kernel/run-paths'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import { checkpointPath, runDirectory } from '../../bin/run-engine'

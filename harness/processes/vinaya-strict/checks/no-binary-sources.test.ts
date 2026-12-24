@@ -40,6 +40,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 const EXEMPT: Readonly<Record<string, string>> = {
   'scripts/test-suites/fixtures/read-record-350fe961d.json.gz':
     'gzipped read-record artifact the real-repository selection replay reads',
+  'scripts/test-suites/fixtures/real-replay-pins.json.gz':
+    'gzipped expected selections of the real-repository replay, whose lists name folders of the recorded commit',
   'apps/vinaya-portal/public/clips/desktop-claude-start.jpg': 'portal landing clip poster',
   'apps/vinaya-portal/public/clips/desktop-claude-start.mp4': 'portal landing clip',
   'apps/vinaya-portal/public/clips/desktop-codex-start.jpg': 'portal landing clip poster',
@@ -57,7 +59,29 @@ const EXEMPT: Readonly<Record<string, string>> = {
   'apps/vinaya-portal/public/clips/record-developer-dark.jpg': 'portal landing clip poster',
   'apps/vinaya-portal/public/clips/record-developer-dark.mp4': 'portal landing clip',
   'apps/vinaya-portal/public/clips/record-tests-dark.jpg': 'portal landing clip poster',
-  'apps/vinaya-portal/public/clips/record-tests-dark.mp4': 'portal landing clip'
+  'apps/vinaya-portal/public/clips/record-tests-dark.mp4': 'portal landing clip',
+  'apps/vinaya-portal/src/app/(site)/_components/hero-tiles/tiles-still-brain-dark.webp':
+    'portal hero tile still, brain page, dark scheme',
+  'apps/vinaya-portal/src/app/(site)/_components/hero-tiles/tiles-still-brain-dark-small.webp':
+    'portal hero tile still, brain page, dark scheme, small size',
+  'apps/vinaya-portal/src/app/(site)/_components/hero-tiles/tiles-still-brain-light.webp':
+    'portal hero tile still, brain page, light scheme',
+  'apps/vinaya-portal/src/app/(site)/_components/hero-tiles/tiles-still-brain-light-small.webp':
+    'portal hero tile still, brain page, light scheme, small size',
+  'apps/vinaya-portal/src/app/(site)/_components/hero-tiles/tiles-still-harness-dark.webp':
+    'portal hero tile still, harness page, dark scheme',
+  'apps/vinaya-portal/src/app/(site)/_components/hero-tiles/tiles-still-harness-dark-small.webp':
+    'portal hero tile still, harness page, dark scheme, small size',
+  'apps/vinaya-portal/src/app/(site)/_components/hero-tiles/tiles-still-harness-light.webp':
+    'portal hero tile still, harness page, light scheme',
+  'apps/vinaya-portal/src/app/(site)/_components/hero-tiles/tiles-still-harness-light-small.webp':
+    'portal hero tile still, harness page, light scheme, small size',
+  'packages/ui/src/styles/textures/aluminium-dark.webp': 'UI library brushed aluminium surface texture, dark',
+  'packages/ui/src/styles/textures/aluminium-light.webp': 'UI library brushed aluminium surface texture, light',
+  'packages/ui/src/styles/textures/aluminium-overlay.webp': 'UI library brushed aluminium surface texture, overlay',
+  'packages/ui/src/styles/textures/titanium-grain-dark.webp': 'UI library titanium grain surface texture, dark',
+  'packages/ui/src/styles/textures/titanium-grain-light.webp': 'UI library titanium grain surface texture, light',
+  'packages/ui/src/styles/textures/titanium-grain-overlay.webp': 'UI library titanium grain surface texture, overlay'
 }
 
 const REPO_ROOT = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()

@@ -54,7 +54,7 @@ import {
   findOpenPrForBranch,
   findOpenPrForBranchStrict,
   type reviewPolicyForLoop
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+} from '../loops/dev-review/driver/developer-dispatch'
 import { waitForDependencies, type DependencyWaitClock } from '../tools/task-contract/plan-repair'
 import {
   developerRoundMarker,
@@ -65,16 +65,16 @@ import {
   MAX_GATE_STALLED_TURNS,
   pollUntil,
   renderDeveloperRoundComment
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/round-assess'
 import type { PauseCause } from '@harness/kernel/log/schema'
 import { type PauseCauseFacts, pauseCauseOf } from './pause-cause'
-import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
+import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
 import {
   DeveloperTurnResultPause,
   normalizeSourceIdentity,
   PERMISSIBLE_RULING_DECISIONS,
   pauseForAcceptedResult
-} from '../loops/dev-review/standalone/dev-review-loop/turn-result'
+} from '../loops/dev-review/driver/turn-result'
 import {
   describeInactiveControls,
   enforcementControlsActive,
@@ -101,20 +101,20 @@ import {
   publishRound,
   verdictJudgmentDigest,
   type PublishInput
-} from '../loops/dev-review/standalone/dev-review-loop/publication'
+} from '../loops/dev-review/driver/publication'
 import {
   defaultInstallWorktreeDependencies,
   defaultUpdatePrBody,
   handoffFindings
-} from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
-import { defaultRunSecurityScanSubprocess } from '../loops/dev-review/standalone/dev-review-loop/git-defaults'
-import { deferredEntriesForRound } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
+} from '../loops/dev-review/driver/developer-defaults'
+import { defaultRunSecurityScanSubprocess } from '../loops/dev-review/driver/git-defaults'
+import { deferredEntriesForRound } from '../loops/dev-review/driver/driver-helpers'
 import {
   defaultSleep,
   deriveVerdictPauseDetail,
   describeConfidencePauseDetail,
   gatePollLimits
-} from '../loops/dev-review/standalone/dev-review-loop/runtime-defaults'
+} from '../loops/dev-review/driver/runtime-defaults'
 import { loadTrustAnchorConfig } from '../integration/config/compose'
 import { runGit } from '../loops/dev-review/v2/git-read-memo'
 import {
@@ -132,8 +132,8 @@ import {
   resolveParentBranch,
   rerunFailedWorkflowJobs,
   type GatePoll
-} from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
-import { CI_PARENT_WAIT_POLL_MS, decideStop } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
+} from '../loops/dev-review/driver/gate-reading'
+import { CI_PARENT_WAIT_POLL_MS, decideStop } from '../loops/dev-review/driver/stop-decision'
 import {
   buildManifestRecord,
   decideSecurityScan,
@@ -146,14 +146,14 @@ import {
   type RoundVerdictParse,
   type SecurityScanOutcome,
   type SecurityScanRun
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+} from '../loops/dev-review/driver/reviewer-dispatch'
 import {
   noPushPauseDetail,
   readUnpushedWorkDetail,
   unpushedFailureMessage,
   unpushedWorkResumeDetail,
   type UnpushedWork
-} from '../loops/dev-review/standalone/dev-review-loop/unpushed-work'
+} from '../loops/dev-review/driver/unpushed-work'
 import {
   LIVE_RUN_TIMEOUT_MS,
   livePassedAtHead,
@@ -167,18 +167,15 @@ import {
   type LiveCheckoutPreparer,
   type LiveFailure,
   type LiveRunner
-} from '../loops/dev-review/standalone/dev-review-loop/live-check'
-import {
-  isGitHubConnectionFailure,
-  routeCompletionEvents
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/live-check'
+import { isGitHubConnectionFailure, routeCompletionEvents } from '../loops/dev-review/driver/round-assess'
 import {
   readinessFailedOnForgeRead,
   readinessWaitsForDependency
 } from '../loops/dev-review/run-control/start-readiness'
 export { readinessFailedOnForgeRead, readinessWaitsForDependency }
-import { resolveTrustAnchorSecurityScanCommand } from '../loops/dev-review/standalone/dev-review-loop/security-scan-command'
-import { fetchPrBody } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import { resolveTrustAnchorSecurityScanCommand } from '../loops/dev-review/driver/security-scan-command'
+import { fetchPrBody } from '../loops/dev-review/driver/developer-dispatch'
 import { runRecorder } from '@harness/kernel/log/run-recorder'
 import {
   postMarkedComment,
@@ -886,6 +883,21 @@ function refuseThrough(
   if (!task.handoff) throw new Error(`${step} refused (${request.reason}) but no handoff is wired to make it durable`)
   task.handoff.pause(request)
   return { exitCode: 1, stdout: request.detail, refused: true }
+}
+
+/**
+ * The worktree's head, or its merge base with main, alone: what a Log line names, without the diff `worktreeStats`
+ * also reads. Unknown when git cannot say.
+ */
+export function worktreeCommit(worktreePath: string, which: 'head' | 'baseHead'): string {
+  const git = (...args: string[]) =>
+    runGit(worktreePath, args, () => execFileSync('git', args, { cwd: worktreePath, encoding: 'utf8' }).trim())
+  try {
+    const head = git('rev-parse', 'HEAD')
+    return which === 'head' ? head : git('merge-base', 'origin/main', head)
+  } catch {
+    return 'unknown'
+  }
 }
 
 /** The round's statistics at the worktree's head against its merge base with main; unknown values when git cannot say. */
@@ -2285,7 +2297,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     if (correcting) {
       const rejection = new DeveloperTurnResultPause(
         'rejected',
-        // Worded as the standalone loop words it: the rejected turn and its one correction.
+        // Names the rejected turn and its one correction.
         `the Developer's turn result was rejected twice in round ${round} (attempt 1: ${(answered.failures ?? []).join('; ')}; attempt 2: ${judged.failures.join('; ')})`
       )
       return pause(rejection.pauseReason, rejection.reasonCode, rejection.message, rejection)
@@ -2795,7 +2807,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
   return out(FORWARD, 'hold', { type: 'hold' })
 }
 
-/** Why a moved review input paused the round, worded as the standalone loop words each. */
+/** Why a moved review input paused the round, one wording per input. */
 function inputsChangedDetail(
   task: TaskInput,
   reason: PauseReason,

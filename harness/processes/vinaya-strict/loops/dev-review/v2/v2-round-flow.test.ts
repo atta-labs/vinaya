@@ -31,10 +31,10 @@ import {
 } from '@harness/workflow/bin/run-engine'
 import { readRequiredCiLive } from './ci-recovery'
 import { newestApprovedPair } from './v2-actions'
-import { writeRunLifecycleEvent } from '../standalone/dev-review-loop/driver-lifecycle'
+import { writeRunLifecycleEvent } from '../driver/driver-lifecycle'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from '@harness/workflow/tests/run-lifecycle-world'
-import { heldVerdictPath } from '../standalone/dev-review-loop/reviewer-dispatch'
-import { publicationEffectKey } from '../standalone/dev-review-loop/publication'
+import { heldVerdictPath } from '../driver/reviewer-dispatch'
+import { publicationEffectKey } from '../driver/publication'
 import {
   conflictRepairFailure,
   openPullRequestStep,

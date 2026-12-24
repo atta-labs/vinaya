@@ -146,7 +146,7 @@ export type ReconstructedJournal = {
  * One `RoundRecord` per distinct developer round marker found on the forge,
  * sorted ascending. Deliberately marker-derived ONLY: the control store's own
  * `loop_state.round` is the driver's authoritative current round and is
- * clamped in separately by `recoverLoopState` (`dev-review-loop.ts`'s round
+ * clamped in separately by `recoverLoopState` (the driver's round
  * bump), NEVER folded into the numbering here. Were it folded in, an attach
  * whose control store records an in-flight round `k` (its markers not yet on
  * the forge) would reconstruct `k` rounds and bump the next round to `k+1`,

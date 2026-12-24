@@ -8,13 +8,13 @@ effect-once boundaries for the Engine-backed developer-review workflow (Linear
 "Tech spec — Developer-review on Vinaya Engine", revision 17, section 16). This
 is the TARGET contract production execution must satisfy. It does not
 implement that execution, does not assess provider or runtime capabilities,
-and does not alter the standalone loop — `harness/processes/vinaya-strict/loops/dev-review/loop.md` remains the
-standalone behavioral oracle, unchanged by this file.
+and does not alter the loop — `harness/processes/vinaya-strict/loops/dev-review/loop.md` remains the
+behavioral oracle, unchanged by this file.
 
 The data lives in
-`harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts`.
+`harness/processes/vinaya-strict/tests/driver/dev-review-engine-state-contract.fixture.ts`.
 Its contract test,
-`harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.test.ts`,
+`harness/processes/vinaya-strict/tests/driver/dev-review-engine-state-contract.test.ts`,
 keeps the data internally honest: every state has an owner, every transition
 a trigger and a deterministic guard, every terminal outcome explicit
 persistence and resumption behavior, every node contract every required
@@ -27,7 +27,7 @@ on live in `harness/processes/vinaya-strict/loops/dev-review/dev-review-capabili
 ## Why this file exists, and what it consumes
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json contains:"rulingStatus": "ruled", -->
-This model encodes only two kinds of fact: product guarantees the standalone
+This model encodes only two kinds of fact: product guarantees the
 loop already demonstrates (`harness/processes/vinaya-strict/loops/dev-review/dev-review-invariants.md`'s
 `product-guarantee` entries), and the thirteen policy questions frozen as
 `ambiguities` in
@@ -40,7 +40,7 @@ contract names it (`AMB-01` through `AMB-13` all appear at least once).
 
 ## The states (O1)
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts contains:export const ENGINE_STATES: EngineState[] = [ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-engine-state-contract.fixture.ts contains:export const ENGINE_STATES: EngineState[] = [ -->
 Fifteen named positions `Progress.currentNode` may hold, each with an
 **owner** (the layer that decides what happens while control sits there) and
 an **authority** (what kind of state that decision reads):
@@ -74,7 +74,7 @@ provider.
 ### Control state versus telemetry
 
 Exactly as `harness/processes/vinaya-strict/loops/dev-review/dev-review-invariants.md` records for the
-standalone loop (`INV-096`), this model never treats the Vinaya Log as
+loop (`INV-096`), this model never treats the Vinaya Log as
 checkpoint or recovery authority. Every state above with `authority:
 control-state` is what resume and recovery read; the Log (tech spec §
 16.13) observes what happened and emits events describing it, but a
@@ -136,7 +136,7 @@ and exhausting max-rounds stop for the Principal.
 
 ## The terminal outcomes (O1)
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts contains:export const TERMINAL_OUTCOMES: TerminalOutcome[] = [ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-engine-state-contract.fixture.ts contains:export const TERMINAL_OUTCOMES: TerminalOutcome[] = [ -->
 Five, never collapsed into one value: `ready_for_merge`, `paused`, `failed`,
 `cancelled`, `exhausted`. They are the outcomes of one execution leg (one
 start or one resume, tech spec § 16.4): four end the run, and `paused` is a
@@ -176,7 +176,7 @@ is missing; this section explains the two load-bearing ones.
 
 ### Side-effect classification and effect-once boundaries
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts contains:export type SideEffectClass = (typeof SIDE_EFFECT_CLASSES)[number] -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-engine-state-contract.fixture.ts contains:export type SideEffectClass = (typeof SIDE_EFFECT_CLASSES)[number] -->
 Five classes (tech spec § 16.12): `none`, `pure-read-only`, `replay-safe`,
 `idempotent-keyed`, `reconcilable-not-replayable`. `publish_ready_for_merge`
 and `reconcile_external_state` are `reconcilable-not-replayable` on purpose —
@@ -197,7 +197,7 @@ stable pause identity, the exact decision required, compact authoritative
 evidence, attempted automated recovery, allowed actions and their schemas,
 and expiry/staleness conditions — all durably written before anything is
 reported anywhere (tech spec § 16.11). Its own failure behavior closes a gap
-the standalone loop's defect register names: if the escalation record itself
+the loop's defect register names: if the escalation record itself
 cannot be written, the pause is re-raised on the next driver start rather
 than left silently unrecoverable (**AMB-12**).
 
@@ -211,7 +211,7 @@ run to be paused before it can be cancelled.
 
 ## Provider-neutral core (O3)
 
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts contains:export const PROVIDER_ADAPTER_EXTENSION_POINTS = [ -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tests/driver/dev-review-engine-state-contract.fixture.ts contains:export const PROVIDER_ADAPTER_EXTENSION_POINTS = [ -->
 None of the fifteen states, thirty-three transitions, five terminal outcomes
 or fifteen node contracts names a provider, a model, a hook, a plugin, a
 tool-block format, or a vendor session shape. The core exposes three typed

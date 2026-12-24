@@ -2,7 +2,7 @@ import { isEntryPoint } from '@harness/kernel/gates/checks/entry-point.js'
 import { execFileSync } from 'node:child_process'
 import { deriveReviewStatus, renderReviewStatus } from '@harness/workflow/tools/task-contract/review-status'
 import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
-import { reviewPolicy } from '../standalone/dev-review-loop/developer-dispatch.js'
+import { reviewPolicy } from '../driver/developer-dispatch.js'
 
 /**
  * `vinaya review status <pr>` — the review loop's own state, printed.

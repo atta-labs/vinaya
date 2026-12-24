@@ -35,39 +35,17 @@ import ts from 'typescript'
 const REPO_ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..', '..', '..', '..')
 const SINK_PATH = 'harness/kernel/log/log-sink.ts'
 const DISPATCH_PATH = 'harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts'
-const DEV_REVIEW_LOOP_PATH = 'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts'
-const DEV_REVIEW_LOOP_DRIVER_DEPS_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-deps.ts'
-const DEV_REVIEW_LOOP_DRIVER_WATCH_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-watch.ts'
-const DEV_REVIEW_LOOP_STALE_DRIVER_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/stale-driver.ts'
-const DEV_REVIEW_LOOP_RUN_START_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-start.ts'
-const DEV_REVIEW_LOOP_DEVELOPER_TURN_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-turn.ts'
-const DEV_REVIEW_LOOP_CANCEL_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/cancel.ts'
-const DEV_REVIEW_LOOP_LOGGING_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-logging.ts'
-const DEV_REVIEW_LOOP_SETUP_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/run-setup.ts'
-const DEV_REVIEW_LOOP_PROMPTS_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/developer-prompts.ts'
-const DEV_REVIEW_LOOP_ROUND_LOOP_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/round-loop.ts'
+const DEV_REVIEW_LOOP_CANCEL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/cancel.ts'
 const DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/driver-lifecycle.ts'
+  'harness/processes/vinaya-strict/loops/dev-review/driver/driver-lifecycle.ts'
 const DEV_REVIEW_LOOP_REVIEWER_DISPATCH_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.ts'
-const DEV_REVIEW_LOOP_PUBLICATION_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts'
+  'harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-dispatch.ts'
+const DEV_REVIEW_LOOP_PUBLICATION_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/publication.ts'
 const DEV_REVIEW_BATCH_CONTROLLER_PATH =
   'harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts'
-const DEV_REVIEW_LOOP_PAUSE_RESUME_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts'
+const DEV_REVIEW_LOOP_PAUSE_RESUME_PATH = 'harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts'
 const DEV_REVIEW_LOOP_JOURNAL_HISTORY_PATH =
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/journal-history.ts'
+  'harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts'
 const LOG_SYNC_FOLDER_SOURCE_PATH = 'harness/kernel/log/client/log-sync-folder-source.ts'
 const TASK_TOOLS_RESUME_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/resume.ts'
 const TASK_TOOLS_CANCEL_PATH = 'harness/processes/vinaya-strict/loops/dev-review/run-control/cancel.ts'
@@ -200,11 +178,6 @@ const CALLER_ALLOWLIST = new Set([
   LOG_WEBHOOK_DRAIN_LIB_PATH,
   DISPATCH_PATH,
   DEV_REVIEW_LOOP_CANCEL_PATH,
-  DEV_REVIEW_LOOP_LOGGING_PATH,
-  DEV_REVIEW_LOOP_DRIVER_DEPS_PATH,
-  DEV_REVIEW_LOOP_DRIVER_WATCH_PATH,
-  // Conformance test support under the scanned process folders: a type-only import of the sink's dependencies.
-  'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-current-loop-adapter.ts',
   DEV_REVIEW_LOOP_PAUSE_RESUME_PATH,
   DEV_REVIEW_LOOP_JOURNAL_HISTORY_PATH,
   LOG_SYNC_FOLDER_SOURCE_PATH,
@@ -228,10 +201,7 @@ const CALLER_ALLOWLIST = new Set([
 ])
 const OUTBOX_TRUNCATE_ALLOWLIST = new Set([LOG_WEBHOOK_DRAIN_LIB_PATH])
 const OUTBOX_HELD_VERDICT_ALLOWLIST = new Set([
-  DEV_REVIEW_LOOP_PATH,
-  DEV_REVIEW_LOOP_RUN_START_PATH,
   DEV_REVIEW_LOOP_CANCEL_PATH,
-  DEV_REVIEW_LOOP_DEVELOPER_TURN_PATH,
   DEV_REVIEW_LOOP_REVIEWER_DISPATCH_PATH,
   DEV_REVIEW_LOOP_PUBLICATION_PATH,
   DEV_REVIEW_LOOP_PAUSE_RESUME_PATH
@@ -315,7 +285,7 @@ function sourceFiles(dir: string, prefix: string): [string, string][] {
 }
 
 /** The standalone driver's own source, moved out of `apps/cli/src` into the process. */
-const STANDALONE_DRIVER_SRC = 'harness/processes/vinaya-strict/loops/dev-review/standalone'
+const STANDALONE_DRIVER_SRC = 'harness/processes/vinaya-strict/loops/dev-review/driver'
 
 /** The run control, dispatch, task-contract, emitter and artifact source, moved out of `apps/cli/src` into the process. */
 const MOVED_SRC_FOLDERS = [
@@ -550,11 +520,6 @@ describe('log-callers — the sink callers', () => {
     expect(existing).toContain(DISPATCH_PATH)
   })
 
-  it('the dev-review-loop allowlist entry names a file that exists', () => {
-    const existing = files.map(([rel]) => rel)
-    expect(existing).toContain(DEV_REVIEW_LOOP_PATH)
-  })
-
   it('the three dev-review-loop split-module allowlist entries name files that exist', () => {
     const existing = files.map(([rel]) => rel)
     expect(existing).toContain(DEV_REVIEW_LOOP_REVIEWER_DISPATCH_PATH)
@@ -649,15 +614,12 @@ const PRODUCER_BOUNDARIES: ProducerBoundary[] = [
     ]
   },
   {
-    name: 'devReviewLoop driver — resume, cancel and unpushed-work resume',
+    name: 'cancelPausedTask and the Engine run — resume, cancel and unpushed-work resume',
     files: [
-      DEV_REVIEW_LOOP_SETUP_PATH,
       DEV_REVIEW_LOOP_CANCEL_PATH,
-      DEV_REVIEW_LOOP_PROMPTS_PATH,
-      DEV_REVIEW_LOOP_STALE_DRIVER_PATH,
-      DEV_REVIEW_LOOP_RUN_START_PATH,
-      DEV_REVIEW_LOOP_DEVELOPER_TURN_PATH,
-      DEV_REVIEW_LOOP_ROUND_LOOP_PATH
+      'harness/processes/vinaya-strict/executing/log-events.ts',
+      'harness/processes/vinaya-strict/executing/actions.ts',
+      'harness/processes/vinaya-strict/executing/handoff.ts'
     ],
     requires: [
       { kind: 'dev_review_loop', event: 'resumed' },
@@ -668,7 +630,7 @@ const PRODUCER_BOUNDARIES: ProducerBoundary[] = [
   },
   {
     // Shared by the standalone loop and the Engine runner.
-    name: 'devReviewLoop driver lifecycle — the single exit record and the conflict re-entry',
+    name: 'driver-lifecycle — the single exit record and the conflict re-entry',
     files: [DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
     requires: [
       { kind: 'dev_review_loop', event: 'driver_exited' },
@@ -836,6 +798,11 @@ describe('log coverage — every schema event maps to a producer boundary', () =
   it('every producer boundary really does emit every kind/event pair it claims, in its own named file(s)', () => {
     const files = allSourceFiles()
     const byPath = new Map(files.map(([rel, abs]) => [rel, readFileSync(abs, 'utf8')]))
+    // A boundary may name an Engine file outside the scanned folders; it is read from disk by its own path.
+    for (const boundary of PRODUCER_BOUNDARIES)
+      for (const rel of boundary.files)
+        if (!byPath.has(rel) && existsSync(join(REPO_ROOT, rel)))
+          byPath.set(rel, readFileSync(join(REPO_ROOT, rel), 'utf8'))
     const offenders: string[] = []
     for (const boundary of PRODUCER_BOUNDARIES) {
       for (const m of missingFromBoundary(boundary, byPath)) offenders.push(`${boundary.name}: ${pairKey(m)}`)
@@ -878,16 +845,7 @@ const FAMILY_OWNERS: Record<string, readonly string[]> = {
   dispatch: [],
   role_attempt: [],
   usage: [],
-  dev_review_loop: [
-    DEV_REVIEW_LOOP_SETUP_PATH,
-    DEV_REVIEW_LOOP_CANCEL_PATH,
-    DEV_REVIEW_LOOP_PROMPTS_PATH,
-    DEV_REVIEW_LOOP_STALE_DRIVER_PATH,
-    DEV_REVIEW_LOOP_RUN_START_PATH,
-    DEV_REVIEW_LOOP_DEVELOPER_TURN_PATH,
-    DEV_REVIEW_LOOP_ROUND_LOOP_PATH,
-    DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH
-  ],
+  dev_review_loop: [DEV_REVIEW_LOOP_CANCEL_PATH, DEV_REVIEW_LOOP_DRIVER_LIFECYCLE_PATH],
   // The check runner writes a run of checks through the run's Log handle (`SUBJECT_OWNERS.checks`); the schema keeps
   // the family so an old line still parses.
   gate: [],
@@ -1068,7 +1026,7 @@ const OUTSIDE_LOG_PATH = 'harness/kernel/log/outside-log.ts'
 const FORGE_WRITE_PATH = 'harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts'
 const CLI_SERVICES_PATH = 'harness/processes/vinaya-strict/integration/cli-services.ts'
 const SUBJECT_OWNERS: Record<string, readonly string[]> = {
-  agents: [DISPATCH_PATH, RUN_ENGINE_PATH, DEV_REVIEW_LOOP_ROUND_LOOP_PATH, ACTIONS_PATH],
+  agents: [DISPATCH_PATH, RUN_ENGINE_PATH, ACTIONS_PATH],
   usage: [DISPATCH_PATH, RUN_ENGINE_PATH],
   // A run's lifecycle: its start, end, pause, resume, cancel, retry, stop rule and exit, both runners alike, written
   // from the one driver lifecycle module; the earlier `loop_started`, `journal_finalized`, `paused`, `resumed`,
@@ -1503,7 +1461,7 @@ describe('a red required-CI read in the Log', () => {
   // test selector keys on that graph, and a static import here would pull this file into unrelated pushes.
   const load = async () => {
     const base = join(REPO_ROOT, 'harness/processes/vinaya-strict')
-    const lifecycle = await import(join(base, 'loops/dev-review/standalone/dev-review-loop/driver-lifecycle.ts'))
+    const lifecycle = await import(join(base, 'loops/dev-review/driver/driver-lifecycle.ts'))
     const world = await import(join(base, 'tests/run-lifecycle-world.ts'))
     return {
       writeRunLifecycleEvent: lifecycle.writeRunLifecycleEvent as (...args: unknown[]) => boolean,

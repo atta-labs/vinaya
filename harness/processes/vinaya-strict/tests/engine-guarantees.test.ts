@@ -8,15 +8,8 @@ import { changedReviewInputs, handedFindings } from '../executing/actions'
 import { type CompletedReview, reviewResultJsonSchema } from '../executing/code-reviewer/review-result'
 import { liveHandoffDeps } from '../executing/handoff'
 import type { DispatchHandle } from '../loops/dev-review/dispatch/dispatch'
-import {
-  pauseMarker,
-  postPauseComment,
-  renderPauseComment
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import {
-  buildVerdictFromReview,
-  heldVerdictPath
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import { pauseMarker, postPauseComment, renderPauseComment } from '../loops/dev-review/driver/pause-resume'
+import { buildVerdictFromReview, heldVerdictPath } from '../loops/dev-review/driver/reviewer-dispatch'
 import {
   type Observed,
   review,

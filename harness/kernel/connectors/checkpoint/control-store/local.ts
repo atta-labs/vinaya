@@ -187,7 +187,7 @@ function readIfExists(path: string): string | undefined {
  * (permission denied, an unreadable special file, an EIO) raw, and every one
  * of `parseWith`'s callers sits upstream of a caller that reads that record
  * BEFORE its own try/catch is in scope (`recoverLoopState` in
- * `dev-review-loop.ts`, most concretely). Left raw, such a fault escapes
+ * the driver, most concretely). Left raw, such a fault escapes
  * uncaught instead of becoming a decided pause — the same failure malformed
  * JSON would cause, through a different trigger. A real read failure is
  * "something is there but untrustworthy," the same fact `parseWith` already

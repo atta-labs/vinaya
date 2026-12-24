@@ -65,7 +65,6 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set([
   'quickstart',
   'release',
   'dispatch',
-  'dev-review-loop',
   'log',
   'sync'
 ])

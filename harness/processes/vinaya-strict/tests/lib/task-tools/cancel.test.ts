@@ -18,15 +18,9 @@ import {
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import type { CallerContext } from '@harness/workflow/integration/server.js'
 import { createTaskCancelHandler } from '@harness/workflow/loops/dev-review/run-control/cancel.js'
-import {
-  cancelPausedTask,
-  type CancelInput
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/cancel.js'
-import { CodeHostBudgetsSpentError } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
-import {
-  readPauseState,
-  writePauseState
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import { cancelPausedTask, type CancelInput } from '@harness/workflow/loops/dev-review/driver/cancel.js'
+import { CodeHostBudgetsSpentError } from '@harness/workflow/loops/dev-review/driver/developer-dispatch.js'
+import { readPauseState, writePauseState } from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
 import { isolatedConfigFixture } from '@harness/kernel/conformance/unit/process-fixture'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log'
 import { isolatedLocalCopy } from '@harness/workflow/integration/log/client/local-copy-fixture'
@@ -320,9 +314,7 @@ describe('task_cancel handler', () => {
   it('reports the same truthful outcome again on a replayed cancel — never an error', async () => {
     writePause()
     writeEscalationFixture({ host: 'test-host' })
-    const { ReplayedResolutionError } = await import(
-      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-    )
+    const { ReplayedResolutionError } = await import('@harness/workflow/loops/dev-review/driver/pause-resume.js')
     const err = new ReplayedResolutionError(ISSUE, ESCALATION_ID, {
       version: 1,
       kind: 'resolution',
@@ -344,9 +336,7 @@ describe('task_cancel handler', () => {
   it('refuses a cancel against an escalation already resolved as resume', async () => {
     writePause()
     writeEscalationFixture({ host: 'test-host' })
-    const { ReplayedResolutionError } = await import(
-      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-    )
+    const { ReplayedResolutionError } = await import('@harness/workflow/loops/dev-review/driver/pause-resume.js')
     const err = new ReplayedResolutionError(ISSUE, ESCALATION_ID, {
       version: 1,
       kind: 'resolution',
@@ -472,9 +462,7 @@ describe('task_cancel handler', () => {
   it('names `task run` when a stale-driver pause has no durable escalation record', async () => {
     writePause({ reason: 'stale_driver' })
     writeEscalationFixture({ host: 'test-host' })
-    const { StaleEscalationError } = await import(
-      '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-    )
+    const { StaleEscalationError } = await import('@harness/workflow/loops/dev-review/driver/pause-resume.js')
     const err = new StaleEscalationError(ISSUE, ESCALATION_ID, 'no escalation record was ever written for it')
     const { handler } = harness({ hostname: 'test-host', cancelError: err })
     const result = await handler({ task: { issue: ISSUE }, reason: 'superseded' }, CALLER)
@@ -581,10 +569,10 @@ describe('cancelPausedTask — real subprocess, real control store (security rev
     const scriptPath = join(import.meta.dir, `.cancel-integration-fixture-${process.pid}-${Date.now()}.ts`)
     const script = `
 import { acquireOwnership, defaultControlStoreDeps, writeEscalation } from '../../../../../kernel/connectors/checkpoint/control-store/index.js'
-import { readPauseState, writePauseState } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import { cancelPausedTask } from '../../../loops/dev-review/standalone/dev-review-loop/cancel.js'
-import { ReplayedResolutionError } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import { runtimeDir } from '../../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.js'
+import { readPauseState, writePauseState } from '../../../loops/dev-review/driver/pause-resume.js'
+import { cancelPausedTask } from '../../../loops/dev-review/driver/cancel.js'
+import { ReplayedResolutionError } from '../../../loops/dev-review/driver/pause-resume.js'
+import { runtimeDir } from '../../../loops/dev-review/driver/reviewer-dispatch.js'
 import { installVinayaLogSinkFactory } from '../../../integration/log/log-sink-factory.js'
 // This program is an entry point: it installs the process's Log sink factory, as the command line does.
 installVinayaLogSinkFactory()
@@ -695,9 +683,9 @@ try {
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { acquireOwnership, defaultControlStoreDeps, writeEscalation } from '../../../../../kernel/connectors/checkpoint/control-store/index.js'
-import { readPauseState, writePauseState } from '../../../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
-import { cancelPausedTask } from '../../../loops/dev-review/standalone/dev-review-loop/cancel.js'
-import { runtimeDir } from '../../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.js'
+import { readPauseState, writePauseState } from '../../../loops/dev-review/driver/pause-resume.js'
+import { cancelPausedTask } from '../../../loops/dev-review/driver/cancel.js'
+import { runtimeDir } from '../../../loops/dev-review/driver/reviewer-dispatch.js'
 import { installVinayaLogSinkFactory } from '../../../integration/log/log-sink-factory.js'
 // This program is an entry point: it installs the process's Log sink factory, as the command line does.
 installVinayaLogSinkFactory()

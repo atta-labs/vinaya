@@ -120,7 +120,7 @@ function walk(dir: string, prefix: string): [string, string][] {
 }
 
 /** The standalone driver's tests, moved out of `apps/cli/tests` into the process with the driver. */
-const STANDALONE_TESTS = 'harness/processes/vinaya-strict/tests/standalone'
+const STANDALONE_TESTS = 'harness/processes/vinaya-strict/tests/driver'
 
 /** The run control, dispatch, task-contract and emitter tests, moved out of `apps/cli/tests` into the process with their code. */
 const MOVED_TEST_FOLDERS = [
@@ -228,7 +228,6 @@ const MOVED_TEST_FILES = [
   'harness/processes/vinaya-strict/integration/conformance/live-matrix/role-grants-live.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/adapter-contract.test.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/adapter-contract.ts',
-  'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-current-loop-adapter.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-log-parity.test.ts',
   'harness/processes/vinaya-strict/integration/conformance/unit/process-fixture-coverage.test.ts',
@@ -285,8 +284,7 @@ const MOVED_TEST_FILES = [
   'harness/processes/vinaya-strict/loops/dev-review/dispatch/unattended-publication.test.ts',
   'harness/processes/vinaya-strict/loops/dev-review/dispatch/usage-observation.test.ts',
   'harness/processes/vinaya-strict/loops/dev-review/reconcile-launch.test.ts',
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/after-turn-attribution.test.ts',
-  'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts',
+  'harness/processes/vinaya-strict/tests/driver/after-turn-attribution.test.ts',
   'harness/processes/vinaya-strict/retrospecting/bin/archive.test.ts',
   'harness/processes/vinaya-strict/tools/follow-view.test.ts',
   'harness/processes/vinaya-strict/tools/pr-report/bin/pr-report.test.ts',
@@ -949,7 +947,7 @@ describe('process-fixture coverage — O3 (#660, round 5): every real-process fi
       'apps/cli/tests/package-root.test.ts',
       'harness/processes/vinaya-strict/checks/check-json-pipe.test.ts',
       'harness/kernel/log/client/log-webhook-drain.test.ts',
-      'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/gate-reading.test.ts',
+      'harness/processes/vinaya-strict/tests/driver/gate-reading.test.ts',
       'harness/processes/vinaya-strict/integration/conformance/live-matrix/harness.ts',
       // Issue #670, O2 — the two dispatch test files hardened by that task's
       // own pid-capture-and-group-kill fixtures (`killLaunchedChild`) and its

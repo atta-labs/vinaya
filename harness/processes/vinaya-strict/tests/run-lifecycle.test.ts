@@ -29,9 +29,9 @@ import {
   keepDriverLock,
   recordWatchedChangeEnded,
   type DriverLockExit
-} from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+} from '../loops/dev-review/driver/driver-lifecycle'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'
-import { loopHistoryFromComments } from '../loops/dev-review/standalone/dev-review-loop/journal-history'
+import { loopHistoryFromComments } from '../loops/dev-review/driver/journal-history'
 import {
   acquireDriverLockAtomic,
   readDriverLock,
@@ -39,12 +39,12 @@ import {
   readPauseState,
   writeDriverLock,
   writePauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import {
   buildVerdictFromReview,
   latestHeldCleanVerdict,
   writeHeldVerdict
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+} from '../loops/dev-review/driver/reviewer-dispatch'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { runPath } from '@harness/kernel/run-paths'
 import { batchRecordPath, recordBatch, recordBatchCompletion } from '../loops/dev-review/run-control/batch-record'
@@ -55,7 +55,7 @@ import {
   MAX_INFRASTRUCTURE_RETRIES,
   RATE_LIMIT_FALLBACK_WAIT_MS,
   usageLimitAgentFromDetail
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/round-assess'
 import { parseReviewResult } from '../executing/code-reviewer/review-result'
 import { manifestDigest } from '../executing/code-reviewer/review-result'
 import {
@@ -455,22 +455,6 @@ describe('one Engine runner per task', () => {
       kind: 'crash',
       hostRepair: false
     })
-  })
-
-  test('the standalone loop calls the moved functions rather than carrying its own copies', () => {
-    const source = ['../dev-review-loop.ts', 'run-setup.ts', 'run-state.ts']
-      .map((file) =>
-        readFileSync(
-          join(repoRoot, 'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop', file),
-          'utf8'
-        )
-      )
-      .join('\n')
-    for (const call of ['createDriverExitRecorder(', 'keepDriverLock(', 'seedLoopHistory('])
-      expect(source).toContain(call)
-    expect(source).not.toContain('function recordDriverExited(')
-    expect(source).not.toContain('function seedLoopHistory(')
-    expect(source).not.toContain('const DRIVER_HEARTBEAT_INTERVAL_MS')
   })
 })
 
@@ -1806,10 +1790,10 @@ describe('a watched pull request that ends is recorded on the run', () => {
 
 describe('the Engine ruling watch ends the person span an earlier process asked', () => {
   test('a ruling posted after the pause is claimed by the watch: one asked event, one whole person span, no handoff', async () => {
-    const harness = await import('./standalone/lib/dev-review-loop-harness')
-    const support = await import('./standalone/lib/person-span-support')
+    const harness = await import('./driver/dev-review-loop-harness')
+    const support = await import('./driver/person-span-support')
     const { liveResumeDeps, watchForRuling } = await import('../bin/run-lifecycle')
-    const { escalationIdFor } = await import('../loops/dev-review/standalone/dev-review-loop/pause-resume')
+    const { escalationIdFor } = await import('../loops/dev-review/driver/pause-resume')
     const world = harness.makeWorld()
     try {
       const facts = support.escalationFactsFor(world)
@@ -2292,7 +2276,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
   })
 
   const detailOf = async (agent: 'claude' | 'codex', resetAtMs: number | null): Promise<string> => {
-    const { usageLimitPauseDetail } = await import('../loops/dev-review/standalone/dev-review-loop/round-assess')
+    const { usageLimitPauseDetail } = await import('../loops/dev-review/driver/round-assess')
     return usageLimitPauseDetail({ agent, resetAtMs, message: 'limit' } as never, NOW, { engine: true })
   }
 
@@ -2712,7 +2696,7 @@ describe('the leg after the ruling watch records one resume in the paused round'
   })
 
   test('a usage-limit recovery with no ruling is a resume by the driver', async () => {
-    const { usageLimitPauseDetail } = await import('../loops/dev-review/standalone/dev-review-loop/round-assess')
+    const { usageLimitPauseDetail } = await import('../loops/dev-review/driver/round-assess')
     const detail = usageLimitPauseDetail({ agent: 'claude', resetAtMs: 0, message: 'limit' } as never, 0)
     const { run, resumes } = pausedRun(watchOf(detail))
     run.options.heldPullRequestConflicts = async () => true

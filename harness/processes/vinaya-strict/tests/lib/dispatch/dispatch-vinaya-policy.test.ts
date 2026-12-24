@@ -15,7 +15,7 @@
  */
 
 import { afterEach, describe, expect, it as bunIt } from 'bun:test'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -49,13 +49,12 @@ import {
   agentConfigProtectedSubpaths,
   resolveOpenedAgentConfigPaths
 } from '@harness/kernel/adapters/agents/own-config-paths.js'
-import { surfaceOpenedAgentConfigPaths } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop.js'
+import { surfaceOpenedAgentConfigPaths } from '@harness/workflow/loops/dev-review/driver/driver-helpers.js'
 import { PROGRAMS, programCommandLine, programForBin } from '@harness/workflow/tools/programs.js'
 import { parse as parseYaml } from 'yaml'
 import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration.js'
 import {
   CLI_ROOT,
-  INDEX,
   pathWithoutRealVendors,
   collectLaunchedChildren,
   killLaunchedChild,
@@ -1846,7 +1845,7 @@ describe('writeDispatchSettings — Issue #663, O1/O3: the permission policy is 
 
   it('a developer dispatch carrying developerFiles (O3, task-files-v1 2, #649) ALLOWS a write to exactly those two files outside its worktree, and still DENIES an unrelated outside path', () => {
     // `developerFiles` has no CLI flag (same reasoning `extraWritableDirs`'s
-    // own comment gives — only `dev-review-loop.ts`'s internal call site
+    // own comment gives — only the driver's internal call site
     // ever supplies one), so this calls `dispatchRole` directly rather than
     // through the `vinaya dispatch` CLI, the same pattern the "two
     // dispatches in the same process" describe block above uses.
@@ -2025,7 +2024,7 @@ describe('writeDispatchSettings — Issue #663, O1/O3: the permission policy is 
     const linkContainer = tempDir('vinaya-dispatch-devfiles-link-')
     const linkedDevFilesDir = join(linkContainer, 'developer')
     symlinkSync(realDevFilesDir, linkedDevFilesDir)
-    // Named through the SYMLINK, exactly as `dev-review-loop.ts`'s
+    // Named through the SYMLINK, exactly as the driver's
     // `runPath` would name a granted file if `runtimeDir` itself traversed one
     // (`/var` → `/private/var`, this reference's own documented example) —
     // never created, matching the real "not written yet this round" case.
@@ -2551,7 +2550,7 @@ describe('dispatchRole — Issue #625, O2: Documentation source read-gate', () =
         `await dispatchRole('developer', 'claude', 'Fix the reported finding.', { promptFile: ${JSON.stringify(resumedPrompt)}, cwd: ${JSON.stringify(cwd)}, resumeId: 'session-1', turnResultKnownFindingIds: [] })`,
         // the driver's own check, run on a second-turn result reporting both sources
         `import { deliveredDocumentation } from ${JSON.stringify(dispatchLib)}`,
-        `import { judgeTurnOutput } from ${JSON.stringify(join(CLI_ROOT, '..', '..', 'harness', 'processes', 'vinaya-strict', 'loops', 'dev-review', 'standalone', 'dev-review-loop', 'turn-result.ts'))}`,
+        `import { validateDeveloperTurnResult } from ${JSON.stringify(join(CLI_ROOT, '..', '..', 'harness', 'processes', 'vinaya-strict', 'executing', 'developer', 'developer-turn-result.ts'))}`,
         `import { writeFileSync, mkdirSync } from 'node:fs'`,
         `const hooksDir = ${JSON.stringify(join(home, '.vinaya', 'runtime', 'unresolved', 'tasks-execution', 'unscoped', 'hooks', 'developer'))}`,
         `const store = ${JSON.stringify(join(cwd, 'source-store'))}`,
@@ -2560,7 +2559,7 @@ describe('dispatchRole — Issue #625, O2: Documentation source read-gate', () =
         `writeFileSync(store + '/receipts.jsonl', sources.map((source) => JSON.stringify({ sourceId: source, source, decision: 'counted' })).join('\\n') + '\\n')`,
         `const documentation = deliveredDocumentation(hooksDir, 'shared-loop-run-id', store)`,
         `const raw = { turnResult: { schemaVersion: 1, status: 'completed', summary: 'done', confidence: 80, confidenceExplanation: 'tested', addressedFindingIds: ['R1-CR-1'], sourceUses: sources.map((source) => ({ source, use: 'read' })), reportedChecks: null } }`,
-        `const verdict = judgeTurnOutput({ adapter: 'claude --json-schema', event: 'result', raw }, { round: 2, knownFindingIds: ['R1-CR-1'], requireAddressedFindings: true, documentation })`,
+        `const verdict = validateDeveloperTurnResult(raw, { knownFindingIds: ['R1-CR-1'], requiredSources: documentation.sources, permissibleDecisions: [] })`,
         `writeFileSync(${JSON.stringify(join(cwd, 'verdict.json'))}, JSON.stringify(verdict))`
       ].join('\n')
     )

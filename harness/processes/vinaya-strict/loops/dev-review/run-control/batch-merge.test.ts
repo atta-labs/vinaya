@@ -22,7 +22,7 @@ import {
   rulingFollowsPublication,
   stepMerge
 } from './batch-merge'
-import type { RestWorkflowRun } from '../standalone/dev-review-loop/gate-reading.js'
+import type { RestWorkflowRun } from '../driver/gate-reading.js'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const HEAD = 'a'.repeat(40)

@@ -9,9 +9,9 @@ import type { DevPullRequestView } from '@harness/kernel/tools/dev-tools-server.
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import type { AgentVendor } from '../dispatch/dispatch.js'
-import { fetchIssueTitle, fetchPrBody, findOpenPrForBranch } from '../standalone/dev-review-loop/developer-dispatch.js'
-import { readWorktreeHead, resolveHead } from '../standalone/dev-review-loop/gate-reading.js'
-import { readUnpushedWorkDetail } from '../standalone/dev-review-loop/unpushed-work.js'
+import { fetchIssueTitle, fetchPrBody, findOpenPrForBranch } from '../driver/developer-dispatch.js'
+import { readWorktreeHead, resolveHead } from '../driver/gate-reading.js'
+import { readUnpushedWorkDetail } from '../driver/unpushed-work.js'
 import {
   type CommitWorktreeResult,
   defaultClassifyAgainstDefaultTip,
@@ -30,7 +30,7 @@ import {
   type MergeDefaultTipResult,
   type MergedDefaultCommit,
   type RebaseOntoTipResult
-} from '../standalone/dev-review-loop/git-defaults.js'
+} from '../driver/git-defaults.js'
 import {
   defaultBuildVendoredCliIfMissing,
   defaultCommitWorktree,
@@ -42,7 +42,7 @@ import {
   defaultRefreshPrEvidence,
   defaultRunWorktreeChecks,
   defaultUpdatePrBody
-} from '../standalone/dev-review-loop/developer-defaults.js'
+} from '../driver/developer-defaults.js'
 
 /** One governed push of the task branch: what it carries and who asks for it. */
 export type PushTaskBranchInput = {

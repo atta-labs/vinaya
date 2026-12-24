@@ -13,10 +13,10 @@
  * spawning anything on a host this driver cannot supervise.
  *
  * This does not make `runTask` itself detach (Traps to avoid: foreground
- * behavior is unchanged, and `dev-review-loop.ts` is out of this task's
+ * behavior is unchanged, and the driver is out of this task's
  * Surface). It spawns a second OS process running the exact same CLI
- * (`process.argv[0]`/`[1]`, the same self-reinvocation `dev-review-loop.ts`'s
- * own `defaultReexecSelf` already uses for a stale-driver re-exec) with
+ * (`process.argv[0]`/`[1]`, the interpreter and entry script this process
+ * itself was started with) with
  * `--issue <task> --agent <vendor>` — that child does everything `task run`
  * always did, including its own preparation and its own one-driver-per-task
  * pid lock; this file's only job is to acknowledge, durably, that the child
@@ -56,11 +56,7 @@ import {
   type ProcessSnapshot,
   terminateChildWithGrace
 } from '../dispatch/dispatch.js'
-import {
-  fenceStartedEffectsAsUncertain,
-  isDriverPidAlive,
-  readDriverLock
-} from '../standalone/dev-review-loop/pause-resume.js'
+import { fenceStartedEffectsAsUncertain, isDriverPidAlive, readDriverLock } from '../driver/pause-resume.js'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import { processStartedAfterRecord } from './process-start.js'
 import { defaultRunTaskDeps, resolveIssueForRunTask, type RunTaskInput } from './task-run.js'
@@ -212,7 +208,7 @@ export type RecordedBackgroundController = { pid: number; startedAt: string }
  * `vinaya task status`'s own read (O2, "task status attaches by run
  * identity"): a background controller reported here even in the brief
  * window between this file's own launch and the detached child's own
- * `devReviewLoop` reaching its unrelated, pre-existing `driver.pid.json`
+ * run reaching its unrelated, pre-existing `driver.pid.json`
  * lock — `task-status.ts` checks this ONLY as a fallback once that legacy
  * lock reads absent or dead, so once the child's own lock is live, that
  * check (unchanged) keeps winning, exactly as before this task. Trusts a
@@ -304,7 +300,7 @@ export type SpawnedController = {
   on: (event: 'error', cb: (err: Error) => void) => void
 }
 
-/** `process.argv[0]`/`[1]` re-invoke the exact interpreter and entry script this process itself was started with (the same self-reinvocation `dev-review-loop.ts`'s `defaultReexecSelf` already relies on) — so a background start behaves identically whether the caller ran `bun apps/cli/src/index.ts` from source or a published `vinaya` binary. The shared detached launch (`detached-launch.ts`) makes the child the leader of its own process group, surviving this process's own exit; `stdio` routes both the child's stdout and stderr into the SAME per-task loop log `--follow` already tails, so nothing the controller prints is lost once the terminal that started it is gone. */
+/** `process.argv[0]`/`[1]` re-invoke the exact interpreter and entry script this process itself was started with — so a background start behaves identically whether the caller ran `bun apps/cli/src/index.ts` from source or a published `vinaya` binary. The shared detached launch (`detached-launch.ts`) makes the child the leader of its own process group, surviving this process's own exit; `stdio` routes both the child's stdout and stderr into the SAME per-task loop log `--follow` already tails, so nothing the controller prints is lost once the terminal that started it is gone. */
 function defaultSpawnDetached(argv: string[], opts: { stdioFd: number }): SpawnedController {
   return launchSelfDetached(argv, ['ignore', opts.stdioFd, opts.stdioFd])
 }

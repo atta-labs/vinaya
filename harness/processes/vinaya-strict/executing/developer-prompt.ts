@@ -7,14 +7,11 @@ import {
   renderContextPacket,
   type EvidenceEntry
 } from '../tools/task-contract/context-packet'
-import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
-import { renderDeveloperDoctrineBlock } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { renderConflictPrompt } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
+import { publishingInstructionLine } from '../loops/dev-review/driver/driver-helpers'
+import { renderDeveloperDoctrineBlock } from '../loops/dev-review/driver/developer-dispatch'
+import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
 import { commitAndPushPrompt } from '../loops/dev-review/actions/live-developer-context'
-import {
-  turnResultCorrectionPrompt,
-  turnResultInstruction
-} from '../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { turnResultCorrectionPrompt, turnResultInstruction } from '../loops/dev-review/driver/turn-result'
 import {
   failedRoundTest,
   type RoundTestAttempt,
@@ -31,7 +28,7 @@ import {
 // What today's review loop sends its Developer each round, built from the same exported functions
 // (`renderDeveloperDoctrineBlock`, `publishingInstructionLine`, `turnResultInstruction`, the context-packet
 // builders, `renderConflictPrompt`) and, where the loop builds a block in a closure no caller can reach (`issueRulingsBlock`,
-// `keptWorkNote`, `resumeContextBlock`, the review-findings prompt of `dev-review-loop.ts`), the same text.
+// `keptWorkNote`, `resumeContextBlock`, the review-findings prompt of the driver), the same text.
 // The facts come from `DeveloperPromptFacts`, so a test supplies them without reaching the forge.
 
 /** What the prompt is made of, read when the Developer's step starts. */

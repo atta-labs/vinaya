@@ -2,7 +2,7 @@
  * The chain on this repository's own history: five real changes, each replayed as a new commit on top of the commit
  * the committed read record was taken at (`fixtures/read-record-350fe961d.json.gz`, the default branch's
  * `Record test reads (Linux)` artifact of that commit), through `loadSelectionInputs` and `selectTests` with the
- * Linux platform. Each case pins the selected set (`fixtures/real-replay-pins.json`), pins the static selection's
+ * Linux platform. Each case pins the selected set (`fixtures/real-replay-pins.json.gz`, whose lists name the folders of the recorded commit, some of which have since moved), pins the static selection's
  * count of the same change, and gets the same set from the local push caller and the CI caller.
  *
  * Every one of the five changes is an ancestor of the record's commit, so its diff is already part of that commit.
@@ -27,10 +27,9 @@ const REPO_ROOT = join(import.meta.dir, '../..')
 const RECORD = JSON.parse(
   gunzipSync(readFileSync(join(import.meta.dir, 'fixtures/read-record-350fe961d.json.gz'))).toString('utf8')
 ) as ReadRecord
-const PINS = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/real-replay-pins.json'), 'utf8')) as Record<
-  string,
-  { selected: string[]; staticCount: number }
->
+const PINS = JSON.parse(
+  gunzipSync(readFileSync(join(import.meta.dir, 'fixtures/real-replay-pins.json.gz'))).toString('utf8')
+) as Record<string, { selected: string[]; staticCount: number }>
 const CHANGES = ['ccaf6e717', 'c943bc67f', '30fb6efbc', '4044a489f', '3aca29afb'] as const
 const reach = () => ({ record: RECORD, reason: 'the committed default-branch record of 350fe961d' })
 
