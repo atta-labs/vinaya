@@ -105,6 +105,12 @@ type World = {
   reviews: string[]
   /** The commit each vibe check judged, and the files its registered checks read there. */
   checkRuns: { commit: string; files: string[] }[]
+  /** The published Issues the code host holds, by number. */
+  issues: Map<number, { title: string; body: string }>
+  /** The pull request the code host holds once `pr create` ran: its state and text; its head is the remote branch. */
+  pull: { state: 'open' | 'closed' | 'merged'; body: string } | null
+  /** Each `<pr> <head>` a posted review judged. */
+  reviewed: Set<string>
 }
 
 /**
@@ -151,6 +157,15 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
   const sleeps: number[] = []
   const reviews: string[] = []
   const checkRuns: { commit: string; files: string[] }[] = []
+  const issues = new Map<number, { title: string; body: string }>()
+  const reviewed = new Set<string>()
+  const remoteHead = (branch: string): string | null => {
+    try {
+      return git(remote, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`)
+    } catch {
+      return null
+    }
+  }
   // The real vibe check on a throwaway checkout, whose registered checks refuse any tracked file that says CHECK_ERROR.
   const checkDeps: VibeCheckDeps = {
     ...LIVE_VIBE_CHECK,
@@ -214,6 +229,8 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
         if (tool === 'plan_publish') {
           calls.push(`publish ${name}`)
           if (stored) stored.draft.tasks[0]!.issue = ISSUE
+          const task = stored?.draft.tasks[0]
+          if (task) issues.set(ISSUE, { title: task.title, body: task.body })
           return {
             ok: true,
             result: { tasks: [{ task: 1, issue: ISSUE, url: null, alreadyPublished: false }], warnings: [] }
@@ -239,8 +256,34 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
       return { status: 0, stdout: '', stderr: '' }
     },
     runProgram: (name, args, cwd) => {
-      calls.push(`program ${name} ${args[0]}`)
+      // `pr create` carries a body file too; only the update's two programs are told apart by theirs.
+      const bodyFile = name !== 'pr' && args.includes('--body-file') ? ' --body-file' : ''
+      calls.push(`program ${name} ${args[0]}${bodyFile}`)
       programCwds[name] = cwd
+      if (name === 'task-brief' && args.includes('--body-file')) {
+        // The Issue update program: brings the stored Issue level with the body file and names the added folders.
+        const issue = Number(args[1])
+        const next = readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
+        const previous = issues.get(issue)
+        if (!previous) return { status: 3, stdout: '{"ok":false,"findings":[{"message":"no Issue"}]}\n', stderr: '' }
+        if (previous.body === next) {
+          return { status: 0, stdout: '{"ok":true,"written":false,"message":"nothing was written"}\n', stderr: '' }
+        }
+        const inOf = (body: string) => (/^in: (.*)$/m.exec(body)?.[1] ?? '').split(', ')
+        const ids = (body: string) => [...body.matchAll(/^(O\d+)\. (.*)$/gm)].map((m) => ({ id: m[1], text: m[2] }))
+        const addedFolders = inOf(next).filter((f) => !inOf(previous.body).includes(f))
+        const addedOutcomes = ids(next).slice(ids(previous.body).length)
+        issues.set(issue, { ...previous, body: next })
+        const outcome = {
+          ok: true,
+          written: true,
+          briefUrl: 'https://example.test/issues/42#brief-2',
+          recordUrl: 'https://example.test/issues/42#record',
+          changes: { addedFolders, addedOutcomes },
+          protectedPaths: []
+        }
+        return { status: 0, stdout: `${JSON.stringify(outcome)}\n`, stderr: '' }
+      }
       if (name === 'task-brief') {
         return {
           status: 0,
@@ -248,11 +291,21 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
           stderr: ''
         }
       }
+      if (name === 'pr-report' && args[0] === '--push') {
+        // The push form: the whole body from the file, its Evidence filled for the checkout's commit.
+        const sent = readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
+        const evidence = `<!-- VINAYA:EVIDENCE:START -->\nHead: ${git(cwd, 'rev-parse', 'HEAD')}\n<!-- VINAYA:EVIDENCE:END -->`
+        programCwds.pushedBranch = git(cwd, 'rev-parse', '--abbrev-ref', 'HEAD')
+        if (self.pull)
+          self.pull.body = sent.replace(/<!-- VINAYA:EVIDENCE:START -->[\s\S]*?<!-- VINAYA:EVIDENCE:END -->/, evidence)
+        return { status: 0, stdout: `Pushed the whole body to PR ${args[1]}\n`, stderr: '' }
+      }
       if (name === 'pr-report') {
         const file = args[1] as string
         programCwds.body = readFileSync(file, 'utf8')
         return { status: 0, stdout: '', stderr: '' }
       }
+      self.pull = { state: 'open', body: programCwds.body ?? '' }
       return { status: 0, stdout: 'https://example.test/pull/7\n', stderr: '' }
     },
     readRepository: () => 'atta-labs/vinaya',
@@ -271,17 +324,27 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
     },
     review: async (pr, agent) => {
       reviews.push(`${pr} ${agent}`)
-      return opts.reviewRefusal
-        ? { kind: 'refused', message: opts.reviewRefusal }
-        : { kind: 'posted', message: 'Both verdicts posted.' }
+      if (opts.reviewRefusal) return { kind: 'refused', message: opts.reviewRefusal }
+      reviewed.add(`${pr} ${remoteHead(`task/issue-${ISSUE}`)}`)
+      return { kind: 'posted', message: 'Both verdicts posted.' }
     },
     vibeCheck: (cwd) => runVibeCheck({ cwd, committed: true }, checkDeps),
     requiredChecks: async () => ({ state: 'running' }),
     // A fixed start time: the identity a live read would give, without asking `ps`.
     processIdentity: () => ({ pid: process.pid, startTime: 'the test process' }),
+    readIssue: async (issue) => issues.get(issue) ?? null,
+    pullRequestOf: async (branch) => {
+      const head = remoteHead(branch)
+      if (self.pull === null || head === null || branch !== `task/issue-${ISSUE}`) return null
+      return { number: 7, url: 'https://example.test/pull/7', state: self.pull.state, head, body: self.pull.body }
+    },
+    reviewCovers: async (pr, _issue, head) => reviewed.has(`${pr} ${head}`),
     out: () => {}
   }
-  return {
+  const self: World = {
+    issues,
+    pull: null,
+    reviewed,
     remote,
     main,
     work,
@@ -298,6 +361,7 @@ function world(opts: { actor?: string; markFails?: boolean; reviewRefusal?: stri
     reviews,
     checkRuns
   }
+  return self
 }
 
 describe('vibe ship refuses an unfit branch, writing nothing', () => {
@@ -654,15 +718,15 @@ describe('vibe ship drafts, stops, then ships on the Principal approval', () => 
     expect(existsSync(w.runtime)).toBe(false)
   })
 
-  it('refuses before the Planner starts on a branch whose draft already records a published Issue', async () => {
+  it('starts no Planner on a branch whose draft already records a published Issue, and drafts no second one', async () => {
     const w = world()
     expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('stopped')
     expect((await runVibeShip({ approve: FINGERPRINT }, w.deps)).kind).toBe('opened')
     const dispatched = w.calls.filter((c) => c.startsWith('dispatch')).length
     const again = await runVibeShip({ agent: 'codex' }, w.deps)
-    expect(again.kind).toBe('refused')
-    expect(again.message).toContain(`Issue #${ISSUE}`)
+    expect(again.kind, again.message).toBe('updated')
     expect(w.calls.filter((c) => c.startsWith('dispatch'))).toHaveLength(dispatched)
+    expect(w.calls.filter((c) => c.startsWith('publish') || c === 'program pr create')).toHaveLength(2)
   })
 
   it('refuses on a ship record that names the published Issue, and leaves that record in place', async () => {
@@ -1196,5 +1260,305 @@ describe('the body vibe ship composes passes the real whole-draft check', () => 
       rmSync(root, { recursive: true, force: true })
       rmSync(bin, { recursive: true, force: true })
     }
+  })
+})
+
+/** Commits `content` at `path` on the branch to ship and returns the new head. */
+function commitOnBranch(w: World, path: string, content: string): string {
+  mkdirSync(dirname(join(w.work, path)), { recursive: true })
+  writeFileSync(join(w.work, path), content)
+  git(w.work, 'add', path)
+  git(w.work, 'commit', '-m', `add ${path}`)
+  return git(w.work, 'rev-parse', 'HEAD')
+}
+
+/** Ships the branch the first time on `agent`, to an open, reviewed pull request, and returns how many calls that made. */
+async function shipFirst(w: World, agent: 'claude' | 'codex'): Promise<number> {
+  expect((await runVibeShip({ agent }, w.deps)).kind).toBe('stopped')
+  const opened = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+  expect(opened.kind, opened.message).toBe('opened')
+  return w.calls.length
+}
+
+const TASK_BRANCH = `task/issue-${ISSUE}`
+const isUpdateStep = (call: string) =>
+  call === 'program task-brief --issue --body-file' || call === 'program pr-report --push --body-file'
+
+describe('vibe ship again on a branch whose pull request is open', () => {
+  for (const agent of ['claude', 'codex'] as const) {
+    it(`on ${agent}, ship again updates the one Issue and the one pull request to the last commit`, async () => {
+      const w = world()
+      const before = await shipFirst(w, agent)
+      const head = commitOnBranch(w, 'docs/guide.md', 'the guide\n')
+      // A paragraph the person wrote in the pull request, and a trial file beside the commit.
+      if (w.pull) w.pull.body = `${w.pull.body}\nA paragraph I wrote by hand.\n`
+      writeFileSync(join(w.work, 'src', 'trial.ts'), 'CHECK_ERROR\n')
+      writeFileSync(join(w.work, 'src', 'feature.ts'), 'an uncommitted edit\n')
+
+      const result = await runVibeShip({ agent, adds: ['The guide explains the glow.'] }, w.deps)
+      expect(result.kind, result.message).toBe('updated')
+      expect(w.calls.slice(before)).toEqual([
+        'program task-brief --issue --body-file',
+        'install',
+        'program pr-report --push --body-file'
+      ])
+      // No Planner, no second Issue, no second pull request.
+      expect(w.calls.filter((c) => c.startsWith('dispatch'))).toHaveLength(1)
+      expect(w.calls.filter((c) => c.startsWith('publish'))).toHaveLength(1)
+      expect(w.calls.filter((c) => c === 'program pr create')).toHaveLength(1)
+      // The Issue keeps its account and outcomes, gains the sentence and the new folder.
+      const issue = w.issues.get(ISSUE)?.body ?? ''
+      expect(issue).toContain('O1. The page shines once the feature is on.')
+      expect(issue).toContain('O3. The guide explains the glow.')
+      expect(issue).toContain('in: *, apps/cli, docs, src')
+      expect(issue).toContain('`docs/guide.md`')
+      expect(issue).toContain('Adds the shine feature so the page can glow. It reads no configuration.')
+      expect(result.message).toContain('`docs`')
+      expect(result.message).toContain('Added outcome O3. The guide explains the glow.')
+      // The pushed commit, from a worktree on the task branch, holds no uncommitted file.
+      expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(head)
+      expect(w.programCwds.pushedBranch).toBe(TASK_BRANCH)
+      expect(git(w.remote, 'ls-tree', '-r', '--name-only', head)).not.toContain('src/trial.ts')
+      expect(git(w.remote, 'show', `${head}:src/feature.ts`)).toBe('export const shine = true')
+      expect(readFileSync(join(w.work, 'src', 'trial.ts'), 'utf8')).toBe('CHECK_ERROR\n')
+      expect(readFileSync(join(w.work, 'src', 'feature.ts'), 'utf8')).toBe('an uncommitted edit\n')
+      // The pull request text: the marked parts are fresh, the hand-written paragraph stays.
+      const body = w.pull?.body ?? ''
+      expect(body).toContain(`Head: ${head}`)
+      expect(body).toContain('A paragraph I wrote by hand.')
+      expect(body).toContain(`Closes #${ISSUE}`)
+      expect(body).toContain('**Project:** cli, vinaya')
+      // The review ran on the new commit with this agent; the local branch the command made is gone.
+      expect(w.reviews.at(-1)).toBe(`7 ${agent}`)
+      expect(w.reviewed.has(`7 ${head}`)).toBe(true)
+      expect(git(w.work, 'branch', '--list', TASK_BRANCH)).toBe('')
+      expect(result.message).toContain(`Required checks on ${head}: still running.`)
+    })
+  }
+
+  it('ship again without --adds keeps the outcomes as published', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('updated')
+    const issue = w.issues.get(ISSUE)?.body ?? ''
+    expect(issue).toContain('O2. The glow is off by default.')
+    expect(issue).not.toContain('O3.')
+    expect(issue).toContain('`src/more.ts`')
+  })
+
+  it('ship again with an --adds sentence the Issue already holds adds nothing', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    await runVibeShip({ agent: 'claude', adds: ['The page shines  once the feature is on.'] }, w.deps)
+    expect(w.issues.get(ISSUE)?.body ?? '').not.toContain('O3.')
+  })
+
+  it('ship again on an unchanged branch repeats no step', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('updated')
+    const calls = w.calls.length
+    const reviews = w.reviews.length
+    const again = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(again.kind, again.message).toBe('updated')
+    expect(w.calls.slice(calls)).toEqual([])
+    expect(w.reviews).toHaveLength(reviews)
+    expect(again.message).toContain('already')
+  })
+
+  const stops: [string, (w: World) => () => void, string[]][] = [
+    [
+      'after the Issue update',
+      (w) => {
+        const install = w.deps.install
+        let fail = true
+        w.deps.install = (checkout) => {
+          if (!fail) return install(checkout)
+          fail = false
+          return { status: 1, stdout: '', stderr: 'the registry is down' }
+        }
+        return () => {}
+      },
+      ['install', 'program pr-report --push --body-file']
+    ],
+    [
+      'after the push',
+      (w) => {
+        const runProgram = w.deps.runProgram
+        let fail = true
+        w.deps.runProgram = (name, args, cwd) => {
+          if (name === 'pr-report' && fail) {
+            fail = false
+            return { status: 1, stdout: '', stderr: 'the checks could not run' }
+          }
+          return runProgram(name, args, cwd)
+        }
+        return () => {}
+      },
+      ['install', 'program pr-report --push --body-file']
+    ],
+    [
+      'after the pull request text',
+      (w) => {
+        const review = w.deps.review
+        let fail = true
+        w.deps.review = async (pr, agent) => {
+          if (!fail) return review(pr, agent)
+          fail = false
+          return { kind: 'refused', message: 'the reviewer could not start' }
+        }
+        return () => {}
+      },
+      []
+    ]
+  ]
+  for (const [step, arrange, rerunCalls] of stops) {
+    it(`a ship again that stopped ${step} is finished by the next run with no step repeated`, async () => {
+      const w = world()
+      await shipFirst(w, 'claude')
+      const head = commitOnBranch(w, 'docs/guide.md', 'the guide\n')
+      arrange(w)
+      const stopped = await runVibeShip({ agent: 'claude', adds: ['The guide explains the glow.'] }, w.deps)
+      expect(stopped.message).toContain('vinaya vibe ship --agent claude --adds "The guide explains the glow."')
+      const calls = w.calls.length
+      const reviews = w.reviews.length
+      const finished = await runVibeShip({ agent: 'claude', adds: ['The guide explains the glow.'] }, w.deps)
+      expect(finished.kind, finished.message).toBe('updated')
+      expect(w.calls.slice(calls).filter((c) => c !== 'install' || rerunCalls.includes('install'))).toEqual(rerunCalls)
+      expect(w.reviews).toHaveLength(reviews + 1)
+      expect(w.issues.get(ISSUE)?.body.match(/^O3\./gm)).toHaveLength(1)
+      expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(head)
+      expect(w.pull?.body).toContain(`Head: ${head}`)
+      expect(w.reviewed.has(`7 ${head}`)).toBe(true)
+    })
+  }
+
+  it('ship again stops on a newly changed protected path with a fingerprint, and continues with it', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    const before = git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)
+    const head = commitOnBranch(w, '.github/workflows/glow.yml', 'name: glow\n')
+    const calls = w.calls.length
+    const stopped = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(stopped.kind, stopped.message).toBe('stopped')
+    expect(stopped.message).toContain('- .github/workflows/glow.yml')
+    const fingerprint = /Fingerprint: (\S+)/.exec(stopped.message)?.[1] as string
+    expect(stopped.message).toContain(`vinaya vibe ship --approve ${fingerprint}`)
+    // Nothing was written before the approval.
+    expect(w.calls.slice(calls)).toEqual([])
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(before)
+
+    // A wrong fingerprint writes nothing either; the printed one continues the update.
+    expect((await runVibeShip({ agent: 'claude', approve: 'not-it' }, w.deps)).kind).toBe('stopped')
+    expect(w.calls.slice(calls)).toEqual([])
+    const approved = await runVibeShip({ approve: fingerprint }, w.deps)
+    expect(approved.kind, approved.message).toBe('updated')
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(head)
+    expect(w.issues.get(ISSUE)?.body).toContain('`.github/workflows/glow.yml`')
+    // Once on the Issue the path is no longer new: a later update asks for nothing.
+    commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('updated')
+  })
+
+  it('a ship again fingerprint is invalid once the branch changes', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    commitOnBranch(w, '.github/workflows/glow.yml', 'name: glow\n')
+    const stopped = await runVibeShip({ agent: 'claude' }, w.deps)
+    const fingerprint = /Fingerprint: (\S+)/.exec(stopped.message)?.[1] as string
+    commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    const calls = w.calls.length
+    const result = await runVibeShip({ agent: 'claude', approve: fingerprint }, w.deps)
+    expect(result.kind).toBe('stopped')
+    expect(result.message).toContain(`The fingerprint ${fingerprint} is not this update's`)
+    expect(w.calls.slice(calls)).toEqual([])
+  })
+
+  const refusals: [string, (w: World) => VibeShipDeps, string][] = [
+    [
+      'a rewritten branch',
+      (w) => {
+        git(w.work, 'reset', '--hard', 'main')
+        commitOnBranch(w, 'src/other.ts', 'export const other = 1\n')
+        return w.deps
+      },
+      'does not descend from the commit'
+    ],
+    [
+      'a merged pull request',
+      (w) => {
+        if (w.pull) w.pull.state = 'merged'
+        commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+        return w.deps
+      },
+      'is merged'
+    ],
+    [
+      'a closed pull request',
+      (w) => {
+        if (w.pull) w.pull.state = 'closed'
+        commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+        return w.deps
+      },
+      'is closed'
+    ],
+    [
+      'a stranger',
+      (w) => {
+        commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+        return { ...w.deps, readActor: () => 'someone-else' }
+      },
+      'someone-else'
+    ],
+    [
+      'a dispatched session',
+      (w) => {
+        commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+        return { ...w.deps, env: { VINAYA_ROLE: 'developer' } }
+      },
+      'VINAYA_ROLE'
+    ]
+  ]
+  for (const [name, arrange, reason] of refusals) {
+    it(`ship again refuses ${name}, writing nothing`, async () => {
+      const w = world()
+      await shipFirst(w, 'codex')
+      const pushed = git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)
+      const issue = w.issues.get(ISSUE)?.body
+      const deps = arrange(w)
+      const calls = w.calls.length
+      const result = await runVibeShip({ agent: 'codex', adds: ['A new behavior.'] }, deps)
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain(reason)
+      expect(w.calls.slice(calls).filter(isUpdateStep)).toEqual([])
+      expect(w.calls.filter((c) => c.startsWith('dispatch'))).toHaveLength(1)
+      expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(pushed)
+      expect(w.issues.get(ISSUE)?.body).toBe(issue)
+    })
+  }
+
+  it('ship again from a worktree on the task branch itself keeps that branch', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    // The person continues on the pushed branch, named for its Issue, with no ship record or stored draft.
+    git(w.work, 'switch', '-c', TASK_BRANCH)
+    w.drafts.clear()
+    const head = commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('updated')
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(head)
+    expect(git(w.work, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(TASK_BRANCH)
+    expect(git(w.work, 'rev-parse', TASK_BRANCH)).toBe(head)
+  })
+
+  it('--adds on a branch with no published Issue is refused before any Planner starts', async () => {
+    const w = world()
+    const result = await runVibeShip({ agent: 'claude', adds: ['A new behavior.'] }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(w.calls).toEqual([])
   })
 })

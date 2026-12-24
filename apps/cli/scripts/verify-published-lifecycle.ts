@@ -549,7 +549,7 @@ export const EXEMPTIONS: Record<string, string> = {
   'vibe review':
     'Runs the code and security reviewers on an open pull request and posts their verdicts, which requires reviewer logins, live CI and a Principal forge credential. The verdict path is exercised with a fake forge and fake dispatches in harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-review.test.ts.',
   'vibe ship':
-    'Dispatches a Planner on a subscription login, publishes an Issue and opens a pull request, which requires a vendor login, a Principal forge credential and live forge writes. The draft, approval, brief freeze, push, pull request and Log marking path is exercised with a fake dispatch, fake planner operations and programs, and a local remote in harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.test.ts.',
+    'Dispatches a Planner on a subscription login, publishes an Issue and opens a pull request, which requires a vendor login, a Principal forge credential and live forge writes. The draft, approval, brief freeze, push, pull request, Log marking and update path is exercised with a fake dispatch, fake planner operations and programs, and a local remote in harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.test.ts.',
   'task switch':
     "`task switch` resolves the task on the FORGE and moves its Engine checkpoint in the machine's task runtime " +
     'folder, outside the scratch root. Its logic is proven in harness/processes/vinaya-strict/tests/lib/task-switch.test.ts.',

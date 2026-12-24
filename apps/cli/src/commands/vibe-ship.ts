@@ -1,25 +1,47 @@
-const USAGE = 'Usage: vinaya vibe ship --agent <claude|codex>\n   or: vinaya vibe ship --approve <fingerprint>'
+const USAGE = [
+  'Usage: vinaya vibe ship --agent <claude|codex> [--adds "<sentence>"]... [--approve <fingerprint>]',
+  '   or: vinaya vibe ship --approve <fingerprint>'
+].join('\n')
 
-type VibeShipInput = { agent: 'claude' | 'codex' } | { approve: string }
+type VibeShipInput = { agent: 'claude' | 'codex'; adds?: readonly string[]; approve?: string } | { approve: string }
 
 /**
- * Parse `--agent` (draft and review the branch's Issue) or `--approve`
- * (approve that draft's fingerprint, publish the Issue and open the pull
- * request), then run the one vibe ship function.
+ * Parses the arguments, a flag and its value at a time: `--agent` once, `--adds` once per sentence, `--approve` at
+ * most once. `null` for anything else, including `--adds` without `--agent`.
+ */
+export function parseVibeShipArgs(args: readonly string[]): VibeShipInput | null {
+  let agent: 'claude' | 'codex' | undefined
+  let approve: string | undefined
+  const adds: string[] = []
+  if (args.length === 0 || args.length % 2 !== 0) return null
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i]
+    const value = args[i + 1] as string
+    if (flag === '--agent' && agent === undefined && (value === 'claude' || value === 'codex')) agent = value
+    else if (flag === '--approve' && approve === undefined && /^\S+$/.test(value)) approve = value
+    else if (flag === '--adds' && value.trim() !== '' && !/[\r\n]/.test(value)) adds.push(value)
+    else return null
+  }
+  if (agent === undefined) return adds.length === 0 && approve !== undefined ? { approve } : null
+  return { agent, ...(adds.length > 0 ? { adds } : {}), ...(approve !== undefined ? { approve } : {}) }
+}
+
+/**
+ * Parse `--agent` (draft the branch's first Issue, or update its open pull request once the Issue is published, with
+ * an outcome sentence per `--adds`) or `--approve` (continue the stop the branch recorded: the first ship's draft, or
+ * an update's protected paths), then run the one vibe ship function.
  */
 export async function vibeShipCommand(
   args: string[],
-  runVibeShip: (input: VibeShipInput) => Promise<{ kind: 'stopped' | 'opened' | 'refused'; message: string }>
+  runVibeShip: (
+    input: VibeShipInput
+  ) => Promise<{ kind: 'stopped' | 'opened' | 'updated' | 'refused'; message: string }>
 ): Promise<void> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
     process.stdout.write(`${USAGE}\n`)
     return
   }
-  const [flag, value] = args
-  let input: VibeShipInput | null = null
-  if (args.length === 2 && flag === '--agent' && (value === 'claude' || value === 'codex')) input = { agent: value }
-  if (args.length === 2 && flag === '--approve' && value !== undefined && /^\S+$/.test(value))
-    input = { approve: value }
+  const input = parseVibeShipArgs(args)
   if (input === null) {
     console.error(USAGE)
     process.exitCode = 2
