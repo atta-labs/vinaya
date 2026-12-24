@@ -254,6 +254,46 @@ describe('vibe check judges a private copy of the branch', () => {
   })
 })
 
+describe('a signal during the check', () => {
+  it('removes the throwaway worktree, leaves the person’s worktree as it was, then ends the process', async () => {
+    const f = fixture()
+    const before = worktreeState(f.work)
+    let handler: ((signal: NodeJS.Signals) => void) | null = null
+    let unsubscribed = 0
+    const exits: string[] = []
+    let checkoutAtSignal = ''
+    let existedAtSignal = false
+    const deps: VibeCheckDeps = {
+      ...f.deps,
+      onSignal: (h) => {
+        handler = h
+        return () => {
+          unsubscribed += 1
+        }
+      },
+      exitOnSignal: (signal) => {
+        exits.push(signal)
+      },
+      // The signal lands while the last step runs.
+      run: async (command, args, cwd, env) => {
+        if (command.endsWith('/turbo')) {
+          checkoutAtSignal = cwd
+          existedAtSignal = existsSync(cwd)
+          ;(handler as unknown as (signal: NodeJS.Signals) => void)('SIGTERM')
+        }
+        return f.deps.run(command, args, cwd, env)
+      }
+    }
+    await runVibeCheck({ cwd: f.work }, deps).catch(() => undefined)
+    expect(existedAtSignal).toBe(true)
+    expect(exits).toEqual(['SIGTERM'])
+    expect(unsubscribed).toBe(1)
+    expect(existsSync(checkoutAtSignal)).toBe(false)
+    expect(git(f.work, 'worktree', 'list', '--porcelain')).not.toContain(checkoutAtSignal)
+    expect(worktreeState(f.work)).toEqual(before)
+  })
+})
+
 describe('the check outcomes', () => {
   it('reads a failure, a skip and a pass from the check program JSON, and refuses other output', () => {
     const read = readCheckOutcomes(

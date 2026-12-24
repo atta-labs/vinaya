@@ -26,7 +26,7 @@
 
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { constants as osConstants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
@@ -76,6 +76,10 @@ export type VibeCheckDeps = {
   /** The registered-check program for a checkout: its own source when it carries one, else the installed one. */
   checkProgram: (checkout: string) => string
   now: () => number
+  /** Subscribes `handler` to the interrupting signals, returning the call that unsubscribes it. */
+  onSignal: (handler: (signal: NodeJS.Signals) => void) => () => void
+  /** Ends the process on `signal`, once the throwaway worktree is removed. */
+  exitOnSignal: (signal: NodeJS.Signals) => void
 }
 
 /**
@@ -130,7 +134,11 @@ const zList = (out: string): string[] => out.split('\0').filter(Boolean)
 
 const running = new Set<ChildProcess>()
 
-/** Starts one program and collects its output, never throwing: a program that cannot start reports status 1. */
+/**
+ * Starts one program and collects its output, never throwing: a program that cannot start reports status 1. It
+ * starts the same `bun` and repository tools the ship module's own helper does, through `node:child_process` as
+ * that helper does, never Bun-only code; it spawns asynchronously so the signal handler can stop a running step.
+ */
 function runProgram(
   command: string,
   args: readonly string[],
@@ -175,6 +183,8 @@ function liveDefaultBranchCommit(cwd: string): string | null {
   return null
 }
 
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+
 const CHECK_SOURCE = 'harness/processes/vinaya-strict/checks/check.ts'
 
 export const LIVE_VIBE_CHECK: VibeCheckDeps = {
@@ -183,7 +193,19 @@ export const LIVE_VIBE_CHECK: VibeCheckDeps = {
   // A checkout that carries the check program's source judges itself with its own checks, as its push hook does.
   checkProgram: (checkout) =>
     existsSync(join(checkout, CHECK_SOURCE)) ? join(checkout, CHECK_SOURCE) : programFile('check'),
-  now: () => performance.now()
+  now: () => performance.now(),
+  onSignal: (handler) => {
+    for (const signal of SIGNALS) process.on(signal, handler)
+    return () => {
+      for (const signal of SIGNALS) process.removeListener(signal, handler)
+    }
+  },
+  // With no other listener left, re-raising the signal ends the process the way the signal itself would. A caller
+  // that listens for it too would keep the process alive, so then it exits with the signal's conventional status.
+  exitOnSignal: (signal) => {
+    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal)
+    else process.exit(128 + (osConstants.signals[signal] ?? 0))
+  }
 }
 
 /**
@@ -233,31 +255,29 @@ export function privateCommit(top: string, files: readonly string[]): string {
 
 type Throwaway = { path: string; remove: () => void }
 
-const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
-
 /**
  * Adds a detached throwaway worktree at `commit`, with git hooks off, and
  * removes it on every exit: `remove()` on the ordinary path, and a signal
- * handler that stops the running programs, removes it and re-raises the signal.
+ * handler that stops the running programs, removes it and ends the process.
  */
-function addThrowaway(top: string, commit: string): Throwaway {
+function addThrowaway(deps: VibeCheckDeps, top: string, commit: string): Throwaway {
   const root = mkdtempSync(join(tmpdir(), 'vinaya-vibe-check-'))
   const path = join(root, 'checkout')
   let removed = false
+  let unsubscribe = () => {}
   const remove = () => {
     if (removed) return
     removed = true
-    for (const signal of SIGNALS) process.removeListener(signal, onSignal)
+    unsubscribe()
     tryGit(top, ['worktree', 'remove', '--force', path])
     rmSync(root, { recursive: true, force: true })
     tryGit(top, ['worktree', 'prune'])
   }
-  const onSignal = (signal: NodeJS.Signals) => {
+  unsubscribe = deps.onSignal((signal) => {
     for (const child of running) child.kill(signal)
     remove()
-    process.kill(process.pid, signal)
-  }
-  for (const signal of SIGNALS) process.once(signal, onSignal)
+    deps.exitOnSignal(signal)
+  })
   try {
     git(top, ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', path, commit])
   } catch (error) {
@@ -397,7 +417,7 @@ export async function runVibeCheck(
   const defaultTip = deps.defaultBranchCommit(top)
   const base = defaultTip === null ? null : tryGit(top, ['merge-base', defaultTip, commit])
   const branch = tryGit(top, ['symbolic-ref', '--short', '-q', 'HEAD'])
-  const throwaway = addThrowaway(top, commit)
+  const throwaway = addThrowaway(deps, top, commit)
   let steps: StepReport[]
   try {
     steps = await runSteps(deps, throwaway.path, base, commit, branch)
