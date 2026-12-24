@@ -1,9 +1,10 @@
-import type {
-  CompletionAnswer,
-  Coverage,
-  RoundCount,
-  Samples,
-  UnknownFigure
+import {
+  type CompletionAnswer,
+  type Coverage,
+  isGreen,
+  type RoundCount,
+  type Samples,
+  type UnknownFigure
 } from '@harness/kernel/telemetry/statistics/answers-recorded.ts'
 import { STATISTICS_QUESTIONS } from '@harness/kernel/telemetry/statistics/questions.ts'
 import type { Figure, RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
@@ -395,7 +396,7 @@ function card(
 // The eleven answers
 
 function q1(a: CompletionAnswer, used: readonly RunSummary[]): Presented {
-  const green = used.filter((r) => r.stopRule.known && r.stopRule.value === 'approved').length
+  const green = used.filter(isGreen).length
   const items = [...a.models]
     .sort((x, y) => y.started.count - x.started.count || (x.model < y.model ? -1 : 1))
     .map((m): Item => {
@@ -960,7 +961,7 @@ export function presentStatisticsPicture(
 const MAX_RUNS_LISTED = 20
 
 function runStateOf(run: RunSummary): StatisticsRun['state'] {
-  if (run.stopRule.known && run.stopRule.value === 'approved') return 'green'
+  if (isGreen(run)) return 'green'
   if (run.stopRule.known && run.stopRule.value === 'escalated') return 'escalated'
   // A run the sweep closed is ended, not waiting: its pause ended with it.
   if (run.pauses > 0 && run.sweptBecause === undefined) return 'paused'
