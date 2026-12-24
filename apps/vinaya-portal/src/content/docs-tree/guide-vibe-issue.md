@@ -45,7 +45,7 @@ Review is never skipped. A vibe issue can be a hotfix, and a hotfix needs review
 ## What's next
 
 ```cards
-- [Vibe issue](/docs/process/executing/hot-mode) The full definition
+- [Vibe issue](/docs/process/executing/vibe-issue) The full definition
 - [Gates](/docs/process/gates) What runs on every commit and pull request
 ```
 

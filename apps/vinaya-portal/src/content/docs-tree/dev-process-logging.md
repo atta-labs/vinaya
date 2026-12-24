@@ -25,7 +25,7 @@ The harness function that owns each act builds, validates and correlates the com
 The record is saved on the machine and sent to the address the team set under `logs` in [Configuration](/docs/features/configuration).
 
 ### The features read it
-[Statistics](/docs/features/studio/dashboard-and-statistics) counts the record and [Mission Control](/docs/features/studio/mission-control) shows it, without any process-specific hidden data.
+[Statistics](/docs/features/brain/statistics) counts the record and [Mission Control](/docs/features/brain/mission-control) shows it, without any process-specific hidden data.
 ```
 
 ## Who does what
@@ -96,5 +96,5 @@ None for the process. The team sets the destination under `logs`; see [Log](/doc
 - [Vinaya's logging](/docs/process/integration/logging) How the Vinaya process fulfils this contract
 - [Event contract](/docs/features/log/event-contract) The shape every record follows
 - [Conformance](/docs/dev-process/conformance) Proving the events are enough
-- [Statistics](/docs/features/studio/dashboard-and-statistics) The record, counted
+- [Statistics](/docs/features/brain/statistics) The record, counted
 ```

@@ -116,7 +116,7 @@ const DOCS_PAGE: Record<string, Element> = {
   '/docs/features': 'features',
   '/docs/features/log': 'log',
   '/docs/features/telemetry': 'telemetry',
-  '/docs/features/studio': 'studio',
+  '/docs/features/brain/run': 'studio',
   '/docs/features/proposals': 'self-improvement',
   '/docs/features/configuration': 'configuration',
   '/docs/features/configuration/the-file-and-its-keys': 'configuration',

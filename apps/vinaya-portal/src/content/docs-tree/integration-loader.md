@@ -15,7 +15,7 @@ This page answers the generic [Loader](/docs/dev-process/loader) for the Vinaya 
 Vinaya's process ships in the Vinaya package, kept apart from the harness. It declares its id, version, flows and roles in a file that is checked before use.
 
 ### Selection
-The configuration names the process; Vinaya is the default.
+Vinaya's process is the one that runs. No setting chooses another today.
 
 ### Pinning
 Today a run resumes on the current code, and its records name every version that ran. Holding a run on the version it started with is planned.
@@ -24,7 +24,7 @@ Today a run resumes on the current code, and its records name every version that
 Its brief parser, Surface parser, required-source provider and 20 Vinaya-specific checks are registered as versioned extensions. The loader refuses what does not fit.
 ```
 
-Vinaya's process gets no privileged path: it is loaded the way any other process would be.
+Vinaya's process gets no privileged path: it is loaded through the public contract.
 
 ```callout-note
 Checking the declaration is built. Choosing, pinning and upgrading a process are planned.

@@ -90,12 +90,19 @@ export const DOCS_NAV: DocsGroup[] = [
           ),
           md(
             `${P}/guides`,
+            'from-a-document',
+            'From a document',
+            'One command, from a document to a running batch',
+            'guide-from-a-document.md'
+          ),
+          md(
+            `${P}/guides`,
             'from-one-issue',
             'Simple task',
             'A single fix as a backlog Issue',
             'guide-from-one-issue.md'
           ),
-          md(`${P}/guides`, 'hot-issue', 'Vibe issue', 'Work live with one agent, then ship it', 'guide-hot-issue.md')
+          md(`${P}/guides`, 'vibe-issue', 'Vibe issue', 'Work live with one agent, then ship it', 'guide-vibe-issue.md')
         ]
       },
       {
@@ -139,7 +146,13 @@ export const DOCS_NAV: DocsGroup[] = [
             children: [
               md(`${P}/executing`, 'the-loop', 'The loop', 'Developer, reviewers, rounds', '1.2.2.1-the-loop.md'),
               md(`${P}/executing`, 'batches', 'Batches', 'Many Issues within capacity', '1.2.2.2-batches.md'),
-              md(`${P}/executing`, 'hot-mode', 'Vibe issue', 'The Principal and an agent, live', '1.2.2.3-hot-mode.md'),
+              md(
+                `${P}/executing`,
+                'vibe-issue',
+                'Vibe issue',
+                'The Principal and an agent, live',
+                '1.2.2.3-vibe-issue.md'
+              ),
               md(
                 `${P}/executing`,
                 'the-operator',
@@ -276,26 +289,26 @@ export const DOCS_NAV: DocsGroup[] = [
           },
           {
             title: 'Run Vinaya Brain',
-            href: `${F}/studio`,
+            href: `${F}/brain/run`,
             line: 'On your machine, or on a server for your team',
-            source: '1.1.2-studio.md',
+            source: '1.1.2-run-brain.md',
             children: [
               md(
-                `${F}/studio`,
+                `${F}/brain`,
                 'mission-control',
                 'Mission Control',
                 'The live view of work in flight',
                 '1.1.2.1-mission-control.md'
               ),
               md(
-                `${F}/studio`,
-                'dashboard-and-statistics',
+                `${F}/brain`,
+                'statistics',
                 'Statistics',
                 'Ten questions answered from the Log',
-                '1.1.2.2-dashboard-and-statistics.md'
+                '1.1.2.2-statistics.md'
               ),
               md(
-                `${F}/studio`,
+                `${F}/brain`,
                 'many-repositories',
                 'Many repositories',
                 'One page across repositories',
@@ -303,7 +316,7 @@ export const DOCS_NAV: DocsGroup[] = [
               )
             ]
           },
-          md(F, 'studio/findings', 'Findings', 'What keeps repeating across runs', 'brain-findings.md'),
+          md(`${F}/brain`, 'findings', 'Findings', 'What keeps repeating across runs', 'brain-findings.md'),
           {
             title: 'Proposals',
             href: `${F}/proposals`,

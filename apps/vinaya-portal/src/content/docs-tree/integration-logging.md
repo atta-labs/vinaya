@@ -79,6 +79,6 @@ Set the address and any custom events under `logs` in `vinaya.config.json`. See 
 ```cards
 - [Events](/docs/process/events) Every record and what it holds
 - [Logging](/docs/dev-process/logging) The generic logging contract
-- [Statistics](/docs/features/studio/dashboard-and-statistics) How the record is counted
+- [Statistics](/docs/features/brain/statistics) How the record is counted
 - [Conformance](/docs/process/integration/conformance) When Vinaya conforms
 ```

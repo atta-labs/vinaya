@@ -56,6 +56,6 @@ Set the limits with the `findings` key in `vinaya.config.json`. See [The file an
 
 ```cards
 - [Proposals](/docs/features/proposals) Look for the cause of a finding
-- [Statistics](/docs/features/studio/dashboard-and-statistics) The ten questions
+- [Statistics](/docs/features/brain/statistics) The ten questions
 - [Log](/docs/features/log) The record behind every finding
 ```

@@ -39,6 +39,7 @@ Answer any pause that is yours with `vinaya pr rule`, or `vinaya task rule` befo
 ## What's next
 
 ```cards
+- [From a document](/docs/process/guides/from-a-document) One command plans a document, and starts its batch once you approve
 - [Deploy backlog issues](/docs/process/guides/from-one-issue) A single fix, no tranche
 - [Tranches and tasks](/docs/process/thinking/tranches-and-tasks) How a tranche is shaped
 ```

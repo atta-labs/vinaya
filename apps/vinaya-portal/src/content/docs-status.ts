@@ -10,8 +10,8 @@ type DocsStatus = 'Planned' | 'Partial' | 'Draft'
 
 export const DOCS_STATUS: Record<string, DocsStatus> = {
   '/docs/features/proposals': 'Partial',
-  '/docs/features/studio/findings': 'Partial',
-  '/docs/features/studio/many-repositories': 'Planned',
+  '/docs/features/brain/findings': 'Partial',
+  '/docs/features/brain/many-repositories': 'Planned',
   '/docs/dev-process/loader': 'Partial',
   '/docs/dev-process/conformance': 'Partial',
   '/docs/process/integration/loader': 'Partial',
@@ -21,5 +21,6 @@ export const DOCS_STATUS: Record<string, DocsStatus> = {
   '/docs/process/events': 'Partial',
   '/docs/process/thinking/issue-kinds': 'Draft',
   '/docs/process/executing/parent-and-integration-branches': 'Draft',
+  '/docs/process/guides/from-a-document': 'Partial',
   '/docs/process/guides/from-one-issue': 'Draft'
 }

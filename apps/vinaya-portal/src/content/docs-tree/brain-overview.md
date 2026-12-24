@@ -6,7 +6,7 @@ Badges: Reads the Log · Four parts · Two screens, two commands
 
 ## About Vinaya Brain
 
-Every run of every agent, on every machine, writes the [Log](/docs/features/log). Vinaya Brain reads that Log, shows what is happening in [Mission Control](/docs/features/studio/mission-control) and measures it in [Statistics](/docs/features/studio/dashboard-and-statistics). Two commands go further: `vinaya findings` lists what keeps costing the team, and `vinaya council` looks for the cause of one finding and proposes a change.
+Every run of every agent, on every machine, writes the [Log](/docs/features/log). Vinaya Brain reads that Log, shows what is happening in [Mission Control](/docs/features/brain/mission-control) and measures it in [Statistics](/docs/features/brain/statistics). Two commands go further: `vinaya findings` lists what keeps costing the team, and `vinaya council` looks for the cause of one finding and proposes a change.
 
 There are two products over one Log. Vinaya Harness runs the agents. Vinaya Brain learns from what ran.
 
@@ -15,9 +15,9 @@ The Brain works for [Vinaya Harness](/docs/process) and for any other workflow t
 ## The four parts
 
 ```cards
-- [See: Mission Control](/docs/features/studio/mission-control) Every run in flight now: its task, stage, round and agent, and the last thing that happened.
-- [Measure: Statistics](/docs/features/studio/dashboard-and-statistics) Ten questions about cost, time, rounds, reviews and checks, answered from the Log.
-- [Learn: Findings](/docs/features/studio/findings) The patterns that keep costing the team: how often, what they cost, when first and last seen, and the runs behind them.
+- [See: Mission Control](/docs/features/brain/mission-control) Every run in flight now: its task, stage, round and agent, and the last thing that happened.
+- [Measure: Statistics](/docs/features/brain/statistics) Ten questions about cost, time, rounds, reviews and checks, answered from the Log.
+- [Learn: Findings](/docs/features/brain/findings) The patterns that keep costing the team: how often, what they cost, when first and last seen, and the runs behind them.
 - [Improve: Proposals](/docs/features/proposals) One proposed change for one finding, with its evidence. A person accepts or dismisses it.
 ```
 
@@ -60,14 +60,14 @@ The Council belongs to Vinaya Brain. It is not a process role. The Operator only
 | Findings | Built: the command `vinaya findings`. The screen is planned |
 | Proposals and the Council | First version built: the command `vinaya council`, for one finding at a time, with proposals kept on your machine. The screen, and checking whether a change helped, are planned |
 
-Open the screens with `vinaya studio`, on your own machine or on one server for your team. See [Run Vinaya Brain](/docs/features/studio).
+Open the screens with `vinaya studio`, on your own machine or on one server for your team. See [Run Vinaya Brain](/docs/features/brain/run).
 
 ## What's next
 
 ```cards
-- [Mission Control](/docs/features/studio/mission-control) The live view of work in flight
-- [Statistics](/docs/features/studio/dashboard-and-statistics) The measures and the questions they answer
-- [Findings](/docs/features/studio/findings) Recurring patterns and their evidence
+- [Mission Control](/docs/features/brain/mission-control) The live view of work in flight
+- [Statistics](/docs/features/brain/statistics) The measures and the questions they answer
+- [Findings](/docs/features/brain/findings) Recurring patterns and their evidence
 - [Proposals](/docs/features/proposals) From a pattern to an approved change
 - [Log SDK](/docs/features/log/sdk) Connect your own loop to the Brain
 ```

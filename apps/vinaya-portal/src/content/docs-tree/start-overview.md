@@ -6,10 +6,10 @@ Summary: Vinaya is a software factory. A document goes in, merged code comes out
 
 The factory is Vinaya Harness and Vinaya Brain working as one line:
 
-1. **Define** (Harness). The Planner turns a document into a plan of tasks, and an independent review checks it. See [Thinking](/docs/process/thinking).
+1. **Define** (Harness). The Planner turns a document into a plan of tasks, and an independent review checks it. See [From a document](/docs/process/guides/from-a-document) and [Thinking](/docs/process/thinking).
 2. **Build** (Harness). Each task becomes a reviewed change. See [The loop](/docs/process/executing/the-loop) and [Batches](/docs/process/executing/batches).
 3. **Merge** (Harness). The reviewed change lands. See [Merge](/docs/process/executing/batches#merge).
-4. **Learn** (Brain). Runs are measured and recurring problems are found. See [Statistics](/docs/features/studio/dashboard-and-statistics) and [Findings](/docs/features/studio/findings).
+4. **Learn** (Brain). Runs are measured and recurring problems are found. See [Statistics](/docs/features/brain/statistics) and [Findings](/docs/features/brain/findings).
 5. **Propose** (Brain). The Council proposes a fix to the way of working. See [Proposals](/docs/features/proposals).
 
 Then the line iterates: an approved proposal is new work for Define.
@@ -20,8 +20,10 @@ A station is a point where the factory waits for a person or goes on alone. Ther
 
 Today one switch exists, the merge switch: [`factoryMode`](/docs/features/configuration/the-file-and-its-keys#factorymode).
 
+One command takes a document through the line: `vinaya build`. It plans the document, has the plan reviewed and stops at plan approval, which always needs a person today. Once you approve, it publishes the plan and starts building it. Merging then follows the merge switch. See [From a document](/docs/process/guides/from-a-document).
+
 ```callout-note
-Planned: the switches for plan approval and proposal approval, one setting that turns every switch on, and one command that takes a document and returns merged code, stopping at any station whose switch is off.
+Planned: the switches for plan approval and proposal approval, and one setting that turns every switch on.
 ```
 
 ## Vinaya Harness
@@ -30,7 +32,7 @@ Vinaya Harness covers Define, Build and Merge. It runs your coding agents throug
 
 ## Vinaya Brain
 
-[Vinaya Brain](/docs/features/brain) covers Learn and Propose. It uses the Log to show work in flight in [Mission Control](/docs/features/studio/mission-control) and measure runs in [Statistics](/docs/features/studio/dashboard-and-statistics). Finding recurring problems and proposing changes come next in the line: see [Findings](/docs/features/studio/findings) and [Proposals](/docs/features/proposals). The Brain overview lists [what is built today and what is planned](/docs/features/brain#built-today-and-planned).
+[Vinaya Brain](/docs/features/brain) covers Learn and Propose. It uses the Log to show work in flight in [Mission Control](/docs/features/brain/mission-control) and measure runs in [Statistics](/docs/features/brain/statistics). Finding recurring problems and proposing changes come next in the line: see [Findings](/docs/features/brain/findings) and [Proposals](/docs/features/proposals). The Brain overview lists [what is built today and what is planned](/docs/features/brain#built-today-and-planned).
 
 ## The Log
 

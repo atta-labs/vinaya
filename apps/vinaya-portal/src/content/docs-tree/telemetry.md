@@ -13,8 +13,8 @@ Three commands use it:
 | Command | What it gives |
 | --- | --- |
 | `vinaya stats` | The ten answers, plus the confidence comparison |
-| `vinaya findings` | What keeps repeating. See [Findings](/docs/features/studio/findings) |
-| `vinaya studio` | The same answers on a screen. See [Statistics](/docs/features/studio/dashboard-and-statistics) |
+| `vinaya findings` | What keeps repeating. See [Findings](/docs/features/brain/findings) |
+| `vinaya studio` | The same answers on a screen. See [Statistics](/docs/features/brain/statistics) |
 
 ## How it works
 
@@ -88,7 +88,7 @@ A unit of work is the task a run names.
 
 ```cards
 - [Log](/docs/features/log) The record Telemetry reads
-- [Statistics](/docs/features/studio/dashboard-and-statistics) The answers on a screen
-- [Findings](/docs/features/studio/findings) What keeps repeating
+- [Statistics](/docs/features/brain/statistics) The answers on a screen
+- [Findings](/docs/features/brain/findings) What keeps repeating
 - [Events](/docs/process/events) The records behind every figure
 ```

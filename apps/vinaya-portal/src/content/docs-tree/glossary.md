@@ -27,7 +27,7 @@ Parent: Reference
 
 **Decision** — The controller's outcome for a round: revise, pause, fail, cancel, exhaust, or ready for merge.
 
-**Dev Process** — The contract any development process fulfils to run on the harness and get the Log. It runs across the features; it is not one. The Vinaya process is its default implementation. See [Dev Process](/docs/dev-process/overview).
+**Dev Process** — The contract between the Harness and its workflow. The Vinaya process is the workflow that fulfils it. Running a team's own workflow on the Harness is not offered today. See [Dev Process](/docs/dev-process/overview).
 
 **Dispatch** — Handing a work order to whoever will execute it, an agent or a person, so the work starts. A task is dispatchable once its prerequisites hold.
 
@@ -39,7 +39,7 @@ Parent: Reference
 
 **Factory switch** — The setting that decides whether a station waits for a person or goes on alone. Off by default, and read from the default branch only. It never removes a check or a review. Today only the merge switch exists; the other two are planned.
 
-**Finding** — In Vinaya Brain, a pattern that repeats across runs, with its count and the runs behind it. In a review, one problem a reviewer reports. See [Findings](/docs/features/studio/findings).
+**Finding** — In Vinaya Brain, a pattern that repeats across runs, with its count and the runs behind it. In a review, one problem a reviewer reports. See [Findings](/docs/features/brain/findings).
 
 **Forge** — Where a repository's code lives and a change becomes mergeable: branches, pull requests, checks and merge. GitHub today. See [Forge](/docs/process/forge).
 
@@ -63,9 +63,9 @@ Parent: Reference
 
 **Merge switch** — The `factoryMode` key. With it on, Vinaya merges an approved, green pull request with no person. See [Merge](/docs/process/executing/batches#merge).
 
-**Mission Control** — The Vinaya Brain screen that shows every task in flight. See [Mission Control](/docs/features/studio/mission-control).
+**Mission Control** — The Vinaya Brain screen that shows every task in flight. See [Mission Control](/docs/features/brain/mission-control).
 
-**Operator** — The role that runs work: it starts, watches, resumes and cancels tasks, and tells you when someone must act. It has no shell and never repairs the environment. It never plans, codes, rules, approves or merges. See [The Operator](/docs/process/executing/the-operator).
+**Operator** — The role that runs work: it starts, watches, resumes and cancels tasks, and tells you when someone must act. It presents a pause and never rules on it. It has no shell and never repairs the environment. It never plans, codes, approves or merges. See [The Operator](/docs/process/executing/the-operator).
 
 **Parent branch** — The branch an Issue's work forks from and merges back into. Today that is always `main`; other parents are planned.
 
@@ -91,19 +91,19 @@ Parent: Reference
 
 **Round** — One pass of the loop: the Developer works, the local checks run, the reviewers judge, the controller decides.
 
-**Ruling** — The Principal's answer to a pause. Every ruling carries one kind. See [Pauses and rulings](/docs/process/executing/pauses-and-rulings).
+**Ruling** — The Principal's answer to a pause. It counts only when it comes from someone on the Principal list. Every ruling carries one kind. See [Pauses and rulings](/docs/process/executing/pauses-and-rulings).
 
 **Ruling kind** — The one kind every ruling names, from a closed list of eleven: continue, fresh-run, answer, send-back, rerun, cancel, dismiss-finding, plan-form-fix, widen-surface, change-objectives and waive. It is checked when the ruling is posted.
 
 **Run** — One task driven from its frozen brief to an outcome, under a pinned process and policy version.
 
-**Scope ruling** — A ruling of kind widen-surface, change-objectives or waive. It makes the reviews given before it stale. A ruling with no kind counts as a scope ruling.
+**Scope ruling** — A ruling of kind widen-surface, change-objectives or waive. It makes the reviews given before it stale. So does a send-back ruling, which is not a scope ruling. A ruling with no kind counts as a scope ruling.
 
 **Software factory** — What Vinaya is: Vinaya Harness and Vinaya Brain working as one line. A document goes in, merged code comes out, then the factory learns from its own runs and proposes how to work better. Its stages are Define, Build, Merge, Learn and Propose. See [the overview](/docs/start).
 
 **Station** — A point in the software factory where the line waits for a person or goes on alone. There are three: plan approval, merge and proposal approval.
 
-**Statistics** — The Vinaya Brain screen, and the command `vinaya stats`, that answer ten questions from the Log. See [Statistics](/docs/features/studio/dashboard-and-statistics).
+**Statistics** — The Vinaya Brain screen, and the command `vinaya stats`, that answer ten questions from the Log. See [Statistics](/docs/features/brain/statistics).
 
 **Surface** — The files and paths a task declares it may change. Paths beyond it are recorded and judged by the reviewers; protected paths are refused.
 
@@ -117,7 +117,7 @@ Parent: Reference
 
 **Tranche Archivist** — The role that closes a tranche when its last task is done.
 
-**Vibe issue** — Work done live by the Principal and one agent, with no plan up front. When it is done, a light Issue is written from the finished change, and it goes through the same gates and both reviewers. See [Vibe issue](/docs/process/executing/hot-mode).
+**Vibe issue** — Work done live by the Principal and one agent, with no plan up front. When it is done, a light Issue is written from the finished change, and it goes through the same gates and both reviewers. See [Vibe issue](/docs/process/executing/vibe-issue).
 
 **Vinaya Brain** — The product that reads the Log: it shows, measures, finds and proposes. See [Vinaya Brain](/docs/features/brain).
 

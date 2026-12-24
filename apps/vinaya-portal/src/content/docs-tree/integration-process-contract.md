@@ -56,7 +56,7 @@ Decision     run + round + Intent version + change binding
              + accepted Evidence/Reviews + policy digest
 ```
 
-A ruling that changes the scope invalidates the Reviews and Decision given before it. A new head, base, patch, instruction, objective or policy version invalidates the artifacts bound to the value it replaces.
+A ruling that changes the scope, or that sends the work back, invalidates the Reviews and Decision given before it. A new head, base, patch, instruction, objective or policy version invalidates the artifacts bound to the value it replaces.
 
 ## Lifecycle
 

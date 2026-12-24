@@ -27,5 +27,5 @@ See [Working with it](/docs/process/working-with-it) for when to run each.
 ```cards
 - [Working with it](/docs/process/working-with-it) How you use these day to day
 - [Pauses and rulings](/docs/process/executing/pauses-and-rulings) When a ruling is needed
-- [Run Vinaya Brain](/docs/features/studio) Watch your runs
+- [Run Vinaya Brain](/docs/features/brain/run) Watch your runs
 ```
