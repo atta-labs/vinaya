@@ -227,14 +227,22 @@ const SETUP_IDENTITY = {
 
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
+/** The sandbox's address. It names no user and holds no secret: git asks the machine's credential helper. */
+export function sandboxRemoteUrl(repo: string): string {
+  return `https://github.com/${repo}.git`
+}
+
 /**
- * Git against the sandbox remote — the trial clone and its fetches — with the
- * operator's own environment, which holds the forge credentials; every read
- * of the clone's own objects goes through the harness `git`/`runGit` instead.
+ * Git against the sandbox remote — the clones, fetches, pushes and reads of
+ * it — with the operator's own environment, which holds the forge
+ * credentials; every read of the clone's own objects goes through the harness
+ * `git`/`runGit` instead. It never waits for a typed login: with no prompt
+ * program and no terminal prompt, a missing login fails with git's message.
  */
-function sandboxGit(cwd: string, args: readonly string[]): { status: number; stderr: string } {
-  const run = spawnSync('git', args, { cwd, env: process.env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-  return { status: run.status ?? 1, stderr: run.stderr ?? '' }
+function sandboxGit(cwd: string, args: readonly string[]): { status: number; stdout: string; stderr: string } {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' }
+  const run = spawnSync('git', args, { cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  return { status: run.status ?? 1, stdout: run.stdout ?? '', stderr: run.stderr ?? '' }
 }
 
 // ── Ports ───────────────────────────────────────────────────────────────────
@@ -1727,11 +1735,7 @@ export function startSteps(network: StartNetwork): StartStep[] {
         const { commit, branch, clone } = context
         if (commit === undefined) throw new Error('there is no commit to push')
         await network.push({ ...context, commit })
-        const read = spawnSync('git', ['ls-remote', 'origin', `refs/heads/${branch}`], {
-          cwd: clone,
-          env: process.env,
-          encoding: 'utf8'
-        })
+        const read = sandboxGit(clone, ['ls-remote', 'origin', `refs/heads/${branch}`])
         if (read.status !== 0) throw new Error(`reading the sandbox branch failed: ${read.stderr.trim()}`)
         const head = read.stdout.split('\t')[0]?.trim() ?? ''
         if (head !== commit) {
@@ -2032,7 +2036,7 @@ export const GH_FORGE: WholeLoopForge = {
     if (run.status !== 0) throw new Error(`commenting on the trial Issue failed: ${run.stderr.trim().slice(-500)}`)
   },
   pushMain(repo, clone, commit) {
-    const run = sandboxGit(clone, ['push', '--quiet', `git@github.com:${repo}.git`, `${commit}:refs/heads/main`])
+    const run = sandboxGit(clone, ['push', '--quiet', sandboxRemoteUrl(repo), `${commit}:refs/heads/main`])
     if (run.status !== 0)
       throw new Error(`pushing the setup commit to ${repo} failed: ${run.stderr.trim().slice(-500)}`)
   },
@@ -2180,11 +2184,11 @@ export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): P
   }
 }
 
-/** The production ports: the forge through `gh`, the sandbox over SSH, the committed cases and freeze record. */
+/** The production ports: the forge through `gh`, the sandbox over HTTPS, the committed cases and freeze record. */
 export function productionWholeLoopPorts(): WholeLoopPorts {
   return {
     forge: GH_FORGE,
-    remoteUrl: (repo) => `git@github.com:${repo}.git`,
+    remoteUrl: sandboxRemoteUrl,
     freezeRecordSandbox: () => {
       const record = JSON.parse(readFileSync(resolve(import.meta.dir, 'suites/freeze-record.json'), 'utf8')) as {
         wholeLoopSandboxRepository?: string

@@ -1796,3 +1796,111 @@ describe('the setup commit keeps the base lint and workflow tests green', () => 
     }
   }, 300_000)
 })
+
+/**
+ * A child that pushes a setup commit with the production ports, then clones the
+ * production address: it prints the clone's origin, or git's refusal.
+ */
+function addressChildScript(source: string, commit: string, clone: string): string {
+  return `
+import { spawnSync } from 'node:child_process'
+import { productionWholeLoopPorts } from ${JSON.stringify(join(import.meta.dir, 'whole-loop'))}
+
+const git = (args) => {
+  const ran = spawnSync('git', args, { encoding: 'utf8' })
+  if (ran.status !== 0) throw new Error(ran.stderr)
+  return ran.stdout.trim()
+}
+const ports = productionWholeLoopPorts()
+try {
+  ports.forge.pushMain(${JSON.stringify(SANDBOX)}, ${JSON.stringify(source)}, ${JSON.stringify(commit)})
+} catch (error) {
+  console.log(error.message)
+  process.exit(1)
+}
+git(['clone', '--quiet', '--', ports.remoteUrl(${JSON.stringify(SANDBOX)}), ${JSON.stringify(clone)}])
+console.log(git(['-C', ${JSON.stringify(clone)}, 'config', '--local', '--get', 'remote.origin.url']))
+`
+}
+
+/**
+ * Runs that child with `config` as git's only settings beyond the
+ * repository's own, so the GitHub host is mapped elsewhere and SSH always
+ * fails. `hosted` is the folder of bare repositories standing in for the host.
+ */
+async function addressRun(config: Record<string, string>, env: Record<string, string> = {}) {
+  const { bare } = sandboxRepository()
+  const root = fixtureDir('whole-loop-address')
+  const source = join(root, 'source')
+  sh(root, ['clone', '-q', bare, source])
+  writeFileSync(join(source, 'setup.txt'), 'setup\n')
+  sh(source, ['add', '-A'])
+  sh(source, ['commit', '-q', '-m', 'setup'])
+  const commit = sh(source, ['rev-parse', 'HEAD'])
+  const hosted = join(root, 'hosted')
+  mkdirSync(dirname(join(hosted, SANDBOX)), { recursive: true })
+  sh(root, ['clone', '-q', '--bare', bare, join(hosted, `${SANDBOX}.git`)])
+  const clone = join(root, 'clone')
+  writeFileSync(join(root, 'child.ts'), addressChildScript(source, commit, clone))
+  const settings = Object.entries({ [`url.${hosted}/.insteadOf`]: 'https://github.com/', ...config })
+  const run = await spawnBudgetedAsync([process.execPath, join(root, 'child.ts')], {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH,
+      HOME: root,
+      TMPDIR: tmpdir(),
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_SSH_COMMAND: 'false',
+      GIT_CONFIG_COUNT: String(settings.length),
+      ...Object.fromEntries(
+        settings.flatMap(([key, value], i) => [
+          [`GIT_CONFIG_KEY_${i}`, key],
+          [`GIT_CONFIG_VALUE_${i}`, value]
+        ])
+      ),
+      ...env
+    }
+  })
+  return { run, hosted: join(hosted, `${SANDBOX}.git`), source, clone, commit }
+}
+
+describe("the sandbox's address", () => {
+  it('a trial reaches its sandbox over HTTPS', async () => {
+    const { run, hosted, clone, commit } = await addressRun({})
+    expect({ status: run.status, stderr: run.stderr }).toEqual({ status: 0, stderr: '' })
+    expect(sh(hosted, ['rev-parse', 'refs/heads/main'])).toBe(commit)
+    expect(sh(clone, ['rev-parse', 'HEAD'])).toBe(commit)
+    expect(run.stdout.trim()).toBe(`https://github.com/${SANDBOX}.git`)
+  })
+
+  it('a missing login fails at once', async () => {
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => new Response('login needed', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="x"' } })
+    })
+    try {
+      const prompts = fixtureDir('whole-loop-askpass')
+      const asked = join(prompts, 'asked')
+      writeFileSync(join(prompts, 'askpass'), `#!/bin/sh\necho asked >> "${asked}"\necho typed\n`)
+      chmodSync(join(prompts, 'askpass'), 0o755)
+      // The longer prefix wins over the folder mapping, so the host is the refusing server.
+      const { run, source } = await addressRun(
+        {
+          [`url.http://127.0.0.1:${server.port}/${SANDBOX}.insteadOf`]: `https://github.com/${SANDBOX}`,
+          'credential.helper': ''
+        },
+        { GIT_ASKPASS: join(prompts, 'askpass') }
+      )
+      expect(run.status).toBe(1)
+      expect(run.stdout).toContain('could not read Username')
+      expect(run.stdout).toContain('terminal prompts disabled')
+      expect(existsSync(asked)).toBe(false)
+      const settings = readFileSync(join(source, '.git/config'), 'utf8')
+      expect(settings).not.toContain('credential')
+      expect(settings).not.toContain('@')
+    } finally {
+      server.stop(true)
+    }
+  })
+})
