@@ -13,7 +13,9 @@
  *     commit (both runners base the task branch and its pull request on
  *     `main`), then cloned with `--single-branch --branch main --no-tags`, so
  *     the clone holds the base commit's history and nothing else; a clone
- *     holding any other ref or commit is refused before the Issue opens. The
+ *     holding any other ref or commit is refused before the Issue opens. Once
+ *     it opens, the clone also fetches the trial's own task branch, by name,
+ *     so the loop can push it and set it as an upstream. The
  *     trial's Issue is the renderer's brief plus the fields the Issue grammar
  *     needs, and one `task run --issue <n>` starts in the clone with this
  *     tree's CLI, `VINAYA_REPO` and `GH_REPO` naming the sandbox, and a fresh
@@ -908,6 +910,10 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
   const branch = issueBranchName(issue)
   let pullRequest: ForgePullRequest | null = null
   try {
+    // A single-branch clone records no pushed branch and refuses it as an upstream. Name this one branch, never a
+    // pattern: the sandbox's other branches can hold commits outside the base commit's history. No fetch here, since
+    // the branch exists on the sandbox only after the run's first push.
+    git(clone, ['config', '--add', 'remote.origin.fetch', `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
     const started = deps.now()
     const handle = deps.startTaskRun({
       cli: CURRENT_TREE_CLI,

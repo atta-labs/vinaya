@@ -1,7 +1,7 @@
 import { parseIssueDocumentation } from '@harness/kernel/issue-documentation'
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { connect } from '@attalabs/vinaya-log-sdk/writer'
 import { dirname, join, resolve } from 'node:path'
@@ -12,6 +12,7 @@ import {
   parseIssueTestPlan
 } from '../tools/task-contract/issue-validation'
 import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
+import { createTaskWorktree } from '../loops/dev-review/driver/developer-dispatch'
 import { renderCase } from './vinaya-renderer'
 import {
   BACKEND_FLOWS,
@@ -583,6 +584,90 @@ describe("the trial clone holds only the base commit's history", () => {
     // The clone is made after `main` moves, so the move is the one write; no Issue, pull request or run follows.
     expect(forge.writes).toEqual([{ op: 'move-main', repo: SANDBOX }])
     expect(started).toEqual([])
+  })
+})
+
+describe("the trial clone fetches main and the trial's own task branch", () => {
+  const MAIN_LINE = '+refs/heads/main:refs/remotes/origin/main'
+  const fetchLines = (clone: string) => sh(clone, ['config', '--get-all', 'remote.origin.fetch']).split('\n')
+
+  /** A task run that makes the task worktree with the loop's own function, then commits there and pushes. */
+  function worktreeRun(deps: WholeLoopPorts, inspect: (clone: string, worktree: string, branch: string) => void) {
+    deps.startTaskRun = (request) => {
+      const clone = request.cwd
+      const branch = `task/issue-${request.argv[request.argv.indexOf('--issue') + 1]}`
+      const previous = process.cwd()
+      process.chdir(clone)
+      try {
+        createTaskWorktree(branch)
+      } finally {
+        process.chdir(previous)
+      }
+      const worktree = join(clone, '.worktrees', branch)
+      writeFileSync(join(worktree, 'apps/cli/src/lib/existing.ts'), 'export const one = 3\n')
+      sh(worktree, ['commit', '-q', '-am', 'Feat(cli): The trial change'])
+      sh(worktree, ['push', '-q', 'origin', 'HEAD'])
+      inspect(clone, worktree, branch)
+      return { exited: Promise.resolve(0), stop: async () => {} }
+    }
+  }
+
+  it('the trial clone tracks its own task branch', async () => {
+    const { deps } = harness()
+    let seen: Record<'branch' | 'upstream' | 'upstreamCommit' | 'head' | 'pushed', string> | undefined
+    worktreeRun(deps, (_clone, worktree, branch) => {
+      seen = {
+        branch,
+        upstream: sh(worktree, ['rev-parse', '--abbrev-ref', '@{upstream}']),
+        upstreamCommit: sh(worktree, ['rev-parse', '@{upstream}']),
+        head: sh(worktree, ['rev-parse', 'HEAD']),
+        pushed: sh(repository.bare, ['rev-parse', `refs/heads/${branch}`])
+      }
+    })
+    expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+    if (seen === undefined) throw new Error('the run never started')
+    expect(seen.upstream).toBe(`origin/${seen.branch}`)
+    expect(seen.upstreamCommit).toBe(seen.head)
+    expect(seen.pushed).toBe(seen.head)
+    expect(seen.head).not.toBe(repository.base)
+  })
+
+  it('a fetch during the run brings in no other branch', async () => {
+    const { deps } = harness()
+    // An earlier trial's branch, added after the harness, which deletes task branches when it is built.
+    sh(repository.bare, ['update-ref', 'refs/heads/task/issue-99', repository.later])
+    let seen: { branch: string; lines: string[]; refs: string[]; commits: string[] } | undefined
+    worktreeRun(deps, (clone, _worktree, branch) => {
+      sh(clone, ['fetch', '-q', 'origin'])
+      seen = {
+        branch,
+        lines: fetchLines(clone),
+        refs: sh(clone, ['for-each-ref', '--format=%(refname)']).split('\n'),
+        commits: sh(clone, ['rev-list', '--all']).split('\n')
+      }
+    })
+    expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+    if (seen === undefined) throw new Error('the run never started')
+    expect(seen.lines).toEqual([MAIN_LINE, `+refs/heads/${seen.branch}:refs/remotes/origin/${seen.branch}`])
+    expect(seen.refs).toContain(`refs/remotes/origin/${seen.branch}`)
+    expect(seen.refs.filter((ref) => ref.endsWith('upstream-main') || ref.endsWith('task/issue-99'))).toEqual([])
+    expect(seen.commits).not.toContain(repository.later)
+  })
+
+  it('is set to fetch main alone when the Issue opens', async () => {
+    const { forge, deps } = harness()
+    const workRoot = fixtureDir('whole-loop-trial')
+    deps.workRoot = () => workRoot
+    const createIssue = forge.createIssue.bind(forge)
+    let seen: { isolation: string | null; lines: string[] } | undefined
+    forge.createIssue = (repo, title, body) => {
+      const [trial] = readdirSync(workRoot)
+      const clone = join(workRoot, trial as string, 'clone')
+      seen = { isolation: cloneIsolation(clone, repository.base), lines: fetchLines(clone) }
+      return createIssue(repo, title, body)
+    }
+    expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+    expect(seen).toEqual({ isolation: null, lines: [MAIN_LINE] })
   })
 })
 
