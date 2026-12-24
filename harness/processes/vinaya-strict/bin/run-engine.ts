@@ -463,6 +463,7 @@ import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baselin
 import { trustedlyGenerated } from '../tools/task-contract/generated-output'
 import { readTrustedReadyTestsPolicy, readTrustedRequiredCiPolicy } from '../tools/pre-push-ready-policy'
 import {
+  beginStoragePushes,
   endReadyDeferral,
   endStoragePushes,
   liveV2Functions,
@@ -4887,6 +4888,9 @@ export function selfHostedSourceOrigin(
   bindPublicationAuthority(runtimeDir, task, origin)
   return origin
 }
+
+/** The storage-push marker a version 2 publication sets, for a caller that binds its own publication transport. */
+export { beginStoragePushes, endStoragePushes }
 
 /** Bind repository identity across executions and rebuild the transport from the current controller. */
 export async function bindPublicationGit(

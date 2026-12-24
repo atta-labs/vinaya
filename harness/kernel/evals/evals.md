@@ -389,6 +389,32 @@ bun harness/processes/vinaya-strict/evals/whole-loop.ts --case <id> --split deve
 
 `harness/processes/vinaya-strict/evals/whole-loop.test.ts` drives the whole runner against a fake forge, a local repository as the sandbox and a fake task run, on the Engine with each flow and each adapter, for a run that reaches ready-for-merge and one that stops before it; asserts each refusal and that it writes nothing; asserts the task run's environment and that every forge write names the sandbox; and covers the setup commit and its refusals, the eval-trial record and the refused writes. With no model and no network it also takes the development cases from their real base commits, in a local sandbox holding this repository's history and with a `gh` stand-in on the `PATH`, through the product's own Principal read, Issue write gate, brief render and review-record gate, and shows each refusal when the Principal, the record or the matching Issue text is missing. Its fake forge writes the Developer round, publication and pause markers and the Evidence region in the current spelling (`vinaya:` and `VINAYA:`), the one a run writes today.
 
+#### Start-only mode
+
+`--start-only` proves that a trial can start, without calling a model. It is a flag of the same command; no result file is named, since none is written:
+
+```sh
+bun harness/processes/vinaya-strict/evals/whole-loop.ts --start-only --case <id> --split development --backend engine --flow v2 --adapter codex --attempt 1 --sandbox <owner/name>
+```
+
+It keeps every refusal of a trial, and it also refuses (`bad_option`, before any write) a `--result` file, a held-out case and `--flow v1`, whose push would run the old commit's own hook with its whole test selection. The sandbox, the setup commit, the Issue and its eval-trial record are those of a trial. Then, in place of a task run, one child process in the trial clone, with the environment a task run gets, calls the product's own steps in the loop's order:
+
+1. `brief`: the program that freezes the brief on the Issue.
+2. `readiness`: the driver's dispatch-readiness check.
+3. `worktree`: the task worktree on its branch.
+4. `install`: the worktree's dependencies.
+5. `edit`: one placeholder comment line appended to the pinned file, in place of the agent's work; a kind of file with no known comment syntax fails the step.
+6. `build`: the command line, when the worktree holds none built, since the old commit hook refuses without it.
+7. `commit`: the commit, with its hooks.
+8. `push`: the loop's version 2 transport with the storage marker set, then a read of the sandbox's branch, which must be at that commit.
+
+Each step is reported as passed or failed with its own message, and the first failure ends the run. The Issue is closed and the trial folder removed either way; a pushed branch stays, as after a trial. The command exits `0` when every step passed, `1` when one failed and `2` on a refusal.
+
+A start-only run is never a trial: no agent runs, no model is called, nothing is graded and no result is written. It does not prove that an agent can work in the clone, nor anything about reviews, the pull request, continuous integration or grading; only a paid trial proves those.
+
+The tests run the local steps for real over a small local repository, with the readiness check and the push replaced, since both talk to GitHub directly. That repository holds no lock file, so the dependency install returns at once. The readiness check, the dependency install and the push are therefore proven only by a live start-only run.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export function startSteps(network: StartNetwork): StartStep[] { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export const WHOLE_LOOP_BACKENDS = ['engine'] as const -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLoopPorts): Promise<WholeLoopOutcome> { -->
 
