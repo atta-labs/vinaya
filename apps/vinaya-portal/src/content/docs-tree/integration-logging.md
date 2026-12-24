@@ -1,91 +1,84 @@
 # Logging — Vinaya
 
-Summary: How the Vinaya process fulfils Dev Process logging: what it supplies, where its events go, the header every event carries, each event type mapped to its generic family, and the generic families it has no event of its own for.
+Summary: How the Vinaya process fulfils Dev Process logging: it writes through the Log SDK like any other loop, what it supplies, where its records go, and which record each generic event maps to.
 Parent: Integration
-Badges: Fixed event types · Live delivery · Generic mapping · Gaps named
+Badges: Log SDK · OpenTelemetry · Generic mapping · Gaps named
 
 ## About Vinaya's logging
 
-This page answers the generic [Logging](/docs/dev-process/logging) for the Vinaya process. Every event, field by field, is in the [Vinaya Log event reference](/docs/process/events).
+This page answers the generic [Logging](/docs/dev-process/logging) for the Vinaya process. Vinaya writes its Log through the [Log SDK](/docs/features/log/sdk), the same package any other loop uses. Every record is in the [event reference](/docs/process/events).
 
-Vinaya's event types are fixed. Configuration says where events go and lets a team add its own [custom events](/docs/features/log/custom-events) (`logs.events`); it cannot change Vinaya's. [Mission Control](/docs/features/studio/mission-control), [Telemetry](/docs/features/telemetry) and [Proposals](/docs/features/proposals) read these events.
+Vinaya's event types are fixed. Configuration says where events go and lets a team add its own [custom events](/docs/features/log/custom-events) (`logs.events`); it cannot change Vinaya's. Every part of [Vinaya Brain](/docs/features/brain) reads these records, and only these.
 
 ## What Vinaya supplies, and what it does not
 
 | Concern | Who |
 | --- | --- |
-| Event families and meaning | Harness, fixed |
-| Destination (`logs`: folder or url) | The team, in Configuration |
-| Identities and payloads for each event | Vinaya |
-| Its own namespaced events | Vinaya: `vinaya.planning.*`, `vinaya.closeout.*` |
-| Gate results | Vinaya's 37 checks write `gate` events, mapped to `gate.evaluated` |
+| Record names and meaning | The Log's contract, fixed |
+| Where records go (`logs`) | The team, in Configuration |
+| Identities and values for each record | Vinaya |
+| Check results | Each run of Vinaya's 37 checks writes one `checks.ran`, and one `checks.notPassed` for each check that did not pass |
+| Planning and close-out | No record of their own yet |
 
 ## Where events go
 
-- Every event is delivered live, as it happens, to the destination in `logs`: a folder or a server. By default, `<runtimeDir>/logs/`, one file per task.
+- Every record is written to the run's local copy first, by default under `<runtimeDir>/logs/`. It is then sent to the address in `logs.otlp`, if there is one.
 - Never to GitHub: no Issue or pull-request comment, no CI artifact.
 - Never control state: the Log never authorizes or resumes a run.
 - A secret-shaped value is redacted, and a home path rewritten, before an event is written. See [Redaction and trust](/docs/features/log/redaction-and-trust).
 
-## What every event carries
+## What every record carries
 
-| Field | Meaning | Generic field |
-| --- | --- | --- |
-| `meta.ts`, `meta.seq`, `event_id` | When, order, identity | `event_id`, `timestamp` |
-| `meta.run_id`, `lineage.run`, `lineage.attempt`, `lineage.parent` | Run, attempt, the event it continues (`lineage.attempt` is the dispatch attempt, from `VINAYA_ATTEMPT`; `lineage.parent` is planned) | `run_id`, `attempt`, `correlation_id` |
-| `flow.id`, `flow.version`, `meta.vinaya`, `meta.doctrine` | Process and versions (`flow.id` is `vinaya`) | `process_id`, `process_version` |
-| `input_versions` | Brief digest, objectives version, ruling ordinal, policy digest | `intent_version`, `policy_version` |
-| `work.ref`, `subject.issue` | The task | `intent_id` |
-| `work.repo`, `work.change`, `work.revision`, `subject.pr`, `subject.sha` | Repository, pull request, commit (`work.change` is the pull request when `VINAYA_PR` is set; `work.revision` and `subject.sha` are the commit, set on gate events only, and in pull-request CI it is the merge commit) | `change_id`, `head_revision` |
-| `subject.role`, `actor_id` | Who acted | `actor` |
-| `meta.host`, `runtime`, `source`, `meta.machine` | Where it ran: hook, CI, CLI or loop; the runtime; a hashed machine | `source_system` |
-| `provenance` | `parent_attributed`, `env_correlated`, `self_reported` or `unavailable` (role dispatch writes `parent_attributed` for its own events; others write `env_correlated` or `unavailable`; `self_reported` is planned) | provenance strength |
+| Generic field | In the Log |
+| --- | --- |
+| `event_id`, `timestamp` | `vinaya.event.id`, the record's time, and `vinaya.seq` for the order |
+| `run_id`, `attempt`, `correlation_id` | The trace, `vinaya.run.id`, `vinaya.attempt`, and the span the record sits in |
+| `process_id`, `process_version` | `vinaya.process.name`, `vinaya.process.version`, plus the runner and the flow |
+| `intent_version`, `policy_version` | `vinaya.input.brief`, `vinaya.input.objectives`, `vinaya.input.ruling`, `vinaya.input.policy`, on reviewer turns |
+| `intent_id` | `vinaya.work.ref`: the task |
+| `change_id`, `head_revision` | `vinaya.work.change` and `vinaya.work.commit` |
+| `actor` | `vinaya.seat` |
+| `source_system` | The machine (hashed), its operating system, and whether it ran in CI |
+| provenance strength | `vinaya.provenance` and `vinaya.trust` |
 
-## The event types
+## The mapping
 
-| Family · event | When it fires | Generic family |
-| --- | --- | --- |
-| `dev_review_loop` · `loop_started`, `resumed`, `paused`, `cancelled` | The loop starts, resumes, pauses or is cancelled | `run.started / resumed / paused / cancelled` |
-| `dev_review_loop` · `stop_condition_met`, `journal_finalized`, `driver_exited` | The run ends: ready, failed, exhausted; how the driver exited | `run.completed / failed / exhausted` |
-| `dev_review_loop` · `driver_heartbeat` | At most every five minutes while a loop runs | Liveness, for Mission Control |
-| `dev_review_loop` · `round_started`, `round_ended` | A revision round starts and ends | `decision.recorded` (round outcome) |
-| `dispatch` · `dispatched`, `outcome_received`, `dispatch_failed` | A role is dispatched and returns or fails | `execution.started / completed / failed` |
-| `role_attempt` · `attempted` | One role attempt's normalized outcome | `execution.completed / failed / cancelled` |
-| `usage` · `observed` | Tokens used by a dispatched turn | `execution.usage` |
-| `gate` · `summary`, `checked` | A check run; each check that did not pass | `gate.evaluated` |
-| `dev_review_loop` · `gate_result_read` | The loop reads the mechanical gate result | `evidence.completed` |
-| `dev_review_loop` · `verdicts_read`, `findings_compared` | Reviewers' verdicts and findings are read and compared | `review.completed`, `review.finding_recorded` |
-| `handoff` · `raised`, `resolved` | A pause needs a decision; the decision is made | `handoff.raised / resolved`, `human.intervened` |
-| `effect` · `verified` | A write to the forge ends: success, failure or uncertain | `effect.committed / reconciled` |
-| `operation` · `completed` | Every CLI command (including hook and CI runs), Operator and broker calls, custom-event refusals, sandbox probe failures | `human.intervened` (Operator calls only) |
-| `dev_review_loop` · `infrastructure_retry` | A recovered or exhausted infrastructure hiccup | `run` detail |
-| `dev_review_loop` · `unpushed_work_resume` | The driver resumes a Developer that stopped without pushing | `execution` detail |
-| `custom` · `recorded` | A team's own declared event (`logs.events`) | Namespaced process event |
+| Generic family | Vinaya's record |
+| --- | --- |
+| `run.started / resumed / paused / cancelled` | `run.started`, `run.resumed`, `run.paused`, `run.cancelled` |
+| `run.completed / failed / exhausted` | `run.ended`, `run.stopRuleMet`, `run.exited` |
+| `execution.started / completed / failed` | `agent.sent`, `agent.returned`, `agent.failed` |
+| `execution.usage` | `usage.recorded` |
+| `change.produced / revised` | `change.saved`, `change.pushed`, `change.opened` |
+| `gate.evaluated` | `checks.ran`, `checks.notPassed` |
+| `evidence.completed` | `checks.read`, `checks.local`, `checks.ci` |
+| `review.completed`, `review.finding_recorded` | `review.verdicts`, `review.findingsCompared` |
+| `decision.recorded` | `round.ended` |
+| `handoff.raised / resolved` | `person.asked`, `person.answered` |
+| `human.intervened` | `person.answered`, and `command.completed` for the Operator's calls |
+| `effect.committed / reconciled` | `action.verified` |
+| A process's own event | A declared custom event |
+| Liveness, for Mission Control | `run.alive`, after two minutes with no other record |
 
-`forge_write` has a schema but no producer.
-
-## Generic families without an event of their own
+## Generic families without a record of their own
 
 | Generic family | In Vinaya |
 | --- | --- |
-| `intent.created / amended` | No event of its own. Named `vinaya.planning.*`. |
-| `change.produced / revised` | No event of its own; the pull request and commit ride on round events. |
-| `evidence.invalidated`, `review.invalidated`, `decision.invalidated` | Not emitted; staleness is decided by the controller, not logged. |
-| `review.requested` | Carried by `dispatch` · `dispatched` for reviewer roles. |
-| `process.version_selected` | No event of its own; `flow.version` is on every header. |
-| Close-out | No event of its own. Named `vinaya.closeout.*`. |
-
-Mission Control, Telemetry and Self-improvement derive them from the events above.
+| `intent.created / amended` | No record of its own |
+| `evidence.invalidated`, `review.invalidated`, `decision.invalidated` | Not written; the controller decides what is stale |
+| `review.requested` | `agent.sent` for a reviewer |
+| `process.version_selected` | No record of its own; the version is on every record |
+| Close-out | No record of its own |
 
 ## Configuration
 
-Set the destination and any custom events under `logs` in `vinaya.config.json`. See [Log](/docs/features/log).
+Set the address and any custom events under `logs` in `vinaya.config.json`. See [Log](/docs/features/log).
 
 ## What's next
 
 ```cards
-- [Events](/docs/process/events) The Vinaya Log event reference, field by field
+- [Events](/docs/process/events) Every record and what it holds
 - [Logging](/docs/dev-process/logging) The generic logging contract
-- [Telemetry](/docs/features/telemetry) How the record is counted
+- [Statistics](/docs/features/studio/dashboard-and-statistics) How the record is counted
 - [Conformance](/docs/process/integration/conformance) When Vinaya conforms
 ```

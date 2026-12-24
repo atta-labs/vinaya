@@ -332,12 +332,12 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Overview',
             href: `${F}/log`,
-            line: 'Every governed act, delivered live',
+            line: 'The record of every run',
             source: '1.1.1-log.md'
           },
-          md(`${F}/log`, 'narration', 'Narration', 'Read a task log in plain language', 'log-narration.md'),
-          md(`${F}/log`, 'delivery', 'Delivery', 'Deliver events to a folder or server', '1.1.1.2-delivery.md'),
-          md(`${F}/log`, 'sdk', 'Log SDK', 'Your own loop reports to the Log', '1.1.1.6-log-sdk.md')
+          md(`${F}/log`, 'narration', 'Narration', 'Read a run in plain language', 'log-narration.md'),
+          md(`${F}/log`, 'delivery', 'Delivery', 'The local copy, and where it is sent', '1.1.1.2-delivery.md'),
+          md(`${F}/log`, 'sdk', 'Log SDK', 'Record your own loop or workflow', '1.1.1.6-log-sdk.md')
         ]
       },
       {
@@ -347,7 +347,7 @@ export const DOCS_NAV: DocsGroup[] = [
             `${F}/log`,
             'event-contract',
             'Event contract',
-            'Families, header, schema versions',
+            'Runs, spans, events and names',
             '1.1.1.1-event-contract.md'
           ),
           md(`${F}/log`, 'custom-events', 'Custom events', 'Declare your own events', '1.1.1.3-custom-events.md'),
@@ -457,7 +457,7 @@ export const DOCS_NAV: DocsGroup[] = [
           md(I, 'adapters', 'Adapters', 'GitHub, claude or codex, the Log destination', 'integration-adapters.md'),
           md(I, 'loader', 'Loader', 'Package, selection, pinning', 'integration-loader.md'),
           md(I, 'conformance', 'Conformance', 'When Vinaya conforms', 'integration-conformance.md'),
-          md(I, 'logging', 'Logging', 'Event types mapped to the generic families', 'integration-logging.md')
+          md(I, 'logging', 'Logging', 'Log records mapped to the generic families', 'integration-logging.md')
         ]
       },
       {
@@ -467,7 +467,7 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Events',
             href: `${P}/events`,
-            line: 'Every Log event Vinaya records',
+            line: 'Every span and event of the Log',
             source: '1.2-log-event-reference.md'
           },
           {
