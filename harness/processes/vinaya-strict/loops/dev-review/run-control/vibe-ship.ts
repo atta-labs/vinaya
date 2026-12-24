@@ -403,12 +403,18 @@ export type ShortRecord = { title: string; summary: string; objectives: string[]
 
 /**
  * One line of the Planner's body as account text, or null for a line the command writes itself: a heading, the
- * Project line, a Surface `in:`/`out:` line. A Boundary line keeps only its account — its marker, its pinned files and
+ * Project line, a Data sources line, a Surface `in:`/`out:` line. A Boundary line keeps only its account — its marker, its pinned files and
  * its `Out:` clause go — since the command composes the Issue's one Boundary from the diff.
  */
 function accountLine(line: string): string | null {
   const text = line.trim()
-  if (text === '' || /^#{1,6}\s/.test(text) || /^\*\*Project:?\*\*/i.test(text) || /^(?:in|out)\s*:/i.test(text)) {
+  if (
+    text === '' ||
+    /^#{1,6}\s/.test(text) ||
+    /^\*\*Project:?\*\*/i.test(text) ||
+    /^\*\*Data sources\*\*/i.test(text) ||
+    /^(?:in|out)\s*:/i.test(text)
+  ) {
     return null
   }
   const boundary = /^\*\*Boundary\*\*\s*[—–-]?\s*(.*)$/i.exec(text)

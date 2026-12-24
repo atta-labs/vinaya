@@ -224,6 +224,25 @@ describe('the draft check', () => {
     expect(report.tasks.flatMap((t) => t.findings).some((e) => e.check === 'plan-draft-data-sources')).toBe(false)
   })
 
+  it('asks no Data sources field of a light vibe record, and still asks a planned task or a task with both labels', async () => {
+    const dataSources = (r: Awaited<ReturnType<typeof checkDraft>>, n: number) =>
+      (r.tasks.find((t) => t.task === n)?.findings ?? []).filter((e) => e.check === 'plan-draft-data-sources')
+    const vibe = (labels: string[], singleIssue: boolean): PlanDraft => {
+      const draft = draftOf(revision, [{ dataSources: null, pins: ['src/a.ts'] }])
+      return {
+        ...draft,
+        ...(singleIssue ? { singleIssue: true } : {}),
+        tasks: draft.tasks.map((t) => ({ ...t, labels }))
+      }
+    }
+    // A single standalone Issue with the vibe label and no tranche label is the light record.
+    expect(dataSources(await checkDraft(vibe(['vinaya/vibe'], true), OFFLINE), 1)).toEqual([])
+    // A planned task of a tranche, with no vibe label, is still refused.
+    expect(dataSources(await checkDraft(vibe([], false), OFFLINE), 1)).toHaveLength(1)
+    // A task carrying the vibe label that the draft publishes with a tranche label is still refused.
+    expect(dataSources(await checkDraft(vibe(['vinaya/vibe'], false), OFFLINE), 1)).toHaveLength(1)
+  })
+
   it('names a deferral to a task the draft does not hold', async () => {
     const draft = draftOf(revision, [
       { premise: 'after task 7: `src/a.ts` contains `export const later = 1`', pins: ['src/d.ts'] }

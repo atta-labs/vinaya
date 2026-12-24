@@ -885,3 +885,88 @@ describe('vibe ship pins only the files the diff changes', () => {
     expect(body).toContain('Pinned files: `src/lib/a.ts`.')
   })
 })
+
+describe('the body vibe ship composes passes the real whole-draft check', () => {
+  it('gives no blocking finding for a light record of a two-file diff, and drops a Data sources line', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-vibe-check-'))
+    const bin = mkdtempSync(join(tmpdir(), 'vinaya-vibe-check-gh-'))
+    const before = process.cwd()
+    const saved = { repo: process.env.VINAYA_REPO, github: process.env.GITHUB_REPOSITORY, path: process.env.PATH }
+    const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+    try {
+      const remote = join(root, 'remote')
+      const local = join(root, 'local')
+      mkdirSync(join(remote, 'src', 'lib'), { recursive: true })
+      git(root, ['init', '-q', '-b', 'main', remote])
+      git(remote, ['config', 'user.email', 'a@example.com'])
+      git(remote, ['config', 'user.name', 'A'])
+      writeFileSync(join(remote, 'src', 'lib', 'a.ts'), 'export const a = 1\n')
+      writeFileSync(join(remote, 'src', 'lib', 'b.ts'), 'export const b = 1\n')
+      git(remote, ['add', '.'])
+      git(remote, ['commit', '-q', '-m', 'seed'])
+      git(root, ['clone', '-q', remote, local])
+      const revision = git(local, ['rev-parse', 'HEAD'])
+      const config = Buffer.from(JSON.stringify({ principals: ['daniboomerang'] })).toString('base64')
+      writeFileSync(
+        join(bin, 'gh'),
+        `#!/bin/sh\nif [ "$1" = "api" ] && [ "\${2#*contents/vinaya.config.json}" != "$2" ]; then echo '${config}'; exit 0; fi\nexit 1\n`
+      )
+      execFileSync('chmod', ['+x', join(bin, 'gh')])
+      process.env.PATH = `${bin}:${saved.path ?? ''}`
+      process.env.VINAYA_REPO = 'test-owner/test-repo'
+      process.env.GITHUB_REPOSITORY = 'test-owner/test-repo'
+      process.chdir(local)
+
+      const record = readShortRecord({
+        title: 'Fix(lib): A reader keeps the path',
+        labels: ['vinaya/vibe'],
+        body: [
+          '**Project:** app',
+          '',
+          'The reader dropped the path.',
+          '**Data sources** — O1: reads `src/lib/a.ts`; writes `src/lib/b.ts`.',
+          '',
+          'O1. The reader keeps the path.',
+          'O2. The writer stores the path.'
+        ].join('\n')
+      })
+      const body = composeVibeBody({
+        record,
+        registry: [{ name: 'app', path: '.' }],
+        changed: ['src/lib/a.ts', 'src/lib/b.ts']
+      })
+      expect(body).not.toContain('Data sources')
+      const { checkDraft } = await import('@harness/workflow/tools/plan-draft/check.js')
+      const report = await checkDraft(
+        {
+          schemaVersion: 1,
+          tranche: 'vibe-sample',
+          revision,
+          reviewQuestionVersion: 'q1',
+          singleIssue: true,
+          tasks: [{ number: 1, issue: null, title: record.title, body, labels: ['vinaya/vibe'] }],
+          scope: []
+        } as PlanDraft,
+        {
+          milestoneSource: null,
+          gate: { runIssueChecks: async () => [] },
+          readPeers: () => ({ ok: true, value: { peers: [], capHit: false } })
+        }
+      )
+      const blocking = [...report.tasks.flatMap((t) => t.findings), ...report.cross, ...report.coverage].filter(
+        (e) => e.severity !== 'warning'
+      )
+      expect(blocking.map((e) => `${e.check}: ${e.message}`)).toEqual([])
+      expect(report.blocking).toBe(false)
+    } finally {
+      process.chdir(before)
+      process.env.PATH = saved.path
+      if (saved.repo === undefined) delete process.env.VINAYA_REPO
+      else process.env.VINAYA_REPO = saved.repo
+      if (saved.github === undefined) delete process.env.GITHUB_REPOSITORY
+      else process.env.GITHUB_REPOSITORY = saved.github
+      rmSync(root, { recursive: true, force: true })
+      rmSync(bin, { recursive: true, force: true })
+    }
+  })
+})
