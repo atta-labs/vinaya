@@ -410,6 +410,16 @@ describe('unknown figures', () => {
   })
 })
 
+describe('a run that merged', () => {
+  test('with no stop rule, is counted green in the headline and its row reads green', () => {
+    const merged = run('a', { stopRule: U('no stop rule recorded'), pullRequestState: known('merged'), pauses: 1 })
+    const picture = presentStatisticsPicture([merged], ALL, NOW, READ)
+    if (picture.kind !== 'answers') throw new Error('empty picture')
+    expect(picture.answers[0]?.figure).toBe('1/1')
+    expect(presentRun(merged, 'a', 'acme/widgets').state).toBe('green')
+  })
+})
+
 describe('a run the sweep closed', () => {
   test('its row says the sweep ended it and why; a run its runner ended says nothing of the kind', () => {
     const swept = presentRun(run('a', { sweptBecause: 'pull request merged' }), 'a', 'acme/widgets')
