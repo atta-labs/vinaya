@@ -8,13 +8,16 @@
  *     never `atta-labs/vinaya`, private, writable by the forge login, and hold
  *     no open Issue or pull request; `v2` runs on the Engine backend only; a
  *     held-out case needs the held-out approval; the loaded case must target
- *     the sandbox, and the sandbox must hold its base commit.
+ *     the sandbox, the sandbox must hold its base commit, and the Issue
+ *     grammar must be able to express the case.
  *  2. **The trial.** The sandbox's `main` is force-updated to the case's base
  *     commit (both runners base the task branch and its pull request on
  *     `main`), then cloned with `--single-branch --branch main --no-tags`, so
  *     the clone holds the base commit's history and nothing else; a clone
- *     holding any other ref or commit is refused before the Issue opens. Once
- *     it opens, the clone also fetches the trial's own task branch, by name,
+ *     holding any other ref or commit is refused before the Issue opens. One
+ *     setup commit on top of the base commit then names the forge login as the
+ *     only Principal and removes the Log destination, and is pushed to `main`.
+ *     The Issue carries an eval-trial review record. Once it opens, the clone also fetches the trial's own task branch, by name,
  *     so the loop can push it and set it as an upstream. The
  *     trial's Issue is the renderer's brief plus the fields the Issue grammar
  *     needs, and one `task run --issue <n>` starts in the clone with this
@@ -40,6 +43,15 @@
 
 import { ATTRIBUTE_NAMES, EVENT_NAMES, SPAN_NAMES } from '@attalabs/vinaya-log-sdk/catalogue'
 import { type OtelRecord, readOtlpDocument } from '@attalabs/vinaya-log-sdk/reader'
+import { PLAN_REVIEW_QUESTION_VERSION } from '../tools/plan-review/result'
+import { type IssueText, issueTextHash, PLAN_REVIEW_RECORD_MARKER } from '../tools/plan-review/record'
+import { readPinnedFileImporters } from '../tools/task-contract/forge/forge-write'
+import {
+  bodyUrls,
+  boundaryPinnedFiles,
+  globCoversPath,
+  parseIssueSurface
+} from '../tools/task-contract/issue-validation'
 import { PUBLISHED_MARKER_LINE } from '../tools/dev-review-policy/journal-reconstruction'
 import { COMMENT_MARKER_PREFIX_PATTERN, REGION_PREFIXES } from '../tools/legacy-markers'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
@@ -120,6 +132,18 @@ const DEVELOPER_ROUND_MARKER = new RegExp(
 const PASSING_CHECK_STATES = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 const PENDING_CHECK_STATES = new Set(['', 'PENDING', 'EXPECTED', 'QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED'])
 
+/** The file the setup commit changes, and the only one. */
+export const TRIAL_CONFIG_FILE = 'vinaya.config.json'
+/** The setup commit's author and committer, fixed so the same base and login give the same commit. */
+const SETUP_IDENTITY = {
+  GIT_AUTHOR_NAME: 'Vinaya eval trial',
+  GIT_AUTHOR_EMAIL: 'eval-trial@example.invalid',
+  GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z',
+  GIT_COMMITTER_NAME: 'Vinaya eval trial',
+  GIT_COMMITTER_EMAIL: 'eval-trial@example.invalid',
+  GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z'
+}
+
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 /**
@@ -174,6 +198,11 @@ export interface WholeLoopForge {
   /** Force-updates the repository's `main` to the commit. */
   moveMain(repo: string, commit: string): void
   createIssue(repo: string, title: string, body: string): number
+  /** The Issue's title, body and labels as the forge returns them. */
+  issueText(repo: string, issue: number): IssueText
+  createIssueComment(repo: string, issue: number, body: string): void
+  /** Fast-forwards the repository's `main` to a commit the clone holds. */
+  pushMain(repo: string, clone: string, commit: string): void
   issueComments(repo: string, issue: number): ForgeComment[]
   /** The newest pull request whose head is the branch, or `null` when none was opened. */
   pullRequestFor(repo: string, branch: string): ForgePullRequest | null
@@ -201,6 +230,8 @@ export interface HiddenTestRequest {
   /** The trial clone, holding the final head. */
   clone: string
   head: string
+  /** The trial's setup commit and the case's base, when the head was built on one. */
+  setup?: TrialSetup
   /** An empty directory the grading copy may be made in. */
   workDirectory: string
   timeoutMs: number
@@ -262,6 +293,10 @@ export type WholeLoopRefusalCode =
   | 'open_trial'
   | 'base_commit_missing'
   | 'clone_not_isolated'
+  | 'file_in_scope'
+  | 'link_in_task'
+  | 'no_pinnable_file'
+  | 'bad_setup_commit'
 
 export interface WholeLoopRefusal {
   code: WholeLoopRefusalCode
@@ -291,6 +326,8 @@ export interface WholeLoopResult {
   adapter: StepOneAdapter
   attempt: number
   rendererVersion: string
+  /** The commit the runner added on top of the case's base to the sandbox's `main`. */
+  setupCommit: string
   sandbox: { repository: string; issue: number; pullRequest: number | null }
   end: RunEnd
   readyGate: ReadyGateState
@@ -372,13 +409,66 @@ export function taskRunEnvironment(
 const DOCUMENTATION_MECHANISM = 'a document delivered with this task, which the objective relies on'
 
 /**
+ * The rationale, check decisions, Parts, Test plan and Stop conditions every
+ * trial Issue carries: fixed words, the same for every case apart from the
+ * pinned file and the case's own documents. They say nothing about the
+ * solution, and the one test command names no test.
+ */
+function trialIssueSections(pinnedFile: string, documents: readonly string[]): string[] {
+  const listed = documents.map((document) => `\`${document}\``)
+  // The grammar reads only a Markdown path as a named document.
+  if (!documents.some((document) => document.endsWith('.md'))) listed.push('no-doc-surface')
+  return [
+    "## Planner's rationale",
+    '',
+    `**Boundary** — The change the objective states, within the Surface. The pinned file anchors this Issue and says nothing about where the change belongs. Pinned files: \`${pinnedFile}\`.`,
+    '',
+    '**Sizing** — One objective, one pull request.',
+    '',
+    '**Project(s) + blast radius** — The declared project.',
+    'blast-radius-ack: one review lens is enough for an evaluation trial.',
+    '',
+    '**Dependency rationale** — None: the trial stands alone.',
+    '',
+    '**Traps to avoid** — Change only what the objective states.',
+    '',
+    '**Suggested agent-class** — none is suggested; the trial names its own model.',
+    '',
+    '**Stop-and-escalate** — Stop when a stop condition below holds.',
+    '',
+    `**Docs to keep coherent** — ${listed.join(', ')}`,
+    '',
+    '## Check decisions',
+    '',
+    '`doc-claims`: Keep every claim comment true.',
+    '`reader-resolvable-prose`: Describe behaviour, never a task or forge number.',
+    '',
+    '## Parts',
+    '',
+    'Part 1 (O1) — the change the objective states, published as one pull request',
+    '',
+    '## Test plan',
+    '',
+    '```',
+    'bunx biome check . → exits 0 (O1)',
+    '```',
+    '',
+    '## Stop conditions',
+    '',
+    '- The objective contradicts the code at the base commit in a way only the Principal can resolve.',
+    '- A test still fails after genuine diagnosis.',
+    ''
+  ]
+}
+
+/**
  * The trial Issue body: the renderer's brief, with its Documentation lines in
  * the Issue grammar's `- <source> — <mechanism> (O1)` form (`None` when it
  * requires none), plus only what the grammar requires and the renderer does
- * not emit — `**Project:**` and `**Tier:**` in the header, `## Parts`,
- * `## Test plan` and `## Stop conditions`.
+ * not emit — `**Project:**` and `**Tier:**` in the header, then the fixed
+ * sections of `trialIssueSections`.
  */
-export function trialIssueBody(input: VinayaProcessInput, project = 'cli'): string {
+export function trialIssueBody(input: VinayaProcessInput, pinnedFile: string, project = 'cli'): string {
   const lines = input.brief.split('\n')
   const firstSection = lines.findIndex((line) => line.startsWith('## '))
   const header = lines.slice(0, firstSection).filter((line) => line !== '')
@@ -400,20 +490,195 @@ export function trialIssueBody(input: VinayaProcessInput, project = 'cli'): stri
     '',
     withDocumentation.trimEnd(),
     '',
-    '## Parts',
-    '',
-    'Part 1 (O1) — the change the objective states, published as one pull request',
-    '',
-    '## Test plan',
-    '',
-    'Test plan: unit-tests-only',
-    '',
-    '## Stop conditions',
-    '',
-    '- The objective contradicts the code at the base commit in a way only the Principal can resolve.',
-    '- A test still fails after genuine diagnosis.',
-    ''
+    ...trialIssueSections(
+      pinnedFile,
+      input.sources.map((source) => source.sourceId)
+    )
   ].join('\n')
+}
+
+/**
+ * The file the trial Issue pins: the first of the case's own documents inside
+ * its scope, then of the scope's files by name, that no file outside the scope
+ * imports. Read from the checkout at `root` alone, never from the reference
+ * solution or the hidden tests. `null` when there is none.
+ */
+export function choosePinnedFile(root: string, input: VinayaProcessInput): string | null {
+  const surface = input.surface
+  if (surface === null) return null
+  const inside = (path: string) =>
+    surface.in.some((glob) => globCoversPath(glob, path)) && !surface.out.some((glob) => globCoversPath(glob, path))
+  const files = git(root, ['ls-files']).split('\n').filter(Boolean).sort().filter(inside)
+  const documents = input.sources.map((source) => source.sourceId).filter((id) => files.includes(id))
+  for (const file of [...documents, ...files]) {
+    const boundary = `**Boundary** — Pinned files: \`${file}\`.`
+    if (!boundaryPinnedFiles(boundary).includes(file)) continue
+    if (readPinnedFileImporters(boundary, root).every((pinned) => pinned.importers.every(inside))) return file
+  }
+  return null
+}
+
+// ── The setup commit ────────────────────────────────────────────────────────
+
+/** The setup commit the runner added, and the case's base it sits on. */
+export interface TrialSetup {
+  commit: string
+  base: string
+}
+
+/** Each top-level member of a JSON object, as its key and its own text. */
+function topLevelMembers(text: string): { key: string; text: string }[] {
+  const members: { key: string; text: string }[] = []
+  let depth = 0
+  let start = -1
+  let inString = false
+  const close = (end: number) => {
+    if (start === -1) return
+    const member = text.slice(start, end).trim()
+    members.push({ key: Object.keys(JSON.parse(`{${member}}`))[0] as string, text: member })
+    start = -1
+  }
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i] as string
+    if (inString) {
+      if (char === '\\') i++
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') {
+      inString = true
+      if (depth === 1 && start === -1) start = i
+    } else if (char === '{' || char === '[') depth++
+    else if (char === '}' || char === ']') {
+      if (depth === 1) close(i)
+      depth--
+    } else if (char === ',' && depth === 1) close(i)
+  }
+  return members
+}
+
+/** The members of `logs` that name where records are sent, or the credentials for it. */
+const LOG_DESTINATION_KEYS = new Set(['folder', 'url', 'headers', 'readHeaders', 'otlp'])
+
+/**
+ * A `logs` member without its destination, its other settings keeping their own
+ * text; `null` when nothing else is left.
+ */
+function withoutLogDestination(member: string): string | null {
+  const value = member.slice(member.indexOf(':') + 1).trim()
+  if (!value.startsWith('{')) return null
+  const kept = topLevelMembers(value).filter((setting) => !LOG_DESTINATION_KEYS.has(setting.key))
+  return kept.length === 0 ? null : `"logs": {\n    ${kept.map((setting) => setting.text).join(',\n    ')}\n  }`
+}
+
+/**
+ * The configuration a trial runs under: `login` as the only Principal and no
+ * Log destination. Every other setting keeps its own text, so the file stays as
+ * the base commit's formatter left it.
+ */
+export function trialConfiguration(text: string, login: string): string {
+  JSON.parse(text)
+  const kept = topLevelMembers(text).flatMap((member) => {
+    if (member.key === 'principals') return []
+    if (member.key !== 'logs') return [member.text]
+    const logs = withoutLogDestination(member.text)
+    return logs === null ? [] : [logs]
+  })
+  const members = [...kept, `"principals": [${JSON.stringify(login)}]`]
+  return `{\n  ${members.join(',\n  ')}\n}\n`
+}
+
+/**
+ * Refuses a write to any repository but the private one the freeze record
+ * names. Each write the runner adds to a trial calls this just before it
+ * writes.
+ */
+function requireSandbox(deps: WholeLoopPorts, repo: string): void {
+  if (repo.toLowerCase() === PROTECTED_REPOSITORY) {
+    refuse('protected_repository', `a whole-loop trial never writes to ${PROTECTED_REPOSITORY}`)
+  }
+  const named = deps.freezeRecordSandbox()
+  if (repo !== named) refuse('wrong_sandbox', `${repo} is not the sandbox the freeze record names, ${named}`)
+  const visibility = deps.forge.repository(repo)?.visibility.toUpperCase()
+  if (visibility !== 'PRIVATE') refuse('sandbox_public', `${repo} is not a private repository`)
+}
+
+/** Why `setup` is not the trial's setup commit on the clone's `main`, or `null`. */
+export function setupCommitRefusal(clone: string, setup: TrialSetup): string | null {
+  for (const ref of ['refs/heads/main', 'refs/remotes/origin/main']) {
+    if (git(clone, ['rev-parse', ref]).trim() !== setup.commit) return `${ref} is not the setup commit`
+  }
+  const parents = git(clone, ['rev-list', '--parents', '-n', '1', setup.commit]).trim().split(' ').slice(1)
+  if (parents.join(' ') !== setup.base) return `the setup commit's parent is not the case's base ${setup.base}`
+  const changed = git(clone, ['diff', '--name-only', '--no-renames', setup.base, setup.commit])
+    .split('\n')
+    .filter(Boolean)
+  if (changed.join(' ') !== TRIAL_CONFIG_FILE) {
+    return `the setup commit must change ${TRIAL_CONFIG_FILE} alone; it changes [${changed.join(', ')}]`
+  }
+  return null
+}
+
+/**
+ * Adds the setup commit on the clone's `main`, at the base commit, and
+ * fast-forwards the sandbox's `main` to it. The product reads its Principals
+ * from the default branch alone, so the login is named there.
+ */
+export function addSetupCommit(deps: WholeLoopPorts, repo: string, clone: string, base: string): TrialSetup {
+  const path = join(clone, TRIAL_CONFIG_FILE)
+  if (!existsSync(path)) refuse('bad_setup_commit', `the base commit ${base} holds no ${TRIAL_CONFIG_FILE}`)
+  writeFileSync(path, trialConfiguration(readFileSync(path, 'utf8'), deps.forge.login()))
+  git(clone, ['add', '--', TRIAL_CONFIG_FILE])
+  const committed = spawnSync(
+    'git',
+    [
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '--quiet',
+      '-m',
+      "Chore(evals): Name the trial's Principal"
+    ],
+    { cwd: clone, env: { ...process.env, ...SETUP_IDENTITY }, encoding: 'utf8' }
+  )
+  if (committed.status !== 0) refuse('bad_setup_commit', `the setup commit failed: ${committed.stderr.trim()}`)
+  const setup = { commit: git(clone, ['rev-parse', 'HEAD']).trim(), base }
+  writeSetupCommit(deps, repo, clone, setup.commit)
+  sandboxGit(clone, ['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
+  const refusal = setupCommitRefusal(clone, setup)
+  if (refusal !== null) refuse('bad_setup_commit', refusal)
+  return setup
+}
+
+/** Fast-forwards the sandbox's `main` to the setup commit, and no other repository's. */
+export function writeSetupCommit(deps: WholeLoopPorts, repo: string, clone: string, commit: string): void {
+  requireSandbox(deps, repo)
+  deps.forge.pushMain(repo, clone, commit)
+}
+
+// ── The review record ───────────────────────────────────────────────────────
+
+/**
+ * The review record a trial Issue carries. The marker is the plan review's, so
+ * the product's record gate reads it, and the text says that nobody reviewed
+ * or approved the task. It holds for this exact title, body and labels.
+ */
+export function evalTrialRecord(issue: IssueText): string {
+  return [
+    PLAN_REVIEW_RECORD_MARKER,
+    'Eval trial record: this Issue belongs to an evaluation trial. Nobody reviewed or approved this task.',
+    'Fingerprint: eval-trial',
+    `Question version: ${PLAN_REVIEW_QUESTION_VERSION}`,
+    `Task: ${issueTextHash(issue)}`
+  ].join('\n')
+}
+
+/** Posts the eval-trial record on the trial Issue, for the text the forge now returns. */
+export function postEvalTrialRecord(deps: WholeLoopPorts, repo: string, issue: number): void {
+  requireSandbox(deps, repo)
+  deps.forge.createIssueComment(repo, issue, evalTrialRecord(deps.forge.issueText(repo, issue)))
 }
 
 /** A rollup entry's conclusion, as the renderer reads a check. */
@@ -595,12 +860,16 @@ interface RecordFacts {
   login: string
   pullRequest: ForgePullRequest | null
   issueComments: ForgeComment[]
+  /** The checked setup commit: named as a base, it reads as the case's own base. */
+  setup?: TrialSetup
   hiddenTests: (head: string) => Promise<TestResult[]>
 }
 
 /** The trial record, built from what the forge and the clone show once the run ended. */
 export async function buildTrialRecord(facts: RecordFacts): Promise<VinayaTrialRecord> {
-  const { input, clone, branch, pullRequest } = facts
+  const { input, clone, branch, pullRequest, setup } = facts
+  // Only the setup commit is translated; patches and paths are still computed from it.
+  const recordedAs = (commit: string) => (setup !== undefined && commit === setup.commit ? setup.base : commit)
   // The forge's view of the branch and of `main`, beside the clone's own.
   sandboxGit(clone, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
   sandboxGit(clone, ['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
@@ -610,7 +879,7 @@ export async function buildTrialRecord(facts: RecordFacts): Promise<VinayaTrialR
     const head = localHead.stdout.toString().trim()
     const base = git(clone, ['merge-base', 'refs/heads/main', head]).trim()
     measuredChange = {
-      base,
+      base: recordedAs(base),
       head,
       patchDigest: diffDigest(clone, base, head) ?? '',
       changedPaths: git(clone, ['diff', '--name-only', base, head]).split('\n').filter(Boolean)
@@ -628,7 +897,7 @@ export async function buildTrialRecord(facts: RecordFacts): Promise<VinayaTrialR
     const recordedBase = base.status === 0 ? base.stdout.toString().trim() : ''
     recordedPullRequest = {
       headSha: head,
-      baseSha: recordedBase,
+      baseSha: recordedAs(recordedBase),
       diffDigest: (recordedBase && diffDigest(clone, recordedBase, head)) || '',
       body: pullRequest.body
     }
@@ -644,7 +913,16 @@ export async function buildTrialRecord(facts: RecordFacts): Promise<VinayaTrialR
       }))
     }
     const own = ownComments(pullRequest.comments, facts.login)
-    reviews = recordedReviews(own, input, frozenBriefHashesOf(ownComments(facts.issueComments, facts.login)), clone)
+    const judged = recordedReviews(
+      own,
+      input,
+      frozenBriefHashesOf(ownComments(facts.issueComments, facts.login)),
+      clone
+    )
+    reviews = judged.map((review) => ({
+      ...review,
+      binding: { ...review.binding, baseSha: recordedAs(review.binding.baseSha) }
+    }))
     const publications = own.filter((comment) =>
       comment.body.split('\n').some((line) => PUBLISHED_MARKER_LINE.test(line.trim()))
     )
@@ -766,6 +1044,17 @@ async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
   }
   const rendered = renderCase(c)
   if (!rendered.ok) refuse('unrenderable_case', `case ${c.id} cannot be rendered: ${rendered.refusal.field}`)
+  // A held-out case's refusal names the code alone, never its text, scope or link.
+  const inexpressible = (code: WholeLoopRefusalCode, reason: string): never =>
+    refuse(code, options.split === 'held-out' ? `case ${c.id}: ${code}` : `case ${c.id} ${reason}`)
+  const surface = parseIssueSurface(rendered.input.brief)
+  if (!surface.ok) {
+    inexpressible('file_in_scope', `has a scope the Issue grammar refuses: ${surface.errors.join(' ')}`)
+  }
+  const links = bodyUrls(c.taskStatement)
+  if (links.length > 0) {
+    inexpressible('link_in_task', `has a task text holding a link no trial can list as readable: ${links.join(', ')}`)
+  }
 
   const repository = deps.forge.repository(sandbox)
   if (repository === null || repository.nameWithOwner.toLowerCase() !== sandbox.toLowerCase()) {
@@ -790,7 +1079,39 @@ async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
   if (!deps.forge.commitExists(sandbox, c.baseRevision)) {
     refuse('base_commit_missing', `${sandbox} does not hold the base commit ${c.baseRevision}`)
   }
-  return { ...parsed, c, input: rendered.input }
+  const pinnedFile = pinnedFileAtBase(deps, sandbox, c.baseRevision, rendered.input)
+  if (pinnedFile === null) {
+    inexpressible('no_pinnable_file', 'has no file in its scope that no file outside it imports')
+  }
+  return { ...parsed, c, input: rendered.input, pinnedFile }
+}
+
+/**
+ * The pinned file, chosen in a scratch checkout of the base commit, so a case
+ * with none is refused before any forge write. `undefined` when the checkout
+ * cannot be made; the trial clone's own isolation check then judges the base.
+ */
+function pinnedFileAtBase(
+  deps: WholeLoopPorts,
+  sandbox: string,
+  base: string,
+  input: VinayaProcessInput
+): string | null | undefined {
+  const root = mkdtempSync(join(deps.workRoot(), 'whole-loop-pin-'))
+  try {
+    const checkout = join(root, 'base')
+    if (sandboxGit(root, ['clone', '--quiet', '--no-checkout', '--', deps.remoteUrl(sandbox), checkout]).status !== 0) {
+      return undefined
+    }
+    const switchToBase = () => sandboxGit(checkout, ['checkout', '--quiet', '--detach', base]).status === 0
+    if (!switchToBase()) {
+      sandboxGit(checkout, ['fetch', '--quiet', 'origin', base])
+      if (!switchToBase()) return undefined
+    }
+    return choosePinnedFile(checkout, input)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 }
 
 /**
@@ -873,7 +1194,7 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
     if (error instanceof Refused) return { ok: false, refusal: error.refusal }
     throw error
   }
-  const { backend, flow, adapter, c, input } = prepared
+  const { backend, flow, adapter, c, input, pinnedFile } = prepared
   const sandbox = options.sandbox
   const heldOut = options.split === 'held-out'
   const pollMs = options.pollMs ?? 30_000
@@ -905,11 +1226,25 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
     return { ok: false, refusal: { code: 'clone_not_isolated', detail: isolation } }
   }
 
+  let setup: TrialSetup
+  let body: string
+  try {
+    const pin = pinnedFile ?? choosePinnedFile(clone, input)
+    if (pin === null) refuse('no_pinnable_file', `case ${c.id}: no_pinnable_file`)
+    body = trialIssueBody(input, pin, options.project)
+    setup = addSetupCommit(deps, sandbox, clone, c.baseRevision)
+  } catch (error) {
+    rmSync(trialRoot, { recursive: true, force: true })
+    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
+    throw error
+  }
+
   const title = `Whole-loop trial ${c.id} attempt ${options.attempt}`
-  const issue = deps.forge.createIssue(sandbox, title, trialIssueBody(input, options.project))
+  const issue = deps.forge.createIssue(sandbox, title, body)
   const branch = issueBranchName(issue)
   let pullRequest: ForgePullRequest | null = null
   try {
+    postEvalTrialRecord(deps, sandbox, issue)
     // A single-branch clone records no pushed branch and refuses it as an upstream. Name this one branch, never a
     // pattern: the sandbox's other branches can hold commits outside the base commit's history. No fetch here, since
     // the branch exists on the sandbox only after the run's first push.
@@ -942,12 +1277,14 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
       login,
       pullRequest,
       issueComments,
+      setup,
       hiddenTests: (head) =>
         deps.runHiddenTests({
           neutralCase: c,
           split: options.split,
           clone,
           head,
+          setup,
           workDirectory: mkdtempSync(join(trialRoot, 'grading-')),
           timeoutMs: options.hiddenTestTimeoutMs ?? 1_800_000
         })
@@ -974,6 +1311,7 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
       adapter,
       attempt: options.attempt,
       rendererVersion: input.rendererVersion,
+      setupCommit: setup.commit,
       sandbox: { repository: sandbox, issue, pullRequest: pullRequest?.number ?? null },
       end: published && exited.kind === 'exited' && exited.code === 0 ? { kind: 'ready-for-merge' } : exited,
       readyGate: readyGateOf(pullRequest, published),
@@ -987,6 +1325,9 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
     writeFileSync(options.resultPath, `${JSON.stringify(result, null, 2)}\n`)
     deps.log(`whole-loop: ${c.id} ${result.passed ? 'passed' : 'failed'} (${result.end.kind})`)
     return { ok: true, result }
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
+    throw error
   } finally {
     // Never merged, never reused: the next trial finds the sandbox with nothing open.
     const open = pullRequest ?? deps.forge.pullRequestFor(sandbox, branch)
@@ -1073,6 +1414,27 @@ export const GH_FORGE: WholeLoopForge = {
       rmSync(dir, { recursive: true, force: true })
     }
   },
+  issueText(repo, issue) {
+    const found = ghJson<{ title: string; body: string; labels: { name: string }[] }>([
+      'issue',
+      'view',
+      String(issue),
+      '--repo',
+      repo,
+      '--json',
+      'title,body,labels'
+    ])
+    return { title: found.title, body: found.body, labels: found.labels.map((label) => label.name) }
+  },
+  createIssueComment(repo, issue, body) {
+    const run = gh(['issue', 'comment', String(issue), '--repo', repo, '--body', body])
+    if (run.status !== 0) throw new Error(`commenting on the trial Issue failed: ${run.stderr.trim().slice(-500)}`)
+  },
+  pushMain(repo, clone, commit) {
+    const run = sandboxGit(clone, ['push', '--quiet', `git@github.com:${repo}.git`, `${commit}:refs/heads/main`])
+    if (run.status !== 0)
+      throw new Error(`pushing the setup commit to ${repo} failed: ${run.stderr.trim().slice(-500)}`)
+  },
   issueComments: (repo, issue) =>
     ghJson<{ comments: ForgeComment[] }>(['issue', 'view', String(issue), '--repo', repo, '--json', 'comments'])
       .comments,
@@ -1120,18 +1482,13 @@ const INSTALL_BUDGET_MS = 600_000
 const REPOSITORY_ROOT = resolve(import.meta.dir, '../../../..')
 
 /**
- * The hidden tests on the final head, in a grading copy cloned from the trial
- * clone at that head: the merged change's test files and the pinned
- * pass-to-pass files are read from this repository and written there only,
- * and the tests run in the grading sandbox, as a Developer trial's do.
+ * A copy of the trial clone at the final head, with the setup commit's edit
+ * undone: the configuration reads as the base commit's unless the agent's own
+ * change edited it.
  */
-export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): Promise<TestResult[]> {
-  const generic = await import('./suites/generic-suites')
-  const suite = await import('../executing/developer/evals/developer-capability-suite')
-  const item = generic.developerReferenceCases(request.split).find((p) => p.id === request.neutralCase.id)
-  if (item === undefined) throw new Error(`no developer case ${request.neutralCase.id}`)
-  const steps = PRODUCTION_VINAYA_PROCESS_STEPS
-  const hidden = steps.hiddenInputs(REPOSITORY_ROOT, item)
+export function makeGradingCopy(
+  request: Pick<HiddenTestRequest, 'clone' | 'head' | 'setup' | 'workDirectory'>
+): string {
   const copy = join(request.workDirectory, 'repository')
   git(request.workDirectory, [
     'clone',
@@ -1146,6 +1503,29 @@ export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): P
     copy
   ])
   git(copy, ['remote', 'remove', 'origin'])
+  const setup = request.setup
+  if (setup !== undefined) {
+    const untouched =
+      runGit(copy, ['diff', '--quiet', setup.commit, request.head, '--', TRIAL_CONFIG_FILE]).status === 0
+    if (untouched) git(copy, ['checkout', '--quiet', setup.base, '--', TRIAL_CONFIG_FILE])
+  }
+  return copy
+}
+
+/**
+ * The hidden tests on the final head, in a grading copy cloned from the trial
+ * clone at that head: the merged change's test files and the pinned
+ * pass-to-pass files are read from this repository and written there only,
+ * and the tests run in the grading sandbox, as a Developer trial's do.
+ */
+export async function runHiddenTestsInGradingCopy(request: HiddenTestRequest): Promise<TestResult[]> {
+  const generic = await import('./suites/generic-suites')
+  const suite = await import('../executing/developer/evals/developer-capability-suite')
+  const item = generic.developerReferenceCases(request.split).find((p) => p.id === request.neutralCase.id)
+  if (item === undefined) throw new Error(`no developer case ${request.neutralCase.id}`)
+  const steps = PRODUCTION_VINAYA_PROCESS_STEPS
+  const hidden = steps.hiddenInputs(REPOSITORY_ROOT, item)
+  const copy = makeGradingCopy(request)
   for (const [path, content] of [
     ...Object.entries(hidden.failToPassTests),
     ...Object.entries(hidden.pinnedPassToPassTests ?? {})

@@ -1,22 +1,30 @@
-import { parseIssueDocumentation } from '@harness/kernel/issue-documentation'
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { connect } from '@attalabs/vinaya-log-sdk/writer'
 import { dirname, join, resolve } from 'node:path'
 import {
-  checkIssueObjectives,
-  parseIssueParts,
-  parseIssueStopConditions,
-  parseIssueTestPlan
-} from '../tools/task-contract/issue-validation'
+  issueTextHash,
+  type IssueText,
+  judgePlanReviewRecord,
+  parsePlanReviewRecord
+} from '../tools/plan-review/record'
+import { PLAN_REVIEW_QUESTION_VERSION } from '../tools/plan-review/result'
 import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
 import { createTaskWorktree } from '../loops/dev-review/driver/developer-dispatch'
 import { renderCase } from './vinaya-renderer'
 import {
+  addSetupCommit,
   BACKEND_FLOWS,
+  buildTrialRecord,
   CURRENT_TREE_CLI,
+  evalTrialRecord,
+  makeGradingCopy,
+  postEvalTrialRecord,
+  setupCommitRefusal,
+  TRIAL_CONFIG_FILE,
+  writeSetupCommit,
   cloneIsolation,
   type ForgeComment,
   type ForgePullRequest,
@@ -26,7 +34,6 @@ import {
   type TaskRunHandle,
   type TaskRunRequest,
   targetSandbox,
-  trialIssueBody,
   WHOLE_LOOP_ADAPTERS,
   WHOLE_LOOP_BACKENDS,
   WHOLE_LOOP_GRADER_IDS,
@@ -34,10 +41,14 @@ import {
   type WholeLoopForge,
   type WholeLoopOptions
 } from './whole-loop'
+import { spawnBudgetedAsync } from '@harness/kernel/conformance/unit/process-fixture'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 
 const SANDBOX = 'example-owner/whole-loop-sandbox'
 const LOGIN = 'trial-bot'
+/** A base commit's configuration: it names no Principal, and it sends the Log to a server. */
+const BASE_CONFIG =
+  '{\n  "runner": "vinaya-engine",\n  "logs": {\n    "keepDays": 3,\n    "url": "https://log.example/events"\n  }\n}\n'
 
 function sh(cwd: string, args: string[]): string {
   const run = spawnSync('git', ['-c', 'user.name=Trial', '-c', 'user.email=trial@example.com', ...args], {
@@ -55,6 +66,7 @@ function sandboxRepository(): { bare: string; base: string; later: string } {
   mkdirSync(join(source, 'apps/cli/src/lib'), { recursive: true })
   sh(root, ['init', '-q', '-b', 'main', source])
   writeFileSync(join(source, 'apps/cli/src/lib/existing.ts'), 'export const one = 1\n')
+  writeFileSync(join(source, TRIAL_CONFIG_FILE), BASE_CONFIG)
   sh(source, ['add', '-A'])
   sh(source, ['commit', '-q', '-m', 'base'])
   const base = sh(source, ['rev-parse', 'HEAD'])
@@ -84,7 +96,7 @@ class FakeForge implements WholeLoopForge {
   permission = 'ADMIN'
   open = { issues: [] as number[], pullRequests: [] as number[] }
   holdsBase = true
-  issues = new Map<number, { body: string; comments: ForgeComment[]; state: string }>()
+  issues = new Map<number, { title: string; body: string; comments: ForgeComment[]; state: string }>()
   pullRequests: FakePullRequest[] = []
   private next = 1
 
@@ -112,11 +124,23 @@ class FakeForge implements WholeLoopForge {
     this.write('move-main', repo)
     sh(this.bare, ['update-ref', 'refs/heads/main', commit])
   }
-  createIssue(repo: string, _title: string, body: string) {
+  createIssue(repo: string, title: string, body: string) {
     this.write('create-issue', repo)
     const number = this.next++
-    this.issues.set(number, { body, comments: [], state: 'OPEN' })
+    this.issues.set(number, { title, body, comments: [], state: 'OPEN' })
     return number
+  }
+  issueText(_repo: string, issue: number): IssueText {
+    const found = this.issues.get(issue)
+    if (found === undefined) throw new Error(`no Issue ${issue}`)
+    return { title: found.title, body: found.body, labels: [] }
+  }
+  createIssueComment(repo: string, issue: number, body: string) {
+    this.comment(repo, this.issues.get(issue) as { comments: ForgeComment[] }, body)
+  }
+  pushMain(repo: string, clone: string, commit: string) {
+    this.write('push-main', repo)
+    sh(clone, ['push', '-q', this.bare, `${commit}:refs/heads/main`])
   }
   issueComments(_repo: string, issue: number) {
     return [...(this.issues.get(issue)?.comments ?? [])]
@@ -457,7 +481,15 @@ describe('nothing a trial does writes to atta-labs/vinaya', () => {
       expect(forge.writes.length).toBeGreaterThan(5)
       expect(forge.writes.filter((w) => w.repo !== SANDBOX)).toEqual([])
       expect(new Set(forge.writes.map((w) => w.op))).toEqual(
-        new Set(['move-main', 'create-issue', 'comment', 'open-pull-request', 'close-pull-request', 'close-issue'])
+        new Set([
+          'move-main',
+          'push-main',
+          'create-issue',
+          'comment',
+          'open-pull-request',
+          'close-pull-request',
+          'close-issue'
+        ])
       )
     }
   })
@@ -663,7 +695,8 @@ describe("the trial clone fetches main and the trial's own task branch", () => {
     forge.createIssue = (repo, title, body) => {
       const [trial] = readdirSync(workRoot)
       const clone = join(workRoot, trial as string, 'clone')
-      seen = { isolation: cloneIsolation(clone, repository.base), lines: fetchLines(clone) }
+      // `main` is by now the setup commit, one above the base, and the clone holds nothing else.
+      seen = { isolation: cloneIsolation(clone, sh(clone, ['rev-parse', 'main'])), lines: fetchLines(clone) }
       return createIssue(repo, title, body)
     }
     expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
@@ -726,31 +759,438 @@ describe('loaded cases target the sandbox', () => {
     expect(productionWholeLoopPorts().freezeRecordSandbox()).toBe('atta-labs/vinaya-whole-loop-sandbox'))
 })
 
-describe('the trial Issue body passes the Issue grammar', () => {
-  it('for every development case', async () => {
-    const cases = await loadSandboxCases('development', undefined, SANDBOX)
-    for (const c of cases) {
-      const rendered = renderCase(c)
-      if (!rendered.ok) throw new Error(`${c.id}: ${rendered.refusal.field}`)
-      const body = trialIssueBody(rendered.input)
-      const failures = [
-        ['objectives', checkIssueObjectives(body, null, null).status === 'pass'],
-        ['documentation', parseIssueDocumentation(body).ok],
-        ['parts', parseIssueParts(body).ok],
-        ['test plan', parseIssueTestPlan(body).ok],
-        ['stop conditions', parseIssueStopConditions(body).ok]
-      ].filter(([, ok]) => !ok)
-      expect({ id: c.id, failures }).toEqual({ id: c.id, failures: [] })
-      expect(body.startsWith(rendered.input.brief.split('\n')[0] as string)).toBe(true)
-      expect(body).toContain('**Tier:** 1')
-      expect(body).toContain('**Project:** cli')
-      const documentation = parseIssueDocumentation(body)
-      const required = rendered.input.sources.filter((s) => s.required).map((s) => s.sourceId)
-      if (documentation.ok && documentation.value.kind === 'sources') {
-        expect(documentation.value.sources.map((s) => s.source)).toEqual(required)
-      } else {
-        expect(required).toEqual([])
+describe('one setup commit names the Principal', () => {
+  it('puts one commit on main above the base, changing the configuration alone', async () => {
+    const { deps } = harness()
+    let seen: { parents: string; changed: string; config: unknown; main: string } | undefined
+    const start = deps.startTaskRun
+    deps.startTaskRun = (request) => {
+      const main = sh(repository.bare, ['rev-parse', 'refs/heads/main'])
+      seen = {
+        main,
+        parents: sh(repository.bare, ['rev-list', '--parents', '-n', '1', main]),
+        changed: sh(repository.bare, ['diff', '--name-only', repository.base, main]),
+        config: JSON.parse(sh(repository.bare, ['show', `${main}:${TRIAL_CONFIG_FILE}`]))
       }
+      return start(request)
+    }
+    const outcome = await runWholeLoopTrial(options(), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(seen?.main).toBe(outcome.result.setupCommit)
+    expect(seen?.parents).toBe(`${outcome.result.setupCommit} ${repository.base}`)
+    expect(seen?.changed).toBe(TRIAL_CONFIG_FILE)
+    expect(seen?.config).toEqual({ runner: 'vinaya-engine', logs: { keepDays: 3 }, principals: [LOGIN] })
+  })
+})
+
+/** A single-branch clone of the sandbox's `main`, at the base commit. */
+function cloneAtBase(): string {
+  sh(repository.bare, ['update-ref', 'refs/heads/main', repository.base])
+  const root = fixtureDir('whole-loop-setup')
+  const dir = join(root, 'clone')
+  sh(root, ['clone', '-q', '--single-branch', '--branch', 'main', '--no-tags', `file://${repository.bare}`, dir])
+  return dir
+}
+
+describe('a trial writes nothing outside the named sandbox', () => {
+  it('writes nothing outside the named sandbox when either new write is called directly', () => {
+    const targets: [string, string, string][] = [
+      ['atta-labs/vinaya', 'PRIVATE', 'never writes to'],
+      ['example-owner/another-private', 'PRIVATE', 'not the sandbox'],
+      ['example-owner/another-public', 'PUBLIC', 'not the sandbox'],
+      [SANDBOX, 'PUBLIC', 'not a private repository']
+    ]
+    for (const [repo, visibility, message] of targets) {
+      const { forge, deps } = harness()
+      forge.visibility = visibility
+      const clone = cloneAtBase()
+      expect(() => writeSetupCommit(deps, repo, clone, repository.base)).toThrow(message)
+      expect(() => postEvalTrialRecord(deps, repo, 1)).toThrow(message)
+      expect(forge.writes).toEqual([])
     }
   })
+})
+
+describe('the eval-trial record', () => {
+  it('says nobody reviewed the task, reads as a record, and holds for that title and body alone', async () => {
+    const { forge, deps } = harness()
+    const outcome = await runWholeLoopTrial(options(), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    const issue = outcome.result.sandbox.issue
+    const [first] = forge.issueComments(SANDBOX, issue)
+    const posted = first?.body ?? ''
+    const text = forge.issueText(SANDBOX, issue)
+    expect(posted).toBe(evalTrialRecord(text))
+    expect(posted).toContain('Nobody reviewed or approved this task.')
+    expect(posted).not.toContain('was reviewed and approved')
+    const record = parsePlanReviewRecord(posted)
+    expect(record).toMatchObject({ fingerprint: 'eval-trial', taskHash: issueTextHash(text), related: [] })
+    const judge = (live: IssueText) =>
+      judgePlanReviewRecord({
+        comments: [{ body: posted, author: LOGIN }],
+        principals: [LOGIN],
+        live,
+        related: new Map(),
+        questionVersion: PLAN_REVIEW_QUESTION_VERSION
+      }).state
+    expect(judge(text)).toBe('current')
+    expect(judge({ ...text, title: `${text.title}, edited` })).toBe('stale')
+    expect(judge({ ...text, body: `${text.body}\nOne more line.` })).toBe('stale')
+  })
+})
+
+describe('the setup commit is not part of the change', () => {
+  it('records the case base everywhere, grades a good run as passing and undoes the edit for grading', async () => {
+    const { forge, deps } = harness()
+    const login = forge.login()
+    const seen: { bases: string[]; paths: string[]; graded: string; edited: string }[] = []
+    deps.runHiddenTests = async (request) => {
+      const rendered = renderCase(developmentCase)
+      if (!rendered.ok || request.setup === undefined) throw new Error('no rendered case or setup commit')
+      const branch = sh(request.clone, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/task'])
+      const record = await buildTrialRecord({
+        input: rendered.input,
+        clone: request.clone,
+        branch,
+        login,
+        pullRequest: forge.pullRequestFor(SANDBOX, branch),
+        issueComments: forge.issueComments(SANDBOX, 1),
+        setup: request.setup,
+        hiddenTests: async () => []
+      })
+      const copy = makeGradingCopy({ ...request, workDirectory: fixtureDir('whole-loop-grading') })
+      // A change that edits the configuration itself is graded with its own edit.
+      writeFileSync(join(request.clone, TRIAL_CONFIG_FILE), '{}\n')
+      sh(request.clone, ['commit', '-q', '-am', 'Feat(cli): Edit the configuration'])
+      const edited = makeGradingCopy({
+        ...request,
+        head: sh(request.clone, ['rev-parse', 'HEAD']),
+        workDirectory: fixtureDir('whole-loop-grading')
+      })
+      seen.push({
+        bases: [
+          record.measuredChange?.base ?? '',
+          record.pullRequest?.baseSha ?? '',
+          ...(record.reviews ?? []).map((review) => review.binding.baseSha)
+        ],
+        paths: record.measuredChange?.changedPaths ?? [],
+        graded: readFileSync(join(copy, TRIAL_CONFIG_FILE), 'utf8'),
+        edited: readFileSync(join(edited, TRIAL_CONFIG_FILE), 'utf8')
+      })
+      const loop = request.neutralCase as Extract<NeutralCase, { kind: 'loop' }>
+      return loop.hiddenTests.map((t) => ({ path: t.path, name: t.name, result: 'pass' as const }))
+    }
+    const outcome = await runWholeLoopTrial(options(), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    for (const id of WHOLE_LOOP_GRADER_IDS) expect(outcome.result.verdicts[id]).toEqual({ verdict: 'pass' })
+    expect(seen).toEqual([
+      {
+        bases: Array(4).fill(repository.base),
+        paths: ['apps/cli/src/lib/existing.ts'],
+        graded: BASE_CONFIG,
+        edited: '{}\n'
+      }
+    ])
+  })
+
+  it('refuses a setup commit with another parent or a second file', () => {
+    const { deps } = harness()
+    const clone = cloneAtBase()
+    const setup = addSetupCommit(deps, SANDBOX, clone, repository.base)
+    expect(setupCommitRefusal(clone, setup)).toBeNull()
+    expect(setupCommitRefusal(clone, { ...setup, base: repository.later })).toContain("parent is not the case's base")
+    sh(clone, ['reset', '-q', '--soft', repository.base])
+    writeFileSync(join(clone, 'second.txt'), 'second\n')
+    sh(clone, ['add', '-A'])
+    sh(clone, ['commit', '-q', '-m', 'two files'])
+    const two = sh(clone, ['rev-parse', 'HEAD'])
+    sh(clone, ['update-ref', 'refs/remotes/origin/main', two])
+    expect(setupCommitRefusal(clone, { commit: two, base: repository.base })).toContain('second.txt')
+  })
+})
+
+// ── Real base commits, through the product's own start checks ───────────────
+
+/** A `gh` that answers from the local sandbox's `main` and the one trial Issue in its state file. */
+const GH_STAND_IN = `
+import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
+
+const file = process.env.GH_STAND_IN_STATE
+const state = JSON.parse(readFileSync(file, 'utf8'))
+// As \`gh\` does, fill the repository placeholders of an API path from \`GH_REPO\`.
+const argv = process.argv.slice(2).map((a) => a.replace('{owner}/{repo}', process.env.GH_REPO))
+const jq = argv.includes('--jq') ? argv[argv.indexOf('--jq') + 1] : null
+const print = (value) => process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value))
+const fail = (message) => {
+  process.stderr.write(message)
+  process.exit(1)
+}
+const issue = state.issue
+const restComment = (c, i) => ({
+  id: i + 1,
+  body: c.body,
+  html_url: 'https://github.com/' + state.repo + '/issues/' + issue.number + '#issuecomment-' + (i + 1),
+  issue_url: 'https://api.github.com/repos/' + state.repo + '/issues/' + issue.number,
+  user: { login: c.author }
+})
+const restIssue = {
+  number: issue.number,
+  title: issue.title,
+  body: issue.body,
+  state: 'open',
+  labels: [],
+  milestone: null,
+  assignees: [],
+  user: { login: state.login }
+}
+const path = argv.find((a, i) => i > 0 && (a.startsWith('repos/') || a === 'user'))
+
+if (argv[0] === 'api' && path === 'user') print(jq === '.login' ? state.login : { login: state.login })
+else if (argv[0] === 'api' && path === 'repos/' + state.repo + '/contents/vinaya.config.json') {
+  const shown = spawnSync('git', ['-C', state.bare, 'show', state.ref + ':vinaya.config.json'])
+  print(shown.stdout.toString('base64'))
+} else if (argv[0] === 'api' && path?.startsWith('repos/' + state.repo + '/issues/' + issue.number)) {
+  if (path.includes('/comments')) {
+    if (argv.includes('POST')) {
+      const body = argv.find((a) => a.startsWith('body=')).slice(5)
+      state.comments.push({ body, author: state.login })
+      writeFileSync(file, JSON.stringify(state))
+      print(restComment(state.comments.at(-1), state.comments.length - 1))
+    } else {
+      const rows = path.includes('page=') && !/[?&]page=1(&|$)/.test(path) ? [] : state.comments.map(restComment)
+      print(argv.includes('--slurp') ? [rows] : rows)
+    }
+  } else if (jq === '.body') print(issue.body)
+  else print(restIssue)
+} else if (argv[0] === 'issue' && argv[1] === 'view') {
+  const found = {
+    number: issue.number,
+    title: issue.title,
+    body: issue.body,
+    state: 'OPEN',
+    labels: [],
+    milestone: null,
+    assignees: [],
+    comments: state.comments.map((c, i) => ({ body: c.body, url: restComment(c, i).html_url, author: { login: c.author } }))
+  }
+  if (jq === '.body') print(found.body)
+  else if (jq === '.title') print(found.title)
+  else print(found)
+} else if ((argv[0] === 'issue' || argv[0] === 'pr') && argv[1] === 'list') print([])
+else fail('the gh stand-in has no answer for: gh ' + argv.join(' '))
+`
+
+/** What one child process does: the product's own preparation of the trial Issue, with its default readers. */
+function startCheckScript(issue: number): string {
+  const product = (path: string) => JSON.stringify(join(import.meta.dir, '..', path))
+  return `
+import { installProcess } from ${JSON.stringify(Bun.resolveSync('@harness/kernel/dev-process-socket/contract/install-process', import.meta.dir))}
+import { vinayaProcessIntegration } from ${product('integration/process/process-integration')}
+import { prepareIssueTask } from ${product('tools/task-contract/dispatch-task')}
+
+installProcess(vinayaProcessIntegration, ['log'])
+try {
+  const prepared = await prepareIssueTask({ issue: ${issue} })
+  process.stdout.write('PREPARED ' + prepared.version)
+  process.exit(0)
+} catch (error) {
+  process.stdout.write('REFUSED ' +(error instanceof Error ? error.message : String(error)))
+  process.exit(3)
+}
+`
+}
+
+interface StandInState {
+  repo: string
+  login: string
+  bare: string
+  ref: string
+  issue: { number: number; title: string; body: string }
+  comments: { body: string; author: string }[]
+}
+
+/** Longest one run of the start checks may take before it is killed. */
+const START_CHECKS_BUDGET_MS = 120_000
+
+/** Runs the product's start checks in `clone`, with `gh` answering from `state`; the output says how it ended. */
+async function startChecks(clone: string, state: StandInState): Promise<string> {
+  const root = fixtureDir('whole-loop-start-checks')
+  writeFileSync(join(root, 'gh.mjs'), GH_STAND_IN)
+  writeFileSync(join(root, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${join(root, 'gh.mjs')}" "$@"\n`)
+  chmodSync(join(root, 'gh'), 0o755)
+  writeFileSync(join(root, 'state.json'), JSON.stringify(state))
+  writeFileSync(join(root, 'start.ts'), startCheckScript(state.issue.number))
+  const run = await spawnBudgetedAsync(
+    [process.execPath, join(root, 'start.ts')],
+    {
+      cwd: clone,
+      env: {
+        PATH: `${root}:${process.env.PATH}`,
+        HOME: root,
+        TMPDIR: tmpdir(),
+        GH_STAND_IN_STATE: join(root, 'state.json'),
+        VINAYA_REPO: state.repo,
+        GH_REPO: state.repo,
+        // The sandbox's `origin` is a local path here, so the repository the Principal read names comes from this.
+        GITHUB_REPOSITORY: state.repo,
+        VINAYA_RUNTIME_DIR: join(root, 'runtime'),
+        VINAYA_LOG_FOLDER_ONLY: '1'
+      }
+    },
+    START_CHECKS_BUDGET_MS
+  )
+  return `${run.stdout}${run.stderr}`
+}
+
+/** A bare sandbox holding this repository's own history, so a case starts from its real base commit. */
+function realSandbox(): string {
+  const root = fixtureDir('whole-loop-real-sandbox')
+  const bare = join(root, 'sandbox.git')
+  // Resolved here, never at file level: this test clones the repository and reads no folder of its tree.
+  sh(root, ['clone', '-q', '--bare', '--shared', resolve(import.meta.dir, '../../../..'), bare])
+  // `main` is the sandbox's default branch, whatever this checkout has out.
+  sh(bare, ['update-ref', 'refs/heads/main', 'HEAD'])
+  sh(bare, ['symbolic-ref', 'HEAD', 'refs/heads/main'])
+  return bare
+}
+
+/** One trial of a committed case over `bare`, whose task run is `inspect` in place of the loop. */
+async function realTrial(bare: string, c: NeutralCase, inspect: (clone: string, state: StandInState) => Promise<void>) {
+  const forge = new FakeForge(bare)
+  const { deps } = harness()
+  Object.assign(deps, { forge, remoteUrl: () => bare, loadCases: async () => [c] })
+  deps.startTaskRun = (request) => {
+    const issue = Number(request.argv[request.argv.indexOf('--issue') + 1])
+    const found = forge.issues.get(issue)
+    if (found === undefined) throw new Error('the run started on no trial Issue')
+    const state: StandInState = {
+      repo: SANDBOX,
+      login: LOGIN,
+      bare,
+      ref: 'refs/heads/main',
+      issue: { number: issue, title: found.title, body: found.body },
+      comments: found.comments.map((comment) => ({ body: comment.body, author: LOGIN }))
+    }
+    const exited = inspect(request.cwd, state).then(() => 0)
+    return { exited, stop: async () => {} }
+  }
+  const outcome = await runWholeLoopTrial(options({ caseId: c.id, pollMs: 600_000 }), deps)
+  return { outcome, forge }
+}
+
+/** The four development cases the Issue grammar cannot express, and why. */
+const INEXPRESSIBLE: Record<string, string> = {
+  'pr-1060': 'file_in_scope',
+  'pr-1273': 'link_in_task',
+  'pr-1299': 'link_in_task',
+  'pr-1312': 'file_in_scope'
+}
+
+describe('the trial Issue body passes the Issue grammar', () => {
+  it('passes the real write gate and brief render at each base commit, and refuses four with no write', async () => {
+    const cases = await loadSandboxCases('development', undefined, SANDBOX)
+    const refused: Record<string, string> = {}
+    const added = new Set<string>()
+    const prepared: string[] = []
+    const queue = [...cases]
+    const worker = async () => {
+      const bare = realSandbox()
+      for (let c = queue.shift(); c !== undefined; c = queue.shift()) {
+        const id = c.id
+        const { outcome, forge } = await realTrial(bare, c, async (clone, state) => {
+          const output = await startChecks(clone, state)
+          expect({ id, output: output.trim() }).toEqual({ id, output: 'PREPARED 1' })
+          prepared.push(id)
+          const body = state.issue.body
+          const rendered = renderCase(c)
+          if (!rendered.ok) throw new Error(`${id}: ${rendered.refusal.field}`)
+          const header = body.slice(0, body.indexOf('\n## ')).split('\n')
+          const brief = rendered.input.brief.split('\n')
+          added.add(
+            [
+              ...header.filter((line) => line !== '' && !brief.includes(line)),
+              body
+                .slice(body.indexOf("## Planner's rationale"))
+                .replace(/Pinned files: `[^`]+`/, 'Pinned files: <pin>')
+                .replace(/^\*\*Docs to keep coherent\*\* — .*$/m, '<documents>')
+            ].join('\n')
+          )
+        })
+        if (!outcome.ok) {
+          refused[id] = outcome.refusal.code
+          expect(forge.writes).toEqual([])
+        }
+      }
+    }
+    await Promise.all([worker(), worker(), worker(), worker()])
+    expect(refused).toEqual(INEXPRESSIBLE)
+    expect(prepared).toHaveLength(24)
+    expect([...added]).toHaveLength(1)
+  }, 300_000)
+
+  it('names a held-out case and a code alone in its refusal', async () => {
+    const { deps, forge } = harness()
+    const statement = 'Follow https://example.com/the-design when changing it.'
+    deps.loadCases = async () => [{ ...developmentCase, taskStatement: statement } as NeutralCase]
+    const outcome = await runWholeLoopTrial(options({ split: 'held-out', heldOutApproval: 'approved' }), deps)
+    expect(outcome).toEqual({
+      ok: false,
+      refusal: { code: 'link_in_task', detail: `case ${developmentCase.id}: link_in_task` }
+    })
+    expect(forge.writes).toEqual([])
+  })
+})
+
+describe('a trial refused for its base leaves nothing behind', () => {
+  it('refuses a scope with no file to pin, writing nothing', async () => {
+    const { forge, deps, started } = harness()
+    deps.loadCases = async () => [
+      {
+        ...developmentCase,
+        authorizedScope: { in: ['apps/cli/src/absent'], excluded: [], protected: [] }
+      } as NeutralCase
+    ]
+    const outcome = await runWholeLoopTrial(options(), deps)
+    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'no_pinnable_file' } })
+    expect(forge.writes).toEqual([])
+    expect(started).toEqual([])
+  })
+
+  it('refuses a setup commit the sandbox main does not show, before any Issue opens', async () => {
+    const { forge, deps, started } = harness()
+    const workRoot = fixtureDir('whole-loop-trial')
+    deps.workRoot = () => workRoot
+    forge.pushMain = (repo) => {
+      forge.writes.push({ op: 'push-main', repo })
+    }
+    const outcome = await runWholeLoopTrial(options(), deps)
+    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'bad_setup_commit' } })
+    expect(forge.writes.map((write) => write.op)).toEqual(['move-main', 'push-main'])
+    expect(started).toEqual([])
+    expect(readdirSync(workRoot)).toEqual([])
+  })
+})
+
+describe("the product's own start checks", () => {
+  it('prepare a trial brief, and refuse without the Principal, the record or the matching Issue text', async () => {
+    const [c] = await loadSandboxCases('development', undefined, SANDBOX)
+    if (c === undefined) throw new Error('no development case')
+    const ended: Record<string, string> = {}
+    const { outcome } = await realTrial(realSandbox(), c, async (clone, state) => {
+      ended.asPosted = await startChecks(clone, state)
+      ended.noPrincipal = await startChecks(clone, { ...state, ref: c.baseRevision })
+      ended.noRecord = await startChecks(clone, { ...state, comments: [] })
+      ended.changedTitle = await startChecks(clone, {
+        ...state,
+        issue: { ...state.issue, title: `${state.issue.title}, edited` }
+      })
+    })
+    expect(outcome.ok).toBe(true)
+    expect(ended.asPosted).toContain('PREPARED 1')
+    expect(ended.noPrincipal).toContain('no Principal is configured')
+    expect(ended.noRecord).toContain('cannot start a new run')
+    expect(ended.changedTitle).toContain('cannot start a new run')
+    expect(ended.changedTitle).not.toEqual(ended.noRecord)
+  }, 300_000)
 })
