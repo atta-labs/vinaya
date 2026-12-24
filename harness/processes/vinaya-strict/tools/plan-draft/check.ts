@@ -39,6 +39,7 @@ import { classifyEdge, parseRationaleDeps } from '@harness/workflow/tools/task-c
 import {
   checkFileCollisions,
   checkPremisesHold,
+  isVibeSingleIssue,
   objectivesWithoutDataSources,
   parseIssuePremises
 } from '@harness/workflow/tools/task-contract/issue-validation'
@@ -258,10 +259,12 @@ function deferredFindings(draft: PlanDraft, edges: readonly DraftEdges[]): Check
 /**
  * A draft task with no Issue number is a new task: its Data sources field must
  * be written, with an entry for every objective. A task that already has an
- * Issue number is published work and is not asked for it.
+ * Issue number is published work and is not asked for it. A light vibe record
+ * (by the labels the published Issue would carry: vibe, no tranche) carries
+ * only the Boundary as rationale and is not asked for it either.
  */
-function dataSourcesFindings(task: DraftTask): CheckError[] {
-  if (task.issue !== null) return []
+function dataSourcesFindings(task: DraftTask, labels: string[]): CheckError[] {
+  if (task.issue !== null || isVibeSingleIssue(labels)) return []
   const { fieldPresent, missing } = objectivesWithoutDataSources(task.body)
   if (!fieldPresent) {
     return [
@@ -474,7 +477,7 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
         const found = collected.ok ? collected.value.errors : collected.errors
         tasks.push({
           task: task.number,
-          findings: [...found.filter((e) => !isDeferredToTask(e)), ...dataSourcesFindings(task)]
+          findings: [...found.filter((e) => !isDeferredToTask(e)), ...dataSourcesFindings(task, issue.labels)]
         })
       }
       const cross = [
