@@ -1,6 +1,18 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { connect } from '@attalabs/vinaya-log-sdk/writer'
 import { dirname, join, resolve } from 'node:path'
@@ -23,7 +35,12 @@ import {
   makeGradingCopy,
   postEvalTrialRecord,
   setupCommitRefusal,
+  disableSandboxWorkflow,
+  setSandboxActions,
+  TRIAL_ACTION_FILE,
+  TRIAL_CHECK_NAME,
   TRIAL_CONFIG_FILE,
+  TRIAL_WORKFLOW_FILE,
   writeSetupCommit,
   cloneIsolation,
   type ForgeComment,
@@ -70,6 +87,9 @@ function sh(cwd: string, args: string[]): string {
   return run.stdout.trim()
 }
 
+const OLD_WORKFLOW = '.github/workflows/old.yml'
+const SETUP_FILES = [TRIAL_ACTION_FILE, TRIAL_WORKFLOW_FILE, TRIAL_CONFIG_FILE]
+
 /** A repository with two commits on `main`: the base a case starts from, and a later one. */
 function sandboxRepository(): { bare: string; base: string; later: string } {
   const root = fixtureDir('whole-loop-sandbox')
@@ -78,6 +98,8 @@ function sandboxRepository(): { bare: string; base: string; later: string } {
   sh(root, ['init', '-q', '-b', 'main', source])
   writeFileSync(join(source, 'apps/cli/src/lib/existing.ts'), 'export const one = 1\n')
   writeFileSync(join(source, TRIAL_CONFIG_FILE), BASE_CONFIG)
+  mkdirSync(join(source, '.github/workflows'), { recursive: true })
+  writeFileSync(join(source, OLD_WORKFLOW), 'on: push\njobs: {}\n')
   sh(source, ['add', '-A'])
   sh(source, ['commit', '-q', '-m', 'base'])
   const base = sh(source, ['rev-parse', 'HEAD'])
@@ -110,6 +132,38 @@ class FakeForge implements WholeLoopForge {
   issues = new Map<number, { title: string; body: string; comments: ForgeComment[]; state: string }>()
   pullRequests: FakePullRequest[] = []
   private next = 1
+  actions = true
+  disabled = new Set<string>()
+  /** Workflows GitHub keeps active whatever is asked, and ones its list never shows. */
+  stuck = new Set<string>()
+  unlisted = new Set<string>()
+
+  /** Every write in order, without the repository. */
+  get ops() {
+    return this.writes.map((w) => w.op)
+  }
+  actionsEnabled() {
+    return this.actions
+  }
+  setActionsEnabled(repo: string, enabled: boolean) {
+    this.write(enabled ? 'actions-on' : 'actions-off', repo)
+    this.actions = enabled
+  }
+  workflows() {
+    return sh(this.bare, ['ls-tree', '--name-only', 'refs/heads/main', '.github/workflows/'])
+      .split('\n')
+      .filter((path) => path !== '' && !this.unlisted.has(path))
+      .map((path, index) => ({
+        id: index + 1,
+        path,
+        state: this.disabled.has(path) ? 'disabled_manually' : 'active'
+      }))
+  }
+  disableWorkflow(repo: string, id: number) {
+    this.write('disable-workflow', repo)
+    const path = this.workflows().find((w) => w.id === id)?.path
+    if (path !== undefined && !this.stuck.has(path)) this.disabled.add(path)
+  }
 
   constructor(readonly bare: string) {}
 
@@ -496,6 +550,9 @@ describe('nothing a trial does writes to atta-labs/vinaya', () => {
       expect(forge.writes.filter((w) => w.repo !== SANDBOX)).toEqual([])
       expect(new Set(forge.writes.map((w) => w.op))).toEqual(
         new Set([
+          'actions-off',
+          'actions-on',
+          'disable-workflow',
           'move-main',
           'push-main',
           'create-issue',
@@ -531,12 +588,12 @@ describe('the runner refuses to start, writing nothing', () => {
       'sandbox_public'
     ],
     [
-      'a login that cannot write to the sandbox',
+      'a login without admin rights on the sandbox',
       (forge) => {
-        forge.permission = 'READ'
+        forge.permission = 'WRITE'
         return {}
       },
-      'no_write_login'
+      'no_admin_login'
     ],
     [
       'an open Issue from an earlier trial',
@@ -628,7 +685,7 @@ describe("the trial clone holds only the base commit's history", () => {
     const outcome = await runWholeLoopTrial(options(), deps)
     expect(outcome).toMatchObject({ ok: false, refusal: { code: 'clone_not_isolated' } })
     // The clone is made after `main` moves, so the move is the one write; no Issue, pull request or run follows.
-    expect(forge.writes).toEqual([{ op: 'move-main', repo: SANDBOX }])
+    expect(forge.ops).toEqual(['actions-off', 'move-main', 'actions-off'])
     expect(started).toEqual([])
   })
 })
@@ -773,18 +830,25 @@ describe('loaded cases target the sandbox', () => {
     expect(productionWholeLoopPorts().freezeRecordSandbox()).toBe('atta-labs/vinaya-whole-loop-sandbox'))
 })
 
-describe('one setup commit names the Principal', () => {
-  it('puts one commit on main above the base, changing the configuration alone', async () => {
+interface TrialWorkflow {
+  on: Record<string, { types: string[] }>
+  permissions: Record<string, string>
+  jobs: Record<string, { name: string; 'timeout-minutes': number; steps: { uses?: string; run?: string }[] }>
+}
+
+describe('one setup commit names the Principal and adds the trial check', () => {
+  it('the setup commit adds the trial check', async () => {
     const { deps } = harness()
-    let seen: { parents: string; changed: string; config: unknown; main: string } | undefined
+    let seen: { parents: string; changed: string[]; config: unknown; main: string; files: string[] } | undefined
     const start = deps.startTaskRun
     deps.startTaskRun = (request) => {
       const main = sh(repository.bare, ['rev-parse', 'refs/heads/main'])
       seen = {
         main,
         parents: sh(repository.bare, ['rev-list', '--parents', '-n', '1', main]),
-        changed: sh(repository.bare, ['diff', '--name-only', repository.base, main]),
-        config: JSON.parse(sh(repository.bare, ['show', `${main}:${TRIAL_CONFIG_FILE}`]))
+        changed: sh(repository.bare, ['diff', '--name-only', repository.base, main]).split('\n'),
+        config: JSON.parse(sh(repository.bare, ['show', `${main}:${TRIAL_CONFIG_FILE}`])),
+        files: [TRIAL_WORKFLOW_FILE, TRIAL_ACTION_FILE].map((f) => sh(repository.bare, ['show', `${main}:${f}`]))
       }
       return start(request)
     }
@@ -792,8 +856,105 @@ describe('one setup commit names the Principal', () => {
     if (!outcome.ok) throw new Error(outcome.refusal.detail)
     expect(seen?.main).toBe(outcome.result.setupCommit)
     expect(seen?.parents).toBe(`${outcome.result.setupCommit} ${repository.base}`)
-    expect(seen?.changed).toBe(TRIAL_CONFIG_FILE)
+    expect(seen?.changed).toEqual(SETUP_FILES)
     expect(seen?.config).toEqual({ runner: 'vinaya-engine', logs: { keepDays: 3 }, principals: [LOGIN] })
+
+    const [workflowText = '', actionText = ''] = seen?.files ?? []
+    expect(workflowText.startsWith('#')).toBe(true)
+    expect(actionText.startsWith('#')).toBe(true)
+    expect(`${workflowText}${actionText}`).not.toContain('secrets.')
+    const workflow = Bun.YAML.parse(workflowText) as TrialWorkflow
+    expect(workflow.on).toEqual({ pull_request: { types: ['opened', 'synchronize', 'reopened'] } })
+    expect(workflow.permissions).toEqual({ contents: 'read' })
+    const jobs = Object.values(workflow.jobs)
+    expect(jobs.map((job) => [job.name, job['timeout-minutes']])).toEqual([[TRIAL_CHECK_NAME, 20]])
+    expect(jobs[0]?.steps).toEqual([{ uses: 'actions/checkout@v4' }, { uses: './.github/actions/whole-loop-trial' }])
+    const action = Bun.YAML.parse(actionText) as { runs: { steps: { run?: string }[] } }
+    expect(action.runs.steps.flatMap((step) => (step.run === undefined ? [] : [step.run]))).toEqual([
+      'bun install --frozen-lockfile',
+      'bun run --cwd apps/cli build',
+      'bunx biome check .',
+      'bunx turbo typecheck'
+    ])
+  })
+})
+
+describe('only the trial check can run', () => {
+  /** A clock the runner's waits move, so a minute of polling takes no time. */
+  function fakeClock(deps: WholeLoopPorts) {
+    let now = 0
+    deps.now = () => now
+    deps.sleep = async (ms) => {
+      now += ms
+    }
+  }
+
+  it('only the trial check can run: off, move, push, on, disable, Issue, and off at the end', async () => {
+    const { forge, deps } = harness()
+    expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+    const order = ['actions-off', 'move-main', 'push-main', 'actions-on', 'disable-workflow', 'create-issue']
+    expect(forge.ops.slice(0, order.length)).toEqual(order)
+    expect(forge.ops.at(-1)).toBe('actions-off')
+    expect(forge.actions).toBe(false)
+    expect([...forge.disabled]).toEqual([OLD_WORKFLOW])
+  })
+
+  it('only the trial check can run, and Actions is off after a task run that throws', async () => {
+    const { forge, deps } = harness()
+    deps.startTaskRun = () => {
+      throw new Error('the task run broke')
+    }
+    await expect(runWholeLoopTrial(options(), deps)).rejects.toThrow('the task run broke')
+    expect(forge.ops.slice(-2)).toEqual(['close-issue', 'actions-off'])
+    expect(forge.actions).toBe(false)
+  })
+
+  for (const [name, arrange] of [
+    ['a workflow that stays active', (forge: FakeForge) => forge.stuck.add(OLD_WORKFLOW)],
+    ['a base workflow missing from the list', (forge: FakeForge) => forge.unlisted.add(OLD_WORKFLOW)]
+  ] as const) {
+    it(`only the trial check can run: ${name} is refused with no Issue opened and Actions off`, async () => {
+      const { forge, deps, started } = harness()
+      fakeClock(deps)
+      arrange(forge)
+      const outcome = await runWholeLoopTrial(options(), deps)
+      expect(outcome).toMatchObject({ ok: false, refusal: { code: 'actions_unsafe' } })
+      expect(forge.ops).not.toContain('create-issue')
+      expect(forge.ops.at(-1)).toBe('actions-off')
+      expect(forge.actions).toBe(false)
+      expect(started).toEqual([])
+    })
+  }
+})
+
+describe('Actions settings are written only to the named sandbox', () => {
+  const settingsWrites = (deps: WholeLoopPorts, repo: string) => [
+    () => setSandboxActions(deps, repo, true),
+    () => setSandboxActions(deps, repo, false),
+    () => disableSandboxWorkflow(deps, repo, 1)
+  ]
+
+  it('Actions settings are written only to the named sandbox, never to another repository', () => {
+    const targets: [string, string, string][] = [
+      ['atta-labs/vinaya', 'PRIVATE', 'never writes to'],
+      ['example-owner/another-private', 'PRIVATE', 'not the sandbox'],
+      ['example-owner/another-public', 'PUBLIC', 'not the sandbox'],
+      [SANDBOX, 'PUBLIC', 'not a private repository']
+    ]
+    for (const [repo, visibility, message] of targets) {
+      const { forge, deps } = harness()
+      forge.visibility = visibility
+      for (const write of settingsWrites(deps, repo)) expect(write).toThrow(message)
+      expect(forge.writes).toEqual([])
+    }
+  })
+
+  it('Actions settings are written only to the named sandbox by an admin, never with write rights alone', async () => {
+    const { forge, deps } = harness()
+    forge.permission = 'WRITE'
+    for (const write of settingsWrites(deps, SANDBOX)) expect(write).toThrow('not admin')
+    expect(await runWholeLoopTrial(options(), deps)).toMatchObject({ ok: false, refusal: { code: 'no_admin_login' } })
+    expect(forge.writes).toEqual([])
   })
 })
 
@@ -854,7 +1015,22 @@ describe('the eval-trial record', () => {
 })
 
 describe('the setup commit is not part of the change', () => {
-  it('records the case base everywhere, grades a good run as passing and undoes the edit for grading', async () => {
+  it('the setup commit is not part of the change: its files are absent from the changed paths and the grading copy', async () => {
+    const { deps } = harness()
+    let seen: { paths: string[]; held: boolean[] } | undefined
+    deps.runHiddenTests = async (request) => {
+      const copy = makeGradingCopy({ ...request, workDirectory: fixtureDir('whole-loop-grading') })
+      seen = {
+        paths: sh(request.clone, ['diff', '--name-only', request.setup?.commit ?? '', request.head]).split('\n'),
+        held: [TRIAL_WORKFLOW_FILE, TRIAL_ACTION_FILE, OLD_WORKFLOW].map((f) => existsSync(join(copy, f)))
+      }
+      return []
+    }
+    expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+    expect(seen).toEqual({ paths: ['apps/cli/src/lib/existing.ts'], held: [false, false, true] })
+  })
+
+  it('the setup commit is not part of the change: records the case base everywhere, grades a good run as passing and undoes the edit for grading', async () => {
     const { forge, deps } = harness()
     const login = forge.login()
     const seen: { bases: string[]; paths: string[]; graded: string; edited: string }[] = []
@@ -907,7 +1083,7 @@ describe('the setup commit is not part of the change', () => {
     ])
   })
 
-  it('refuses a setup commit with another parent or a second file', () => {
+  it('the setup commit is not part of the change: another parent or one more file is refused', () => {
     const { deps } = harness()
     const clone = cloneAtBase()
     const setup = addSetupCommit(deps, SANDBOX, clone, repository.base)
@@ -1180,7 +1356,7 @@ describe('a trial refused for its base leaves nothing behind', () => {
     }
     const outcome = await runWholeLoopTrial(options(), deps)
     expect(outcome).toMatchObject({ ok: false, refusal: { code: 'bad_setup_commit' } })
-    expect(forge.writes.map((write) => write.op)).toEqual(['move-main', 'push-main'])
+    expect(forge.ops).toEqual(['actions-off', 'move-main', 'push-main', 'actions-off'])
     expect(started).toEqual([])
     expect(readdirSync(workRoot)).toEqual([])
   })
@@ -1266,7 +1442,9 @@ const network = {
     run(['config', 'core.hooksPath', '.githooks'])
     return { ready: true, output: 'ready' }
   },
-  push: ({ branch, commit }) => run(['push', '--quiet', '--no-verify', 'origin', commit + ':refs/heads/' + branch])
+  push: ({ branch, commit }) => run(['push', '--quiet', '--no-verify', 'origin', commit + ':refs/heads/' + branch]),
+  openPullRequest: () => 'a pull request',
+  ciConclusion: () => 'green'
 }
 await runStartChild(process.argv[2], startSteps(network).filter((step) => step.name !== ${JSON.stringify(skipped)}))
 process.exit(0)
@@ -1343,7 +1521,7 @@ async function localStartRun(skipped: StartStepName | null) {
 }
 
 /** The product's step list with every local step replaced, the two network steps kept over a fake network. */
-function fakeStartRun(failing: StartStepName | null) {
+function fakeStartRun(failing: StartStepName | null, conclusion: 'green' | 'red' | 'pending' = 'green') {
   const harnessed = harness()
   const { deps } = harnessed
   const workRoot = fixtureDir('whole-loop-trial')
@@ -1363,10 +1541,20 @@ function fakeStartRun(failing: StartStepName | null) {
       pushed = commit
       fail('push')
       sh(repository.bare, ['update-ref', `refs/heads/${branch}`, commit])
+    },
+    openPullRequest: ({ branch }) => {
+      calls.push('pull-request')
+      fail('pull-request')
+      return `pull request ${harnessed.forge.openPullRequest(SANDBOX, branch, pushed ?? '', 'No agent.').number}`
+    },
+    ciConclusion: () => {
+      calls.push('check')
+      fail('check')
+      return conclusion
     }
   }
   const steps: StartStep[] = startSteps(network).map((step) =>
-    step.name === 'readiness' || step.name === 'push'
+    ['readiness', 'push', 'pull-request', 'check'].includes(step.name)
       ? step
       : {
           name: step.name,
@@ -1423,7 +1611,7 @@ describe('a start-only run', () => {
     const { deps, calls, started, pushed } = fakeStartRun(null)
     const outcome = await runWholeLoopStartOnly(startOptions(), deps)
     expect(outcome).toMatchObject({ ok: true, passed: true })
-    expect(calls).toEqual(['brief', 'readiness', 'worktree', 'install', 'edit', 'build', 'commit', 'push'])
+    expect(calls).toEqual([...START_STEP_NAMES])
     expect(pushed()).toBe(repository.base)
     expect(started).toEqual([])
   })
@@ -1440,6 +1628,21 @@ describe('a start-only run', () => {
       expect(forge.issues.get(outcome.issue)?.state).toBe('CLOSED')
       expect(readdirSync(workRoot)).toEqual([])
       expect(started).toEqual([])
+    }
+  })
+
+  it('a start-only run waits for the trial check, and closes what it opened however it reads', async () => {
+    for (const conclusion of ['green', 'red', 'pending'] as const) {
+      const { deps, forge } = fakeStartRun(null, conclusion)
+      const outcome = await runWholeLoopStartOnly(startOptions(), deps)
+      if (!outcome.ok) throw new Error(outcome.refusal.detail)
+      expect(outcome.passed).toBe(conclusion === 'green')
+      const last = outcome.steps.at(-1)
+      expect(last).toMatchObject({ step: 'check', passed: conclusion === 'green' })
+      expect(last?.message).toContain(conclusion === 'pending' ? 'unfinished' : conclusion)
+      expect(forge.pullRequests.map((pr) => pr.state)).toEqual(['CLOSED'])
+      expect(forge.issues.get(outcome.issue)?.state).toBe('CLOSED')
+      expect(forge.actions).toBe(false)
     }
   })
 
@@ -1469,4 +1672,117 @@ describe('a start-only run', () => {
     expect(await wholeLoopCommand([...argv, '--result', resultPath], deps)).toBe(2)
     expect(existsSync(resultPath)).toBe(false)
   })
+})
+
+// ── The setup commit against real base commits' own tests ───────────────────
+
+const REPOSITORY_ROOT = resolve(import.meta.dir, '../../../..')
+/** Longest one run of a base commit's tests or lint may take. */
+const BASE_TESTS_BUDGET_MS = 120_000
+const BASE_TEST_NAMES = ['log-entry-paths', 'ci-shards', 'own-workflow', 'no-log-forge-writes']
+
+/** Whether an installed entry is one of this repository's own packages. */
+function isWorkspaceLink(path: string): boolean {
+  if (!lstatSync(path).isSymbolicLink()) return false
+  const target = realpathSync(path)
+  return target.startsWith(`${realpathSync(REPOSITORY_ROOT)}/`) && !target.includes('/node_modules/')
+}
+
+/**
+ * A `node_modules` of links for a checkout of an old base: third-party packages
+ * are this repository's installed ones, and each workspace package is the
+ * checkout's own folder under the name its `package.json` gives.
+ */
+function linkDependencies(checkout: string): void {
+  const installed = join(REPOSITORY_ROOT, 'node_modules')
+  const linked = join(checkout, 'node_modules')
+  mkdirSync(linked, { recursive: true })
+  for (const entry of readdirSync(installed)) {
+    const names = entry.startsWith('@') ? readdirSync(join(installed, entry)).map((n) => `${entry}/${n}`) : [entry]
+    for (const name of names) {
+      if (isWorkspaceLink(join(installed, name))) continue
+      mkdirSync(dirname(join(linked, name)), { recursive: true })
+      symlinkSync(join(installed, name), join(linked, name))
+    }
+  }
+  for (const group of ['apps', 'packages']) {
+    for (const folder of readdirSync(join(checkout, group))) {
+      const manifest = join(checkout, group, folder, 'package.json')
+      if (!existsSync(manifest)) continue
+      const { name } = JSON.parse(readFileSync(manifest, 'utf8')) as { name: string }
+      mkdirSync(dirname(join(linked, name)), { recursive: true })
+      rmSync(join(linked, name), { force: true, recursive: true })
+      symlinkSync(join(checkout, group, folder), join(linked, name))
+    }
+  }
+}
+
+async function runInCheckout(cwd: string, argv: string[]): Promise<{ status: number | null; output: string }> {
+  const run = await spawnBudgetedAsync(
+    argv,
+    { cwd, env: { PATH: process.env.PATH ?? '', HOME: cwd, TMPDIR: tmpdir() } },
+    BASE_TESTS_BUDGET_MS
+  )
+  return { status: run.status, output: `${run.stdout}${run.stderr}` }
+}
+
+describe('the setup commit keeps the base lint and workflow tests green', () => {
+  it('the setup commit keeps the base lint and workflow tests green on the oldest and newest development base', async () => {
+    const bare = realSandbox()
+    const cases = await loadSandboxCases('development', undefined, SANDBOX)
+    const dated = cases.map((c) => {
+      const found = spawnSync('git', ['-C', bare, 'show', '-s', '--format=%ct', `${c.baseRevision}^{commit}`], {
+        encoding: 'utf8'
+      })
+      if (found.status !== 0) throw new Error(`the base commit ${c.baseRevision} of ${c.id} is missing`)
+      return { base: c.baseRevision, at: Number(found.stdout.trim()) }
+    })
+    dated.sort((a, b) => a.at - b.at)
+    const oldest = (dated[0] as { base: string }).base
+    const newest = (dated.at(-1) as { base: string }).base
+
+    for (const base of [oldest, newest]) {
+      sh(bare, ['update-ref', 'refs/heads/main', base])
+      const root = fixtureDir('whole-loop-base-tests')
+      const clone = join(root, 'clone')
+      sh(root, ['clone', '-q', '--single-branch', '--branch', 'main', '--no-tags', `file://${bare}`, clone])
+      const { deps } = harness()
+      deps.forge = new FakeForge(bare)
+      const setup = addSetupCommit(deps, SANDBOX, clone, base)
+      expect(sh(clone, ['diff', '--name-only', base, setup.commit, '--', '.github/workflows'])).toBe(
+        TRIAL_WORKFLOW_FILE
+      )
+      linkDependencies(clone)
+
+      const lint = await runInCheckout(clone, [
+        process.execPath,
+        join(REPOSITORY_ROOT, 'node_modules/@biomejs/biome/bin/biome'),
+        'check',
+        '--no-errors-on-unmatched',
+        ...SETUP_FILES
+      ])
+      expect({ base, ...lint }).toMatchObject({ status: 0 })
+
+      const tests = sh(clone, ['ls-files', 'apps/cli/tests'])
+        .split('\n')
+        .filter((file) => BASE_TEST_NAMES.some((name) => file.endsWith(`/${name}.test.ts`)))
+        .map((file) => `./${file.slice('apps/cli/'.length)}`)
+      expect(tests.length).toBeGreaterThanOrEqual(3)
+      const run = () => runInCheckout(join(clone, 'apps/cli'), [process.execPath, 'test', '--timeout=60000', ...tests])
+      const ran = await run()
+      expect({ base, ...ran }).toMatchObject({ status: 0 })
+
+      if (base === newest) {
+        // The commands moved into the workflow file: the base's own inventory of workflow commands refuses them.
+        const workflow = readFileSync(join(clone, TRIAL_WORKFLOW_FILE), 'utf8')
+        writeFileSync(
+          join(clone, TRIAL_WORKFLOW_FILE),
+          `${workflow}      - name: Lint\n        run: bunx biome check .\n`
+        )
+        const moved = await run()
+        expect(moved.status).not.toBe(0)
+        expect(moved.output).toContain('unlisted entry path: workflow:whole-loop-trial.yml')
+      }
+    }
+  }, 300_000)
 })

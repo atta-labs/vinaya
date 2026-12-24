@@ -16,7 +16,10 @@
  *     the clone holds the base commit's history and nothing else; a clone
  *     holding any other ref or commit is refused before the Issue opens. One
  *     setup commit on top of the base commit then names the forge login as the
- *     only Principal and removes the Log destination, and is pushed to `main`.
+ *     only Principal, removes the Log destination and adds the trial's own
+ *     pull request check, and is pushed to `main`. GitHub Actions is off from
+ *     before `main` moves until that push, then on with every other workflow
+ *     disabled, and off again when the trial ends.
  *     The Issue carries an eval-trial review record. Once it opens, the clone also fetches the trial's own task branch, by name,
  *     so the loop can push it and set it as an upstream. The
  *     trial's Issue is the renderer's brief plus the fields the Issue grammar
@@ -41,7 +44,8 @@
  * in the loop's order up to the task branch's first push in flow `v2`: freeze
  * the brief, check readiness, make the worktree, install its dependencies,
  * append one placeholder line to the pinned file, build a missing command
- * line, commit and push. It starts no agent, grades nothing and writes no
+ * line, commit and push, then open a pull request and wait for the trial's
+ * check to read green. It starts no agent, grades nothing and writes no
  * result.
  *
  * Every forge and process step is a port (`WholeLoopPorts`), so the whole
@@ -136,8 +140,11 @@ export const WHOLE_LOOP_GRADERS = WHOLE_LOOP_GRADER_IDS.map((id) => {
   return grader
 })
 
-/** The forge permissions that can open Issues, push branches and move `main`. */
-const WRITE_PERMISSIONS = new Set(['ADMIN', 'MAINTAIN', 'WRITE'])
+/** The one forge permission that can change a repository's Actions settings, which every trial does. */
+const ADMIN_PERMISSION = 'ADMIN'
+/** Longest the list of workflows may lag behind Actions being switched on, and how often it is read again. */
+const WORKFLOW_LIST_WAIT_MS = 60_000
+const WORKFLOW_LIST_POLL_MS = 5_000
 /** Pauses the driver lifts on its own after a bounded backoff; every other pause waits on a ruling. */
 const SELF_RESUMING_PAUSES = new Set(['infrastructure', 'stale_driver'])
 const PAUSE_MARKER = new RegExp(`<!--\\s*${COMMENT_MARKER_PREFIX_PATTERN}:loop:paused:([a-z_]+)\\s*-->`, 'i')
@@ -149,8 +156,62 @@ const DEVELOPER_ROUND_MARKER = new RegExp(
 const PASSING_CHECK_STATES = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 const PENDING_CHECK_STATES = new Set(['', 'PENDING', 'EXPECTED', 'QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED'])
 
-/** The file the setup commit changes, and the only one. */
+/** The configuration the setup commit edits. */
 export const TRIAL_CONFIG_FILE = 'vinaya.config.json'
+/** The trial's own check: one pull request workflow and the local action holding its commands. */
+export const TRIAL_WORKFLOW_FILE = '.github/workflows/whole-loop-trial.yml'
+export const TRIAL_ACTION_FILE = '.github/actions/whole-loop-trial/action.yml'
+const TRIAL_CHECK_FILES = [TRIAL_ACTION_FILE, TRIAL_WORKFLOW_FILE] as const
+/** Every file the setup commit changes, and no other. */
+const SETUP_FILES: readonly string[] = [...TRIAL_CHECK_FILES, TRIAL_CONFIG_FILE].sort()
+export const TRIAL_CHECK_NAME = 'Whole-loop trial: build, lint, typecheck'
+
+const TRIAL_FILE_COMMENT = [
+  '# Added by a Vinaya whole-loop eval trial to its disposable sandbox repository.',
+  "# It is the trial's own check, not the project's CI, and it runs no tests."
+]
+
+/** The workflow holds no command of its own: older base commits test every command a workflow file runs. */
+const TRIAL_WORKFLOW = [
+  ...TRIAL_FILE_COMMENT,
+  'name: Whole-loop trial',
+  'on:',
+  '  pull_request:',
+  '    types: [opened, synchronize, reopened]',
+  'permissions:',
+  '  contents: read',
+  'concurrency:',
+  `  group: ${'whole-loop-trial-$'}{{ github.event.pull_request.number }}`,
+  '  cancel-in-progress: true',
+  'jobs:',
+  '  trial-check:',
+  `    name: '${TRIAL_CHECK_NAME}'`,
+  '    runs-on: ubuntu-latest',
+  '    timeout-minutes: 20',
+  '    steps:',
+  '      - uses: actions/checkout@v4',
+  `      - uses: ./${dirname(TRIAL_ACTION_FILE)}`,
+  ''
+].join('\n')
+
+const TRIAL_COMMANDS = [
+  'bun install --frozen-lockfile',
+  'bun run --cwd apps/cli build',
+  'bunx biome check .',
+  'bunx turbo typecheck'
+]
+
+const TRIAL_ACTION = [
+  ...TRIAL_FILE_COMMENT,
+  'name: Whole-loop trial check',
+  'description: Installs, builds, lints and typechecks the change; runs no tests.',
+  'runs:',
+  '  using: composite',
+  '  steps:',
+  '    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6',
+  ...TRIAL_COMMANDS.map((command) => `    - run: ${command}\n      shell: bash`),
+  ''
+].join('\n')
 /** The setup commit's author and committer, fixed so the same base and login give the same commit. */
 const SETUP_IDENTITY = {
   GIT_AUTHOR_NAME: 'Vinaya eval trial',
@@ -225,6 +286,20 @@ export interface WholeLoopForge {
   pullRequestFor(repo: string, branch: string): ForgePullRequest | null
   closePullRequest(repo: string, pullRequest: number): void
   closeIssue(repo: string, issue: number): void
+  /** Whether GitHub Actions is enabled on the repository. */
+  actionsEnabled(repo: string): boolean
+  setActionsEnabled(repo: string, enabled: boolean): void
+  /** The repository's workflows as GitHub lists them. */
+  workflows(repo: string): ForgeWorkflow[]
+  disableWorkflow(repo: string, workflow: number): void
+}
+
+export interface ForgeWorkflow {
+  id: number
+  /** The workflow file's path in the repository. */
+  path: string
+  /** `active`, `disabled_manually`, `disabled_inactivity` and so on. */
+  state: string
 }
 
 /** A started task run: its exit, and a stop that ends its whole process group. */
@@ -309,7 +384,8 @@ export type WholeLoopRefusalCode =
   | 'unrenderable_case'
   | 'sandbox_unreadable'
   | 'sandbox_public'
-  | 'no_write_login'
+  | 'no_admin_login'
+  | 'actions_unsafe'
   | 'open_trial'
   | 'base_commit_missing'
   | 'clone_not_isolated'
@@ -623,6 +699,63 @@ function requireSandbox(deps: WholeLoopPorts, repo: string): void {
   if (visibility !== 'PRIVATE') refuse('sandbox_public', `${repo} is not a private repository`)
 }
 
+/** `requireSandbox`, and the admin rights a settings write needs. */
+function requireSandboxAdmin(deps: WholeLoopPorts, repo: string): void {
+  requireSandbox(deps, repo)
+  const permission = deps.forge.repository(repo)?.viewerPermission ?? ''
+  if (permission.toUpperCase() !== ADMIN_PERMISSION) {
+    refuse('no_admin_login', `the forge login holds ${permission || 'no'} permission on ${repo}, not admin`)
+  }
+}
+
+/** Switches the sandbox's Actions on or off, and reads the setting back. */
+export function setSandboxActions(deps: WholeLoopPorts, repo: string, enabled: boolean): void {
+  requireSandboxAdmin(deps, repo)
+  deps.forge.setActionsEnabled(repo, enabled)
+  if (deps.forge.actionsEnabled(repo) !== enabled) {
+    refuse('actions_unsafe', `GitHub Actions on ${repo} did not switch ${enabled ? 'on' : 'off'}`)
+  }
+}
+
+/** Disables one of the sandbox's workflows. */
+export function disableSandboxWorkflow(deps: WholeLoopPorts, repo: string, workflow: number): void {
+  requireSandboxAdmin(deps, repo)
+  deps.forge.disableWorkflow(repo, workflow)
+}
+
+/**
+ * Switches Actions on with the trial's workflow the only one that can run:
+ * every other active workflow is disabled, and the list read back must show
+ * none active and each of the base commit's workflows disabled. The trial's
+ * own may be missing from the list, since it was pushed while Actions was off.
+ */
+async function enableTrialCheckAlone(deps: WholeLoopPorts, repo: string, clone: string, base: string): Promise<void> {
+  const baseWorkflows = git(clone, ['ls-tree', '--name-only', base, '.github/workflows/'])
+    .split('\n')
+    .filter((path) => /\.ya?ml$/.test(path) && path !== TRIAL_WORKFLOW_FILE)
+  const others = () => deps.forge.workflows(repo).filter((workflow) => workflow.path !== TRIAL_WORKFLOW_FILE)
+  setSandboxActions(deps, repo, true)
+  const until = deps.now() + WORKFLOW_LIST_WAIT_MS
+  for (;;) {
+    for (const workflow of others()) {
+      if (workflow.state === 'active') disableSandboxWorkflow(deps, repo, workflow.id)
+    }
+    const listed = others()
+    const active = listed.filter((workflow) => workflow.state === 'active').map((workflow) => workflow.path)
+    const unknown = baseWorkflows.filter(
+      (path) => !listed.some((workflow) => workflow.path === path && workflow.state.startsWith('disabled'))
+    )
+    if (active.length === 0 && unknown.length === 0) return
+    if (deps.now() >= until) {
+      refuse(
+        'actions_unsafe',
+        `${repo} has workflows still active [${active.join(', ')}] and not known to be disabled [${unknown.join(', ')}]`
+      )
+    }
+    await deps.sleep(WORKFLOW_LIST_POLL_MS)
+  }
+}
+
 /** Why `setup` is not the trial's setup commit on the clone's `main`, or `null`. */
 export function setupCommitRefusal(clone: string, setup: TrialSetup): string | null {
   for (const ref of ['refs/heads/main', 'refs/remotes/origin/main']) {
@@ -633,8 +766,9 @@ export function setupCommitRefusal(clone: string, setup: TrialSetup): string | n
   const changed = git(clone, ['diff', '--name-only', '--no-renames', setup.base, setup.commit])
     .split('\n')
     .filter(Boolean)
-  if (changed.join(' ') !== TRIAL_CONFIG_FILE) {
-    return `the setup commit must change ${TRIAL_CONFIG_FILE} alone; it changes [${changed.join(', ')}]`
+    .sort()
+  if (changed.join(' ') !== SETUP_FILES.join(' ')) {
+    return `the setup commit must change [${SETUP_FILES.join(', ')}] alone; it changes [${changed.join(', ')}]`
   }
   return null
 }
@@ -648,7 +782,14 @@ export function addSetupCommit(deps: WholeLoopPorts, repo: string, clone: string
   const path = join(clone, TRIAL_CONFIG_FILE)
   if (!existsSync(path)) refuse('bad_setup_commit', `the base commit ${base} holds no ${TRIAL_CONFIG_FILE}`)
   writeFileSync(path, trialConfiguration(readFileSync(path, 'utf8'), deps.forge.login()))
-  git(clone, ['add', '--', TRIAL_CONFIG_FILE])
+  for (const [file, content] of [
+    [TRIAL_WORKFLOW_FILE, TRIAL_WORKFLOW],
+    [TRIAL_ACTION_FILE, TRIAL_ACTION]
+  ] as const) {
+    mkdirSync(dirname(join(clone, file)), { recursive: true })
+    writeFileSync(join(clone, file), content)
+  }
+  git(clone, ['add', '--force', '--', ...SETUP_FILES])
   const committed = spawnSync(
     'git',
     [
@@ -659,7 +800,7 @@ export function addSetupCommit(deps: WholeLoopPorts, repo: string, clone: string
       'commit',
       '--quiet',
       '-m',
-      "Chore(evals): Name the trial's Principal"
+      "Chore(evals): Name the trial's Principal and add its check"
     ],
     { cwd: clone, env: { ...process.env, ...SETUP_IDENTITY }, encoding: 'utf8' }
   )
@@ -1086,8 +1227,8 @@ async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
       `${sandbox} is ${repository.visibility.toLowerCase()}; a trial runs only in a private sandbox`
     )
   }
-  if (!WRITE_PERMISSIONS.has(repository.viewerPermission.toUpperCase())) {
-    refuse('no_write_login', `the forge login holds ${repository.viewerPermission || 'no'} permission on ${sandbox}`)
+  if (repository.viewerPermission.toUpperCase() !== ADMIN_PERMISSION) {
+    refuse('no_admin_login', `the forge login holds ${repository.viewerPermission || 'no'} permission on ${sandbox}`)
   }
   const open = deps.forge.openItems(sandbox)
   if (open.issues.length > 0 || open.pullRequests.length > 0) {
@@ -1219,9 +1360,8 @@ interface OpenTrial {
 }
 
 /**
- * Opens a trial (the sandbox's `main` at the case's base, the isolated clone,
- * the setup commit, the Issue and its eval-trial record), runs `body` in it,
- * and always closes what it opened and removes its folder.
+ * Runs one trial with the sandbox's Actions off before anything is written and
+ * off again when it ends, however it ends, and removes the trial's folder.
  */
 async function withOpenTrial<T>(
   options: WholeLoopOptions,
@@ -1229,9 +1369,36 @@ async function withOpenTrial<T>(
   prepared: Awaited<ReturnType<typeof preflight>>,
   body: (trial: OpenTrial) => Promise<T>
 ): Promise<{ ok: true; value: T } | { ok: false; refusal: WholeLoopRefusal }> {
+  const trialRoot = mkdtempSync(join(deps.workRoot(), 'whole-loop-'))
+  try {
+    setSandboxActions(deps, options.sandbox, false)
+    try {
+      return { ok: true, value: await openTrial(options, deps, prepared, trialRoot, body) }
+    } finally {
+      setSandboxActions(deps, options.sandbox, false)
+    }
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
+    throw error
+  } finally {
+    rmSync(trialRoot, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Opens a trial (the sandbox's `main` at the case's base, the isolated clone,
+ * the setup commit, the trial's check alone enabled, the Issue and its
+ * eval-trial record), runs `body` in it, and always closes what it opened.
+ */
+async function openTrial<T>(
+  options: WholeLoopOptions,
+  deps: WholeLoopPorts,
+  prepared: Awaited<ReturnType<typeof preflight>>,
+  trialRoot: string,
+  body: (trial: OpenTrial) => Promise<T>
+): Promise<T> {
   const { c, input, pinnedFile } = prepared
   const sandbox = options.sandbox
-  const trialRoot = mkdtempSync(join(deps.workRoot(), 'whole-loop-'))
   const clone = join(trialRoot, 'clone')
   const runtimeDirectory = join(trialRoot, 'runtime')
   mkdirSync(runtimeDirectory, { recursive: true })
@@ -1253,25 +1420,13 @@ async function withOpenTrial<T>(
     cloned.status !== 0
       ? `the trial clone could not be made: ${cloned.stderr.trim().slice(-500)}`
       : cloneIsolation(clone, c.baseRevision)
-  if (isolation !== null) {
-    rmSync(trialRoot, { recursive: true, force: true })
-    return { ok: false, refusal: { code: 'clone_not_isolated', detail: isolation } }
-  }
+  if (isolation !== null) refuse('clone_not_isolated', isolation)
 
-  let setup: TrialSetup
-  let pin: string
-  let issueBody: string
-  try {
-    const chosen = pinnedFile ?? choosePinnedFile(clone, input)
-    if (chosen === null) refuse('no_pinnable_file', `case ${c.id}: no_pinnable_file`)
-    pin = chosen
-    issueBody = trialIssueBody(input, pin, options.project)
-    setup = addSetupCommit(deps, sandbox, clone, c.baseRevision)
-  } catch (error) {
-    rmSync(trialRoot, { recursive: true, force: true })
-    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
-    throw error
-  }
+  const pin = pinnedFile ?? choosePinnedFile(clone, input)
+  if (pin === null) refuse('no_pinnable_file', `case ${c.id}: no_pinnable_file`)
+  const issueBody = trialIssueBody(input, pin, options.project)
+  const setup = addSetupCommit(deps, sandbox, clone, c.baseRevision)
+  await enableTrialCheckAlone(deps, sandbox, clone, c.baseRevision)
 
   const title = `Whole-loop trial ${c.id} attempt ${options.attempt}`
   const issue = deps.forge.createIssue(sandbox, title, issueBody)
@@ -1292,16 +1447,12 @@ async function withOpenTrial<T>(
     // pattern: the sandbox's other branches can hold commits outside the base commit's history. No fetch here, since
     // the branch exists on the sandbox only after the run's first push.
     git(clone, ['config', '--add', 'remote.origin.fetch', `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
-    return { ok: true, value: await body(trial) }
-  } catch (error) {
-    if (error instanceof Refused) return { ok: false, refusal: error.refusal }
-    throw error
+    return await body(trial)
   } finally {
     // Never merged, never reused: the next trial finds the sandbox with nothing open.
     const open = trial.pullRequest ?? deps.forge.pullRequestFor(sandbox, branch)
     if (open !== null && open.state.toUpperCase() === 'OPEN') deps.forge.closePullRequest(sandbox, open.number)
     deps.forge.closeIssue(sandbox, issue)
-    rmSync(trialRoot, { recursive: true, force: true })
   }
 }
 
@@ -1417,7 +1568,9 @@ export const START_STEP_NAMES = [
   'edit',
   'build',
   'commit',
-  'push'
+  'push',
+  'pull-request',
+  'check'
 ] as const
 export type StartStepName = (typeof START_STEP_NAMES)[number]
 
@@ -1441,6 +1594,9 @@ export interface StartRequest {
   workDirectory: string
   runtimeDirectory: string
   timeoutMs: number
+  /** Longest the check step waits for the trial's check, and how often it reads it. */
+  checkLimitMs: number
+  pollMs: number
 }
 
 /** What one step reads, and what it leaves for the next. */
@@ -1451,6 +1607,8 @@ export interface StartContext {
   branch: string
   pinnedFile: string
   runtimeDirectory: string
+  checkLimitMs: number
+  pollMs: number
   /** The commit the commit step made. */
   commit?: string
 }
@@ -1461,14 +1619,20 @@ export interface StartStep {
   run(context: StartContext): string | Promise<string>
 }
 
-/** The two steps that talk to GitHub directly and cannot run on a local folder. */
+/** What the steps that talk to GitHub directly use, since none of them can run on a local folder. */
 export interface StartNetwork {
   readiness(context: StartContext): { ready: boolean; output: string } | Promise<{ ready: boolean; output: string }>
   push(context: StartContext & { commit: string }): void | Promise<void>
+  /** Opens a pull request for the task branch and returns its address. */
+  openPullRequest(context: StartContext): string | Promise<string>
+  /** The product's own reading of the checks on a head. */
+  ciConclusion(head: string): 'green' | 'red' | 'pending' | Promise<'green' | 'red' | 'pending'>
 }
 
 const START_COMMIT_HEADER = 'Chore(evals): Prove a trial can start'
 const MESSAGE_LIMIT = 2_000
+const START_PULL_REQUEST_BODY =
+  "A whole-loop start-only run opened this pull request to prove the trial's check runs. No agent worked on it; it is closed unmerged."
 
 /** One comment line in the file's own syntax; a kind with none is refused, so the edit never breaks the file. */
 export function placeholderLine(file: string): string {
@@ -1563,6 +1727,26 @@ export function startSteps(network: StartNetwork): StartStep[] {
         }
         return `${branch} on the sandbox is at ${commit}`
       }
+    },
+    {
+      name: 'pull-request',
+      async run(context) {
+        return `opened ${await network.openPullRequest(context)}`
+      }
+    },
+    {
+      name: 'check',
+      async run({ commit, checkLimitMs, pollMs }) {
+        if (commit === undefined) throw new Error('there is no commit to check')
+        const until = Date.now() + checkLimitMs
+        for (;;) {
+          const conclusion = await network.ciConclusion(commit)
+          if (conclusion === 'green') return `the trial's check is green on ${commit}`
+          if (conclusion === 'red') throw new Error(`the trial's check is red on ${commit}`)
+          if (Date.now() >= until) throw new Error(`the trial's check was still unfinished on ${commit} at the limit`)
+          await new Promise((done) => setTimeout(done, pollMs))
+        }
+      }
     }
   ]
 }
@@ -1596,7 +1780,9 @@ export async function runStartChild(requestFile: string, steps: readonly StartSt
       issue: request.issue,
       branch: request.branch,
       pinnedFile: request.pinnedFile,
-      runtimeDirectory: request.runtimeDirectory
+      runtimeDirectory: request.runtimeDirectory,
+      checkLimitMs: request.checkLimitMs,
+      pollMs: request.pollMs
     },
     (step) => appendFileSync(reportsFile(request.workDirectory), `${JSON.stringify(step)}\n`)
   )
@@ -1677,6 +1863,25 @@ export const PRODUCTION_START_NETWORK: StartNetwork = {
     } finally {
       endStoragePushes(worktree)
     }
+  },
+  openPullRequest({ clone, branch, issue }) {
+    const repo = process.env.GH_REPO
+    if (repo === undefined || repo.toLowerCase() === PROTECTED_REPOSITORY) {
+      throw new Error('no sandbox is named to open a pull request in')
+    }
+    const title = `Whole-loop start-only run for Issue ${issue}`
+    const argv = ['pr', 'create', '--repo', repo, '--head', branch, '--base', 'main', '--title', title]
+    const run = spawnSync('gh', [...argv, '--body', START_PULL_REQUEST_BODY], {
+      cwd: clone,
+      env: process.env,
+      encoding: 'utf8'
+    })
+    if (run.status !== 0) throw new Error(`opening the pull request failed: ${(run.stderr ?? '').trim().slice(-500)}`)
+    return run.stdout.trim()
+  },
+  async ciConclusion(head) {
+    const { fetchCiConclusion } = await import('../loops/dev-review/driver/gate-reading')
+    return fetchCiConclusion(head)
   }
 }
 
@@ -1716,7 +1921,10 @@ export async function runWholeLoopStartOnly(
       pinnedFile: trial.pinnedFile,
       workDirectory: mkdtempSync(join(trial.trialRoot, 'start-')),
       runtimeDirectory: trial.runtimeDirectory,
-      timeoutMs: options.runTimeoutMs ?? 1_800_000
+      timeoutMs: options.runTimeoutMs ?? 3_600_000,
+      // Above the trial workflow's own 20 minute limit, with room to be queued.
+      checkLimitMs: options.checksSettleMs ?? 1_500_000,
+      pollMs: options.pollMs ?? 30_000
     })
     for (const { step, passed, message } of steps) {
       deps.log(`whole-loop start-only: ${step} ${passed ? 'passed' : 'failed'}: ${message}`)
@@ -1840,6 +2048,19 @@ export const GH_FORGE: WholeLoopForge = {
   },
   closeIssue(repo, issue) {
     gh(['issue', 'close', String(issue), '--repo', repo, '--reason', 'not planned'])
+  },
+  actionsEnabled: (repo) => ghJson<{ enabled: boolean }>(['api', `repos/${repo}/actions/permissions`]).enabled,
+  setActionsEnabled(repo, enabled) {
+    const run = gh(['api', '-X', 'PUT', `repos/${repo}/actions/permissions`, '-F', `enabled=${enabled}`])
+    if (run.status !== 0) throw new Error(`setting Actions on ${repo} failed: ${run.stderr.trim().slice(-500)}`)
+  },
+  workflows: (repo) =>
+    ghJson<{ workflows: ForgeWorkflow[] }>(['api', `repos/${repo}/actions/workflows?per_page=100`]).workflows,
+  disableWorkflow(repo, workflow) {
+    const run = gh(['api', '-X', 'PUT', `repos/${repo}/actions/workflows/${workflow}/disable`])
+    if (run.status !== 0) {
+      throw new Error(`disabling workflow ${workflow} on ${repo} failed: ${run.stderr.trim().slice(-500)}`)
+    }
   }
 }
 
@@ -1875,9 +2096,9 @@ const INSTALL_BUDGET_MS = 600_000
 const REPOSITORY_ROOT = resolve(import.meta.dir, '../../../..')
 
 /**
- * A copy of the trial clone at the final head, with the setup commit's edit
- * undone: the configuration reads as the base commit's unless the agent's own
- * change edited it.
+ * A copy of the trial clone at the final head, with the setup commit undone:
+ * the configuration reads as the base commit's unless the agent's own change
+ * edited it, and the trial check's files are as the base commit holds them.
  */
 export function makeGradingCopy(
   request: Pick<HiddenTestRequest, 'clone' | 'head' | 'setup' | 'workDirectory'>
@@ -1901,6 +2122,11 @@ export function makeGradingCopy(
     const untouched =
       runGit(copy, ['diff', '--quiet', setup.commit, request.head, '--', TRIAL_CONFIG_FILE]).status === 0
     if (untouched) git(copy, ['checkout', '--quiet', setup.base, '--', TRIAL_CONFIG_FILE])
+    for (const file of TRIAL_CHECK_FILES) {
+      if (runGit(copy, ['cat-file', '-e', `${setup.base}:${file}`]).status === 0) {
+        git(copy, ['checkout', '--quiet', setup.base, '--', file])
+      } else git(copy, ['rm', '--quiet', '--force', '--ignore-unmatch', '--', file])
+    }
   }
   return copy
 }
