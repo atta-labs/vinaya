@@ -90,22 +90,25 @@ export type FactoryBeats = {
   /* define, build, merge, learn, propose: one thing on its display at a time, its name joining the others in the row
      over it; the last is the first again with a new page on it */
   steps: readonly [Beat, Beat, Beat, Beat, Beat]
+  /* the five names come apart into points, which gather as one name, "Iterate", larger, over the row's middle, before the
+     view turns; it stays */
+  iterate: Beat
   /* the display closes: the face is plain metal again */
   shuts: Beat
-  /* the second the first of its parts comes up out of the face, as the display closes: the whole factory stands running
+  /* the second the first of its parts comes up out of the face, soon after the display has closed: the whole factory stands running
      for a moment, seen from above, before the view leaves it */
   rises: number
   /* the view turns from the hexagon, its factory running, until the mark stands alone and nothing of the hexagon is left
      to draw */
   over: Beat
-  /* the mark is whole: the last step's name, lit since its step, cools to the colour of the others, and the ways on
-     come in under it */
+  /* the mark is whole: the ways on come in under it */
   settles: Beat
+  /* the one name, in the current's colour since it gathered, cools to the muted ink of the line under the name; only a
+     small glint of the current goes on running through it */
+  cools: Beat
   /* the second of the homepage's own opening (RETRACT_TIMELINE) that `over` starts at: its shock wave has run out and its
      view starts to turn. The view, the drifting points and the mark are that opening's from there on */
   joins: number
-  /* the three streams are one this many seconds from the turn, while the view is still on its way to the horizon */
-  joined: number
   /* how fast that opening is played here, all along: a little slower than alone */
   pace: number
   /* the view looks up from the hexagon, which goes down the screen and out of it: that gathers speed until the second of
@@ -113,7 +116,7 @@ export type FactoryBeats = {
      straight above to beside the stacks */
   tilts: readonly [number, number, number, number]
   /* the second the energy starts up out of the stacks, as they come to their height: from then on what is seen of it grows
-     longer all the way, through the join of the three, until it is at the mark's first point */
+     longer at one speed, through the join of the three, until it is at the mark's first point */
   leaves: number
   /* the energy makes the mark, all of it at once: it is there as the view comes to rest */
   forms: Beat
@@ -208,9 +211,9 @@ export const RETRACT_TIMELINE: HeroTimeline = {
 }
 
 /* The homepage's default: the factory opening. One hexagon of metal is seen from straight above, and on its display a product
-   is defined, built, merged, learned from and proposed again; then the view turns, three chimneys rise out of it, and
-   their energy makes the mark, which is the homepage's own (RETRACT_TIMELINE), seen in the room this opening's words
-   leave it */
+   is defined, built, merged, learned from and proposed again, five names that become one, "Iterate"; then the view turns,
+   three chimneys rise out of it, and their energy makes the mark, which is the homepage's own (RETRACT_TIMELINE), seen in
+   the room this opening's words leave it */
 export const FACTORY_TIMELINE: HeroTimeline = {
   ...RETRACT_TIMELINE,
   factory: {
@@ -224,16 +227,17 @@ export const FACTORY_TIMELINE: HeroTimeline = {
       [3.75, 4.7],
       [4.7, 5.65]
     ],
+    iterate: [5.3, 6.6],
     shuts: [5.65, 6.05],
-    rises: 5.82,
-    over: [6.55, 13.95],
-    settles: [9.95, 10.45],
+    rises: 6.42,
+    over: [7.15, 14.55],
+    settles: [10.55, 11.05],
+    cools: [11.05, 12.55],
     joins: 4.08,
-    joined: 1.9,
     pace: 0.85,
-    tilts: [5.65, 8.25, 8.34, 8.7],
-    leaves: 6.44,
-    forms: [8.7, 9.8]
+    tilts: [6.25, 8.85, 8.94, 9.3],
+    leaves: 7.04,
+    forms: [9.3, 10.4]
   }
 }
 

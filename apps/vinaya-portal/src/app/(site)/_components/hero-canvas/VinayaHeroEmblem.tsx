@@ -7,6 +7,7 @@ import { useServerInsertedHTML } from 'next/navigation'
 import { Heading } from '@vinaya/ui'
 import { useHeroLockupNodes } from '../hero-lockup-context'
 import { FactoryCopy } from './FactoryCopy'
+import { drawFirstStars, FIRST_STARS } from './first-stars'
 import type { LedScene } from './FactoryOpening'
 import { HeroArrival } from './HeroArrival'
 import { HeroPortalCopy } from './HeroPortalCopy'
@@ -26,7 +27,13 @@ import { dockImmediately, resetLockup } from './lockup-flip'
 const heroScene = typeof window === 'undefined' ? null : import('./hero-scene')
 
 /* the homepage's default opening (hero-timeline.ts FACTORY_TIMELINE), fetched only where it plays */
-const FactoryOpening = lazy(() => import('./FactoryOpening').then((m) => ({ default: m.FactoryOpening })))
+const factoryOpening = () => import('./FactoryOpening')
+const FactoryOpening = lazy(() => factoryOpening().then((m) => ({ default: m.FactoryOpening })))
+/* a page that loads there fetches it, and its scene, along with the hero's own, not one after another once React is up */
+if (typeof window !== 'undefined' && window.location.pathname === '/') {
+  factoryOpening()
+  import('./factory-scene')
+}
 
 /* The lockup waits for the scene's first painted frame, so main, the fabric and the wordmark all
    appear in the same frame. If the scene never paints (no WebGL, an unreadable theme), the lockup
@@ -55,7 +62,7 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
   useServerInsertedHTML(() => {
     if (marked.current || !opensAtOnce(timeline)) return null
     marked.current = true
-    return <script>{NAMED_WORDS}</script>
+    return <script>{`${NAMED_WORDS};${copy ? '' : FIRST_STARS}`}</script>
   })
   /* the homepage's words are the default opening's until the address is read, before the browser paints this render */
   const home = !copy && opensAtOnce(timeline)
@@ -69,6 +76,18 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
     return () => {
       delete page.dataset.heroWords
     }
+  }, [home, timeline])
+  /* the stars are in the page from its own render (first-stars.ts); on a visit from another page they are
+     drawn here, and wherever the window changes before the scene has taken over */
+  useLayoutEffect(() => {
+    if (!home || heroOpening(timeline).factory === undefined) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const draw = () => {
+      if (heroViewportRef.current?.dataset.heroFactory === undefined) drawFirstStars()
+    }
+    draw()
+    window.addEventListener('resize', draw)
+    return () => window.removeEventListener('resize', draw)
   }, [home, timeline])
   /* set once the default opening is to play: it plays over the hero's own scene and leads its clock until it gives way */
   const [factory, setFactory] = useState<{
@@ -216,15 +235,11 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
   useLayoutEffect(() => {
     const { lockup, word, desc, mark, bar } = getLockupNodes()
     const hero = heroViewportRef.current
-    if (!hero || !lockup || !word) return
+    if (!hero || !lockup) return
 
     const reveal = () => {
       revealLockup.current = null
       lockup.style.opacity = '1'
-      for (const el of lockup.querySelectorAll<HTMLElement>('[data-letter]')) {
-        el.style.opacity = '1'
-        el.style.transform = 'translateY(0)'
-      }
     }
     dockImmediately({ lockup, desc, mark, bar })
     if (sceneShown.current) reveal()
@@ -246,6 +261,16 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
         >
           {/* Covers the whole viewport box from y = 0, so the fabric runs under the transparent top bar to the very
               top edge. The image's downward nudge is the timeline's `frameShiftRem`, applied inside the render. */}
+          {/* the first stars, under the scene, which has the same ones and fades in over them. Drawn by a script in the page's
+              own render, before React knows of it, hence the attributes it did not write */}
+          {home && !named ? (
+            <canvas
+              data-stars
+              aria-hidden
+              suppressHydrationWarning
+              className='pointer-events-none absolute inset-0 block size-full'
+            />
+          ) : null}
           {/* the whole scene fades in once its first frame is painted, never popping in */}
           <div
             ref={fadeRef}
