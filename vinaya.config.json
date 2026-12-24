@@ -41,6 +41,10 @@
       "run": "./scripts/vinaya-checks/no-aeg-token.ts",
       "scope": "full"
     },
+    "atta-labs/no-binary-sources": {
+      "run": "./scripts/vinaya-checks/no-binary-sources.ts",
+      "scope": "full"
+    },
     "atta-labs/ui-rules": {
       "run": "./scripts/vinaya-checks/ui-rules.ts",
       "scope": "diff",
@@ -499,7 +503,7 @@
         "harness/processes/vinaya-strict/checks/log-producer-graph.ts",
         "harness/processes/vinaya-strict/checks/manifest-validity.test.ts",
         "harness/processes/vinaya-strict/checks/manifest-validity.ts",
-        "harness/processes/vinaya-strict/checks/no-binary-sources.test.ts",
+        "scripts/vinaya-checks/no-binary-sources.ts",
         "harness/processes/vinaya-strict/checks/no-disk-state.test.ts",
         "harness/processes/vinaya-strict/checks/no-disk-state.ts",
         "harness/processes/vinaya-strict/checks/principals-refusal.ts",
