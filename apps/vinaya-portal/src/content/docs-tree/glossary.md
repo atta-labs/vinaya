@@ -43,8 +43,6 @@ Parent: Reference
 
 **Goal** — A product outcome and the tranches that serve it. It lives as a GitHub Milestone, and it is optional.
 
-**Hot Issue** — An Issue for a change that must land now, written by the Principal at entry with a light body. Worked on in hot mode. See [Hot mode](/docs/process/executing/hot-mode).
-
 **Integration branch** — A branch that is the parent of several Issues, used to test their work together before it merges into its own parent.
 
 **Intent** — What is to be achieved, with its constraints, scope and acceptance conditions. In Vinaya, the frozen brief plus its objective and ruling versions.
@@ -59,7 +57,7 @@ Parent: Reference
 
 **Planner** — The role that reads the code first, cuts work into tasks, and writes each as an Issue with its facts, scope and relations.
 
-**Principal** — The person accountable for what merges. Approves the plan, rules on pauses, enters hot mode, and merges unless the merge switch is on.
+**Principal** — The person accountable for what merges. Approves the plan, rules on pauses, works live on vibe issues, and merges unless the merge switch is on.
 
 **Provenance** — A durable record, left on a merged pull request, that the work was reviewed and closed out, not just merged.
 

@@ -38,7 +38,7 @@ The result comes back and is reconciled, so an uncertain write is never taken as
 ## The GitHub vocabulary
 
 - **Tracker.** Issues and Milestones. Status is derived on demand, never stored, from Issue state, branch presence, pull request state, review decision and the blocked label.
-- **Labels carry single facts, never status:** tranche, tier, blocked, backlog, needs, waiver, type; and hot, once that lane exists.
+- **Labels carry single facts, never status:** tranche, tier, blocked, backlog, needs, waiver, type and vibe.
 - **Nine derived statuses:** backlog, todo, in-flight, in-review, changes-requested, merged, blocked, dropped, incoherent.
 
 ## Configuration
@@ -50,6 +50,6 @@ The agent runtime is set under `dispatch`, and the Log destination under `logs`.
 ```cards
 - [Loader](/docs/process/integration/loader) How Vinaya is loaded
 - [Adapters](/docs/dev-process/adapters) The generic adapter kinds
-- [Issue kinds](/docs/process/thinking/issue-kinds) Planned, backlog, hot
+- [Issue kinds](/docs/process/thinking/issue-kinds) Planned, backlog, vibe
 - [The Operator](/docs/process/executing/the-operator) The tools that drive the forge writes
 ```

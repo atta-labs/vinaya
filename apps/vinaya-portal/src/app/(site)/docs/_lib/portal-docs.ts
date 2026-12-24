@@ -95,13 +95,7 @@ export const DOCS_NAV: DocsGroup[] = [
             'A single fix as a backlog Issue',
             'guide-from-one-issue.md'
           ),
-          md(
-            `${P}/guides`,
-            'hot-issue',
-            'Hot issue (planned)',
-            'Hot mode: you and one agent, live',
-            'guide-hot-issue.md'
-          )
+          md(`${P}/guides`, 'hot-issue', 'Vibe issue', 'Work live with one agent, then ship it', 'guide-hot-issue.md')
         ]
       },
       {
@@ -127,7 +121,7 @@ export const DOCS_NAV: DocsGroup[] = [
                 'The Planner, tranches and Issues',
                 '1.2.1.2-tranches-and-tasks.md'
               ),
-              md(`${P}/thinking`, 'issue-kinds', 'Issue kinds', 'Planned, backlog, hot', '1.2.1.3-issue-kinds.md'),
+              md(`${P}/thinking`, 'issue-kinds', 'Issue kinds', 'Planned, backlog, vibe', '1.2.1.3-issue-kinds.md'),
               md(
                 `${P}/thinking`,
                 'readiness-and-frozen-brief',
@@ -145,7 +139,7 @@ export const DOCS_NAV: DocsGroup[] = [
             children: [
               md(`${P}/executing`, 'the-loop', 'The loop', 'Developer, reviewers, rounds', '1.2.2.1-the-loop.md'),
               md(`${P}/executing`, 'batches', 'Batches', 'Many Issues within capacity', '1.2.2.2-batches.md'),
-              md(`${P}/executing`, 'hot-mode', 'Hot mode', 'The Principal and an agent, live', '1.2.2.3-hot-mode.md'),
+              md(`${P}/executing`, 'hot-mode', 'Vibe issue', 'The Principal and an agent, live', '1.2.2.3-hot-mode.md'),
               md(
                 `${P}/executing`,
                 'the-operator',

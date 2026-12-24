@@ -77,7 +77,7 @@ The Operator and the Principal are product actors. Vinaya requires Operator auth
 | Declaration | Vinaya |
 | --- | --- |
 | Identity | A namespaced, versioned process package pinned into each Run. See [Loader](/docs/process/integration/loader). |
-| Intent | A work item: a GitHub Issue. A Goal is a Milestone; a tranche is labelled Issues with dependency and conflict relations. Planned, backlog and hot Issues are entry lanes into one task contract. The frozen brief holds objectives, checked facts, Surface, required sources, parent revision and test plan. Objective changes and rulings make a new Intent version. |
+| Intent | A work item: a GitHub Issue. A Goal is a Milestone; a tranche is labelled Issues with dependency and conflict relations. Planned, backlog and vibe Issues are entry lanes into one task contract. The frozen brief holds objectives, checked facts, Surface, required sources, parent revision and test plan. Objective changes and rulings make a new Intent version. |
 | Execution | Each Execution declares role, capabilities, budget, stop conditions, round, attempt and session. |
 | Change | One pull request implements one brief against the declared parent branch. The controller resolves head, base and patch identity and records provenance and the beyond-Surface record. |
 | Evidence | Mechanical gates, CI on the current head, and delivery receipts for every required source. Facts are recomputed at dispatch and merge; producer-attested facts need explicit trust configuration. |

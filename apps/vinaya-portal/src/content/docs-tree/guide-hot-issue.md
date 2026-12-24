@@ -1,52 +1,51 @@
-# Deploy hot issue now — guide
+# Deploy a vibe issue — guide
 
-Summary: For a fix that must land now, or when the loop itself is broken: you and one agent edit the branch live, with every gate still running.
+Summary: For work you want done now, live, with one agent beside you. You build first. When you are happy, one command turns the finished branch into an Issue, a brief and a reviewed pull request.
 Parent: Guides
-Badges: Hot issue · Principal
+Badges: Vibe issue · Principal
 
 ## Before you start
 
-- You are the Principal. Hot mode is yours to enter.
-- The change is urgent and small: one objective, a few files.
+- You are a named Principal: your GitHub login is in `principals` in `vinaya.config.json` on the default branch.
+- You know roughly what you want. You do not need a plan, an Issue or a fixed scope.
 
-## The flow
-
-```flow-diagram
-hot
-```
+A vibe issue fits a hotfix, a screen you test as you go, or a refactor you steer by eye.
 
 ## Steps
 
 ```steps
-### Open a hot Issue
-Write a light Issue marked hot: one objective, the files, and the facts you read. You do the readiness check yourself, and it is recorded in the Issue. No Planner.
-
 ### Work with one agent, live
-Pair with one agent in any chat surface. There is no loop and no rounds: you drive, the agent edits.
+Open a session with Claude Code or Codex on a branch of its own. You drive, the agent edits, you test as you go. Change direction whenever you like.
 
 ### Commit and push
-Commit and push as usual. Ring 0 runs on your machine; the pull request runs Ring 1. The gates are the same as for any task.
+Commit and push as usual. Ring 0 runs on your machine, as for any task. To list every fast failure at once, run `vinaya vibe check`.
 
-### Ask for review when you want it
-Review runs once, on demand: the same two reviewers judge the pull request against the hot Issue's objective. A push after that voids their verdicts and review runs again.
+### Ship it
+Run `vinaya vibe ship --agent claude` (or `codex`) from the committed branch. A Planner writes a light Issue from the finished change. The command shows you the Issue and stops.
+
+### Approve it
+Run the `vinaya vibe ship --approve <fingerprint>` command it printed. Vinaya publishes the Issue, freezes the brief, opens the pull request and runs both reviewers.
+
+### Fix what the reviewers find
+If a reviewer asks for changes, you see the findings and nothing is posted. Fix them with the agent, commit, and run `vinaya vibe ship --agent claude` again. It brings the open pull request up to date and reviews it.
 
 ### Merge
-Merge when the gates are green. The Issue closes on merge, with the record kept beside the work.
+Merge when the required checks are green and both verdicts are on the newest commit.
 ```
 
-```callout-warning
-Hot mode is planned. The commands `vinaya hot start --issue <n>` and `vinaya hot review --issue <n>` are part of its design.
+```callout-note
+Review is never skipped. A vibe issue can be a hotfix, and a hotfix needs review most.
 ```
 
 ## What you get
 
 - One pull request, merged by you, through the same gates as everything else.
-- The same Log: every gate run and review is recorded.
+- The same Log: the session is recorded, linked to its Issue and pull request, and marked as vibe work.
 
 ## What's next
 
 ```cards
-- [Hot mode](/docs/process/executing/hot-mode) The full definition
+- [Vibe issue](/docs/process/executing/hot-mode) The full definition
 - [Gates](/docs/process/gates) What runs on every commit and pull request
 ```
 

@@ -39,8 +39,8 @@ If the fix turns out to need ordering against other work, cut it into a tranche 
 ## What's next
 
 ```cards
-- [Issue kinds](/docs/process/thinking/issue-kinds) Planned, backlog and hot Issues
-- [Deploy hot issue now](/docs/process/guides/hot-issue) When it cannot wait for the loop
+- [Issue kinds](/docs/process/thinking/issue-kinds) Planned, backlog and vibe Issues
+- [Deploy a vibe issue](/docs/process/guides/hot-issue) When you want to build it live with an agent
 ```
 
 ## The whole process
