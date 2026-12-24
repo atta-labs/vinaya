@@ -31,6 +31,18 @@ export type Command = {
 
 export const COMMANDS: readonly Command[] = [
   {
+    name: 'vibe check',
+    needs: [],
+    description: 'List every fast failure of a branch at once: changed-file lint, registered checks and type check',
+    flags: [{ flag: '--committed', description: 'Judge the last commit alone, leaving uncommitted files out' }],
+    details: [
+      'Run `vinaya vibe check` in any worktree. It commits the worktree’s content to a private commit object, built with a temporary index file: changed tracked files and untracked files git does not ignore, never a submodule. It prints which uncommitted files it included. Your files, index, branch and commits stay as they are. With `--committed` it judges the last commit alone.',
+      'The private commit is checked out in a throwaway detached worktree with its own install. There, Biome lints the files changed since the default branch, the registered checks run with `--all --local`, and `turbo typecheck --affected` runs, each to its end, so a failing step never hides a later one. A check that needs an open pull request is printed as skipped, not passed. A repository without Biome or Turbo has that step printed as skipped. The worktree is removed on every exit, a signal included.',
+      'Each step prints its measured time. No test runs: the tests run in CI. The command exits 1 when any step failed.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'vibe ship',
     needs: ['forge'],
     description:
@@ -40,7 +52,7 @@ export const COMMANDS: readonly Command[] = [
       { flag: '--approve <fingerprint>', description: "The checked draft's fingerprint the Principal approves" }
     ],
     details: [
-      'Run `vinaya vibe ship --agent <claude|codex>` from a committed branch, in any worktree of the repository, that is ahead of the default branch. It refuses, before any Planner starts, a branch whose stored draft already records a published Issue, and names that Issue. Otherwise it dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner writes only a title that names its type, a few lines on what changed and why, and one to three outcome sentences. The command composes the rest of the light vibe Issue from the branch diff: the Project line from the registered projects of the changed paths, the Surface from the changed paths’ directories, the Boundary’s pinned files from the changed files, the `vinaya/vibe` label and the draft’s head. It stores the draft through the Planner tool server and stops as soon as the draft passes the whole-draft check with no blocking finding. A vibe Issue is a short record of the finished change, gated by that check and by the pull request’s own checks and code review, so nothing reviews its plan. The command prints the draft’s fingerprint, the Issue title and body, and the command that continues.',
+      'Run `vinaya vibe ship --agent <claude|codex>` from a committed branch, in any worktree of the repository, that is ahead of the default branch. It refuses, before any Planner starts, a branch whose stored draft already records a published Issue, and names that Issue. It then runs the steps of `vinaya vibe check --committed` on the commit to ship and stops with every finding when one fails; an uncommitted file beside that commit changes nothing in the answer. Otherwise it dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner writes only a title that names its type, a few lines on what changed and why, and one to three outcome sentences. The command composes the rest of the light vibe Issue from the branch diff: the Project line from the registered projects of the changed paths, the Surface from the changed paths’ directories, the Boundary’s pinned files from the changed files, the `vinaya/vibe` label and the draft’s head. It stores the draft through the Planner tool server and stops as soon as the draft passes the whole-draft check with no blocking finding. A vibe Issue is a short record of the finished change, gated by that check and by the pull request’s own checks and code review, so nothing reviews its plan. The command prints the draft’s fingerprint, the Issue title and body, and the command that continues.',
       'Run `vinaya vibe ship --approve <fingerprint>` as a configured Principal to record the approval and publish the Issue. The command freezes the brief from a throwaway detached checkout at the remote default branch tip, pushes the branch as `task/issue-<n>`, fills the evidence with `vinaya-pr-report` and opens the pull request with `vinaya-pr create`. It then marks the current session Log run with the Issue and the `vibe` workflow. No checkout of yours is switched, fast-forwarded or required to be clean.',
       'When a step after publishing fails, the command names the step and the Issue; run `vinaya vibe ship --approve <fingerprint>` again to resume from that step without approving or publishing again. The approving run refuses inside an agent session Vinaya dispatched, so only the Principal runs it.'
     ],

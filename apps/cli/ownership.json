@@ -23,6 +23,7 @@
       "task run",
       "task status",
       "task switch",
+      "vibe check",
       "vibe review",
       "vibe ship",
       "pr rule",
@@ -53,6 +54,7 @@
       "src/commands/task-status.ts",
       "src/commands/task-switch.ts",
       "src/commands/upgrade.ts",
+      "src/commands/vibe-check.ts",
       "src/commands/vibe-review.ts",
       "src/commands/vibe-ship.ts"
     ],

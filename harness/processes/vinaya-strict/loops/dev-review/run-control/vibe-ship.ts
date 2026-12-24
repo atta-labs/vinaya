@@ -4,8 +4,9 @@
  * loop task takes, across two invocations:
  *
  * 1. `--agent <claude|codex>` refuses an unfit branch and a branch whose
- *    stored draft already records a published Issue, then dispatches a
- *    Planner on that vendor with the Planner's tool server minus its approval
+ *    stored draft already records a published Issue, runs the steps of
+ *    `vinaya vibe check --committed` on the commit to ship and refuses with
+ *    every finding when one fails, then dispatches a Planner on that vendor with the Planner's tool server minus its approval
  *    and publish tools. The Planner writes only the short record of the
  *    finished change: a title, a few lines on what changed and why, and one to
  *    three outcome sentences. The command composes the light vibe Issue from
@@ -52,6 +53,7 @@ import {
 } from '@harness/workflow/tools/task-contract/issue-validation.js'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
 import { cliEntryFor, programFile } from '@harness/workflow/tools/programs.js'
+import { formatVibeCheck, runVibeCheck, type VibeCheckReport } from '@harness/workflow/integration/vibe-check.js'
 import { readSecretScan, SECRET_SCAN_WAIT_BOUND_MS, SECRET_SCAN_WAIT_INTERVAL_MS } from '../bin/review-post.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
 
@@ -129,6 +131,8 @@ export type VibeShipDeps = {
   sleep: (ms: number) => Promise<void>
   /** Runs the code and security review `vinaya vibe review <pr> --agent <agent>` runs. */
   review: (pr: number, agent: 'claude' | 'codex') => Promise<{ kind: 'posted' | 'refused'; message: string }>
+  /** Runs the lint, the registered checks and the type check `vinaya vibe check --committed` runs, on the last commit at `cwd`. */
+  vibeCheck: (cwd: string) => Promise<VibeCheckReport>
   out: (line: string) => void
 }
 
@@ -293,6 +297,7 @@ const LIVE: VibeShipDeps = {
   scanState: async (pr, branch, head) => (readSecretScan(pr, branch, head).status === 'absent' ? 'absent' : 'present'),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   review: async (pr, agent) => (await import('./vibe-review.js')).runVibeReview({ pr, agent }),
+  vibeCheck: (cwd) => runVibeCheck({ cwd, committed: true }),
   out: (line) => process.stdout.write(`${line}\n`)
 }
 
@@ -597,6 +602,15 @@ async function draftAndReview(deps: VibeShipDeps, agent: 'claude' | 'codex'): Pr
       `The branch \`${fit.branch}\` already has Issue #${published} published from its draft \`${draft}\`: ship no second Issue for it.`
     )
   }
+  // The commit to ship is judged alone, before the Planner starts: an uncommitted file beside it is not shipped,
+  // so it changes nothing in the answer.
+  const fastChecks = await deps.vibeCheck(deps.cwd)
+  if (!fastChecks.ok) {
+    refuse(
+      `The commit to ship ${fit.head} fails its checks, so no Planner started. Every finding:\n${formatVibeCheck(fastChecks)}`
+    )
+  }
+  deps.out(formatVibeCheck(fastChecks))
   // An earlier ship record goes before the Planner starts: while it runs, no
   // record exists that an approving run could act on.
   rmSync(recordPath(deps, draft), { force: true })
