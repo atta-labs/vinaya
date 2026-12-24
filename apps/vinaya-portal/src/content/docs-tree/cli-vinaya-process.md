@@ -15,17 +15,17 @@ Three commands start the agent roles. Run them inside Claude Code or Codex.
 | Command | What it starts |
 | --- | --- |
 | `/vinaya architect` | The Architect: turns product work into one milestone. You decide the parts together. |
-| `/vinaya planner` | The Planner: writes every task as an Issue an agent can run. You approve the plan. |
-| `/vinaya operator` | The Operator: dispatches the agents, runs the gates, and stops when it needs you. |
+| `/vinaya planner` | The Planner: drafts every task as an Issue an agent can run. An independent reviewer judges the plan, and you approve it. |
+| `/vinaya operator` | The Operator: starts, watches, resumes and cancels tasks, and tells you when someone must act. |
 
 See [Working with it](/docs/process/working-with-it) for when to run each.
 
-`vinaya pr rule` is a harness command; see [Harness commands](/docs/start/cli).
+`vinaya pr rule` and `vinaya task rule` are harness commands; see [Harness commands](/docs/start/cli).
 
 ## What's next
 
 ```cards
 - [Working with it](/docs/process/working-with-it) How you use these day to day
-- [Pauses and rulings](/docs/process/executing/pauses-and-rulings) When `vinaya pr rule` is needed
-- [Studio](/docs/features/studio) What Studio shows
+- [Pauses and rulings](/docs/process/executing/pauses-and-rulings) When a ruling is needed
+- [Run Vinaya Brain](/docs/features/studio) Watch your runs
 ```
