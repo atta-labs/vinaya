@@ -174,10 +174,12 @@ html[data-hero-words="named"] [data-factory-copy] {
   }
 }
 /* The homepage's entrance: its stars come in first (first-stars.ts marks them once drawn), and right behind them, over
-   the last of that, its words and the top bar together. Opacity alone. It is all here, in the page's first styles, so nothing
-   shows and then hides, and it needs no script to end: with none, or no scene, the words and the bar are there all the
-   same. The scene waits for the words before it starts its story (factory-scene.js). With less motion asked for there is
-   none of it. */
+   the last of that, its words and the top bar together. Opacity alone. All of them are simply there at rest: they are
+   held back only while <html> carries `data-hero-enters`, which first-stars.ts sets from the browser's first frame, before
+   anything is painted, and takes off again on a timer. So nothing shows and then hides, and nothing can stay hidden: with
+   no scripts, in a page the browser draws no frames for or draws late (a CSS animation stands on its first keyframe
+   there), or once React has drawn the page anew, the words and the bar are there. The scene waits for the words before it starts its
+   story (factory-scene.js). With less motion asked for there is none of it. */
 @keyframes hero-enter {
   /* nothing to the eye, but painted: the browser never counts words first drawn at 0 as the page's main content, and would
      report the page as ready seconds later than it is */
@@ -186,11 +188,11 @@ html[data-hero-words="named"] [data-factory-copy] {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-stars][data-on] {
+  html[data-hero-enters] [data-stars][data-on] {
     animation: hero-enter 500ms ease-out backwards;
   }
-  [data-factory-copy],
-  [data-bar-enters] {
+  html[data-hero-enters] [data-factory-copy],
+  html[data-hero-enters] [data-bar-enters] {
     animation: hero-enter 600ms ease-out 250ms backwards;
   }
 }

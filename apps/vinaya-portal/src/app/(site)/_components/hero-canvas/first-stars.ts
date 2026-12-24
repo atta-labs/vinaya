@@ -144,7 +144,23 @@ export function drawStars(random: typeof seeded, about: typeof gathered, view: t
 /** Drawn from the page's scripts, where the page came without the lines below (a visit from another page). */
 export const drawFirstStars = () => drawStars(seeded, gathered, VIEW)
 
+/** How long the entrance may hold anything back, from the browser's first frame: past its end (hero-core.css). Also how long
+ * that frame may take to come: later, the page has stood ready out of sight, and is simply there when it is seen. */
+export const ENTRANCE_MS = 2000
+
+/** Plays the entrance (hero-core.css): asked for in a frame, so only where the browser draws any, and let go of by a timer,
+ * which runs whether or not more frames come. It is also written into the page as text, so it uses only what it is handed. */
+export function playEntrance(ms: number) {
+  const page = document.documentElement
+  const asked = performance.now()
+  requestAnimationFrame(() => {
+    if (performance.now() - asked > ms) return
+    page.dataset.heroEnters = ''
+    setTimeout(() => page.removeAttribute('data-hero-enters'), ms)
+  })
+}
+
 /** The same as text, for the page's own render: tried before each paint until the words are in the page, and once more when
  * their lettering is there, should it have moved them. An opening asked for by name has another scene, and with less
  * motion asked for the scene opens at its end, so neither has them. */
-export const FIRST_STARS = `(()=>{const go=()=>{if(document.documentElement.dataset.heroWords==='named'||matchMedia('(prefers-reduced-motion: reduce)').matches)return;if(draw())document.fonts.ready.then(draw);else requestAnimationFrame(go)};const draw=()=>(${drawStars})(${seeded},${gathered},${JSON.stringify(VIEW)});requestAnimationFrame(go)})()`
+export const FIRST_STARS = `(${playEntrance})(${ENTRANCE_MS});(()=>{const go=()=>{if(document.documentElement.dataset.heroWords==='named'||matchMedia('(prefers-reduced-motion: reduce)').matches)return;if(draw())document.fonts.ready.then(draw);else requestAnimationFrame(go)};const draw=()=>(${drawStars})(${seeded},${gathered},${JSON.stringify(VIEW)});requestAnimationFrame(go)})()`

@@ -7,7 +7,7 @@ import { useServerInsertedHTML } from 'next/navigation'
 import { Heading } from '@vinaya/ui'
 import { useHeroLockupNodes } from '../hero-lockup-context'
 import { FactoryCopy } from './FactoryCopy'
-import { drawFirstStars, FIRST_STARS } from './first-stars'
+import { drawFirstStars, ENTRANCE_MS, FIRST_STARS, playEntrance } from './first-stars'
 import type { LedScene } from './FactoryOpening'
 import { HeroArrival } from './HeroArrival'
 import { HeroPortalCopy } from './HeroPortalCopy'
@@ -86,6 +86,8 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
       if (heroViewportRef.current?.dataset.heroFactory === undefined) drawFirstStars()
     }
     draw()
+    /* a page that opened here has had its entrance from its own render; the bar says so (TopBarChromeHost.tsx) */
+    if (!document.querySelector('[data-bar-enters]')) playEntrance(ENTRANCE_MS)
     window.addEventListener('resize', draw)
     return () => window.removeEventListener('resize', draw)
   }, [home, timeline])

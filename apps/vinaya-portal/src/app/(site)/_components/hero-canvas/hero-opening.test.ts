@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { FIRST_STARS } from './first-stars'
+import { ENTRANCE_MS, FIRST_STARS } from './first-stars'
 import {
   FACTORY_TIMELINE,
   HARNESS_TIMELINE,
@@ -236,29 +236,75 @@ describe('choosing the opening from the address', () => {
 describe('the entrance', () => {
   const css = readFileSync(new URL('./hero-core.css', import.meta.url), 'utf8')
 
-  it('draws the first stars from a script that stands on its own in the page, waiting for the words', () => {
-    const waiting: (() => void)[] = []
+  /** Runs the page's own script with nothing but what a page has: a name left over from its module would throw. */
+  const open = () => {
+    const clock = { now: 0 }
+    const frames: (() => void)[] = []
+    const timers: [() => void, number][] = []
+    const dataset: Record<string, string> = {}
     const page = {
-      document: { documentElement: { dataset: {} }, querySelector: () => null },
+      document: {
+        documentElement: {
+          dataset,
+          removeAttribute: (name: string) => name === 'data-hero-enters' && delete dataset.heroEnters
+        },
+        querySelector: () => null
+      },
       matchMedia: () => ({ matches: false }),
-      requestAnimationFrame: (fn: () => void) => waiting.push(fn)
+      requestAnimationFrame: (fn: () => void) => frames.push(fn),
+      performance: { now: () => clock.now },
+      setTimeout: (fn: () => void, ms: number) => timers.push([fn, ms])
     }
-    // run with nothing but what a page has: a name left over from this module would throw
     new Function(...Object.keys(page), FIRST_STARS)(...Object.values(page))
-    expect(waiting).toHaveLength(1)
-    waiting[0]?.()
-    expect(waiting).toHaveLength(2)
+    return { frames, timers, dataset, clock }
+  }
+
+  it('draws the first stars from a script that stands on its own in the page, waiting for the words', () => {
+    const { frames } = open()
+    const first = frames.splice(0)
+    for (const frame of first) frame()
+    // the words are not there yet: it asks for another frame, and only that
+    expect(frames).toHaveLength(1)
   })
 
-  it('brings the stars first, and the words and the bar right behind them, all within 1.2 s, and needs no script to end', () => {
-    const [, starsFor] = css.match(/\[data-stars\]\[data-on\] \{\s*animation: hero-enter (\d+)ms/) ?? []
+  it('holds nothing back until the browser draws a frame, and lets go on a timer, whether or not another ever comes', () => {
+    const { frames, timers, dataset } = open()
+    expect(dataset.heroEnters).toBeUndefined()
+    expect(timers).toHaveLength(0)
+    for (const frame of frames.splice(0)) frame()
+    expect(dataset.heroEnters).toBe('')
+    expect(timers.map(([, ms]) => ms)).toEqual([ENTRANCE_MS])
+    timers[0]?.[0]()
+    expect(dataset.heroEnters).toBeUndefined()
+  })
+
+  it('is left out where the first frame comes late: the page is simply there', () => {
+    const { frames, timers, dataset, clock } = open()
+    clock.now = ENTRANCE_MS + 1
+    for (const frame of frames.splice(0)) frame()
+    expect(dataset.heroEnters).toBeUndefined()
+    expect(timers).toHaveLength(0)
+  })
+
+  it('hides the stars, the words and the bar under no rule but the entrance’s own', () => {
+    const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    const hiding = rules.filter(([, , body]) => body?.includes('hero-enter '))
+    expect(hiding).toHaveLength(2)
+    for (const [, selectors] of hiding)
+      for (const one of selectors?.split(',') ?? []) expect(one.trim()).toStartWith('html[data-hero-enters] ')
+  })
+
+  it('brings the stars first, and the words and the bar right behind them, all within 1.2 s, before it lets go', () => {
+    const [, starsFor] =
+      css.match(/html\[data-hero-enters\] \[data-stars\]\[data-on\] \{\s*animation: hero-enter (\d+)ms/) ?? []
     const [, wordsFor, wordsAt] =
       css.match(
-        /\[data-factory-copy\],\s*\[data-bar-enters\] \{\s*animation: hero-enter (\d+)ms ease-out (\d+)ms backwards;/
+        /\[data-factory-copy\],\s*html\[data-hero-enters\] \[data-bar-enters\] \{\s*animation: hero-enter (\d+)ms ease-out (\d+)ms backwards;/
       ) ?? []
     expect(Number(wordsAt)).toBeGreaterThan(0)
     expect(Number(wordsAt)).toBeLessThanOrEqual(300)
     expect(Number(wordsAt)).toBeLessThan(Number(starsFor))
     expect(Number(wordsAt) + Number(wordsFor)).toBeLessThanOrEqual(1200)
+    expect(ENTRANCE_MS).toBeGreaterThan(Number(wordsAt) + Number(wordsFor))
   })
 })
