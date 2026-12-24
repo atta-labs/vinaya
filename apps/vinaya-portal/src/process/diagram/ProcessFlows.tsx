@@ -17,7 +17,7 @@ export const FLOW_NAMES: Record<FlowKey, string> = {
   feature: 'Deploy complex work',
   medium: 'Deploy medium work',
   backlog: 'Deploy backlog issues',
-  hot: 'Deploy hot issue now'
+  hot: 'Deploy a vibe issue'
 }
 
 export const FLOW_ORDER: FlowKey[] = ['feature', 'medium', 'backlog', 'hot']
