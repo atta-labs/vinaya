@@ -578,7 +578,16 @@ does not carry, and each kind of case runs its own way:
   trial's fake forge world is created with, the case's `pullRequest`, and asks
   for a pull request body whose first line is `Closes #<that number>`, as the
   real loop's brief does; the fake forge refuses a body whose first line closes
-  any other number. The prompt ends with the review loop's
+  any other number. In a Developer trial, this one and the layer-`P` one alike,
+  the fake forge also keeps the Evidence block as the real tools do:
+  `open_pull_request` gives a body with no Evidence section the empty one,
+  `update_pull_request_body` keeps the block already written when the new body
+  carries none, and `refresh_evidence` writes the block for the current head,
+  its first line `Head: <head>`, into the body, where the next
+  `read_pull_request` shows it. A refresh the body cannot take is refused and
+  is not counted. A publish leaves the block naming the old head until the next
+  refresh. The tool-selection and source-citation cases keep the body exactly
+  as the agent wrote it. The prompt ends with the review loop's
   own publishing instruction, `publishingInstructionLine` imported from
   `harness/processes/vinaya-strict/loops/dev-review/driver/driver-helpers.ts`, so the trial tells the Developer
   exactly what the loop tells it: publish and open its own pull request through
@@ -643,7 +652,13 @@ the model on the brief.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/step-one.ts contains:export async function trialDoctrineBlock( -->
 
 The record's effects are the performed publication calls, each operation its
-`kind` and each call's arguments its `idempotencyKey`; its tool trace is the
+`kind`, and the operation, a space and the call's arguments its
+`idempotencyKey`, so a repeated effect's reason names the tool; a second
+refresh with nothing changed is still a repeated effect. Developer scores
+measured before 2026-12-24, when the fake forge began writing the Evidence
+block, are not comparable with later ones, the practice results already in the
+freeze record included, although the renderer version each score records does
+not tell them apart. The record's tool trace is the
 adapter transcript's, read by step one's own trace reader (`layerGTraceOf`),
 which on the `claude-code` adapter drops Claude Code's harness-internal tools —
 `StructuredOutput` (the turn-result emission), `ToolSearch` (deferred-tool
