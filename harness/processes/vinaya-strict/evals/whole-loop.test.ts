@@ -1676,7 +1676,8 @@ describe('a start-only run', () => {
 
 // ── The setup commit against real base commits' own tests ───────────────────
 
-const REPOSITORY_ROOT = resolve(import.meta.dir, '../../../..')
+// A function, never a file-level root: these tests read installed packages and clones, no folder of this tree.
+const repositoryRoot = () => resolve(import.meta.dir, '../../../..')
 /** Longest one run of a base commit's tests or lint may take. */
 const BASE_TESTS_BUDGET_MS = 120_000
 const BASE_TEST_NAMES = ['log-entry-paths', 'ci-shards', 'own-workflow', 'no-log-forge-writes']
@@ -1685,7 +1686,7 @@ const BASE_TEST_NAMES = ['log-entry-paths', 'ci-shards', 'own-workflow', 'no-log
 function isWorkspaceLink(path: string): boolean {
   if (!lstatSync(path).isSymbolicLink()) return false
   const target = realpathSync(path)
-  return target.startsWith(`${realpathSync(REPOSITORY_ROOT)}/`) && !target.includes('/node_modules/')
+  return target.startsWith(`${realpathSync(repositoryRoot())}/`) && !target.includes('/node_modules/')
 }
 
 /**
@@ -1694,7 +1695,7 @@ function isWorkspaceLink(path: string): boolean {
  * checkout's own folder under the name its `package.json` gives.
  */
 function linkDependencies(checkout: string): void {
-  const installed = join(REPOSITORY_ROOT, 'node_modules')
+  const installed = join(repositoryRoot(), 'node_modules')
   const linked = join(checkout, 'node_modules')
   mkdirSync(linked, { recursive: true })
   for (const entry of readdirSync(installed)) {
@@ -1756,7 +1757,7 @@ describe('the setup commit keeps the base lint and workflow tests green', () => 
 
       const lint = await runInCheckout(clone, [
         process.execPath,
-        join(REPOSITORY_ROOT, 'node_modules/@biomejs/biome/bin/biome'),
+        join(repositoryRoot(), 'node_modules/@biomejs/biome/bin/biome'),
         'check',
         '--no-errors-on-unmatched',
         ...SETUP_FILES
