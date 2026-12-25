@@ -255,7 +255,7 @@ An evaluation trial asks whether the agents can do a task whose answer already e
 
 **What it can reach and call.** The shell has no network host. There is no web tool, and the driver tool that fetches a web page is neither granted nor answered. The tools left are the shell, the file tools, the task-list tools, tool search, the driver's other tools and the final structured answer, each only where the role's grants already allow it. Any other tool is refused. The two reviewers are held to the same rules as the Developer.
 
-**What Claude loads by itself.** The trial sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, so no memory file is loaded into an agent's context, the operator's own included.
+**What Claude loads by itself.** What every launch loads, and no more (§4g): the trial adds nothing to that and takes nothing from it.
 
 **What it can write.** The normal writable roots without the Bun package cache.
 
@@ -267,7 +267,6 @@ An evaluation trial asks whether the agents can do a task whose answer already e
 - A hard link made before the trial, inside a readable folder, to a file outside it. Whether the sandbox also stops the shell from making one during the trial is what the probe's hard-link step asks.
 - The file-tool check follows links when the hook runs, and the tool opens the path afterwards. A process left running in the sandbox could swap a file in the worktree for a link to a refused file in between, and the file tools do not pass through the sandbox.
 - What else the Claude program reads for itself without a tool call was not checked.
-- The operator's own Claude user settings and hooks still load. A user setting that allows more can widen what a trial's agent reads or reaches.
 - The operating system's folders are readable, and so are installed programs outside the folders named above.
 - Whatever history the task's own Git folder holds.
 - The model may remember the public repository.
@@ -275,6 +274,32 @@ An evaluation trial asks whether the agents can do a task whose answer already e
 - The driver itself is not confined.
 
 The conformance suite asks about the shell's side with no model (§9, "a trial's agent settings"): inside the generated trial settings Git and a commit through the repository's hooks must work, while the real repository, the package cache, the Engine's source copy, a new hard link to a repository file and github.com must be refused, and the normal settings must reach the repository and github.com. It runs only on macOS with `VINAYA_SANDBOX_CONFORMANCE=1`, and CI does not run it, so this side is proven only for a head it has passed on. The hook and the generated settings are proved in `harness/kernel/adapters/agents/parity.test.ts`.
+
+## 4g. What a launched agent loads by itself
+
+A launched agent gets what its role grants and what the launch gives it, not the setup of the person who runs it. A run is so the same on every machine.
+
+<!-- VINAYA:CLAIM: harness/kernel/adapters/agents/claude-code/settings.ts contains:'--setting-sources', -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/agents/claude-code/settings.ts contains:CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts contains:CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', -->
+<!-- VINAYA:CLAIM: harness/kernel/adapters/agents/codex/config.ts contains:'include_instructions = false', -->
+**Claude Code.** Every role launch, by the Engine or by `vinaya-dispatch`, first or resumed, passes `--setting-sources` with an empty value and turns on `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and `CLAUDE_CODE_DISABLE_CLAUDE_MDS`. Both set the two variables and `ENABLE_CLAUDEAI_MCP_SERVERS=false` on the launched process, so no claude.ai account connector loads; `vinaya-dispatch` also writes them into the `env` block of its settings file. With no setting source, the MCP servers the person or the branch configured are not loaded either; a role gets the servers its launch names. So none of the following is loaded: the person's settings, permission mode, extra folders, hooks, skills, helper agents and plugins, their instruction files, their saved memory notes, and the text any personal hook or plugin adds. No setting and no instruction file of the task's branch is loaded either. Both parts are needed: the empty value alone still loads saved memory notes.
+
+- The settings file passed with `--settings` is still read, so the role's permissions, sandbox block and hooks hold.
+- The generated settings name no permission mode. The agent runs in the default mode with the role's own allow list.
+- A launch that names no model gets Claude Code's own default, never the model in the person's settings.
+- The plugins and skills that come with Claude Code itself stay listed. They are the same on every machine.
+- Claude Code reads some inputs whatever the setting sources say, among them managed policy settings and `~/.claude.json` (`code.claude.com/docs/en/agent-sdk/claude-code-features`, "What settingSources does not control"). The launch does not turn those off.
+- The one-command sandbox probe of §4d is not a role launch and is unchanged.
+
+**Codex, launched by the Engine.** `CODEX_HOME` is the generated folder of the role, and the generated `config.toml` turns plugins off and sets `[skills] include_instructions = false`. Codex reads the person's skills from `$HOME/.agents/skills` whatever `CODEX_HOME` says, and `HOME` stays the person's, so no skill is listed to the agent, those that come with Codex included. The only thing taken from the person's own Codex folder is the login, copied as `auth.json`. The folder otherwise holds the generated files and what Codex writes itself. What else Codex reads from outside its home was not checked. This paragraph does not cover `vinaya-dispatch`; §4b describes that path.
+
+**Sign-in.** The person's subscription login works as before for both. A sign-in that depends on a personal setting no longer works with Claude Code: a helper program that prints a key (`apiKeyHelper`), a cloud provider's credential refresh command, or an address, token or provider switch written in the `env` block of the personal settings. No such setting is copied over. The other way is the environment, and only where the launch passes it on: an attended `vinaya-dispatch` inherits the environment of the shell that starts it. The Engine and unattended dispatch pass a named list of variables that holds none of these, so such a sign-in does not work there.
+
+**Where the package manager and build tool caches of a role go.** A role the Engine launches that may write its scratch folder keeps them there: the launch sets `npm_config_cache` to its `npm-cache` folder and `TURBO_CACHE_DIR` to its `turbo-cache` folder, for both agents and for the Developer of a trial (§4f). A role that may not write its scratch folder gets no cache folder setting.
+
+<!-- VINAYA:CLAIM: harness/kernel/isolation/policy.ts contains:TURBO_CACHE_DIR: `${scratch}/turbo-cache`, -->
+The default places are outside what a role may write. npm uses `~/.npm`. Turbo, in a linked worktree, uses the `.turbo` folder of the main checkout, and fails when it cannot create it, which stops a commit hook that runs it. No role gets either folder as a writable one: a role could then change what a later run outside the sandbox reads from the cache. A role that gets the two cache folders also gets `TURBO_TELEMETRY_DISABLED=1`, because the sandbox blocks the host Turbo sends usage data to. The cost is that a role reads nothing another run left in the main checkout's cache, so the first Turbo run of a task starts cold.
 
 ## 5. The run-directory guard — owner-only, symlink-refusing, with one exemption above the runtime root
 
@@ -404,6 +429,8 @@ How to run it:
   It prints each command's exit status under each agent. Every entry runs on inputs it can pass on: `verify-dispatch` on a tranche task that is dispatchable now, `check --all` with the body of the branch's open pull request. Where the forge offers neither, that entry is skipped and says so. A listed known failure is also run with no sandbox around it, in the same worktree with the same inputs; if it fails there too, it is no sandbox denial and the suite fails until the entry is removed (for `check-all`, per check, as above).
 
 Without `VINAYA_SANDBOX_CONFORMANCE=1`, an ordinary run of the test file runs only the command-list checks.
+
+The suite also runs one Turbo task on a small package inside each agent's Engine Developer sandbox (`openEngineSandboxSession`), with no Turbo variable of its own, and requires the cache entry to be in the `turbo-cache` folder of that session's scratch folder. An exit status alone proves nothing where the main checkout already holds a cache.
 
 ### The credential-confinement probes — inside the Engine launch shape
 

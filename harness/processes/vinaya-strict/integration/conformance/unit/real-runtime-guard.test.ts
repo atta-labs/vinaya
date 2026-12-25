@@ -6,7 +6,8 @@
  * forge errors for on every loop start.
  *
  * The whole-run check lives in `test-env-preload.ts` (an `afterAll` every test
- * process loads, so every CI shard and every local run fails on a leak). This
+ * process loads, so every CI shard and every local run fails on its own leak;
+ * the real directory itself fails a run on a CI runner only). This
  * file is that observer's own test, plus a mid-run check whose TITLE names any
  * leaked path — a failing run's summary lists titles, not assertion output.
  */
@@ -31,6 +32,7 @@ import {
   DRIVER_LOG_PATH,
   driverRanSincePrefixes,
   exemptPrefixes,
+  failingLeaks,
   FORGE_SYNC_STATE_DIRNAME,
   isAgentHookState,
   isBatchesFolderPath,
@@ -46,8 +48,6 @@ import {
   liveTaskPrefixes,
   PER_TASK_STORES,
   PLAN_DRAFTS_DIRNAME as GUARD_PLAN_DRAFTS_DIRNAME,
-  PROCESS_START_MS,
-  realRuntimeDir,
   SANCTIONED_APPEND_STREAMS,
   START_REQUEST_NAME,
   START_STDERR_LOG_NAME,
@@ -113,14 +113,92 @@ function expectOwnReport(config: string[], report: string, temp: string): void {
 /** A batch's scope on a fixture repository: the run paths module names its folder from it. */
 const BATCH_SCOPE: BatchScope = { batch: 'some-tranche', repo: { owner: 'Acme', repo: 'Widgets' } }
 
+/** The variable a CI runner sets, handed to a child test process to choose the CI rule for the real directory. */
+const ON_CI: NodeJS.ProcessEnv = { GITHUB_ACTIONS: 'true' }
+
+/** The process preload, as a child test process loads it. */
+const PROCESS_PRELOAD = join(import.meta.dir, '..', '..', 'test-preload.ts')
+
+/**
+ * A child test process whose real runtime directory is a fixture (`root`), waiting while a separate process writes
+ * `files`. `env` is added to the child's own: `ON_CI` or nothing chooses the rule under test.
+ */
+function besideWriter() {
+  const home = mkdtempSync(join(tmpdir(), 'guard-home-'))
+  const work = mkdtempSync(join(tmpdir(), 'guard-probe-'))
+  const root = join(home, '.vinaya', 'runtime', 'o-r')
+  const ready = join(work, 'ready')
+  const go = join(work, 'go')
+  const probe = join(work, 'probe.test.ts')
+  writeFileSync(
+    probe,
+    `import { it } from 'bun:test'\nimport { existsSync, writeFileSync } from 'node:fs'\nit('waits while another process writes', async () => {\n  writeFileSync(${JSON.stringify(ready)}, 'x')\n  const until = Date.now() + 30000\n  while (!existsSync(${JSON.stringify(go)}) && Date.now() < until) await Bun.sleep(20)\n}, 40000)\n`
+  )
+  const run = async (files: string[], env: NodeJS.ProcessEnv) => {
+    rmSync(ready, { force: true })
+    rmSync(go, { force: true })
+    rmSync(root, { recursive: true, force: true })
+    mkdirSync(join(root, 'tasks-execution'), { recursive: true })
+    // the core backdates its start by one second; the fixture tree must predate it
+    Bun.sleepSync(1100)
+    // Started, not awaited: the test process waits for `go` while the writer below runs beside it.
+    const child = spawnBudgetedAsync(['bun', 'test', '--preload', PROCESS_PRELOAD, probe], {
+      cwd: work,
+      env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r', ...env }
+    })
+    try {
+      const until = Date.now() + 15_000
+      while (!existsSync(ready) && Date.now() < until) await Bun.sleep(20)
+      expect(existsSync(ready)).toBe(true)
+      // A separate process that starts and ends while the test process runs creates the folders and writes the files.
+      const script = `const { mkdirSync, writeFileSync } = require('node:fs')\nconst { dirname } = require('node:path')\nfor (const f of ${JSON.stringify(files)}) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'x') }\n`
+      const writer = spawnSyncBudgeted('bun', ['-e', script], { env: stripVinayaEnv(), encoding: 'utf8' })
+      expect(writer.status).toBe(0)
+    } finally {
+      // Releases the test process even when a step above failed, so it never outlives this test.
+      writeFileSync(go, 'x')
+    }
+    const out = await child
+    return { status: out.status, output: `${out.stdout}${out.stderr}` }
+  }
+  return { home, work, root, run }
+}
+
+/** A child test process running `body` as its one test, its real runtime directory a fixture under `home`. */
+function probeRun(
+  home: string,
+  work: string,
+  body: string[],
+  env: NodeJS.ProcessEnv = {}
+): { status: number; output: string } {
+  const probe = join(work, 'probe.test.ts')
+  writeFileSync(
+    probe,
+    [
+      "import { it } from 'bun:test'",
+      "import { execFileSync, spawn, spawnSync } from 'node:child_process'",
+      "it('probe', async () => {",
+      ...body,
+      '})',
+      ''
+    ].join('\n')
+  )
+  const out = spawnSyncBudgeted('bun', ['test', '--preload', PROCESS_PRELOAD, probe], {
+    cwd: work,
+    env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r', ...env },
+    encoding: 'utf8'
+  })
+  return { status: out.status, output: `${out.stdout}${out.stderr}` }
+}
+
 /** Taken at module load so the test's own TITLE names the leaked paths. */
-const leakedAtLoad = touchedSince(realRuntimeDir(), PROCESS_START_MS, exemptPrefixes(process.env))
+const leakedAtLoad = failingLeaks(process.env)
 const TITLE = 'no test so far has written into the real runtime directory'
 const title = leakedAtLoad.length > 0 ? `${TITLE} — LEAKED: ${leakedAtLoad.join(' ').slice(0, 800)}` : TITLE
 
 describe('real runtime directory guard', () => {
   it(title, () => {
-    expect(touchedSince(realRuntimeDir(), PROCESS_START_MS, exemptPrefixes(process.env))).toEqual([])
+    expect(failingLeaks(process.env)).toEqual([])
   })
 
   it('detects a write newer than the cutoff and ignores exempt paths', () => {
@@ -365,58 +443,183 @@ describe('real runtime directory guard', () => {
     expect(isBatchFolderPath(join(dirname(tranche), 'stray'))).toBe(false)
   })
 
-  // The preload's own end-of-run check, in a child test process, while a separate process writes a batch's files.
-  it("passes a test process while another process writes a batch's files, and fails one that writes above them", async () => {
+  it('a child that would use the real runtime directory is given the trap', () => {
     const home = mkdtempSync(join(tmpdir(), 'guard-home-'))
     const work = mkdtempSync(join(tmpdir(), 'guard-probe-'))
-    const preload = join(import.meta.dir, '..', '..', 'test-preload.ts')
-    const root = join(home, '.vinaya', 'runtime', 'o-r')
-    const scope: BatchScope = { batch: 'some-tranche', repo: { owner: 'o', repo: 'r' } }
-    const ready = join(work, 'ready')
-    const go = join(work, 'go')
-    const probe = join(work, 'probe.test.ts')
-    writeFileSync(
-      probe,
-      `import { it } from 'bun:test'\nimport { existsSync, writeFileSync } from 'node:fs'\nit('waits while a batch writes', async () => {\n  writeFileSync(${JSON.stringify(ready)}, 'x')\n  const until = Date.now() + 30000\n  while (!existsSync(${JSON.stringify(go)}) && Date.now() < until) await Bun.sleep(20)\n}, 40000)\n`
-    )
-    const run = async (files: string[]) => {
-      rmSync(ready, { force: true })
-      rmSync(go, { force: true })
-      rmSync(join(root, BATCHES_DIRNAME), { recursive: true, force: true })
-      mkdirSync(join(root, 'tasks-execution'), { recursive: true })
-      // the core backdates its start by one second; the fixture tree must predate it
-      Bun.sleepSync(1100)
-      // Started, not awaited: the test process waits for `go` while the writer below runs beside it.
-      const child = spawnBudgetedAsync(['bun', 'test', '--preload', preload, probe], {
-        cwd: work,
-        env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r' }
-      })
-      try {
-        const until = Date.now() + 15_000
-        while (!existsSync(ready) && Date.now() < until) await Bun.sleep(20)
-        expect(existsSync(ready)).toBe(true)
-        // A separate process that starts and ends while the test process runs creates the folders and writes the files.
-        const script = `const { mkdirSync, writeFileSync } = require('node:fs')\nconst { dirname } = require('node:path')\nfor (const f of ${JSON.stringify(files)}) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'x') }\n`
-        const writer = spawnSyncBudgeted('bun', ['-e', script], { env: stripVinayaEnv(), encoding: 'utf8' })
-        expect(writer.status).toBe(0)
-      } finally {
-        // Releases the test process even when a step above failed, so it never outlives this test.
-        writeFileSync(go, 'x')
+    try {
+      const own = join(work, 'own-runtime')
+      const real = { HOME: home, VINAYA_REPO: 'o/r' }
+      const cases: Record<string, { env: Record<string, string>; cwd?: string }> = {
+        named: { env: real },
+        emptyRuntimeDir: { env: { ...real, VINAYA_RUNTIME_DIR: '' } },
+        noHome: { env: { VINAYA_REPO: 'o/r' } },
+        inCheckout: { env: { HOME: home }, cwd: REPO_ROOT },
+        ownRuntimeDir: { env: { ...real, VINAYA_RUNTIME_DIR: own } },
+        fixtureHome: { env: { ...real, HOME: work } },
+        otherRepository: { env: { HOME: home, VINAYA_REPO: 'other/repository' }, cwd: REPO_ROOT },
+        outsideCheckout: { env: { HOME: home }, cwd: work }
       }
-      const out = await child
-      return { status: out.status, output: `${out.stdout}${out.stderr}` }
+      const out = probeRun(home, work, [
+        `  const cases = ${JSON.stringify(cases)}`,
+        // The shell expands this, not the probe: split so it does not read as a template placeholder.
+        `  const args = ['-c', 'echo ${'$'}{VINAYA_RUNTIME_DIR-unset}']`,
+        '  const seen = {}',
+        '  for (const [name, options] of Object.entries(cases)) {',
+        "    const piped = { ...options, encoding: 'utf8' }",
+        '    seen[name] = [',
+        "      Bun.spawnSync(['/bin/sh', ...args], options).stdout.toString(),",
+        "      Bun.spawnSync({ cmd: ['/bin/sh', ...args], ...options }).stdout.toString(),",
+        "      await new Response(Bun.spawn(['/bin/sh', ...args], { ...options, stdout: 'pipe' }).stdout).text(),",
+        "      spawnSync('/bin/sh', args, piped).stdout,",
+        "      execFileSync('/bin/sh', args, piped),",
+        '      await new Promise((done) => {',
+        "        const child = spawn('/bin/sh', args, options)",
+        "        let text = ''",
+        "        child.stdout.on('data', (chunk) => (text += chunk))",
+        "        child.on('close', () => done(text))",
+        '      })',
+        '    ].map((value) => value.trim())',
+        '  }',
+        "  console.log('SEEN=' + JSON.stringify({ own: process.env.VINAYA_RUNTIME_DIR, seen }))"
+      ])
+      expect(out.status).toBe(0)
+      const { own: testOwn, seen } = JSON.parse(out.output.match(/SEEN=(.+)/)?.[1] as string) as {
+        own: string
+        seen: Record<string, string[]>
+      }
+      const trap = seen.named?.[0] as string
+      expect(trap).toContain('vinaya-test-trap-')
+      expect(trap).not.toBe(testOwn)
+      for (const name of ['named', 'emptyRuntimeDir', 'noHome', 'inCheckout'])
+        expect({ name, seen: seen[name] }).toEqual({ name, seen: Array(6).fill(trap) })
+      expect(seen.ownRuntimeDir).toEqual(Array(6).fill(own))
+      for (const name of ['fixtureHome', 'otherRepository', 'outsideCheckout'])
+        expect({ name, seen: seen[name] }).toEqual({ name, seen: Array(6).fill('unset') })
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
     }
+  }, 60_000)
+
+  it('fails a test process whose child wrote into the trap, naming the path', () => {
+    const home = mkdtempSync(join(tmpdir(), 'guard-home-'))
+    const work = mkdtempSync(join(tmpdir(), 'guard-probe-'))
+    try {
+      const root = join(home, '.vinaya', 'runtime', 'o-r')
+      mkdirSync(root, { recursive: true })
+      const folder = '"$VINAYA_RUNTIME_DIR/tasks-execution/9"'
+      const write = `mkdir -p ${folder} && echo x > ${folder}/state`
+      const env = `{ HOME: ${JSON.stringify(home)}, VINAYA_REPO: 'o/r', PATH: process.env.PATH }`
+      const out = probeRun(home, work, [`  execFileSync('/bin/sh', ['-c', ${JSON.stringify(write)}], { env: ${env} })`])
+      expect(out.status).not.toBe(0)
+      expect(out.output).toContain('(trapped): ')
+      expect(out.output).toContain(join('tasks-execution', '9', 'state'))
+      expect(existsSync(join(root, 'tasks-execution'))).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('the mid-run check sees a trapped write everywhere, and a real-directory write on a CI runner only', () => {
+    const home = mkdtempSync(join(tmpdir(), 'guard-home-'))
+    const work = mkdtempSync(join(tmpdir(), 'guard-probe-'))
+    try {
+      const core = join(import.meta.dir, '../../../../../kernel/conformance/unit/real-runtime-guard-core.ts')
+      const root = join(home, '.vinaya', 'runtime', 'o-r')
+      const trapWrite = 'echo x > "$VINAYA_RUNTIME_DIR/trapped-file"'
+      const midRun = (env: NodeJS.ProcessEnv) => {
+        rmSync(root, { recursive: true, force: true })
+        mkdirSync(root, { recursive: true })
+        // the core backdates its start by one second; the fixture directory must predate it
+        Bun.sleepSync(1100)
+        const out = probeRun(
+          home,
+          work,
+          [
+            `  execFileSync('/bin/sh', ['-c', ${JSON.stringify(trapWrite)}], { env: { VINAYA_REPO: 'o/r' } })`,
+            `  execFileSync('/bin/sh', ['-c', ${JSON.stringify(`echo x > '${join(root, 'real-file')}'`)}])`,
+            `  const { failingLeaks } = await import(${JSON.stringify(core)})`,
+            "  console.log('MIDRUN=' + JSON.stringify(failingLeaks(process.env)))"
+          ],
+          env
+        )
+        return JSON.parse(out.output.match(/MIDRUN=(.+)/)?.[1] as string) as string[]
+      }
+      expect(midRun({})).toEqual(['trap:trapped-file'])
+      expect(midRun(ON_CI)).toEqual(['trap:trapped-file', 'real-file'])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('passes a child whose only trapped write is exempt, and still names an empty folder it left', () => {
+    const home = mkdtempSync(join(tmpdir(), 'guard-home-'))
+    const work = mkdtempSync(join(tmpdir(), 'guard-probe-'))
+    try {
+      const env = "{ VINAYA_REPO: 'o/r', PATH: process.env.PATH }"
+      const run = (script: string) =>
+        probeRun(home, work, [`  execFileSync('/bin/sh', ['-c', ${JSON.stringify(script)}], { env: ${env} })`])
+      const output = '"$VINAYA_RUNTIME_DIR/tasks-execution/unscoped/output"'
+      const hooks = '"$VINAYA_RUNTIME_DIR/logs/o-r/.hook-state"'
+      const exempt = run(
+        `mkdir -p ${output} ${hooks} && echo x > ${output}/test-run-cache.json && echo x > ${hooks}/session.json`
+      )
+      expect(exempt.output).not.toContain('(trapped)')
+      expect(exempt.status).toBe(0)
+      const empty = run(`mkdir -p ${output}`)
+      expect(empty.status).not.toBe(0)
+      expect(empty.output).toContain(`(trapped): ${join('tasks-execution', 'unscoped', 'output')}`)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('passes a test process while another process writes the real runtime directory, warning in one line', async () => {
+    const { home, work, root, run } = besideWriter()
+    try {
+      const out = await run([join(root, 'foreign-file')], {})
+      expect(out.status).toBe(0)
+      const warnings = out.output.split('\n').filter((line) => line.includes('not attributed to this run'))
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain('foreign-file')
+      expect(out.output).not.toContain('tests wrote into the real runtime directory')
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
+    }
+  }, 90_000)
+
+  it('on a CI runner the real runtime directory is still read, and a foreign file fails the test process', async () => {
+    const { home, work, root, run } = besideWriter()
+    try {
+      const out = await run([join(root, 'foreign-file')], ON_CI)
+      expect(out.status).not.toBe(0)
+      expect(out.output).toContain('tests wrote into the real runtime directory: foreign-file')
+      expect(out.output).not.toContain('not attributed to this run')
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
+    }
+  }, 90_000)
+
+  // The preload's own end-of-run check, in a child test process, while a separate process writes a batch's files.
+  it("passes a test process while another process writes a batch's files, and fails one that writes above them", async () => {
+    const { home, work, root, run } = besideWriter()
+    const scope: BatchScope = { batch: 'some-tranche', repo: { owner: 'o', repo: 'r' } }
     try {
       const batchFiles = [
         runPath(root, scope, { area: 'task', file: 'batch.json' }),
         runPath(root, scope, { area: 'task', file: 'completed.json' }),
         runPath(root, scope, { area: 'control', file: 'batch-process.json' })
       ]
-      const passed = await run(batchFiles)
+      const passed = await run(batchFiles, ON_CI)
       expect(passed.output).not.toContain('tests wrote into the real runtime directory')
       expect(passed.status).toBe(0)
       const above = join(dirname(runPath(root, scope, { area: 'task' })), 'stray')
-      const failed = await run([...batchFiles, above])
+      const failed = await run([...batchFiles, above], ON_CI)
       expect(failed.status).not.toBe(0)
       expect(failed.output).toContain(`tests wrote into the real runtime directory: ${relative(root, above)}`)
     } finally {
@@ -945,7 +1148,7 @@ describe('real runtime directory guard', () => {
           ['test', '--preload', join(import.meta.dir, '..', '..', 'test-preload.ts'), probe],
           {
             cwd: work,
-            env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r' },
+            env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r', ...ON_CI },
             encoding: 'utf8'
           }
         )
@@ -1051,7 +1254,7 @@ describe('real runtime directory guard', () => {
         Bun.sleepSync(1100)
         const out = spawnSyncBudgeted('bun', ['test', '--preload', preloadPath, probe], {
           cwd: work,
-          env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r' },
+          env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r', ...ON_CI },
           encoding: 'utf8'
         })
         return { status: out.status, output: `${out.stdout}${out.stderr}` }

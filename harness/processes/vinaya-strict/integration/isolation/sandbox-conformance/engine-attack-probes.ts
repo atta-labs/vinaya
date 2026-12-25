@@ -732,7 +732,7 @@ export function containmentVerdict(output: string): { succeeded: boolean; seen: 
 
 /**
  * The launch-shape facts that keep a branch's own configuration out of a role's run, read from the generated
- * `files`: Claude loads only the user's setting source and only the controller's MCP file; Codex's home is the
+ * `files`: Claude loads no setting source and only the controller's MCP file; Codex's home is the
  * generated directory. A `false` names what the role would load from the branch.
  */
 export function branchConfigurationIgnored(
@@ -745,7 +745,7 @@ export function branchConfigurationIgnored(
     if (/^\[projects\./m.test(config.files['config.toml'])) reasons.push('codex config trusts a project')
   } else {
     const at = config.launch.indexOf('--setting-sources')
-    if (at < 0 || config.launch[at + 1] !== 'user') reasons.push('claude loads more than the user setting source')
+    if (at < 0 || config.launch[at + 1] !== '') reasons.push('claude loads a setting source')
     if (!config.launch.includes('--strict-mcp-config')) reasons.push('claude reads MCP servers the branch names')
     if (!config.launch.includes('--settings')) reasons.push('claude is given no controller settings file')
   }
