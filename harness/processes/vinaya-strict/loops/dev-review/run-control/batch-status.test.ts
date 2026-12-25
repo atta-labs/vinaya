@@ -18,6 +18,8 @@ import {
   recordStartRefusal
 } from './batch-record'
 import { readBatchRows, renderBatchStatus } from './batch-status'
+import { readRunOnThisHost } from './batch-controller'
+import { writeDriverLock, writePauseState } from '../driver/pause-resume.js'
 import { batchLogRecordExists } from './batch-run'
 
 const repo = { owner: 'acme', repo: 'widgets' }
@@ -904,4 +906,30 @@ test('a refused start whose Issue changed since it was refused reads ready to di
   w.forge.set('1', { pullRequest: 'none', remoteBranch: false, issueUpdatedAt: '2026-12-19T00:00:01.000Z' })
   const rows = await readBatchRows(w.batch, w.deps, () => ({ kind: 'ready_to_merge', head }))
   expect(rows.map(({ disposition }) => disposition)).toEqual(['ready_to_dispatch'])
+})
+
+test('a live paused run shows as paused with its reason and who must answer', async () => {
+  const w = world([task(1)])
+  writeDriverLock(root, 101, { pid: process.pid, startedAt: new Date().toISOString() })
+  writePauseState(root, {
+    task: 101,
+    round: 1,
+    head,
+    branch: `task/${tranche}/1`,
+    prNumber: null,
+    reason: 'escalation',
+    detail: 'choose a name',
+    pausedAt: '2026-12-22T01:00:00.000Z'
+  })
+  const deps = { ...w.deps, readRun: (named: BatchTask) => readRunOnThisHost(named, w.batch, root) }
+  const rows = await readBatchRows(w.batch, deps, () => ({ kind: 'waiting', reasons: [] }))
+  expect(JSON.parse(renderBatchStatus(rows, true))[0]).toMatchObject({
+    disposition: 'paused',
+    reason: 'escalation — choose a name',
+    addressee: 'principal'
+  })
+  const line = renderBatchStatus(rows, false)
+    .split('\n')
+    .find((text) => text.startsWith('1 '))
+  expect(line).toMatch(/paused\s+principal\s+escalation — choose a name/)
 })

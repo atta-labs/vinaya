@@ -4,13 +4,16 @@
  * old vendor's Developer session behind. A checkpoint that is cancelled, completed, exhausted or records no agent
  * cannot be continued, so it is set aside, and the next run starts from the task's branch and pull request, which are
  * never touched. The checkpoint is moved, never deleted: its three sqlite files go together into a timestamped folder
- * of the task's run directory. A task whose record names the removed runner is refused, and nothing is changed.
+ * of the task's run directory, and the record of a cancelled pause goes into the same folder, so the next run does not
+ * return to it. A task whose record names the removed runner is refused, and nothing is changed.
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, renameSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, renameSync, unlinkSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { assembleAndRenderBrief } from '@harness/workflow/tools/task-contract/brief-assembly.js'
+import { defaultControlStoreDeps, readResolution } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { REMOVED_RUNNER } from '@harness/kernel/config/schema/config-schema.js'
 import { type AgentVendor, type DispatchEffort, isDispatchEffort } from '../dispatch/dispatch.js'
 import {
@@ -21,11 +24,12 @@ import {
   findOpenPrForBranch
 } from '../driver/developer-dispatch.js'
 import {
+  answersPause,
   escalationIdFor,
   isDriverPidAlive,
+  pauseStatePath,
   readDriverLock,
   readPauseState,
-  readResolutionRecord,
   writePauseState
 } from '../driver/pause-resume.js'
 import { runtimeDir as thisRepoRuntimeDir } from '../driver/reviewer-dispatch.js'
@@ -77,7 +81,10 @@ export type SwitchTaskDeps = {
    * when the file cannot be read. Absent, no checkpoint reads as ended.
    */
   readCheckpointEnd?: (checkpointFile: string, task: number) => Promise<'completed' | 'exhausted' | null>
-  /** Whether the task's held pause was resolved as a cancel, which ends the run its checkpoint belongs to. Absent, none is. */
+  /**
+   * Whether the task's held pause was resolved as a cancel, which ends the run its checkpoint belongs to: the
+   * checkpoint and the pause record are both set aside. Absent, none is.
+   */
   pauseCancelled?: (task: number) => boolean
   /** Whether the task's branch carries commits beyond main or has a pull request. */
   hasPublishedWork: (task: number) => boolean
@@ -88,7 +95,10 @@ export type SwitchTaskDeps = {
   rewritePauseAgent: (task: number, agent: AgentVendor, model: string | undefined) => boolean
   logLine: (task: number, words: string) => void
   now: () => Date
-  /** Whether the task holds a pause record: a live driver that holds one is only waiting, not working a turn. */
+  /**
+   * Whether the task holds a pause a live driver can only be waiting in: one nobody has answered, or a cancelled one.
+   * False with no pause, a pause already answered to go on, or an answer that cannot be read.
+   */
   holdsPause: (task: number) => boolean
   /** Sends the driver a SIGTERM. */
   stopDriver: (pid: number) => void
@@ -103,6 +113,8 @@ export type SwitchTaskDeps = {
   ) => Promise<string>
   /** The effort a held pause records, kept across a switch because effort levels are the same for both agents; absent when none is held. */
   heldEffort?: (task: number) => DispatchEffort | undefined
+  /** Moves one checkpoint file into the folder; a rename when absent. */
+  moveCheckpointFile?: (from: string, to: string) => void
 }
 
 /** How long a stopped driver has to exit, and how often that is checked. */
@@ -115,7 +127,7 @@ export type SwitchTaskResult =
       kind: 'switched'
       message: string
       publishedWork: boolean
-      /** The folder the checkpoint went to; null when the task had no checkpoint. */
+      /** The folder the checkpoint and a cancelled pause went to; null when nothing was set aside. */
       folder: string | null
       moved: string[]
     }
@@ -179,35 +191,53 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
   // The Engine continues a checkpoint on either agent, so one it can still continue stays where it is. One it cannot
   // is set aside: a cancelled, completed or exhausted run has nothing to continue, and a checkpoint with no recorded
   // agent (or one that cannot be read) is refused by the run.
+  const cancelled = deps.pauseCancelled?.(task) === true
   const runEnded = existsSync(database)
-    ? ((await deps.readCheckpointEnd?.(database, task)) ?? null) !== null || deps.pauseCancelled?.(task) === true
+    ? cancelled || ((await deps.readCheckpointEnd?.(database, task)) ?? null) !== null
     : false
   const resumable = existsSync(database) && record !== null && record.agent !== null && !runEnded
   // Listed after the reads: opening a database to read it can remove its write-ahead siblings.
   const present = CHECKPOINT_FILES.filter((name) => existsSync(join(runDir, name)))
+  // A cancelled pause left in place would end the next run as cancelled, with or without a checkpoint.
+  const pauseFile = pauseStatePath(deps.runtimeDir, task)
+  const cancelledPause = cancelled && existsSync(pauseFile)
   let folder: string | null = null
-  if (present.length > 0 && !resumable) {
+  if (!resumable && (present.length > 0 || cancelledPause)) {
     folder = freshFolder(runDir, deps.now())
     mkdirSync(folder, { recursive: true })
+    // The record is in the folder before the database file moves, and leaves its own place only after: a switch cut
+    // short still finds the task cancelled, and a second switch completes it.
+    if (cancelledPause) copyFileSync(pauseFile, join(folder, basename(pauseFile)))
     // The database file goes last: a switch cut short leaves it in place, so the next run still refuses rather than
     // opening a lone file whose log it lost.
-    for (const name of [...present].reverse()) renameSync(join(runDir, name), join(folder, name))
+    const move = deps.moveCheckpointFile ?? renameSync
+    for (const name of [...present].reverse()) move(join(runDir, name), join(folder, name))
+    if (cancelledPause) unlinkSync(pauseFile)
   }
-  deps.rewritePauseAgent(task, agent, input.model)
+  // A cancelled pause keeps the agent it was raised with: it is history, not a pause the new agent resumes.
+  if (!cancelled) deps.rewritePauseAgent(task, agent, input.model)
   const fromAgent = record?.agent ?? 'unrecorded'
   const fromModel = record?.model ? record.model : 'vendor default'
   const toModel = input.model ?? 'vendor default'
   deps.logLine(
     task,
     `Switched task ${task} from ${fromAgent} (${fromModel}) to ${agent} (${toModel}); old checkpoint ${
-      resumable ? 'kept in place, continued on the new agent' : (folder ?? 'none, the task had no checkpoint')
-    }`
+      resumable
+        ? 'kept in place, continued on the new agent'
+        : present.length > 0
+          ? folder
+          : 'none, the task had no checkpoint'
+    }${cancelledPause ? `; cancelled pause set aside in ${folder}` : ''}`
   )
   const where = resumable
     ? `Its checkpoint stays in place: the run continues it on ${agent}, with its round and findings, in a fresh ${agent} Developer session.`
     : folder === null
       ? 'The task had no checkpoint to set aside.'
-      : `The old checkpoint is kept in ${folder}.`
+      : present.length === 0
+        ? `The task had no checkpoint; the cancelled pause is kept in ${folder}.`
+        : cancelledPause
+          ? `The old checkpoint and the cancelled pause are kept in ${folder}.`
+          : `The old checkpoint is kept in ${folder}.`
   const work = resumable
     ? 'Its branch and pull request are untouched.'
     : publishedWork
@@ -228,7 +258,7 @@ export async function switchTask(input: SwitchTaskInput, deps: SwitchTaskDeps): 
     message: `vinaya task switch: task ${task} now continues on ${agent} (${toModel}). ${where} ${work} Started: ${run} --background\n${acknowledgement}`,
     publishedWork,
     folder,
-    moved: resumable ? [] : present
+    moved: resumable ? [] : [...present, ...(cancelledPause ? [basename(pauseFile)] : [])]
   }
 }
 
@@ -289,6 +319,31 @@ export function realHasPublishedWork(
   return deps.findOpenPrForBranch(branch) !== null || deps.commitsBeyondMain(branch) > 0
 }
 
+/**
+ * The held pause's answer, pause and answer both read from `runtimeDir`. A damaged answer is `unreadable`, never taken
+ * for a missing one: the switch sends a stop signal only to a driver it knows is waiting.
+ */
+function readPauseAnswer(
+  runtimeDir: string,
+  task: number
+): 'none' | 'unanswered' | 'continued' | 'cancelled' | 'unreadable' {
+  const held = readPauseState(runtimeDir, task)
+  if (held === null) return 'none'
+  try {
+    const answer = readResolution(
+      defaultControlStoreDeps(() => tasksExecutionRoot(runtimeDir)),
+      task,
+      held.escalationId ?? escalationIdFor(held.task, held.round, held.head)
+    )
+    if (answer.status === 'corrupt') return 'unreadable'
+    if (answer.status === 'absent' || !answersPause(held, answer.value))
+      return held.continuedAt === undefined ? 'unanswered' : 'continued'
+    return answer.value.decision === 'cancel' ? 'cancelled' : 'continued'
+  } catch {
+    return 'unreadable'
+  }
+}
+
 export function liveSwitchDeps(runtimeDir: string, published: SwitchTaskDeps['hasPublishedWork']): SwitchTaskDeps {
   return {
     runtimeDir,
@@ -299,18 +354,7 @@ export function liveSwitchDeps(runtimeDir: string, published: SwitchTaskDeps['ha
     },
     readCheckpointRecord: readCheckpointRecordFromFile,
     readCheckpointEnd: readCheckpointEndFromFile,
-    pauseCancelled: (task) => {
-      const held = readPauseState(runtimeDir, task)
-      if (held === null) return false
-      try {
-        return (
-          readResolutionRecord(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
-            ?.decision === 'cancel'
-        )
-      } catch {
-        return false
-      }
-    },
+    pauseCancelled: (task) => readPauseAnswer(runtimeDir, task) === 'cancelled',
     hasPublishedWork: published,
     rewritePauseAgent: (task, agent, model) => {
       const held = readPauseState(runtimeDir, task)
@@ -323,7 +367,10 @@ export function liveSwitchDeps(runtimeDir: string, published: SwitchTaskDeps['ha
     },
     logLine: (task, words) => appendDriverLine(loopLogPathFor(null, task, runtimeDir), words),
     now: () => new Date(),
-    holdsPause: (task) => readPauseState(runtimeDir, task) !== null,
+    holdsPause: (task) => {
+      const answer = readPauseAnswer(runtimeDir, task)
+      return answer === 'unanswered' || answer === 'cancelled'
+    },
     stopDriver: (pid) => {
       try {
         process.kill(pid, 'SIGTERM')

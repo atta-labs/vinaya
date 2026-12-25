@@ -198,3 +198,30 @@ describe('batch eligibility', () => {
     expect(decideBatch({ capacity: 2, tasks: [...tasks].reverse() })).toEqual(first)
   })
 })
+
+describe('a task answered after its slot was given away', () => {
+  test('an answered task over the capacity reads running, and no other starts until the count is below it', () => {
+    const alive = run({ driverLive: true })
+    const waiting = run({ driverLive: true, pause: { reason: 'escalation', disposition: 'awaiting_ruling' } })
+    const given = kinds({ capacity: 1, tasks: [task('1', { run: waiting }), task('2'), task('3')] })
+    expect(given['1']).toMatchObject({ kind: 'paused', driverLive: true })
+    expect(given['2']).toEqual({ kind: 'ready' })
+
+    const answered = kinds({ capacity: 1, tasks: [task('1', { run: alive }), task('2', { run: alive }), task('3')] })
+    expect(answered['1']).toEqual({ kind: 'running' })
+    expect(answered['2']).toEqual({ kind: 'running' })
+    expect(answered['3']).toEqual({ kind: 'waiting_capacity', inUse: 2, capacity: 1 })
+
+    const oneDone = kinds({
+      capacity: 1,
+      tasks: [task('1', { run: alive }), task('2', { pullRequest: 'merged' }), task('3')]
+    })
+    expect(oneDone['3']).toEqual({ kind: 'waiting_capacity', inUse: 1, capacity: 1 })
+
+    const bothDone = kinds({
+      capacity: 1,
+      tasks: [task('1', { pullRequest: 'merged' }), task('2', { pullRequest: 'merged' }), task('3')]
+    })
+    expect(bothDone['3']).toEqual({ kind: 'ready' })
+  })
+})
