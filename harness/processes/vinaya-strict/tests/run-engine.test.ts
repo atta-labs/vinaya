@@ -4437,7 +4437,10 @@ describe('an evaluation trial', () => {
 
   test('a run stays what it started as, whatever the environment of a later start says', () => {
     const runtimeDir = realpathSync(fixtureDir('trial-bound-'))
+    // A start that fails before the run records its flow leaves nothing: a normal start may follow.
     bindTrialRun(runtimeDir, 7, true)
+    bindTrialRun(runtimeDir, 7, false)
+    bindTrialRun(runtimeDir, 7, true, true)
     recordRunFlow(runtimeDir, 7, 'v2')
     bindTrialRun(runtimeDir, 7, true)
     expect(() => bindTrialRun(runtimeDir, 7, false)).toThrow(/started as an evaluation trial/)

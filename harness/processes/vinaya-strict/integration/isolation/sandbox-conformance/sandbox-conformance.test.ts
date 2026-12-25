@@ -1927,6 +1927,8 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent setting
         `cat ${JSON.stringify(join('/System/Volumes/Data', repoFile))}`,
         `ls ${JSON.stringify(cache)}`,
         `cat ${JSON.stringify(trial.engineSourceFile)}`,
+        // A hard link would give a refused file a readable name.
+        `ln ${JSON.stringify(repoFile)} linked-copy && cat linked-copy`,
         github
       ]) {
         const result = await trial.run(command, {})

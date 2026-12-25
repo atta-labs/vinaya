@@ -1794,9 +1794,13 @@ export function prepareTrialLaunch(trial: EngineTrial, runtimeDir: string, task:
 
 const trialFolderOf = (runDir: string): string => join(runDir, 'trial')
 
-/** Refuses a start whose trial setting differs from the one the task's run began with, and records a new trial. */
-export function bindTrialRun(runtimeDir: string, task: number, asked: boolean): void {
+/**
+ * Refuses a start whose trial setting differs from the one the task's run began with. `record` marks a new
+ * trial, and is passed only where the run records its flow: a start that fails earlier leaves nothing behind.
+ */
+export function bindTrialRun(runtimeDir: string, task: number, asked: boolean, record = false): void {
   bindTrialToRun({
+    record,
     marker: join(runDirectory(runtimeDir, task), 'trial-run'),
     asked,
     started: recordedRunFlow(runtimeDir, task) !== undefined
@@ -5161,6 +5165,7 @@ async function runLive(
   // Developer turn consumes `rulings.owed`; a driver started to continue after a ruling owes the same re-run.
   const roundTestsRerun = { owed: opts.rulingsOwed === true }
   refuseRemovedRunnersTask(runtimeDir, args.task)
+  bindTrialRun(runtimeDir, args.task, opts.trial !== undefined, true)
   recordRunFlow(runtimeDir, args.task, loaded.flowKey)
   configureEngineLogEnvironment()
   setEngineLogIdentity(loaded, args.agent)

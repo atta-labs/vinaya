@@ -47,7 +47,7 @@ export function trialDeniedRoots(platform: string): TrialDeniedRoots {
     throw new Error(
       `an evaluation trial cannot work out what to refuse on ${platform}: the list is known for macOS only, so no agent is started`
     )
-  const people = ['/Users', '/private/tmp', '/private/var/folders', '/Volumes']
+  const people = ['/Users', '/private/tmp', '/private/var/folders', '/private/var/tmp', '/Volumes']
   return { shell: [...people, '/System/Volumes/Data'], fileTools: [...people, '/System/Volumes', '/.vol'] }
 }
 
@@ -96,7 +96,7 @@ export function startTrial(input: { agent: string; platform: string; path: strin
  * refused, and so is a normal run continued as a trial. `started` says the run has already begun; `marker` is the
  * file that records a trial.
  */
-export function bindTrialToRun(input: { marker: string; asked: boolean; started: boolean }): void {
+export function bindTrialToRun(input: { marker: string; asked: boolean; started: boolean; record: boolean }): void {
   const recorded = existsSync(input.marker)
   if (recorded && !input.asked)
     throw new Error(
@@ -107,6 +107,7 @@ export function bindTrialToRun(input: { marker: string; asked: boolean; started:
       throw new Error(
         'this run started as a normal run and cannot continue as an evaluation trial; no agent is started'
       )
+    if (!input.record) return
     mkdirSync(dirname(input.marker), { recursive: true })
     writeFileSync(input.marker, TRIAL_SETTING_VALUE + '\n')
   }
