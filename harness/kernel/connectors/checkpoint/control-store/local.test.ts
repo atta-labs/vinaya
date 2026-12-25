@@ -371,6 +371,134 @@ describe('stale writes are refused inside the store', () => {
   })
 })
 
+function slotPath(task: number, epoch: number): string {
+  return join(dir, String(task), 'control', 'ownership', `epoch-${String(epoch).padStart(6, '0')}.json`)
+}
+
+function filesUnder(root: string): string[] {
+  return (readdirSync(root, { recursive: true }) as string[]).sort()
+}
+
+const TORN_SLOT = '{"version":1,"kind":"ow'
+
+const fencedWrites: [string, (epoch: number) => unknown][] = [
+  [
+    'a run',
+    (epoch) => writeRun(deps, 551, epoch, { runId: 'run-a', pid: 100, host: 'box', startedAt: clock.toISOString() })
+  ],
+  [
+    'an input',
+    (epoch) =>
+      writeInput(deps, 551, epoch, {
+        runId: 'run-a',
+        source: 'fresh',
+        pr: null,
+        round: 0,
+        recordedAt: clock.toISOString()
+      })
+  ],
+  [
+    'a transition',
+    (epoch) => appendTransition(deps, 551, epoch, { from: 'active', to: 'paused', at: clock.toISOString() })
+  ],
+  [
+    'an effect',
+    (epoch) =>
+      writeEffect(deps, 551, epoch, 'round-1-summary', {
+        operation: 'pr-comment',
+        target: 'pr:600',
+        inputVersion: 1,
+        payloadDigest: 'deadbeef',
+        status: 'started',
+        recordedAt: clock.toISOString()
+      })
+  ],
+  ['an escalation', (epoch) => writeEscalation(deps, 551, epoch, escalationInput)],
+  [
+    'a resolution',
+    (epoch) =>
+      consumeResolutionOnce(deps, 551, epoch, {
+        escalationId: 'escalation-1',
+        decision: 'resume',
+        authenticatedBy: 'principal-login',
+        authenticatedFrom: '617-1',
+        consumedAt: clock.toISOString()
+      })
+  ]
+]
+
+function refusalOf(write: () => unknown): StaleEpochWriteError {
+  try {
+    write()
+  } catch (err) {
+    if (err instanceof StaleEpochWriteError) return err
+    throw err
+  }
+  throw new Error('the write was accepted')
+}
+
+function writeAll(epoch: number): void {
+  for (const [, write] of fencedWrites) write(epoch)
+}
+
+describe('a newer ownership slot that cannot be read still supersedes the older owner', () => {
+  const unreadable: [string, string][] = [
+    ['torn', TORN_SLOT],
+    ['of an unknown version', JSON.stringify({ version: 99, kind: 'ownership' })]
+  ]
+  for (const [shape, contents] of unreadable) {
+    for (const [what, write] of fencedWrites) {
+      it(`refuses ${what} from the older owner when the newer slot is ${shape}, and writes nothing`, () => {
+        acquireOwnership(deps, 551, 'run-a')
+        acquireOwnership(deps, 551, 'run-b')
+        writeFileSync(slotPath(551, 2), contents, 'utf8')
+        const before = filesUnder(dir)
+
+        const refusal = refusalOf(() => write(1))
+        expect(refusal).toMatchObject({ attemptedEpoch: 1, currentEpoch: 2, currentUnreadable: true })
+        expect(refusal.message).toContain('at epoch 1 — the current epoch is 2, whose ownership slot cannot be read')
+        expect(filesUnder(dir)).toEqual(before)
+      })
+    }
+  }
+
+  it('names the newest slot without calling it unreadable when its record can be read', () => {
+    acquireOwnership(deps, 551, 'run-a')
+    acquireOwnership(deps, 551, 'run-b')
+
+    const refusal = refusalOf(() => writeAll(1))
+    expect(refusal.message).toEndWith('at epoch 1 — the current epoch is 2')
+  })
+
+  for (const count of [1, 2]) {
+    it(`accepts the new owner's write after a claim over ${count} unreadable slot(s)`, () => {
+      acquireOwnership(deps, 551, 'run-a')
+      for (let epoch = 2; epoch <= count + 1; epoch++) writeFileSync(slotPath(551, epoch), TORN_SLOT, 'utf8')
+
+      const claim = acquireOwnership(deps, 551, 'run-b')
+      expect(claim).toMatchObject({ acquired: true, epoch: count + 1 })
+      writeAll(count + 1)
+      expect(() => writeAll(1)).toThrow(StaleEpochWriteError)
+    })
+  }
+
+  it("claims a task whose only slot is unreadable at that slot's number", () => {
+    mkdirSync(join(dir, '551', 'control', 'ownership'), { recursive: true })
+    writeFileSync(slotPath(551, 3), TORN_SLOT, 'utf8')
+
+    expect(acquireOwnership(deps, 551, 'run-a')).toMatchObject({ acquired: true, epoch: 3 })
+    writeAll(3)
+  })
+
+  it('refuses nothing for an unreadable slot older than the newest readable one', () => {
+    acquireOwnership(deps, 551, 'run-a')
+    acquireOwnership(deps, 551, 'run-b')
+    writeFileSync(slotPath(551, 1), TORN_SLOT, 'utf8')
+
+    expect(() => writeAll(2)).not.toThrow()
+  })
+})
+
 describe('a runId cannot escape the task directory', () => {
   it('writeRun refuses a runId shaped like a path traversal, and writes nothing outside the task directory', () => {
     const acquired = acquireOwnership(deps, 551, 'run-a')
