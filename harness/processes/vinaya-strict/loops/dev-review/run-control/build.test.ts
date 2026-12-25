@@ -353,6 +353,25 @@ describe('approving a plan', () => {
     expect((await runBuild({ approve: fingerprint }, w.deps)).kind).toBe('started')
   })
 
+  it('takes the fingerprint it prints for a plan reviewed and approved through the tools', async () => {
+    const w = world()
+    w.answers.reviewFindings = [{ task: 1, question: 2, resolution: 'name a check' }]
+    expect((await first(w)).kind).toBe('refused')
+    const draft = w.plan.draft as PlanDraft
+    const revised = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\nrevised` })) }
+    w.plan.draft = revised
+    w.answers.reviewFindings = []
+    const fingerprint = draftFingerprint(revised)
+    const seat = w.deps.planner(work, 'codex')
+    await seat.call('plan_review_start', { tranche: TRANCHE })
+    await seat.call('plan_approve', { tranche: TRANCHE, fingerprint })
+    expect((await first(w)).message).toContain(`vinaya build --approve ${fingerprint}`)
+    const result = await runBuild({ approve: fingerprint }, w.deps)
+    expect(result.message).not.toContain('No plan waits for approval')
+    expect(result.kind).toBe('started')
+    expect(w.calls.filter((call) => call === 'plan_publish')).toHaveLength(1)
+  })
+
   it('publishes nothing twice when only the batch start failed', async () => {
     const w = world()
     const fingerprint = fingerprintOf((await first(w)).message)
@@ -414,6 +433,29 @@ describe('a second run on the same document starts no second Planner', () => {
     writeFileSync(join(work, FILE), `${DOCUMENT}- One more item.\n`)
     expect((await first(w)).message).toContain('changed since the plan')
     expect(planners(w)).toBe(1)
+  })
+
+  it('when the plan it printed a fingerprint for is missing or cannot be read: it refuses', async () => {
+    const w = world()
+    await first(w)
+    w.plan.draft = null
+    const result = await first(w)
+    expect(planners(w)).toBe(1)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`The stored plan \`${TRANCHE}\` is missing or cannot be read`)
+  })
+
+  it('when a plan whose publication began is missing or cannot be read: it refuses', async () => {
+    const w = world()
+    await first(w)
+    const path = join(root, 'runtime', 'build', `${TRANCHE}.json`)
+    const { fingerprint: _dropped, ...record } = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, JSON.stringify({ ...record, publishing: true }))
+    w.plan.draft = null
+    const result = await first(w)
+    expect(planners(w)).toBe(1)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`The stored plan \`${TRANCHE}\` is missing or cannot be read`)
   })
 
   it('but a Planner that ended with no plan stored is started again', async () => {

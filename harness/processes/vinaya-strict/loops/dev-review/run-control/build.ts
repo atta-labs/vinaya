@@ -373,6 +373,9 @@ async function checkAndReview(deps: BuildDeps, seat: PlannerSeatClient, record: 
   )
   const status = reading.status as ReviewStatus
   if (status.approved && status.principalApproved) {
+    // The review and the approval may both have been given through the tools: `--approve` finds a plan by its record.
+    record.fingerprint = status.fingerprint
+    writeRecord(deps, record)
     return [
       `The plan \`${tranche}\` is approved and not fully published yet. To finish, run:`,
       `  vinaya build --approve ${status.fingerprint}`
@@ -452,6 +455,13 @@ async function buildDocument(deps: BuildDeps, path: string, agent: Agent): Promi
         `The code host already holds Issues of a tranche named \`${tranche}\`: give the document another file name.`
       )
     }
+  }
+  // The tool server answers alike for a plan that is gone and one it cannot parse. A recorded fingerprint or publication
+  // proves a plan was stored, and a new one could replace a plan that already holds Issues.
+  if (!planned && (record?.fingerprint !== undefined || record?.publishing === true)) {
+    refuse(
+      `The stored plan \`${tranche}\` is missing or cannot be read, so no second Planner starts: restore it, then run the command again.`
+    )
   }
   if (record === null || !planned) {
     record = await planDocument(deps, doc, tranche, agent, record === null)
