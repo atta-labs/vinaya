@@ -20,7 +20,7 @@ Three commands use it:
 
 ```steps
 ### Collect
-It reads the local copy of the Log and, when `logs.otlp` is set, the Log server.
+It reads the local copy of the Log and, when `logs.otlp` is set, the Log server. Before that, `vinaya stats` reads each run's pull request on GitHub and writes the missing pull request events to the run's record, unless you give `--local`.
 
 ### Summarize each run once
 One run becomes one summary: its outcome, rounds, times, agents, tokens, cost, checks, pauses and what happened to its pull request. A finished run is read again only when new records arrive for it.
@@ -41,7 +41,9 @@ vinaya stats
 | Option or outcome | Behaviour |
 | --- | --- |
 | `--json` | Prints the answers as one JSON object, by question |
-| `--local` | Reads only this machine's copy. The Log server is not called |
+| `--local` | Reads only this machine's copy. Neither the Log server nor GitHub is called |
+| `--sweep` | Closes the open runs that nothing ended, and writes each end to the run's record. A paused run that waits for a ruling stays open |
+| `--sweep --dry-run` | Lists the runs that `--sweep` would close, and closes none |
 | The server cannot be reached | One line says so. The answers come from the summaries you already have |
 | The credential is refused | One line names the variable to set, never its value |
 | The summaries cannot be written | The command ends with exit code 1 and names the folder |
@@ -80,7 +82,7 @@ A unit of work is the task a run names.
 
 | Key | Effect |
 | --- | --- |
-| `logs.otlp`, `logs.readHeaders` | The Log server to read, and its read credential (`${VAR}` filled from the environment) |
+| `logs.otlp`, `logs.readHeaders` | The Log server to read, and its read credential (`${VAR}` filled from the environment). The config check also needs `logs.url`; see [Run Vinaya Brain](/docs/features/brain/run#configuration) |
 | `logs.folder` | The local copy to read |
 | `runtimeDir` | Parent of the `statistics` folder |
 

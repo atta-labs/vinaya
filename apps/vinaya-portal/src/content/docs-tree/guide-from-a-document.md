@@ -41,6 +41,8 @@ vinaya batch status <tranche>
 ```
 
 The batch builds the tasks one at a time. Answer any pause that is yours with `vinaya pr rule`, or `vinaya task rule` before there is a pull request.
+
+When a task is paused and nothing else can move, the batch ends. After your ruling, that task's own run continues, but later tasks do not start by themselves. Run the same `vinaya build --approve <fingerprint>` command again: it publishes nothing twice and starts the batch again.
 ````
 
 ## The document is the scope

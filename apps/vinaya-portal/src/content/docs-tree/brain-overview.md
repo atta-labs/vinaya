@@ -29,7 +29,7 @@ Every answer says how much data it used and what is unknown. Answers describe wh
 
 ```steps
 ### Runs write the Log
-Each run records its checks, reviews, decisions and stops as it happens. The Brain adds nothing to a run; it only reads.
+Each run records its checks, reviews, decisions and stops as it happens. The Brain's screens add nothing to a run; they only read.
 
 ### The Brain shows and measures
 Mission Control follows the runs in flight. Statistics count the finished ones.
