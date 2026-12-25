@@ -543,7 +543,7 @@ export function vibeDraftName(branch: string): string {
 
 type Fit = { branch: string; head: string; base: string; defaultBranch: string; remoteSha: string }
 
-function refuseUnlessAhead(cwd: string, fit: Omit<Fit, 'base'>): void {
+function refuseUnlessAhead(cwd: string, fit: Fit): void {
   const ahead = Number(git(cwd, ['rev-list', '--count', `${fit.remoteSha}..${fit.head}`]))
   if (!(ahead > 0)) {
     refuse(`The branch \`${fit.branch}\` has no commit ahead of the default branch \`${fit.defaultBranch}\`.`)
@@ -567,12 +567,12 @@ function hostBranchHead(cwd: string, branch: string): string | null {
 
 /**
  * The branch the command ships: refused, with nothing written, on the default
- * branch or a detached HEAD, with no commit ahead of the remote default
- * branch, and — when the Planner is about to draft from it — with uncommitted
- * changes to tracked files. The approving run ships the head the draft was
- * written from, which the ship record pins, so it requires no clean tree.
+ * branch or a detached HEAD, and — when the Planner is about to draft from it —
+ * with uncommitted changes to tracked files. The approving run ships a commit,
+ * never the files beside it, so it requires no clean tree. Whether the branch
+ * must be ahead of the remote default branch is each caller's to judge.
  */
-function fitBranch(deps: VibeShipDeps, requireClean: boolean, requireAhead = true): Fit {
+function fitBranch(deps: VibeShipDeps, requireClean: boolean): Fit {
   const remote = deps.remoteDefault(deps.cwd)
   if (!remote) refuse('The remote default branch could not be resolved (`git ls-remote origin HEAD` failed).')
   const { branch: defaultBranch, sha: remoteSha } = remote as { branch: string; sha: string }
@@ -589,7 +589,6 @@ function fitBranch(deps: VibeShipDeps, requireClean: boolean, requireAhead = tru
     git(deps.cwd, ['fetch', '--no-tags', 'origin', defaultBranch])
   }
   const head = git(deps.cwd, ['rev-parse', 'HEAD'])
-  if (requireAhead) refuseUnlessAhead(deps.cwd, { branch, head, defaultBranch, remoteSha })
   const base = git(deps.cwd, ['merge-base', remoteSha, head])
   return { branch, head, base, defaultBranch, remoteSha }
 }
@@ -840,6 +839,7 @@ function plannerPrompt(deps: VibeShipDeps, fit: Fit, draft: string, changed: rea
 
 async function draftAndReview(deps: VibeShipDeps, agent: 'claude' | 'codex'): Promise<VibeShipResult> {
   const fit = fitBranch(deps, true)
+  refuseUnlessAhead(deps.cwd, fit)
   // The caller found no published Issue for the branch: a branch that has one is updated, never drafted again.
   const draft = vibeDraftName(fit.branch)
   // The commit to ship is judged alone, before the Planner starts: an uncommitted file beside it is not shipped,
@@ -1016,7 +1016,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       `The approving run is the Principal's own step and refuses inside a dispatched agent session (${marker} is set).`
     )
   }
-  const fit = fitBranch(deps, false, false)
+  const fit = fitBranch(deps, false)
   const draft = vibeDraftName(fit.branch)
   const path = recordPath(deps, draft)
   if (!existsSync(path))
@@ -1025,10 +1025,16 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   if (record.issue === undefined && record.head !== fit.head) {
     refuse(`The branch moved since its Issue was drafted (${record.head} then, ${fit.head} now): draft it again.`)
   }
+  const resume = `run \`vinaya vibe ship --approve ${fingerprint}\` again to resume from this step.`
+  const after = (step: string) => `Issue #${record.issue} is published; ${step} When it is fixed, ${resume}`
+  const settle = () => settleShippedHead(deps, { record, path, fit, after })
+  const shippedHead = settle()
+  const shipFit: Fit = { ...fit, head: shippedHead }
   const actor = deps.readActor()
   if (!isPrincipal(actor, deps.principals())) {
     refuse(`Only a configured Principal can approve and publish a vibe Issue (${actor ?? 'no forge identity'}).`)
   }
+  const changed = git(deps.cwd, ['diff', '--name-only', fit.base, shippedHead, '--']).split('\n').filter(Boolean)
   const seat = deps.planner(deps.cwd)
   let task: DraftTask
   try {
@@ -1050,19 +1056,16 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       if (typeof issue !== 'number') refuse('Publishing reported no Issue.')
       record.issue = issue
       writeRecord(path, record)
+      // Only now is the task branch's name known: refused when the code host already holds it or cannot be read.
+      settle()
     }
   } finally {
     seat.close()
   }
   const n = record.issue as number
-  const resume = `run \`vinaya vibe ship --approve ${fingerprint}\` again to resume from this step.`
-  const after = (step: string) => `Issue #${n} is published; ${step} When it is fixed, ${resume}`
-
-  const shippedHead = settleShippedHead(deps, { record, path, n, fit, after })
-  const shipFit: Fit = { ...fit, head: shippedHead }
   const later =
     record.pullRequest === undefined && record.pushed !== true && shippedHead !== (record.levelHead ?? record.head)
-      ? await prepareLaterCommit(deps, { record, path, n, fit: shipFit, fingerprint })
+      ? await prepareLaterCommit(deps, { record, path, n, fit: shipFit, changed, fingerprint })
       : null
   if (later?.kind === 'stopped') return later
 
@@ -1152,15 +1155,20 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
 
 /**
  * The commit this run of the first ship sends: the recorded one once it arrived on the code host, else the branch's
- * last commit. Refused, with the record kept, when the task branch cannot be read or holds a commit not recorded.
+ * last commit, which it also is while no Issue is published. Refused, with the record kept, when the task branch
+ * cannot be read or holds a commit not recorded.
  */
 function settleShippedHead(
   deps: VibeShipDeps,
-  input: { record: ShipRecord; path: string; n: number; fit: Fit; after: (step: string) => string }
+  input: { record: ShipRecord; path: string; fit: Fit; after: (step: string) => string }
 ): string {
-  const { record, path, n, fit, after } = input
+  const { record, path, fit, after } = input
+  if (record.issue === undefined) {
+    refuseUnlessAhead(deps.cwd, fit)
+    return fit.head
+  }
   if (record.pullRequest !== undefined) return record.shippedHead ?? fit.head
-  const branch = `task/issue-${n}`
+  const branch = `task/issue-${record.issue}`
   let onHost: string | null
   try {
     onHost = hostBranchHead(deps.cwd, branch)
@@ -1191,11 +1199,10 @@ function settleShippedHead(
  */
 async function prepareLaterCommit(
   deps: VibeShipDeps,
-  input: { record: ShipRecord; path: string; n: number; fit: Fit; fingerprint: string }
+  input: { record: ShipRecord; path: string; n: number; fit: Fit; changed: readonly string[]; fingerprint: string }
 ): Promise<{ kind: 'stopped'; message: string } | { kind: 'ready'; body: string | null }> {
-  const { record, path, n, fit, fingerprint } = input
+  const { record, path, n, fit, changed, fingerprint } = input
   await requireFastChecks(deps, fit.head)
-  const changed = changedBy(deps.cwd, fit.remoteSha, fit.head)
   const { published, body, newlyProtected } = await levelledIssue(deps, { n, changed, adds: [] })
   const printed = updateFingerprint(body, fit.head)
   if (newlyProtected.length > 0 && fingerprint !== printed) {
@@ -1750,6 +1757,7 @@ async function shipOrUpdate(
   input: { agent: 'claude' | 'codex'; adds?: readonly string[]; approve?: string }
 ): Promise<VibeShipResult> {
   const fit = fitBranch(deps, false)
+  refuseUnlessAhead(deps.cwd, fit)
   const draft = vibeDraftName(fit.branch)
   const n = await publishedIssueOf(deps, fit.branch, draft)
   if (n === null) {
