@@ -43,7 +43,7 @@ import {
 } from '../driver/round-assess.js'
 import { defaultControlStoreDeps, readLoopState } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { readEngineRestarts } from '@harness/workflow/bin/run-lifecycle.js'
-import { isInputChangePause } from '../../../executing/handoff'
+import { isInputChangePause } from '@harness/workflow/executing/handoff'
 import type { CallerContext } from '@harness/workflow/integration/server'
 import {
   type BatchDecision,
