@@ -57,6 +57,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -4524,5 +4525,10 @@ describe('an evaluation trial', () => {
       expect(settings.permissions.allow, role).not.toContain('mcp__vinaya_dev_tools__fetch_documentation')
     }
     expect(() => createRoleLaunchers({ vendor: 'codex', generatedRoot, trial: launch })).toThrow(/Claude Code only/)
+    // A folder replaced after the launchers were built stops the next dispatch.
+    const scratch = join(runtimeDir, 'engine-runs', '7', 'scratch')
+    rmSync(scratch, { recursive: true })
+    symlinkSync(worktree, scratch)
+    expect(() => launchers.developer?.buildArgs({} as never)).toThrow(/is a link/)
   })
 })

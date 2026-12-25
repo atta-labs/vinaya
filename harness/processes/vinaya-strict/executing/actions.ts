@@ -4076,14 +4076,26 @@ export function createRoleLaunchers(options: {
       ...(options.trial === undefined ? {} : { trial: options.trial }),
       ...(options.devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec: options.devToolsTimeoutSec })
     }
-    const generated: GeneratedAgentConfig =
+    const generate = (): GeneratedAgentConfig =>
       options.vendor === 'claude-code' ? generateClaudeSettings(grants, paths) : generateCodexConfig(grants, paths)
-    launchers[role] = createRoleLauncher(generated, {
+    const launcher = createRoleLauncher(generate(), {
       generatedDir,
       allowedPermissions: [`${role}/grants.yaml`],
       stageCodexLogin: options.stageCodexLogin === true,
       ...(options.timeouts?.[role] === undefined ? {} : { timeoutMs: options.timeouts[role] })
     })
+    // A trial's settings name its folders by path, and an earlier turn's shell may have replaced one: the
+    // generator's folder checks run again before every dispatch, and a refusal starts no agent.
+    launchers[role] =
+      options.trial === undefined
+        ? launcher
+        : {
+            ...launcher,
+            buildArgs: (input) => {
+              generate()
+              return launcher.buildArgs(input)
+            }
+          }
   }
   return launchers
 }
