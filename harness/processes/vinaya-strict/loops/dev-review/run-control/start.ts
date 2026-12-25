@@ -111,6 +111,8 @@ import {
   writeFileSync
 } from 'node:fs'
 import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { cliEntryFor } from '@harness/workflow/tools/programs.js'
 import {
   defaultControlStoreDeps,
   readLoopState,
@@ -1214,12 +1216,23 @@ export function claimLaunchIsAlive(
 /**
  * The command the default launcher spawns, resolvable through
  * `VINAYA_TASK_RUN_COMMAND` for an operator who wraps the loop launch (a
- * supervisor, a scheduler) — otherwise the `vinaya` binary on PATH, the same
- * resolvable-`vinaya` assumption the agent-native commands already make
- * (`harness/processes/vinaya-strict/integration/artifacts.ts`). The fixture sets this to a recording
- * script so a protocol test can prove exactly one launch.
+ * supervisor, a scheduler). Without it, an installed package starts its own
+ * command line on its own runtime, whatever the PATH holds; from source it is
+ * the `vinaya` binary on PATH, because a batch moved onto new source runs from
+ * a private copy that the next move deletes. The fixture sets this to a
+ * recording script so a protocol test can prove exactly one launch.
  */
 export const TASK_RUN_COMMAND_ENV = 'VINAYA_TASK_RUN_COMMAND'
+
+/** Whether this module runs from its own source file rather than from a bundle. */
+const FROM_SOURCE = fileURLToPath(import.meta.url).endsWith('.ts')
+
+/** The program a task start spawns, and the arguments that go before the task's own. */
+function taskRunProgram(): { program: string; lead: string[] } {
+  const override = process.env[TASK_RUN_COMMAND_ENV]?.trim()
+  if (override) return { program: override, lead: [] }
+  return FROM_SOURCE ? { program: 'vinaya', lead: [] } : { program: process.execPath, lead: [cliEntryFor()] }
+}
 
 /** The `vinaya task run` invocation for a target — the SAME two forms the command itself accepts (`apps/cli/src/commands/task-run.ts`), never a third. */
 function taskRunArgsFor(ref: TaskToolRef): string[] {
@@ -1250,7 +1263,7 @@ export function defaultLaunch(
   timeoutMs: number = START_CONFIRM_TIMEOUT_MS,
   options: LaunchOptions = {}
 ): Promise<LaunchResult> {
-  const program = process.env[TASK_RUN_COMMAND_ENV]?.trim() || 'vinaya'
+  const { program, lead } = taskRunProgram()
   const stderrPath = runPath(root, target.issue, { area: 'output', file: `task-start-${meta.requestId}.stderr.log` })
   ensureRunDir(dirname(stderrPath), root)
   // The file is opened in append mode under a request identity that repeats, so earlier launches' output is in it:
@@ -1261,7 +1274,7 @@ export function defaultLaunch(
   try {
     child = launchDetached(
       program,
-      [...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)],
+      [...lead, ...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)],
       ['ignore', 'ignore', stderrFd]
     )
   } finally {
