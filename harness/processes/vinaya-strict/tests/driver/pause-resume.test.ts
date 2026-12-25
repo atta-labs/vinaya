@@ -610,6 +610,22 @@ describe('PAUSE_REASON_PROFILE — every reason whose next-action mentions `deta
   })
 })
 
+describe('the infrastructure escalation covers every condition it is written for', () => {
+  it('a setup or provider pause states what holds for each of its conditions', () => {
+    const { attemptedRecovery, nextActions } = PAUSE_REASON_PROFILE.infrastructure
+    expect(attemptedRecovery).toContain('a setup or provider condition')
+    for (const condition of [
+      'a missing role or artifact',
+      'an unreadable code host',
+      'a required check still red on an unchanged head'
+    ]) {
+      expect(attemptedRecovery).toContain(condition)
+    }
+    expect(attemptedRecovery).toContain('`detail` says which')
+    expect(nextActions).toEqual(['Resolve the condition named in `detail`, then resume.'])
+  })
+})
+
 describe('a repeated mechanical failure is addressed to the Principal', () => {
   afterEach(cleanupWorlds)
 

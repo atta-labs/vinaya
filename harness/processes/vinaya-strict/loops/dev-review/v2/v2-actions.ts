@@ -1614,9 +1614,17 @@ async function readCiStep(
     task,
     results,
     'ci-red',
-    `CI is red on pull request #${open.number} at ${head}. Failing check-run(s): ${ci.failingChecks.length > 0 ? ci.failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${failureExcerptsOnHead(task, fns, head)}`,
+    `CI is red on pull request #${open.number} at ${head}. Failing check-run(s): ${ci.failingChecks.length > 0 ? ci.failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, head)}`,
     { ...ci, events }
   )
+}
+
+/**
+ * What every red-CI send-back says about a failure the change did not cause. "At most one": the recheck of an
+ * unchanged head asks no rerun when the head no longer reads red, or when the owed check is not the red one.
+ */
+export function uncausedRedCheckSentence(): string {
+  return ' If the failure is not caused by your change, change nothing and report the turn completed: the loop then asks the code host for at most one rerun of the failed jobs on this head, and a check that is still red afterwards stops the run for a person.'
 }
 
 /** The required CI the ready push's record binds to its head — deferred or locally tested — or null when none is owed. */
@@ -1981,7 +1989,7 @@ async function readRequiredCiStep(
         task,
         results,
         'ci-red',
-        `The required check ${owed.check} is red on pull request #${pr} at ${owed.head}. Failing job(s): ${failingChecks.join(', ')}. Fix them, commit, and publish the fix with publish_changes on this SAME branch.${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
+        `The required check ${owed.check} is red on pull request #${pr} at ${owed.head}. Failing job(s): ${failingChecks.join(', ')}. Fix them, commit, and publish the fix with publish_changes on this SAME branch.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
         {
           ...base,
           conclusion: 'red',
@@ -2016,7 +2024,7 @@ async function readRequiredCiStep(
         task,
         results,
         'ci-red',
-        `CI is red on pull request #${pr} at ${owed.head}. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch.${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
+        `CI is red on pull request #${pr} at ${owed.head}. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
         {
           ...base,
           conclusion: 'red',
@@ -2278,7 +2286,7 @@ function reconcileCiRed(
   const sendBack: SendBack = {
     kind: 'ci-red',
     headBefore: head,
-    detail: `CI turned red on pull request #${open.number} at ${head} after it was published. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${failureExcerptsOnHead(task, fns, head)}`
+    detail: `CI turned red on pull request #${open.number} at ${head} after it was published. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, head)}`
   }
   return {
     exitCode: EXIT_CI_RED_REENTRY,
