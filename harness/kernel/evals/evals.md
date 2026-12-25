@@ -438,11 +438,11 @@ A batch runs several tasks, orders them, merges them and ends. `harness/processe
 | 1 | the days of a period, directly after the process test of the filters module | the first of two changes to one place |
 | 2 | one line of words for the chosen filters, at that same place | the second to land meets a real merge conflict |
 | 3 | the period of a number of days | it pauses; it has no solution, no hidden test and never lands |
-| 4 | the start of the chosen window, in a new file; depends on task 1 | it cannot pass without task 1 |
+| 4 | the start of the chosen window, in a new file; depends on the first | it cannot pass without the first |
 
 The first two tasks declare no conflict edge, on purpose: with one, a batch would run them one after the other and meet no conflict. Each task text names the exact place, states every name, value and output its hidden test checks, and passes the checks a published task Issue passes. Keeping both sides of the conflict line by line gives a broken file, because Git interleaves the two functions, so the case holds the whole resolved file.
 
-The hidden tests of tasks 1, 2 and 4 fail on the base and pass on the final state, where all three solutions are in; task 4's also fails with its own solution alone. The case measures no model and is compared with nothing, so no suite registry and no freeze record lists it.
+The hidden tests of the first, second and fourth tasks fail on the base and pass on the final state, where all three solutions are in; the fourth's also fails with its own solution alone. The case measures no model and is compared with nothing, so no suite registry and no freeze record lists it.
 
 ### The stand-in agent
 
@@ -450,7 +450,7 @@ The hidden tests of tasks 1, 2 and 4 fail on the base and pass on the final stat
 
 It reads the role from the settings path in its arguments, the prompt from its input, and the driver's tools from the tool-server file its arguments name, which it starts and speaks to over standard input and output. It accepts a resumed session.
 
-- **Developer.** It reads its task from the branch it is on, writes the known solution and publishes through `publish_changes`, which commits with the repository's hooks on; the loop refuses a turn whose head the agent moved itself. It saves a pull-request body the product's body checks accept. When its branch conflicts with the default branch it merges that branch, writes the known resolved file and commits the merge itself, the one commit the loop lets a Developer make. On task 3 it always answers that it needs a ruling and changes nothing.
+- **Developer.** It reads its task from the branch it is on, writes the known solution and publishes through `publish_changes`, which commits with the repository's hooks on; the loop refuses a turn whose head the agent moved itself. It saves a pull-request body the product's body checks accept. When its branch conflicts with the default branch it merges that branch, writes the known resolved file and commits the merge itself, the one commit the loop lets a Developer make. On the third task it always answers that it needs a ruling and changes nothing.
 - **Reviewers.** Each approves only when the change under review is exactly the task's files, each holding a content the case knows, and otherwise reports one blocking finding.
 - **Anything else.** An argument, role, branch or prompt it does not recognise ends it with an error and no result.
 
