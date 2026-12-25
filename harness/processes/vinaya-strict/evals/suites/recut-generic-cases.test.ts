@@ -571,18 +571,21 @@ describe('a repair', () => {
     ).toThrow(`${named.id}: a repair adds a string already named`)
   })
 
-  it('gives each of the 13 cases a reason, and stops grading the two tests of pr-1012 alone', () => {
-    expect(Object.keys(repairFile.repairs).length).toBe(13)
+  it('gives each of the 15 cases a reason, and stops grading one test of pr-987 and two of pr-1012 alone', () => {
+    expect(Object.keys(repairFile.repairs).length).toBe(15)
     for (const [id, { reason }] of Object.entries(repairFile.repairs))
       expect({ id, empty: reason.trim() === '' }).toEqual({ id, empty: false })
     const ungraded = Object.entries(repairFile.repairs).filter(([, r]) => r.ungradedTests !== undefined)
-    expect(ungraded.map(([id, r]) => [id, r.ungradedTests?.length])).toEqual([['pr-1012', 2]])
+    expect(ungraded.map(([id, r]) => [id, r.ungradedTests?.length])).toEqual([
+      ['pr-987', 1],
+      ['pr-1012', 2]
+    ])
     for (const c of developerCases) {
       const all = deriveDeveloperCase(repositoryGit, c, 'Make the change.').case.hiddenTests
       const graded = deriveDeveloperCase(repositoryGit, c, 'Make the change.', repairFile.repairs[c.id]).case
       expect({ id: c.id, removed: all.length - graded.hiddenTests.length }).toEqual({
         id: c.id,
-        removed: c.id === 'pr-1012' ? 2 : 0
+        removed: c.id === 'pr-1012' ? 2 : c.id === 'pr-987' ? 1 : 0
       })
     }
     expect(REPAIRS_PATH.endsWith('developer-case-repairs.json')).toBe(true)

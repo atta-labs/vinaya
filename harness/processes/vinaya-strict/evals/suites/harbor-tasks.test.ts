@@ -327,6 +327,16 @@ describe('the converter', () => {
     expect(await harborTrialCommand(argv(['--timeout-sec', '']))).toBe(2)
   })
 
+  it('refuses a bridge file that is not there, with exit 2, before reading the case', async () => {
+    const argv = (bridge: string[]) => [
+      ...['--case', '/nonexistent/case.json', '--tree', '/app', '--record', '/r.json', '--usage', '/u.json'],
+      ...['--backend', 'standalone', '--adapter', 'claude-code', '--model', 'm', '--timeout-sec', '1'],
+      ...bridge
+    ]
+    expect(await harborTrialCommand(argv(['--bridge', '/nonexistent/dev-tools-bridge.js']))).toBe(2)
+    expect(await harborTrialCommand(argv(['--bridge']))).toBe(2)
+  })
+
   it('keeps the hidden-test runner output in the verifier log directory and prints it for test-stdout.txt', async () => {
     const tree = tempDir('harbor-verifier-tree-')
     writeFileSync(join(tree, 'package.json'), '{"name":"verifier-fixture","private":true}\n')

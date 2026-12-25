@@ -1626,6 +1626,95 @@ describe('container mode: a layer-G trial in a container that is its own sandbox
     expect(recording.calls).toEqual([])
   })
 
+  describe('the tool bridge a container trial names to its agent', () => {
+    const COPY = '/opt/agent-tools/dev-tools-bridge.js'
+
+    /** The bridge each call of one trial named: a dispatch's, a read-only turn's or the Engine's launcher script. */
+    async function bridgesOf(
+      suite: StepOneRunSuite,
+      kind: NeutralCase['kind'],
+      placement: { backend?: 'standalone' | 'engine'; bridgeProgram?: string } | null
+    ): Promise<string[]> {
+      const c = await caseOf(suite, kind)
+      const rendered = renderCase(c)
+      if (!rendered.ok) throw new Error('the case does not render')
+      const fixture = kind === 'change' ? await changeFixture(c) : null
+      const tree = tempDir('step-one-bridge-app-')
+      if (fixture !== null) git(tree, ['clone', '--quiet', fixture.source, '.'])
+      else if (placement?.backend === 'engine') {
+        git(tree, ['init', '--quiet'])
+        writeFileSync(join(tree, 'a.ts'), '')
+        commitAll(tree, 'base')
+      }
+      const recording = recordingSteps(kind, fixture?.issue ?? 1)
+      const named: string[] = []
+      const priorToken = process.env.CLAUDE_CODE_OAUTH_TOKEN
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-token'
+      try {
+        await vinayaProcess({
+          ...recording.steps,
+          dispatch: async (role, agent, prompt, opts) => {
+            // A reviewer dispatch names no bridge: it has no driver-run tools.
+            if (opts.devToolsBridge !== undefined) named.push(opts.devToolsBridge.args[0] as string)
+            return recording.steps.dispatch(role, agent, prompt, opts)
+          },
+          readOnlyTurn: async (adapter, dir, workspace, bridge, schema, options) => {
+            named.push(bridge.args[0] as string)
+            return recording.steps.readOnlyTurn(adapter, dir, workspace, bridge, schema, options)
+          },
+          engineSpawn: (_command, args, options) => {
+            const scratch = /([^\s"'=]+\/engine)\/generated\//.exec(
+              [...args, ...Object.values(options.env)].join(' ')
+            )?.[1] as string
+            const script = readFileSync(join(scratch, 'dev-tools-bridge'), 'utf8')
+            named.push(/'([^']*(?:dev-tools-bridge|dev-bridge)[^']*)' '--socket'/.exec(script)?.[1] as string)
+            throw new Error('the bridge is read; no agent runs')
+          }
+        })(
+          { trial: { suite, adapter: 'claude-code', taskId: c.id, attempt: 1 }, neutralCase: c, input: rendered.input },
+          {
+            repository: fixture?.source ?? '.',
+            developerBriefs: new Map(),
+            models: {},
+            timeoutMs: 1000,
+            loaded: fixture?.loaded ?? (await loading),
+            ...(placement === null
+              ? {}
+              : {
+                  container: {
+                    workingTree: tree,
+                    recordPath: join(tempDir('step-one-bridge-record-'), 'record.json'),
+                    ...placement
+                  }
+                })
+          }
+        ).catch((error) => {
+          if (placement?.backend !== 'engine') throw error
+        })
+      } finally {
+        if (priorToken === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+        else process.env.CLAUDE_CODE_OAUTH_TOKEN = priorToken
+      }
+      return named
+    }
+
+    const CALLS = [
+      ['developer-capability-neutral.l5', 'change', 'standalone'],
+      ['developer-capability-neutral.l5', 'change', 'engine'],
+      ['code-reviewer-quality-neutral.l5', 'review', 'engine'],
+      ['source-delivery-neutral.l5', 'answer', 'standalone']
+    ] as const
+
+    for (const [suite, kind, backend] of CALLS) {
+      it(`names the given copy, and without one the source program: ${kind} on ${backend}`, async () => {
+        expect(await bridgesOf(suite, kind, { backend, bridgeProgram: COPY })).toEqual([COPY])
+        const source = await bridgesOf(suite, kind, { backend })
+        expect(source).toHaveLength(1)
+        expect(source[0]).toEndWith('harness/kernel/tools/host/dev-tools-bridge.ts')
+      }, 60_000)
+    }
+  })
+
   describe('a trial that times out or crashes', () => {
     /**
      * A Claude Code session cut off before its closing `result` event: three

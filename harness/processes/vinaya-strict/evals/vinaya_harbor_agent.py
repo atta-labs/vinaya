@@ -12,7 +12,8 @@ The task image already holds the Vinaya CLI at /opt/vinaya with its workspace
 dependencies, installed at image build from the archive the converter wrote
 with its `--archive` flag, and the digest of that archive; Claude Code, Codex, Bun and
 Node are in the image too, `claude` linked in /opt/claude/bin. The image ends
-as its non-root user `tester`, which owns /opt/vinaya, /app, /case and /logs:
+as its non-root user `tester`, which owns /app, /case and /logs and reads
+/opt/vinaya through a group that `claude` and `codex` drop as they start:
 the run, which Harbor executes as the image's user, works as `tester` with its
 home at /home/tester. `install` uploads this agent's archive and refuses
 unless its SHA-256 equals the digest the image recorded, so the run uses the
@@ -57,6 +58,8 @@ CASE_TREE = PurePosixPath("/app")
 # The home of the image's non-root user, which the run works as; see harbor-tasks.ts.
 AGENT_HOME = PurePosixPath("/home/tester")
 CODEX_HOME = AGENT_HOME / ".codex"
+# The tool bridge's self-contained copy the image built, which the agent's CLI can read; see harbor-tasks.ts.
+BRIDGE_COPY = PurePosixPath("/opt/agent-tools/dev-tools-bridge.js")
 TRIAL_ENTRY = "harness/processes/vinaya-strict/evals/harbor-trial.ts"
 RECORD_FILE = "vinaya-trial-record.json"
 USAGE_FILE = "vinaya-usage.json"
@@ -209,6 +212,8 @@ class VinayaAgent(BaseInstalledAgent):
         command = " ".join(
             [
                 f"cd {shlex.quote(VINAYA_HOME.as_posix())} &&",
+                # Bun keeps the compiled text of large sources under the user's home, which the agent reads.
+                "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0",
                 "bun",
                 TRIAL_ENTRY,
                 "--case",
@@ -226,6 +231,8 @@ class VinayaAgent(BaseInstalledAgent):
                 f'--timeout-sec "${TRIAL_TIMEOUT_ENV}"',
                 "--stream",
                 shlex.quote(f"{logs}/{STREAM_FILE}"),
+                "--bridge",
+                shlex.quote(BRIDGE_COPY.as_posix()),
                 f"2>&1 | tee {shlex.quote(f'{logs}/{OUTPUT_FILE}')}",
             ]
         )
