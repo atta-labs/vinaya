@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse } from 'yaml'
@@ -484,4 +484,63 @@ describe('INV-078: the Engine posts its pause comment through the one sanitizing
       'INV-078: a multi-line detail'
     ])
   })
+})
+
+// --- a held pair counts only when its round was judged approved -------------------------------------------------
+
+describe('a run that lost its checkpoint after the round was judged', () => {
+  beforeAll(setUpWorld)
+  afterAll(tearDownWorld)
+
+  /**
+   * One driver stops once round 1 is judged, on a pull request already open; its checkpoint is removed and a second
+   * driver starts on the same head. `published` holds, per reviewer launch, how much had been published by then.
+   */
+  async function restartedAfterJudging(agent: (typeof AGENTS)[number], rejected: boolean) {
+    const published: number[] = []
+    const publications = (world: World) =>
+      world.verdictHeads.length + world.readyRuns.length + world.carriedPosts.length
+    const observed = await runV2(agent, {
+      recoverHeld: true,
+      attachAtRound: 1,
+      setUp: (world) => void world.commit(true),
+      reviewer: (role, attempt, world, prompt) => {
+        published.push(publications(world))
+        if (!rejected || role !== 'code-reviewer' || attempt !== 1) return 'approve'
+        // The reviewer approves the code, and reports the objective as not met.
+        const output = review(role, prompt, world, false)
+        for (const result of output.reviewResult.objectiveResults) result.status = 'NOT MET'
+        return { output }
+      },
+      restartAfter: {
+        step: 'assess-round',
+        beforeResume: ({ checkpointFile }) => {
+          for (const suffix of ['', '-wal', '-shm']) rmSync(`${checkpointFile}${suffix}`, { force: true })
+        }
+      }
+    })
+    return { observed, published }
+  }
+
+  for (const agent of AGENTS) {
+    test(`${agent}: a rejected round is judged again by both reviewers, and nothing is published before they approve`, async () => {
+      const { observed, published } = await restartedAfterJudging(agent, true)
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.spawns['code-reviewer']).toBe(2)
+      expect(observed.spawns['security-reviewer']).toBe(2)
+      expect(published).toEqual([0, 0, 0, 0])
+      expect(observed.outcome).toBe('completed')
+    }, 120_000)
+
+    test(`${agent}: the same restart as after a rejected round, with the round approved, publishes with no second review`, async () => {
+      const { observed } = await restartedAfterJudging(agent, false)
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+      // A recovered pair is posted as carried verdicts, a freshly judged one as the round's own: either publishes.
+      expect(observed.published.length + observed.world.carriedPosts.length).toBeGreaterThan(0)
+      expect(observed.world.readyRuns).toHaveLength(1)
+      expect(observed.outcome).toBe('completed')
+    }, 120_000)
+  }
 })

@@ -43,7 +43,11 @@ import {
 } from '../loops/dev-review/driver/pause-resume'
 import {
   buildVerdictFromReview,
+  discardHeldVerdicts,
+  heldDecisionPath,
+  heldVerdictPath,
   latestHeldCleanVerdict,
+  writeHeldDecision,
   writeHeldVerdict
 } from '../loops/dev-review/driver/reviewer-dispatch'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
@@ -62,6 +66,7 @@ import { manifestDigest } from '../executing/code-reviewer/review-result'
 import {
   ACTION_BINDINGS,
   classifyGateResult,
+  createActions,
   createRoleLaunchers,
   dispatchReviewers,
   EXIT_OPEN_PR,
@@ -812,8 +817,17 @@ const manifestAt = (headSha: string): ReviewInputManifest =>
     policy: DEFAULT_REVIEW_POLICY
   })
 
-/** Holds an approving pair for `round`, rendered as the Engine's own review step renders them. */
-function holdCleanPair(runtimeDir: string, round: number, manifest: ReviewInputManifest): void {
+/**
+ * Holds an approving pair for `round`, rendered as the Engine's own review step renders them, and records `decision`
+ * as the round's; `null` records none. `unmet` keeps both verdicts approving and reports every objective not met.
+ */
+function holdCleanPair(
+  runtimeDir: string,
+  round: number,
+  manifest: ReviewInputManifest,
+  { decision = 'publish', unmet = false }: { decision?: string | null; unmet?: boolean } = {}
+): Record<'reviewer' | 'security', ReturnType<typeof buildVerdictFromReview>> {
+  const held = {} as Record<'reviewer' | 'security', ReturnType<typeof buildVerdictFromReview>>
   for (const [role, reviewRole] of [
     ['reviewer', 'code-reviewer'],
     ['security', 'security-reviewer']
@@ -827,7 +841,11 @@ function holdCleanPair(runtimeDir: string, round: number, manifest: ReviewInputM
         manifestDigest: manifestDigest(manifest),
         summary: 'Fine.',
         findings: [],
-        objectiveResults: objectives.map((o) => ({ id: o.id, status: 'MET', evidence: 'It does.' }))
+        objectiveResults: objectives.map((o) => ({
+          id: o.id,
+          status: unmet ? 'NOT MET' : 'MET',
+          evidence: 'src/thing.ts:1 shows it.'
+        }))
       }
     })
     if (!parsed.ok) throw new Error(parsed.errors.join('; '))
@@ -842,7 +860,62 @@ function holdCleanPair(runtimeDir: string, round: number, manifest: ReviewInputM
       objectives
     )
     writeHeldVerdict(runtimeDir, TASK, round, role, built.rendered)
+    held[role] = built
   }
+  if (decision !== null)
+    writeHeldDecision(
+      runtimeDir,
+      TASK,
+      round,
+      { reviewer: held.reviewer.rendered, security: held.security.rendered },
+      decision
+    )
+  return held
+}
+
+/** Holds a pair for round 1 and has the Engine's own assess step judge it; returns the step's decision. */
+function judgeHeldRound(
+  runtimeDir: string,
+  manifest: ReviewInputManifest,
+  { unmet = false, redTest = false }: { unmet?: boolean; redTest?: boolean } = {}
+): string {
+  const accepted = holdCleanPair(runtimeDir, 1, manifest, { decision: null, unmet })
+  const head = manifest.headSha
+  const config = { loopId: 'l', task: TASK, reviewers: [], models: {}, maxRounds: 5 } as never
+  const stats = { baseHead: head, head, filesChanged: 1, insertions: 1, deletions: 0, wallMs: 1 }
+  const task = {
+    loopState: {
+      ...initialLoopState(config),
+      pending: { round: 1, stats, confidenceAskCount: 0, confidence: null, priorIds: new Map() }
+    },
+    reviewRound: () => 1,
+    runtimeDir,
+    issueNumber: TASK
+  } as unknown as TaskInput
+  const recorded = (value: unknown) => ({ exitCode: 0, stdout: JSON.stringify(value) })
+  const results = {
+    'dispatch-reviewers': recorded({ round: 1, attempt: 1, inputs: { manifest } }),
+    'validate-reviewer-outputs': recorded({ round: 1, next: 'hold', accepted }),
+    ...(redTest
+      ? {
+          'run-round-tests': recorded({
+            round: 1,
+            head,
+            result: {
+              head,
+              outcome: 'failed',
+              firstFailure: { test: '/repo/a.test.ts', location: '/repo/a.test.ts:12', excerpt: 'error: no' },
+              wallMs: 1
+            }
+          })
+        }
+      : {})
+  }
+  const assess = createActions(task)['vinaya.assess-round'] as NonNullable<ActionRegistry[string]>
+  const { stdout } = assess({ nodeId: 'assess-round', action: 'vinaya.assess-round', results } as never) as {
+    stdout: string
+  }
+  return (JSON.parse(stdout) as { decision: { type: string } }).decision.type
 }
 
 const noLaunch: ParsedLaunch = { status: 'absent' }
@@ -1057,6 +1130,67 @@ describe('recovering a re-run', () => {
       })
     )
     expect(recovery.held).toBeNull()
+  })
+
+  describe('a held pair is an approval only when its round was judged approved', () => {
+    const manifest = manifestAt('1'.repeat(40))
+
+    test('a held pair whose round was sent back for an unmet objective is no approval', () => {
+      const { runtimeDir } = stubRun()
+      expect(judgeHeldRound(runtimeDir, manifest, { unmet: true })).toBe('dispatch_developer')
+      expect(readFileSync(heldVerdictPath(runtimeDir, TASK, 1, 'reviewer'), 'utf8')).toContain('VERDICT: APPROVE')
+      expect(readFileSync(heldVerdictPath(runtimeDir, TASK, 1, 'security'), 'utf8')).toContain('VERDICT: PASS')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
+
+    test('a held pair whose round was sent back for a red round test is no approval', () => {
+      const { runtimeDir } = stubRun()
+      expect(judgeHeldRound(runtimeDir, manifest, { redTest: true })).toBe('dispatch_developer')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
+
+    test('a held pair judged approved is recovered', () => {
+      const { runtimeDir } = stubRun()
+      expect(judgeHeldRound(runtimeDir, manifest)).toBe('publish')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toMatchObject({ round: 1, head: manifest.headSha })
+    })
+
+    test('a held pair with no record, an unreadable one or one of other texts is no approval', () => {
+      const { runtimeDir } = stubRun()
+      holdCleanPair(runtimeDir, 1, manifest, { decision: null })
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+
+      const record = heldDecisionPath(runtimeDir, TASK, 1)
+      writeFileSync(record, '{"decision":"publ')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+      rmSync(record)
+      mkdirSync(record)
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+      rmSync(record, { recursive: true })
+
+      holdCleanPair(runtimeDir, 1, manifest)
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).not.toBeNull()
+      // A later run writes over the same round's files and dies before it judges them.
+      holdCleanPair(runtimeDir, 1, manifestAt('2'.repeat(40)), { decision: null })
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
+
+    test('a record that cannot be written leaves the held round judged as before', () => {
+      const { runtimeDir } = stubRun()
+      holdCleanPair(runtimeDir, 1, manifest, { decision: null })
+      mkdirSync(heldDecisionPath(runtimeDir, TASK, 1))
+      expect(judgeHeldRound(runtimeDir, manifest)).toBe('publish')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
+
+    test('after an approved round’s held files are removed, an older rejected round is not read', () => {
+      const { runtimeDir } = stubRun()
+      judgeHeldRound(runtimeDir, manifest, { unmet: true })
+      holdCleanPair(runtimeDir, 2, manifest)
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toMatchObject({ round: 2 })
+      discardHeldVerdicts(runtimeDir, TASK, 2)
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
   })
 
   test('only the highest held round counts, and a round holding changes requested is not clean', () => {
