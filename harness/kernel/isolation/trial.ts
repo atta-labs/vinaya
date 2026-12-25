@@ -18,7 +18,6 @@ import {
   writeFileSync
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
-import type { RoleGrants } from '../adapters/agents/manifest'
 
 /** The environment setting that starts a task run as an evaluation trial. */
 export const TRIAL_SETTING_ENV = 'VINAYA_EVALUATION_TRIAL'
@@ -189,7 +188,7 @@ export interface TrialFolderInput {
   repository: string
   issue: TrialIssue
   programs: TrialPrograms
-  /** The Developer's scratch folder, which its shell commands use as `TMPDIR`. */
+  /** The role's scratch folder, which its shell commands use as `TMPDIR`. */
   scratch: string
 }
 
@@ -258,11 +257,18 @@ const FINAL_ANSWER_TOOL = 'StructuredOutput'
 /** The driver tool that fetches a web page. */
 export const WEB_PAGE_DRIVER_TOOL = 'fetch_documentation'
 
+/** What a trial reads and narrows of a launch's grants; an adapter's own grants type has at least this. */
+export interface NarrowedGrants {
+  role: string
+  tools: { claude: Readonly<Record<string, string>>; mcp: Record<string, string[]> }
+  network_domains: string[]
+}
+
 /** A role's grants with everything a trial takes away taken away. */
-export function trialGrants(grants: RoleGrants): RoleGrants {
+export function trialGrants<Grants extends NarrowedGrants>(grants: Grants): Grants {
   const claude = Object.fromEntries(
     Object.entries(grants.tools.claude).map(([name, decision]) => [name, TRIAL_BUILTINS.has(name) ? decision : 'deny'])
-  ) as RoleGrants['tools']['claude']
+  )
   const mcp = Object.fromEntries(
     Object.entries(grants.tools.mcp).map(([server, tools]) => [
       server,
@@ -301,7 +307,7 @@ export interface TrialRole {
 
 /** What one role's launch may read, write and call in a trial, from the grants `trialGrants` narrowed. */
 export function trialRole(
-  grants: RoleGrants,
+  grants: NarrowedGrants,
   trial: TrialLaunch,
   variables: Readonly<Record<string, string>> | undefined,
   writableRoots: readonly string[]
