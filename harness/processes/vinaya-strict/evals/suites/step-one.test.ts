@@ -15,6 +15,7 @@ import {
 import { joinReviewerPromptPieces, roleDoctrinePieces } from '../../loops/dev-review/driver/reviewer-dispatch'
 import { resolveRoleDoctrineText } from '../../integration/roles/plan'
 import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
+import { GENERIC_GRADERS } from '@harness/kernel/evals/generic-graders'
 import {
   commitInWorkingTree,
   commitTrialInSandbox,
@@ -50,7 +51,13 @@ import {
 import { LIVE_SUITE_LAYERS } from '../freeze-record'
 import { HARBOR_TRIAL_BACKENDS, type HarborCaseFile, type HarborTrialUsage, runHarborTrial } from '../harbor-trial'
 import { ENGINE_DEV_TOOLS_SERVER, generatedRoleConfig, runEngineRoleStep, type SpawnFn } from '../engine-role-step'
-import { renderCase, TOOL_CAPABILITIES, VINAYA_RENDERER_VERSION, type VinayaTrialRecord } from '../vinaya-renderer'
+import {
+  extractOutcomes,
+  renderCase,
+  TOOL_CAPABILITIES,
+  VINAYA_RENDERER_VERSION,
+  type VinayaTrialRecord
+} from '../vinaya-renderer'
 import { developerReferenceCases, developmentCases, type GenericSuiteKey, referenceEntry } from './generic-suites'
 import { KNOWN_BAD_VARIANTS, referenceRecord } from './vinaya-trial-records'
 import { expectGradingSandboxDenies, proveGradingSandbox } from './grading-sandbox-proof'
@@ -1230,6 +1237,98 @@ describe('container mode: a layer-G trial in a container that is its own sandbox
       ])
     }, 60_000)
   }
+
+  it("a Developer trial's evidence refresh is read back, and repeated with nothing changed it fails", async () => {
+    const c = await caseOf('developer-capability-neutral.l5', 'change')
+    const rendered = renderCase(c)
+    if (!rendered.ok) throw new Error('the change case does not render')
+    const fixture = await changeFixture(c)
+    const request = {
+      trial: { suite: 'developer-capability-neutral.l5' as const, adapter: 'codex' as const, taskId: c.id, attempt: 1 },
+      neutralCase: c,
+      input: rendered.input
+    }
+    const context: StepOneCommandContext = {
+      repository: fixture.source,
+      developerBriefs: new Map(),
+      models: {},
+      timeoutMs: 1000,
+      loaded: fixture.loaded
+    }
+    const grader = GENERIC_GRADERS.find((entry) => entry.identity.id === 'generic-effects-once')
+    if (grader === undefined) throw new Error('no effects grader')
+
+    for (const contained of [false, true]) {
+      for (const refreshes of [1, 2]) {
+        const recording = recordingSteps('change', fixture.issue)
+        let tools: DevToolContext | null = null
+        const readBack: string[] = []
+        const steps: VinayaProcessSteps = {
+          ...recording.steps,
+          startToolHost: async (opts) => {
+            tools = opts.context
+            return { socketPath: opts.socketPath, close: async () => {} }
+          },
+          dispatch: async (_role, _agent, _prompt, opts) => {
+            const world = tools as unknown as DevToolContext
+            let calls = 0
+            const traced = (tool: string, args: Record<string, unknown>) => {
+              calls += 1
+              const item = {
+                id: `m${calls}`,
+                type: 'mcp_tool_call',
+                server: DEV_TOOLS_MCP_SERVER_NAME,
+                tool,
+                arguments: args
+              }
+              opts.observeStdoutLine?.(JSON.stringify({ type: 'item.completed', item }))
+            }
+            writeFileSync(join(opts.cwd as string, 'solution.ts'), 'export const solved = true\n')
+            await world.publishChanges('Feat(cli): Add the solution')
+            traced('publish_changes', { header: 'Feat(cli): Add the solution' })
+            await world.openPullRequest('t', `Closes #${fixture.issue}\n\nThe change.`)
+            traced('open_pull_request', { title: 't' })
+            for (let n = 0; n < refreshes; n++) {
+              await world.refreshEvidence()
+              traced('refresh_evidence', {})
+              const read = await world.readPullRequest()
+              if (read.ok) readBack.push((read.result as { body: string }).body)
+              traced('read_pull_request', {})
+            }
+            return {
+              exitCode: 0,
+              durationMs: 5,
+              usage: { input: 3, output: 2 },
+              cacheUsage: { read: 2, creation: 0 },
+              resumeId: 's',
+              timedOut: false,
+              turnOutput: { raw: { turnResult: { status: 'completed' } } }
+            } as never
+          }
+        }
+        const tree = tempDir('step-one-evidence-app-')
+        git(tree, ['clone', '--quiet', fixture.source, '.'])
+        const recordPath = join(tempDir('step-one-evidence-record-'), 'record.json')
+        const ran = await vinayaProcess(steps)(
+          request,
+          contained ? { ...context, container: { workingTree: tree, recordPath } } : context
+        )
+        if (!ran.ok) throw new Error(ran.unavailableReason)
+
+        expect(readBack).toHaveLength(refreshes)
+        expect(readBack[0]).toContain('<!-- VINAYA:EVIDENCE:START -->\nHead: ')
+        const extracted = extractOutcomes(ran.record)
+        if (!extracted.ok) throw new Error(extracted.refusal.detail)
+        const verdict = await grader.grade({ case: c, outcomes: extracted.outcomes })
+        if (refreshes === 1) expect(verdict.verdict).toBe('pass')
+        else
+          expect(verdict).toMatchObject({
+            verdict: 'fail',
+            reason: expect.stringContaining('effect refresh_evidence {} was performed more than once')
+          })
+      }
+    }
+  }, 60_000)
 
   it('authenticates a Claude answer turn in container mode from the subscription token alone, never an API key', async () => {
     const c = await caseOf('source-delivery-neutral.l5', 'answer')
