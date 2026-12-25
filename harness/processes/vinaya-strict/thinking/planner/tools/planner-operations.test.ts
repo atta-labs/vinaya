@@ -1158,8 +1158,14 @@ describe('publishApprovedTasks', () => {
     expect(out.tasks[0]?.url).toBe('https://example.test/issues/101')
     expect(written).toEqual(before.tasks.map((t) => publishedIssueOf(before, t)))
     // a bare `Depends-on: 1` reaches the gate with the draft's whole task list
-    expect(gated).toHaveLength(3)
+    // three judged before the first write, then each again inside its write
+    expect(gated).toHaveLength(6)
     expect(gated[1]?.draftTasks).toEqual([
+      { id: '1', issue: null },
+      { id: '2', issue: null },
+      { id: '3', issue: null }
+    ])
+    expect(gated[4]?.draftTasks).toEqual([
       { id: '1', issue: 101 },
       { id: '2', issue: null },
       { id: '3', issue: null }
@@ -1288,28 +1294,135 @@ describe('publishApprovedTasks', () => {
     cleanup()
   })
 
-  it('stops at a gate refusal and keeps the Issue numbers already recorded', async () => {
+  it('stops at a write the forge refuses and keeps the Issue numbers already recorded', async () => {
     const deps = setup()
-    let calls = 0
-    const { forge, written } = recordingForge({
-      validate: async () => {
-        calls += 1
-        return calls === 2
-          ? { errors: [finding('brief-shape')], blocking: true, renderSkipped: null }
-          : { errors: [], blocking: false, renderSkipped: null }
-      }
-    })
+    const { forge, written } = recordingForge()
+    const write = forge.ghWrite
+    forge.ghWrite = (cmd, args, body) =>
+      written.length === 1
+        ? { ok: false as const, errors: [finding('forge-write')], cause: new Error('gh exploded') }
+        : write(cmd, args, body)
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
     expect(out.ok).toBe(false)
     if (out.ok) return
-    expect(out.findings[0]?.check).toBe('brief-shape')
+    expect(out.findings).toEqual([finding('forge-write')])
     expect(out.published.map((t) => [t.task, t.issue])).toEqual([[1, 101]])
-    expect(written).toHaveLength(1)
     const stored = readPlanDraft(dir, TRANCHE) as PlanDraft
     expect(stored.tasks.map((t) => t.issue)).toEqual([101, null, null])
     const status = planReviewStatus(deps, TRANCHE)
     expect(status.ok && status.status.approved).toBe(true)
     cleanup()
+  })
+
+  describe('judges every task before the first write', () => {
+    const warning = makeCheckError('depends-on', 'unmerged', 'wait', 'warning')
+    /** A gate that refuses the tasks titled `refused`, and warns on the first task. */
+    const refusing = (refused: string[], seen: string[] = []): Partial<PlannerForge> => ({
+      validate: async (_body, title) => {
+        seen.push(title as string)
+        const name = (title as string).split(' — ')[1] as string
+        const errors = [
+          ...(name === 'First' ? [warning] : []),
+          ...(refused.includes(name) ? [finding(`refused-${name}`)] : [])
+        ]
+        return { errors, blocking: refused.includes(name), renderSkipped: null }
+      }
+    })
+
+    it('writes nothing and names each refused task with its findings', async () => {
+      const deps = setup()
+      const { forge, written } = recordingForge(refusing(['Second', 'Third']))
+      const reported: unknown[] = []
+      const io = { warning: (w: unknown) => reported.push(w) }
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, io, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      if (out.ok) return
+      expect(written).toEqual([])
+      expect(forge.posted).toEqual([])
+      expect(out.published).toEqual([])
+      expect((readPlanDraft(dir, TRANCHE) as PlanDraft).tasks.map((t) => t.issue)).toEqual([null, null, null])
+      expect(out.findings[0]?.message).toContain('task 2, 3 of "demo", so nothing was written')
+      expect(out.findings.slice(1)).toEqual([
+        { ...finding('refused-Second'), message: 'task 2 of "demo": refused-Second message' },
+        { ...finding('refused-Third'), message: 'task 3 of "demo": refused-Third message' }
+      ])
+      expect(out.warnings).toEqual([warning])
+      expect(reported).toEqual([])
+      cleanup()
+    })
+
+    it('writes the same Issues and records for an accepted plan, with one copy of a warning', async () => {
+      const deps = setup()
+      const { forge, written } = recordingForge(refusing([]))
+      const reported: unknown[] = []
+      const io = { warning: (w: unknown) => reported.push(w) }
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, io, forge, dir, deps)
+      expect(out.ok).toBe(true)
+      if (!out.ok) return
+      expect(written).toEqual(plan().tasks.map((t) => publishedIssueOf(plan(), t)))
+      expect(forge.posted.map((p) => p.issue)).toEqual([101, 102, 103])
+      expect(out.warnings).toEqual([warning])
+      expect(reported).toEqual([warning])
+      cleanup()
+    })
+
+    it('takes over a task an interrupted publication wrote without judging it', async () => {
+      const deps = setup()
+      const seen: string[] = []
+      const { forge, written, live } = recordingForge(refusing([], seen))
+      live.set(55, publishedIssueOf(plan(), plan().tasks[0] as PlanDraft['tasks'][number]))
+      let lists = 0
+      const list = forge.listOpenIssuesWithLabel
+      forge.listOpenIssuesWithLabel = (label) => {
+        lists += 1
+        return list(label)
+      }
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok && out.tasks.map((t) => [t.task, t.alreadyPublished])).toEqual([
+        [1, true],
+        [2, false],
+        [3, false]
+      ])
+      expect(written.map((w) => w.title)).toEqual(['[demo] 2 — Second', '[demo] 3 — Third'])
+      expect(seen.filter((t) => t.endsWith('First'))).toEqual([])
+      expect(seen).toHaveLength(4)
+      expect(lists).toBe(1)
+      cleanup()
+    })
+
+    it('runs the gate once for a plan with one task to write, and its refusal says nothing was written', async () => {
+      const deps = setup()
+      const seen: string[] = []
+      const { forge, written } = recordingForge(refusing(['Second'], seen))
+      const out = await publishApprovedTasks({ tranche: TRANCHE, tasks: [2] }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      if (out.ok) return
+      expect(seen).toHaveLength(1)
+      expect(written).toEqual([])
+      expect(out.findings.map((f) => f.check)).toEqual(['plan-publish', 'refused-Second'])
+      expect(out.findings[0]?.message).toContain('so nothing was written')
+      expect(out.findings[1]?.message).toContain('task 2 of "demo": ')
+      cleanup()
+    })
+
+    it('names the task, without saying nothing was written, when the gate inside a later write refuses', async () => {
+      const deps = setup()
+      let calls = 0
+      const { forge, written } = recordingForge({
+        validate: async () => {
+          calls += 1
+          const blocking = calls === 5
+          return { errors: blocking ? [finding('brief-shape')] : [], blocking, renderSkipped: null }
+        }
+      })
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      if (out.ok) return
+      expect(written).toHaveLength(1)
+      expect(out.published.map((t) => [t.task, t.issue])).toEqual([[1, 101]])
+      expect(out.findings).toEqual([{ ...finding('brief-shape'), message: 'task 2 of "demo": brief-shape message' }])
+      cleanup()
+    })
   })
 
   it('stops when the Issue number cannot be read from the link, after recording the earlier ones', async () => {
