@@ -11,8 +11,8 @@ import {
   type Work
 } from './attributes.js'
 import type { OtelRecord } from '../reader/records.js'
-import { latestOpenStart } from '../reader/span-start.js'
-import { endFromCopy, findOpenStart, knownPauseCause } from './carried.js'
+import { latestOpenStart, timeInput } from '../reader/span-start.js'
+import { copyRecords, endFromCopy, findOpenStart, knownPauseCause } from './carried.js'
 import { LOG_RULING_KINDS, type LogRulingKind, PAUSE_CAUSES, type PauseCause } from '../contract/vocabulary.js'
 import { writeWholeSpan } from './whole-span.js'
 
@@ -317,16 +317,71 @@ export function stageChanged(core: WriterCore, change: { from?: Stage; to: Stage
   core.moment.stage = change.to
 }
 
-function pauseKey(round: number | undefined): string {
-  return round === undefined ? 'pause' : `pause:round:${round}`
+/** A round's first pause is keyed by the round alone; each later one adds its place in the round. */
+function pauseKey(round: number | undefined, place: number): string {
+  const first = round === undefined ? 'pause' : `pause:round:${round}`
+  return place === 1 ? first : `${first}:${place}`
 }
 
-/** A paused run is a `vinaya.pause` span under the run; this begins it and the resume ends it, perhaps in a later process. */
+type HeldPause = NonNullable<ReturnType<WriterCore['pauses']['get']>>
+
+/**
+ * The span id of a pause of a round. The places already taken are read from the starts in the run's local copy, which
+ * holds those of every process of the run, and from the pauses this handle holds. A pause still open with the same why
+ * and cause is this one written again, returned as `open`; otherwise the id is that of the first place never taken.
+ */
+function placedPause(
+  core: WriterCore,
+  round: number | undefined,
+  why: string | undefined,
+  cause: PauseCause | undefined
+): { spanId: string; open?: HeldPause } {
+  const records = copyRecords(core)
+  for (let place = 1; ; place += 1) {
+    const spanId = spanIdFor(core.runId, pauseKey(round, place))
+    const held = core.pauses.get(spanId)
+    const recorded = records.some((r) => r.kind === 'started' && r.name === E.pauseStarted && r.spanId === spanId)
+    if (held === undefined && !recorded) return { spanId }
+    if (held?.endedOnCarry === true) continue
+    const start = latestOpenStart(records, E.pauseStarted, core.traceId, (r) => r.spanId === spanId)
+    if (recorded && start === undefined) continue
+    const openWhy = held === undefined ? start?.attributes[A.pauseWhy] : held.why
+    const openCause = held === undefined ? start?.attributes[A.pauseCause] : held.cause
+    if (openWhy !== why || openCause !== cause) continue
+    if (held !== undefined) return { spanId, open: held }
+    return {
+      spanId,
+      open: {
+        ref: { traceId: core.traceId, spanId },
+        startTime: timeInput((start as OtelRecord).time),
+        ...(round === undefined ? {} : { round }),
+        ...(why === undefined ? {} : { why }),
+        ...(cause === undefined ? {} : { cause })
+      }
+    }
+  }
+}
+
+/**
+ * A paused run is a `vinaya.pause` span under the run; this begins it and the resume ends it, perhaps in a later process.
+ * Each pause of a round has its own id; the same pause written again before it ended writes nothing more. A caller that
+ * names its own key keeps it.
+ */
 export function paused(core: WriterCore, options: Pause = {}): SpanParent {
   const round = options.round ?? core.moment.round
-  const ref = { traceId: core.traceId, spanId: spanIdFor(core.runId, options.key ?? pauseKey(round)) }
-  const startTime = options.startTime ?? core.now()
   const cause = knownPauseCause(options.cause)
+  const placed =
+    options.key === undefined
+      ? placedPause(core, round, options.why, cause)
+      : { spanId: spanIdFor(core.runId, options.key) }
+  const ref = { traceId: core.traceId, spanId: placed.spanId }
+  if (placed.open !== undefined) {
+    // Set again, so it reads as the latest open pause.
+    core.pauses.delete(ref.spanId)
+    core.pauses.set(ref.spanId, placed.open)
+    return ref
+  }
+  const startTime = options.startTime ?? core.now()
   emitEvent(
     core,
     E.pauseStarted,

@@ -117,11 +117,10 @@ describe('computeFindings', () => {
       run(id, {
         pauses: 3,
         pauseEntries: known([
-          { why: 'review', cause: 'unknown', verifiedCause: 'scope' },
-          { why: 'unknown', cause: 'scope', verifiedCause: null },
-          { why: 'unknown', cause: 'unknown', verifiedCause: null }
-        ]),
-        rulingKinds: known(['widen_surface', 'amend_brief', 'amend_brief'])
+          { why: 'review', cause: 'unknown', verifiedCause: 'scope', ruling: known('widen_surface') },
+          { why: 'unknown', cause: 'scope', verifiedCause: null, ruling: known('amend_brief') },
+          { why: 'unknown', cause: 'unknown', verifiedCause: null, ruling: known('amend_brief') }
+        ])
       })
     const result = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds))
     const pauses = result.filter((f) => f.kind === 'pause')
@@ -137,10 +136,9 @@ describe('computeFindings', () => {
         workRef: known(task),
         pauses: 2,
         pauseEntries: known([
-          { why: 'a', cause: 'scope', verifiedCause: null },
-          { why: 'b', cause: 'other', verifiedCause: null }
-        ]),
-        rulingKinds: known(['widen_surface', 'amend_brief'])
+          { why: 'a', cause: 'scope', verifiedCause: null, ruling: known('widen_surface') },
+          { why: 'b', cause: 'other', verifiedCause: null, ruling: known('amend_brief') }
+        ])
       })
     const result = findingsOf(computeFindings([r('a', 't1'), r('b', 't2'), r('c', 't3')], {}, thresholds))
     const rulings = result.filter((f) => f.kind === 'ruling')
@@ -149,6 +147,61 @@ describe('computeFindings', () => {
     expect(rulings[0]?.rate).toBe(1)
     const oneTask = findingsOf(computeFindings([r('a', 't1'), r('b', 't1'), r('c', 't1')], {}, thresholds))
     expect(oneTask.filter((f) => f.kind === 'ruling')).toEqual([])
+  })
+
+  test('a chain of repeats counts once and states its repeats', () => {
+    const entry = (raisedAgain: boolean, verifiedCause: string | null = null) => ({
+      why: 'review',
+      cause: 'scope',
+      verifiedCause,
+      raisedAgain
+    })
+    const r = (id: string) =>
+      run(id, { pauses: 3, pauseEntries: known([entry(false), entry(true, 'scope'), entry(true)]) })
+    const finding = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds)).find(
+      (f) => f.kind === 'pause'
+    )
+    expect(finding?.count).toBe(3)
+    expect(finding?.raisedAgain).toBe(6)
+    expect(finding?.detail).toBe(
+      '3 pause(s) with why review and reported cause scope in 3 run(s), raised again 6 time(s)'
+    )
+    expect(finding?.causes).toEqual({ reported: 'scope', verified: { scope: 3 }, unverified: 0 })
+    // Two runs hold two chains, under the threshold, however often each was raised again.
+    const two = findingsOf(computeFindings([r('a'), r('b')], {}, thresholds))
+    expect(two.filter((f) => f.kind === 'pause')).toEqual([])
+  })
+
+  test('a run with two pauses and one ruling gives the ruling of the right pause', () => {
+    const r = (id: string) =>
+      run(id, {
+        pauses: 2,
+        pauseEntries: known([
+          { why: 'a', cause: 'scope', verifiedCause: null, ruling: U<string | null>() },
+          { why: 'b', cause: 'other', verifiedCause: null, ruling: known('amend_brief') }
+        ]),
+        rulingKinds: known(['amend_brief'])
+      })
+    const rulings = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds)).filter(
+      (f) => f.kind === 'ruling'
+    )
+    expect(rulings.map((f) => f.key)).toEqual(['ruling:amend_brief:other'])
+    expect(rulings[0]?.denominator).toEqual(known(3))
+  })
+
+  test('a cause recorded as unknown and a cause never recorded are two findings', () => {
+    const r = (id: string) =>
+      run(id, {
+        pauses: 2,
+        pauseEntries: known([
+          { why: 'review', cause: 'unknown', verifiedCause: null },
+          { why: 'review', cause: 'unrecorded', verifiedCause: null }
+        ])
+      })
+    const pauses = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds)).filter(
+      (f) => f.kind === 'pause'
+    )
+    expect(pauses.map((f) => f.key)).toEqual(['pause:review:unknown', 'pause:review:unrecorded'])
   })
 
   test('a check not passing carries failures per run of the check', () => {

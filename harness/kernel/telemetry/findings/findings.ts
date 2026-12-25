@@ -100,6 +100,8 @@ export type Finding = {
     readonly verified: Readonly<Record<string, number>>
     readonly unverified: number
   }
+  /** For a pause finding: the times its pauses were raised again, none of them counted in `count`. */
+  readonly raisedAgain?: number
   /** The threshold the finding was judged against, `null` for a run returned whatever its counts. */
   readonly threshold: { readonly name: string; readonly value: number } | null
   /** One line of what was observed. */
@@ -128,6 +130,8 @@ export type FindingsResult =
 const runIdOf = (run: RunSummary): string => (run.runId.known ? run.runId.value : run.traceId)
 const figureValue = <T>(figure: Figure<T> | undefined): T | null => (figure?.known ? figure.value : null)
 const UNKNOWN = 'unknown'
+/** A pause cause no record named, as the summary reads it. */
+const UNRECORDED = 'unrecorded'
 /** Joins the parts of a key; no check name, reason or cause holds it. */
 const SEP = String.fromCharCode(0)
 
@@ -191,7 +195,8 @@ type Spec = {
   readonly contribution: (run: RunSummary, key: string) => Contribution
   /** Whether the totals over a key's runs reach the threshold. */
   readonly reaches: (count: number, tasks: ReadonlySet<string>) => boolean
-  readonly detail: (key: string, count: number, runs: number) => string
+  readonly detail: (key: string, count: number, runs: number, raisedAgain: number) => string
+  readonly raisedAgain?: (key: string, runs: readonly RunSummary[]) => number
   readonly causes?: (key: string, runs: readonly RunSummary[]) => Finding['causes']
 }
 
@@ -245,7 +250,7 @@ function tasksOf(runs: readonly RunSummary[]): { tasks: string[]; without: numbe
 
 function build(
   base: Pick<Finding, 'kind' | 'key' | 'count' | 'detail' | 'threshold'> &
-    Partial<Pick<Finding, 'denominator' | 'per' | 'rate' | 'runsOutsideRate' | 'causes'>>,
+    Partial<Pick<Finding, 'denominator' | 'per' | 'rate' | 'runsOutsideRate' | 'causes' | 'raisedAgain'>>,
   runs: readonly RunSummary[]
 ): Finding {
   const { tasks, without } = tasksOf(runs)
@@ -270,12 +275,7 @@ const judgedOf = (run: RunSummary, check: string) => figureValue(run.checkJudged
 
 function specs(t: FindingsThresholds): readonly Spec[] {
   const pauseKey = (e: PauseEntry): string => `${e.why}${SEP}${e.cause}`
-  const pairs = (run: RunSummary): { pause: PauseEntry; ruling: string }[] | null => {
-    const entries = figureValue(run.pauseEntries)
-    const rulings = figureValue(run.rulingKinds)
-    if (entries === null || rulings === null || entries.length !== rulings.length) return null
-    return entries.map((pause, i) => ({ pause, ruling: rulings[i] as string }))
-  }
+  const entriesOf = (run: RunSummary): readonly PauseEntry[] => figureValue(run.pauseEntries) ?? []
   return [
     {
       kind: 'check-refusal',
@@ -308,37 +308,43 @@ function specs(t: FindingsThresholds): readonly Spec[] {
       per: 'round',
       noDenominator: 'no run behind the finding recorded its round count',
       threshold: { name: 'pauses', value: t.pauses },
-      keysOf: (run) => (figureValue(run.pauseEntries) ?? []).filter((e) => e.why !== UNKNOWN).map(pauseKey),
+      keysOf: (run) =>
+        entriesOf(run)
+          .filter((e) => e.why !== UNKNOWN)
+          .map(pauseKey),
       contribution: (run, key) => {
         const entries = figureValue(run.pauseEntries)
         if (entries === null && run.pauses > 0) return { count: null, denominator: null }
-        const mine = (entries ?? []).filter((e) => pauseKey(e) === key)
+        const mine = (entries ?? []).filter((e) => pauseKey(e) === key && e.raisedAgain !== true)
         return { count: mine.length, denominator: figureValue(run.rounds) }
       },
       reaches: (count) => count >= t.pauses,
-      detail: (key, count, runs) => {
+      raisedAgain: (key, runs) =>
+        sum(runs.map((run) => entriesOf(run).filter((e) => pauseKey(e) === key && e.raisedAgain === true).length)),
+      detail: (key, count, runs, raisedAgain) => {
         const [why, cause] = key.split(SEP)
-        return `${count} pause(s) with why ${why} and reported cause ${cause} in ${runs} run(s)`
+        const again = raisedAgain === 0 ? '' : `, raised again ${raisedAgain} time(s)`
+        return `${count} pause(s) with why ${why} and reported cause ${cause} in ${runs} run(s)${again}`
       },
-      causes: (key, runs) => causesOf(key, runs, pauseKey)
+      causes: (key, runs) => causesOf(key, runs, pauseKey, (run) => chainsOf(entriesOf(run), pauseKey))
     },
     {
       kind: 'ruling',
-      per: 'pause of that cause',
-      noDenominator: 'no run behind the finding paired its rulings with its pauses',
+      per: 'pause of that cause with a recorded end',
+      noDenominator: 'no run behind the finding recorded how a pause of that cause ended',
       threshold: { name: 'rulings', value: t.rulings },
       keysOf: (run) =>
-        (pairs(run) ?? [])
-          .filter((p) => p.ruling !== UNKNOWN && p.pause.cause !== UNKNOWN)
-          .map((p) => `${p.ruling}${SEP}${p.pause.cause}`),
+        entriesOf(run).flatMap((e) => {
+          const ruling = figureValue(e.ruling)
+          if (ruling === null || ruling === UNKNOWN || e.cause === UNKNOWN || e.cause === UNRECORDED) return []
+          return [`${ruling}${SEP}${e.cause}`]
+        }),
       contribution: (run, key) => {
         const [ruling = '', cause = ''] = key.split(SEP)
-        const paired = pairs(run)
-        if (paired === null) return { count: null, denominator: null }
-        return {
-          count: paired.filter((p) => p.ruling === ruling && p.pause.cause === cause).length,
-          denominator: paired.filter((p) => p.pause.cause === cause).length
-        }
+        if (figureValue(run.pauseEntries) === null) return { count: null, denominator: null }
+        // Only a pause whose end was recorded says whether a ruling of this kind ended it.
+        const ended = entriesOf(run).filter((e) => e.cause === cause && e.ruling?.known === true)
+        return { count: ended.filter((e) => figureValue(e.ruling) === ruling).length, denominator: ended.length }
       },
       reaches: (count, tasks) => count >= t.rulings && tasks.size >= t.rulingTasks,
       detail: (key, count, runs) => {
@@ -347,7 +353,7 @@ function specs(t: FindingsThresholds): readonly Spec[] {
       },
       causes: (key, runs) => {
         const cause = key.split(SEP)[1] ?? UNKNOWN
-        return causesOf(cause, runs, (e) => e.cause)
+        return causesOf(cause, runs, (e) => e.cause, entriesOf)
       }
     },
     {
@@ -412,12 +418,35 @@ function roundsListing(run: RunSummary): Map<string, Set<number>> {
   return out
 }
 
-function causesOf(key: string, runs: readonly RunSummary[], keyOf: (entry: PauseEntry) => string): Finding['causes'] {
+/** One entry per chain: a pause and the times it was raised again, with the latest cause verified on any of them. */
+function chainsOf(entries: readonly PauseEntry[], keyOf: (entry: PauseEntry) => string): PauseEntry[] {
+  const chains: PauseEntry[] = []
+  const latest = new Map<string, number>()
+  for (const entry of entries) {
+    const key = keyOf(entry)
+    const at = latest.get(key)
+    const chain = at === undefined ? undefined : chains[at]
+    if (entry.raisedAgain === true && at !== undefined && chain !== undefined) {
+      chains[at] = { ...chain, verifiedCause: entry.verifiedCause ?? chain.verifiedCause }
+    } else {
+      latest.set(key, chains.length)
+      chains.push(entry)
+    }
+  }
+  return chains
+}
+
+function causesOf(
+  key: string,
+  runs: readonly RunSummary[],
+  keyOf: (entry: PauseEntry) => string,
+  entriesOf: (run: RunSummary) => readonly PauseEntry[]
+): Finding['causes'] {
   const verified: Record<string, number> = {}
   let unverified = 0
   let reported = UNKNOWN
   for (const run of runs) {
-    for (const entry of figureValue(run.pauseEntries) ?? []) {
+    for (const entry of entriesOf(run)) {
       if (keyOf(entry) !== key) continue
       reported = entry.cause
       if (entry.verifiedCause === null) unverified += 1
@@ -458,13 +487,15 @@ function keyedFindings(kept: readonly RunSummary[], spec: Spec): Finding[] {
     if (count === 0 || !spec.reaches(count, tasks)) continue
     const rated = withDenominator > 0 && denominator > 0
     const label = key.split(SEP).join(':')
+    const raisedAgain = spec.raisedAgain?.(key, behind)
     out.push(
       build(
         {
           kind: spec.kind,
           key: `${spec.kind}:${label}`,
           count,
-          detail: spec.detail(key, count, behind.length),
+          detail: spec.detail(key, count, behind.length, raisedAgain ?? 0),
+          ...(raisedAgain === undefined ? {} : { raisedAgain }),
           threshold: spec.threshold,
           denominator: rated ? known(denominator) : unknown(spec.noDenominator),
           per: rated ? spec.per : 'none',

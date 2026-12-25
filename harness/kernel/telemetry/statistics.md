@@ -22,13 +22,13 @@ A run whose records hold no run start, neither the `vinaya.run.started` event no
 | `timeToGreenMs` | `vinaya.run.time_to_green_ms` on the run span. For a run carried on by more than one process (more than one `vinaya.run.exited` event), when the span holds a time to green and the run's start and approval times are available, use the time from the run's start to the latest `approved` stop rule its own processes wrote. Forge sync timestamps reflect when the sync ran, so only approvals from writers that also wrote something other than pull request, CI and stop-rule facts qualify. |
 | `totalMs` | `vinaya.run.total_ms`; else the run span's own end minus start. A carried run always takes the run span's own end minus start, since its last process records only its own length |
 | `stopRule` | `vinaya.rule` on the latest `vinaya.run.stop_rule_met` event |
-| `pauses` | distinct `vinaya.pause` spans and `vinaya.pause.started` events |
-| `waitedMs` | the `vinaya.pause` spans' lengths summed; unknown while a started pause has no ended span |
+| `pauses` | one per recorded `vinaya.pause.started` event, and one per `vinaya.pause` span with no start, as [Pauses](#pauses) counts them |
+| `waitedMs` | the lengths of the pauses' `vinaya.pause` spans summed; unknown while an id has a started pause and no ended span. A pause whose end was lost adds nothing, so an older run's figure reads too low |
 | `processName`, `processVersion` | `vinaya.process.name`, `vinaya.process.version` |
 | `projects`, `folder` | the project names a record of the run carries (`ATTRIBUTE_NAMES.workProjects`, the run span's and the run start's, distinct) and the folder the session ran in, relative to the repository root (`ATTRIBUTE_NAMES.workFolder`, `.` at the root); each unknown with a reason when no record holds it. Optional: a summary built before the fields existed has neither, and is read again when a server read rebuilds it, as the summary version rule says |
 | `workflow` | the `vinaya.workflow.name` any record of the run carries (`ATTRIBUTE_NAMES.workflowName`; the latest when two differ, so a session marked after it began reads the marked name); else, for a run the Vinaya harness recorded (a `governed` record), the `vinaya.flow.id` its records carry, else `vinaya-loop`; else `session`. Never read from the process name, which a hooked run gives its host. A summary stored before the field existed has none and is counted under `unrecorded` |
 | `workGroup`, `hostId`, `settingsDigest` | the tranche the run belongs to (`ATTRIBUTE_NAMES.workGroup`, read from the run's started event, else the run span), the host (`ATTRIBUTE_NAMES.hostId`, `host.id`) and the settings digest (`ATTRIBUTE_NAMES.settingsDigest`); each unknown with a reason when no record holds it. Optional: a summary built before the fields existed has none |
-| `pauseEntries` | one entry per pause, in the order they started: its `why` (`ATTRIBUTE_NAMES.pauseWhy`), its reported `cause` (`ATTRIBUTE_NAMES.pauseCause` on the pause start or span) and its `verifiedCause` (`ATTRIBUTE_NAMES.pauseCause` on the latest `vinaya.pause.verified` event under the same pause, else `null`). A missing why or cause reads `unknown`; a verified cause sits beside the reported one and never replaces it. Unknown when the run recorded no pause |
+| `pauseEntries` | one entry per pause, in the order they started, as [Pauses](#pauses) says. Unknown when the run recorded no pause |
 | `rulingKinds` | the `vinaya.ruling.kind` (`ATTRIBUTE_NAMES.rulingKind`) of each pause span resumed by a person or carrying a ruling kind, in order, a missing one `unknown`; unknown when no resume was by a ruling |
 | `findingCategories` | the `vinaya.review.finding_categories` (`ATTRIBUTE_NAMES.findingCategories`) of each finding on the `vinaya.review.verdicts` events, in order, a missing one `unknown`; unknown when no verdict event lists a finding |
 | `checkJudged` | per check name, `toolCalls` (the `vinaya.tool.judged` events whose `vinaya.tool.judged_by` lists it), `toolRefused` and `refusalReasons` (those whose `vinaya.tool.refused_by` is it, counted by `vinaya.tool.refusal_reason`, a missing one `unknown`), `checkRuns` (its occurrences in `vinaya.checks.ran_names` on the check spans whose `vinaya.checks.where` is not `write`), `notPassed` (its `vinaya.checks.not_passed` events whose `vinaya.checks.where` is not `write`; an event with none counts), `writeRuns` and `writeRefused` (the same two counts over the spans and events whose where is `write`, the forge write path that checks a body before a pull request open, a body edit or an Issue write). A run that recorded no `vinaya.tool.judged` event reads the three tool figures unknown, never zero; `checkRuns` and `writeRuns` read unknown when no check span lists its names. Unknown when the run recorded none of the three kinds of record |
@@ -37,6 +37,21 @@ A run whose records hold no run start, neither the `vinaya.run.started` event no
 | `pullRequestState` | `merged` or `closed` from the latest `vinaya.change.merged` or `vinaya.change.closed` event; `open` when only an opened event exists |
 | `reverts`, `incidents` | the count of `vinaya.change.reverted` and `vinaya.change.incident` events |
 | `sweptBecause` | present only on a run the sweep closed (`vinaya.actor` `sweep` on the run span): its `vinaya.reason`, the rule it closed the run by |
+
+## Pauses
+
+The Log gives each pause its own span id. A run recorded before it did gave the pauses of one round one id, so their ends overwrote each other and at most one span survives; their start events all survive. So a pause is counted from its start: one per `vinaya.pause.started` event, told apart by event identity, so a start read from both the local copy and the server is one. A `vinaya.pause` span with no start is one pause too. Where one start holds an id, the id's span is its end. Where several share an id, the span ends the one whose start time is the span's start time, and nothing is guessed for the others: their end and ruling read unknown with the reason `no end of the pause recorded`.
+
+| Entry field | Read from |
+| --- | --- |
+| `why` | `vinaya.pause.why` (`ATTRIBUTE_NAMES.pauseWhy`) on the start, else the span; missing reads `unknown` |
+| `cause` | `vinaya.pause.cause` (`ATTRIBUTE_NAMES.pauseCause`) on the start, else the span. A record that names none reads `unrecorded`; a cause recorded as `unknown` reads `unknown` |
+| `verifiedCause` | the cause of the latest `vinaya.pause.verified` event under the pause's id, else `null`; where pauses share the id, an event belongs to the latest of them started by its time. It sits beside the reported cause and never replaces it |
+| `end` | the span's end time and `vinaya.pause.by`, who ended it |
+| `ruling` | the span's `vinaya.ruling.kind` when a person ended the pause or the span carries a kind (`unknown` when it names none), else `null`; unknown with `end` |
+| `raisedAgain` | true when the latest earlier pause with the same round, why and cause was ended by the run (`vinaya.pause.by` `run`) with no ruling kind. A pause with no round, or after one whose end was not recorded, is never marked |
+
+A summary stored before these fields existed has no `end`, `ruling` or `raisedAgain`, and reads a missing cause as `unknown` until it is read again.
 
 ## Seats
 

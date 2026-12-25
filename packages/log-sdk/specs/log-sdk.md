@@ -131,6 +131,11 @@ A caller can connect with a batch-owned `runId` to write batch events on the han
 
 The handle also has `flush()`, `shutdown()` and `writeSpan()` (a span whose start and end times the caller already has), which record nothing of their own. It also has `swept({ records, outcome, rule, endTime })`, which closes a run no runner ended from its records, read wherever the caller found them (the Log server or a local copy): each pause and round still open in them ends at `endTime` (the pause by `run`, the round `stopped`), then the run span is written whole from its start with the outcome, `vinaya.actor` `sweep` and the rule as `vinaya.reason`. It returns `false` and writes nothing when the records hold no open run start, so a run a runner ended is never written over.
 
+Each pause of a run is a span of its own. The id of a round's first pause derives from the run id and the round; each later one of the round adds its place in the round. `log.run.paused` reads the places already taken from the pause starts in the run's local copy and the pauses the handle holds, so a later process takes the next place. A pause written again while it is still open, with the same why and cause, is the same pause: no second start is written. A caller that names its own `key` keeps it. `log.run.resumed` in a later process ends the latest pause left open in the local copy, whichever place it has.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:return place === 1 ? first : `${first}:${place}` -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:const records = copyRecords(core) -->
+
 An open run that has written nothing for two minutes writes `vinaya.run.alive` by itself, until `log.run.ended` or `shutdown`. The interval is:
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:export const HEARTBEAT_MS = 2 * 60 * 1000 -->
