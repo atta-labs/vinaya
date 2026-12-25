@@ -5,7 +5,7 @@ import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixt
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildForNode, nodePath } from '../../built-copy'
+import { buildForNode, nodePath } from '@harness/workflow/tests/built-copy'
 import { isDriverPidAlive, readDriverLock } from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
 import {
   readTaskIssueFacts,

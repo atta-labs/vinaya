@@ -15,7 +15,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildForNode, nodePath } from '../../../tests/built-copy'
+import { buildForNode, nodePath } from '@harness/workflow/tests/built-copy'
 import {
   BATCH_COPY_PREFIX,
   BATCH_HANDOVER_EXIT,
