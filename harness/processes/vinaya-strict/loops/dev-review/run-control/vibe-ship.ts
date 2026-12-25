@@ -66,7 +66,6 @@ import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
 import {
   boundaryAccount,
-  boundaryPinnedFiles,
   checkSurfaceScope,
   MAX_LIGHT_OBJECTIVES,
   parseIssueSurface,
@@ -1099,6 +1098,24 @@ async function requireFastChecks(deps: VibeShipDeps, head: string): Promise<void
 const sameBody = (published: string, next: string): boolean => published.replace(/\r\n/g, '\n').trim() === next.trim()
 
 /**
+ * The names a vibe Issue's Boundary lists as pinned files, each backticked name whole, as `composeVibeBody` wrote it:
+ * a name with no ending is a file here, which the shared reader of pinned files takes for a folder. Only the clause
+ * from `Pinned files:` to `Out:` is read, so a path the account or the `Out:` clause names is not listed. A marker
+ * straight after a backtick is the account quoting it.
+ */
+function listedFiles(body: string): string[] {
+  const field = /^(?:\*\*Boundary\*\*|#{1,4}[ \t]+Boundary)[\s\S]*?(?=\n\s*(?:\*\*[A-Z]|#{1,4}\s)|(?![\s\S]))/m
+  const boundary = field.exec(body)?.[0] ?? ''
+  const starts = [...boundary.matchAll(/(?<!`)\bPinned files\s*:/gi)].map((m) => m.index + m[0].length)
+  const first = starts[0]
+  if (first === undefined) return []
+  const out = [...boundary.matchAll(/(?<!`)\bOut\s*:/gi)].find((m) => m.index >= first)
+  const end = out?.index ?? boundary.length
+  const start = starts.filter((i) => i <= end).at(-1) as number
+  return [...boundary.slice(start, end).matchAll(/`([^`\n]+)`/g)].map((m) => m[1] as string)
+}
+
+/**
  * The published Issue, its body brought level with the `changed` paths and any added outcomes, and each protected
  * administrative path among those paths that the published Issue does not pin.
  */
@@ -1118,7 +1135,7 @@ async function levelledIssue(
     registry: deps.projects(deps.cwd),
     changed
   })
-  const pinned = new Set(boundaryPinnedFiles(published.body))
+  const pinned = new Set(listedFiles(published.body))
   const newlyProtected = changed.filter((path) => isProtectedAdminPath(path) && !pinned.has(path))
   return { published, body, newlyProtected }
 }
