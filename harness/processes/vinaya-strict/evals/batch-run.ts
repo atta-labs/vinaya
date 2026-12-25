@@ -375,13 +375,18 @@ interface ProcessRow {
 
 /** Every live process. A zombie has ended and takes no signal, so it is left out. */
 function processTable(): ProcessRow[] {
-  const ran = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,stat='], { encoding: 'utf8', timeout: 10_000 })
+  // One `-o` for each column: Linux's `ps` reads all that follows a `=` as that one column's header.
+  const columns = ['-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=', '-o', 'stat=']
+  const ran = spawnSync('ps', ['-A', ...columns], { encoding: 'utf8', timeout: 10_000 })
   if (ran.status !== 0) throw new Error(`ps failed: ${ran.stderr ?? ran.error?.message ?? ''}`)
-  return ran.stdout.split('\n').flatMap((line) => {
+  const rows = ran.stdout.split('\n').flatMap((line) => {
     const [pid, ppid, pgid, stat] = line.trim().split(/\s+/)
     if (pid === undefined || stat === undefined || stat.startsWith('Z')) return []
     return [{ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid) }]
   })
+  // This process is always listed, so a table without it was not read and would stop nothing.
+  if (!rows.some((row) => row.pid === process.pid)) throw new Error('ps listed no process table')
+  return rows
 }
 
 /** Whether the live process holding the recorded id is the one recorded. A start that cannot be read is not. */

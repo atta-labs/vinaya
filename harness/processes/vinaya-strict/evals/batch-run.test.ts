@@ -493,8 +493,10 @@ async function playBatch(forge: FakeForge, request: BatchRequest): Promise<void>
   // The second task's published head conflicts with the first's merge, and is repaired on its branch.
   publishHead(2, null)
   sh(work, ['checkout', '-q', branchOf(2)])
-  const conflicted = spawnSync('git', ['merge', '-q', 'main'], { cwd: work, encoding: 'utf8' })
-  if (conflicted.status === 0) throw new Error('the two solutions did not conflict')
+  // Named as `sh` names it: a machine with no Git identity would end the merge before it conflicts.
+  const identity = ['-c', 'user.name=Trial', '-c', 'user.email=trial@example.com']
+  const conflicted = spawnSync('git', [...identity, 'merge', '-q', 'main'], { cwd: work, encoding: 'utf8' })
+  if (conflicted.status !== 1) throw new Error(`the two solutions did not conflict: ${conflicted.stderr}`)
   commit(batch.resolved, 'repair the conflict')
   await merge(2)
 
