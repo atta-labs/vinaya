@@ -13,9 +13,9 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { parse } from 'yaml'
 import { fixtureDir } from '../../harness/kernel/conformance/unit/test-temp-fixture.ts'
 import {
@@ -170,6 +170,138 @@ describe('every published package matches the snapshot from a scratch install ou
         [pkg.name]: packagesBefore[pkg.name] ?? {}
       })
   })
+})
+
+// ── A customer's repository, on Node alone ──────────────────────────────────
+
+/** What a program prints when it dies of an error in its own code: Node's uncaught-error footer, or its own message. */
+const OWN_ERROR =
+  /^Node\.js v\d+|ERR_INVALID_ARG|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|Cannot find (module|package)|argument must be of type|\bis not defined\b/m
+
+const ISSUE = JSON.stringify({
+  body: '## Surface\n\nin: src\nout: vendor\n',
+  title: 'A task',
+  state: 'OPEN',
+  labels: []
+})
+
+describe('the packed install is used from a repository without Vinaya source, on Node with no Bun on the PATH', () => {
+  let env: Record<string, string> = {}
+  let inside = ''
+  let excluded = ''
+  let installed = ''
+
+  /** A repository on a single Issue task's branch, one commit past the default branch, changing `file`. */
+  const customerRepo = (file: string): string => {
+    const root = realpathSync(fixtureDir('package-compat-customer-'))
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, env, stdio: 'pipe' })
+    const commit = (path: string, message: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true })
+      writeFileSync(join(root, path), 'export {}\n')
+      git('add', '-A')
+      git('commit', '-q', '-m', message)
+    }
+    git('init', '-q', '-b', 'main')
+    git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+    commit('src/index.js', 'Chore: start the shop')
+    git('update-ref', 'refs/remotes/origin/main', 'main')
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    git('switch', '-q', '-c', 'task/issue-7')
+    commit(file, 'Feat: a change')
+    return root
+  }
+
+  const start = (program: string, args: string[], cwd: string, timeout = 60_000) => {
+    const result = spawnSync(program, args, {
+      cwd,
+      env,
+      encoding: 'utf8',
+      input: '',
+      timeout,
+      killSignal: 'SIGKILL',
+      maxBuffer: 64 * 1024 * 1024
+    })
+    return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
+  }
+
+  type Outcome = { name: string; status: string; errors: Array<{ message: string }> }
+  const check = (cwd: string, ...args: string[]): Outcome[] => {
+    const result = start(join(run.installDir, 'node_modules/.bin/vinaya-check'), [...args, '--json'], cwd, 300_000)
+    const json = result.stdout.slice(result.stdout.indexOf('{'))
+    expect({ stderr: result.stderr.slice(-2000), json: json.startsWith('{') }).toMatchObject({ json: true })
+    return (JSON.parse(json) as { data: { checks: Outcome[] } }).data.checks
+  }
+
+  beforeAll(() => {
+    installed = join(run.installDir, 'node_modules/@attalabs/vinaya')
+    const tools = realpathSync(fixtureDir('package-compat-tools-'))
+    const node = execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim()
+    symlinkSync(node, join(tools, 'node'))
+    writeFileSync(
+      join(tools, 'gh'),
+      `#!/bin/sh\nif [ "$1 $2" = "issue view" ]; then\n  printf '%s' '${ISSUE}'\n  exit 0\nfi\ncase "$1 $2" in\n  "api "*|"pr list"|"issue list") echo "[]"; exit 0 ;;\nesac\necho "stand-in gh: not handled: $*" >&2\nexit 1\n`
+    )
+    chmodSync(join(tools, 'gh'), 0o755)
+    env = {
+      PATH: `${tools}:/usr/bin:/bin`,
+      HOME: realpathSync(fixtureDir('package-compat-home-')),
+      TMPDIR: tmpdir()
+    }
+    inside = customerRepo('src/cart.js')
+    excluded = customerRepo('vendor/lib.js')
+  })
+
+  test('no bun is found on that PATH', () => {
+    expect(spawnSync('/bin/sh', ['-c', 'command -v bun'], { env }).status).not.toBe(0)
+  })
+
+  test('the Surface check passes a branch inside the Surface and refuses an excluded path by name', () => {
+    expect(check(inside, 'surface-scope')).toMatchObject([{ name: 'surface-scope', status: 'pass' }])
+    const [refused] = check(excluded, 'surface-scope')
+    expect(refused).toMatchObject({ name: 'surface-scope', status: 'fail' })
+    expect(refused?.errors.map((e) => e.message).join('\n')).toContain('`vendor/lib.js`')
+  }, 120_000)
+
+  test('the whole registered check set reports no check as crashed', () => {
+    const outcomes = check(inside, '--all')
+    expect(outcomes.map((o) => o.name)).toContain('surface-scope')
+    const crashed = outcomes.filter((o) => o.status === 'error' || o.errors.some((e) => OWN_ERROR.test(e.message)))
+    expect(crashed.map((o) => `${o.name}: ${o.errors.map((e) => e.message).join(' | ')}`)).toEqual([])
+  }, 360_000)
+
+  test('no shipped check program dies of an error in its own code', () => {
+    const binDir = join(installed, 'dist/checks/bin')
+    const programs = readdirSync(binDir).filter((file) => file.endsWith('.js'))
+    expect(programs).toContain('check-surface-scope.js')
+    const died: string[] = []
+    for (const file of programs) {
+      const path = join(binDir, file)
+      // These two sweep a whole repository when started, so they are only imported.
+      const importOnly = file === 'verify-docs.js' || file === 'verify-coherence.js'
+      const args = importOnly ? ['--input-type=module', '-e', `await import(${JSON.stringify(path)})`] : [path]
+      const { stdout, stderr } = start('node', args, inside)
+      if (OWN_ERROR.test(`${stdout}\n${stderr}`)) died.push(`${file}: ${stderr.slice(-600)}`)
+    }
+    expect(died).toEqual([])
+  }, 600_000)
+
+  test('no installed command but the Engine runner dies of an error in its own code', () => {
+    const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')) as {
+      bin: Record<string, string>
+    }
+    // The Engine runner is the one command that runs on Bun.
+    const commands = Object.keys(manifest.bin).filter((name) => name !== 'vinaya-run-engine')
+    expect(commands).toContain('vinaya')
+    // Some commands ignore the help option and do their work, so they get a repository of their own and a time bound.
+    const repo = customerRepo('src/cart.js')
+    const died: string[] = []
+    for (const name of commands) {
+      const { stdout, stderr } = start(join(run.installDir, 'node_modules/.bin', name), ['--help'], repo, 20_000)
+      if (OWN_ERROR.test(`${stdout}\n${stderr}`)) died.push(`${name}: ${stderr.slice(-600)}`)
+    }
+    expect(died).toEqual([])
+  }, 900_000)
 })
 
 // ── The comparison ──────────────────────────────────────────────────────────

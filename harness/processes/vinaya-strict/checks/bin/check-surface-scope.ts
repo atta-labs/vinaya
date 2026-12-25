@@ -72,9 +72,6 @@ import {
 
 const GENERATOR_MODULE = 'harness/processes/vinaya-strict/tools/task-contract/generated-output.ts'
 
-/** The installed dependencies of the repository this executable belongs to; the helpers resolve their packages here. */
-const INSTALLED_DEPENDENCIES = join(import.meta.dir, '..', '..', '..', '..', '..', 'node_modules')
-
 /** The base's file at `path` from a git object, or `null` when the base holds none. */
 function baseSource(baseRef: string, path: string): string | null {
   try {
@@ -113,7 +110,11 @@ async function loadBaseVerifier(baseRef: string): Promise<{
       mkdirSync(dirname(join(dir, helper)), { recursive: true })
       writeFileSync(join(dir, helper), text)
     }
-    if (existsSync(INSTALLED_DEPENDENCIES)) symlinkSync(realpathSync(INSTALLED_DEPENDENCIES), join(dir, 'node_modules'))
+    // The installed dependencies of the repository this executable belongs to; the helpers resolve their packages
+    // here. The path is counted from this file's place in that repository, which only a default branch holding the
+    // verifier has, so it is computed here and never while the module loads.
+    const installed = join(import.meta.dirname, '..', '..', '..', '..', '..', 'node_modules')
+    if (existsSync(installed)) symlinkSync(realpathSync(installed), join(dir, 'node_modules'))
     const loaded = (await import(file)) as { verifyBranchGeneratedOutputs?: typeof verifyBranchGeneratedOutputs }
     if (!loaded.verifyBranchGeneratedOutputs) {
       cleanup()
