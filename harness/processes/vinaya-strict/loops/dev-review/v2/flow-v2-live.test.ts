@@ -3070,7 +3070,7 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
   test('a failing test with no frame inside the repository names the file alone', async () => {
     const { dir, head } = repoWith({
       selected: ['a.test.ts'],
-      output: 'error: boom\n  at /somewhere/else/node_modules/x.js:3:4',
+      output: 'a.test.ts:\nerror: boom\n  at /somewhere/else/node_modules/x.js:3:4\n(fail) a holds [1.00ms]',
       result: { outcome: 'failed', failed: ['__DIR__/a.test.ts'] }
     })
     const result = await runRoundTestsLive({ ...common(dir), head })
@@ -3245,7 +3245,7 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
     expect(passLogs[0]).toMatch(/^round tests passed: 2 selected test file\(s\); wall time \d+ ms$/)
     const fail = repoWith({
       selected: ['a.test.ts'],
-      output: 'error: boom\n      at __DIR__/src/thing.ts:12:3',
+      output: 'a.test.ts:\nerror: boom\n      at __DIR__/src/thing.ts:12:3\n(fail) a holds [1.00ms]\n 0 pass\n 1 fail',
       result: { outcome: 'failed', failed: ['__DIR__/a.test.ts'] }
     })
     const failLogs: string[] = []
