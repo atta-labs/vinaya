@@ -11,6 +11,8 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { type PauseState, writePauseState } from '../loops/dev-review/driver/pause-resume'
+import { writeHeldVerdict } from '../loops/dev-review/driver/reviewer-dispatch'
+import { CONFIG_GOLDEN_SNAPSHOT_REL } from '../tools/task-contract/generated-output'
 import type { IssueText } from '../tools/plan-review/record'
 import { judgePlanReviewRecord } from '../tools/plan-review/record'
 import { PLAN_REVIEW_QUESTION_VERSION } from '../tools/plan-review/result'
@@ -20,8 +22,10 @@ import { liveStartTime } from '../bin/run-lifecycle'
 import { startBatch } from '../loops/dev-review/run-control/batch-start'
 import type { BatchRecord } from '../loops/dev-review/run-control/batch-record'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
+import { generatedSnapshot, linkDependencies } from './base-checkout'
 import { BATCH_CASE_DIR, installStandInAgent, loadBatchCase } from './batch-case'
 import {
+  addBatchSetupCommit,
   ALLOWED_WORKFLOW_FILES,
   BATCH_RUN_FORM,
   type BatchFacts,
@@ -32,6 +36,7 @@ import {
   CLAIM_IDS,
   type ClaimId,
   judgeBatch,
+  PAUSED_ONLY_GRACE_MS,
   runBatchCase,
   runHiddenTest,
   STOP_SIGNALS,
@@ -39,7 +44,8 @@ import {
   stopRunProcesses,
   type TaskFacts
 } from './batch-run'
-import { type ForgeComment, TRIAL_CONFIG_FILE } from './whole-loop'
+import { UNRECOGNISED_CHANGE } from './batch-stand-in'
+import { type ForgeComment, TRIAL_ACTION_FILE, TRIAL_CONFIG_FILE, TRIAL_WORKFLOW_FILE } from './whole-loop'
 
 const SANDBOX = 'example-owner/whole-loop-sandbox'
 const LOGIN = 'trial-bot'
@@ -245,6 +251,7 @@ function harness(input: { startBatch?: (request: BatchRequest) => ReturnType<Bat
     installStandIn: (binDir, dir) => {
       installStandInAgent(binDir, dir)
     },
+    installDependencies: linkDependencies,
     startBatch: (request) => {
       requests.push(request)
       if (input.startBatch) return input.startBatch(request)
@@ -726,4 +733,179 @@ describe('the batch run always ends', () => {
     },
     60_000
   )
+})
+
+describe('the batch run writes the setup commit', () => {
+  it('the setup commit holds the renewed snapshot, and changes that file alone beyond a trial’s three', () => {
+    const real = resolve(import.meta.dir, '../../../..')
+    const { baseCommit } = loadBatchCase()
+    const root = fixtureDir('batch-run-snapshot')
+    const bare = join(root, 'sandbox.git')
+    sh(root, ['clone', '-q', '--bare', '--shared', real, bare])
+    sh(bare, ['update-ref', 'refs/heads/main', baseCommit])
+    const clone = join(root, 'clone')
+    sh(root, ['clone', '-q', '--single-branch', '--branch', 'main', '--no-tags', bare, clone])
+    const deps = {
+      forge: new FakeForge(bare),
+      freezeRecordSandbox: () => SANDBOX,
+      installDependencies: linkDependencies
+    }
+
+    const setup = addBatchSetupCommit(deps, SANDBOX, root, clone, baseCommit)
+
+    const changed = sh(clone, ['diff', '--name-only', baseCommit, setup.commit]).split('\n')
+    expect(changed.sort()).toEqual(
+      [TRIAL_ACTION_FILE, TRIAL_WORKFLOW_FILE, TRIAL_CONFIG_FILE, CONFIG_GOLDEN_SNAPSHOT_REL].sort()
+    )
+    expect(sh(bare, ['rev-parse', 'refs/heads/main'])).toBe(setup.commit)
+    const held = sh(clone, ['show', `${setup.commit}:${CONFIG_GOLDEN_SNAPSHOT_REL}`])
+    expect(generatedSnapshot(clone, setup.commit, root).toString().trim()).toBe(held)
+  }, 300_000)
+
+  it('refuses a base whose snapshot cannot be renewed, before any Issue is made', async () => {
+    const root = fixtureDir('batch-run-no-generator')
+    const broken = join(root, 'source')
+    sh(root, ['clone', '-q', source, broken])
+    mkdirSync(dirname(join(broken, CONFIG_GOLDEN_SNAPSHOT_REL)), { recursive: true })
+    writeFileSync(join(broken, CONFIG_GOLDEN_SNAPSHOT_REL), '{}\n')
+    sh(broken, ['add', '-A'])
+    sh(broken, ['commit', '-q', '-m', 'a snapshot with no program'])
+    const brokenCase = join(root, 'case')
+    cpSync(caseDir, brokenCase, { recursive: true })
+    const stored = JSON.parse(readFileSync(join(brokenCase, 'case.json'), 'utf8')) as Record<string, unknown>
+    writeFileSync(
+      join(brokenCase, 'case.json'),
+      JSON.stringify({ ...stored, baseCommit: sh(broken, ['rev-parse', 'HEAD']) })
+    )
+    const { deps, options, forge, requests } = harness()
+    deps.sourceRoot = broken
+    deps.caseDir = brokenCase
+    deps.installDependencies = () => {}
+
+    const outcome = await runBatchCase(options, deps)
+
+    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'bad_setup_commit' } })
+    expect(forge.issues.size).toBe(0)
+    expect(requests).toEqual([])
+  }, 60_000)
+})
+
+/** A clock that moves only when the runner sleeps; `tick` is told the time that has passed. */
+function madeUpClock(deps: BatchPorts, tick: (elapsed: number) => void): { elapsed(): number; polls(): number } {
+  let now = 0
+  let polls = 0
+  deps.now = () => now
+  deps.sleep = async (ms) => {
+    now += ms
+    polls++
+    tick(now)
+    await new Promise((done) => setTimeout(done, 0))
+  }
+  return { elapsed: () => now, polls: () => polls }
+}
+
+describe('the batch run stops a batch that can no longer pass', () => {
+  /** A batch that stays alive until `finish`; `begin` plays what its runs record. */
+  function hangingBatch(begin: (runtime: string, tranche: string) => void) {
+    let finish: (code: number) => void = () => {}
+    let runtime = ''
+    const h = harness({
+      startBatch: (request) => {
+        runtime = request.env.VINAYA_RUNTIME_DIR as string
+        begin(runtime, request.argv[2] as string)
+        const exited = new Promise<number>((done) => {
+          finish = done
+        })
+        return { pid: longProcess().pid, exited }
+      }
+    })
+    return { ...h, finish: (code: number) => finish(code), runtime: () => runtime }
+  }
+
+  const finding = (description: string) => `VERDICT: REQUEST-CHANGES\n\nF1 BLOCKER: ${description}\n`
+
+  it.each(['reviewer', 'security'] as const)(
+    'stops within one poll, naming the task, when the %s verdict says the stand-in did not recognise the change',
+    async (role) => {
+      const h = hangingBatch(() => {})
+      const options = { ...h.options, pollMs: 5_000 }
+      let polls = 0
+      const clock = madeUpClock(h.deps, () => {
+        // Task 2's Issue is the second one made; its second round is held during the third poll.
+        if (++polls === 3) writeHeldVerdict(h.runtime(), 2, 2, role, finding(UNRECOGNISED_CHANGE))
+      })
+
+      const outcome = await runBatchCase(options, h.deps)
+
+      if (!outcome.ok) throw new Error(outcome.refusal.detail)
+      expect(clock.polls()).toBe(3)
+      expect(outcome.result.end).toEqual({ kind: 'unrecognised-change', task: 2 })
+      expect(outcome.result.claims['ended-paused']).toEqual({
+        verdict: 'fail',
+        reason: 'task 2: the stand-in did not recognise the change'
+      })
+      expect(h.logged).toContain('batch-run: stopping the batch: task 2: the stand-in did not recognise the change')
+    },
+    60_000
+  )
+
+  it('goes on after another finding: a verdict that did not recognise the change is the only sign', async () => {
+    const h = hangingBatch((runtime) => writeHeldVerdict(runtime, 1, 1, 'reviewer', finding('A test is missing.')))
+    madeUpClock(h.deps, () => {})
+
+    const outcome = await runBatchCase({ ...h.options, pollMs: 5_000, timeLimitMs: 60_000 }, h.deps)
+
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(outcome.result.end).toEqual({ kind: 'timed-out' })
+  }, 60_000)
+
+  /** Task 3 is paused and the tasks in `merged` are merged, while the batch still runs. */
+  async function pausedBatch(merged: number[], exitAt: number | null) {
+    const h = hangingBatch((runtime) =>
+      writePauseState(runtime, { task: 3, prNumber: null, pausedAt: new Date().toISOString() } as PauseState)
+    )
+    const reads: { task: number; at: number }[] = []
+    const clock = madeUpClock(h.deps, (elapsed) => {
+      if (exitAt !== null && elapsed >= exitAt) h.finish(3)
+    })
+    h.forge.pullRequestOfBranch = (_repo?: string, branch?: string) => {
+      const task = Number(branch?.split('/').at(-1))
+      reads.push({ task, at: clock.elapsed() })
+      if (!merged.includes(task)) return null
+      const mergedAt = '2026-01-01T00:00:00.000Z'
+      return { number: 100 + task, state: 'MERGED', headRefOid: 'f'.repeat(40), mergedAt, mergeCommit: 'e'.repeat(40) }
+    }
+    h.deps.hiddenTest = () => true
+    const outcome = await runBatchCase({ ...h.options, pollMs: 5_000, timeLimitMs: 30 * 60_000 }, h.deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    return { result: outcome.result, reads }
+  }
+
+  it('stops ten minutes after nothing left but the paused task, and the claim fails with the reason', async () => {
+    const { result } = await pausedBatch([1, 2, 4], null)
+    expect(result.end).toEqual({ kind: 'paused-task-only' })
+    expect(result.wallTimeMs).toBeGreaterThanOrEqual(PAUSED_ONLY_GRACE_MS)
+    expect(result.wallTimeMs).toBeLessThanOrEqual(PAUSED_ONLY_GRACE_MS + 10_000)
+    expect(result.claims['ended-paused']).toEqual({
+      verdict: 'fail',
+      reason: 'nothing was left but the paused task, and the batch did not end by itself'
+    })
+  }, 60_000)
+
+  it('passes a batch that ends by itself with nothing left but the paused task before ten minutes', async () => {
+    const { result } = await pausedBatch([1, 2, 4], 9 * 60_000)
+    expect(result.end).toEqual({ kind: 'exited', code: 3 })
+    expect(result.claims['ended-paused']).toEqual({ verdict: 'pass' })
+  }, 60_000)
+
+  it('keeps running while a task is unmerged, so not nothing left but the paused task, reading once a minute', async () => {
+    const { result, reads } = await pausedBatch([1, 2], null)
+    expect(result.end).toEqual({ kind: 'timed-out' })
+    // The last read is the one that gathers the facts after the batch is stopped.
+    const watched = reads.filter((read) => read.task === 4).slice(0, -1)
+    expect(watched.length).toBeGreaterThan(10)
+    for (const [index, read] of watched.slice(1).entries()) {
+      expect(read.at - (watched[index]?.at as number)).toBeGreaterThanOrEqual(60_000)
+    }
+  }, 60_000)
 })

@@ -821,7 +821,11 @@ export async function enableWorkflowsAlone(
 }
 
 /** Why `setup` is not the trial's setup commit on the clone's `main`, or `null`. */
-export function setupCommitRefusal(clone: string, setup: TrialSetup): string | null {
+export function setupCommitRefusal(
+  clone: string,
+  setup: TrialSetup,
+  allowed: readonly string[] = SETUP_FILES
+): string | null {
   for (const ref of ['refs/heads/main', 'refs/remotes/origin/main']) {
     if (git(clone, ['rev-parse', ref]).trim() !== setup.commit) return `${ref} is not the setup commit`
   }
@@ -831,8 +835,9 @@ export function setupCommitRefusal(clone: string, setup: TrialSetup): string | n
     .split('\n')
     .filter(Boolean)
     .sort()
-  if (changed.join(' ') !== SETUP_FILES.join(' ')) {
-    return `the setup commit must change [${SETUP_FILES.join(', ')}] alone; it changes [${changed.join(', ')}]`
+  const expected = [...allowed].sort()
+  if (changed.join(' ') !== expected.join(' ')) {
+    return `the setup commit must change [${expected.join(', ')}] alone; it changes [${changed.join(', ')}]`
   }
   return null
 }
@@ -847,7 +852,9 @@ export function addSetupCommit(
   repo: string,
   clone: string,
   base: string,
-  configure: (text: string, login: string) => string = trialConfiguration
+  configure: (text: string, login: string) => string = trialConfiguration,
+  /** The files the committed setup makes stale, with their new bytes; they join the one setup commit. */
+  renew: (commit: string) => ReadonlyMap<string, Uint8Array> = () => new Map()
 ): TrialSetup {
   const path = join(clone, TRIAL_CONFIG_FILE)
   if (!existsSync(path)) refuse('bad_setup_commit', `the base commit ${base} holds no ${TRIAL_CONFIG_FILE}`)
@@ -859,26 +866,26 @@ export function addSetupCommit(
     mkdirSync(dirname(join(clone, file)), { recursive: true })
     writeFileSync(join(clone, file), content)
   }
-  git(clone, ['add', '--force', '--', ...SETUP_FILES])
-  const committed = spawnSync(
-    'git',
-    [
-      '-c',
-      'core.hooksPath=/dev/null',
-      '-c',
-      'commit.gpgsign=false',
-      'commit',
-      '--quiet',
-      '-m',
-      "Chore(evals): Name the trial's Principal and add its check"
-    ],
-    { cwd: clone, env: { ...process.env, ...SETUP_IDENTITY }, encoding: 'utf8' }
-  )
-  if (committed.status !== 0) refuse('bad_setup_commit', `the setup commit failed: ${committed.stderr.trim()}`)
-  const setup = { commit: git(clone, ['rev-parse', 'HEAD']).trim(), base }
+  const commit = (files: readonly string[], how: readonly string[]) => {
+    git(clone, ['add', '--force', '--', ...files])
+    const committed = spawnSync(
+      'git',
+      ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', 'commit', '--quiet', ...how],
+      { cwd: clone, env: { ...process.env, ...SETUP_IDENTITY }, encoding: 'utf8' }
+    )
+    if (committed.status !== 0) refuse('bad_setup_commit', `the setup commit failed: ${committed.stderr.trim()}`)
+    return git(clone, ['rev-parse', 'HEAD']).trim()
+  }
+  let head = commit(SETUP_FILES, ['-m', "Chore(evals): Name the trial's Principal and add its check"])
+  const renewed = renew(head)
+  if (renewed.size > 0) {
+    for (const [file, bytes] of renewed) writeFileSync(join(clone, file), bytes)
+    head = commit([...renewed.keys()], ['--amend', '--no-edit'])
+  }
+  const setup = { commit: head, base }
   writeSetupCommit(deps, repo, clone, setup.commit)
   sandboxGit(clone, ['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
-  const refusal = setupCommitRefusal(clone, setup)
+  const refusal = setupCommitRefusal(clone, setup, [...SETUP_FILES, ...renewed.keys()])
   if (refusal !== null) refuse('bad_setup_commit', refusal)
   return setup
 }
@@ -2577,8 +2584,8 @@ export function spawnTaskRun(request: TaskRunRequest): TaskRunHandle {
   }
 }
 
-const INSTALL_COMMAND = ['bun', 'install', '--frozen-lockfile', '--ignore-scripts', '--silent']
-const INSTALL_BUDGET_MS = 600_000
+export const INSTALL_COMMAND = ['bun', 'install', '--frozen-lockfile', '--ignore-scripts', '--silent']
+export const INSTALL_BUDGET_MS = 600_000
 const REPOSITORY_ROOT = resolve(import.meta.dir, '../../../..')
 
 /**
