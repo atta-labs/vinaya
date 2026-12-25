@@ -63,7 +63,13 @@ describe('agent settings', () => {
     '.codex/hooks.json',
     '.codex',
     '.mcp.json',
-    './.mcp.json'
+    './.mcp.json',
+    '.claude',
+    '.MCP.json',
+    '.Claude/settings.json',
+    '.Codex/config.toml',
+    '.claude/Hooks/guard.sh',
+    '.claude/\u017fettings.json'
   ])('agent settings: %s is protected', (path) => {
     expect(isProtectedAdminPath(path)).toBe(true)
   })

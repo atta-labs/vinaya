@@ -1523,6 +1523,27 @@ describe('publishApprovedTasks', () => {
     cleanup()
   })
 
+  it('names in its own field each task with no review record, and leaves it empty for an ordinary warning', async () => {
+    const deps = setup()
+    const ordinary = makeCheckError('depends-on', 'unmerged', 'wait', 'warning')
+    const { forge, live } = recordingForge({
+      validate: async () => ({ errors: [ordinary], blocking: false, renderSkipped: null })
+    })
+    const clean = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(clean.ok && clean.warnings.length).toBeGreaterThan(0)
+    expect(clean.ok && clean.withoutReviewRecord).toEqual([])
+    forge.posted.length = 0
+    const task3 = live.get(103) as { title: string; body: string; labels: string[] }
+    live.set(103, { ...task3, body: `${task3.body}\nedited` })
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    if (out.ok) {
+      expect(out.withoutReviewRecord.map(({ task, issue }) => ({ task, issue }))).toEqual([{ task: 3, issue: 103 }])
+      expect(out.warnings).toContain(out.withoutReviewRecord[0]!.finding)
+    }
+    cleanup()
+  })
+
   it('stops, naming what, when a related task’s text, the comments or the principals cannot be read', async () => {
     const deps = setup()
     const { forge } = recordingForge()

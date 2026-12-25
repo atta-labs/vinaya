@@ -229,6 +229,86 @@ describe('surface-scope — agent settings', () => {
     }
   })
 
+  it('agent settings: the check fails for a settings file moved away, and for a non-ASCII name under .codex', () => {
+    const moved = issueBranchFixture(['notes/unused.txt'], surface)
+    try {
+      const git = (...args: string[]) => sh(moved.root, ...args)
+      git('checkout', '-q', 'main')
+      writeFileSync(join(moved.root, '.mcp.json'), '{ "mcpServers": {} }\n')
+      git('add', '-A')
+      git('commit', '-q', '-m', 'Chore: settings')
+      git('checkout', '-q', 'task/issue-541')
+      git('merge', '-q', '--no-edit', 'main')
+      mkdirSync(join(moved.root, 'apps/cli/src'), { recursive: true })
+      git('mv', '.mcp.json', 'apps/cli/src/moved.json')
+      git('commit', '-q', '-m', 'Feat: move it')
+      const result = runIssueBranch(moved, '## Scope\n')
+      expect(result.exitCode).toBe(1)
+      expect(JSON.parse(result.stderr.toString().trim()).file).toBe('.mcp.json')
+    } finally {
+      rmSync(moved.root, { recursive: true, force: true })
+      rmSync(moved.binDir, { recursive: true, force: true })
+    }
+    const quoted = issueBranchFixture(['.codex/r\u00e8gles.toml'], surface)
+    try {
+      const result = runIssueBranch(quoted, '## Scope\n')
+      expect(result.exitCode).toBe(1)
+      expect(JSON.parse(result.stderr.toString().trim()).file).toBe('.codex/r\u00e8gles.toml')
+    } finally {
+      rmSync(quoted.root, { recursive: true, force: true })
+      rmSync(quoted.binDir, { recursive: true, force: true })
+    }
+  })
+
+  it('agent settings: a Surface entry inside .claude never allows replacing .claude itself', () => {
+    const check = (glob: string) => checkSurfaceScope(['.claude'], { in: [glob], out: [] }, ['.claude']).ok
+    expect(check('.claude/rules')).toBe(false)
+    expect(check('.claude/settings.json')).toBe(false)
+    expect(check('.claude/**')).toBe(true)
+  })
+
+  it(
+    'agent settings: the check executable passes a generated commit of .mcp.json and the hook script',
+    () => {
+      const outputs = ['.claude/hooks/track-transcript.sh', '.mcp.json']
+      // The default branch's installer is replaced by one that writes only these two files, so the check's own
+      // verifier reruns it in seconds.
+      const root = caseRepo((fixture) =>
+        writeFileSync(
+          join(fixture, 'apps/cli/src/index.ts'),
+          [
+            "import { writeFileSync } from 'node:fs'",
+            "import { join } from 'node:path'",
+            'const tree = process.argv.at(-1) as string',
+            `for (const path of ${JSON.stringify(outputs)}) writeFileSync(join(tree, path), 'generated\\n')`,
+            'console.log(JSON.stringify({ ok: true }))',
+            ''
+          ].join('\n')
+        )
+      )
+      try {
+        const touched = note(root).map((path) => dirname(path))
+        sh(root, 'add', '-A')
+        sh(root, 'commit', '-q', '-m', 'Feat(engine): a note')
+        const commit = sh(root, 'rev-parse', 'HEAD').trim()
+        const made = produceGeneratedCommit({
+          worktree: root,
+          commit,
+          config: { 'managed-files': outputs },
+          context: (parent) => gitGeneratorContext(root, parent, mergeBaseOf(root, 'origin/main', parent)),
+          recordEvidence: () => {}
+        })
+        expect(made).toMatchObject({ ok: true, committed: { generator: 'managed-files', paths: outputs } })
+        const run = runSurfaceBin(root, touched)
+        expect(run.stderr.toString()).toBe('')
+        expect(run.exitCode).toBe(0)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    },
+    LONG_CASE_MS
+  )
+
   it('agent settings: the hook script and .mcp.json of a verified generated commit are exempt, a hand edit is not', () => {
     const outputs = ['.claude/hooks/track-transcript.sh', '.mcp.json']
     const repo = makeGeneratedOutputRepo({ 'managed-files': outputs })

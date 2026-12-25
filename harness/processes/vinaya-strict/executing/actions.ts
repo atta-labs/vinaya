@@ -15,7 +15,11 @@ import { readRateLimitReset, type RateLimitReader } from '@harness/kernel/adapte
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { globCoversPath, parseLiveTestPlanItems } from '../tools/task-contract/issue-validation'
+import {
+  surfaceNamesProtectedPath,
+  globCoversPath,
+  parseLiveTestPlanItems
+} from '../tools/task-contract/issue-validation'
 import { isProtectedAdminPath } from '../tools/task-contract/protected-paths'
 import { normalizeTouchedPath } from '@attalabs/harness/tools/host/touched-path'
 import { readLiveRecord, withLiveRecord } from '../tools/task-contract/live-record'
@@ -143,6 +147,7 @@ import {
   persistManifestRecord,
   ReviewerInfrastructureFailure,
   ReviewerResultRejected,
+  writeHeldDecision,
   writeHeldVerdict,
   type RoundVerdictParse,
   type SecurityScanOutcome,
@@ -1066,7 +1071,7 @@ function namesUncoveredProtectedPath(task: TaskInput, question: string, summary:
   const bare = [...`${question}\n${summary}`.matchAll(/`([^`\s/]+)`/g)].map((m) => m[1] as string)
   return [...rulingRequestPaths(question, summary), ...bare].some((path) => {
     const normalized = normalizeTouchedPath(path)
-    return isProtectedAdminPath(normalized) && !surfaceIn.some((glob) => globCoversPath(glob, normalized))
+    return isProtectedAdminPath(normalized) && !surfaceNamesProtectedPath(surfaceIn, normalized)
   })
 }
 
@@ -2066,10 +2071,9 @@ function worktreeChangedPaths(worktreePath: string): readonly string[] {
   const git = (...args: string[]) =>
     runGit(worktreePath, args, () => execFileSync('git', args, { cwd: worktreePath, encoding: 'utf8' }).trim())
   const head = git('rev-parse', 'HEAD')
-  return git('diff', '--name-only', `${git('merge-base', 'origin/main', head)}...${head}`)
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
+  return git('diff', '--name-only', '--no-renames', '-z', `${git('merge-base', 'origin/main', head)}...${head}`)
+    .split('\0')
+    .filter((path) => path.length > 0)
 }
 
 // --- the decisions ------------------------------------------------------------
@@ -2879,6 +2883,22 @@ function inputsChangedDetail(
   }
 }
 
+/**
+ * Records the round's decision beside its held reviews, so a run without this checkpoint reads them as an approval
+ * only for a round judged approved. A record that cannot be written is logged and never fails the round: the pair
+ * then costs a fresh review.
+ */
+function recordRoundDecision(task: TaskInput, results: Results, round: number, decision: string): void {
+  const { reviewer, security } = heldVerdictBodies(results) ?? { reviewer: null, security: null }
+  if (reviewer === null || security === null) return
+  try {
+    writeHeldDecision(task.runtimeDir, task.issueNumber, round, { reviewer, security }, decision)
+  } catch (error) {
+    const log = task.v2?.log ?? ((line: string) => process.stderr.write(`${line}\n`))
+    log(`round ${round}: the decision record beside the held reviews was not written: ${String(error)}`)
+  }
+}
+
 /** The round's verdicts, observed by the assessment, which decides the round. */
 function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
   const { results } = context
@@ -2914,6 +2934,7 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
     ...recordedDeferredFindings(results).filter((entry) => entry.round !== round),
     ...deferredEntriesForRound(round, verdicts)
   ]
+  recordRoundDecision(task, results, round, decision.type)
   const stdout = recordOutput(results, state, {
     decision,
     events: assessment.events,

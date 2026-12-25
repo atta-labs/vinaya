@@ -225,15 +225,38 @@ export function refuseUnlessPrincipal(
   }
 }
 
-/** Records the Principal's approval of `fingerprint` and publishes the draft; returns the Issue number of each task published. */
+/** One finding of a publication's answer. */
+type PublishFinding = { message: string; recovery: string }
+
+/**
+ * Records the Principal's approval of `fingerprint` and publishes the draft; returns the Issue number of each task
+ * published. Every warning of the publication is shown: with `out`, or, for a published task that got no review record
+ * because its Issue is not the approved text, in the refusal, which also names `again`, the command that continues. The
+ * caller then records nothing as published, so that command publishes once more and the missing record is posted.
+ */
 export async function approveAndPublish(
   seat: PlannerSeatClient,
   tranche: string,
   fingerprint: string,
-  what: string
+  what: string,
+  { out, again }: { out: (line: string) => void; again: string }
 ): Promise<{ task: number; issue: number }[]> {
   await callPlanner(seat, 'plan_approve', { tranche, fingerprint }, 'The approval was refused')
   const published = await callPlanner(seat, 'plan_publish', { tranche }, `Publishing ${what} was refused`)
+  // A tool server that answers without the field names no task as missing its record.
+  const missing = (published.withoutReviewRecord ?? []) as PublishFinding[]
+  for (const warning of (published.warnings ?? []) as PublishFinding[]) {
+    if (!missing.some((m) => m.message === warning.message)) out(`Warning: ${warning.message}`)
+  }
+  if (missing.length > 0) {
+    refuse(
+      [
+        `Publishing ${what} stopped: an Issue is not the approved text.`,
+        ...missing.map((m) => `- ${m.message}. ${m.recovery}`),
+        `To go on once that is repaired, run \`${again}\` again: no Issue is written twice.`
+      ].join('\n')
+    )
+  }
   return ((published.tasks ?? []) as { task?: number; issue?: number }[]).flatMap(({ task, issue }) =>
     typeof task === 'number' && typeof issue === 'number' ? [{ task, issue }] : []
   )

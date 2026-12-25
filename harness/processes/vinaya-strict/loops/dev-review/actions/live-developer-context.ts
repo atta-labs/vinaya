@@ -7,6 +7,7 @@ import {
   beyondSurfacePaths,
   globCoversPath,
   type IssueSurface,
+  surfaceNamesProtectedPath,
   withBeyondSurfaceBlock
 } from '@harness/workflow/tools/task-contract/issue-validation'
 import { carryLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
@@ -538,7 +539,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     paths.filter(
       (path) =>
         vinayaProtectedPathPolicy().isProtected(normalizeTouchedPath(path)) &&
-        !(surface?.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path))) ?? false)
+        !surfaceNamesProtectedPath(surface?.in ?? [], normalizeTouchedPath(path))
     )
   // A main-drift rebase or lease push that could not land: nothing was
   // pushed, and the Developer is told to merge the default branch at that
@@ -1686,7 +1687,7 @@ function pushTaskBranchThroughBroker(
       target,
       inputVersion: input.round,
       touchedPaths: input.touchedPaths,
-      surfaceCoversPath: (path) => input.surface?.in.some((glob) => globCoversPath(glob, path)) ?? false,
+      surfaceCoversPath: (path) => surfaceNamesProtectedPath(input.surface?.in ?? [], path),
       key,
       payload: input.sha,
       poster: () => {

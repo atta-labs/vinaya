@@ -245,7 +245,8 @@ function checkoutReview({
     return {
       stager,
       sourceStore: sourceStoreDir(root, task),
-      changedPaths: () => shell('git', ['diff', '--name-only', '-z', base, headSha, '--']).split('\0').filter(Boolean),
+      changedPaths: () =>
+        shell('git', ['diff', '--name-only', '--no-renames', '-z', base, headSha, '--']).split('\0').filter(Boolean),
       close
     }
   } catch (error) {

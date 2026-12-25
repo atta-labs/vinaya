@@ -1717,6 +1717,30 @@ describe('agent settings at publication', () => {
     return { context, pushed }
   }
 
+  test('agent settings: a settings file moved to another name is refused at the push', async () => {
+    const repo = makeGeneratedOutputRepo(null)
+    try {
+      repo.git('checkout', '-q', 'main')
+      for (const path of SETTINGS) repo.write(path, `the content of ${path}\n`)
+      repo.commit('Chore: settings')
+      repo.git('checkout', '-q', 'task/fixture/1')
+      repo.git('merge', '-q', '--no-edit', 'main')
+      const base = repo.git('rev-parse', 'HEAD').trim()
+      mkdirSync(join(repo.root, 'notes'))
+      for (const [index, path] of SETTINGS.entries()) repo.git('mv', path, `notes/moved-${index}`)
+      repo.commit('Feat(engine): move the settings')
+      const { context, pushed } = overRepository(repo, base)
+      const result = await context.publishChanges(HEADER)
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      expect(result.error.check).toBe('protected-path')
+      for (const path of SETTINGS) expect(result.error.output).toContain(`- \`${path}\``)
+      expect(pushed).toEqual([])
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   for (const merged of [true, false]) {
     test(`agent settings: a file the default branch brought is not refused, ${merged ? 'merged' : 'not merged'}`, async () => {
       const repo = makeGeneratedOutputRepo(null)
