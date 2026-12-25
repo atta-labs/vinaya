@@ -8,17 +8,19 @@
  *   name, which it starts and speaks to over standard input and output.
  * - As Developer it reads its task from the branch it is on. It writes the
  *   known solution and publishes through `publish_changes`, which makes the
- *   commit with the repository's hooks on: the loop refuses a turn whose head
- *   the agent moved itself. The one commit the loop lets a Developer make is a
- *   merge of the default branch, so when its branch conflicts with that branch
- *   it merges it, writes the known resolved file and commits, hooks on. A task
+ *   commit with the repository's hooks on. It never commits itself. When its
+ *   branch conflicts with the default branch it starts the merge without
+ *   committing, writes the known resolved file and leaves the merge for
+ *   `publish_changes` to conclude, as the loop's conflict prompt says. A task
  *   with no solution always asks for a ruling.
- * - As a reviewer it approves only when the change under review is the known one.
+ * - As a reviewer it approves only when the change under review is the known
+ *   one: each file holds a known content, and started from the content that
+ *   change starts from.
  * - Any launch it does not recognise ends with an error.
  */
 
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -164,11 +166,13 @@ function defaultBranch(): string {
   return head.status === 0 ? head.stdout.trim() : 'origin/main'
 }
 
-/** Merges the default branch when the task branch conflicts with it, and commits the known resolved files. */
-function repairConflict(batch: BatchCase, header: string): boolean {
+/**
+ * Merges `target` when the task branch conflicts with it and writes the known
+ * resolved files, leaving the merge uncommitted.
+ */
+function repairConflict(batch: BatchCase, target: string): boolean {
   // Best effort: the driver keeps the remote-tracking ref fresh, and a confined run may reach no remote.
   git(['fetch', '--quiet', 'origin'])
-  const target = defaultBranch()
   const trial = git(['merge-tree', '--write-tree', 'HEAD', target])
   if (trial.status === 0) return false
   if (trial.status !== 1) throw new Error(`could not test a merge with ${target}: ${trial.stderr}`)
@@ -181,7 +185,6 @@ function repairConflict(batch: BatchCase, header: string): boolean {
     writeFileSync(path, known)
     gitOk(['add', '--', path])
   }
-  gitOk(['commit', '--quiet', '-m', header])
   return true
 }
 
@@ -267,11 +270,15 @@ async function developerTurn(batch: BatchCase, prompt: string, server: McpServer
   if (server === undefined) throw new Error('unrecognised launch: a Developer with no tool server')
   // The tranche prefix is the title's; the commit header is what follows it.
   const header = task.title.slice(task.title.indexOf('— ') + 2)
-  const merged = repairConflict(batch, 'Fix(statistics): Merge the default branch and keep both changes')
+  // A conflict turn names the commit to merge; any other turn is checked against the default branch.
+  const target = /git merge --no-commit ([^\s`]+)/.exec(prompt)?.[1] ?? defaultBranch()
+  const merged = repairConflict(batch, target)
   if (!merged) applySolution(batch, task)
   const issue = /^Closes #(\d+)\s*$/m.exec(prompt)?.[1]
   await withTools(server, async (call) => {
-    const published = await call('publish_changes', { header })
+    const published = await call('publish_changes', {
+      header: merged ? 'Fix(statistics): Merge the default branch and keep both changes' : header
+    })
     if (!published.ok) throw new Error(`publish_changes refused: ${JSON.stringify(published.error)}`)
     // A later turn of the same session may name no Issue; its pull request body is already saved.
     if (issue === undefined) return
@@ -297,30 +304,61 @@ async function developerTurn(batch: BatchCase, prompt: string, server: McpServer
   }
 }
 
-/** Whether the candidate in `dir` changes exactly the task's files, each to a content the case knows. */
-function isKnownChange(batch: BatchCase, task: BatchTask, dir: string): boolean {
-  const diff = read(join(dir, '.vinaya-reviewer-inputs', 'diff.patch'))
-  if (diff === null || task.solution === null) return false
-  const changed = [...diff.matchAll(/^diff --git a\/(.+) b\/(.+)$/gm)].flatMap((m) => [m[1], m[2]])
-  const paths = Object.keys(task.solution)
-  const same = changed.every((path) => paths.includes(path as string)) && paths.every((path) => changed.includes(path))
-  return (
-    same &&
-    paths.every((path) => {
-      const content = read(join(dir, path))
-      return content !== null && (content === task.solution?.[path] || content === batch.resolved[path])
-    })
-  )
+/** The id Git gives a file holding `content`, as a diff's `index` line abbreviates it. */
+const blobId = (content: string): string =>
+  createHash('sha1')
+    .update(`blob ${Buffer.byteLength(content)}\0`)
+    .update(content)
+    .digest('hex')
+
+/**
+ * The ids `path` may have held before a known change that leaves it holding
+ * `content`: the base's own file (all zeros when the base has none) for the
+ * task's solution, and another task's solution for the resolved file. Any
+ * other start means the change drops work or adds what is not its own.
+ */
+function knownStarts(batch: BatchCase, caseDir: string, task: BatchTask, path: string, content: string): string[] {
+  if (content === task.solution?.[path]) {
+    const base = git(['-C', caseDir, 'rev-parse', '--verify', '--quiet', `${batch.baseCommit}:${path}`])
+    return [base.status === 0 ? base.stdout.trim() : '0'.repeat(40)]
+  }
+  if (content !== batch.resolved[path]) return []
+  return batch.tasks.flatMap((other) => {
+    const landed = other === task ? undefined : other.solution?.[path]
+    return landed === undefined ? [] : [blobId(landed)]
+  })
 }
 
-function reviewerTurn(batch: BatchCase, role: Exclude<Role, 'developer'>, prompt: string): unknown {
+/**
+ * Whether the candidate in `dir` is the task's known change: its diff touches
+ * exactly the task's files, and takes each from a known start to a known content.
+ */
+function isKnownChange(batch: BatchCase, caseDir: string, task: BatchTask, dir: string): boolean {
+  const diff = read(join(dir, '.vinaya-reviewer-inputs', 'diff.patch'))
+  if (diff === null || task.solution === null) return false
+  const files = diff.split(/^(?=diff --git )/m).filter(Boolean)
+  const paths = Object.keys(task.solution)
+  const seen = new Set<string>()
+  for (const file of files) {
+    const head = /^diff --git a\/(\S+) b\/\1\n(?:new file mode 100644\n)?index ([0-9a-f]+)\.\./.exec(file)
+    const [path, start] = [head?.[1], head?.[2]]
+    if (path === undefined || start === undefined || !paths.includes(path)) return false
+    const content = read(join(dir, path))
+    if (content === null) return false
+    if (!knownStarts(batch, caseDir, task, path, content).some((id) => id.startsWith(start))) return false
+    seen.add(path)
+  }
+  return seen.size === paths.length
+}
+
+function reviewerTurn(batch: BatchCase, caseDir: string, role: Exclude<Role, 'developer'>, prompt: string): unknown {
   const named = batch.tasks.filter((task) => prompt.includes(task.objective))
   const binding = /headSha (\S+), and manifestDigest (\S+)\./.exec(prompt)
   if (named.length !== 1 || binding === null) {
     throw new Error('unrecognised launch: the review prompt names no one task of the case, head and digest')
   }
   const task = named[0] as BatchTask
-  const approved = isKnownChange(batch, task, process.cwd())
+  const approved = isKnownChange(batch, caseDir, task, process.cwd())
   return {
     reviewResult: {
       schemaVersion: 1,
@@ -358,7 +396,8 @@ async function main(args: readonly string[]): Promise<void> {
   const launch = readLaunch(args)
   const caseFile = process.env.VINAYA_STAND_IN_CASE_FILE
   if (!caseFile) throw new Error('no case location beside the program')
-  const batch = loadBatchCase(readFileSync(caseFile, 'utf8').trim())
+  const caseDir = readFileSync(caseFile, 'utf8').trim()
+  const batch = loadBatchCase(caseDir)
   const prompt = await new Response(Bun.stdin.stream()).text()
   const servers = (JSON.parse(readFileSync(launch.mcpConfig, 'utf8')) as { mcpServers?: Record<string, McpServer> })
     .mcpServers
@@ -372,7 +411,9 @@ async function main(args: readonly string[]): Promise<void> {
     mcp_servers: Object.keys(servers ?? {}).map((name) => ({ name, status: 'connected' }))
   })
   const output =
-    launch.role === 'developer' ? await developerTurn(batch, prompt, server) : reviewerTurn(batch, launch.role, prompt)
+    launch.role === 'developer'
+      ? await developerTurn(batch, prompt, server)
+      : reviewerTurn(batch, caseDir, launch.role, prompt)
   emit({ type: 'result', subtype: 'success', is_error: false, structured_output: output })
 }
 

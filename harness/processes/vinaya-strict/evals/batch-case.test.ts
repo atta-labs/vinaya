@@ -10,10 +10,10 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFi
 import { dirname, join, resolve } from 'node:path'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
-import { STATISTICS_PERIOD_LABELS, STATISTICS_PROCESS_LABELS } from '../../../../packages/statistics/src/filters'
 import { parseReviewResult, semanticErrors as reviewErrors } from '../executing/code-reviewer/review-result'
 import { parseDeveloperTurnResult, semanticErrors as turnErrors } from '../executing/developer/developer-turn-result'
 import { createRoleLaunchers } from '../executing/actions'
+import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
 import { PERMISSIBLE_RULING_DECISIONS, readClaudeTurnOutput } from '../loops/dev-review/driver/turn-result'
 import { addEvidenceSection } from '../tools/pr-report/evidence-section'
 import { type BatchTask, type FileSet, installStandInAgent, loadBatchCase } from './batch-case'
@@ -22,6 +22,9 @@ const ROOT = resolve(import.meta.dir, '../../../..')
 const BUDGET_MS = 60_000
 const batch = loadBatchCase()
 const taskNumbered = (number: number): BatchTask => batch.tasks.find((task) => task.number === number) as BatchTask
+/** The file two solutions change, read from the case: written out here, its path would make this file one of its
+ * readers, which every task text would then have to name. */
+const filters = Object.keys(batch.resolved)[0] as string
 
 /** A folder that stands for the operator's home, so no git or forge setting of this machine is read. */
 let home: string
@@ -136,7 +139,7 @@ describe('the batch case has one known answer', () => {
     git(dir, 'commit', '--quiet', '-m', 'Land the first task')
     const merge = run('git', ['merge-tree', '--write-tree', '--name-only', 'HEAD', 'solution-2'], dir)
     expect(merge.status).toBe(1)
-    expect(merge.stdout).toContain('packages/statistics/src/filters.ts')
+    expect(merge.stdout).toContain(filters)
   }, 120_000)
 })
 
@@ -191,7 +194,7 @@ for (const task of batch.tasks) {
     .map((other) => ({
       ref: String(5000 + other.number),
       label: 'task ' + other.number,
-      files: pinnedFilesOf(other.text, ['packages/statistics/src/filters.ts']),
+      files: pinnedFilesOf(other.text, Object.keys(batch.resolved)),
       conflictsWith: [],
       tranche: batch.tranche,
       taskId: String(other.number)
@@ -224,7 +227,15 @@ process.exit(0)
     }
   })
 
-  test('each holds every name and exact output its hidden test checks', () => {
+  test('each holds every name and exact output its hidden test checks', async () => {
+    // Read from the case's own copy: an import of the package here would make this file one of its importers,
+    // which every task text would then have to name.
+    const dir = fixtureDir('batch-labels')
+    write(dir, { 'filters.ts': batch.resolved[filters] as string })
+    const { STATISTICS_PERIOD_LABELS, STATISTICS_PROCESS_LABELS } = (await import(join(dir, 'filters.ts'))) as {
+      STATISTICS_PERIOD_LABELS: Record<string, string>
+      STATISTICS_PROCESS_LABELS: Record<string, string>
+    }
     for (const task of batch.tasks) {
       const hidden = task.hiddenTest?.content
       if (hidden === undefined) continue
@@ -261,6 +272,8 @@ process.exit(0)
 interface ToolCall {
   name: string
   args: Record<string, string>
+  /** Whether a merge was waiting to be concluded when the tool was called. */
+  merging: boolean
 }
 
 interface Agent {
@@ -295,7 +308,7 @@ function standIn(work: string): Agent {
     join(dir, 'tools.ts'),
     `
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { createMcpServerCore } from ${from('kernel/tools/mcp-protocol.ts')}
 
 const calls = ${JSON.stringify(calls)}
@@ -311,7 +324,8 @@ const server = createMcpServerCore({
   listTools: () => [],
   callTool: (name, args) => {
     const opened = readFileSync(calls, 'utf8').includes('"name":"open_pull_request"')
-    appendFileSync(calls, JSON.stringify({ name, args }) + '\\n')
+    const merging = existsSync(git('rev-parse', '--git-path', 'MERGE_HEAD').trim())
+    appendFileSync(calls, JSON.stringify({ name, args, merging }) + '\\n')
     if (name === 'publish_changes') {
       if (git('status', '--porcelain', '--untracked-files=no') !== '') git('commit', '--quiet', '-m', args.header)
       git('push', '--quiet', 'origin', 'HEAD')
@@ -390,8 +404,6 @@ const pushed = (remote: string, number: number, path: string) =>
   git(remote, 'show', `task/${batch.tranche}/${number}:${path}`)
 
 describe('the stand-in agent', () => {
-  const filters = 'packages/statistics/src/filters.ts'
-
   test('publishes the known solution, with the hooks on and a body the product accepts', () => {
     const remote = throwawayOrigin()
     const { agent, work, status } = developerOn(remote, 1)
@@ -447,12 +459,15 @@ process.exit(0)
     const { agent, work, session } = developerOn(remote, 2)
     land(remote, taskNumbered(1).solution as FileSet)
 
-    const again = agent.launch('developer', developerPrompt(102), { resume: session })
+    const prompt = renderConflictPrompt([filters], 'call publish_changes.')
+    const again = agent.launch('developer', prompt, { resume: session })
     expect([again.status, again.stderr]).toEqual([0, ''])
     expect(developerResult(again.stdout)).toEqual({ status: 'completed', session })
     expect(pushed(remote, 2, filters)).toBe(batch.resolved[filters] as string)
     expect(git(work, 'rev-list', '--parents', '-n', '1', 'HEAD').trim().split(' ')).toHaveLength(3)
     expect(agent.hookRuns()).toBe(2)
+    // The stand-in committed nothing itself: the merge was still open when it asked for publication.
+    expect(agent.calls().at(-1)).toMatchObject({ name: 'publish_changes', merging: true })
   }, 120_000)
 
   test('keeps the work already landed when its branch is cut after it', () => {
@@ -499,6 +514,40 @@ process.exit(0)
       appendFileSync(join(candidate, filters), '\nexport const extra = 1\n')
       expect(review()).toBe(1)
     }
+  }, 120_000)
+
+  test('refuses a known content reached from the wrong start: dropped work, or work not its own', () => {
+    const [first, second] = [taskNumbered(1), taskNumbered(2)]
+    const work = checkout(origin, 'main')
+    const agent = standIn(work)
+    const headSha = batch.baseCommit
+    const manifestDigest = 'b'.repeat(64)
+    const prompt = `O1: ${second.objective}\n\nUse role code-reviewer, headSha ${headSha}, and manifestDigest ${manifestDigest}.\n`
+
+    /** The findings on a candidate holding `after`, whose diff starts from `before` (the base file when absent). */
+    function findings(before: FileSet | null, after: FileSet): number | null {
+      git(work, 'checkout', '--quiet', '--detach', batch.baseCommit)
+      if (before !== null) {
+        write(work, before)
+        git(work, 'commit', '--quiet', '--no-verify', '--all', '-m', 'Start')
+      }
+      write(work, after)
+      const candidate = fixtureDir('batch-candidate')
+      write(candidate, after)
+      write(candidate, { '.vinaya-reviewer-inputs/diff.patch': git(work, 'diff', 'HEAD') })
+      git(work, 'checkout', '--quiet', '--force', '--detach', batch.baseCommit)
+      const result = agent.launch('code-reviewer', prompt, { cwd: candidate })
+      expect([result.status, result.stderr]).toEqual([0, ''])
+      const parsed = parseReviewResult(readClaudeTurnOutput(result.stdout).raw)
+      if (!parsed.ok) throw new Error(parsed.errors.join('; '))
+      return parsed.result.status === 'completed' ? parsed.result.findings.length : null
+    }
+
+    const landed = first.solution as FileSet
+    expect(findings(null, second.solution as FileSet)).toBe(0)
+    expect(findings(landed, batch.resolved)).toBe(0)
+    expect(findings(landed, second.solution as FileSet)).toBe(1)
+    expect(findings(null, batch.resolved)).toBe(1)
   }, 120_000)
 
   test('ends with an error on a launch it does not recognise', () => {
