@@ -18,7 +18,6 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -33,6 +32,7 @@ import {
   DRIVER_LOG_PATH,
   driverRanSincePrefixes,
   exemptPrefixes,
+  failingLeaks,
   FORGE_SYNC_STATE_DIRNAME,
   isAgentHookState,
   isBatchesFolderPath,
@@ -48,7 +48,6 @@ import {
   liveTaskPrefixes,
   PER_TASK_STORES,
   PLAN_DRAFTS_DIRNAME as GUARD_PLAN_DRAFTS_DIRNAME,
-  runLeaks,
   SANCTIONED_APPEND_STREAMS,
   START_REQUEST_NAME,
   START_STDERR_LOG_NAME,
@@ -166,7 +165,12 @@ function besideWriter() {
 }
 
 /** A child test process running `body` as its one test, its real runtime directory a fixture under `home`. */
-function probeRun(home: string, work: string, body: string[]): { status: number; output: string } {
+function probeRun(
+  home: string,
+  work: string,
+  body: string[],
+  env: NodeJS.ProcessEnv = {}
+): { status: number; output: string } {
   const probe = join(work, 'probe.test.ts')
   writeFileSync(
     probe,
@@ -181,24 +185,20 @@ function probeRun(home: string, work: string, body: string[]): { status: number;
   )
   const out = spawnSyncBudgeted('bun', ['test', '--preload', PROCESS_PRELOAD, probe], {
     cwd: work,
-    env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r' },
+    env: { ...stripVinayaEnv(), ...FORWARDED_TEST_TEMP, HOME: home, VINAYA_REPO: 'o/r', ...env },
     encoding: 'utf8'
   })
   return { status: out.status, output: `${out.stdout}${out.stderr}` }
 }
 
 /** Taken at module load so the test's own TITLE names the leaked paths. */
-const failingLeaks = (): string[] => {
-  const { trapped, real } = runLeaks(process.env)
-  return [...trapped.map((path) => `trap:${path}`), ...real]
-}
-const leakedAtLoad = failingLeaks()
+const leakedAtLoad = failingLeaks(process.env)
 const TITLE = 'no test so far has written into the real runtime directory'
 const title = leakedAtLoad.length > 0 ? `${TITLE} — LEAKED: ${leakedAtLoad.join(' ').slice(0, 800)}` : TITLE
 
 describe('real runtime directory guard', () => {
   it(title, () => {
-    expect(failingLeaks()).toEqual([])
+    expect(failingLeaks(process.env)).toEqual([])
   })
 
   it('detects a write newer than the cutoff and ignores exempt paths', () => {
@@ -514,7 +514,63 @@ describe('real runtime directory guard', () => {
       expect(out.status).not.toBe(0)
       expect(out.output).toContain('(trapped): ')
       expect(out.output).toContain(join('tasks-execution', '9', 'state'))
-      expect(readdirSync(root)).toEqual([])
+      expect(existsSync(join(root, 'tasks-execution'))).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('the mid-run check sees a trapped write everywhere, and a real-directory write on a CI runner only', () => {
+    const home = mkdtempSync(join(tmpdir(), 'guard-home-'))
+    const work = mkdtempSync(join(tmpdir(), 'guard-probe-'))
+    try {
+      const core = join(import.meta.dir, '../../../../../kernel/conformance/unit/real-runtime-guard-core.ts')
+      const root = join(home, '.vinaya', 'runtime', 'o-r')
+      const trapWrite = 'echo x > "$VINAYA_RUNTIME_DIR/trapped-file"'
+      const midRun = (env: NodeJS.ProcessEnv) => {
+        rmSync(root, { recursive: true, force: true })
+        mkdirSync(root, { recursive: true })
+        // the core backdates its start by one second; the fixture directory must predate it
+        Bun.sleepSync(1100)
+        const out = probeRun(
+          home,
+          work,
+          [
+            `  execFileSync('/bin/sh', ['-c', ${JSON.stringify(trapWrite)}], { env: { VINAYA_REPO: 'o/r' } })`,
+            `  execFileSync('/bin/sh', ['-c', ${JSON.stringify(`echo x > '${join(root, 'real-file')}'`)}])`,
+            `  const { failingLeaks } = await import(${JSON.stringify(core)})`,
+            "  console.log('MIDRUN=' + JSON.stringify(failingLeaks(process.env)))"
+          ],
+          env
+        )
+        return JSON.parse(out.output.match(/MIDRUN=(.+)/)?.[1] as string) as string[]
+      }
+      expect(midRun({})).toEqual(['trap:trapped-file'])
+      expect(midRun(ON_CI)).toEqual(['trap:trapped-file', 'real-file'])
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+      rmSync(work, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('passes a child whose only trapped write is exempt, and still names an empty folder it left', () => {
+    const home = mkdtempSync(join(tmpdir(), 'guard-home-'))
+    const work = mkdtempSync(join(tmpdir(), 'guard-probe-'))
+    try {
+      const env = "{ VINAYA_REPO: 'o/r', PATH: process.env.PATH }"
+      const run = (script: string) =>
+        probeRun(home, work, [`  execFileSync('/bin/sh', ['-c', ${JSON.stringify(script)}], { env: ${env} })`])
+      const output = '"$VINAYA_RUNTIME_DIR/tasks-execution/unscoped/output"'
+      const hooks = '"$VINAYA_RUNTIME_DIR/logs/o-r/.hook-state"'
+      const exempt = run(
+        `mkdir -p ${output} ${hooks} && echo x > ${output}/test-run-cache.json && echo x > ${hooks}/session.json`
+      )
+      expect(exempt.output).not.toContain('(trapped)')
+      expect(exempt.status).toBe(0)
+      const empty = run(`mkdir -p ${output}`)
+      expect(empty.status).not.toBe(0)
+      expect(empty.output).toContain(`(trapped): ${join('tasks-execution', 'unscoped', 'output')}`)
     } finally {
       rmSync(home, { recursive: true, force: true })
       rmSync(work, { recursive: true, force: true })

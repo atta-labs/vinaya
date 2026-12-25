@@ -86,7 +86,9 @@ for (const key of [
  * Developer's own test run wrote its fixtures' narration into the live task's
  * driver log. A test that needs the default resolution (or a different
  * directory) sets or deletes the key itself. A spawned child with `VINAYA_*`
- * stripped is sent to the trap below instead of the real directory.
+ * stripped, the real home (or none) and this repository is sent to the trap
+ * below instead of the real directory; `real-runtime-guard-core.ts` lists the
+ * children that are not.
  */
 // A sandboxed run names a temporary directory it has not created yet (Claude's sandbox: `/tmp/claude`). Where none
 // can be made at all, the run keeps the directory it was handed rather than failing before any test starts.

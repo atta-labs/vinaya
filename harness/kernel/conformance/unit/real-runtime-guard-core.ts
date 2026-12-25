@@ -98,7 +98,9 @@
  * warning line and not attributed to the run. What a run's own children write is caught by a second private directory,
  * the trap: a child that would use the real runtime directory by default (no `VINAYA_RUNTIME_DIR`, the real home, this
  * repository) is started with the trap as its runtime directory (`childNeedsTrap`), so whatever lies there was written
- * by this test process's children. The trap is judged by the same `touchedSince` rules, everywhere.
+ * by this test process's children. The trap is judged by the same `touchedSince` rules, everywhere; because it starts
+ * empty, the folders a host's runtime directory already has are not reported for being born there
+ * (`withoutStandingFolders`).
  *
  * Not sent to the trap: a child started through Bun's shell; a child handed an environment that already lost the trap
  * by a process in between; a child that runs for this repository from a clone elsewhere; a test that writes the real
@@ -653,13 +655,46 @@ export function useTrapDir(dir: string | null): void {
   trapDir = dir
 }
 
+/** Whether `rel` is a folder a host's runtime directory normally has already, so a write there never creates it. */
+function isStandingFolder(rel: string): boolean {
+  const parts = rel.split(sep)
+  if (parts[0] === 'logs') return parts.length <= 2
+  if (parts[0] !== 'tasks-execution') return false
+  if (parts.length === 1) return true
+  return (
+    parts[1] === 'unscoped' &&
+    (parts.length === 2 || (parts.length === 3 && (parts[2] === 'output' || parts[2] === 'control')))
+  )
+}
+
+/**
+ * `touched` without the standing folders the empty trap had to create: such a folder is dropped only when it holds
+ * something and nothing beneath it is reported. An empty one, or a file of that name, stays reported.
+ */
+function withoutStandingFolders(root: string, touched: string[]): string[] {
+  return touched.filter((rel) => {
+    // Another standing folder beneath is judged here itself, so it alone does not keep its parent reported.
+    const namedBeneath = touched.some((p) => p.startsWith(`${rel}${sep}`) && !isStandingFolder(p))
+    if (!isStandingFolder(rel) || namedBeneath) return true
+    const full = join(root, rel)
+    return !lstatSync(full).isDirectory() || readdirSync(full).length === 0
+  })
+}
+
 /**
  * What the run has leaked so far: `trapped`, paths its children wrote into the trap (relative to it); `real`, paths in
  * the real runtime directory that fail the run (a CI runner only); `unattributed`, the same read away from CI.
  */
 export function runLeaks(env: NodeJS.ProcessEnv): { trapped: string[]; real: string[]; unattributed: string[] } {
   const exempt = exemptPrefixes(env)
-  const trapped = trapDir === null ? [] : touchedSince(trapDir, PROCESS_START_MS, exempt)
+  const trapped =
+    trapDir === null ? [] : withoutStandingFolders(trapDir, touchedSince(trapDir, PROCESS_START_MS, exempt))
   const touched = touchedSince(realRuntimeDir(), PROCESS_START_MS, exempt)
   return ON_CI_RUNNER ? { trapped, real: touched, unattributed: [] } : { trapped, real: [], unattributed: touched }
+}
+
+/** The paths that fail the run so far, as the mid-run check names them: the trapped ones marked `trap:`. */
+export function failingLeaks(env: NodeJS.ProcessEnv): string[] {
+  const { trapped, real } = runLeaks(env)
+  return [...trapped.map((path) => `trap:${path}`), ...real]
 }
