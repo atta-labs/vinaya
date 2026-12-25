@@ -15,7 +15,8 @@
  *    out of its working tree and object store, and `case.json`, the neutral
  *    case with what the run needs from the layer-`P` case of the same id;
  *    with `--archive`, also the Vinaya CLI archive, which the image unpacks at
- *    `/opt/vinaya` and installs the workspace dependencies of at build;
+ *    `/opt/vinaya` and installs the workspace dependencies of at build, then
+ *    closes to the agent (`agent-launcher.sh`, `check-closed-home.sh`);
  *  - `tests/` — the verifier: `test.sh`, the bundled `grade.js`, the grading
  *    spec and the hidden test files;
  *  - `solution/` — the oracle: `solve.sh`, the bundled `oracle.js` and the
@@ -473,6 +474,118 @@ export const CODEX_SANDBOX_INSTALL_STEP =
 const CODEX_SANDBOX_BUILD_CHECK =
   'import { checkLinuxSandboxTools } from "./harness/kernel/isolation/confinement.ts"; import { LINUX_CODEX_SANDBOX_TOOLS } from "./harness/kernel/adapters/agents/codex/sandbox.ts"; const tools = checkLinuxSandboxTools(LINUX_CODEX_SANDBOX_TOOLS); if (!tools.available) throw new Error(`Codex sandbox tools missing: ${tools.missing.join(", ")}`)'
 
+// ── The closed Vinaya ───────────────────────────────────────────────────────
+//
+// An image with the archive closes `/opt/vinaya` to the agent: the folder
+// belongs to root and a group made for it, the task user holds that group, and
+// `claude` and `codex` start through a launcher that drops it. The trial and
+// the verifier keep the group; no process an agent CLI starts has it.
+
+/** The supplementary group that alone opens `VINAYA_HOME`. */
+export const CLOSED_HOME_GROUP = 'vinaya-home'
+/** The image's own tools an agent's processes use, outside `VINAYA_HOME`. */
+export const AGENT_TOOLS_DIRECTORY = '/opt/agent-tools'
+/** The launcher `claude`, `codex` and the build check start their program through. */
+export const AGENT_LAUNCHER_PATH = `${AGENT_TOOLS_DIRECTORY}/launch-without-group`
+/** The set-user-id copy of Debian's `setpriv`, which only the group may run. */
+export const GROUP_DROP_PATH = `${AGENT_TOOLS_DIRECTORY}/drop-group`
+/** The tool bridge's self-contained copy; the bridge runs only under a name starting `dev-tools-bridge`. */
+export const BRIDGE_COPY_PATH = `${AGENT_TOOLS_DIRECTORY}/dev-tools-bridge.js`
+
+/**
+ * The launcher: `launch-without-group <program> [args...]`. Root, and a process
+ * that does not hold the group (so cannot run the drop program), start the
+ * program directly. Otherwise the drop program starts it as the task user with
+ * no supplementary group; when that fails the launcher fails. `TMPDIR` is
+ * handed over again, since the C library removes it from a set-user-id
+ * program's environment, and a working directory inside the closed folder is
+ * left first, since the program could not use it.
+ */
+export function agentLauncherScript(dropProgram: string = GROUP_DROP_PATH, closed: string = VINAYA_HOME): string {
+  const drop = `exec ${shellQuote(dropProgram)} --reuid=${TASK_USER} --regid=${TASK_USER} --clear-groups`
+  return `#!/bin/sh
+# Starts a program without the group that opens the installed Vinaya.
+# Usage: launch-without-group <program> [args...]
+program=$1
+shift
+if [ "$(id -u)" = 0 ] || [ ! -x ${shellQuote(dropProgram)} ]; then
+  exec "$program" "$@"
+fi
+case "$(pwd -P)/" in
+  ${shellQuote(closed)}/*) cd / ;;
+esac
+if [ -n "\${TMPDIR+set}" ]; then
+  ${drop} /usr/bin/env "TMPDIR=$TMPDIR" "$program" "$@"
+fi
+${drop} "$program" "$@"
+`
+}
+
+/**
+ * The build check, run as the task user with its groups: that user reads the
+ * installed Vinaya, and a shell started through the launcher can neither list
+ * nor read it, get the group back, nor run the drop program, while it still
+ * reads the bridge copy.
+ */
+export const CLOSED_HOME_CHECK_SCRIPT = `#!/bin/sh
+# Fails the image build unless the installed Vinaya is closed to an agent.
+set -eu
+cat ${VINAYA_HOME}/package.json >/dev/null
+${AGENT_LAUNCHER_PATH} /bin/sh -c '
+refuse() {
+  echo "the installed Vinaya is open to the agent: $1" >&2
+  exit 1
+}
+if ls ${VINAYA_HOME} >/dev/null 2>&1; then refuse "the folder lists"; fi
+if cat ${VINAYA_HOME}/package.json >/dev/null 2>&1; then refuse "a file reads"; fi
+if sg ${CLOSED_HOME_GROUP} -c "cat ${VINAYA_HOME}/package.json" </dev/null >/dev/null 2>&1; then
+  refuse "sg gives the group back"
+fi
+if ${GROUP_DROP_PATH} --reuid=${TASK_USER} --regid=${TASK_USER} --clear-groups true 2>/dev/null; then
+  refuse "the drop program runs"
+fi
+cat ${BRIDGE_COPY_PATH} >/dev/null
+'
+`
+
+/** Bundles the tool bridge into one file; run at the Vinaya's root. */
+export function bridgeBundleCommand(outfile: string = BRIDGE_COPY_PATH): string {
+  return `bun build harness/kernel/tools/host/dev-tools-bridge.ts --target=bun --outfile=${outfile}`
+}
+
+/**
+ * The image-build step that installs what an agent's processes use: the bridge
+ * copy, the launcher, the drop program, and `claude` and `codex` on `PATH`
+ * turned into starts through the launcher. `newgrp`, and so `sg`, loses its
+ * set-user-id bit, so it gives no user a group back.
+ */
+export function agentToolsStep(): string {
+  const real = `${AGENT_TOOLS_DIRECTORY}/real`
+  const clis = ['claude', 'codex'].flatMap((name) => {
+    const onPath = `${CLAUDE_BIN_DIRECTORY}/${name}`
+    return [
+      `mv ${onPath} ${real}/${name}`,
+      `printf '#!/bin/sh\\nexec ${AGENT_LAUNCHER_PATH} ${real}/${name} "$@"\\n' > ${onPath}`,
+      `chmod 0755 ${onPath}`
+    ]
+  })
+  return [
+    `mkdir -p ${real}`,
+    `(cd ${VINAYA_HOME} && ${bridgeBundleCommand()})`,
+    `chmod 0644 ${BRIDGE_COPY_PATH}`,
+    `install -m 0755 /harbor/agent-launcher.sh ${AGENT_LAUNCHER_PATH}`,
+    `install -o root -g ${CLOSED_HOME_GROUP} -m 4750 /usr/bin/setpriv ${GROUP_DROP_PATH}`,
+    ...clis,
+    'chmod u-s /usr/bin/newgrp'
+  ].join(' && ')
+}
+
+/** Closes the folder itself; what is inside keeps its owner and is unreachable without the group. */
+export const CLOSE_VINAYA_HOME_STEP = `chown root:${CLOSED_HOME_GROUP} ${VINAYA_HOME} && chmod 0770 ${VINAYA_HOME}`
+
+/** Runs the build check as the task user with the groups a container gives it. */
+export const CLOSED_HOME_CHECK_STEP = `setpriv --reuid=${TASK_USER} --regid=${TASK_USER} --init-groups sh /harbor/check-closed-home.sh`
+
 /**
  * The last root step of every image: the directories the role, the verifier
  * and the oracle write — the case repository, the case file's directory and
@@ -513,9 +626,13 @@ function dockerfile(
     `RUN useradd -m -u ${TASK_USER_ID} ${TASK_USER}`,
     ...(withArchive
       ? [
+          `RUN groupadd --system ${CLOSED_HOME_GROUP} && usermod --append --groups ${CLOSED_HOME_GROUP} ${TASK_USER}`,
           `COPY ${ARCHIVE_FILE} /harbor/${ARCHIVE_FILE}`,
           `RUN ${vinayaInstallStep()}`,
-          `RUN cd ${VINAYA_HOME} && bun -e ${shellQuote(CODEX_SANDBOX_BUILD_CHECK)}`
+          `RUN cd ${VINAYA_HOME} && bun -e ${shellQuote(CODEX_SANDBOX_BUILD_CHECK)}`,
+          'COPY agent-launcher.sh /harbor/agent-launcher.sh',
+          'COPY check-closed-home.sh /harbor/check-closed-home.sh',
+          `RUN ${agentToolsStep()}`
         ]
       : []),
     'COPY prepare-repository.sh /harbor/prepare-repository.sh',
@@ -531,6 +648,7 @@ function dockerfile(
   // Every step that needs root is above; the role, the verifier and the oracle run as the non-root user.
   lines.push(
     `RUN ${taskUserStep(withArchive)}`,
+    ...(withArchive ? [`RUN ${CLOSE_VINAYA_HOME_STEP}`, `RUN ${CLOSED_HOME_CHECK_STEP}`] : []),
     `ENV HOME=${TASK_USER_HOME}`,
     `USER ${TASK_USER}`,
     'ENV GIT_NO_LAZY_FETCH=1',
@@ -636,7 +754,11 @@ export function taskFiles(
   add('task.toml', taskToml(suite, c, sources.quarantine ?? null, checkedAdapter(adapter)))
   add('instruction.md', `${sources.statement}\n`)
   add('environment/Dockerfile', dockerfile(c, url(c.repository), reviewHead, `Seeded change ${c.id}`, archive !== null))
-  if (archive !== null) add(`environment/${ARCHIVE_FILE}`, archive)
+  if (archive !== null) {
+    add(`environment/${ARCHIVE_FILE}`, archive)
+    add('environment/agent-launcher.sh', agentLauncherScript(), 0o755)
+    add('environment/check-closed-home.sh', CLOSED_HOME_CHECK_SCRIPT, 0o755)
+  }
   add('environment/prepare-repository.sh', PREPARE_REPOSITORY_SCRIPT, 0o755)
   add('environment/case.json', stableJson(caseFile))
   if (c.kind === 'review') add('environment/commit-review.sh', COMMIT_REVIEW_SCRIPT, 0o755)

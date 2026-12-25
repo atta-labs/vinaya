@@ -12,7 +12,7 @@
     },
     {
       "file": "apps/cli/tests/eval/generic-task-statements.json",
-      "sha256": "9bb1824c8481cac01814949b0540dddf8c574d49933af54682c7b57d1fa2b4cb"
+      "sha256": "236ff3e5943c77acd01fe321ef46d183e526523dd24e19dd0341de8a8dd7b4c3"
     }
   ],
   "suites": [

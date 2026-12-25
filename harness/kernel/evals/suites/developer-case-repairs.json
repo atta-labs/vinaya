@@ -1,8 +1,21 @@
 {
   "schemaVersion": 1,
   "repairs": {
+    "pr-987": {
+      "reason": "The tests also check the table and column names behind the indexes, when a page becomes visible to another cache, the wait for a lock and its error, the refusal of a bad file or directory, that a file of version 0 may already hold data, that importing loads no SQLite, and the use under Node; the task text gave none of these. One test reads the source text for an import line and is no longer graded: the test that imports the bundled module under Node checks the same behaviour.",
+      "ungradedTests": [
+        {
+          "path": "apps/cli/tests/lib/log-cache-sqlite.test.ts",
+          "name": "log-cache-sqlite — the lazy import (O7) > no top-level import statement in this module names node:sqlite (only the open function may)"
+        }
+      ]
+    },
+    "pr-990": {
+      "reason": "The tests also check the command function and its file, the JSON envelope and its field names, how the summary names its source and the lost events, the words for a page limit, a rebuild and a run that stopped early, and the reasons for a missing destination or read credential; the task text gave none of these."
+    },
     "pr-1003": {
-      "reason": "The tests also check the exact deny rule, the unchanged Codex rules and policy version, the behaviour with no input files, the read-only folder, the security prompt's wording and the text for a role with no surviving result; the task text gave none of these."
+      "reason": "The tests also check the exact deny rule, the unchanged Codex rules and policy version, the behaviour with no input files, the read-only folder, the security prompt's wording and the text for a role with no surviving result; the task text gave none of these. The words the security prompt must contain are an exact string of the tests, which the interface list did not name.",
+      "interfaceStrings": ["must never call `gh`"]
     },
     "pr-1012": {
       "reason": "The tests check field names, outcome words, the token shape, the `unknown` class and how the pull request number travels, none of which the task text gave. Two tests that search the source text for one spelling of the code are no longer graded, since no task text can state them without giving the code. The behaviour of a clean finish, a decided pause and an uncaught error stays covered by graded tests. No graded test covers the exit code on the restart and signal paths; the event schema test only shows that the fields are accepted.",
@@ -10,11 +23,11 @@
       "ungradedTests": [
         {
           "path": "apps/cli/tests/lib/dev-review-loop.test.ts",
-          "name": "devReviewLoop \u2014 the loop\u2019s exit sites (O6) > the outer round-loop catch no longer re-throws \u2014 it is a `return`, same as every other decided exit"
+          "name": "devReviewLoop — the loop’s exit sites (O6) > the outer round-loop catch no longer re-throws — it is a `return`, same as every other decided exit"
         },
         {
           "path": "apps/cli/tests/lib/dev-review-loop.test.ts",
-          "name": "devReviewLoop \u2014 the driver_exited lifecycle event (#949, O2/O3) > the reexec and signal exit paths each record their own driver_exited reason (#949, O2)"
+          "name": "devReviewLoop — the driver_exited lifecycle event (#949, O2/O3) > the reexec and signal exit paths each record their own driver_exited reason (#949, O2)"
         }
       ]
     },
@@ -73,7 +86,7 @@
       "reason": "The tests also check where the resolution is recorded, the retry command, the refusal's opening line, the error kind, the next action's exact sentence, where the globs are read and when a word is quoted; the task text gave none of these.",
       "interfaceStrings": [
         "To widen the Surface the Developer asked for (Planner): ",
-        "runTask: refused before anything was superseded \u2014 the widened `## Surface` does not pass:",
+        "runTask: refused before anything was superseded — the widened `## Surface` does not pass:",
         "widen-surface:"
       ]
     },

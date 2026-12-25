@@ -840,6 +840,11 @@ export interface StepOneContainer {
    * output at its end.
    */
   streamPath?: string
+  /**
+   * The tool bridge the agent's CLI starts: a self-contained copy it can read
+   * where this Vinaya's source is closed to it. Absent, the source program.
+   */
+  bridgeProgram?: string
 }
 
 /**
@@ -1578,7 +1583,7 @@ async function runDeveloperInTree(
       role: 'developer',
       toolGrants: vinayaToolGrantPolicy()
     })
-    const devToolsBridge = driverDevBridgeInvocation(socketPath, programFile('dev-bridge'))
+    const devToolsBridge = driverDevBridgeInvocation(socketPath, container.bridgeProgram ?? programFile('dev-bridge'))
     if (container.backend === 'engine') {
       const { developerTurnResultJsonSchema } = await import('../executing/developer/developer-turn-result')
       handle = await runEngineRoleStep({
@@ -1742,7 +1747,7 @@ async function runEngineReviewer(
       ...(context.models[input.adapter] === undefined ? {} : { model: context.models[input.adapter] }),
       timeoutMs: context.timeoutMs,
       outputSchema: reviewResultJsonSchema(item.role),
-      devToolsBridge: driverDevBridgeInvocation(socketPath, programFile('dev-bridge')),
+      devToolsBridge: driverDevBridgeInvocation(socketPath, container.bridgeProgram ?? programFile('dev-bridge')),
       ...(grantedCapabilities === undefined ? {} : { grantedCapabilities }),
       spawnFn: steps.engineSpawn,
       observeStdoutLine: streamObserver(transcript, container)
@@ -2283,7 +2288,7 @@ async function runAnswerCase(
       trial.adapter,
       parent,
       workspace,
-      driverDevBridgeInvocation(socketPath, programFile('dev-bridge')),
+      driverDevBridgeInvocation(socketPath, container?.bridgeProgram ?? programFile('dev-bridge')),
       developerTurnResultJsonSchema({ knownFindingIds: [], requiredSources: [...required] }),
       {
         ...(context.models['claude-code'] === undefined ? {} : { claudeModel: context.models['claude-code'] }),
