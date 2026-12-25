@@ -92,11 +92,25 @@
  * that creates `logs` or the repository folder holding one, when nothing else
  * it wrote lies beneath them. The rule reads no environment, so a run under
  * Claude Code and one under Codex are judged alike.
+ *
+ * The read above cannot tell who wrote, so it fails a test process only on a CI runner, where the run is the only
+ * writer. Away from CI another process on the host may write there while tests run: the paths are printed in one
+ * warning line and not attributed to the run. What a run's own children write is caught by a second private directory,
+ * the trap: a child that would use the real runtime directory by default (no `VINAYA_RUNTIME_DIR`, the real home, this
+ * repository) is started with the trap as its runtime directory (`childNeedsTrap`), so whatever lies there was written
+ * by this test process's children. The trap is judged by the same `touchedSince` rules, everywhere.
+ *
+ * Not sent to the trap: a child started through Bun's shell; a child handed an environment that already lost the trap
+ * by a process in between; a child that runs for this repository from a clone elsewhere; a test that writes the real
+ * path itself in its own process; and a child that ignores the handed-down directory. Away from CI the read of the real
+ * directory only warns about these; on CI it still fails them. A test that CI skips, such as one that runs on macOS
+ * only or a sandbox group that runs only when asked for, is therefore failed nowhere: the warning line is all that
+ * shows its leak.
  */
 import { execFileSync } from 'node:child_process'
 import { type Dirent, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, relative, sep } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 
 export const PROCESS_START_MS = Date.now() - process.uptime() * 1000 - 1000
 
@@ -116,6 +130,17 @@ export const PER_TASK_STORES: readonly { readonly folder: string; readonly suffi
   { folder: 'developer-refusals', suffixes: ['.jsonl'] },
   { folder: 'generated-output', suffixes: ['.jsonl', '.observations.jsonl'] }
 ]
+
+/** Whether this is a CI runner, read when this module loads: the test preload removes the variable afterwards. */
+export const ON_CI_RUNNER = Boolean(process.env.GITHUB_ACTIONS)
+
+/** The home this test process started under, whatever a test later does to `process.env.HOME`. */
+const REAL_HOME = homedir()
+
+/** The checkout this module runs from; `null` for a copy of it that lives outside the repository's own layout. */
+const CHECKOUT_ROOT = import.meta.dir.endsWith(join('harness', 'kernel', 'conformance', 'unit'))
+  ? resolve(import.meta.dir, '../../../..')
+  : null
 
 /** `realRuntimeDir()`'s answer, kept after its first call. */
 let resolvedRuntimeDir: string | undefined
@@ -602,4 +627,39 @@ export function touchedSince(
     if (parts.length === 1) return false
     return !(parts.length === 2 && sanctionedFolders.has(parts[1] as string))
   })
+}
+
+/**
+ * Whether a child started with `env` in `cwd` (this process's own when unset) would use the real runtime directory by
+ * default: it names no runtime directory, its `HOME` is absent or the real one, and it runs for this repository, named
+ * by `VINAYA_REPO` or, without one, by a working directory inside the checkout the tests run from.
+ */
+export function childNeedsTrap(env: Record<string, string | undefined>, cwd?: string): boolean {
+  if (env.VINAYA_RUNTIME_DIR) return false
+  if (env.HOME !== undefined && env.HOME !== REAL_HOME) return false
+  if (env.VINAYA_REPO) {
+    const named = /^([^/]+)\/(.+)$/.exec(env.VINAYA_REPO)
+    return named !== null && join(REAL_HOME, '.vinaya', 'runtime', `${named[1]}-${named[2]}`) === realRuntimeDir()
+  }
+  if (CHECKOUT_ROOT === null) return false
+  const rel = relative(CHECKOUT_ROOT, resolve(cwd ?? process.cwd()))
+  return rel !== '..' && !rel.startsWith(`..${sep}`)
+}
+
+/** This test process's trap directory, set by the test preload; `null` when no private directory could be made. */
+let trapDir: string | null = null
+
+export function useTrapDir(dir: string | null): void {
+  trapDir = dir
+}
+
+/**
+ * What the run has leaked so far: `trapped`, paths its children wrote into the trap (relative to it); `real`, paths in
+ * the real runtime directory that fail the run (a CI runner only); `unattributed`, the same read away from CI.
+ */
+export function runLeaks(env: NodeJS.ProcessEnv): { trapped: string[]; real: string[]; unattributed: string[] } {
+  const exempt = exemptPrefixes(env)
+  const trapped = trapDir === null ? [] : touchedSince(trapDir, PROCESS_START_MS, exempt)
+  const touched = touchedSince(realRuntimeDir(), PROCESS_START_MS, exempt)
+  return ON_CI_RUNNER ? { trapped, real: touched, unattributed: [] } : { trapped, real: [], unattributed: touched }
 }

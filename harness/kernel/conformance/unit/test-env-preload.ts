@@ -49,7 +49,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { releaseFixtureRun, sweepAbandonedFixtureRuns } from './test-temp-fixture'
-import { exemptPrefixes, PROCESS_START_MS, realRuntimeDir, touchedSince } from './real-runtime-guard-core'
+import { childNeedsTrap, runLeaks, useTrapDir } from './real-runtime-guard-core'
 import { linkJunitReport } from '../../gates/ring0-hooks/pre-push/junit-store'
 
 // This run's JUnit report (each `bunfig.toml`'s `[test.reporter] junit`): to the scheduler's own report path, or
@@ -85,43 +85,48 @@ for (const key of [
  * dispatched session the very directory the driver handed down, so a
  * Developer's own test run wrote its fixtures' narration into the live task's
  * driver log. A test that needs the default resolution (or a different
- * directory) sets or deletes the key itself. `real-runtime-guard.test.ts`
- * still fails a test that reaches the real directory some other way, such as
- * a spawned child with `VINAYA_*` stripped.
+ * directory) sets or deletes the key itself. A spawned child with `VINAYA_*`
+ * stripped is sent to the trap below instead of the real directory.
  */
 // A sandboxed run names a temporary directory it has not created yet (Claude's sandbox: `/tmp/claude`). Where none
 // can be made at all, the run keeps the directory it was handed rather than failing before any test starts.
-function makePrivateRuntimeDir(): string | null {
+function makePrivateRuntimeDir(prefix: string): string | null {
   try {
     mkdirSync(tmpdir(), { recursive: true })
-    return mkdtempSync(join(tmpdir(), 'vinaya-test-runtime-'))
+    return mkdtempSync(join(tmpdir(), prefix))
   } catch {
     return null
   }
 }
-const privateRuntimeDir = makePrivateRuntimeDir()
+const privateRuntimeDir = makePrivateRuntimeDir('vinaya-test-runtime-')
 if (privateRuntimeDir !== null) process.env.VINAYA_RUNTIME_DIR = privateRuntimeDir
+
+// The trap (`real-runtime-guard-core.ts`): never the directory above, which tests write into on purpose.
+const trapRuntimeDir = makePrivateRuntimeDir('vinaya-test-trap-')
+useTrapDir(trapRuntimeDir)
 
 /**
  * `Bun.spawn`/`Bun.spawnSync` called without an `env` give the child the
  * environment this process STARTED with, not `process.env` as this file just
  * set it: a CLI a test spawns that way still saw the inherited runtime
  * directory and wrote its Log there. Defaulting them to the current
- * `process.env` makes every child see what the test process sees.
+ * `process.env` makes every child see what the test process sees. A child that
+ * would use the real runtime directory by default is given the trap instead;
+ * `node:child_process` calls pass through here too.
  */
+type SpawnOptions = { env?: Record<string, string | undefined>; cwd?: string }
+const childOptions = (options: SpawnOptions): SpawnOptions => {
+  const env = options.env ?? process.env
+  return trapRuntimeDir !== null && childNeedsTrap(env, options.cwd)
+    ? { ...options, env: { ...env, VINAYA_RUNTIME_DIR: trapRuntimeDir } }
+    : { ...options, env }
+}
 const spawnWithCurrentEnv = <F extends (...args: never[]) => unknown>(original: F): F =>
   ((first: unknown, second?: unknown) => {
-    if (Array.isArray(first)) {
-      const options = (second ?? {}) as { env?: unknown }
-      return (original as unknown as (...a: unknown[]) => unknown)(
-        first,
-        options.env === undefined ? { ...options, env: process.env } : options
-      )
-    }
-    const options = first as { env?: unknown }
-    return (original as unknown as (...a: unknown[]) => unknown)(
-      options.env === undefined ? { ...options, env: process.env } : options
-    )
+    const call = original as unknown as (...a: unknown[]) => unknown
+    return Array.isArray(first)
+      ? call(first, childOptions((second ?? {}) as SpawnOptions))
+      : call(childOptions(first as SpawnOptions))
   }) as unknown as F
 Bun.spawn = spawnWithCurrentEnv(Bun.spawn)
 Bun.spawnSync = spawnWithCurrentEnv(Bun.spawnSync)
@@ -138,22 +143,31 @@ for (const { dir, error } of sweep.failed) console.error(`test temp: could not s
 process.env.VINAYA_STEP_ONE_TMP ??= join(privateRuntimeDir ?? tmpdir(), 'step-one')
 
 /**
- * Once, after every test file this process ran: remove the private runtime
- * directory above, and fail the run if any test wrote into the REAL runtime
- * directory (`real-runtime-guard-core.ts`). A preload `afterAll` is the one
- * hook every test process loads, so each CI shard and each local run is
- * covered, whichever files it was given. The two writes it never counts are
- * the ones any process on the host makes into their own files while a run is
- * in progress: a taskless `vinaya` command's operation event as it exits, and
- * a check run's taskless `gate` events (`isSanctionedAppend`); the test
- * process's own runtime stays the private directory above either way.
+ * Once, after every test file this process ran: remove the private directories
+ * above, and fail the run if its children wrote into the trap, or, on a CI
+ * runner, if anything was written into the REAL runtime directory
+ * (`real-runtime-guard-core.ts`). Away from CI a write there may be any other
+ * process's, so it is only warned about. A preload `afterAll` is the one hook
+ * every test process loads, so each CI shard and each local run is covered,
+ * whichever files it was given. The test process's own runtime stays the
+ * private directory above either way.
  */
 afterAll(async () => {
   const fixtures = await releaseFixtureRun()
-  if (privateRuntimeDir !== null) rmSync(privateRuntimeDir, { recursive: true, force: true })
-  const leaked = touchedSince(realRuntimeDir(), PROCESS_START_MS, exemptPrefixes(process.env))
-  if (leaked.length > 0) {
-    throw new Error(`tests wrote into the real runtime directory: ${leaked.join(' ')}`)
+  const { trapped, real, unattributed } = runLeaks(process.env)
+  for (const dir of [privateRuntimeDir, trapRuntimeDir]) {
+    if (dir !== null) rmSync(dir, { recursive: true, force: true })
   }
+  if (unattributed.length > 0) {
+    console.error(
+      `warning: the real runtime directory changed during this test run, not attributed to this run: ${unattributed.join(' ')}`
+    )
+  }
+  const failures: string[] = []
+  if (trapped.length > 0) {
+    failures.push(`a test's child wrote into the runtime directory it defaults to (trapped): ${trapped.join(' ')}`)
+  }
+  if (real.length > 0) failures.push(`tests wrote into the real runtime directory: ${real.join(' ')}`)
+  if (failures.length > 0) throw new Error(failures.join('; '))
   if (fixtures !== null) throw new Error(`test temp: could not release the run directory ${fixtures}`)
 })
