@@ -39,6 +39,7 @@ import {
   renderReviewerDispatchPrompt,
   ReviewerResultRejected,
   roleDoctrinePieces,
+  secretsRule,
   SECURITY_SCAN_OUTPUT_MAX_CHARS,
   securityScanPieces,
   touchesAgentConfig,
@@ -1452,5 +1453,89 @@ describe('defaultRunSecurityScanSubprocess — a scan that ran or failed', () =>
 
   it('ran on exit 0 with no output', () => {
     expect(run('exit 0')).toEqual({ ok: true, output: '' })
+  })
+})
+
+describe('the security prompt secrets rule and the secret scan result', () => {
+  const MANIFEST: ReviewInputManifest = {
+    headSha: 'a'.repeat(40),
+    baseSha: 'e'.repeat(40),
+    briefHash: 'b'.repeat(64),
+    objectivesVersion: 'c'.repeat(64),
+    rulingOrdinal: 0,
+    policyDigest: 'd'.repeat(64)
+  }
+  const FACTS: ReviewerPromptFacts = {
+    objectives: 'O1. Do the thing.',
+    resolvedObjectives: [{ id: 'O1', text: 'Do the thing.' }],
+    rulings: [],
+    ciConclusion: 'pending',
+    revision: 'f'.repeat(40),
+    manifest: MANIFEST,
+    policy: DEFAULT_REVIEW_POLICY
+  }
+  const CLEAN_CLAIM = '`none found — atta-labs/secret-scan passed`'
+  const RESULTS = ['pass', 'fail', 'absent', 'pending'] as const
+
+  it.each(RESULTS)('writes one rule from a %s result, with no banned framing', (result) => {
+    const prompt = renderReviewerDispatchPrompt('security', { ...FACTS, secretScanResult: result })
+    const rule = secretsRule(result)
+    expect(prompt).toContain(rule)
+    expect(prompt.match(/opens with your secrets judgement/g)).toHaveLength(1)
+    expect(prompt).not.toContain('only when CI above is green')
+    expect(rule).toContain(`its own result on the judged head is \`${result}\``)
+    expect(rule).toContain('The CI line above covers every check of the pull request and does not decide')
+    expect(rule).toContain('must never call `gh`')
+    expect(rule).toContain('can end in a finding')
+    expect(rule).toContain(result === 'pass' ? `Open with ${CLEAN_CLAIM}` : `never with the clean claim ${CLEAN_CLAIM}`)
+    expect(lintReviewerPrompt(rule)).toEqual([])
+  })
+
+  it("keeps both roles' whole prompts when no secret scan result is given", () => {
+    const prompt = (role: 'code-reviewer' | 'security-reviewer', blocking: string, severities: string) =>
+      [
+        'OBJECTIVES:',
+        'O1. Do the thing.',
+        '',
+        'RULINGS ON THIS PR:',
+        '(none)',
+        '',
+        `HEAD: ${'a'.repeat(40)}`,
+        'CI: pending',
+        `BRIEF REVISION: ${'f'.repeat(40)}`,
+        '',
+        `BLOCKING SEVERITIES UNDER THE EFFECTIVE REVIEW POLICY: ${blocking}`,
+        '',
+        `You are the ${role === 'code-reviewer' ? 'code-reviewer' : 'security reviewer'} for this round.`,
+        'Review the PR at the HEAD above against the OBJECTIVES and RULINGS above.',
+        `End your turn with exactly one ReviewResult as your structured output — never a file. Use role ${role}, headSha ${'a'.repeat(40)}, and manifestDigest 76595726461517f3e4d12d814c08aef0f57904137a390d318e61d7d086693a4e.`,
+        'Return status completed with findings, one result for every objective, and a summary; or status blocked with a typed blocker and summary. Do not write result files.',
+        `Each finding has a severity (${severities}), the file, the line (null when it is about the whole file) and a description; return an empty findings list when there are none.`,
+        "Finding identities are controller-owned: never invent one. When the prior findings list open finding identities, set a finding's continues to the identity of the open finding it is the same defect as, even when it is now on another line, worded differently or raised by the other seat, and report your current evidence for it, not wording carried over from the earlier finding. Set continues to null for a new finding.",
+        'A finding whose own location is the PR body, a comment, or a role file is capped to MINOR before it counts toward the threshold, regardless of the severity you assign it — write its real severity anyway.',
+        'Return one objective result per objective listed above: its id (O<n>), status MET or NOT MET, and its evidence.',
+        "NOT MET means you verified the objective is not met — never a decline. An objective outside your own lens is MET, citing the other reviewer's evidence or verifying it yourself directly — never NOT MET with an out-of-scope note.",
+        'An objective you find unmet is reported as NOT MET in its objective result with code or test evidence — never only as a finding on the pull request body, which is capped to MINOR and never decides an objective.',
+        ...(role === 'code-reviewer'
+          ? ['Your summary states, in a few sentences, brief conformance, spec conformance, scope, tests and docs.']
+          : [
+              "Your summary opens with your secrets judgement and is rendered as the comment's SECRETS line. The secret scan is the required `atta-labs/secret-scan` CI check, running inside the `vinaya-check --all --diff-only` CI job — you hold no GitHub credential and must never call `gh` to inspect it; judge it from the CI line above instead (`CI: green` means that job, and so this scan, passed) plus your own read of the diff. Open with `none found — atta-labs/secret-scan passed` only when CI above is green; if CI is red or pending, say so instead. Your own read of the diff for a credential the scanner's rules cannot see still applies.",
+              'The summary then states your agent-config judgement — when an AGENT-CONFIG SCAN block appears above, base it on that block plus your own read of the agent-config diff; the driver already ran the scanner outside its own trust, so never run `npx`, install a package, or run a scanner yourself. When that block says the scan was not applicable, not configured, or could not run, say exactly that and judge the config on your own read.'
+            ]),
+        'If you cannot review — an input missing or unreadable, the diff unavailable, tooling unavailable, or a scope only the Principal can settle — return status blocked with that blocker kind instead of a verdict. A blocked result is no review, never approval.'
+      ].join('\n')
+    expect(renderReviewerDispatchPrompt('reviewer', FACTS)).toBe(
+      prompt('code-reviewer', 'BLOCKER', 'BLOCKER, MAJOR or MINOR')
+    )
+    expect(renderReviewerDispatchPrompt('security', FACTS)).toBe(
+      prompt('security-reviewer', 'CRITICAL, HIGH', 'CRITICAL, HIGH, MEDIUM or LOW')
+    )
+  })
+
+  it("leaves the code-reviewer's prompt the same with each secret scan result as with none", () => {
+    const without = renderReviewerDispatchPrompt('reviewer', FACTS)
+    for (const result of RESULTS) {
+      expect(renderReviewerDispatchPrompt('reviewer', { ...FACTS, secretScanResult: result })).toBe(without)
+    }
   })
 })
