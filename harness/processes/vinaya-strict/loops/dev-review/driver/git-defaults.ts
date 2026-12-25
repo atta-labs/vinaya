@@ -461,6 +461,11 @@ function inAgentConfig(paths: readonly string[], agent: string | undefined): str
   return paths.filter((path) => roots.some((root) => path === root || path.startsWith(`${root}/`)))
 }
 
+/** The paths git counts as unmerged, as their raw names: `-z`, so git quotes and escapes none of them. */
+function unmergedPaths(worktreePath: string): string[] {
+  return (gitOk(worktreePath, ['diff', '--name-only', '-z', '--diff-filter=U']) ?? '').split('\0').filter(Boolean)
+}
+
 /** The merge the worktree is stopped in, as it stands: nothing is started, aborted or committed. */
 function openMergeResult(
   worktreePath: string,
@@ -474,7 +479,7 @@ function openMergeResult(
     conflictFiles = openMergeFilesInConflict(worktreePath)
   } catch {
     // The merge is open whatever else git cannot answer: the files it counts as unmerged still name it.
-    conflictFiles = (gitOk(worktreePath, ['diff', '--name-only', '--diff-filter=U']) ?? '').split('\n').filter(Boolean)
+    conflictFiles = unmergedPaths(worktreePath)
   }
   const unwritable = inAgentConfig(conflictFiles, agent)
   return {
@@ -537,10 +542,7 @@ export function defaultMergeDefaultTip(
     const head = gitOk(worktreePath, ['rev-parse', 'HEAD'])
     if (head) return { ok: true, merged: true, oldHead, head }
   }
-  const conflictFiles = (gitOk(worktreePath, ['diff', '--name-only', '--diff-filter=U']) ?? '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
+  const conflictFiles = unmergedPaths(worktreePath)
   const unwritable = inAgentConfig(conflictFiles, agent)
   if (unwritable.length === 0 && conflictFiles.length > 0 && mergeInProgress(worktreePath)) {
     const base = gitOk(worktreePath, ['merge-base', oldHead, tip])

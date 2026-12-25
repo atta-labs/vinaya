@@ -179,6 +179,9 @@ export function issueRulingsBlock(rulings: readonly string[]): string | null {
 /** The loop's `keptWorkNote`: the worktree's unpublished work is the Developer's own, to continue and publish. */
 export function keptWorkNote(kept: DeveloperPromptFacts['keptWork'], openMerge = false): string | null {
   if (kept === null || (kept.dirtyFiles.length === 0 && kept.aheadCount === 0)) return null
+  // With a merge open and no commit ahead, the changed files are the merge's: its own text covers them, and no
+  // earlier pause is claimed for a merge the driver has just started.
+  if (openMerge && kept.aheadCount === 0) return null
   // An open merge's own changes are not listed: its prompt names the files in conflict once.
   const listed = kept.dirtyFiles.length > 0 ? kept.dirtyFiles.join(', ') : 'none'
   const dirty = openMerge ? "the open merge's own changes" : listed
@@ -215,7 +218,7 @@ function pushRefusalPrompt(facts: DeveloperPromptFacts): string | null {
 export function openMergePromptText(files: readonly string[] | null | undefined): string | null {
   if (files == null) return null
   const opening =
-    "The driver merged the default branch into this task's branch and left that merge open, because your sandbox cannot start it. Do not start, abort or commit a merge yourself, and do not reset, restore or stash the worktree. The uncommitted changes there are the merge's own, so they do not fail the clean-status pre-flight check. The publish_changes tool makes the merge commit."
+    "The driver merged the default branch into this task's branch and left that merge open, because your sandbox cannot start it. Do not start, abort or commit a merge yourself, and do not reset, restore or stash the worktree. The uncommitted changes there are the merge's own and any work of this task not yet published, so keep them: they do not fail the clean-status pre-flight check. The publish_changes tool makes the merge commit."
   if (files.length === 0) return `${opening}\n\nNo file is left in conflict: ${publishingInstructionLine()}`
   const fileList = files.map((file) => `- ${file}`).join('\n')
   return `${opening}\n\nResolve the file(s) still in conflict below, removing every conflict marker, then ${publishingInstructionLine()} File(s) still in conflict:\n\n${fileList}`
@@ -509,6 +512,11 @@ export function conflictMergeText(files: readonly string[], tip: string | null):
   return renderConflictPrompt(files, publishingInstructionLine(), tip ?? 'origin/main')
 }
 
+/** A conflict turn's text while a merge is open: why an earlier repair was not proven, without the order to merge. */
+function openMergeConflictDetail(sendBack: SendBack | null): string | null {
+  return sendBack?.detail ?? null
+}
+
 /**
  * A conflict turn's instruction: the conflicting files the driver found, the default branch's tip it fetched for the
  * repair as the commit to merge (`origin/main` when none was recorded), and why an earlier repair was not proven.
@@ -529,7 +537,7 @@ function revisionPromptText(
   return [
     kind === 'conflict'
       ? facts.openMergeFiles != null
-        ? ''
+        ? (openMergeConflictDetail(latestSendBack(results)) ?? '')
         : conflictPromptText(latestSendBack(results))
       : kind === 'gate-red' && forgeCiRed !== undefined
         ? forgeCiRed.summary
@@ -598,7 +606,7 @@ export function developerPrompt(
         ? null
         : results.develop === undefined && kind === 'conflict'
           ? facts.openMergeFiles != null
-            ? null
+            ? openMergeConflictDetail(latestSendBack(results))
             : conflictPromptText(latestSendBack(results))
           : results.develop === undefined && (kind === 'ci-red' || kind === 'principal-send-back')
             ? (latestSendBack(results)?.detail ?? null)

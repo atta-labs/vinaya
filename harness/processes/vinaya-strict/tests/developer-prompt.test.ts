@@ -892,6 +892,27 @@ describe('merge left open: the prompt of such a turn', () => {
     namedOnce(hook)
   })
 
+  test('merge left open: a conflict turn keeps why the earlier repair was not proven', () => {
+    const detail = 'The merge is not proven, so no reviewer is dispatched: the head did not move.'
+    const sendBack = { kind: 'conflict', headBefore: 'h1', files: FILES, detail }
+    const results = {
+      develop: mech(0),
+      'run-mechanical-gates': mech(0),
+      'prove-conflict-repair': sentBack(sendBack)
+    }
+    for (const context of [{ resumeSessionId: SESSION }, {}]) {
+      const prompt = developerPrompt('', OPEN, results, context)
+      expect(prompt).toContain(detail)
+      namedOnce(prompt)
+    }
+  })
+
+  test('merge left open: the merge alone is not told as work kept from an earlier pause', () => {
+    expect(developerPrompt('', OPEN, {})).not.toContain('Kept work:')
+    const ahead = { dirtyFiles: FILES, aheadCount: 1 }
+    expect(developerPrompt('', { ...OPEN, keptWork: ahead }, {})).toContain('Kept work:')
+  })
+
   test('merge left open: with no file left in conflict the prompt says to publish', () => {
     const prompt = developerPrompt('', { ...FACTS, openMergeFiles: [] }, {})
     expect(prompt).toContain('No file is left in conflict: publish only through the driver-run tools')

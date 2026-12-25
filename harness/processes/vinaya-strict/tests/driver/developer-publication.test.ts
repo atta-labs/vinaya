@@ -833,6 +833,14 @@ describe('merge left open: the pre-turn merge the Developer cannot start', () =>
     expect(git(wt.dir, 'status', '--porcelain', '--untracked-files=no')).toBe('')
   })
 
+  it('merge left open: none is, for a configuration file whose name git would quote', () => {
+    const file = '.claude/commands/caf\u00e9.md'
+    const wt = fixture({ [file]: 'main\n' }, { [file]: 'task\n' })
+    expect(merge(wt, 'claude')).toMatchObject({ ok: false, unwritableFiles: [file] })
+    expect(mergeOpen(wt.dir)).toBe(false)
+    expect(git(wt.dir, 'rev-parse', 'HEAD')).toBe(wt.head)
+  })
+
   it('merge left open: a second call names the files still in conflict and starts nothing, after main moved too', () => {
     const wt = fixture({ [CLAUDE_FILE]: 'main\n' })
     merge(wt, 'claude')

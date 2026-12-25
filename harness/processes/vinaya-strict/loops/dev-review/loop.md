@@ -271,7 +271,10 @@ itself in the agent's configuration paths, no merge is left open and no Develope
 turn starts: the run pauses `escalation` for the Principal, naming the files and
 telling a person to merge the default branch in the task's worktree and commit
 there. A merge a person left open with such a file still in conflict is paused
-on the same way and not aborted.
+on the same way and not aborted. One limit: a worktree that already has
+uncommitted tracked changes and no open merge is not merged at all, so neither
+the open merge nor this pause happens there; the turn starts, and a conflict
+turn still orders a `git merge`, which the sandbox may be unable to run.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/driver/git-defaults.ts contains:if (mergeInProgress(worktreePath)) return openMergeResult(worktreePath, agent, oldHead, false) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:handoff.pause({ reason: 'escalation', detail }) -->
 
@@ -283,7 +286,11 @@ install of the worktree's dependencies, before the turn's pre-head is read
 the driver aborted and a turn that merged nothing install nothing. A merge left
 open moves no head, so it is compared with the merged tip, once, when it is
 started; while a dependency input is still in conflict the install stays owed,
-and it runs at the first turn that finds the file resolved. The install
+and it runs at the first turn that finds the file resolved. That install reads
+the resolution while it is still uncommitted and unreviewed, outside the
+Developer's sandbox: the frozen lockfile, the skipped install scripts and the
+allowlisted environment bound it, but registry and install settings come from
+those files. The install
 owed is recorded in the task's control directory, outside the worktree, before
 the install runs and cleared only after it returns. A failing install throws
 before the Developer is started, so the leg pauses for the infrastructure with
