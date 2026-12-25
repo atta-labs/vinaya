@@ -37,9 +37,14 @@ import {
   recordDispatchClaim
 } from './batch-record'
 import type { LaunchOptions, StartRecord, TaskStartDeps } from './start'
-import { type PauseState, pauseMarker, writePauseState } from '../driver/pause-resume.js'
+import {
+  type PauseState,
+  pauseMarker,
+  pauseStatePath,
+  writeDriverLock,
+  writePauseState
+} from '../driver/pause-resume.js'
 import { engineRateLimitPauseDetail, usageLimitPauseDetail } from '../driver/round-assess.js'
-import { runPath } from '@harness/kernel/run-paths'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'published-plan'
@@ -1930,10 +1935,7 @@ function writeJson(path: string, value: unknown): void {
 
 /** A driver lock naming this test process: a run that is alive. */
 function liveDriver(): void {
-  writeJson(runPath(runtimeDir, 101, { area: 'task', file: 'driver.pid.json' }), {
-    pid: process.pid,
-    startedAt: new Date().toISOString()
-  })
+  writeDriverLock(runtimeDir, 101, { pid: process.pid, startedAt: new Date().toISOString() })
 }
 
 function pauseRecord(over: Partial<PauseState> = {}): void {
@@ -1979,7 +1981,8 @@ function loopRetries(infrastructureRetries: number): void {
 }
 
 function engineRestarts(value: unknown): void {
-  writeJson(runPath(runtimeDir, 101, { area: 'control', file: 'engine-restarts.json' }), value)
+  // The Engine's restarts are kept beside the pause record.
+  writeJson(join(dirname(pauseStatePath(runtimeDir, 101)), 'engine-restarts.json'), value)
 }
 
 function readLive(): BatchRunReading {
@@ -2026,10 +2029,7 @@ describe('a live paused run', () => {
   const later = Date.parse(PAUSED_AT) + 3_600_000
   const endsByItself: [string, () => void][] = [
     ['no pause record', () => {}],
-    [
-      'a pause record that cannot be read',
-      () => writeJson(runPath(runtimeDir, 101, { area: 'task', file: 'pause-state.json' }), '{')
-    ],
+    ['a pause record that cannot be read', () => writeJson(pauseStatePath(runtimeDir, 101), '{')],
     [
       'a resolved resume',
       () => {

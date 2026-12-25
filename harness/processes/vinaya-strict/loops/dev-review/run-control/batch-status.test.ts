@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { connect, type ReadableLogRecord } from '@attalabs/vinaya-log-sdk/writer'
@@ -19,8 +19,7 @@ import {
 } from './batch-record'
 import { readBatchRows, renderBatchStatus } from './batch-status'
 import { readRunOnThisHost } from './batch-controller'
-import { writePauseState } from '../driver/pause-resume.js'
-import { runPath } from '@harness/kernel/run-paths'
+import { writeDriverLock, writePauseState } from '../driver/pause-resume.js'
 import { batchLogRecordExists } from './batch-run'
 
 const repo = { owner: 'acme', repo: 'widgets' }
@@ -911,9 +910,7 @@ test('a refused start whose Issue changed since it was refused reads ready to di
 
 test('a live paused run shows as paused with its reason and who must answer', async () => {
   const w = world([task(1)])
-  const lock = runPath(root, 101, { area: 'task', file: 'driver.pid.json' })
-  mkdirSync(dirname(lock), { recursive: true })
-  writeFileSync(lock, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }))
+  writeDriverLock(root, 101, { pid: process.pid, startedAt: new Date().toISOString() })
   writePauseState(root, {
     task: 101,
     round: 1,
