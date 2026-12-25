@@ -68,7 +68,10 @@ import {
   deriveWorkspacePackageDomains,
   parsePnpmWorkspaceYaml
 } from '@harness/workflow/tools/task-contract/blast-radius-domains'
-import { validateTaskIssueOutcome } from '@harness/workflow/tools/task-contract/forge/forge-write'
+import {
+  ensureTrancheLabelExistsOutcome,
+  validateTaskIssueOutcome
+} from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
   checkConflictCompleteness,
   isTaskIssueBodyShaped,
@@ -740,46 +743,6 @@ function ghEditBody(issueRef: string, newBody: string): void {
 }
 
 /**
- * Create-if-absent for the `vinaya/tranche:<slug>` label — the real
- * creation path Issue #54's Origin names as missing: the prefix family is
- * open-ended by design (a slug the Planner cuts at tranche-cut time), so no
- * fixed install-time list can enumerate it, and until now nothing created it
- * either — cutting a tranche's first Issue failed outright at `gh` with
- * `not found`, worked around by hand-running `gh label create`. This is the
- * one place a new tranche's label is ever minted, matching this file's own
- * status as the ONLY sanctioned Issue-creation path (module header). No
- * `-R` flag — `gh` resolves the current repo from cwd (`REPO_ROOT`, chdir'd
- * above), the same no-`-R` convention `ghLabelGateway` uses
- * (harness/kernel/connectors/git/detect.ts). Existing labels are never modified, matching
- * every other create-if-absent label path in this repo.
- */
-const TRANCHE_LABEL_COLOR = '1D76DB'
-
-function ensureTrancheLabelExists(slug: string): void {
-  const name = trancheLabel(slug)
-  let existing: Array<{ name: string }>
-  try {
-    const out = execFileSync('gh', ['label', 'list', '--json', 'name', '--limit', '200'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    existing = JSON.parse(out) as Array<{ name: string }>
-  } catch (err) {
-    fail(`could not list labels (\`gh label list\`) to check for '${name}': ${(err as Error).message}`)
-  }
-  if (existing.some((l) => l.name === name)) return
-  try {
-    execFileSync('gh', ['label', 'create', name, '--color', TRANCHE_LABEL_COLOR, '--description', `Tranche: ${slug}`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    console.log(`[open-issue] created missing tranche label '${name}'.`)
-  } catch (err) {
-    fail(`could not create tranche label '${name}' (\`gh label create\`): ${(err as Error).message}`)
-  }
-}
-
-/**
  * Whether the task-Issue content gate (rationale, blast-radius, project
  * registry, brief content, docs-read, Parts/Objectives/Surface, task-type)
  * applies at all. True on a `vinaya/tranche:*` label, OR on a
@@ -925,7 +888,8 @@ export async function main(): Promise<void> {
   // outright at `gh` with `not found`, far from its actual cause.
   const labelSlugToEnsure = trancheSlugFromLabels(labels)
   if (labelSlugToEnsure) {
-    ensureTrancheLabelExists(labelSlugToEnsure)
+    const labelErrors = ensureTrancheLabelExistsOutcome(labelSlugToEnsure)
+    if (labelErrors.length > 0) fail(labelErrors.map((e) => e.message).join(' '))
   }
 
   const milestoneTitle = resolveMilestoneToAttach(labels, bodyArgs, isEdit, (slug) => {

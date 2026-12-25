@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { label } from '../../tools/task-contract/forge/labels'
 import { findDeadBranchPushes } from '@harness/kernel/gates/ring2-audits/dead-branch-push-audit'
 import type { AuditDeps } from './audit.js'
 import { runAudit } from './audit.js'
@@ -300,5 +302,124 @@ describe('vinaya audit — dead-branch-push detection parity', () => {
         latestCommitAt: '2026-01-02T00:00:00Z'
       }
     ])
+  })
+})
+
+// The audit command and both standalone programs, each run as its own process
+// against a `gh` and a `git` that answer as the real commands do, in a
+// repository with more than 200 labels.
+describe('the audits and their labels', () => {
+  const DEAD = label('dead-branch-push')
+  const DIRECT = label('direct-main-push')
+  const STANDALONE = join(import.meta.dir, '..', '..', 'checks', 'standalone')
+  let dir: string
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vinaya-audit-labels-'))
+    const stub = (name: string, body: string): void => {
+      writeFileSync(join(dir, name), `#!/usr/bin/env bun\n${body}`)
+      chmodSync(join(dir, name), 0o755)
+    }
+    stub(
+      'git',
+      `const args = process.argv.slice(2)
+if (args[0] === 'ls-remote') console.log('abc123\\trefs/heads/task/x/1')
+else if (args[0] === 'remote') console.log('git@github.com:acme/widget.git')
+`
+    )
+    stub(
+      'gh',
+      `const { appendFileSync } = require('node:fs')
+const args = process.argv.slice(2)
+const fail = (text) => { process.stderr.write(text + '\\n'); process.exit(1) }
+const filler = Array.from({ length: 250 }, (_, i) => 'label-' + i)
+const labels = process.env.STUB_LABELS === 'missing' ? filler : [...filler, ${JSON.stringify(DEAD)}, ${JSON.stringify(DIRECT)}]
+if (args[0] === 'label' && args[1] === 'list') {
+  if (process.env.STUB_LABELS === 'unreadable') fail('gh: Server Error (HTTP 500)')
+  const at = args.indexOf('--limit')
+  console.log(JSON.stringify(labels.slice(0, at === -1 ? 30 : Number(args[at + 1])).map((name) => ({ name }))))
+} else if (args[0] === 'label') {
+  appendFileSync(${JSON.stringify(join(dir, 'created'))}, args[2] + '\\n')
+} else if (args[0] === 'api' && args[1].includes('/labels/')) {
+  if (process.env.STUB_LABELS === 'unreadable') fail('gh: Server Error (HTTP 500)')
+  const name = decodeURIComponent(args[1].split('/labels/')[1])
+  if (!labels.includes(name)) fail('gh: Not Found (HTTP 404)')
+  console.log(JSON.stringify({ name }))
+} else if (args[0] === 'api' && args[1].endsWith('/pulls')) console.log('[]')
+else if (args[0] === 'api') console.log(JSON.stringify({ commit: { committer: { date: '2026-02-01T00:00:00Z' } } }))
+else if (args[0] === 'pr' && args[1] === 'list')
+  console.log(JSON.stringify([{ number: 1, state: 'MERGED', mergedAt: '2026-01-01T00:00:00Z', closedAt: null }]))
+else if (args[0] === 'pr' && args[1] === 'view') console.log('{"comments":[]}')
+else if (args[0] === 'issue' && args[1] === 'list') console.log('[]')
+else if (args[0] === 'issue') appendFileSync(${JSON.stringify(join(dir, 'issues'))}, 'created\\n')
+`
+    )
+    writeFileSync(
+      join(dir, 'audit-command.ts'),
+      `import { runAudit } from ${JSON.stringify(join(import.meta.dir, 'audit.ts'))}
+process.exit(await runAudit(['--sha=abc123'], {
+  detectRepo: async () => ({ repoRoot: process.cwd(), owner: 'acme', repo: 'widget' }),
+  pollAttempts: 1
+}))
+`
+    )
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const lines = (file: string): string[] =>
+    existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8').trim().split('\n') : []
+
+  function run(program: string, labels: 'present' | 'missing' | 'unreadable') {
+    const result = spawnSync(process.execPath, [program], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${dir}:${process.env.PATH}`,
+        STUB_LABELS: labels,
+        VINAYA_REPO: 'acme/widget',
+        GITHUB_SHA: 'abc123'
+      }
+    })
+    return { status: result.status, output: `${result.stdout}${result.stderr}` }
+  }
+
+  const programs = () => [
+    { program: join(dir, 'audit-command.ts'), expected: [DEAD, DIRECT], status: 1 },
+    { program: join(STANDALONE, 'dead-branch-audit.ts'), expected: [DEAD], status: 0 },
+    { program: join(STANDALONE, 'check-direct-main-push.ts'), expected: [DIRECT], status: 1 }
+  ]
+
+  it('create no label that exists past the 200th', () => {
+    for (const { program, status } of programs()) {
+      expect(run(program, 'present').status).toBe(status)
+    }
+    expect(lines('created')).toEqual([])
+  })
+
+  it('create a missing label once, and print no failure for reading it as missing', () => {
+    for (const { program, expected } of programs()) {
+      rmSync(join(dir, 'created'), { force: true })
+      expect(run(program, 'missing').output).not.toContain('command failed')
+      expect(lines('created')).toEqual(expected)
+    }
+  })
+
+  it('after a failed read the audit command and the dead-branch program still try to create', () => {
+    for (const { program, expected } of programs().slice(0, 2)) {
+      rmSync(join(dir, 'created'), { force: true })
+      expect(run(program, 'unreadable').output).toContain('HTTP 500')
+      expect(lines('created')).toEqual(expected)
+    }
+  })
+
+  it('after a failed read the direct-push program stops and creates nothing', () => {
+    const { status, output } = run(join(STANDALONE, 'check-direct-main-push.ts'), 'unreadable')
+    expect(status).not.toBe(0)
+    expect(output).toContain('HTTP 500')
+    expect(lines('created')).toEqual([])
+    expect(lines('issues')).toEqual([])
   })
 })
