@@ -1,0 +1,54 @@
+**Project:** vinaya
+**Tier:** 1
+
+## Objectives
+
+O1. The statistics filters module exports `statisticsFiltersLabel(filters)`, which takes one `StatisticsFilters` and returns the label of its period from `STATISTICS_PERIOD_LABELS`, a comma and a space, then the label of its process from `STATISTICS_PROCESS_LABELS`, as in `Last 30 days, Vinaya strict`; a chosen project adds a comma, a space, the word `project`, a space and its name, as in `Last 7 days, GSD, project web`, while an absent or `null` project adds nothing.
+
+## Surface
+
+in: packages/statistics
+out: apps
+
+## Documentation
+
+None
+
+## Planner's rationale
+
+**Boundary** — Add the function in `packages/statistics/src/filters.ts`, directly after the function `isStatisticsProcess` and before whatever follows it there, and export it under exactly that name. Add nothing anywhere else. Pinned files: `packages/statistics/src/filters.ts`. Out: `apps/vinaya-portal`, `apps/vinaya-studio` and `packages/ui/src/statistics`, whose uses of this module need no change.
+
+**Sizing** — One objective, one pull request.
+
+**Project(s) + blast radius** — The statistics package alone; it is private and gains no dependency.
+blast-radius-ack: one review lens is enough for one added function.
+
+**Dependency rationale** — `Depends-on: —`; `Conflicts-with: —`. Why: it needs no other change.
+
+**Traps to avoid** — Change no existing export and add no other one.
+
+**Suggested agent-class** — mid: one small function.
+
+**Stop-and-escalate** — Stop when a stop condition below holds.
+
+**Docs to keep coherent** — no-doc-surface
+
+## Check decisions
+
+`changeset-coverage`: Add no changeset, since the statistics package is private.
+`doc-claims`: Keep every claim comment true.
+`reader-resolvable-prose`: Describe behaviour, never a task or forge number.
+
+## Parts
+
+Part 1 (O1) — the chosen filters can be read as one line of words
+
+## Test plan
+
+```
+bunx biome check packages/statistics → exits 0 (O1)
+```
+
+## Stop conditions
+
+- The stated name or place contradicts the code.

@@ -32,7 +32,7 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 | `write-refusal` | check name | times the pull request write path refused a body because the check did not pass | write-path runs of the check |
 | `finding-category` | review finding category | rounds listing the category, in runs where two or more rounds list it (open across rounds) | rounds that recorded finding categories |
 | `task-over-threshold` | work reference | rounds of the task's runs | the task itself (rounds per task) |
-| `severe-run` | run id | reverts, incidents and security-category findings | none |
+| `severe-run` | run id | reverts, incidents and, per round, blocking findings of the security reviewer | none |
 
 A task is over its threshold when one of its runs reached more rounds than `taskRounds`, or its runs together ran longer than `taskMinutes`; tasks are counted by work reference, so two runs of one task are one task. A run with no work reference is left out of this kind and counted in coverage.
 
@@ -60,11 +60,12 @@ Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:status: 'not-enough-data' -->
 
-- **A severe run is always listed.** A run with a revert, an incident or a blocking security finding is a `severe-run` finding whatever the counts. The summary lists finding categories and blocking counts apart; a run counts as having a blocking security finding when it lists a `security` category and its rounds record at least one blocking finding. The finding says both figures and does not say they are one finding.
+- **One severe event is enough.** A run with a revert, an incident or a blocking finding from the security reviewer is a `severe-run` finding, whatever the count thresholds say. The `minRuns` limit still applies: a filter that keeps fewer runs lists no severe run. The security figure is the sum, over the run's rounds, of the blocking findings the `security` seat raised. A finding that stays open is counted once in each round, so the figure is not a number of different findings. The category of a finding plays no part. A round whose findings are unknown, or that has no finding from that seat, adds nothing to the sum.
 
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:kind: 'severe-run', -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:bySeat.security?.blocking -->
 
-- **Deterministic.** The same summaries, filter and thresholds return the same findings in the same order: kind, then count descending, then key; severe runs, whose count mixes reverts, incidents and a security condition, order by key alone, and the verified causes of a finding are listed by name.
+- **Deterministic.** The same summaries, filter and thresholds return the same findings in the same order: kind, then count descending, then key; severe runs, whose count mixes reverts, incidents and blocking security findings, order by key alone, and the verified causes of a finding are listed by name.
 
 ## Coverage
 
