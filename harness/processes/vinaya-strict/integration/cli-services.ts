@@ -52,6 +52,12 @@ export async function runVibeShip(
   const { runVibeShip } = await import('../loops/dev-review/run-control/vibe-ship.js')
   return runVibeShip(input)
 }
+export async function runBuild(
+  input: Parameters<typeof import('../loops/dev-review/run-control/build.js').runBuild>[0]
+) {
+  const { runBuild: run } = await import('../loops/dev-review/run-control/build.js')
+  return run(input)
+}
 export async function runVibeCheck(input: { cwd: string; committed: boolean }) {
   const { formatVibeCheck, runVibeCheck: run } = await import('./vibe-check.js')
   const report = await run(input)

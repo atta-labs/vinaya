@@ -31,6 +31,22 @@ export type Command = {
 
 export const COMMANDS: readonly Command[] = [
   {
+    name: 'build',
+    needs: ['forge', 'default-branch', 'operator-seat'],
+    description: 'Turn a document into a checked and reviewed plan, then publish it and start its batch once approved',
+    flags: [
+      { flag: '--agent <claude|codex>', description: 'Vendor that plans the document and runs the batch' },
+      { flag: '--approve <fingerprint>', description: "The reviewed plan's fingerprint that the Principal approves" }
+    ],
+    details: [
+      'Run `vinaya build <document> --agent <claude|codex>` with the path of a text file: a problem, a feature idea or a spec. The checkout must be at the remote default branch’s tip, with no uncommitted change to a tracked file other than the document. The command dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner reads the code, cuts the document into the tasks of one tranche and stores the plan draft. The tranche is named after the file, with `-v1` added unless the name ends in a version.',
+      'The command then writes the document into the draft as its agreed scope, runs the whole-plan check and runs one plan review round. The reviewer reads the document itself and answers whether each item of it is assigned to exactly one task or listed as left out. A blocking finding stops the command, which prints every finding and no fingerprint. Otherwise it prints the tasks in order, what the plan leaves out and the draft’s fingerprint, and stops. Nothing is published.',
+      'Run `vinaya build --approve <fingerprint>` as a configured Principal to record the approval, publish the plan’s Issues and start the tranche’s batch in the background, as `vinaya batch run <tranche> --agent <claude|codex> --background` does, with the vendor of the first run. The approving run refuses inside an agent session Vinaya dispatched. When publishing or the batch start fails, run the same command again: no Issue is published twice. Merging is the batch’s own: with `factoryMode` on it merges each green pull request, and with it off the tasks end ready to merge.',
+      'Running the command again for the same document never plans it twice. It continues the step that stopped, or prints where the plan stands: waiting for approval with its fingerprint, published, or with its batch started. After a blocking finding, revise the stored plan with the Planner’s tools and run the command again; an unrevised plan is not reviewed a second time. A document that changed after it was planned is refused until its text is restored or saved under another file name.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'vibe check',
     needs: [],
     description: 'List every fast failure of a branch at once: changed-file lint, registered checks and type check',
@@ -129,7 +145,7 @@ export const COMMANDS: readonly Command[] = [
       }
     ],
     details: [
-      "Writes (or appends to) `.vinaya/projects.md` — the registry Vinaya Studio's tranche board resolves a project's board link against. Idempotent: re-running with the same name updates nothing.",
+      'Writes (or appends to) `.vinaya/projects.md`, the registry a task’s `**Project:**` field and the Statistics project filter are read against, and adds the project to `projects` in `vinaya.config.json`. Idempotent: re-running with the same name updates nothing.',
       'Reaches no forge and needs no GitHub remote or credentials: the registry row is a pure local file write, and it is deliberately NOT recorded in the ownership manifest, so `eject` does not reverse adopter-declared data.',
       "Creates no label. Project is a field, not a label: a task Issue declares its project in the body's `**Project:**` field, and a `project:*` label is ignored wherever one still exists."
     ],
@@ -242,16 +258,15 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'task switch',
     needs: ['forge'],
-    description:
-      "Change a task's agent or model by setting its Engine checkpoint aside, so the next `task run` is accepted",
+    description: "Change a task's agent or model and start its run again in the background",
     flags: [
       { flag: '--issue <n>', description: 'Address the task by its Issue number instead of `<tranche> <n>`' },
-      { flag: '--agent <claude|codex>', description: 'Vendor the next `task run` of the task continues on' },
-      { flag: '--model <model>', description: 'Model the next `task run` is meant to use; absent, the vendor default' }
+      { flag: '--agent <claude|codex>', description: 'Vendor the task continues on' },
+      { flag: '--model <model>', description: 'Model the task continues on' }
     ],
     details: [
-      "Refuses, changing nothing, while a driver for the task is alive, naming its pid. Otherwise moves the task's Engine checkpoint (`checkpoints.sqlite` with its `-wal` and `-shm` files) into a timestamped `switched-*` folder of the task's run directory and never deletes it; the branch, its commits and its pull request are untouched, so the next `task run` with the new agent continues the same branch on a fresh checkpoint.",
-      "Writes one driver-log line naming the from and to agent, the from and to model and the folder the checkpoint went to. A task recorded on the removed standalone runner is refused, changing nothing, saying its run cannot be continued. `task run` and `run-engine --resume` still refuse an agent other than the checkpoint's, and their refusal names this command."
+      'Refuses, changing nothing, while a run is working a turn of the task, naming its pid. A run that only waits at a pause is stopped first; if it has not exited after 30 seconds, the switch refuses. A checkpoint the Engine can continue stays where it is, and the run goes on from it with its round, findings and approvals; on another agent the Developer starts a fresh session. Only a checkpoint it cannot continue (cancelled, completed, out of rounds, unreadable or naming no agent) is moved into a timestamped `switched-*` folder of the task’s run directory, never deleted. The branch, its commits and its pull request are untouched, and the next run starts from them.',
+      'The command then starts the run itself, as `task run --background` does; if that start fails, it prints the command to run. It writes one driver-log line naming the from and to agent, the from and to model, and where the checkpoint went. A held pause is rewritten to name the new agent. `run-engine --resume` refuses an agent other than the one the held pause names, and its refusal names this command. A task recorded on the removed standalone runner is refused, changing nothing, saying its run cannot be continued.'
     ],
     status: 'shipped'
   },
@@ -293,7 +308,7 @@ export const COMMANDS: readonly Command[] = [
     details: [
       // VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/verdict-extraction.ts contains:function firstFiveLines(comment: string): string {
       "Refuses before posting when the file's first line reads as an escalation (`ESCALATE:`), or when the file carries verdict grammar anywhere `extractCodeReviewVerdict`/`extractSecurityReviewVerdict` would treat as a candidate — a `VERDICT:` line past the extractor's own first-five-line window still counts, since the whole-body candidate test is what disqualifies the file, not merely a clean read.",
-      'Marker numbers (`<!-- vinaya:principal:ruling:<pr>-<k> kind=<kind> -->`) are counted on the forge at post time from `gh pr view --json comments`, never derived from a local file — two rulings racing to the same number are a known, undocumented-lock case. The command writes the marker and the kind; a file that carries its own ruling marker is refused. Only widen-surface, change-objectives, waive and a legacy ruling with no kind move the scope an approval was judged against; every other kind lets the run continue with its approval intact.'
+      'Marker numbers (`<!-- vinaya:principal:ruling:<pr>-<k> kind=<kind> -->`) are counted on the forge at post time from `gh pr view --json comments`, never derived from a local file — two rulings racing to the same number are a known, undocumented-lock case. The command writes the marker and the kind; a file that carries its own ruling marker is refused. Only send-back, widen-surface, change-objectives, waive and a legacy ruling with no kind undo earlier approvals; every other kind lets the run continue with its approval intact.'
     ],
     status: 'shipped'
   },

@@ -443,12 +443,12 @@ export const SITE_DOCS: Readonly<Partial<Record<ItemKey, string>>> = {
   complexWork: '/docs/process/guides/from-a-goal',
   mediumWork: '/docs/process/guides/from-a-tranche',
   simpleTask: '/docs/process/guides/from-one-issue',
-  hotIssue: '/docs/process/guides/hot-issue',
+  hotIssue: '/docs/process/guides/vibe-issue',
   plan: '/docs/process/roles',
   build: '/docs/process/executing/the-loop',
   run: '/docs/process/executing/the-operator',
   close: '/docs/process/retrospecting',
-  missionControl: '/docs/features/studio/mission-control',
+  missionControl: '/docs/features/brain/mission-control',
   sdk: '/docs/features/log/sdk',
   logEvents: '/docs/features/log/event-contract',
   logDelivery: '/docs/features/log/delivery',
@@ -468,16 +468,16 @@ export const BRAIN_PARTS = [
     name: 'Mission Control',
     id: 'mission-control',
     built: true,
-    docs: '/docs/features/studio/mission-control'
+    docs: '/docs/features/brain/mission-control'
   },
   {
     verb: 'Measure',
     name: 'Statistics',
     id: 'statistics',
     built: true,
-    docs: '/docs/features/studio/dashboard-and-statistics'
+    docs: '/docs/features/brain/statistics'
   },
-  { verb: 'Learn', name: 'Findings', id: 'findings', built: false, docs: '/docs/features/studio/findings' },
+  { verb: 'Learn', name: 'Findings', id: 'findings', built: false, docs: '/docs/features/brain/findings' },
   { verb: 'Improve', name: 'Proposals', id: 'proposals', built: false, docs: '/docs/features/proposals' }
 ] as const
 

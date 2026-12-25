@@ -116,7 +116,7 @@ const DOCS_PAGE: Record<string, Element> = {
   '/docs/features': 'features',
   '/docs/features/log': 'log',
   '/docs/features/telemetry': 'telemetry',
-  '/docs/features/studio': 'studio',
+  '/docs/features/brain/run': 'studio',
   '/docs/features/proposals': 'self-improvement',
   '/docs/features/configuration': 'configuration',
   '/docs/features/configuration/the-file-and-its-keys': 'configuration',
@@ -146,6 +146,8 @@ const NAME_ALIASES: Record<string, Element> = {
   start: 'get-started',
   agents: 'agent',
   roles: 'agent',
+  // the Plan reviewer judges the Planner's draft: the plan review loop's drawing
+  'plan-reviewer': 'planner-and-reviewer',
   'self-improve': 'self-improvement',
   'self-improving': 'self-improvement',
   // the top bar's rows and the pages they lead to, by their titles

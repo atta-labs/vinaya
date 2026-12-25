@@ -430,6 +430,11 @@ const DRAFT_JSON_SCHEMA = {
         additionalProperties: false
       }
     },
+    scopeDocument: {
+      ...str,
+      description:
+        'Optional. The whole text of the document the plan was cut from; the plan review judges the scope against it. Stored by `vinaya build`; keep it when submitting a revised draft.'
+    },
     singleIssue: {
       const: true,
       description:

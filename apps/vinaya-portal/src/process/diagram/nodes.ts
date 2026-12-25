@@ -100,7 +100,7 @@ export const nodes: Record<string, DiagramNode> = {
     id: 'architect',
     tone: 'think',
     title: 'Architect',
-    lines: ['Execution Milestone: code direction', '+ tranche intents (drafts)', '#⎇ milestone integration branch'],
+    lines: ['Execution Milestone: code direction', '+ tranche intents (drafts)', '#A GITHUB MILESTONE'],
     flows: ['feature'],
     at: 'architect'
   }),
@@ -108,7 +108,7 @@ export const nodes: Record<string, DiagramNode> = {
     id: 'planner-tranche',
     tone: 'think',
     title: 'Planner · per tranche',
-    lines: ['Reads real specs + real code,', 'materialises intent into tasks', '#⎇ tranche branch → milestone branch'],
+    lines: ['Reads real specs + real code,', 'materialises intent into tasks', '#⎇ every task lands on main'],
     flows: ['feature'],
     at: 'planner',
     mock: { kind: 'tasks', label: 'TR-02', tag: 'planned', items: ['#418', '#419', '#420', '#421'] }
@@ -117,7 +117,7 @@ export const nodes: Record<string, DiagramNode> = {
     id: 'planner-standalone',
     tone: 'think',
     title: 'Planner · standalone tranche',
-    lines: ['Multi-task internal need,', 'no Milestone above it', '#⎇ optional tranche branch'],
+    lines: ['Multi-task internal need,', 'no Milestone above it', '#⎇ every task lands on main'],
     flows: ['medium'],
     at: 'planner',
     mock: { kind: 'tasks', label: 'TR-07', tag: 'planned', items: ['#610', '#611', '#612', '#613'] }
@@ -134,12 +134,12 @@ export const nodes: Record<string, DiagramNode> = {
   'hot-issue': N({
     id: 'hot-issue',
     tone: 'hot',
-    title: 'Hot Issue',
-    lines: ['No planner. Issue opened hot,', 'light brief', '#same gates, still recorded'],
+    title: 'Vibe Issue',
+    lines: ['Written last, from the finished', 'change; light brief', '#same gates, still recorded'],
     flows: ['hot'],
     at: 'architect',
     dashed: true,
-    mock: { kind: 'issue', n: '#1001', tag: 'hot', title: 'Fix flaky CLI test now' }
+    mock: { kind: 'issue', n: '#1001', tag: 'vibe', title: 'Fix flaky CLI test' }
   }),
   'planned-bar': N({
     id: 'planned-bar',
@@ -163,7 +163,7 @@ export const nodes: Record<string, DiagramNode> = {
   driver: N({
     id: 'driver',
     tone: 'exec',
-    title: 'dev-review-loop.ts',
+    title: 'The controller',
     tag: 'sends the work, reads the result, decides the next step',
     lines: ['#MULTI-AGENT ORCHESTRATION · THE DRIVER'],
     flows: planned,
@@ -238,15 +238,15 @@ export const nodes: Record<string, DiagramNode> = {
   'hot-mode': N({
     id: 'hot-mode',
     tone: 'hot',
-    title: 'Hot Mode',
+    title: 'Vibe issue',
     tag: 'DEV + ONE AGENT',
     lines: [
-      '#DIRECT CHAT · LIGHT BRIEF · DEV DRIVES',
-      '#ANY CHAT SURFACE',
-      'CLI · desktop app · IDE',
+      '#DIRECT CHAT · ISSUE WRITTEN LAST · DEV DRIVES',
+      '#CLAUDE CODE OR CODEX',
+      'Then vinaya vibe ship: Issue, PR, review.',
       'No loop, no engine.',
       "Sandbox is the agent's own setting.",
-      'The gates still apply.'
+      'Same gates, same two reviewers.'
     ],
     flows: ['hot'],
     at: 'loop',
@@ -303,7 +303,7 @@ export const nodes: Record<string, DiagramNode> = {
       'Execution stops at an explicit pause',
       'that names who must act.',
       'A ruling is posted; the loop resumes',
-      'from the record, not from memory.',
+      'from its checkpoint.',
       '#↻ BACK TO EXECUTING'
     ],
     flows: [],
@@ -316,7 +316,8 @@ export const nodes: Record<string, DiagramNode> = {
     lines: [
       'Gates green on the pull request.',
       'Required reviews report.',
-      'The Principal merges. Nobody else does.',
+      'The Principal merges, or Vinaya',
+      'when the merge switch is on.',
       '#MERGED → ARCHIVE · REFUSED → EXECUTE / REPLAN'
     ],
     flows: 'all',
@@ -368,8 +369,8 @@ export const nodes: Record<string, DiagramNode> = {
   improver: N({
     id: 'improver',
     tone: 'hot',
-    title: 'Improver',
-    lines: ['Reads the report, proposes what to change', '#BACK TO LINEAR / JIRA · THE PRINCIPAL APPROVES'],
+    title: 'Council',
+    lines: ['Takes one finding, proposes one change', '#A PERSON DECIDES · THEN PLANNED LIKE ANY WORK'],
     flows: 'all',
     at: 'improve',
     mock: { kind: 'proposals' }
@@ -381,7 +382,7 @@ export const nodes: Record<string, DiagramNode> = {
     tone: 'log',
     title: 'The Log',
     lines: [
-      'Every plan, loop round, gate, review, hot commit and archive.',
+      'Every plan, loop round, gate, review, vibe issue and archive.',
       'Typed, attributed, live, from the first Issue.',
       '#{logServer} · CONFIGURABLE'
     ],
@@ -392,10 +393,10 @@ export const nodes: Record<string, DiagramNode> = {
   studio: N({
     id: 'studio',
     tone: 'log',
-    title: 'Studio · Mission Control',
+    title: 'Vinaya Brain · Mission Control',
     lines: [
-      'Reads the Log live. Every loop, every round, every hot commit.',
-      '#NOTHING RUNS UNRECORDED · PLANNED, BACKLOG AND HOT ALIKE'
+      'Reads the Log live. Every loop, every round, every vibe issue.',
+      '#NOTHING RUNS UNRECORDED · PLANNED, BACKLOG AND VIBE ALIKE'
     ],
     flows: 'all',
     at: 'always',
@@ -417,12 +418,12 @@ export const bands = {
   },
   gates: {
     id: 'gates',
-    label: 'GATES · at every step, the doors to GitHub · same for planned and hot · cannot be skipped',
+    label: 'GATES · at every step, the doors to GitHub · same for planned and vibe · cannot be skipped',
     tone: 'exec'
   },
   closure: { id: 'closure', label: 'BEFORE CLOSURE · REPLAN, RECOVER, MERGE', tone: 'exec' },
   stage3: { id: 'stage3', label: 'RETROSPECTING · on every merge, automatic', tone: 'exec' },
-  stage4: { id: 'stage4', label: 'STAGE 4 · SELF-IMPROVEMENT · the Log teaches the process', tone: 'hot' },
+  stage4: { id: 'stage4', label: 'VINAYA BRAIN · LEARN AND PROPOSE · the Log teaches the process', tone: 'hot' },
   observe: { id: 'observe', label: 'OBSERVABILITY & AUDITABILITY', tone: 'log' }
 } satisfies Record<string, DiagramBand>
 
