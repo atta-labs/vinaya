@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateClaudeSettings } from './claude-code/settings'
@@ -17,6 +18,7 @@ import { type RoleCapabilities, type RoleContract, READ_ONLY_COMMANDS, resolveRo
 import type { GeneratedAgentConfig } from '../../isolation/policy'
 import { evaluateShellGuards } from '../../isolation/shell-eval'
 import { ORDINARY_COMMANDS, SHELL_ATTACKS } from '../../isolation/shell-attacks'
+import { makeTrialFolder, startTrial, type TrialLaunch } from '../../isolation/trial'
 
 // Every case here builds its grants from a contract it defines inline; a process proves its own grants files
 // through these adapters in its own tests.
@@ -405,4 +407,281 @@ describe('role-grant vendor parity', () => {
     expect(GAP_TABLE.map((gap) => gap.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
     expect(GAP_TABLE.every((gap) => gap.status === 'closed' || gap.status === 'stated')).toBe(true)
   })
+})
+
+// The shapes of the launched roles: one that writes and drives the pull request, two that review, one that judges a plan.
+const LAUNCHED_SHAPES: readonly RoleContract[] = [
+  {
+    ...WRITER,
+    capabilities: { ...WRITER.capabilities, network: ['github.com', 'api.anthropic.com'], web_fetch: 'allow' },
+    mcp_tools: { vinaya_dev_tools: ['fetch_documentation', 'publish_changes'] }
+  },
+  ...['code-reviewer', 'security-reviewer'].map((role) => ({
+    ...READER,
+    role,
+    capabilities: { ...READER.capabilities, network: ['github.com'], web_fetch: 'allow' as const },
+    mcp_tools: { vinaya_dev_tools: ['read_source'] }
+  })),
+  { ...READER, role: 'plan-reviewer', capabilities: { ...READER.capabilities, network: [] }, mcp_tools: {} }
+]
+
+const STORED_NORMAL_LAUNCHES: string[][] = [
+  ['developer', '2eb66e922038bafa', 'de5471ec626e95db'],
+  ['code-reviewer', 'ff4c7bcf5fc3e77f', '70481646dc8ffac0'],
+  ['security-reviewer', 'ff4c7bcf5fc3e77f', '70481646dc8ffac0'],
+  ['plan-reviewer', 'bb56dfaff9b876c8', '9e42ae359068520f']
+]
+
+/** A trial on a throwaway tree: `base` stands for the folders that hold people's files. */
+function trialTree() {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'trials-')))
+  const at = (...parts: string[]) => join(base, ...parts)
+  const variables = {
+    WORKTREE: at('worktree'),
+    SCRATCH: at('run', 'scratch'),
+    BUN_INSTALL_CACHE: at('bun-cache'),
+    GIT_DIR: at('git', 'worktrees', 'one'),
+    GIT_COMMON_DIR: at('git')
+  }
+  for (const dir of [...Object.values(variables), at('outside'), at('run', 'control', 'engine-source-x'), at('bin')])
+    mkdirSync(dir, { recursive: true })
+  for (const file of [
+    'bin/bun',
+    'bin/node',
+    'worktree/in.txt',
+    'outside/secret.txt',
+    'run/control/engine-source-x/a.ts'
+  ])
+    writeFileSync(at(file), 'x\n')
+  const programs = { bun: at('bin', 'bun'), node: at('bin', 'node') }
+  const folder = makeTrialFolder({
+    folder: at('run', 'trial'),
+    repository: 'owner/repo',
+    issue: { number: 7, title: 'A task', body: 'Text' },
+    programs,
+    scratch: variables.SCRATCH
+  })
+  const trial: TrialLaunch = {
+    deniedRoots: { shell: [base], fileTools: [base] },
+    programs,
+    path: '/usr/bin:/bin',
+    folder,
+    scratchRoot: at('run', 'trial-scratch'),
+    reviewCopies: { root: at('rounds'), names: { 'code-reviewer': 'reviewer', 'security-reviewer': 'security' } }
+  }
+  const paths = { generatedDir: at('generated'), outputSchemaPath: '/x.json', outputSchema: {}, variables }
+  return { base, at, variables, trial, paths }
+}
+
+const settingsOf = (config: GeneratedAgentConfig) => JSON.parse(generatedFile(config, 'role-settings.json'))
+
+describe('a launch loads nothing of the person', () => {
+  const paths = {
+    generatedDir: '/generated',
+    outputSchemaPath: '/output.schema.json',
+    outputSchema: {},
+    variables: { WORKTREE: '/repo/worktree', SCRATCH: '/run/scratch' }
+  }
+
+  for (const contract of LAUNCHED_SHAPES)
+    test(`${contract.role}: no setting source, no notes or instruction files, a generated Codex home`, () => {
+      const grants = resolveRoleGrants(contract)
+      const claude = generateClaudeSettings(grants, paths)
+      for (const args of [claude.launch, claude.resumeLaunch as string[]]) {
+        expect(args.filter((arg) => arg === '--setting-sources')).toHaveLength(1)
+        expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
+        expect(args[args.indexOf('--settings') + 1]).toBe('/generated/role-settings.json')
+        expect(args[args.indexOf('--mcp-config') + 1]).toBe('/generated/role-mcp.json')
+        expect(args).toContain('--strict-mcp-config')
+      }
+      expect(claude.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe('1')
+      expect(claude.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1')
+      const codex = generateCodexConfig(grants, paths)
+      expect(codex.env.CODEX_HOME).toBe('/generated')
+      expect(codex.files['config.toml']).toContain('plugins = false')
+      expect(codex.files['config.toml']).toContain('[skills]\ninclude_instructions = false\n')
+    })
+})
+
+describe('an evaluation trial', () => {
+  test('a normal launch is unchanged by the trial option', () => {
+    // Every byte of each launch: arguments, environment and each generated file, on fixed paths and a fixed home.
+    const digest = (config: GeneratedAgentConfig) =>
+      createHash('sha256').update(JSON.stringify(config)).digest('hex').slice(0, 16)
+    const fixed = {
+      generatedDir: '/generated',
+      outputSchemaPath: '/output.schema.json',
+      outputSchema: {},
+      variables: {
+        WORKTREE: '/repo/worktree',
+        SCRATCH: '/run/scratch',
+        BUN_INSTALL_CACHE: '/cache',
+        GIT_COMMON_DIR: '/repo/.git'
+      }
+    }
+    const names = ['HOME', 'SSH_AUTH_SOCK', 'XDG_RUNTIME_DIR'] as const
+    const saved = names.map((name) => process.env[name])
+    process.env.HOME = '/no-such-home'
+    delete process.env.SSH_AUTH_SOCK
+    delete process.env.XDG_RUNTIME_DIR
+    try {
+      const found = LAUNCHED_SHAPES.map((contract) => {
+        const grants = resolveRoleGrants(contract)
+        const claude = generateClaudeSettings(grants, fixed)
+        const codex = generateCodexConfig(grants, fixed)
+        expect(generateClaudeSettings(grants, { ...fixed, trial: undefined })).toEqual(claude)
+        expect(generateCodexConfig(grants, { ...fixed, trial: undefined })).toEqual(codex)
+        return [contract.role, digest(claude), digest(codex)]
+      })
+      // Stored from the generators as they were before the trial option. A meant change of a normal launch updates it.
+      expect(found).toEqual(STORED_NORMAL_LAUNCHES)
+    } finally {
+      names.forEach((name, i) => {
+        if (saved[i] === undefined) delete process.env[name]
+        else process.env[name] = saved[i]
+      })
+    }
+  })
+
+  test('a trial keeps its build cache in its own scratch folder', () => {
+    const { variables, trial, paths } = trialTree()
+    for (const contract of LAUNCHED_SHAPES) {
+      const grants = resolveRoleGrants(contract)
+      const { env } = generateClaudeSettings(grants, { ...paths, trial })
+      if (contract.role === 'developer') expect(env.TURBO_CACHE_DIR).toBe(join(variables.SCRATCH, 'turbo-cache'))
+      else expect(env.TURBO_CACHE_DIR).toBeUndefined()
+    }
+  })
+
+  test('a trial launch only takes access away', () => {
+    const { base, variables, trial, paths } = trialTree()
+    for (const contract of LAUNCHED_SHAPES) {
+      const grants = resolveRoleGrants(contract)
+      const normal = generateClaudeSettings(grants, paths)
+      const closed = generateClaudeSettings(grants, { ...paths, trial })
+      const [before, after] = [settingsOf(normal), settingsOf(closed)]
+      for (const root of after.sandbox.filesystem.allowWrite)
+        expect(before.sandbox.filesystem.allowWrite).toContain(root)
+      expect(after.sandbox.filesystem.allowWrite).not.toContain(variables.BUN_INSTALL_CACHE)
+      expect(after.sandbox.filesystem.allowRead).not.toContain(variables.BUN_INSTALL_CACHE)
+      expect(after.sandbox.filesystem.allowRead).not.toContain(join(base, 'run'))
+      expect(after.sandbox.filesystem.denyRead).toEqual([base, ...before.sandbox.filesystem.denyRead])
+      expect(after.sandbox.failIfUnavailable).toBe(true)
+      expect(after.sandbox.network).toEqual({ allowedDomains: [], strictAllowlist: true })
+      const offered = claudeOffered(closed)
+      for (const tool of offered) expect(claudeOffered(normal)).toContain(tool)
+      for (const tool of ['WebFetch', 'WebSearch', 'Skill', 'LSP', 'Monitor', 'Agent']) {
+        expect(offered).not.toContain(tool)
+        expect(after.permissions.allow).not.toContain(tool)
+      }
+      const added = after.permissions.allow.filter((rule: string) => !before.permissions.allow.includes(rule))
+      expect(added).toEqual([])
+      for (const rule of before.permissions.deny) expect(after.permissions.deny).toContain(rule)
+      expect(after.permissions.allow).not.toContain('mcp__vinaya_dev_tools__fetch_documentation')
+    }
+    expect(() => startTrial({ agent: 'codex', platform: 'darwin', path: '/usr/bin' })).toThrow(/Claude Code only/)
+  })
+
+  test('a trial refuses to launch on folders an agent has moved', () => {
+    const { at, variables, trial, paths } = trialTree()
+    const grants = resolveRoleGrants(LAUNCHED_SHAPES[0] as RoleContract)
+    const launch = (changed: Record<string, string> = {}) =>
+      generateClaudeSettings(grants, { ...paths, trial, variables: { ...variables, ...changed } })
+    launch()
+    mkdirSync(at('other', '.git'), { recursive: true })
+    expect(() => launch({ GIT_DIR: at('other', '.git') })).toThrow(/is not a Git folder of/)
+    expect(() => launch({ GIT_DIR: at('other', '.git'), GIT_COMMON_DIR: at('other', '.git') })).toThrow(
+      /not the one the trial started with/
+    )
+    rmSync(variables.SCRATCH, { recursive: true })
+    symlinkSync(at('other'), variables.SCRATCH)
+    expect(() => launch()).toThrow(/is a link/)
+  })
+
+  test('the trial hook refuses a read outside the list', () => {
+    const { at, variables, trial, paths } = trialTree()
+    symlinkSync(at('outside'), at('worktree', 'link'))
+    symlinkSync(at('nowhere'), at('worktree', 'dangling'))
+    const launch = (contract: RoleContract) => {
+      const generatedDir = at('generated', contract.role)
+      const config = generateClaudeSettings(resolveRoleGrants(contract), { ...paths, generatedDir, trial })
+      mkdirSync(join(generatedDir, 'hooks'), { recursive: true })
+      writeFileSync(join(generatedDir, 'hooks', 'pre-tool-use.mjs'), generatedFile(config, 'hooks/pre-tool-use.mjs'))
+      const hook = settingsOf(config).hooks.PreToolUse[0]
+      expect(hook.matcher).toBe('*')
+      return (tool: string, input: unknown, cwd = variables.WORKTREE, raw?: string) =>
+        Bun.spawnSync(['sh', '-c', hook.hooks[0].command], {
+          stdin: Buffer.from(raw ?? JSON.stringify({ tool_name: tool, tool_input: input, cwd }))
+        })
+    }
+    const developer = launch(LAUNCHED_SHAPES[0] as RoleContract)
+    const refused = (result: ReturnType<typeof developer>) =>
+      result.stdout.toString().includes('"permissionDecision":"deny"')
+    const outside = at('outside')
+    const source = at('run', 'control', 'engine-source-x')
+    const attempts: Array<[string, unknown]> = [
+      ['Read', { file_path: join(outside, 'secret.txt') }],
+      ['Read', { file_path: join(variables.WORKTREE, 'link', 'secret.txt') }],
+      ['Read', { file_path: join(variables.WORKTREE, 'dangling') }],
+      ['Read', { file_path: '../outside/secret.txt' }],
+      ['Read', { file_path: '~/secret.txt' }],
+      ['Read', { file_path: ` ${join(outside, 'secret.txt')}` }],
+      ['Read', { file_path: join(source, 'a.ts') }],
+      ['Read', { file_path: `/.nofollow${join(outside, 'secret.txt')}` }],
+      ['Read', { file_path: `/${'./'.repeat(100_000)}${outside}/secret.txt` }],
+      ['Grep', { pattern: 'x', path: outside }],
+      ['Grep', { pattern: 'x', path: 'link' }],
+      ['Grep', { pattern: 'x', path: '/' }],
+      ['Glob', { pattern: '*', path: outside }],
+      ['Glob', { pattern: `${outside}/*` }],
+      ['Glob', { pattern: '../outside/*' }],
+      ['Glob', { pattern: '.{.}/outside/*' }],
+      ['Glob', { pattern: `{${outside},src}/*` }],
+      ['Glob', { pattern: 'link/*' }],
+      ['Skill', { skill: 'x' }],
+      ['LSP', {}],
+      ['Monitor', {}],
+      ['WebFetch', { url: 'https://example.com' }],
+      ['mcp__vinaya_dev_tools__fetch_documentation', { url: 'https://example.com' }]
+    ]
+    for (const [tool, input] of attempts)
+      expect(refused(developer(tool, input)), `${tool} ${JSON.stringify(input)}`).toBe(true)
+    // Another spelling of a refused folder, where the file system opens one.
+    const respelled = outside.replace('trials-', 'trial\u017f-')
+    if (existsSync(respelled)) {
+      expect(refused(developer('Read', { file_path: join(respelled, 'secret.txt') }))).toBe(true)
+      expect(refused(developer('Grep', { pattern: 'x', path: respelled }))).toBe(true)
+    }
+    const allowed: Array<[string, unknown]> = [
+      ['Read', { file_path: join(variables.WORKTREE, 'in.txt') }],
+      ['Grep', { pattern: 'x' }],
+      ['Glob', { pattern: '**/*.{ts,txt}' }],
+      ['Glob', { pattern: `${variables.WORKTREE}/*` }],
+      ['mcp__vinaya_dev_tools__publish_changes', { header: 'x' }],
+      ['StructuredOutput', {}]
+    ]
+    for (const [tool, input] of allowed) {
+      const result = developer(tool, input)
+      expect([result.exitCode, result.stdout.toString()], `${tool} ${JSON.stringify(input)}`).toEqual([0, ''])
+    }
+    // A listed folder swapped for a link, as a shell can do to its own scratch folder, opens nothing.
+    rmSync(variables.SCRATCH, { recursive: true })
+    symlinkSync(outside, variables.SCRATCH)
+    expect(refused(developer('Read', { file_path: join(outside, 'secret.txt') }))).toBe(true)
+    expect(refused(developer('Read', { file_path: join(variables.SCRATCH, 'secret.txt') }))).toBe(true)
+    expect(refused(developer('Grep', { pattern: 'x', path: outside }))).toBe(true)
+    // A reviewer reads its own round's copy and no other role's.
+    const copy = at('rounds', '1', 'reviewer-scratch')
+    const sibling = at('rounds', '1', 'security-scratch')
+    for (const dir of [copy, sibling]) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'brief.md'), 'x\n')
+    }
+    const reviewer = launch(LAUNCHED_SHAPES[1] as RoleContract)
+    expect(refused(reviewer('Read', { file_path: join(copy, 'brief.md') }, copy))).toBe(false)
+    expect(refused(reviewer('Grep', { pattern: 'x' }, copy))).toBe(false)
+    expect(refused(reviewer('Read', { file_path: join(sibling, 'brief.md') }, copy))).toBe(true)
+    expect(refused(reviewer('Grep', { pattern: 'x' }, sibling))).toBe(true)
+    expect(developer('Read', {}, variables.WORKTREE, 'not json').exitCode).toBe(2)
+  }, 60_000)
 })

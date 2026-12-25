@@ -12,7 +12,8 @@ import {
   rmSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { readOtlpDocument } from '@attalabs/vinaya-log-sdk/reader'
 import { connect, defaultRuntimeDir, type LogHandle, repoSegment } from '@attalabs/vinaya-log-sdk/writer'
 import { resolveOriginRepo } from '@harness/kernel/adapters/code-host/github/resolve-repo'
@@ -132,8 +133,13 @@ export function batchLogRecordExists(
 
 const SOURCE_INSTALL_TIMEOUT_MS = 180_000
 
-/** The checkout this process's code loads from. */
-const SOURCE_ROOT = resolve(import.meta.dir, '../../../../../..')
+const MODULE_FILE = fileURLToPath(import.meta.url)
+
+/**
+ * The checkout this process's code loads from, or undefined when it runs from a build: an installed package has no
+ * loop source, and no folder around it is read as one.
+ */
+const SOURCE_ROOT = MODULE_FILE.endsWith('.ts') ? resolve(dirname(MODULE_FILE), '../../../../../..') : undefined
 
 /** The environment key that carries the remote's URL to a replacement process, whose checkout has no `origin` remote. */
 export const BATCH_SOURCE_ORIGIN_ENV = 'VINAYA_BATCH_SOURCE_ORIGIN'
@@ -181,13 +187,25 @@ export function replacementCommand(
  * How a batch moves onto new loop source: the remote default branch's tip is read as the task driver reads it, and a
  * new tip is fetched into a private checkout, installed, and run as a batch process with the same inputs. That
  * process finds the existing batch record through `startBatch`, so it adopts the tasks already dispatched.
+ * With no checkout named, a process that runs from a build has no source.
  */
 export function defaultBatchSource(
   input: BatchRunInput,
+  record: Pick<BatchRecord, 'capacity' | 'model' | 'effort'>
+): BatchSourceDeps | undefined
+export function defaultBatchSource(
+  input: BatchRunInput,
   record: Pick<BatchRecord, 'capacity' | 'model' | 'effort'>,
-  root: string = SOURCE_ROOT,
+  root: string,
+  env?: NodeJS.ProcessEnv
+): BatchSourceDeps
+export function defaultBatchSource(
+  input: BatchRunInput,
+  record: Pick<BatchRecord, 'capacity' | 'model' | 'effort'>,
+  root: string | undefined = SOURCE_ROOT,
   env: NodeJS.ProcessEnv = process.env
-): BatchSourceDeps {
+): BatchSourceDeps | undefined {
+  if (root === undefined) return undefined
   const origin = () => batchSourceOrigin(root)
   // Read once, now: the process that waits for this one announces itself through the environment.
   const supervisor = takeSupervisor(env)

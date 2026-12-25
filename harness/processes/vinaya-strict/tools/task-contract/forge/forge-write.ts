@@ -140,6 +140,7 @@ import {
 } from '../blast-radius-domains'
 import { extractBoundaryFilePaths, parseRationaleFields } from '../brief-render'
 import { findTrancheSlug, trancheLabel } from './labels'
+import { labelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import { TITLE_PATTERN } from './list-tasks'
 import { isPrincipal } from '../waiver-label'
 import { parseRegistry } from '../parse-registry'
@@ -484,23 +485,21 @@ const TRANCHE_LABEL_COLOR = '1D76DB'
 /** Returning form of `ensureTrancheLabelExists`: the refusal findings, or `[]` when the label exists or was created. */
 export function ensureTrancheLabelExistsOutcome(slug: string): CheckError[] {
   const name = trancheLabel(slug)
-  let existing: Array<{ name: string }>
+  let exists: boolean
   try {
-    const out = execFileSync('gh', ['label', 'list', '--json', 'name', '--limit', '200'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    existing = JSON.parse(out) as Array<{ name: string }>
+    exists = labelExists('{owner}/{repo}', name, (args) =>
+      execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    )
   } catch (err) {
     return [
       makeCheckError(
         'forge-fetch',
-        `Could not list labels (\`gh label list\`) to check for '${name}': ${(err as Error).message}`,
+        `Could not read label '${name}' (\`gh api\`): ${(err as Error).message}`,
         'Check `gh auth status` and network, then retry.'
       )
     ]
   }
-  if (existing.some((l) => l.name === name)) return []
+  if (exists) return []
   try {
     execFileSync('gh', ['label', 'create', name, '--color', TRANCHE_LABEL_COLOR, '--description', `Tranche: ${slug}`], {
       encoding: 'utf8',
@@ -3983,8 +3982,7 @@ const realGhRunner: GhRunner = (args) =>
  * one-shot-CLI callers do want a hard refusal.
  */
 function ensureDeferredFindingsLabel(gh: GhRunner): void {
-  const existing = JSON.parse(gh(['label', 'list', '--json', 'name', '--limit', '200'])) as Array<{ name: string }>
-  if (existing.some((l) => l.name === DEFERRED_FINDINGS_LABEL)) return
+  if (labelExists('{owner}/{repo}', DEFERRED_FINDINGS_LABEL, gh)) return
   gh([
     'label',
     'create',

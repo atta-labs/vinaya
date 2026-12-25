@@ -182,11 +182,13 @@ function gatherDeadBranchFacts(repoFlag: string): DeadBranchFact[] {
   return facts
 }
 
-function listLabelNames(repoFlag: string): string[] {
-  const existing =
-    shSoftJson<Array<{ name: string }>>(['gh', 'label', 'list', '-R', repoFlag, '--json', 'name', '--limit', '200']) ??
-    []
-  return existing.map((l) => l.name)
+/** The label read's own runner: it throws, keeping `gh`'s error output, and a missing label prints nothing. */
+function readLabelGh(args: string[]): string {
+  return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: COMMAND_TIMEOUT_MS })
+}
+
+function reportLabelReadFailure(error: unknown): void {
+  process.stdout.write(`[vinaya audit] non-fatal: command failed — ${(error as Error).message.trim()}\n`)
 }
 
 function createLabel(repoFlag: string, name: string, description: string, color: string): void {
@@ -194,7 +196,11 @@ function createLabel(repoFlag: string, name: string, description: string, color:
 }
 
 function ensureLabelExists(repoFlag: string, name: string, description: string): void {
-  ensureLabelExistsShared(repoFlag, name, description, { listLabelNames, createLabel })
+  ensureLabelExistsShared(repoFlag, name, description, {
+    gh: readLabelGh,
+    createLabel,
+    onReadFailure: reportLabelReadFailure
+  })
 }
 
 function commentIdFromUrl(url: string): string | null {

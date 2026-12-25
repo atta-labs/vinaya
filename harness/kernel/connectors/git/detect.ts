@@ -15,6 +15,7 @@ import {
   resolveManagedBlockPath,
   stripBlockFromContent
 } from '../../gates/ops.js'
+import { labelExists } from '../../gates/ring2-audits/ensure-label.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -296,11 +297,9 @@ export function ghLabelGateway(repoRoot: string): LabelGateway {
   return {
     async exists(name: string): Promise<boolean> {
       try {
-        const { stdout } = await execFileAsync('gh', ['label', 'list', '--json', 'name'], { cwd: repoRoot })
-        const names: Array<{ name: string }> = JSON.parse(stdout)
-        return names.some((l) => l.name === name)
+        return await labelExists('{owner}/{repo}', name, (args) => execFileAsync('gh', args, { cwd: repoRoot }))
       } catch {
-        // If we cannot enumerate, treat as absent and let create fail loudly
+        // If we cannot read it, treat as absent and let create fail loudly
         // rather than silently skipping.
         return false
       }

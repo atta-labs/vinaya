@@ -57,6 +57,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -166,7 +167,12 @@ import {
   V2_DEFAULT_MAX_ROUNDS,
   type withFlowDefaultMaxRounds,
   withPolicyCeilings,
+  main,
   parseArgs,
+  bindTrialRun,
+  prepareTrialLaunch,
+  recordRunFlow,
+  trialIssueOf,
   parseResumeArgs,
   recordedCheckpointEffort,
   runEngine,
@@ -4402,5 +4408,127 @@ describe('the Developer refusal ledger stores each refusal reason', () => {
     expect(read.map((r) => r.id)).toEqual(['old', 'new'])
     expect(read[0]?.reason).toBeUndefined()
     expect(read[1]?.reason).toBe('bare-digits')
+  })
+})
+
+describe('an evaluation trial', () => {
+  const issue = { number: 7, title: 'A trial task', body: 'Do it.', labels: [{ name: 'x' }], state: 'OPEN' }
+  const withPrograms = () => {
+    const dir = fixtureDir('trial-programs-')
+    for (const name of ['bun', 'node']) writeFileSync(join(dir, name), 'x\n')
+    return dir
+  }
+
+  test('a trial run is refused before any agent starts', async () => {
+    const path = withPrograms()
+    const start = ['--task', '7', '--agent', 'claude', '--dry-run']
+    const on = { VINAYA_EVALUATION_TRIAL: '1', PATH: path }
+    await expect(main(['--task', '7', '--agent', 'codex'], { env: on, platform: 'darwin' })).rejects.toThrow(
+      /Claude Code only/
+    )
+    await expect(
+      main(start, { env: { VINAYA_EVALUATION_TRIAL: 'yes', PATH: path }, platform: 'darwin' })
+    ).rejects.toThrow(/takes only "1"/)
+    await expect(main(start, { env: on, platform: 'linux' })).rejects.toThrow(/cannot work out/)
+    await expect(main(start, { env: { VINAYA_EVALUATION_TRIAL: '1', PATH: '' }, platform: 'darwin' })).rejects.toThrow(
+      /no bun program/
+    )
+    expect(await main(start, { env: { PATH: path }, platform: 'linux' })).toBe(0)
+  })
+
+  test('a run stays what it started as, whatever the environment of a later start says', () => {
+    const runtimeDir = realpathSync(fixtureDir('trial-bound-'))
+    // A start that fails before the run records its flow leaves nothing: a normal start may follow.
+    bindTrialRun(runtimeDir, 7, true)
+    bindTrialRun(runtimeDir, 7, false)
+    bindTrialRun(runtimeDir, 7, true, true)
+    recordRunFlow(runtimeDir, 7, 'v2')
+    bindTrialRun(runtimeDir, 7, true)
+    expect(() => bindTrialRun(runtimeDir, 7, false)).toThrow(/started as an evaluation trial/)
+    bindTrialRun(runtimeDir, 8, false)
+    recordRunFlow(runtimeDir, 8, 'v2')
+    bindTrialRun(runtimeDir, 8, false)
+    expect(() => bindTrialRun(runtimeDir, 8, true)).toThrow(/started as a normal run/)
+  })
+
+  test("the trial's gh answers one Issue alone", () => {
+    const runtimeDir = realpathSync(fixtureDir('trial-runtime-'))
+    const path = withPrograms()
+    const node = Bun.which('node') as string
+    const trial = {
+      start: {
+        deniedRoots: { shell: ['/nowhere'], fileTools: ['/nowhere'] },
+        programs: { bun: join(path, 'bun'), node: realpathSync(node) },
+        path: '/usr/bin:/bin'
+      },
+      repository: 'owner/repo',
+      issue
+    }
+    const launch = prepareTrialLaunch(trial, runtimeDir, 7)
+    const gh = (...args: string[]) =>
+      Bun.spawnSync([join(launch.folder, 'bin', 'gh'), ...args], { env: { PATH: join(launch.folder, 'bin') } })
+    const answered = (...args: string[]) => {
+      const result = gh(...args)
+      expect([result.exitCode, result.stderr.toString()], args.join(' ')).toEqual([0, ''])
+      return result.stdout.toString()
+    }
+    expect(JSON.parse(answered('issue', 'view', '7', '--json', 'number,body,labels'))).toEqual({
+      number: 7,
+      body: 'Do it.',
+      labels: [{ name: 'x' }]
+    })
+    expect(answered('issue', 'view', '7', '-R', 'owner/repo', '--json', 'body', '--jq', '.body')).toBe('Do it.\n')
+    expect(answered('issue', 'view', '7')).toContain('Do it.')
+    for (const args of [
+      ['issue', 'view', '8', '--json', 'body'],
+      ['issue', 'view', '7', '--repo', 'other/repo'],
+      ['issue', 'view', '7', '--web'],
+      ['issue', 'view', '7', '--json', 'author'],
+      ['issue', 'view', '7', '--json', 'body', '--jq', 'env'],
+      ['issue', 'edit', '7', '--body', 'x'],
+      ['issue', 'comment', '7', '--body', 'x'],
+      ['issue', 'list'],
+      ['pr', 'view', '7'],
+      ['api', 'repos/owner/repo']
+    ]) {
+      const result = gh(...args)
+      expect([result.exitCode, result.stdout.toString()], args.join(' ')).toEqual([1, ''])
+    }
+    // The first copy stays: a later start of the same run reads it and asks the forge nothing.
+    expect(
+      trialIssueOf(runtimeDir, 7, 'owner/repo', () => {
+        throw new Error('read the forge again')
+      })
+    ).toEqual(issue)
+
+    // Every launched role, through the launchers the Engine itself builds.
+    const worktree = join(runtimeDir, 'worktree')
+    mkdirSync(worktree)
+    const generatedRoot = join(runtimeDir, 'generated')
+    const launchers = createRoleLaunchers({
+      vendor: 'claude-code',
+      generatedRoot,
+      variables: {
+        WORKTREE: worktree,
+        SCRATCH: join(runtimeDir, 'engine-runs', '7', 'scratch'),
+        GIT_COMMON_DIR: join(worktree, '.git')
+      },
+      trial: launch
+    })
+    for (const [role, launcher] of Object.entries(launchers)) {
+      const settings = JSON.parse(readFileSync(join(generatedRoot, role, 'role-settings.json'), 'utf8'))
+      expect(settings.sandbox.network.allowedDomains, role).toEqual([])
+      expect(settings.hooks.PreToolUse[0].matcher, role).toBe('*')
+      expect(launcher.env?.PATH, role).toStartWith(`${join(launch.folder, 'bin')}:`)
+      const args = launcher.buildArgs({} as never)
+      expect(args[args.indexOf('--tools') + 1], role).not.toMatch(/WebFetch|WebSearch|Skill|LSP|Monitor/)
+      expect(settings.permissions.allow, role).not.toContain('mcp__vinaya_dev_tools__fetch_documentation')
+    }
+    expect(() => createRoleLaunchers({ vendor: 'codex', generatedRoot, trial: launch })).toThrow(/Claude Code only/)
+    // A folder replaced after the launchers were built stops the next dispatch.
+    const scratch = join(runtimeDir, 'engine-runs', '7', 'scratch')
+    rmSync(scratch, { recursive: true })
+    symlinkSync(worktree, scratch)
+    expect(() => launchers.developer?.buildArgs({} as never)).toThrow(/is a link/)
   })
 })

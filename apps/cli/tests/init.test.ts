@@ -436,6 +436,20 @@ describe('vinaya init', () => {
     expect(out).toContain('nothing was written')
   })
 
+  it('a completed install says to commit it on a branch of its own, before branch protection; a dry run does not', async () => {
+    const dry = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    const out = await captureStdout(() => runInit(['--yes'], makeDeps()))
+    for (const text of [
+      'on a branch of its own',
+      'once the remote has a default branch, the installed hook refuses a commit on it',
+      'git switch -c chore/install-vinaya',
+      'Merge that branch before you turn branch protection on.'
+    ]) {
+      expect(out).toContain(text)
+      expect(dry).not.toContain(text)
+    }
+  })
+
   it('dry-run output byte-matches what install then writes (content artifacts)', async () => {
     await runInit(['--yes'], makeDeps())
     for (const op of buildInitOps({

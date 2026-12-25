@@ -222,6 +222,17 @@ export function plannerSeatMcpConfigFileBody(seat: PlannerSeatRegistration): str
 }
 
 /**
+ * What a Claude launch turns off that the empty `--setting-sources` value does not: saved memory notes,
+ * instruction files and the claude.ai account connectors. Set on the launched process and in the settings file,
+ * so a launch whose settings file could not be written still has them.
+ */
+const CLAUDE_NO_PERSONAL_SETUP_ENV = {
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+  ENABLE_CLAUDEAI_MCP_SERVERS: 'false'
+} as const
+
+/**
  * The Claude flags registering the Planner's tool server and nothing else:
  * `--strict-mcp-config` so no other MCP source loads, the server's tools
  * allowed, each withheld tool denied by its full `mcp__<server>__<tool>`
@@ -2324,6 +2335,7 @@ export function writeDispatchSettingsAt(
     const settings = {
       env: {
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
+        ...CLAUDE_NO_PERSONAL_SETUP_ENV,
         // O6 (issue-706): the SAME constant as the maximum, from the SAME
         // object literal, so the two can never drift apart. Without a
         // default equal to the ceiling, a command that names no timeout of
@@ -3858,6 +3870,9 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
       '--verbose',
       '--output-format',
       'stream-json',
+      // No setting source: nothing of the person's or the branch's settings, hooks or plugins is loaded.
+      '--setting-sources',
+      '',
       ...(model ? ['--model', model] : []),
       ...(effort ? ['--effort', effort] : [])
     ],
@@ -3868,6 +3883,8 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
       '--verbose',
       '--output-format',
       'stream-json',
+      '--setting-sources',
+      '',
       ...(model ? ['--model', model] : []),
       ...(effort ? ['--effort', effort] : [])
     ],
@@ -5489,6 +5506,7 @@ export async function dispatchRole(
       // worker allowlist. Disable it for every child so governed `gh` effects
       // do not fail after their intended forge request has completed.
       GH_TELEMETRY: '0',
+      ...(agent === 'claude' ? CLAUDE_NO_PERSONAL_SETUP_ENV : {}),
       // This process — the one that launched this role, and so the role's own
       // driver: the `vinaya task run` / `dev-review-loop` process whose own
       // loop-log header already names this same `process.pid` (`loop-log.ts`'s
