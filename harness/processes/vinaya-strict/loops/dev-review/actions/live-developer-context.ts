@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { taskControlDir } from '@harness/kernel/isolation/worker-boundary.js'
 import {
@@ -119,6 +119,8 @@ export type LivePublicationScope = {
   runtimeRoot: string
   loopLogPath: string
   state: LivePublicationState
+  /** The agent that runs the Developer's turns; the merge before a turn reads its configuration paths. */
+  agent?: AgentVendor
 }
 
 /** A task's generated-output evidence file, directly under the runtime root. */
@@ -659,6 +661,33 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             'Remove the credential-shaped value from the commit header.'
           )
         }
+      }
+      // While a merge is open, a file it put in conflict must hold no conflict marker: checked before anything is
+      // staged, since staging a file ends git's own record that it was in conflict.
+      if (mergeInProgress(worktree)) {
+        const refuseMarkers = (output: string) => ({
+          ok: false as const,
+          error: devToolError(
+            'policy_refusal',
+            'same_attempt',
+            'not_started',
+            'conflict-markers',
+            output,
+            'Resolve each named file, removing every conflict marker, then call publish_changes again.'
+          )
+        })
+        let marked: string[]
+        try {
+          marked = openMergeFilesWithMarkers(worktree)
+        } catch (err) {
+          return refuseMarkers(
+            `the files of the open merge could not be checked for conflict markers: ${err instanceof Error ? err.message : String(err)}`
+          )
+        }
+        if (marked.length > 0)
+          return refuseMarkers(
+            `the open merge still holds git's conflict markers in ${marked.map((path) => `\`${path}\``).join(', ')}; nothing was committed or pushed`
+          )
       }
       const remoteHeadBefore = safeRemoteHead()
       const engine = params.enginePublication
@@ -1258,7 +1287,8 @@ export async function resolvePublicationBase(
  * unreadable tip, a missing worktree or a dirty one change nothing; a clean
  * merge is logged with the old and new head; a conflict is aborted by the merge
  * step, leaving the branch as it was, and its files come back for the turn's
- * prompt. Never throws, rebases, resets or pushes.
+ * prompt. A conflict the Developer's sandbox cannot start is left open by the
+ * merge step instead. Never throws, rebases, resets or pushes.
  */
 export function mergeMovedDefaultBranch(scope: LivePublicationScope): { conflictFiles: string[] | null } {
   return { conflictFiles: mergeMovedDefaultBranchReport(scope).conflictFiles }
@@ -1286,22 +1316,38 @@ function mergeChangedDependencyInputs(worktree: string, oldHead: string, head: s
   }
 }
 
-/**
- * `mergeMovedDefaultBranch` with what the Engine runner also needs: whether the merge it made changed a dependency
- * input of the worktree. `dependencyInputsChanged` is false when nothing merged. Never throws.
- */
-export function mergeMovedDefaultBranchReport(scope: LivePublicationScope): {
+/** What the merge before a Developer turn left for the runner. */
+export type DefaultBranchMergeReport = {
+  /** The files of a conflicting merge that was aborted: the Developer is told to merge. */
   conflictFiles: string[] | null
+  /** Whether a merge made or started now changed a dependency input of the worktree. */
   dependencyInputsChanged: boolean
-} {
-  const { d, repo, worktree, branch, loopLogPath } = scope
-  const none = { conflictFiles: null, dependencyInputsChanged: false }
+  /** A merge left open for the Developer, with the files still in conflict. */
+  openMerge: { files: string[] } | null
+  /** The files in conflict that lie in the agent's own configuration paths: no Developer turn may start. */
+  unwritableFiles: string[] | null
+}
+
+/**
+ * `mergeMovedDefaultBranch` with what the Engine runner also needs: whether the merge it made or started changed a
+ * dependency input of the worktree, a merge left open, and the conflicting files the Developer may not write. Never
+ * throws.
+ */
+export function mergeMovedDefaultBranchReport(scope: LivePublicationScope): DefaultBranchMergeReport {
+  const { d, repo, worktree, branch, loopLogPath, agent } = scope
+  const none: DefaultBranchMergeReport = {
+    conflictFiles: null,
+    dependencyInputsChanged: false,
+    openMerge: null,
+    unwritableFiles: null
+  }
   try {
     if (!existsSync(worktree)) return none
     const remoteUrl = repo ? `https://github.com/${repo.owner}/${repo.repo}.git` : null
-    const tip = d.readDefaultBranchTip(remoteUrl)
+    // An open merge is found again even when the default branch cannot be read now.
+    const tip = d.readDefaultBranchTip(remoteUrl) ?? (mergeInProgress(worktree) ? 'MERGE_HEAD' : null)
     if (tip === null) return none
-    const merge = d.mergeDefaultTip(worktree, tip, remoteUrl)
+    const merge = d.mergeDefaultTip(worktree, tip, remoteUrl, agent)
     if (merge.ok) {
       if (!merge.merged) return none
       appendDriverLine(
@@ -1309,9 +1355,28 @@ export function mergeMovedDefaultBranchReport(scope: LivePublicationScope): {
         `Merged the default branch ${tip} into ${branch} before the Developer turn (${merge.oldHead} → ${merge.head})`,
         'done'
       )
+      return { ...none, dependencyInputsChanged: mergeChangedDependencyInputs(worktree, merge.oldHead, merge.head) }
+    }
+    if (merge.unwritableFiles) {
+      appendDriverLine(
+        loopLogPath,
+        `Merging the default branch into ${branch} conflicts in ${merge.unwritableFiles.join(', ')}, which the Developer's sandbox may not write; no Developer turn starts`,
+        'done'
+      )
+      return { ...none, unwritableFiles: merge.unwritableFiles }
+    }
+    if (merge.openMerge) {
+      const { oldHead, mergedTip, started } = merge.openMerge
+      appendDriverLine(
+        loopLogPath,
+        `${started ? 'Started' : 'Found'} an open merge of ${mergedTip} into ${branch}; files still in conflict: ${merge.conflictFiles.join(', ') || 'none'}`,
+        'done'
+      )
       return {
-        conflictFiles: null,
-        dependencyInputsChanged: mergeChangedDependencyInputs(worktree, merge.oldHead, merge.head)
+        ...none,
+        openMerge: { files: merge.conflictFiles },
+        // An open merge moves no head, so the merged tip is what the head is compared with, once: at its start.
+        dependencyInputsChanged: started && mergeChangedDependencyInputs(worktree, oldHead, mergedTip)
       }
     }
     if (merge.conflictFiles.length === 0) {
@@ -1323,7 +1388,7 @@ export function mergeMovedDefaultBranchReport(scope: LivePublicationScope): {
       `Merging the default branch ${tip} into ${branch} conflicts in ${merge.conflictFiles.join(', ')}; the merge was aborted and the Developer is sent the files`,
       'done'
     )
-    return { conflictFiles: merge.conflictFiles, dependencyInputsChanged: false }
+    return { ...none, conflictFiles: merge.conflictFiles }
   } catch {
     return none
   }
@@ -1338,9 +1403,14 @@ export function owedDependencyInstallPath(runtimeRoot: string, task: number): st
  * Installs the worktree's dependencies when a merge changed a dependency input, or when an install owed by an
  * earlier such merge never returned. The owed install is recorded before the install runs and cleared only after it
  * returns, so a failed install throws to the caller and stays owed for the resumed run, whose merge finds the tip
- * already an ancestor and reports nothing merged.
+ * already an ancestor and reports nothing merged. While a dependency input is
+ * still in conflict (`conflictFiles`) the install is recorded as owed and not run.
  */
-export function installDependenciesOwedAfterMerge(scope: LivePublicationScope, dependencyInputsChanged: boolean): void {
+export function installDependenciesOwedAfterMerge(
+  scope: LivePublicationScope,
+  dependencyInputsChanged: boolean,
+  conflictFiles: readonly string[] = []
+): void {
   const { d, worktree, branch, loopLogPath, runtimeRoot, task } = scope
   const owedPath = owedDependencyInstallPath(runtimeRoot, task)
   if (dependencyInputsChanged) {
@@ -1348,6 +1418,7 @@ export function installDependenciesOwedAfterMerge(scope: LivePublicationScope, d
     writeFileSync(owedPath, `${branch}\n`)
   }
   if (!existsSync(owedPath) || !existsSync(worktree)) return
+  if (conflictFiles.some((path) => DEPENDENCY_INPUT_NAMES.has(basename(path)))) return
   d.installWorktreeDependencies(worktree)
   rmSync(owedPath, { force: true })
   appendDriverLine(loopLogPath, `Installed the dependencies of ${worktree} again before the Developer turn`, 'done')
@@ -1772,4 +1843,94 @@ export function mergeInProgress(worktree: string): boolean {
   } catch {
     return false
   }
+}
+
+const gitRead = (worktree: string, args: readonly string[]): string =>
+  execFileSync('git', ['-C', worktree, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    maxBuffer: 64 * 1024 * 1024
+  })
+
+/** One whole line git writes around a conflict; text that only quotes a marker inside a longer line is none. */
+const CONFLICT_MARKER_LINE = /^(?:(?:<{7}|\|{7}|>{7})(?: .*)?|={7})\r?$/
+
+function markerLineCounts(text: string): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const line of text.split('\n'))
+    if (CONFLICT_MARKER_LINE.test(line)) counts.set(line, (counts.get(line) ?? 0) + 1)
+  return counts
+}
+
+/** The text of `path` at `revision`, empty when it has no such file. */
+function blobText(worktree: string, revision: string, path: string): string {
+  try {
+    return gitRead(worktree, ['cat-file', 'blob', `${revision}:${path}`])
+  } catch {
+    return ''
+  }
+}
+
+/** Whether `text` holds a marker line more often than either side of the open merge does, so a quoted one counts for nothing. */
+function holdsConflictMarkers(worktree: string, path: string, text: string): boolean {
+  const found = markerLineCounts(text)
+  if (found.size === 0) return false
+  const ours = markerLineCounts(blobText(worktree, 'HEAD', path))
+  const theirs = markerLineCounts(blobText(worktree, 'MERGE_HEAD', path))
+  return [...found].some(([line, count]) => count > Math.max(ours.get(line) ?? 0, theirs.get(line) ?? 0))
+}
+
+function worktreeFileHoldsMarkers(worktree: string, path: string): boolean {
+  const file = join(worktree, path)
+  let text: string
+  try {
+    if (!lstatSync(file).isFile()) return false
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    // A file the resolution removed holds nothing; any other failure is the caller's to refuse.
+    if ((err as { code?: string }).code === 'ENOENT') return false
+    throw err
+  }
+  return holdsConflictMarkers(worktree, path, text)
+}
+
+/**
+ * The files the open merge put in conflict, computed again from the head and the merged commit with git's own merge
+ * without a worktree — a staged file no longer counts as unmerged — and the tree that merge wrote. Throws when git
+ * cannot compute it.
+ */
+function recomputedMergeConflicts(worktree: string): { tree: string; files: string[] } {
+  const result = spawnSync(
+    'git',
+    ['-C', worktree, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', 'HEAD', 'MERGE_HEAD'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }
+  )
+  const [tree, ...files] = (result.stdout ?? '').split('\0').filter(Boolean)
+  if ((result.status !== 0 && result.status !== 1) || tree === undefined)
+    throw new Error(
+      `git merge-tree failed: ${firstErrorLine(result.stderr ?? '', `exit ${result.status ?? 'unknown'}`)}`
+    )
+  return { tree, files: [...new Set(files)] }
+}
+
+/** The files of the open merge that still hold git's conflict markers, staged or not. Throws when it cannot tell. */
+export function openMergeFilesWithMarkers(worktree: string): string[] {
+  return recomputedMergeConflicts(worktree).files.filter((path) => worktreeFileHoldsMarkers(worktree, path))
+}
+
+/**
+ * The files of the open merge still in conflict: each one that still holds markers, and each one git still counts as
+ * unmerged and had no marker to remove (a deleted or binary side). Throws when it cannot tell.
+ */
+export function openMergeFilesInConflict(worktree: string): string[] {
+  const { tree, files } = recomputedMergeConflicts(worktree)
+  const unmergedList = gitRead(worktree, ['diff', '--name-only', '-z', '--diff-filter=U'])
+  const unmerged = new Set(unmergedList.split('\0').filter(Boolean))
+  return [...new Set([...files, ...unmerged])]
+    .filter(
+      (path) =>
+        worktreeFileHoldsMarkers(worktree, path) ||
+        (unmerged.has(path) && !holdsConflictMarkers(worktree, path, blobText(worktree, tree, path)))
+    )
+    .sort()
 }

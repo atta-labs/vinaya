@@ -1861,7 +1861,7 @@ export interface EngineRunOptions {
   /** The Developer's prompt facts, read each time its step starts; absent leaves the prompt as the Flow renders it. */
   developerFacts?: () => Promise<DeveloperPromptFacts>
   /** Told when the Developer step starts, so the live context records the head and base that turn publishes against. */
-  beginDeveloperTurn?: () => Promise<void | { conflictFiles: string[] | null }>
+  beginDeveloperTurn?: () => Promise<void | DeveloperTurnStart>
   /** Called when a newer ruling resumes the halted run, so the next Developer turn carries the rulings' text. */
   onRulingResume?: () => void
   /** Reads the kind of the ruling that resumed the run, for the Log; the real pause, resolution and forge reads unless a test supplies its own. */
@@ -2683,6 +2683,15 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       })
       return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
     }
+    // A conflict the Developer's sandbox may not write, found as the Developer step starts: that step starts no agent,
+    // and the leg pauses for a ruling rather than failing into a pause that retries by itself.
+    let unwritableFiles: string[] | null = null
+    const unwritableConflictPause = (files: readonly string[]): LegOutcome => {
+      const detail = unwritableConflictDetail(files, options.taskInput?.branch ?? '', args.agent)
+      narrate(detail)
+      handoff.pause({ reason: 'escalation', detail })
+      return { reason: 'paused', haltReason: handoffHaltReason('escalation') }
+    }
     // Each role launch's tokens: recorded for the verdict's Tokens line, and written to the Log as the standalone does.
     const onLaunchUsage = (launch: LaunchUsage): void => {
       options.taskInput?.recordUsage?.(launch.role, launch.reading.usage)
@@ -2854,6 +2863,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       halts.close(haltClock())
       pausedFor = undefined
       usageLimit = null
+      unwritableFiles = null
       if (refusedFile !== null) {
         refuseCheckpoint(refusedFile)
         translator.endLeg(legOutcome as LegOutcome)
@@ -3103,6 +3113,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                     // Each Developer turn records the head it starts from and its launch, as the standalone loop does
                     // at each dispatch. `develop` is an agent step, so the action wrapper below never sees it.
                     const begun = await options.beginDeveloperTurn?.()
+                    if (begun?.unwritableFiles) {
+                      unwritableFiles = begun.unwritableFiles
+                      throw new Error('the merge conflicts in files the Developer may not write')
+                    }
                     const facts = await developerFacts()
                     // Prompt preparation refreshes the manifest on every turn, including after a checkpoint resume.
                     // Use it for both the launch schema and validation, even when the brief changed during the pause.
@@ -3114,7 +3128,12 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                     }
                     // A conflict turn already leads with its recorded conflict: the pre-turn merge adds no second one.
                     return withDefaultMergeConflict(
-                      developerPrompt(rendered, facts, results, context),
+                      developerPrompt(
+                        rendered,
+                        { ...facts, openMergeFiles: begun?.openMergeFiles ?? null },
+                        results,
+                        context
+                      ),
                       developerTurnKind(results) === 'conflict' ? null : (begun?.conflictFiles ?? null)
                     )
                   },
@@ -3187,7 +3206,11 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         legOutcome = outcome as unknown as LegOutcome
         // The read is the closure's write, which the compiler's flow analysis does not follow.
         const limited = usageLimit as UsageLimit | null
-        if (limited !== null) {
+        const unwritable = unwritableFiles as string[] | null
+        if (unwritable !== null) {
+          error = undefined
+          legOutcome = { ...legOutcome, ...unwritableConflictPause(unwritable) }
+        } else if (limited !== null) {
           error = undefined
           legOutcome = { ...legOutcome, ...usageLimitPause(limited) }
         } else if (outcome.reason === 'failed') {
@@ -3657,6 +3680,21 @@ export function readResumeRulingKind(
   }
 }
 
+/** What the start of a Developer turn found when it merged the default branch. */
+export type DeveloperTurnStart = {
+  /** The files of a conflicting merge that was aborted. */
+  conflictFiles: string[] | null
+  /** The files still in conflict in a merge left open for the Developer; an empty list when none is left. */
+  openMergeFiles?: string[]
+  /** Conflicting files the Developer's sandbox may not write: no agent starts, and the run pauses for the Principal. */
+  unwritableFiles?: string[]
+}
+
+/** The pause detail of a conflict inside the running agent's own configuration paths. */
+export function unwritableConflictDetail(files: readonly string[], branch: string, agent: string): string {
+  return `Merging the default branch into \`${branch}\` conflicts in ${files.map((file) => `\`${file}\``).join(', ')}, inside the ${agent} agent's own configuration paths. The Developer's sandbox may not write ${files.length === 1 ? 'that file' : 'those files'}, so the Developer cannot resolve the conflict and no turn was started. A person has to merge the default branch in the task's worktree, resolve the conflict, and commit there; then resume the run, and the next turn finds nothing to merge.`
+}
+
 /**
  * The Developer's live dev-tool context for this Engine run: the module the standalone loop builds its own
  * from, bound to this run's task, worktree and publication state. `beginTurn` records the head and base a
@@ -3686,7 +3724,7 @@ export function engineLiveDevToolsContext(input: {
   generatedOutputs?: GeneratedOutputControl
 }): {
   context: DevToolContext
-  beginTurn: () => Promise<{ conflictFiles: string[] | null }>
+  beginTurn: () => Promise<DeveloperTurnStart>
   /** Closes this turn's launch record, completed, with the Developer's vendor session bound. */
   completeTurn: (resumeId: string | null) => void
   state: LivePublicationState
@@ -3706,7 +3744,8 @@ export function engineLiveDevToolsContext(input: {
     worktree: input.worktreePath,
     runtimeRoot: input.runtimeDir,
     loopLogPath: loopLogPathFor(null, input.task, input.runtimeDir),
-    state
+    state,
+    agent: input.agent
   }
   let attribution: TurnWriteAttribution
   const generatedOutputs =
@@ -3786,7 +3825,7 @@ export function engineLiveDevToolsContext(input: {
     })
     launchRunId = null
   }
-  const beginTurn = async (): Promise<{ conflictFiles: string[] | null }> => {
+  const beginTurn = async (): Promise<DeveloperTurnStart> => {
     // The Broker authenticates this turn's pushes against a Developer launch record; the Engine's executor
     // spawns the agent itself, so the runner writes that record here.
     launchRunId = (input.recordLaunch ?? recordRunnerDeveloperLaunch)({
@@ -3798,18 +3837,27 @@ export function engineLiveDevToolsContext(input: {
     const head = input.enginePublication ? deps.readWorktreeHead(input.worktreePath) : null
     if (head !== null) await settlePublication(head)
     // The default branch is merged in before the head is read, so the base check sees the merge as the turn's
-    // starting point; a conflicting merge is aborted and its files lead the turn's prompt.
+    // starting point; a conflicting merge is aborted and its files lead the turn's prompt, except one the
+    // Developer's sandbox cannot start, which stays open.
     const merge = mergeMovedDefaultBranchReport(scope)
+    // No agent starts on a conflict it may not write: the launch record is closed and the runner pauses.
+    if (merge.unwritableFiles) {
+      completeTurn(null)
+      return { conflictFiles: null, unwritableFiles: merge.unwritableFiles }
+    }
     // A merge that changed a dependency input leaves the install stale, and an install that failed stays owed to
     // the resumed run. A failure throws here, before any agent starts, and pauses the leg for the infrastructure.
     // The owed record is written in the control directory before the turn's write attribution begins.
-    installDependenciesOwedAfterMerge(scope, merge.dependencyInputsChanged)
+    installDependenciesOwedAfterMerge(scope, merge.dependencyInputsChanged, merge.openMerge?.files)
     turn = buildTurnContext()
     state.turnPreHead = deps.readWorktreeHead(input.worktreePath)
     state.turnPublicationRefusal = null
     state.turnPublicationAttempted = false
     await resolvePublicationBase(scope, state.turnPreHead)
-    return { conflictFiles: merge.conflictFiles }
+    return {
+      conflictFiles: merge.conflictFiles,
+      ...(merge.openMerge ? { openMergeFiles: merge.openMerge.files } : {})
+    }
   }
   // Every Developer tool call the driver serves starts from an empty git read memo and reads around it: the agent
   // commits in the worktree beside it.

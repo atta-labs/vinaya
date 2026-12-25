@@ -105,7 +105,12 @@ export type EngineDeveloperOperations = {
   /** Rebases the worktree's own commits onto `tip`; a conflict is aborted. */
   rebaseOntoDefaultTip: (worktreePath: string, tip: string, remoteUrl: string | null) => RebaseOntoTipResult
   /** Merges the default branch's `tip` into the worktree's branch; a conflict is aborted. */
-  mergeDefaultTip: (worktreePath: string, tip: string, remoteUrl: string | null) => MergeDefaultTipResult
+  mergeDefaultTip: (
+    worktreePath: string,
+    tip: string,
+    remoteUrl: string | null,
+    agent?: string
+  ) => MergeDefaultTipResult
   /** Installs the worktree's own dependencies; a worktree with no `bun.lock` is a no-op, and a failure throws. */
   installWorktreeDependencies: (worktreePath: string) => void
   /** Pushes the task branch through the Broker's governed `branch-push` operation. */
