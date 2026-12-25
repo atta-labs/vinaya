@@ -61,9 +61,14 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createRunControl, type SpawnedProcessLike, type StepNodeResult } from '@attalabs/vinaya-engine'
-import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import {
+  acquireOwnership,
+  consumeResolutionOnce,
+  defaultControlStoreDeps
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { CHECKPOINT_FILES, liveSwitchDeps, switchTask } from '../loops/dev-review/run-control/task-switch'
 import { failedCheckLogsOnHead } from '../loops/dev-review/driver/developer-defaults'
 import { gitObjectReader, prepareSources } from '@harness/kernel/tools/source-provider'
 import {
@@ -134,7 +139,9 @@ import {
   readEscalationRecord,
   readResolutionRecord,
   renderPauseComment,
+  StaleEscalationError,
   resolveEscalation,
+  clearDriverLock,
   writeDriverLock,
   writeEscalationRecord,
   writePauseState
@@ -1573,6 +1580,83 @@ describe('a replacement child returns to the pause its predecessor held', () => 
     expect(spawns(run.calls)).toEqual([])
     expect(readPauseState(first.runtimeDir, 7)?.escalationId).toBe('esc-held')
   })
+
+  for (const agent of ['claude', 'codex'] as const)
+    for (const checkpoint of ['with', 'without'] as const)
+      test(`a task switched after a cancel starts a Developer turn on ${agent}, ${checkpoint} a checkpoint left`, async () => {
+        const first = await heldWorld(agent === 'claude' ? 'codex' : 'claude')
+        const root = first.runtimeDir
+        const store = defaultControlStoreDeps(() => dirname(dirname(dirname(pauseStatePath(root, 7)))))
+        const owned = acquireOwnership(store, 7, 'cancel')
+        if (!owned.acquired) throw new Error('no control-store epoch')
+        consumeResolutionOnce(store, 7, owned.epoch, {
+          escalationId: 'esc-held',
+          decision: 'cancel',
+          authenticatedBy: 'operator',
+          authenticatedFrom: 'cancel',
+          consumedAt: new Date().toISOString()
+        })
+        const database = checkpointPath(runDirectory(root, 7))
+        expect(existsSync(database)).toBe(true)
+        if (checkpoint === 'without')
+          for (const name of CHECKPOINT_FILES) rmSync(join(runDirectory(root, 7), name), { force: true })
+
+        // The cancelled run has ended and holds no lock; in this process the lock would name the test itself.
+        clearDriverLock(root, 7)
+        const switched = await switchTask(
+          { task: 7, agent },
+          { ...liveSwitchDeps(root, () => false), startBackground: async () => 'acknowledged' }
+        )
+        expect(switched.kind).toBe('switched')
+        expect(existsSync(pauseStatePath(root, 7))).toBe(false)
+
+        const run = replacement(root, agent, {
+          deps: { ...liveResumeDeps, readResolution: (task, id) => readResolutionRecord(task, id, store) },
+          pollMs: 1,
+          now: () => 0,
+          sleep: async () => {}
+        })
+        expect((await runEngine(run.options)).exitCode).toBe(0)
+        // Read from the run's own step events: a spawn's label is derived from arguments only one agent takes.
+        expect(run.observed).toContainEqual(expect.objectContaining({ type: 'node:start', nodeId: 'develop' }))
+        expect(spawns(run.calls).length).toBeGreaterThan(0)
+      })
+
+  for (const agent of ['claude', 'codex'] as const)
+    test(`a run that goes on past a pause with no escalation record marks it, and unmarks it while it waits on ${agent}`, async () => {
+      const first = await heldWorld(agent)
+      const recorded = readPauseState(first.runtimeDir, 7)!
+      writePauseState(first.runtimeDir, {
+        ...recorded,
+        reason: 'infrastructure',
+        escalationId: undefined,
+        continuedAt: '2026-01-01T00:00:00.000Z'
+      })
+      const whileWaiting: (string | undefined)[] = []
+      const atTurn: (string | undefined)[] = []
+      const run = replacement(first.runtimeDir, agent, {
+        deps: {
+          ...liveResumeDeps,
+          infrastructureRetries: () => 0,
+          readResolution: () => null,
+          resolveEscalation: (task, escalationId) => {
+            throw new StaleEscalationError(task, escalationId, 'no escalation record was ever written for it')
+          },
+          fetchPrState: () => 'OPEN'
+        },
+        pollMs: 1,
+        now: () => 0,
+        sleep: async () => void whileWaiting.push(readPauseState(first.runtimeDir, 7)?.continuedAt)
+      })
+      const spawn = run.options.spawnFn!
+      run.options.spawnFn = (...args) => {
+        atTurn.push(readPauseState(first.runtimeDir, 7)?.continuedAt)
+        return spawn(...args)
+      }
+      expect((await runEngine(run.options)).exitCode).toBe(0)
+      expect(whileWaiting).toEqual([undefined])
+      expect(atTurn[0]).toBeString()
+    })
 
   for (const agent of ['claude', 'codex'] as const)
     test(`a run whose version reads failed at the pause writes the record when the host answers, and continues on the ruling on ${agent}`, async () => {
