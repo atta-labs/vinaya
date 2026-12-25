@@ -1525,3 +1525,70 @@ describe('surface-scope — diagnostics are check-contract findings, so a passin
     }
   })
 })
+
+describe('surface-scope check-bin — installed dependencies are looked for only beside a default-branch verifier', () => {
+  const GENERATOR_MODULE = 'harness/processes/vinaya-strict/tools/task-contract/generated-output.ts'
+
+  /** The check built as it ships and started on Node; returns every `node_modules` path it asked about. */
+  async function searched(verifierOnDefault: boolean): Promise<string[]> {
+    const fixture = issueBranchFixture(['apps/cli/src/foo.ts'], '## Surface\n\nin: apps/cli/src\nout: packages\n')
+    const scratch = mkdtempSync(join(tmpdir(), 'vinaya-surface-scope-built-'))
+    try {
+      if (verifierOnDefault) {
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: fixture.root })
+        git('checkout', '-q', 'main')
+        mkdirSync(dirname(join(fixture.root, GENERATOR_MODULE)), { recursive: true })
+        writeFileSync(join(fixture.root, GENERATOR_MODULE), 'export {}\n')
+        git('add', '-A')
+        git('commit', '-q', '-m', 'Chore: add a verifier')
+        git('checkout', '-q', 'task/issue-541')
+      }
+      const build = await Bun.build({ entrypoints: [BIN_PATH], outdir: scratch, target: 'node', format: 'esm' })
+      expect(build.success).toBe(true)
+      const log = join(scratch, 'searched.log')
+      const probe = join(scratch, 'probe.mjs')
+      writeFileSync(log, '')
+      writeFileSync(
+        probe,
+        [
+          "import fs from 'node:fs'",
+          "import { syncBuiltinESMExports } from 'node:module'",
+          'const real = fs.existsSync',
+          'fs.existsSync = (path) => {',
+          `  if (String(path).endsWith('node_modules')) fs.appendFileSync(${JSON.stringify(log)}, String(path) + '\\n')`,
+          '  return real(path)',
+          '}',
+          'syncBuiltinESMExports()',
+          ''
+        ].join('\n')
+      )
+      const run = Bun.spawnSync(['node', '--import', probe, join(scratch, 'check-surface-scope.js')], {
+        cwd: fixture.root,
+        env: {
+          ...process.env,
+          PATH: `${fixture.binDir}:${process.env.PATH}`,
+          BRANCH: 'task/issue-541',
+          BASE_SHA: 'main',
+          VINAYA_REPO: '',
+          PR_BODY: '',
+          PR_BODY_FILE: ''
+        }
+      })
+      const stderr = run.stderr.toString()
+      expect({ exitCode: run.exitCode, stderr: run.exitCode === 0 ? '' : stderr }).toEqual({ exitCode: 0, stderr: '' })
+      return readFileSync(log, 'utf8').split('\n').filter(Boolean)
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+      rmSync(fixture.root, { recursive: true, force: true })
+      rmSync(fixture.binDir, { recursive: true, force: true })
+    }
+  }
+
+  it('makes no search when the default branch holds no verifier', async () => {
+    expect(await searched(false)).toEqual([])
+  }, 60_000)
+
+  it('searches once it has found the verifier', async () => {
+    expect(await searched(true)).toHaveLength(1)
+  }, 60_000)
+})
