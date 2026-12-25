@@ -73,7 +73,8 @@ import {
   type RunOutcome,
   type SpawnedProcessLike,
   type SpawnFn,
-  type StepNodeResult
+  type StepNodeResult,
+  type RunIdentity
 } from '@attalabs/vinaya-engine'
 import { sessionIdOf } from '@harness/kernel/adapters/agents/structured-result'
 import { loadProcess, type LoadedProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
@@ -136,6 +137,7 @@ import {
   fetchFailingCheckRuns,
   fetchMergeableState,
   fetchPrState,
+  type PrOpenState,
   fetchSettledCiConclusion,
   MAX_AUTOMATIC_CONFLICT_REENTRIES,
   readWorktreeHead,
@@ -230,6 +232,8 @@ import {
   currentRunGeneration,
   ENGINE_REPLACE_EXIT,
   ENGINE_STARTUP_RATE_LIMIT_EXIT,
+  readEnginePublishedWatch,
+  writeEnginePublishedWatch,
   type EngineContinuation,
   type EngineReentry,
   liveResumeDeps,
@@ -282,6 +286,7 @@ import {
   escalationIdFor,
   escalationPrOf,
   isDriverPidAlive,
+  isHostRepairPause,
   readDriverLock,
   readResolutionRecord,
   answersPause,
@@ -1945,6 +1950,8 @@ export interface EngineLifecycleOptions {
   handleSignals?: boolean
   /** After a halt that left a pause, waits for a newer ruling or a cancel and continues the run on a ruling; absent ends the runner at the halt. */
   watch?: RulingWatch
+  /** Set on a run a supervisor started, with a source checkout or without: what its start told it. */
+  supervised?: SupervisedChildStart
   /** Source and lock supplied by the self-hosted v2 supervisor. */
   source?: {
     token: string
@@ -2857,6 +2864,26 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     // A supervised child that no ruling, reset or explicit resume continues answers, once, to a pause its
     // predecessor held: it returns to that pause before any checkpoint step runs.
     let heldPauseChecked = false
+    const supervised: SupervisedChildStart | undefined =
+      lifecycle.supervised ??
+      (lifecycle.source
+        ? { ...(lifecycle.source.resumeBy === undefined ? {} : { resumeBy: lifecycle.source.resumeBy }) }
+        : undefined)
+    /** The newest run's completed checkpoint, or null when the run has not completed or cannot be read. */
+    const completedCheckpoint = async (): Promise<string | null> => {
+      try {
+        return await completedCheckpointOf(saver, identity)
+      } catch {
+        return null
+      }
+    }
+    // A record no run waits in: a host repair is continued by the ordinary start and never waited out, and a pause
+    // the run already went past before it completed leaves only the watch of its pull request.
+    const pauseLeftBehind = async (held: PauseState, start: SupervisedChildStart): Promise<boolean> => {
+      const wentPast = held.continuedAt !== undefined
+      if (isHostRepairPause(held.reason) && (start.replacement === false || wentPast)) return true
+      return wentPast && (await completedCheckpoint()) !== null
+    }
     const runLeg = async (): Promise<void> => {
       outcome = null
       error = undefined
@@ -2871,7 +2898,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       }
       if (!heldPauseChecked) {
         heldPauseChecked = true
-        if (lifecycle.source && legResume === null) {
+        if (supervised && supervised.resumeBy === undefined && legResume === null) {
           const raw = readPauseState(options.runtimeDir, args.task)
           const held =
             raw !== null && !pauseStillHeld(options.runtimeDir, args.task, lifecycle.watch?.deps.readResolution)
@@ -2896,7 +2923,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             translator.endLeg(legOutcome)
             return
           }
-          if (held !== null) {
+          if (held !== null && !(await pauseLeftBehind(held, supervised))) {
             // A predecessor may have gone past this pause and crashed: this child waits in it again.
             if (held.continuedAt !== undefined) writePauseState(options.runtimeDir, { ...held, continuedAt: undefined })
             narrate(
@@ -3232,8 +3259,23 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       }
       if (legOutcome?.reason === 'paused' && pausedFor !== undefined) halts.open(haltClock())
       if (lifecycle.publishedWatch && legOutcome?.reason === 'completed' && signalled === null) {
-        const published = prNumber > 0 ? prNumber : openPullRequest()
+        const checkpointId = supervised ? await completedCheckpoint() : null
+        const watched = checkpointId === null ? null : readEnginePublishedWatch(options.runtimeDir, args.task)
+        // A replacement watches the pull request its predecessor recorded, so a failed lookup never ends the run.
+        const recorded = watched !== null && watched.checkpointId === checkpointId ? watched.pr : null
+        const published = prNumber > 0 ? prNumber : (recorded ?? openPullRequest())
         if (published === null) break
+        notePullRequest(published)
+        // Recorded before the first read: the supervisor reads this pull request's state if this child is lost.
+        if (checkpointId !== null) {
+          try {
+            writeEnginePublishedWatch(options.runtimeDir, args.task, { checkpointId, pr: published })
+          } catch (thrown) {
+            narrate(
+              `the watched pull request could not be recorded: ${thrown instanceof Error ? thrown.message : String(thrown)}`
+            )
+          }
+        }
         narrate(`watching PR #${published} after its publication, until it is merged or closed`)
         narrateStage({ round: stageRound(), stage: 'waiting_merge' })
         const read = await watchPublishedPullRequest(published, lifecycle.publishedWatch, stopWatching.signal, narrate)
@@ -5222,6 +5264,7 @@ async function runLive(
     rulingsOwed?: boolean
     revision?: string
     source?: EngineLifecycleOptions['source']
+    supervised?: SupervisedChildStart
     publicationOrigin?: string
     trial?: TrialStart
   } = {}
@@ -5484,6 +5527,7 @@ async function runLive(
     sweepTasks: liveSweepTasks,
     lifecycle: {
       ...(opts.source ? { source: opts.source } : {}),
+      ...(opts.supervised ? { supervised: opts.supervised } : {}),
       dispatchConfig: loadConfig()?.dispatch,
       recovery: liveRecovery({ args, runtimeDir, taskInput }),
       // The same control store the push's effect records are written to.
@@ -5725,23 +5769,53 @@ export function targetRepoRoot(cwd: string = process.cwd()): string {
   return sh('git', ['rev-parse', '--show-toplevel'], cwd).trim()
 }
 
-/** Whether the task's newest checkpoint records a completed run; an unreadable checkpoint reads as not completed. */
-export async function checkpointCompleted(runtimeDir: string, task: number): Promise<boolean> {
+/** The id of `identity`'s checkpoint when it records a completed run, else null. */
+async function completedCheckpointOf(saver: SqliteCheckpointer, identity: RunIdentity): Promise<string | null> {
+  if ((await readRunOutcome(saver, identity))?.reason !== 'completed') return null
+  return (await readEffectiveResumedStateFrom(saver, identity.threadId))?.checkpointId ?? null
+}
+
+/** The task's newest checkpoint id when it records a completed run; an unreadable checkpoint reads as not completed. */
+async function newestCompletedCheckpoint(runtimeDir: string, task: number): Promise<string | null> {
   const file = checkpointPath(runDirectory(runtimeDir, task))
-  if (!existsSync(file)) return false
+  if (!existsSync(file)) return null
   let saver: SqliteCheckpointer
   try {
     saver = new SqliteCheckpointer({ path: file, revision: 'unknown' })
   } catch {
-    return false
+    return null
   }
   try {
-    const identity = runIdentityOfTask(task, currentRunGeneration(saver, task))
-    return (await readRunOutcome(saver, identity))?.reason === 'completed'
+    return await completedCheckpointOf(saver, runIdentityOfTask(task, currentRunGeneration(saver, task)))
   } catch {
-    return false
+    return null
   } finally {
     saver.close()
+  }
+}
+
+/** Whether the task's newest checkpoint records a completed run; an unreadable checkpoint reads as not completed. */
+export async function checkpointCompleted(runtimeDir: string, task: number): Promise<boolean> {
+  return (await newestCompletedCheckpoint(runtimeDir, task)) !== null
+}
+
+/**
+ * Whether the task's run completed and the pull request its child watched is merged or closed, so a lost child leaves
+ * nothing to do. No record, a record of another run, or a state that cannot be read counts as not finished.
+ */
+export async function publishedRunFinished(
+  runtimeDir: string,
+  task: number,
+  readState: (pr: number) => PrOpenState
+): Promise<boolean> {
+  const checkpointId = await newestCompletedCheckpoint(runtimeDir, task)
+  if (checkpointId === null) return false
+  const watched = readEnginePublishedWatch(runtimeDir, task)
+  if (watched === null || watched.checkpointId !== checkpointId) return false
+  try {
+    return readState(watched.pr) !== 'OPEN'
+  } catch {
+    return false
   }
 }
 
@@ -5756,6 +5830,21 @@ const ENGINE_SOURCE_SUPERVISOR_ENV = 'VINAYA_ENGINE_SOURCE_SUPERVISOR'
 const ENGINE_TARGET_ROOT_ENV = 'VINAYA_ENGINE_TARGET_ROOT'
 const ENGINE_SOURCE_ORIGIN_ENV = 'VINAYA_ENGINE_SOURCE_ORIGIN'
 const ENGINE_DRIVER_RESUME_ENV = 'VINAYA_ENGINE_DRIVER_RESUME'
+const ENGINE_REPLACEMENT_ENV = 'VINAYA_ENGINE_REPLACEMENT'
+
+/** What a supervised child is told by its start: what continues it, if anything, and whether it replaces a child. */
+export interface SupervisedChildStart {
+  resumeBy?: EngineContinuation['by']
+  replacement?: boolean
+}
+
+/** Read from the environment the supervisor gave this process; a process no supervisor started has none. */
+export function supervisedChildOf(env: NodeJS.ProcessEnv): SupervisedChildStart | undefined {
+  if (env[ENGINE_CHILD_ENV] !== '1') return undefined
+  const resumeBy =
+    env[ENGINE_RULINGS_OWED_ENV] === '1' ? 'principal' : env[ENGINE_DRIVER_RESUME_ENV] === '1' ? 'driver' : undefined
+  return { ...(resumeBy === undefined ? {} : { resumeBy }), replacement: env[ENGINE_REPLACEMENT_ENV] === '1' }
+}
 
 /** Register the child before any live setup can write shared task state. */
 export async function withReservedEngineChild<T>(
@@ -5866,6 +5955,8 @@ export async function superviseLive(
     rulingsOwed?: boolean
     resumeBy?: EngineContinuation['by']
     scriptPath?: string
+    /** The pull request state read behind a lost child of a completed run; absent, the forge's. */
+    fetchPrState?: (pr: number) => PrOpenState
     source?: { root: string; origin: string; targetRoot?: string; transportEnv?: NodeJS.ProcessEnv }
   } = {}
 ): Promise<number> {
@@ -5892,6 +5983,7 @@ export async function superviseLive(
     }
   })
   let first = true
+  let replacement = false
   let by: EngineContinuation['by'] | undefined
   let revision: string | undefined
   let detached = null as DetachedEngineSource | null
@@ -5963,7 +6055,10 @@ export async function superviseLive(
       sourceWait: { signal: shutdown.signal },
       startupRateLimit: { readReset: readStartupRateLimitReset, signal: shutdown.signal },
       spawnChild: (retryingStartup): SupervisedChild => {
-        if (!retryingStartup) by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
+        if (!retryingStartup) {
+          by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
+          replacement = !first
+        }
         first = false
         const script =
           detached && source ? join(detached.root, relative(source.root, resolve(initialScript))) : initialScript
@@ -5987,6 +6082,7 @@ export async function superviseLive(
             [ENGINE_STARTUP_RATE_LIMIT_ENV]: String(ENGINE_STARTUP_RATE_LIMIT_EXIT),
             [ENGINE_RULINGS_OWED_ENV]: by === 'principal' ? '1' : '',
             [ENGINE_DRIVER_RESUME_ENV]: by === 'driver' ? '1' : '',
+            [ENGINE_REPLACEMENT_ENV]: replacement ? '1' : '',
             [ENGINE_SOURCE_REVISION_ENV]: revision ?? '',
             [ENGINE_SOURCE_LOCK_ENV]: source ? token : '',
             [ENGINE_SOURCE_SUPERVISOR_ENV]: source ? String(reservation.pid) : '',
@@ -6033,8 +6129,9 @@ export async function superviseLive(
           clearDriverLock(runtimeDir, args.task)
         }
       },
+      watchingPublished: () => checkpointCompleted(runtimeDir, args.task),
       completed: async () =>
-        (await checkpointCompleted(runtimeDir, args.task)) &&
+        (await publishedRunFinished(runtimeDir, args.task, opts.fetchPrState ?? fetchPrState)) &&
         !(source && (await recordExplicitContinuation(runtimeDir, args.task, undefined))),
       heldPause: () => pauseStillHeld(runtimeDir, args.task),
       cancelled: () => {
@@ -6166,12 +6263,8 @@ export async function main(
     const revision = cleanEngineRevision(sourceRoot)
     if (revision !== process.env[ENGINE_SOURCE_REVISION_ENV])
       throw new Error('Engine source refresh failed: the child did not load the revision prepared by its supervisor')
-    const by =
-      process.env[ENGINE_RULINGS_OWED_ENV] === '1'
-        ? 'principal'
-        : process.env[ENGINE_DRIVER_RESUME_ENV] === '1'
-          ? 'driver'
-          : undefined
+    const supervised = supervisedChildOf(process.env)
+    const by = supervised?.resumeBy
     return withReservedEngineChild(runtimeDir, args.task, supervisor, token, async () => {
       const origin = process.env[ENGINE_SOURCE_ORIGIN_ENV]
       if (!origin || !publicationRepository(origin))
@@ -6181,6 +6274,7 @@ export async function main(
         revision,
         publicationOrigin: origin,
         rulingsOwed: by === 'principal',
+        ...(supervised === undefined ? {} : { supervised }),
         ...trial,
         source: {
           token,
@@ -6191,8 +6285,10 @@ export async function main(
       })
     })
   }
+  const supervised = supervisedChildOf(process.env)
   return runLive(args, loaded, repoRoot, runtimeDir, {
     ...(isChild && process.env[ENGINE_RULINGS_OWED_ENV] === '1' ? { rulingsOwed: true } : {}),
+    ...(supervised === undefined ? {} : { supervised }),
     ...trial
   })
 }
