@@ -257,6 +257,7 @@ function harness(input: { startBatch?: (request: BatchRequest) => ReturnType<Bat
       if (input.startBatch) return input.startBatch(request)
       return { ...longProcess(), exited: Promise.resolve(3) }
     },
+    batchStatus: () => JSON.stringify([{ task: '3', disposition: 'paused', addressee: 'principal' }]),
     hiddenTest: runHiddenTest,
     environment: process.env,
     interrupted: new Promise(() => {}),
@@ -415,6 +416,7 @@ function goodFacts(): BatchFacts {
     dependsOn: [],
     mustPause: false,
     run: { startedAt: at(0), endedAt: at(20) },
+    lastStartedAt: at(0),
     pausedAt: null,
     mergedAt: at(10 + number),
     holdsDependencies: true,
@@ -422,12 +424,13 @@ function goodFacts(): BatchFacts {
   })
   return {
     revisionChanged: false,
-    end: { kind: 'exited', code: 3 },
+    end: { kind: 'paused-task-only' },
+    status: [{ task: '3', disposition: 'paused', addressee: 'principal' }],
     tasks: [
       task(1),
       task(2),
       task(3, { mustPause: true, pausedAt: at(1), mergedAt: null, holdsDependencies: null }),
-      task(4, { dependsOn: [1], run: { startedAt: at(12), endedAt: at(30) } })
+      task(4, { dependsOn: [1], run: { startedAt: at(12), endedAt: at(30) }, lastStartedAt: at(12) })
     ],
     samePlace: [{ tasks: [1, 2], conflict: true }],
     hidden: [
@@ -512,33 +515,60 @@ async function playBatch(forge: FakeForge, request: BatchRequest): Promise<void>
 }
 
 describe('the batch run reads its facts', () => {
-  it('the batch run judges its claims from real commits, merges, run records and hidden tests', async () => {
+  /** A batch that plays its work and then stays alive, as one that waits for an answer does. */
+  function waiting(after: (bare: string) => void = () => {}) {
     const played = harness({
-      startBatch: (request) => ({ ...longProcess(), exited: playBatch(played.forge, request).then(() => 3) })
+      startBatch: (request) => {
+        void playBatch(played.forge, request).then(() => {
+          after(played.bare)
+          merged = true
+        })
+        return { pid: longProcess().pid, exited: new Promise<number>(() => {}) }
+      }
     })
+    let merged = false
+    // The clock runs only once the work is played, so the ten minutes pass at once.
+    let now = Date.now()
+    played.deps.now = () => now
+    played.deps.sleep = async (ms) => {
+      if (merged) now += 60_000
+      await new Promise((done) => setTimeout(done, ms))
+    }
+    return played
+  }
+
+  it('the batch run judges its claims from real commits, merges, run records and hidden tests', async () => {
+    const played = waiting()
+    const asked: BatchRequest[] = []
+    const status = played.deps.batchStatus
+    played.deps.batchStatus = (request) => {
+      asked.push(request)
+      return status(request)
+    }
     const outcome = await runBatchCase(played.options, played.deps)
     if (!outcome.ok) throw new Error(outcome.refusal.detail)
     expect(outcome.result.claims).toEqual(Object.fromEntries(CLAIM_IDS.map((id) => [id, { verdict: 'pass' }])) as never)
     expect(outcome.result.passed).toBe(true)
+    const [run] = played.requests
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({
+      argv: ['batch', 'status', outcome.result.tranche, '--json'],
+      cwd: run?.cwd,
+      env: run?.env
+    })
   }, 120_000)
 
   it('the batch run judges its claims: a hidden test that fails on the final main branch', async () => {
-    const played = harness({
-      startBatch: (request) => ({
-        ...longProcess(),
-        exited: playBatch(played.forge, request).then(() => {
-          const work = join(fixtureDir('batch-run-break'), 'repository')
-          sh(dirname(work), ['clone', '-q', played.bare, work])
-          writeFileSync(join(work, 'packages/statistics/src/window.ts'), 'export const nothing = 0\n')
-          sh(work, ['commit', '-q', '-am', 'break'])
-          sh(work, ['push', '-q', 'origin', 'main'])
-          return 3
-        })
-      })
+    const played = waiting((bare) => {
+      const work = join(fixtureDir('batch-run-break'), 'repository')
+      sh(dirname(work), ['clone', '-q', bare, work])
+      writeFileSync(join(work, 'packages/statistics/src/window.ts'), 'export const nothing = 0\n')
+      sh(work, ['commit', '-q', '-am', 'break'])
+      sh(work, ['push', '-q', 'origin', 'main'])
     })
     const outcome = await runBatchCase(played.options, played.deps)
     if (!outcome.ok) throw new Error(outcome.refusal.detail)
-    expect(outcome.result.claims['ended-paused']).toEqual({
+    expect(outcome.result.claims['waits-for-answer']).toEqual({
       verdict: 'fail',
       reason: 'hidden tests fail on the final main branch for task 4'
     })
@@ -594,7 +624,7 @@ describe('the batch run judges its claims', () => {
         task(f, 2).mergedAt = null
         f.hidden = f.hidden.filter((test) => test.task !== 2)
       })
-    ).toEqual(only('same-place-landed', 'fail') as never)
+    ).toEqual({ ...only('same-place-landed', 'fail'), 'waits-for-answer': 'fail' } as never)
   })
 
   it('does not show the same-place claim without a conflict', () => {
@@ -607,14 +637,47 @@ describe('the batch run judges its claims', () => {
     expect(broken((f) => (task(f, 3).pausedAt = null))).toEqual(only('pause-held', 'fail') as never)
   })
 
-  it('fails the ending claim alone for another exit, a time limit or a failing hidden test', () => {
-    for (const change of [
-      (f: BatchFacts) => (f.end = { kind: 'exited', code: 0 }),
-      (f: BatchFacts) => (f.end = { kind: 'timed-out' }),
-      (f: BatchFacts) => (f.hidden = [{ task: 1, passed: false }])
-    ]) {
-      expect(broken(change)).toEqual(only('ended-paused', 'fail') as never)
+  const waits = (change: (facts: BatchFacts) => void) => {
+    const facts = goodFacts()
+    change(facts)
+    return judgeBatch(facts)['waits-for-answer']
+  }
+  const failed = (reason: string) => ({ verdict: 'fail', reason }) as const
+
+  it('passes waits-for-answer on a waiting batch whose status names who must answer', () => {
+    expect(waits(() => {})).toEqual({ verdict: 'pass' })
+  })
+
+  it('fails waits-for-answer when the batch ended by itself, with exit code 3 too', () => {
+    for (const code of [0, 3]) {
+      expect(waits((f) => (f.end = { kind: 'exited', code }))).toEqual(
+        failed(`the batch ended by itself with exit code ${code}`)
+      )
     }
+    expect(waits((f) => (f.end = { kind: 'timed-out' })).verdict).toBe('fail')
+  })
+
+  it('fails waits-for-answer when the status reads the task as running or names nobody', () => {
+    expect(waits((f) => (f.status = [{ task: '3', disposition: 'running' }]))).toEqual(
+      failed("the batch's status reads task 3 as running")
+    )
+    expect(waits((f) => (f.status = [{ task: '3', disposition: 'paused' }]))).toEqual(
+      failed("the batch's status names nobody to answer for task 3")
+    )
+    expect(waits((f) => (f.status = null)).verdict).toBe('not-shown')
+  })
+
+  it('fails waits-for-answer when a task started after the last merge', () => {
+    expect(waits((f) => (task(f, 3).lastStartedAt = '2026-01-01T00:59:00.000Z'))).toEqual(
+      failed('task 3 was started after the last merge')
+    )
+  })
+
+  it('fails waits-for-answer when a hidden test fails or a task did not merge', () => {
+    expect(waits((f) => (f.hidden = [{ task: 1, passed: false }]))).toEqual(
+      failed('hidden tests fail on the final main branch for task 1')
+    )
+    expect(waits((f) => (task(f, 4).mergedAt = null))).toEqual(failed('task 4 did not merge'))
   })
 
   it('shows nothing when the product revision changed, and writes a form of its own', async () => {
@@ -840,7 +903,7 @@ describe('the batch run stops a batch that can no longer pass', () => {
       if (!outcome.ok) throw new Error(outcome.refusal.detail)
       expect(clock.polls()).toBe(3)
       expect(outcome.result.end).toEqual({ kind: 'unrecognised-change', task: 2 })
-      expect(outcome.result.claims['ended-paused']).toEqual({
+      expect(outcome.result.claims['waits-for-answer']).toEqual({
         verdict: 'fail',
         reason: 'task 2: the stand-in did not recognise the change'
       })
@@ -881,21 +944,22 @@ describe('the batch run stops a batch that can no longer pass', () => {
     return { result: outcome.result, reads }
   }
 
-  it('stops ten minutes after nothing left but the paused task, and the claim fails with the reason', async () => {
+  it('stops ten minutes after nothing left but the paused task, and waits-for-answer passes', async () => {
     const { result } = await pausedBatch([1, 2, 4], null)
     expect(result.end).toEqual({ kind: 'paused-task-only' })
     expect(result.wallTimeMs).toBeGreaterThanOrEqual(PAUSED_ONLY_GRACE_MS)
     expect(result.wallTimeMs).toBeLessThanOrEqual(PAUSED_ONLY_GRACE_MS + 10_000)
-    expect(result.claims['ended-paused']).toEqual({
-      verdict: 'fail',
-      reason: 'nothing was left but the paused task, and the batch did not end by itself'
-    })
+    // No run log was played, so no task started after the merges.
+    expect(result.claims['waits-for-answer']).toEqual({ verdict: 'pass' })
   }, 60_000)
 
-  it('passes a batch that ends by itself with nothing left but the paused task before ten minutes', async () => {
+  it('fails waits-for-answer for a batch that ends by itself before ten minutes', async () => {
     const { result } = await pausedBatch([1, 2, 4], 9 * 60_000)
     expect(result.end).toEqual({ kind: 'exited', code: 3 })
-    expect(result.claims['ended-paused']).toEqual({ verdict: 'pass' })
+    expect(result.claims['waits-for-answer']).toEqual({
+      verdict: 'fail',
+      reason: 'the batch ended by itself with exit code 3'
+    })
   }, 60_000)
 
   it('keeps running while a task is unmerged, so not nothing left but the paused task, reading once a minute', async () => {

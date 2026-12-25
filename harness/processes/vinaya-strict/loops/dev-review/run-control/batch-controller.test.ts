@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   BATCH_EXIT,
   type BatchControllerDeps,
@@ -26,11 +26,25 @@ import {
 } from './batch-controller'
 import { execFileSync } from 'node:child_process'
 import { BATCH_SOURCE_ORIGIN_ENV, batchSourceOrigin, replacementCommand } from './batch-run'
-import { NO_RUN } from './batch-eligibility'
+import { decideBatch, NO_RUN } from './batch-eligibility'
 import type { BatchRunReading } from './batch-eligibility'
-import { type BatchRecord, dispatchClaimPath, readDispatchClaim, readStartRefusal, recordBatch } from './batch-record'
+import {
+  type BatchRecord,
+  dispatchClaimPath,
+  readDispatchClaim,
+  readStartRefusal,
+  recordBatch,
+  recordDispatchClaim
+} from './batch-record'
 import type { LaunchOptions, StartRecord, TaskStartDeps } from './start'
-import { pauseMarker } from '../driver/pause-resume.js'
+import {
+  type PauseState,
+  pauseMarker,
+  pauseStatePath,
+  writeDriverLock,
+  writePauseState
+} from '../driver/pause-resume.js'
+import { engineRateLimitPauseDetail, usageLimitPauseDetail } from '../driver/round-assess.js'
 
 const repo = { owner: 'acme', repo: 'widgets' }
 const tranche = 'published-plan'
@@ -1902,5 +1916,302 @@ describe('a refused batch start', () => {
     )
     expect(classifyStartRefusal('returned', 'infrastructure', 'exited\nwrite gate refused')).toBe('needs_change')
     expect(classifyStartRefusal('returned', 'precondition', 'the checkout is dirty')).toBe('needs_change')
+  })
+})
+
+// --- a live paused run ---------------------------------------------------------
+
+const PAUSED_AT = '2026-12-20T00:00:00.000Z'
+const ESCALATION = 'escalation-101-2'
+
+function taskFile(name: string): string {
+  return join(runtimeDir, 'tasks-execution', '101', 'control', name)
+}
+
+function writeJson(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value))
+}
+
+/** A driver lock naming this test process: a run that is alive. */
+function liveDriver(): void {
+  writeDriverLock(runtimeDir, 101, { pid: process.pid, startedAt: new Date().toISOString() })
+}
+
+function pauseRecord(over: Partial<PauseState> = {}): void {
+  writePauseState(runtimeDir, {
+    task: 101,
+    round: 2,
+    head: 'abc123',
+    branch: `task/${tranche}/1`,
+    prNumber: null,
+    reason: 'escalation',
+    pausedAt: PAUSED_AT,
+    escalationId: ESCALATION,
+    ...over
+  })
+}
+
+function resolution(decision: 'resume' | 'cancel' = 'resume', escalationId: string = ESCALATION): void {
+  writeJson(taskFile(join('resolution', `${escalationId}.json`)), {
+    version: 1,
+    kind: 'resolution',
+    task: 101,
+    escalationId,
+    decision,
+    authenticatedBy: 'principal-1',
+    authenticatedFrom: '900-9',
+    consumedAt: '2026-12-20T01:00:00.000Z'
+  })
+}
+
+function loopRetries(infrastructureRetries: number): void {
+  writeJson(taskFile('loop-state.json'), {
+    version: 1,
+    kind: 'loop_state',
+    task: 101,
+    round: 2,
+    phase: 'pause',
+    pauseReason: 'infrastructure',
+    budgets: { mechanicalRetries: 0, reviewRounds: 1, infrastructureRetries },
+    heldResult: null,
+    deliveredFindings: null,
+    recordedAt: PAUSED_AT
+  })
+}
+
+function engineRestarts(value: unknown): void {
+  // The Engine's restarts are kept beside the pause record.
+  writeJson(join(dirname(pauseStatePath(runtimeDir, 101)), 'engine-restarts.json'), value)
+}
+
+function readLive(): BatchRunReading {
+  return readRunOnThisHost({ id: '1', issue: 101, dependsOn: [], conflictsWith: [] }, { tranche }, runtimeDir)
+}
+
+function usageLimit(agent: 'claude' | 'codex', resetAtMs: number | null): string {
+  const limit = { agent, resetAtMs, message: 'limit reached' }
+  return usageLimitPauseDetail(limit, Date.parse(PAUSED_AT), { engine: true })
+}
+
+describe('a live paused run', () => {
+  test('a live paused run reads paused for who must answer, and running once its resolution is written', () => {
+    // A code host call would go through `gh`: this one leaves a mark.
+    const called = join(runtimeDir, 'gh-was-called')
+    const bin = join(runtimeDir, 'bin')
+    writeJson(join(bin, 'gh'), `#!/bin/sh\ntouch '${called}'\nexit 1\n`)
+    chmodSync(join(bin, 'gh'), 0o755)
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    try {
+      liveDriver()
+      pauseRecord({ detail: 'choose a name' })
+      const run = readLive()
+      expect(run).toMatchObject({
+        driverLive: true,
+        pausedAt: PAUSED_AT,
+        pause: { reason: 'escalation', detail: 'choose a name', disposition: 'awaiting_ruling' }
+      })
+      const [decision] = decideBatch({
+        capacity: 1,
+        tasks: [{ id: '1', dependsOn: [], conflictsWith: [], pullRequest: 'none', cancelled: false, run }]
+      })
+      expect(decision?.disposition).toMatchObject({ kind: 'paused', addressee: 'principal', driverLive: true })
+
+      resolution()
+      expect(readLive()).toMatchObject({ driverLive: true, pause: null })
+      expect(existsSync(called)).toBe(false)
+    } finally {
+      process.env.PATH = path
+    }
+  })
+
+  const later = Date.parse(PAUSED_AT) + 3_600_000
+  const endsByItself: [string, () => void][] = [
+    ['no pause record', () => {}],
+    ['a pause record that cannot be read', () => writeJson(pauseStatePath(runtimeDir, 101), '{')],
+    [
+      'a resolved resume',
+      () => {
+        pauseRecord()
+        resolution('resume')
+      }
+    ],
+    [
+      'a resolved cancel',
+      () => {
+        pauseRecord()
+        resolution('cancel')
+      }
+    ],
+    [
+      'a rate limit, with the budget spent',
+      () => {
+        const detail = engineRateLimitPauseDetail('REST', null)
+        pauseRecord({ reason: 'infrastructure', detail, infrastructureRetries: 9 })
+        loopRetries(9)
+        engineRestarts({ restarts: 9 })
+      }
+    ],
+    [
+      'a code host that did not answer, with the budget spent',
+      () =>
+        pauseRecord({ reason: 'infrastructure', detail: 'GitHub did not answer: timeout', infrastructureRetries: 9 })
+    ],
+    [
+      'a usage limit with a reset time, with the budget spent',
+      () =>
+        pauseRecord({
+          reason: 'infrastructure',
+          detail: usageLimit('claude', later),
+          agent: 'claude',
+          infrastructureRetries: 9
+        })
+    ],
+    [
+      'a usage limit of another agent than the pause records',
+      () => pauseRecord({ reason: 'infrastructure', detail: usageLimit('claude', null), agent: 'codex' })
+    ]
+  ]
+  for (const [name, arrange] of endsByItself) {
+    test(`a live paused run with ${name} reads running`, () => {
+      liveDriver()
+      arrange()
+      expect(readLive()).toMatchObject({ driverLive: true, pause: null })
+    })
+  }
+
+  test('a live paused run on a usage limit with no reset time is paused inside the retry budget', () => {
+    liveDriver()
+    pauseRecord({ reason: 'infrastructure', detail: usageLimit('claude', null), agent: 'claude' })
+    expect(readLive().pause).toMatchObject({ reason: 'infrastructure', disposition: 'awaiting_ruling' })
+  })
+
+  test('a live paused run of any other kind is paused', () => {
+    liveDriver()
+    for (const reason of ['escalation', 'max_rounds'] as const) {
+      pauseRecord({ reason })
+      expect(readLive().pause).toMatchObject({ reason })
+    }
+  })
+
+  const budgeted = [
+    'infrastructure',
+    'stale_driver',
+    'objectives_changed',
+    'ruling_posted',
+    'brief_superseded',
+    'policy_changed'
+  ] as const
+  const spentBy: [string, (reason: PauseState['reason']) => void][] = [
+    ['the pause record', (reason) => pauseRecord({ reason, infrastructureRetries: 5 })],
+    [
+      'the loop state',
+      (reason) => {
+        pauseRecord({ reason })
+        loopRetries(5)
+      }
+    ],
+    [
+      'the Engine restarts',
+      (reason) => {
+        pauseRecord({ reason })
+        engineRestarts({ restarts: 5 })
+      }
+    ],
+    [
+      'an unreadable loop state',
+      (reason) => {
+        pauseRecord({ reason })
+        writeJson(taskFile('loop-state.json'), '{')
+      }
+    ],
+    [
+      'unreadable Engine restarts',
+      (reason) => {
+        pauseRecord({ reason })
+        engineRestarts('{')
+      }
+    ]
+  ]
+  for (const reason of budgeted) {
+    test(`a live paused run on ${reason} reads running inside the retry budget`, () => {
+      liveDriver()
+      pauseRecord({ reason, infrastructureRetries: 4 })
+      loopRetries(4)
+      engineRestarts({ restarts: 4 })
+      expect(readLive().pause).toBeNull()
+    })
+    for (const [count, spend] of spentBy) {
+      test(`a live paused run on ${reason} is paused once the budget is spent by ${count}`, () => {
+        liveDriver()
+        spend(reason)
+        expect(readLive().pause).toMatchObject({ reason, disposition: 'awaiting_ruling' })
+      })
+    }
+  }
+})
+
+describe('a batch that waits for the answer', () => {
+  test('a chain whose first task is paused and live waits for the answer, then merges it and starts the next', async () => {
+    const fx = fixture()
+    const batch = makeBatch([{ id: '1' }, { id: '2', dependsOn: ['#101'] }])
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    liveDriver()
+    pauseRecord()
+    const lines: string[] = []
+    const waiting = () => lines.filter((line) => line.includes('waits for the answer'))
+    const stop = new AbortController()
+    let published = false
+    let merged = false
+    let sleeps = 0
+    const controller = controllerFor(batch, fx, {
+      readForge: async (_, tasks) =>
+        new Map(
+          tasks.map((task) => [
+            task.id,
+            task.id !== '1' || !published
+              ? { pullRequest: 'none' as const, remoteBranch: false }
+              : merged
+                ? { pullRequest: 'merged' as const, remoteBranch: true, mergedPullRequest: 11 }
+                : { pullRequest: 'open' as const, remoteBranch: true, openPullRequest: 11 }
+          ])
+        ),
+      readRun: (task) => {
+        if (task.id !== '1') return NO_RUN
+        const run = readLive()
+        return published ? { ...run, publishedRound: 2 } : run
+      },
+      merge: async () => {
+        merged = true
+        return { kind: 'merged' } as never
+      },
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        sleeps += 1
+        if (sleeps === 50) {
+          expect(waiting()).toHaveLength(1)
+          expect(fx.launches).toEqual([])
+          // The answer, and later a second pause with the same text.
+          resolution()
+        }
+        if (sleeps === 55) pauseRecord({ pausedAt: '2026-12-20T02:00:00.000Z', escalationId: `${ESCALATION}-2` })
+        if (sleeps === 100) {
+          expect(waiting()).toHaveLength(2)
+          expect(fx.launches).toEqual([])
+          resolution('resume', `${ESCALATION}-2`)
+          published = true
+        }
+        if (fx.launches.length > 0 || sleeps === 200) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(merged).toBe(true)
+    expect(fx.launches.map((launch) => (launch as never as { ref: { id: string } }).ref.id)).toEqual(['2'])
+    expect(waiting()).toEqual(
+      Array(2).fill(
+        'task 1: the batch waits for the answer of the principal to its pause (escalation), and goes on by itself after it'
+      )
+    )
   })
 })
