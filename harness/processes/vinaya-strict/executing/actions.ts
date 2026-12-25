@@ -38,6 +38,7 @@ import { refreshPrEvidence } from './refresh-evidence'
 import { guardedSpawnSync } from '@harness/kernel/gates/checks/guarded-spawn'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
 import type { GeneratedAgentConfig, GeneratorPaths } from '@harness/kernel/isolation/policy'
+import type { TrialLaunch } from '@harness/kernel/isolation/trial'
 import {
   createRoleLauncher,
   type ActionContext,
@@ -4052,7 +4053,11 @@ export function createRoleLaunchers(options: {
   stageCodexLogin?: boolean
   /** The ceiling in milliseconds each role launches with, by role name; a role absent from it keeps the executor's own bound. */
   timeouts?: Readonly<Record<string, number>>
+  /** An evaluation trial: every role launches with the closed settings. Claude Code only. */
+  trial?: TrialLaunch
 }): RoleLauncher {
+  if (options.trial !== undefined && options.vendor !== 'claude-code')
+    throw new Error('an evaluation trial runs Claude Code only; no agent is started')
   const launchers: Record<string, ReturnType<typeof createRoleLauncher>> = {}
   for (const role of VINAYA_LAUNCHED_ROLES) {
     const grants = withEffort(
@@ -4068,6 +4073,7 @@ export function createRoleLaunchers(options: {
       mcpCommand: options.mcpCommands?.[role] ?? options.mcpCommand,
       variables: options.variables,
       allowUnixSockets: options.allowUnixSockets,
+      ...(options.trial === undefined ? {} : { trial: options.trial }),
       ...(options.devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec: options.devToolsTimeoutSec })
     }
     const generated: GeneratedAgentConfig =

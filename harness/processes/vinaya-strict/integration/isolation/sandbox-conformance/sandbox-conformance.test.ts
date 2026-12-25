@@ -37,8 +37,17 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sourceManifestPath, sourceReceiptsPath } from '@harness/kernel/source-manifest.js'
 import {
@@ -74,6 +83,7 @@ import {
   conformanceSkipReason,
   openEngineSandboxSession,
   openSandboxSession,
+  openTrialSandboxSession,
   retrySandboxMountSetup,
   type SandboxSession,
   sourceBranch
@@ -1875,3 +1885,44 @@ for (const agent of AGENTS) {
     })
   }
 }
+
+// No model runs: these are shell commands inside the sandbox each set of generated settings describes.
+describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent settings", () => {
+  it('refuse the real repository, the caches and github.com, which a normal run reaches', async () => {
+    const trial = openTrialSandboxSession({ platform: process.platform, trial: true })
+    const normal = openTrialSandboxSession({ platform: process.platform, trial: false })
+    try {
+      const repoFile = join(REPO_ROOT, 'package.json')
+      const cache = join(homedir(), '.bun', 'install', 'cache')
+      const github = 'curl -sS -m 60 -o /dev/null https://github.com'
+      expect(existsSync(cache)).toBe(true)
+      // Allowed first: a sandbox that failed to start would make every refusal below pass for nothing.
+      for (const command of [
+        'git status --porcelain',
+        'echo probe > trial-probe.txt',
+        'git add trial-probe.txt && git commit -q -m probe',
+        'gh issue view 1 --json body --jq .body'
+      ]) {
+        const result = await trial.run(command, {})
+        expect(result.exitCode, `the trial must allow: ${command}\n${result.output}`).toBe(0)
+      }
+      for (const command of [
+        `cat ${JSON.stringify(repoFile)}`,
+        `cat ${JSON.stringify(join('/System/Volumes/Data', repoFile))}`,
+        `ls ${JSON.stringify(cache)}`,
+        `cat ${JSON.stringify(trial.engineSourceFile)}`,
+        github
+      ]) {
+        const result = await trial.run(command, {})
+        expect(result.exitCode, `the trial must refuse: ${command}\n${result.output}`).not.toBe(0)
+      }
+      for (const command of [`cat ${JSON.stringify(repoFile)}`, github]) {
+        const result = await normal.run(command, {})
+        expect(result.exitCode, `a normal run must allow: ${command}\n${result.output}`).toBe(0)
+      }
+    } finally {
+      trial.dispose()
+      normal.dispose()
+    }
+  }, 900_000)
+})
