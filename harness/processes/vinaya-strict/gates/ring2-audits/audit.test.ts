@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { label } from '../../tools/task-contract/forge/labels'
 import { findDeadBranchPushes } from '@harness/kernel/gates/ring2-audits/dead-branch-push-audit'
 import type { AuditDeps } from './audit.js'
@@ -372,11 +372,11 @@ process.exit(await runAudit(['--sha=abc123'], {
     existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8').trim().split('\n') : []
 
   function run(program: string, labels: 'present' | 'missing' | 'unreadable') {
-    const result = spawnSync(process.execPath, [program], {
+    const result = spawnSyncBudgeted(process.execPath, [program], {
       cwd: dir,
       encoding: 'utf8',
       env: {
-        ...process.env,
+        ...stripVinayaEnv(),
         PATH: `${dir}:${process.env.PATH}`,
         STUB_LABELS: labels,
         VINAYA_REPO: 'acme/widget',

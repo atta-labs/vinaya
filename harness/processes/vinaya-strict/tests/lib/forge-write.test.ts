@@ -1885,6 +1885,9 @@ describe('readPinnedFileImporters — path-exact, not basename-exact', () => {
 // request (never by title), idempotent on a republish (O2).
 // ---------------------------------------------------------------------------
 
+/** More labels than one list page of 200, none of them the deferred findings label. */
+const OTHER_LABELS = Array.from({ length: 250 }, (_, i) => `label-${i}`)
+
 /** A fake forge over one in-memory issue store; records every `gh` invocation so a test can assert what was and was not written. */
 function fakeForge(labelPresent = true): {
   gh: GhRunner
@@ -1898,6 +1901,13 @@ function fakeForge(labelPresent = true): {
   const bodyFileArg = (args: string[]): string => readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
   const gh: GhRunner = (args) => {
     calls.push(args)
+    // As `gh` answers: a label list holds at most its limit (30 unless asked), and the fixed label comes last.
+    if (args[0] === 'label' && args[1] === 'list') {
+      const at = args.indexOf('--limit')
+      const limit = at === -1 ? 30 : Number(args[at + 1])
+      const names = [...OTHER_LABELS, ...(labelExists ? [DEFERRED_FINDINGS_LABEL] : [])]
+      return JSON.stringify(names.slice(0, limit).map((name) => ({ name })))
+    }
     if (args[0] === 'api' && args[1] === 'repos/{owner}/{repo}/labels/vinaya%2Fdeferred') {
       if (!labelExists) throw new Error('gh: Not Found (HTTP 404)')
       return JSON.stringify({ name: DEFERRED_FINDINGS_LABEL })
@@ -2030,7 +2040,7 @@ describe('upsertDeferredFindingsIssue — one tracking Issue per pull request (#
     expect(forge.issues).toHaveLength(1)
   })
 
-  it('creates nothing when the label exists', () => {
+  it('finds the label past the 200th and creates nothing', () => {
     const forge = fakeForge()
     upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
     expect(forge.calls.some((a) => a[0] === 'label')).toBe(false)
