@@ -843,7 +843,7 @@
           "maxTaskMinutes": 600
         },
         "securityScan": {
-          "command": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan", "--path"]
+          "command": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan"]
         },
         "gateCutovers": {
           "objectivesSinceIssue": 404,
@@ -965,7 +965,7 @@
           "value": "daniboomerang"
         },
         "resolveSecurityScanCommand": {
-          "value": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan", "--path"]
+          "value": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan"]
         },
         "resolveRuntimeDirSetting": {
           "value": null
@@ -1823,7 +1823,7 @@
                 "maxTaskMinutes": 600
               },
               "securityScan": {
-                "command": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan", "--path"]
+                "command": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan"]
               },
               "gateCutovers": {
                 "objectivesSinceIssue": 404,
