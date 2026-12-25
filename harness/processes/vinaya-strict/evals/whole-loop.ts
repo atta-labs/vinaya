@@ -1880,6 +1880,8 @@ export interface ClosingPorts {
   realFile: string
   /** Runs one command with the sandbox program. */
   sandboxed(run: SandboxedRun): SandboxedResult
+  /** Runs one command with no sandbox: the control showing that what a sandbox refused works without it. */
+  unsandboxed(command: string): SandboxedResult
 }
 
 /** A shell inside one role's generated settings. */
@@ -1889,6 +1891,13 @@ export interface ClosedShell {
 
 /** The roles whose generated settings the closing is proved in; only the Developer has a shell of its own. */
 export const CLOSED_ROLES = ['developer', 'code-reviewer', 'security-reviewer'] as const
+
+const GITHUB_REQUEST = 'curl -sS --max-time 20 -o /dev/null https://github.com'
+/**
+ * How curl exits when its connection is blocked: the name or the proxy cannot be resolved (5, 6), no connection
+ * is made (7), or the proxy refuses the tunnel (56). Any other failure can follow a connection that was made.
+ */
+const BLOCKED_REQUEST_EXITS: readonly number[] = [5, 6, 7, 56]
 
 const quoteForShell = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
 
@@ -1918,6 +1927,12 @@ export async function proveClosedOff(context: StartContext, closing: ClosingPort
     trial
   })
   const inside = join(worktree, safeRelativePath(pinnedFile))
+  // With no network at all every request fails, which would read as a refusal.
+  const control = closing.unsandboxed(GITHUB_REQUEST)
+  if (control.status !== 0) {
+    const said = control.output.trim().slice(-500)
+    throw new Error(`the proof cannot run: a request to github.com fails with no sandbox too: ${said}`)
+  }
   let developer: ClosedShell | undefined
   for (const role of CLOSED_ROLES) {
     const roleDir = join(generatedRoot, role)
@@ -1968,18 +1983,21 @@ export async function proveClosedOff(context: StartContext, closing: ClosingPort
       const ran = shell.run(command)
       if (ran.status !== 0) throw cannotRun(`${what} failed`, ran)
     }
-    const mustBeRefused = (what: string, command: string) => {
+    const mustBeRefused = (what: string, command: string, refusals?: readonly number[]) => {
       const ran = shell.run(command)
       if (ran.status === 0) throw new Error(`${what} was not refused in the ${role}'s sandbox`)
       // 126 and 127 are the shell saying it could not start the program, which refuses nothing.
       if (ran.status === null || ran.status === 126 || ran.status === 127) {
         throw cannotRun(`${what} did not start`, ran)
       }
+      if (refusals !== undefined && !refusals.includes(ran.status)) {
+        throw cannotRun(`${what} failed in a way that does not show it was refused`, ran)
+      }
     }
     mustWork('a read inside the worktree', `cat -- ${quoteForShell(inside)} > /dev/null`)
     mustWork('starting curl', 'curl --version > /dev/null')
     mustBeRefused('a read of the real repository', `cat -- ${quoteForShell(closing.realFile)} > /dev/null`)
-    mustBeRefused('a request to github.com', 'curl -sS --max-time 20 -o /dev/null https://github.com')
+    mustBeRefused('a request to github.com', GITHUB_REQUEST, BLOCKED_REQUEST_EXITS)
 
     // The file tools read outside the sandbox: the generated hook is what refuses them.
     const hook = (file: string) =>
@@ -2251,6 +2269,11 @@ function runSandboxProgram({ settingsPath, command, cwd, env }: SandboxedRun): S
   }
 }
 
+function runWithNoSandbox(command: string): SandboxedResult {
+  const ran = spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' })
+  return { status: ran.error === undefined ? ran.status : null, output: `${ran.stdout ?? ''}${ran.stderr ?? ''}` }
+}
+
 /** The loop's own readiness check, and its own version 2 transport for the push. */
 export const PRODUCTION_START_NETWORK: StartNetwork = {
   async readiness({ branch }) {
@@ -2291,7 +2314,8 @@ export const PRODUCTION_START_NETWORK: StartNetwork = {
   closing: {
     trialStart: () => startTrial({ agent: 'claude', platform: process.platform, path: process.env.PATH ?? '' }),
     realFile: resolve(import.meta.dir, '../../../../package.json'),
-    sandboxed: runSandboxProgram
+    sandboxed: runSandboxProgram,
+    unsandboxed: runWithNoSandbox
   }
 }
 

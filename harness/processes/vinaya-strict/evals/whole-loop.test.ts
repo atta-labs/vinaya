@@ -1506,7 +1506,14 @@ function startRepository(): { bare: string; base: string } {
  * How the local test's stand-in for the sandbox program behaves. The test may itself run inside a sandbox, so the
  * program is replaced: it refuses the two probes and runs everything else in a plain shell.
  */
-type SandboxStandIn = 'closed' | 'lets-a-read-through' | 'lets-a-request-through' | 'cannot-start' | 'hook-open'
+type SandboxStandIn =
+  | 'closed'
+  | 'lets-a-read-through'
+  | 'lets-a-request-through'
+  | 'fails-after-connecting'
+  | 'no-network'
+  | 'cannot-start'
+  | 'hook-open'
 
 interface LocalStart {
   skipped: StartStepName | null
@@ -1521,7 +1528,7 @@ interface LocalStart {
 function startChildScript({ skipped, standIn, realFile, calls }: LocalStart): string {
   return `
 import { spawnSync } from 'node:child_process'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { resolveTrialPrograms } from ${JSON.stringify(Bun.resolveSync('@harness/kernel/isolation/trial', import.meta.dir))}
 import { installProcess } from ${JSON.stringify(Bun.resolveSync('@harness/kernel/dev-process-socket/contract/install-process', import.meta.dir))}
@@ -1549,18 +1556,28 @@ const network = {
       return { deniedRoots, programs: resolveTrialPrograms(process.env.PATH), path: process.env.PATH }
     },
     realFile: ${JSON.stringify(realFile)},
+    unsandboxed: () => ({ status: ${standIn === 'no-network' ? 6 : 0}, output: '' }),
     sandboxed: ({ settingsPath, command, cwd, env }) => {
       const role = basename(dirname(settingsPath))
-      appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ role, command }) + '\\n')
+      const settings = JSON.parse(readFileSync(settingsPath, 'utf8'))
+      appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ role, command, settings }) + '\\n')
       const standIn = ${JSON.stringify(standIn)}
       if (standIn === 'cannot-start') return { status: null, output: 'the sandbox program did not start' }
       if (command.includes(${JSON.stringify(realFile)})) {
         return { status: standIn === 'lets-a-read-through' ? 0 : 1, output: '' }
       }
       if (command.includes('https://github.com')) {
-        return { status: standIn === 'lets-a-request-through' ? 0 : 56, output: '' }
+        const status = { 'lets-a-request-through': 0, 'fails-after-connecting': 60 }[standIn]
+        return { status: status === undefined ? 56 : status, output: '' }
       }
-      const ran = spawnSync('bash', ['-c', command], { cwd, env, encoding: 'utf8' })
+      const inherited = Object.entries(env).filter(([name]) => !name.startsWith('VINAYA_'))
+      const ran = spawnSync('bash', ['-c', command], {
+        cwd,
+        env: Object.fromEntries(inherited),
+        encoding: 'utf8',
+        timeout: 60_000,
+        killSignal: 'SIGKILL'
+      })
       return { status: ran.status, output: ran.stdout + ran.stderr }
     }
   }
@@ -1568,6 +1585,13 @@ const network = {
 await runStartChild(process.argv[2], startSteps(network).filter((step) => step.name !== ${JSON.stringify(skipped)}))
 process.exit(0)
 `
+}
+
+/** One command the stand-in was asked to run, with the settings file it was given. */
+interface SandboxCall {
+  role: string
+  command: string
+  settings: { network: { allowedDomains: string[] }; filesystem: { denyRead: string[] } }
 }
 
 async function localStartRun(skipped: StartStepName | null, standIn: SandboxStandIn = 'closed') {
@@ -1640,7 +1664,7 @@ async function localStartRun(skipped: StartStepName | null, standIn: SandboxStan
     ? readFileSync(callsPath, 'utf8')
         .trim()
         .split('\n')
-        .map((line) => JSON.parse(line) as { role: string; command: string })
+        .map((line) => JSON.parse(line) as SandboxCall)
     : []
   return { outcome, seen, hookLines, started, calls, realFile }
 }
@@ -1682,7 +1706,8 @@ function fakeStartRun(failing: StartStepName | null, conclusion: 'green' | 'red'
         throw new Error('the closing step is replaced here')
       },
       realFile: '',
-      sandboxed: () => ({ status: null, output: 'the closing step is replaced here' })
+      sandboxed: () => ({ status: null, output: 'the closing step is replaced here' }),
+      unsandboxed: () => ({ status: null, output: 'the closing step is replaced here' })
     }
   }
   const steps: StartStep[] = startSteps(network).map((step) =>
@@ -2651,6 +2676,10 @@ describe('the start-only mode proves the closing', () => {
       const commands = calls.filter((call) => call.role === role).map((call) => call.command)
       expect(commands.some((command) => command.includes(`cat -- '${realFile}'`))).toBe(true)
       expect(commands.some((command) => command.includes('https://github.com'))).toBe(true)
+      for (const { settings } of calls.filter((call) => call.role === role)) {
+        expect(settings.network.allowedDomains).toEqual([])
+        expect(settings.filesystem.denyRead).toContain(dirname(realFile))
+      }
     }
     expect(calls.filter((call) => call.command.includes('git commit')).map((call) => call.role)).toEqual(['developer'])
     expect(hookLines).toEqual(['pass'])
@@ -2660,6 +2689,8 @@ describe('the start-only mode proves the closing', () => {
     ['a read is let through', 'lets-a-read-through', `${REAL_READ} was not refused`],
     ['a request is let through', 'lets-a-request-through', 'a request to github.com was not refused'],
     ['the sandbox program cannot start', 'cannot-start', 'the proof cannot run'],
+    ['a request fails after connecting', 'fails-after-connecting', 'does not show it was refused'],
+    ['the machine has no network', 'no-network', 'fails with no sandbox too'],
     ["the file tools' hook lets a read through", 'hook-open', "was not refused by the developer's hook"]
   ]
   for (const [name, standIn, message] of failures) {
