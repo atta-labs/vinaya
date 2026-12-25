@@ -27,15 +27,17 @@
  *     needs, and one `task run --issue <n>` starts in the clone with this
  *     tree's CLI, `VINAYA_REPO` and `GH_REPO` naming the sandbox, and a fresh
  *     runtime directory whose Log goes to a folder. A run that pauses for a
- *     ruling is stopped and recorded, never passed. A run that has finished and
- *     only waits for a merge is stopped and recorded as ready for merge.
+ *     ruling, or is held by a pause whose automatic retries are used up, is
+ *     stopped and recorded, never passed. A run that has finished and only
+ *     waits for a merge is stopped and recorded as ready for merge.
  *  3. **The record.** Built from the forge and the clone alone: the pull
  *     request (`gh pr view --json number,state,headRefOid,statusCheckRollup,
  *     reviews,body,comments`), the change measured in the clone, the checks on
  *     the head, the latest verdict of each reviewer, the ready-for-merge
  *     publication, the effects the comments show, and the hidden tests run in
  *     a grading copy of the final head. The trial's pull request and Issue, and
- *     anything else still open in the sandbox, are then closed unmerged.
+ *     anything else still open in the sandbox, are then closed unmerged, and
+ *     the trial folder is removed.
  *  4. **The result.** The six graders' verdicts, with the case, split,
  *     backend, flow, adapter, attempt, ready-gate state, rounds, wall time and
  *     the tokens the run's Log reported. A held-out case is printed by its id
@@ -68,6 +70,10 @@ import {
 } from '../tools/task-contract/issue-validation'
 import { PUBLISHED_MARKER_LINE } from '../tools/dev-review-policy/journal-reconstruction'
 import { readEngineStage } from '../loops/dev-review/run-control/task-status'
+import { pauseGrantsBareResume, readPauseState } from '../loops/dev-review/driver/pause-resume'
+import { isSelfResumingPauseDetail, isUsageLimitPauseDetail } from '../loops/dev-review/driver/round-assess'
+import { resolveNewestFrozenBrief } from '../tools/task-contract/brief-validation'
+import { briefHash } from '../tools/task-contract/review-input-manifest'
 import { COMMENT_MARKER_PREFIX_PATTERN, REGION_PREFIXES } from '../tools/legacy-markers'
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
@@ -75,7 +81,9 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -148,7 +156,7 @@ const ADMIN_PERMISSION = 'ADMIN'
 /** Longest the list of workflows may lag behind Actions being switched on, and how often it is read again. */
 const WORKFLOW_LIST_WAIT_MS = 60_000
 const WORKFLOW_LIST_POLL_MS = 5_000
-/** Pauses the driver lifts on its own after a bounded backoff; every other pause waits on a ruling. */
+/** Pauses the driver lifts on its own while its retries last; every other pause waits on a ruling. */
 const SELF_RESUMING_PAUSES = new Set(['infrastructure', 'stale_driver'])
 const PAUSE_MARKER = new RegExp(`<!--\\s*${COMMENT_MARKER_PREFIX_PATTERN}:loop:paused:([a-z_]+)\\s*-->`, 'i')
 const DEVELOPER_ROUND_MARKER = new RegExp(
@@ -869,7 +877,7 @@ export function postEvalTrialRecord(deps: WholeLoopPorts, repo: string, issue: n
 /** Opens the start-only run's pull request, on the sandbox alone. */
 export function openStartPullRequest(deps: WholeLoopPorts, repo: string, branch: string, issue: number): string {
   requireSandbox(deps, repo)
-  const title = `Whole-loop start-only run for Issue ${issue}`
+  const title = `Test(evals): Whole-loop start-only run for Issue ${issue}`
   return deps.forge.createPullRequest(repo, branch, title, START_PULL_REQUEST_BODY)
 }
 
@@ -889,6 +897,19 @@ export function rulingPauseOf(comments: readonly ForgeComment[]): string | null 
     if (reason !== undefined) return SELF_RESUMING_PAUSES.has(reason) ? null : reason
   }
   return null
+}
+
+/**
+ * The reason of a self-lifting pause that now holds the run for good, read from
+ * the run's own pause record, or `null`. Its automatic retries are used up. A
+ * pause on a rate limit, a usage limit or a code host that did not answer waits
+ * by itself whatever its count, so it is never one.
+ */
+export function heldPauseOf(runtimeDirectory: string, task: number): string | null {
+  const held = readPauseState(runtimeDirectory, task)
+  if (held === null || !SELF_RESUMING_PAUSES.has(held.reason) || pauseGrantsBareResume(held)) return null
+  if (isSelfResumingPauseDetail(held.detail) || isUsageLimitPauseDetail(held.detail)) return null
+  return held.reason
 }
 
 /** The ready-gate state the pull request's Evidence block records. */
@@ -983,13 +1004,13 @@ function findingFile(location: string): string {
  * Each reviewer's latest verdict comment, as the merge gate reads it, as a
  * recorded review: its output is the structured result the comment states,
  * bound to the head and base it judged, to the trial's brief when its brief
- * hash is the one frozen on the trial Issue, and to the diff between the two
- * commits it judged.
+ * hash is that of the newest brief frozen on the trial Issue, and to the diff
+ * between the two commits it judged.
  */
 function recordedReviews(
   comments: readonly ForgeComment[],
   input: VinayaProcessInput,
-  frozenBriefHashes: ReadonlySet<string>,
+  frozenHash: string | null,
   clone: string
 ): RecordedReview[] {
   const reviews: RecordedReview[] = []
@@ -1000,7 +1021,7 @@ function recordedReviews(
     const verdict = extract([latest.body])
     const headSha = verdict.headSha === null ? '' : fullCommit(clone, verdict.headSha)
     const baseSha = verdict.baseSha === null ? '' : fullCommit(clone, verdict.baseSha)
-    const bound = verdict.briefHash !== null && frozenBriefHashes.has(verdict.briefHash)
+    const bound = verdict.briefHash !== null && verdict.briefHash === frozenHash
     reviews.push({
       reviewId: latest.url,
       role,
@@ -1035,14 +1056,18 @@ function recordedReviews(
   return reviews
 }
 
-/** The `Brief hash:` lines of the frozen-brief comments on the trial Issue. */
-function frozenBriefHashesOf(comments: readonly ForgeComment[]): Set<string> {
-  const hashes = new Set<string>()
-  for (const comment of comments) {
-    const m = /^Brief hash:\s*([0-9a-f]{64})\s*$/im.exec(comment.body.split('\n')[0] ?? '')
-    if (m) hashes.add((m[1] as string).toLowerCase())
-  }
-  return hashes
+/**
+ * The hash the loop and its reviewers carry for the newest brief frozen on the
+ * trial Issue by `login`: the product's hash of the brief as read back from the
+ * comment, which the comment's own `Brief hash:` line need not equal. `null`
+ * when the login froze none.
+ */
+function frozenBriefHashOf(comments: readonly ForgeComment[], login: string): string | null {
+  const brief = resolveNewestFrozenBrief(
+    comments.map((comment) => ({ body: comment.body, author: comment.author?.login ?? null })),
+    [login]
+  )
+  return brief === null ? null : briefHash(brief.content)
 }
 
 interface RecordFacts {
@@ -1105,12 +1130,7 @@ export async function buildTrialRecord(facts: RecordFacts): Promise<VinayaTrialR
       }))
     }
     const own = ownComments(pullRequest.comments, facts.login)
-    const judged = recordedReviews(
-      own,
-      input,
-      frozenBriefHashesOf(ownComments(facts.issueComments, facts.login)),
-      clone
-    )
+    const judged = recordedReviews(own, input, frozenBriefHashOf(facts.issueComments, facts.login), clone)
     reviews = judged.map((review) => ({
       ...review,
       binding: { ...review.binding, baseSha: recordedAs(review.binding.baseSha) }
@@ -1394,7 +1414,7 @@ function finishedHead(watch: RunWatch, pullRequest: ForgePullRequest | null): st
   return published ? head : null
 }
 
-/** Waits for the run to end, stopping it at a ruling pause, once it has finished, or at its deadline. */
+/** Waits for the run to end, stopping it at a pause that holds it, once it has finished, or at its deadline. */
 async function awaitRun(
   handle: TaskRunHandle,
   deps: WholeLoopPorts,
@@ -1412,10 +1432,9 @@ async function awaitRun(
     await Promise.race([handle.exited, deps.sleep(pollMs)])
     if (code !== null) return { kind: 'exited', code }
     const pullRequest = deps.forge.pullRequestFor(watch.sandbox, watch.branch)
-    const paused = rulingPauseOf([
-      ...deps.forge.issueComments(watch.sandbox, watch.issue),
-      ...(pullRequest?.comments ?? [])
-    ])
+    const paused =
+      rulingPauseOf([...deps.forge.issueComments(watch.sandbox, watch.issue), ...(pullRequest?.comments ?? [])]) ??
+      heldPauseOf(watch.runtimeDirectory, watch.issue)
     if (paused !== null) {
       await handle.stop()
       return { kind: 'paused', reason: paused }
@@ -1497,6 +1516,33 @@ export function closeSandboxItems(deps: WholeLoopPorts, repo: string): void {
 }
 
 /**
+ * Gives the owner access to `folder` and every folder inside it, since nothing
+ * can be removed from a folder with no write permission. A symbolic link is
+ * never followed, so no mode outside `folder` changes. A folder that refuses is
+ * left for the removal to report.
+ */
+function openFolders(folder: string): void {
+  try {
+    const stat = lstatSync(folder)
+    if (!stat.isDirectory()) return
+    chmodSync(folder, (stat.mode & 0o7777) | 0o700)
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (entry.isDirectory()) openFolders(join(folder, entry.name))
+    }
+  } catch {
+    // The removal meets the same folder and says why.
+  }
+}
+
+/** Removes the trial folder; a failure is logged with its path and changes neither the result nor the refusal. */
+function removeTrialFolder(deps: WholeLoopPorts, trialRoot: string): void {
+  attemptCleanUp(deps, `removing the trial folder ${trialRoot}`, () => {
+    openFolders(trialRoot)
+    rmSync(trialRoot, { recursive: true, force: true })
+  })
+}
+
+/**
  * Runs one trial with the sandbox's Actions off before anything is written and
  * off again when it ends, however it ends, closes what is still open in the
  * sandbox, and removes the trial's folder.
@@ -1523,7 +1569,7 @@ async function withOpenTrial<T>(
     if (error instanceof Refused) return { ok: false, refusal: error.refusal }
     throw error
   } finally {
-    rmSync(trialRoot, { recursive: true, force: true })
+    removeTrialFolder(deps, trialRoot)
   }
 }
 
@@ -1577,7 +1623,8 @@ async function openTrial<T>(
   const setup = addSetupCommit(deps, sandbox, clone, c.baseRevision)
   await enableTrialCheckAlone(deps, sandbox, clone, c.baseRevision)
 
-  const title = `Whole-loop trial ${c.id} attempt ${options.attempt}`
+  // The product's title rule: the loop checks the Issue's title when it writes the pull request's body.
+  const title = `Test(evals): Whole-loop trial ${c.id} attempt ${options.attempt}`
   const issue = deps.forge.createIssue(sandbox, title, issueBody)
   const branch = issueBranchName(issue)
   const trial: OpenTrial = {

@@ -10,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync
 } from 'node:fs'
@@ -28,6 +29,10 @@ import { appendLoopLogLine, loopLogPathFor } from '@harness/kernel/log/client/lo
 import type { Stage } from '@harness/workflow/tools/follow-view.js'
 import { createStageNarrator } from '../bin/run-engine'
 import { createTaskWorktree } from '../loops/dev-review/driver/developer-dispatch'
+import { type PauseState, writePauseState } from '../loops/dev-review/driver/pause-resume'
+import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/driver/round-assess'
+import { briefMarkerFor, checkForgeTitle, resolveNewestFrozenBrief } from '../tools/task-contract/brief-validation'
+import { briefHash } from '../tools/task-contract/review-input-manifest'
 import { renderCase } from './vinaya-renderer'
 import {
   addSetupCommit,
@@ -143,13 +148,16 @@ class FakeForge implements WholeLoopForge {
   /** Workflows GitHub keeps active whatever is asked, and ones its list never shows. */
   stuck = new Set<string>()
   unlisted = new Set<string>()
+  /** The title of every pull request the runner itself opened. */
+  pullRequestTitles: string[] = []
 
   /** Every write in order, without the repository. */
   get ops() {
     return this.writes.map((w) => w.op)
   }
-  createPullRequest(repo: string, branch: string) {
+  createPullRequest(repo: string, branch: string, title: string) {
     this.write('create-pull-request', repo)
+    this.pullRequestTitles.push(title)
     return `https://forge.example/${repo}/pull/${branch}`
   }
   actionsEnabled() {
@@ -283,8 +291,35 @@ interface WaitingRun {
 
 type RunShape = 'passing' | 'stopped' | WaitingRun
 
+/** The comment the product freezes a brief in: its marker, the `Brief hash:` line, then the brief. */
+function briefComment(brief: string): string {
+  return `${briefMarkerFor(1)}\nBrief hash: ${briefHash(brief)}\n${brief}\n`
+}
+
+/** The hash the loop and the reviewers compute from that comment, as the newest brief its author froze. */
+function carriedHash(body: string): string {
+  const brief = resolveNewestFrozenBrief([{ body, author: LOGIN }], [LOGIN])
+  if (brief === null) throw new Error('not a frozen brief comment')
+  return briefHash(brief.content)
+}
+
+/** Freezes the brief on the trial Issue and returns the hash the run's reviews carry. */
+type FreezeBrief = (forge: FakeForge, repo: string, issue: { body: string; comments: ForgeComment[] }) => string
+
+const freezeAsTheProductDoes: FreezeBrief = (forge, repo, issue) => {
+  const body = briefComment(issue.body)
+  forge.comment(repo, issue, body)
+  return carriedHash(body)
+}
+
 /** What one fake run does: the Developer's commit and push, the pull request, both reviews and the loop's markers. */
-function fakeTaskRun(forge: FakeForge, shape: RunShape, flow: string, seen: TaskRunRequest[]) {
+function fakeTaskRun(
+  forge: FakeForge,
+  shape: RunShape,
+  flow: string,
+  seen: TaskRunRequest[],
+  freeze: FreezeBrief = freezeAsTheProductDoes
+) {
   return (request: TaskRunRequest): TaskRunHandle => {
     seen.push(request)
     const repo = request.env.GH_REPO as string
@@ -292,8 +327,7 @@ function fakeTaskRun(forge: FakeForge, shape: RunShape, flow: string, seen: Task
     const branch = `task/issue-${issue}`
     const issueRecord = forge.issues.get(issue)
     if (issueRecord === undefined) throw new Error('the run started on no trial Issue')
-    const briefHash = 'b'.repeat(64)
-    forge.comment(repo, issueRecord, `Brief hash: ${briefHash}\n${issueRecord.body}`)
+    const reviewHash = freeze(forge, repo, issueRecord)
 
     const clone = request.cwd
     const base = sh(clone, ['rev-parse', 'main'])
@@ -314,7 +348,7 @@ function fakeTaskRun(forge: FakeForge, shape: RunShape, flow: string, seen: Task
       `Closes #${issue}\n\n<!-- VINAYA:BEYOND-SURFACE:START -->\n<!-- VINAYA:BEYOND-SURFACE:END -->\n\n${evidence}\n`
     )
     forge.comment(repo, pr, '<!-- vinaya:developer:round-1 -->')
-    const binding = `Judged head: ${head}\nJudged base: ${base}\nBrief hash: ${briefHash}`
+    const binding = `Judged head: ${head}\nJudged base: ${base}\nBrief hash: ${reviewHash}`
     if (shape !== 'stopped') {
       forge.comment(repo, pr, `VERDICT: APPROVE\n${binding}`)
       forge.comment(repo, pr, `VERDICT: PASS\n${binding}`)
@@ -2250,6 +2284,214 @@ for (const close of [GH_FORGE.closeIssue, GH_FORGE.closePullRequest]) {
       forge.open = { issues: [7], pullRequests: [8] }
       expect(() => closeSandboxItems(deps, repo)).toThrow(message)
       expect(forge.writes).toEqual([])
+    }
+  })
+})
+
+// ── Titles, held pauses, the frozen brief and the trial folder ──────────────
+
+describe('the title rule', () => {
+  it("a trial title passes the product's title rule, and so does the start-only pull request title", async () => {
+    const { forge, deps } = harness()
+    const outcome = await runWholeLoopTrial(options({ attempt: 3 }), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    const issueTitle = forge.issues.get(outcome.result.sandbox.issue)?.title ?? ''
+    expect(issueTitle).toBe(`Test(evals): Whole-loop trial ${developmentCase.id} attempt 3`)
+    openStartPullRequest(deps, SANDBOX, 'task/issue-7', 7)
+    expect(forge.pullRequestTitles).toEqual(['Test(evals): Whole-loop start-only run for Issue 7'])
+    for (const title of [issueTitle, ...forge.pullRequestTitles]) {
+      expect(checkForgeTitle(title)).toEqual({ status: 'pass', errors: [] })
+    }
+  })
+})
+
+describe('a held pause', () => {
+  /** A run that stays up, holding the pause record the product writes in its runtime directory. */
+  async function pausedRun(record: Pick<PauseState, 'reason' | 'detail' | 'infrastructureRetries'>) {
+    const { forge, deps, started } = harness()
+    steppedClock(deps)
+    const start = fakeTaskRun(forge, { published: 'none', stage: null }, 'v1', started)
+    let stops = 0
+    deps.startTaskRun = (request) => {
+      const handle = start(request)
+      const issue = Number(request.argv[request.argv.indexOf('--issue') + 1])
+      writePauseState(request.env.VINAYA_RUNTIME_DIR as string, {
+        task: issue,
+        round: 1,
+        head: repository.base,
+        branch: `task/issue-${issue}`,
+        prNumber: null,
+        pausedAt: new Date(0).toISOString(),
+        ...record
+      })
+      return {
+        exited: handle.exited,
+        stop: () => {
+          stops++
+          return handle.stop()
+        }
+      }
+    }
+    const outcome = await runWholeLoopTrial(options({ runTimeoutMs: 1_000 }), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(stops).toBe(1)
+    return outcome.result
+  }
+
+  const spent = MAX_INFRASTRUCTURE_RETRIES
+
+  for (const reason of ['infrastructure', 'stale_driver'] as const) {
+    it(`a pause with no retry left ends the trial: ${reason}`, async () => {
+      const result = await pausedRun({ reason, detail: 'the step failed', infrastructureRetries: spent })
+      expect(result.end).toEqual({ kind: 'paused', reason })
+      // The first read, long before the time limit.
+      expect(result.wallTimeMs).toBe(5)
+    })
+  }
+
+  for (const [name, detail, retries] of [
+    ['a retry left', 'the step failed', spent - 1],
+    ['a rate limit', 'GitHub rate limit: the hourly budget is spent', spent],
+    ['a usage limit', "Usage limit: claude's usage limit was reached", spent],
+    ['an outage', 'GitHub did not answer: HTTP 502', spent]
+  ] as const) {
+    it(`a pause with no retry left ends the trial, but not one with ${name}`, async () => {
+      const result = await pausedRun({ reason: 'infrastructure', detail, infrastructureRetries: retries })
+      expect(result.end).toEqual({ kind: 'timed-out' })
+    })
+  }
+})
+
+describe('the frozen brief', () => {
+  async function reviewBound(freeze: FreezeBrief) {
+    const { forge, deps, started } = harness()
+    deps.startTaskRun = fakeTaskRun(forge, 'passing', 'v1', started, freeze)
+    const outcome = await runWholeLoopTrial(options(), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    return outcome.result.verdicts['generic-review-bound'].verdict
+  }
+
+  it("a review is bound to the brief the product froze: the product's hash passes", async () => {
+    expect(await reviewBound(freezeAsTheProductDoes)).toBe('pass')
+  })
+
+  const others: [string, FreezeBrief][] = [
+    [
+      'the posted `Brief hash:` line',
+      (forge, repo, issue) => {
+        const body = briefComment(issue.body)
+        forge.comment(repo, issue, body)
+        expect(briefHash(issue.body)).not.toBe(carriedHash(body))
+        return briefHash(issue.body)
+      }
+    ],
+    [
+      "an older brief's hash",
+      (forge, repo, issue) => {
+        const older = freezeAsTheProductDoes(forge, repo, issue)
+        forge.comment(repo, issue, briefComment(`${issue.body}\nSuperseding.`).replace(':brief:v1', ':brief:v2'))
+        return older
+      }
+    ],
+    [
+      'the hash of a brief another login posted',
+      (forge, repo, issue) => {
+        freezeAsTheProductDoes(forge, repo, issue)
+        const body = briefComment('Another brief.').replace(':brief:v1', ':brief:v2')
+        issue.comments.push({ body, url: 'https://forge.example/other', author: { login: 'someone-else' } })
+        return carriedHash(body)
+      }
+    ],
+    [
+      'a made-up hash',
+      (forge, repo, issue) => {
+        freezeAsTheProductDoes(forge, repo, issue)
+        return 'b'.repeat(64)
+      }
+    ]
+  ]
+  for (const [name, freeze] of others) {
+    it(`a review is bound to the brief the product froze: ${name} fails`, async () => {
+      expect(await reviewBound(freeze)).toBe('fail')
+    })
+  }
+})
+
+describe('the trial folder', () => {
+  const mode = (path: string) => statSync(path).mode & 0o777
+
+  /** A read-only folder outside every trial, holding one file. */
+  function outsideFolder(): string {
+    const folder = join(fixtureDir('whole-loop-outside'), 'kept')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'file.txt'), 'kept\n')
+    chmodSync(folder, 0o500)
+    return folder
+  }
+
+  /** Read-only folders, nested, with a link to `outside`, as a run leaves them in its trial folder. */
+  function leaveReadOnly(trialRoot: string, outside: string) {
+    const candidate = join(trialRoot, 'runtime', 'candidate')
+    mkdirSync(join(candidate, 'nested'), { recursive: true })
+    writeFileSync(join(candidate, 'nested', 'file.ts'), 'export {}\n')
+    symlinkSync(outside, join(candidate, 'link'))
+    chmodSync(join(candidate, 'nested'), 0o555)
+    chmodSync(candidate, 0o555)
+  }
+
+  function expectUntouched(outside: string) {
+    expect(mode(outside)).toBe(0o500)
+    expect(readdirSync(outside)).toEqual(['file.txt'])
+    chmodSync(outside, 0o700)
+  }
+
+  it('the trial folder is removed after a passing run with read-only folders in it', async () => {
+    const { deps, logged } = harness()
+    const workRoot = fixtureDir('whole-loop-trial')
+    deps.workRoot = () => workRoot
+    const outside = outsideFolder()
+    const start = deps.startTaskRun
+    deps.startTaskRun = (request) => {
+      leaveReadOnly(dirname(request.cwd), outside)
+      return start(request)
+    }
+    expect((await runWholeLoopTrial(options(), deps)).ok).toBe(true)
+    expect(readdirSync(workRoot)).toEqual([])
+    expect(logged.filter((line) => line.includes('removing the trial folder'))).toEqual([])
+    expectUntouched(outside)
+  })
+
+  it('the trial folder is removed after a refusal with read-only folders in it', async () => {
+    const { forge, deps } = harness()
+    const workRoot = fixtureDir('whole-loop-trial')
+    deps.workRoot = () => workRoot
+    const outside = outsideFolder()
+    forge.pushMain = (_repo, clone) => leaveReadOnly(dirname(clone), outside)
+    const outcome = await runWholeLoopTrial(options(), deps)
+    expect(outcome).toMatchObject({ ok: false, refusal: { code: 'bad_setup_commit' } })
+    expect(readdirSync(workRoot)).toEqual([])
+    expectUntouched(outside)
+  })
+
+  it('the trial folder is removed or else logged with its path, and the result stays', async () => {
+    const { deps, logged } = harness()
+    const workRoot = fixtureDir('whole-loop-trial')
+    deps.workRoot = () => workRoot
+    const start = deps.startTaskRun
+    let trialRoot = ''
+    deps.startTaskRun = (request) => {
+      trialRoot = dirname(request.cwd)
+      // Nothing can leave a read-only work root, which is outside the trial folder and stays as it is.
+      chmodSync(workRoot, 0o500)
+      return start(request)
+    }
+    try {
+      const outcome = await runWholeLoopTrial(options(), deps)
+      expect(outcome).toMatchObject({ ok: true, result: { passed: true } })
+      expect(logged.some((line) => line.includes(`removing the trial folder ${trialRoot} failed: `))).toBe(true)
+      expect(mode(workRoot)).toBe(0o500)
+    } finally {
+      chmodSync(workRoot, 0o700)
     }
   })
 })
