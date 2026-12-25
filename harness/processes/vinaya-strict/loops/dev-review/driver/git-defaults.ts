@@ -55,23 +55,25 @@ export function scanStreamToString(stream: Buffer | string | null | undefined): 
 
 /**
  * Runs the configured scanner as a repository subprocess over `cwd` (the
- * head-verified candidate copy, appended as the final argument), with:
+ * head-verified candidate copy, appended as the final argument, so a scanner
+ * that takes the folder as an option needs that option last in `command`), with:
  *   - a CONSTRUCTED environment carrying only `WORKER_ENV_ALLOWLIST_KEYS` —
  *     the same baseline `checks/runner.ts`'s `buildCheckEnv` gives every check
  *     (`harness/kernel/isolation/isolation.md` §2), so NO forge credential
  *     (`GH_TOKEN`/`GITHUB_TOKEN`) ever reaches a scanner running
  *     pull-request-authored configuration;
- *   - the pinned command the config names (`npx --yes <pkg>@<version> scan`),
+ *   - the pinned command the config names (`npx --yes <pkg>@<version> ...`),
  *     spawned via `execFile`, never a shell — the argv is the config's list
  *     plus the directory, so no shell interpretation of any element;
  *   - a time limit and an output-buffer cap.
  *
- * A completed run's exit code is deliberately NOT read as a verdict (Traps to
- * avoid: the scanner's exit codes are not proven live, so they are never relied
- * on) — whatever it printed IS the scan result the security pass reads, passed
- * through as `ok`. Only an inability to run to completion — the executable
- * missing, a timeout, or an output overflow — is `ok: false`, which the loop
- * reports to the reviewer and the Log as `failed` and continues past.
+ * A completed run's exit code is deliberately NOT read as a verdict (scanners
+ * differ: one exits non-zero because it has findings). A run that exited 0, or
+ * printed on its standard output, is `ok` and what it printed is the report the
+ * security pass reads. `ok: false` is a run that exited with an error and
+ * printed nothing on its standard output (its error text is the reason), or one
+ * that could not run to completion — the executable missing, a timeout, or an
+ * output overflow. The loop tells the reviewer it `failed` and continues.
  */
 export function defaultRunSecurityScanSubprocess(command: readonly string[], scanTargetDir: string): SecurityScanRun {
   const exe = command[0]
@@ -125,12 +127,13 @@ export function defaultRunSecurityScanSubprocess(command: readonly string[], sca
       return { ok: false, reason: `scanner output exceeded ${SECURITY_SCAN_MAX_BUFFER_BYTES} bytes` }
     if (e.code === 'ETIMEDOUT' || e.signal === 'SIGTERM')
       return { ok: false, reason: `scanner timed out after ${SECURITY_SCAN_TIMEOUT_MS}ms` }
-    // A run that exited non-zero: its output is the scan result, passed through
-    // (exit status not read as pass/fail). Only a run that printed nothing at
-    // all is a genuine failure with no result to hand the reviewer.
-    const combined = `${scanStreamToString(e.stdout)}${scanStreamToString(e.stderr)}`.trim()
-    if (typeof e.status === 'number' && combined.length > 0) return { ok: true, output: combined }
-    return { ok: false, reason: e.message }
+    // A run that exited non-zero with a report on standard output ran (exit
+    // status not read as pass/fail). Error text alone is not a report.
+    if (typeof e.status !== 'number') return { ok: false, reason: e.message }
+    const stdout = scanStreamToString(e.stdout)
+    const stderr = scanStreamToString(e.stderr)
+    if (stdout.trim().length === 0) return { ok: false, reason: stderr.trim() || e.message }
+    return { ok: true, output: `${stdout}${stderr}`.trim() }
   } finally {
     // A child process the step started: whatever it did to a repository is unseen, so the memo is emptied.
     clearGitReadMemo('security scan')

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -1256,7 +1256,7 @@ describe('decideSecurityScan — the four outcomes', () => {
     expect(out.kind).toBe('ran')
     if (out.kind === 'ran') {
       expect(out.output.length).toBeLessThan(huge.length)
-      expect(out.output).toContain('earlier characters truncated')
+      expect(out.output).toContain('characters left out')
     }
   })
 })
@@ -1265,10 +1265,15 @@ describe('capSecurityScanOutput — bounds only an over-long scan', () => {
   it('returns short output unchanged', () => {
     expect(capSecurityScanOutput('clean')).toBe('clean')
   })
-  it('keeps the tail and notes the drop for over-long output', () => {
-    const capped = capSecurityScanOutput('a'.repeat(SECURITY_SCAN_OUTPUT_MAX_CHARS + 100))
-    expect(capped).toContain('100 earlier characters truncated')
-    expect(capped.endsWith('a'.repeat(50))).toBe(true)
+  it("keeps a long report's beginning and its end, with the count left out between them", () => {
+    const half = SECURITY_SCAN_OUTPUT_MAX_CHARS / 2
+    const report = `${'a'.repeat(half)}${'m'.repeat(100)}${'z'.repeat(half)}`
+    const [head = '', tail = ''] = capSecurityScanOutput(report).split('\n[... 100 characters left out ...]\n')
+    expect(report.startsWith(head)).toBe(true)
+    expect(report.endsWith(tail)).toBe(true)
+    expect(head.length).toBeGreaterThan(tail.length)
+    expect(tail.length).toBeGreaterThan(0)
+    expect(head.length + tail.length).toBe(SECURITY_SCAN_OUTPUT_MAX_CHARS)
   })
 })
 
@@ -1310,6 +1315,15 @@ describe('securityScanPieces / renderReviewerDispatchPrompt — the scan reaches
     const prompt = renderReviewerDispatchPrompt('reviewer', { ...FACTS, configScan: scan })
     expect(prompt).not.toContain('AGENT-CONFIG SCAN')
     expect(prompt).not.toContain('agentshield output')
+  })
+
+  it('tells the security pass alone that the report covers the whole head', () => {
+    const configScan: SecurityScanOutcome = { kind: 'ran', output: 'agentshield output' }
+    const sentence = 'only what this pull request adds or makes worse can be a finding'
+    const security = renderReviewerDispatchPrompt('security', { ...FACTS, configScan })
+    expect(security).toContain('covers every agent-config file of the whole head')
+    expect(security).toContain(sentence)
+    expect(renderReviewerDispatchPrompt('reviewer', { ...FACTS, configScan })).not.toContain(sentence)
   })
 
   it('tells the security pass which non-ran reason it was', () => {
@@ -1368,5 +1382,75 @@ describe('defaultRunSecurityScanSubprocess — the real runner isolates the scan
       else process.env.GITHUB_TOKEN = priorGithub
       rmSync(target, { recursive: true, force: true })
     }
+  })
+})
+
+// The pinned scanner's argument rule, held by a stand-in so no package is fetched:
+// no positional argument, the folder only as `--path <folder>`.
+const STAND_IN_SCANNER = `
+[ "$1" = scan ] || exit 64
+shift
+folder=
+while [ $# -gt 0 ]; do
+  if [ "$1" = --path ] && [ $# -ge 2 ]; then
+    folder=$2
+    shift 2
+  else
+    echo "error: too many arguments for 'scan'. Expected 0 arguments but got $#." >&2
+    exit 1
+  fi
+done
+[ -n "$folder" ] || { echo "error: --path is required" >&2; exit 1; }
+echo "stand-in report for $folder"
+`
+
+describe("this repository's configured scanner command", () => {
+  let dir: string
+  let target: string
+  let command: string[]
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vinaya-scan-stand-in-'))
+    target = mkdtempSync(join(tmpdir(), 'vinaya-scan-target-'))
+    const script = join(dir, 'scanner.sh')
+    writeFileSync(script, STAND_IN_SCANNER)
+    const config = JSON.parse(readFileSync(new URL('../../../../../vinaya.config.json', import.meta.url), 'utf8')) as {
+      securityScan: { command: string[] }
+    }
+    const configured = config.securityScan.command
+    const pkg = configured.findIndex((part) => part.startsWith('ecc-agentshield@'))
+    expect(pkg).toBeGreaterThan(0)
+    command = ['sh', script, ...configured.slice(pkg + 1)]
+  })
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(target, { recursive: true, force: true })
+  })
+
+  it('returns the report for the given folder', () => {
+    expect(defaultRunSecurityScanSubprocess(command, target)).toEqual({
+      ok: true,
+      output: `stand-in report for ${target}\n`
+    })
+  })
+
+  it('is a failed scan without its last element', () => {
+    const result = defaultRunSecurityScanSubprocess(command.slice(0, -1), target)
+    expect(result).toEqual({ ok: false, reason: expect.stringContaining("too many arguments for 'scan'") })
+  })
+})
+
+describe('defaultRunSecurityScanSubprocess — a scan that ran or failed', () => {
+  const run = (script: string) => defaultRunSecurityScanSubprocess(['sh', '-c', script], tmpdir())
+
+  it('fails on an error exit with only error text, giving that text as the reason', () => {
+    expect(run('echo "bad arguments" >&2; exit 1')).toEqual({ ok: false, reason: 'bad arguments' })
+  })
+
+  it('ran on an error exit with a report on standard output', () => {
+    expect(run('echo "12 critical"; exit 2')).toEqual({ ok: true, output: '12 critical' })
+  })
+
+  it('ran on exit 0 with no output', () => {
+    expect(run('exit 0')).toEqual({ ok: true, output: '' })
   })
 })

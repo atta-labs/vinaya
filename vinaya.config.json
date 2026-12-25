@@ -98,7 +98,7 @@
     "maxTaskMinutes": 600
   },
   "securityScan": {
-    "command": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan"]
+    "command": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan", "--path"]
   },
   "gateCutovers": {
     "objectivesSinceIssue": 404,
