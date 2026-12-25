@@ -5,6 +5,7 @@ import { DEV_TOOLS_TOOL_TIMEOUT_SEC } from '@harness/kernel/tools/host/dev-tools
 import { mcpRule, type RoleGrants } from '../manifest'
 import {
   normalizedCapabilities,
+  gitProgramPlaces,
   preToolUseScript,
   RESUME_SESSION_PLACEHOLDER,
   resolveGrantValues,
@@ -107,12 +108,17 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
   const hasShell = grants.tools.claude.Bash === 'allow'
   const shellAllow = hasShell ? grants.shell.allow : []
   const shellDeny = hasShell ? grants.shell.deny : []
+  // Refused inside the writable roots, by the shell's sandbox and by the file tools' guard. A role that writes
+  // nowhere gets no list at all.
+  const refusedPlaces = writableRoots.length === 0 ? [] : gitProgramPlaces(paths.variables, paths.openHookFolders)
+  const refusal = refusedPlaces.length === 0 ? {} : { denyWrite: refusedPlaces }
   const hookPolicy: HookPolicy = {
     tools: grants.tools.claude,
     shellAllow,
     shellDeny,
     shellDefaultAllow: shellDefaultAllow,
     writableRoots,
+    ...(refusedPlaces.length === 0 ? {} : { refusedPlaces }),
     guards: grants.hooks,
     ...(trial === undefined ? {} : { trial: trial.hook })
   }
@@ -140,9 +146,10 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
       },
       filesystem:
         paths.trial === undefined || trial === undefined
-          ? { allowWrite: writableRoots, denyRead }
+          ? { allowWrite: writableRoots, denyRead, ...refusal }
           : {
               allowWrite: writableRoots,
+              ...refusal,
               denyRead: [...paths.trial.deniedRoots.shell, ...denyRead],
               allowRead: trial.readable
             }

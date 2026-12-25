@@ -426,7 +426,7 @@ const LAUNCHED_SHAPES: readonly RoleContract[] = [
 ]
 
 const STORED_NORMAL_LAUNCHES: string[][] = [
-  ['developer', '2eb66e922038bafa', 'de5471ec626e95db'],
+  ['developer', '35cfe538f36bd11a', 'de5471ec626e95db'],
   ['code-reviewer', 'ff4c7bcf5fc3e77f', '70481646dc8ffac0'],
   ['security-reviewer', 'ff4c7bcf5fc3e77f', '70481646dc8ffac0'],
   ['plan-reviewer', 'bb56dfaff9b876c8', '9e42ae359068520f']

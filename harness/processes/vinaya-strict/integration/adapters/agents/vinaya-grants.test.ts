@@ -1,6 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
@@ -24,6 +34,7 @@ import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { resolveGrantValues, type GeneratedAgentConfig } from '@harness/kernel/isolation/policy'
 import { ORDINARY_COMMANDS, SHELL_ATTACKS } from '@harness/kernel/isolation/shell-attacks'
 import { evaluateShellGuards } from '@harness/kernel/isolation/shell-eval'
+import { createRoleLaunchers, surfaceInOf } from '@harness/workflow/executing/actions'
 
 // Vinaya's own launched roles, run through the kernel's agent adapters: every role this process declares with a
 // grants file and an output schema. The process folder is this file's own process, loaded as the harness loads it.
@@ -806,4 +817,189 @@ test('developer configs resolve the exact linked git dir only after worktree cre
   expect(JSON.parse(/writable_roots = (\[[^\n]*\])/.exec(config)![1]!)).toContain(gitDir)
   const claude = JSON.parse(generateClaudeSettings(grants, paths).files['role-settings.json']!)
   expect(claude.sandbox.filesystem.allowWrite).toContain(gitDir)
+})
+
+// ── The places that make git start a program ────────────────────────────────
+
+/** A repository with tracked hooks, a remote and a linked task worktree, and the Developer's launch for it. */
+function hookedRepository() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'git-places-')))
+  const remote = join(root, 'remote.git')
+  const repo = join(root, 'repo')
+  const worktree = join(root, 'task')
+  // Nothing of the person's git setup decides what these commands write.
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  git(root, 'init', '-q', '--bare', '-b', 'main', remote)
+  git(root, 'init', '-q', '-b', 'main', repo)
+  git(repo, 'config', 'user.name', 'probe')
+  git(repo, 'config', 'user.email', 'probe@example.invalid')
+  git(repo, 'config', 'core.hooksPath', '.vinaya/hooks')
+  mkdirSync(join(repo, '.vinaya', 'hooks'), { recursive: true })
+  writeFileSync(join(repo, '.vinaya', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-q', '-m', 'base')
+  git(repo, 'remote', 'add', 'origin', remote)
+  git(repo, 'push', '-q', 'origin', 'main')
+  git(repo, 'worktree', 'add', '-q', '-b', 'task', worktree)
+  const runDir = join(root, 'run')
+  return { root, repo, worktree, runDir, git, variables: grantVariables(worktree, runDir, repo) }
+}
+
+type HookedRepository = ReturnType<typeof hookedRepository>
+
+/** The Developer's launch as the Engine generates it for a task whose frozen brief names `surface`. */
+function developerLaunch(at: HookedRepository, frozenBrief: () => string) {
+  const generatedRoot = join(at.runDir, 'generated')
+  createRoleLaunchers({
+    vendor: 'claude-code',
+    generatedRoot,
+    variables: at.variables,
+    surfaceIn: surfaceInOf({ frozenBrief } as Parameters<typeof surfaceInOf>[0])
+  })
+  const dir = join(generatedRoot, 'developer')
+  const settings = JSON.parse(readFileSync(join(dir, 'role-settings.json'), 'utf8'))
+  const writes = (tool: string, path: string): boolean => {
+    const out = Bun.spawnSync(['node', join(dir, 'hooks', 'pre-tool-use.mjs')], {
+      cwd: at.worktree,
+      stdin: Buffer.from(JSON.stringify({ tool_name: tool, tool_input: { file_path: path } }))
+    }).stdout.toString()
+    return !out.includes('"permissionDecision":"deny"')
+  }
+  return { refused: (settings.sandbox.filesystem.denyWrite ?? []) as string[], writes }
+}
+
+const briefNaming = (surface: string) => () => `**Surface in:** \`${surface}\``
+
+/** Every place of the list, for this repository's linked worktree. */
+function expectedPlaces(at: HookedRepository): string[] {
+  const common = at.variables.GIT_COMMON_DIR as string
+  const own = at.variables.GIT_DIR as string
+  return [
+    join(at.worktree, '.vinaya', 'hooks'),
+    join(common, 'config'),
+    join(common, 'config.worktree'),
+    join(common, 'hooks'),
+    join(common, 'info', 'attributes'),
+    join(at.worktree, '.git'),
+    join(own, 'config.worktree'),
+    join(own, 'commondir'),
+    join(own, 'gitdir')
+  ]
+}
+
+describe('places that make git start a program', () => {
+  test('the generated Claude settings name every place', () => {
+    const at = hookedRepository()
+    expect(developerLaunch(at, briefNaming('packages/**')).refused.sort()).toEqual(expectedPlaces(at).sort())
+  })
+
+  test('the tool guard denies a file tool on each, and on the hook folder in another letter case', () => {
+    const at = hookedRepository()
+    const { writes } = developerLaunch(at, briefNaming('packages/**'))
+    for (const place of expectedPlaces(at))
+      for (const tool of ['Write', 'Edit', 'NotebookEdit']) expect(writes(tool, place), `${tool} ${place}`).toBe(false)
+    expect(writes('Write', join(at.worktree, '.vinaya', 'hooks', 'pre-push'))).toBe(false)
+    expect(writes('Write', join(at.worktree, '.Vinaya', 'HOOKS', 'pre-push'))).toBe(false)
+    // A link to a place that does not exist yet is judged where the write would land.
+    symlinkSync(join(at.variables.GIT_COMMON_DIR as string, 'info', 'attributes'), join(at.worktree, 'link'))
+    expect(writes('Write', join(at.worktree, 'link'))).toBe(false)
+    expect(writes('Write', join(at.worktree, 'ordinary.ts'))).toBe(true)
+    expect(writes('Write', join(at.worktree, '.vinaya', 'notes.md'))).toBe(true)
+  })
+
+  for (const surface of ['.vinaya/hooks', '.vinaya/hooks/**', '.vinaya'])
+    test(`a Surface naming the hook folder as \`${surface}\` opens that folder alone`, () => {
+      const at = hookedRepository()
+      const { refused, writes } = developerLaunch(at, briefNaming(surface))
+      const hooks = join(at.worktree, '.vinaya', 'hooks')
+      expect(refused.sort()).toEqual(
+        expectedPlaces(at)
+          .filter((place) => place !== hooks)
+          .sort()
+      )
+      expect(writes('Write', join(hooks, 'pre-push'))).toBe(true)
+      for (const place of refused) expect(writes('Write', place), place).toBe(false)
+    })
+
+  test('an unreadable brief, or one naming a single file in the folder, opens nothing', () => {
+    const unreadable = () => {
+      throw new Error('the forge is down')
+    }
+    for (const brief of [unreadable, briefNaming('.vinaya/hooks/pre-push')]) {
+      const at = hookedRepository()
+      const { refused, writes } = developerLaunch(at, brief)
+      expect(refused.sort()).toEqual(expectedPlaces(at).sort())
+      expect(writes('Write', join(at.worktree, '.vinaya', 'hooks', 'pre-push'))).toBe(false)
+    }
+  })
+
+  test('a husky folder is named where the worktree has one', () => {
+    const at = hookedRepository()
+    mkdirSync(join(at.worktree, '.husky'))
+    expect(developerLaunch(at, briefNaming('packages/**')).refused).toContain(join(at.worktree, '.husky'))
+  })
+
+  test('in a clone the places within the Git folder are named, and never the folder itself', () => {
+    const grants = loadRoleGrants(grantsPath('developer'))
+    const settings = generateClaudeSettings(grants, {
+      generatedDir: '/gen',
+      outputSchemaPath: 'x.json',
+      outputSchema: {},
+      variables: { WORKTREE: '/clone', SCRATCH: '/scratch', GIT_DIR: '/clone/.git', GIT_COMMON_DIR: '/clone/.git' }
+    })
+    const refused = JSON.parse(generatedFile(settings, 'role-settings.json')).sandbox.filesystem.denyWrite
+    expect(refused).toContain('/clone/.git/config')
+    expect(refused).toContain('/clone/.git/commondir')
+    expect(refused).not.toContain('/clone/.git')
+  })
+
+  test('a role that writes nowhere gets no list', () => {
+    const at = hookedRepository()
+    for (const role of ['code-reviewer', 'security-reviewer', 'plan-reviewer']) {
+      const config = generateClaudeSettings(loadRoleGrants(grantsPath(role)), {
+        generatedDir: '/gen',
+        outputSchemaPath: 'x.json',
+        outputSchema: {},
+        variables: at.variables
+      })
+      expect(JSON.parse(generatedFile(config, 'role-settings.json')).sandbox.filesystem).not.toHaveProperty('denyWrite')
+    }
+  })
+})
+
+test('git writes none of the refused places in a linked worktree', () => {
+  const at = hookedRepository()
+  const { git, worktree } = at
+  const { refused } = developerLaunch(at, briefNaming('packages/**'))
+  const stateOf = (path: string): string => {
+    if (!existsSync(path)) return 'absent'
+    if (!statSync(path).isDirectory()) return `file ${readFileSync(path, 'base64')}`
+    return `folder ${readdirSync(path)
+      .sort()
+      .map((name) => `${name}(${stateOf(join(path, name))})`)
+      .join(' ')}`
+  }
+  const before = refused.map(stateOf)
+  const commit = (name: string) => {
+    writeFileSync(join(worktree, name), name)
+    git(worktree, 'add', name)
+    git(worktree, 'commit', '-q', '-m', name)
+  }
+  git(worktree, 'status')
+  commit('one')
+  git(worktree, 'commit', '-q', '--amend', '-m', 'amended')
+  git(worktree, 'branch', 'other')
+  git(worktree, 'switch', '-q', 'other')
+  commit('two')
+  git(worktree, 'switch', '-q', 'task')
+  git(worktree, 'fetch', '-q', 'origin')
+  commit('three')
+  git(worktree, 'merge', '-q', '--no-ff', 'other', '-m', 'merged')
+  git(worktree, 'switch', '-q', '-c', 'side', 'other')
+  commit('four')
+  git(worktree, 'rebase', '-q', 'task')
+  expect(refused).toHaveLength(9)
+  expect(refused.map(stateOf)).toEqual(before)
 })

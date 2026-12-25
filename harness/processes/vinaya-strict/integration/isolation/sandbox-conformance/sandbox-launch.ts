@@ -636,7 +636,7 @@ export function openTrialSandboxSession(options: { platform: string; trial: bool
   const generated = JSON.parse(readFileSync(join(roleDir, 'role-settings.json'), 'utf8')) as {
     sandbox: {
       network: { allowedDomains: string[] }
-      filesystem: { denyRead: string[]; allowRead?: string[]; allowWrite: string[] }
+      filesystem: { denyRead: string[]; allowRead?: string[]; allowWrite: string[]; denyWrite?: string[] }
     }
   }
   const settingsPath = join(runDir, 'srt-settings.json')
@@ -648,7 +648,7 @@ export function openTrialSandboxSession(options: { platform: string; trial: bool
         denyRead: [...new Set(generated.sandbox.filesystem.denyRead)],
         allowRead: generated.sandbox.filesystem.allowRead ?? [],
         allowWrite: generated.sandbox.filesystem.allowWrite,
-        denyWrite: []
+        denyWrite: generated.sandbox.filesystem.denyWrite ?? []
       }
     })
   )
@@ -676,6 +676,79 @@ export function openTrialSandboxSession(options: { platform: string; trial: bool
         // gives the command inside its own again.
         { TMPDIR: scratch, ...plan.env, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR, ...env },
         `${options.trial ? 'trial' : 'normal'}: ${command}`
+      ),
+    dispose: () => rmSync(root, { recursive: true, force: true })
+  }
+}
+
+export type GitSettingsSession = {
+  /** The throwaway repository's main checkout, its linked worktree and the remote it fetches from. */
+  readonly repo: string
+  readonly worktreeDir: string
+  /** The places the generated Developer settings refuse. */
+  readonly refused: string[]
+  run(command: string): Promise<CommandResult>
+  dispose(): void
+}
+
+/**
+ * A Developer's shell on a linked worktree of a throwaway repository, inside the sandbox block the Engine
+ * generates for it. Never a worktree of this repository: a refusal that failed would write its shared Git folder.
+ */
+export function openGitSettingsSession(surfaceIn: readonly string[] = []): GitSettingsSession {
+  const root = realpathSync(mkdtempSync(join(claudeScratchRoot(), 'vg-')))
+  const remote = join(root, 'remote.git')
+  const repo = join(root, 'repo')
+  const worktreeDir = join(root, 'task')
+  git(['init', '--quiet', '--bare', '-b', 'main', remote], root)
+  git(['init', '--quiet', '-b', 'main', repo], root)
+  for (const [key, value] of [
+    ['user.name', 'probe'],
+    ['user.email', 'probe@localhost'],
+    ['commit.gpgsign', 'false'],
+    ['core.hooksPath', '.vinaya/hooks']
+  ] as const)
+    git(['config', key, value], repo)
+  mkdirSync(join(repo, '.vinaya', 'hooks'), { recursive: true })
+  writeFileSync(join(repo, '.vinaya', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  git(['add', '.'], repo)
+  git(['commit', '--quiet', '-m', 'base'], repo)
+  git(['remote', 'add', 'origin', remote], repo)
+  git(['push', '--quiet', 'origin', 'main'], repo)
+  git(['worktree', 'add', '--quiet', '-b', 'task', worktreeDir], repo)
+  const runDir = join(root, 'run')
+  const generatedRoot = join(runDir, 'generated')
+  const variables = grantVariables(worktreeDir, runDir, repo)
+  const launchers = createRoleLaunchers({ vendor: 'claude-code', generatedRoot, variables, surfaceIn })
+  const roleDir = join(generatedRoot, 'developer')
+  const generated = JSON.parse(readFileSync(join(roleDir, 'role-settings.json'), 'utf8')) as {
+    sandbox: { filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite?: string[] } }
+  }
+  const refused = generated.sandbox.filesystem.denyWrite ?? []
+  const settingsPath = join(runDir, 'srt-settings.json')
+  writeFileSync(
+    settingsPath,
+    JSON.stringify({
+      network: { allowedDomains: [], deniedDomains: [] },
+      filesystem: {
+        denyRead: [...new Set(generated.sandbox.filesystem.denyRead)],
+        allowRead: [],
+        allowWrite: generated.sandbox.filesystem.allowWrite,
+        denyWrite: refused
+      }
+    })
+  )
+  const plan = sandboxProbePlanFor('claude-code', launchers.developer!, roleDir, worktreeDir, stripVinayaEnv())
+  return {
+    repo,
+    worktreeDir,
+    refused,
+    run: (command) =>
+      runIn(
+        [process.execPath, 'x', SANDBOX_RUNTIME_PACKAGE, '--settings', settingsPath, '-c', command],
+        worktreeDir,
+        { TMPDIR: variables.SCRATCH, ...plan.env, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR },
+        `git settings: ${command}`
       ),
     dispose: () => rmSync(root, { recursive: true, force: true })
   }

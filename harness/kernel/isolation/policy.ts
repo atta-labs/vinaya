@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+import { TRACKED_HOOK_DIR } from '../gates/ring0-hooks/init-hook-paths'
 import { claudeShellRule } from '../adapters/agents/claude-code/capabilities'
 import { CODEX_READ_ONLY_COMMANDS } from '../adapters/agents/codex/capabilities'
 import type { Decision, RoleGrants } from '../adapters/agents/manifest'
@@ -29,6 +32,8 @@ export interface GeneratorPaths {
   allowUnixSockets?: boolean
   /** Seconds one dev-tools call may run; the generators never go below `DEV_TOOLS_TOOL_TIMEOUT_SEC`, which an absent value keeps. */
   devToolsTimeoutSec?: number
+  /** The tracked hook folders the task's Surface covers, which are therefore left writable. */
+  openHookFolders?: readonly string[]
   /** Present only for an evaluation trial: Claude's launch is narrowed to it. */
   trial?: TrialLaunch
 }
@@ -42,6 +47,42 @@ export function resolveGrantValues(values: string[], variables: Record<string, s
   )
 }
 
+/** The folders, relative to a worktree, that hold the tracked hooks Vinaya installs. */
+export const TRACKED_HOOK_FOLDERS: readonly string[] = [TRACKED_HOOK_DIR, '.husky']
+
+/**
+ * The places that make git start a program, or point it at a folder that does: the tracked hook folder, the shared
+ * configuration, hooks and attributes, the worktree's `.git` file, and its own settings and folder pointers. The
+ * machine runs git in a task's worktree outside any sandbox, so an agent inside one may write none of them.
+ *
+ * A place that does not exist yet is named all the same, so it cannot be created. `.husky` alone is named only
+ * where the worktree has it: git is never routed to one an agent would add, and a refused folder that is absent
+ * can show inside a Linux sandbox as a placeholder, which would make the repository read as one using husky. In a
+ * clone the Git folder lies inside the worktree and `.git` is that folder, so only the places within it are named.
+ */
+export function gitProgramPlaces(
+  variables: Readonly<Record<string, string>> | undefined,
+  openHookFolders: readonly string[] = []
+): string[] {
+  const { WORKTREE: worktree, GIT_COMMON_DIR: commonDir, GIT_DIR: gitDir } = variables ?? {}
+  const places: string[] = []
+  if (worktree !== undefined) {
+    for (const folder of TRACKED_HOOK_FOLDERS) {
+      if (openHookFolders.includes(folder)) continue
+      if (folder === TRACKED_HOOK_DIR || existsSync(join(worktree, folder))) places.push(join(worktree, folder))
+    }
+  }
+  if (commonDir !== undefined) {
+    for (const name of ['config', 'config.worktree', 'hooks', 'info/attributes']) places.push(join(commonDir, name))
+    if (worktree !== undefined && !resolve(commonDir).startsWith(resolve(worktree) + sep))
+      places.push(join(worktree, '.git'))
+  }
+  if (gitDir !== undefined) {
+    for (const name of ['config.worktree', 'commondir', 'gitdir']) places.push(join(gitDir, name))
+  }
+  return [...new Set(places)]
+}
+
 export interface HookPolicy {
   tools: Record<string, Decision>
   shellAllow: string[]
@@ -49,6 +90,8 @@ export interface HookPolicy {
   /** A command no allow rule names is allowed (only the deny rules and the guards refuse); absent means it is refused. */
   shellDefaultAllow?: boolean
   writableRoots: string[]
+  /** Places inside the writable roots a file tool may still not write; absent when there are none. */
+  refusedPlaces?: string[]
   guards: RoleGrants['hooks']
   /** Present only in an evaluation trial. */
   trial?: TrialHookPolicy
@@ -62,6 +105,31 @@ export function shellTokens(rule: string): string[] {
     .split(/\s+/)
     .filter(Boolean)
 }
+
+// Appended to the hook only when the role has refused places. Letter case is ignored, since a file system may
+// ignore it too, and a link to a file that does not exist yet is followed to where the write would land.
+const REFUSED_PLACES_HOOK_SCRIPT = String.raw`
+const { lstatSync: placeStat, readlinkSync: placeLink } = await import('node:fs')
+const followedPlace = (raw) => {
+  let path = resolve(cwd, raw)
+  for (let hop = 0; hop < 40; hop += 1) {
+    try {
+      if (!placeStat(path).isSymbolicLink()) break
+      path = resolve(dirname(path), placeLink(path))
+    } catch { break }
+  }
+  return canonical(path).toLowerCase()
+}
+if (['Write', 'Edit', 'NotebookEdit', 'apply_patch'].includes(tool)) {
+  const written = tool === 'apply_patch'
+    ? patchPaths(command)
+    : [args.file_path, args.path, args.notebook_path].filter(Boolean).map(String)
+  const places = policy.refusedPlaces.map((place) => canonical(place).toLowerCase())
+  if (written.map(followedPlace).some((path) => places.some((place) => path === place || path.startsWith(place + sep)))) {
+    deny('write is to a place that makes git start a program')
+  }
+}
+`
 
 /**
  * Dependency-free handler shared by both vendors. It consumes their common
@@ -393,7 +461,7 @@ if (policy.guards.write_scope && ['Write', 'Edit', 'NotebookEdit', 'apply_patch'
     deny('write is outside the writable roots')
   }
 }
-${policy.trial === undefined ? '' : TRIAL_HOOK_SCRIPT}`
+${policy.refusedPlaces === undefined ? '' : REFUSED_PLACES_HOOK_SCRIPT}${policy.trial === undefined ? '' : TRIAL_HOOK_SCRIPT}`
 }
 
 /**
