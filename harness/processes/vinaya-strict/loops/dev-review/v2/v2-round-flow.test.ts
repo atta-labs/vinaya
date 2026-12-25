@@ -45,8 +45,8 @@ import {
   type RoundTestsResult
 } from './v2-actions'
 import { observeGitReads, setGitReadMemoEnabled, type GitReadEvent } from './git-read-memo'
-import { evaluateTestPlanGate } from '../../../checks/test-plan-gate'
-import { withLiveRecord } from '../../../tools/task-contract/live-record'
+import { evaluateTestPlanGate } from '@harness/workflow/checks/test-plan-gate'
+import { withLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
 import {
   ALL_TESTS,
   AGENTS,
