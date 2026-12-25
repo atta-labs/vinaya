@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateClaudeSettings } from './claude-code/settings'
@@ -544,6 +544,22 @@ describe('an evaluation trial', () => {
     expect(() => startTrial({ agent: 'codex', platform: 'darwin', path: '/usr/bin' })).toThrow(/Claude Code only/)
   })
 
+  test('a trial refuses to launch on folders an agent has moved', () => {
+    const { at, variables, trial, paths } = trialTree()
+    const grants = resolveRoleGrants(LAUNCHED_SHAPES[0] as RoleContract)
+    const launch = (changed: Record<string, string> = {}) =>
+      generateClaudeSettings(grants, { ...paths, trial, variables: { ...variables, ...changed } })
+    launch()
+    mkdirSync(at('other', '.git'), { recursive: true })
+    expect(() => launch({ GIT_DIR: at('other', '.git') })).toThrow(/is not a Git folder of/)
+    expect(() => launch({ GIT_DIR: at('other', '.git'), GIT_COMMON_DIR: at('other', '.git') })).toThrow(
+      /not the one the trial started with/
+    )
+    rmSync(variables.SCRATCH, { recursive: true })
+    symlinkSync(at('other'), variables.SCRATCH)
+    expect(() => launch()).toThrow(/is a link/)
+  })
+
   test('the trial hook refuses a read outside the list', () => {
     const { at, variables, trial, paths } = trialTree()
     symlinkSync(at('outside'), at('worktree', 'link'))
@@ -610,6 +626,12 @@ describe('an evaluation trial', () => {
       const result = developer(tool, input)
       expect([result.exitCode, result.stdout.toString()], `${tool} ${JSON.stringify(input)}`).toEqual([0, ''])
     }
+    // A listed folder swapped for a link, as a shell can do to its own scratch folder, opens nothing.
+    rmSync(variables.SCRATCH, { recursive: true })
+    symlinkSync(outside, variables.SCRATCH)
+    expect(refused(developer('Read', { file_path: join(outside, 'secret.txt') }))).toBe(true)
+    expect(refused(developer('Read', { file_path: join(variables.SCRATCH, 'secret.txt') }))).toBe(true)
+    expect(refused(developer('Grep', { pattern: 'x', path: outside }))).toBe(true)
     // A reviewer reads its own round's copy and no other role's.
     const copy = at('rounds', '1', 'reviewer-scratch')
     const sibling = at('rounds', '1', 'security-scratch')

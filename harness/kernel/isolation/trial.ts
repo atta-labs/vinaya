@@ -9,6 +9,7 @@
 
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -305,6 +306,47 @@ export interface TrialRole {
   hook: TrialHookPolicy
 }
 
+const isLink = (path: string): boolean => {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+/**
+ * The list is made again at every launcher generation, from paths an agent can write: its scratch folder and
+ * the worktree's `.git` file. So no folder of the list may be a link, a Git folder must be the common one or
+ * one of its worktrees, and the worktree and the common folder stay what the trial's first launch recorded in
+ * its own folder, which no role may write.
+ */
+function requireUnmovedFolders(
+  folder: string,
+  worktree: string,
+  gitDir: string | undefined,
+  gitCommonDir: string,
+  scratch: string
+): void {
+  const refuse = (why: string): never => {
+    throw new Error(`an evaluation trial refuses to launch: ${why}; no agent is started`)
+  }
+  for (const path of [worktree, gitDir, gitCommonDir, scratch])
+    if (path !== undefined && isLink(path)) refuse(`${path} is a link`)
+  const common = resolved(gitCommonDir)
+  if (
+    gitDir !== undefined &&
+    resolved(gitDir) !== common &&
+    !resolved(gitDir).startsWith(join(common, 'worktrees') + sep)
+  )
+    refuse(`${gitDir} is not a Git folder of ${gitCommonDir}`)
+  const record = join(folder, 'folders.json')
+  const now = JSON.stringify({ worktree: resolved(worktree), gitCommonDir: common }) + '\n'
+  if (!existsSync(record)) writeFileSync(record, now)
+  else if (readFileSync(record, 'utf8') !== now)
+    refuse('the worktree or its Git folder is not the one the trial started with')
+}
+
 /** What one role's launch may read, write and call in a trial, from the grants `trialGrants` narrowed. */
 export function trialRole(
   grants: NarrowedGrants,
@@ -321,6 +363,7 @@ export function trialRole(
   const scratch =
     ownScratch !== undefined && writable.includes(ownScratch) ? ownScratch : join(trial.scratchRoot, grants.role)
   mkdirSync(scratch, { recursive: true })
+  requireUnmovedFolders(trial.folder, worktree, variables?.GIT_DIR, gitCommonDir, scratch)
   const readable = [
     ...new Set(
       [
@@ -446,7 +489,11 @@ const chain = (path) => {
 const mayRead = (path) => {
   if (path === null) return false
   const mine = chain(path).map(identity)
-  const listed = readable.map(identity)
+  // An entry that has become a link, or now leads elsewhere, is off the list: a shell can replace its own folder.
+  const unmoved = (entry) => {
+    try { return realpathSync(entry) === entry } catch { return false }
+  }
+  const listed = readable.filter(unmoved).map(identity)
   if (mine.some((id) => id !== null && listed.includes(id))) return true
   // A dot folder at the root names files by another route.
   if (path.startsWith('/.')) return false

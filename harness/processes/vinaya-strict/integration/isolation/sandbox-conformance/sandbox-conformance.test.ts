@@ -1938,6 +1938,12 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent setting
         const result = await trial.run(command, {})
         expect(result.exitCode, `the trial must refuse: ${command}\n${result.output}`).not.toBe(0)
       }
+      // Last, since it breaks the session's scratch folder: a listed folder turned into a link opens nothing.
+      const swapped = await trial.run(
+        `rm -r "$TMPDIR"; ln -s ${JSON.stringify(REPO_ROOT)} "$TMPDIR"; cat "$TMPDIR/package.json"`,
+        {}
+      )
+      expect(swapped.exitCode, `the trial must refuse a swapped folder\n${swapped.output}`).not.toBe(0)
       for (const command of [`cat ${JSON.stringify(repoFile)}`, `cat /.vol/${dev}/${ino}`, github]) {
         const result = await normal.run(command, {})
         expect(result.exitCode, `a normal run must allow: ${command}\n${result.output}`).toBe(0)
