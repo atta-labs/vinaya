@@ -24,6 +24,7 @@ import {
   findOpenPrForBranch
 } from '../driver/developer-dispatch.js'
 import {
+  answersPause,
   escalationIdFor,
   isDriverPidAlive,
   pauseStatePath,
@@ -334,8 +335,9 @@ function readPauseAnswer(
       task,
       held.escalationId ?? escalationIdFor(held.task, held.round, held.head)
     )
-    if (answer.status === 'absent') return 'unanswered'
-    if (answer.status !== 'ok') return 'unreadable'
+    if (answer.status === 'corrupt') return 'unreadable'
+    if (answer.status === 'absent' || !answersPause(held, answer.value))
+      return held.continuedAt === undefined ? 'unanswered' : 'continued'
     return answer.value.decision === 'cancel' ? 'cancelled' : 'continued'
   } catch {
     return 'unreadable'

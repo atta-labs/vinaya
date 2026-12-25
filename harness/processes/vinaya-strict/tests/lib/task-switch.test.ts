@@ -10,7 +10,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseSwitchFlags } from '../../../../../apps/cli/src/commands/task-switch'
 import {
@@ -25,7 +25,6 @@ import {
   defaultControlStoreDeps,
   readResolution
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { tasksExecutionRoot } from '@harness/kernel/run-paths'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
@@ -376,7 +375,8 @@ describe('switchTask', () => {
 })
 
 const AGENTS = ['claude', 'codex'] as const
-const store = () => defaultControlStoreDeps(() => tasksExecutionRoot(root))
+const storeRoot = () => dirname(dirname(dirname(pauseStatePath(root, 7))))
+const store = () => defaultControlStoreDeps(storeRoot)
 
 /** A pause on the other agent than the one switched to, with a model and an effort recorded. */
 function holdPause(to: (typeof AGENTS)[number]): void {
@@ -395,11 +395,11 @@ function holdPause(to: (typeof AGENTS)[number]): void {
   } as Parameters<typeof writePauseState>[1])
 }
 
-function answerPause(decision: 'resume' | 'cancel'): void {
+function answerPause(decision: 'resume' | 'cancel', escalationId = 'esc-7'): void {
   const owned = acquireOwnership(store(), 7, 'answer')
   if (!owned.acquired) throw new Error('no control-store epoch')
   consumeResolutionOnce(store(), 7, owned.epoch, {
-    escalationId: 'esc-7',
+    escalationId,
     decision,
     authenticatedBy: 'operator',
     authenticatedFrom: decision,
@@ -464,11 +464,33 @@ describe('a switch over an answered pause', () => {
       })
     }
 
+    it(`refuses, the driver left alive, over an answered pause gone past with no record (${agent})`, async () => {
+      seedCheckpoint(7)
+      holdPause(agent)
+      const held = readPauseState(root, 7) as NonNullable<ReturnType<typeof readPauseState>>
+      writePauseState(root, { ...held, escalationId: undefined, continuedAt: '2026-10-27T02:00:00.000Z' })
+      startDriver()
+      await expectRefusal(agent)
+    })
+
+    it(`stops a driver whose answered pause belongs to an earlier pause at the same head (${agent})`, async () => {
+      seedCheckpoint(7)
+      holdPause(agent)
+      const held = readPauseState(root, 7) as NonNullable<ReturnType<typeof readPauseState>>
+      writePauseState(root, { ...held, escalationId: undefined, pausedAt: '2026-10-27T02:00:00.000Z' })
+      // Answered an hour before this pause was raised, under the id both share.
+      answerPause('resume', '7-2-abc')
+      startDriver()
+      const result = await switchTask({ task: 7, agent }, wired())
+      expect(result.kind).toBe('switched')
+      expect(driver.signalCode).toBe('SIGTERM')
+    })
+
     it(`refuses, the driver left alive, over an answered pause whose record is damaged (${agent})`, async () => {
       seedCheckpoint(7)
       holdPause(agent)
       answerPause('cancel')
-      const resolutions = join(tasksExecutionRoot(root), '7', 'control', 'resolution')
+      const resolutions = join(storeRoot(), '7', 'control', 'resolution')
       writeFileSync(join(resolutions, 'esc-7.json'), '{ torn')
       expect(readResolution(store(), 7, 'esc-7').status).toBe('corrupt')
       startDriver()

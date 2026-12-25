@@ -712,6 +712,11 @@ export type PauseState = {
    */
   escalationId?: string
   /**
+   * When a run went on past this pause with no answer of its own on record, as a driver does with an automatic-recovery
+   * pause whose escalation record was never written; absent while a run waits in it.
+   */
+  continuedAt?: string
+  /**
    * The in-memory `infrastructureRetries` count at the moment of this pause
    * — a second, independent source for
    * `--resume`'s bound check, alongside `recoverLoopState`'s control-store
@@ -895,6 +900,14 @@ export function readPauseState(root: string, task: number): PauseState | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Whether a resolution read under a held pause's id is that pause's own answer. A pause written with no escalation id
+ * is read under its natural id, which an earlier pause at the same head may have been answered under.
+ */
+export function answersPause(held: PauseState, resolution: { consumedAt?: string }): boolean {
+  return held.escalationId !== undefined || !(Date.parse(resolution.consumedAt ?? '') < Date.parse(held.pausedAt))
 }
 
 // --- authoritative loop-state recovery --------------------------------------

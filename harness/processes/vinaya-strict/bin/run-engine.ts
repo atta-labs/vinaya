@@ -284,6 +284,7 @@ import {
   isDriverPidAlive,
   readDriverLock,
   readResolutionRecord,
+  answersPause,
   PAUSE_REASON_PROFILE,
   pauseStatePath,
   readPauseState,
@@ -2053,6 +2054,26 @@ export function pauseStillHeld(
   }
 }
 
+/**
+ * Marks a held pause the run is about to go past with no answer of its own on record, so `task switch` reads its
+ * driver as working a turn and not as waiting. An answer that cannot be read is left to the switch, which refuses on it.
+ */
+function markPauseContinued(
+  runtimeDir: string,
+  task: number,
+  readResolution: (task: number, escalationId: string) => { consumedAt?: string } | null = readResolutionRecord
+): void {
+  const held = readPauseState(runtimeDir, task)
+  if (held === null) return
+  try {
+    const answer = readResolution(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
+    if (answer !== null && answersPause(held, answer)) return
+  } catch {
+    return
+  }
+  writePauseState(runtimeDir, { ...held, continuedAt: new Date().toISOString() })
+}
+
 export async function runEngine(options: EngineRunOptions): Promise<EngineRunResult> {
   const saved = { task: process.env.VINAYA_TASK, host: process.env.VINAYA_HOST, pr: process.env.VINAYA_PR }
   process.env.VINAYA_TASK = String(options.args.task)
@@ -2866,6 +2887,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             return
           }
           if (held !== null) {
+            // A predecessor may have gone past this pause and crashed: this child waits in it again.
+            if (held.continuedAt !== undefined) writePauseState(options.runtimeDir, { ...held, continuedAt: undefined })
             narrate(
               `the task holds its ${held.reason} pause (escalation ${held.escalationId ?? escalationIdFor(held.task, held.round, held.head)}); the run returns to it before any step runs`
             )
@@ -2877,6 +2900,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           }
         }
       }
+      markPauseContinued(options.runtimeDir, args.task, lifecycle.watch?.deps.readResolution)
       let choice = await chooseStart(saver, identity)
       if (choice.kind === 'refused') {
         refuseCheckpoint(choice.refusal)
