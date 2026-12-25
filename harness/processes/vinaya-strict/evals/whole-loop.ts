@@ -266,7 +266,7 @@ export function sandboxRemoteUrl(repo: string): string {
  * `git`/`runGit` instead. It never waits for a typed login: with no prompt
  * program and no terminal prompt, a missing login fails with git's message.
  */
-function sandboxGit(cwd: string, args: readonly string[]): { status: number; stdout: string; stderr: string } {
+export function sandboxGit(cwd: string, args: readonly string[]): { status: number; stdout: string; stderr: string } {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '' }
   const run = spawnSync('git', args, { cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   return { status: run.status ?? 1, stdout: run.stdout ?? '', stderr: run.stderr ?? '' }
@@ -437,6 +437,8 @@ export type WholeLoopRefusalCode =
   | 'link_in_task'
   | 'no_pinnable_file'
   | 'bad_setup_commit'
+  | 'real_agent_on_path'
+  | 'unnamed_source'
 
 export interface WholeLoopRefusal {
   code: WholeLoopRefusalCode
@@ -485,13 +487,13 @@ export interface WholeLoopResult {
 
 export type WholeLoopOutcome = { ok: true; result: WholeLoopResult } | { ok: false; refusal: WholeLoopRefusal }
 
-class Refused extends Error {
+export class Refused extends Error {
   constructor(readonly refusal: WholeLoopRefusal) {
     super(refusal.detail)
   }
 }
 
-function refuse(code: WholeLoopRefusalCode, detail: string): never {
+export function refuse(code: WholeLoopRefusalCode, detail: string): never {
   throw new Refused({ code, detail })
 }
 
@@ -671,7 +673,7 @@ export interface TrialSetup {
 }
 
 /** Each top-level member of a JSON object, as its key and its own text. */
-function topLevelMembers(text: string): { key: string; text: string }[] {
+export function topLevelMembers(text: string): { key: string; text: string }[] {
   const members: { key: string; text: string }[] = []
   let depth = 0
   let start = -1
@@ -737,7 +739,7 @@ export function trialConfiguration(text: string, login: string): string {
  * names. Each write the runner adds to a trial calls this just before it
  * writes.
  */
-function requireSandbox(deps: WholeLoopPorts, repo: string): void {
+export function requireSandbox(deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox'>, repo: string): void {
   if (repo.toLowerCase() === PROTECTED_REPOSITORY) {
     refuse('protected_repository', `a whole-loop trial never writes to ${PROTECTED_REPOSITORY}`)
   }
@@ -748,7 +750,7 @@ function requireSandbox(deps: WholeLoopPorts, repo: string): void {
 }
 
 /** `requireSandbox`, and the admin rights a settings write needs. */
-function requireSandboxAdmin(deps: WholeLoopPorts, repo: string): void {
+export function requireSandboxAdmin(deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox'>, repo: string): void {
   requireSandbox(deps, repo)
   const permission = deps.forge.repository(repo)?.viewerPermission ?? ''
   if (permission.toUpperCase() !== ADMIN_PERMISSION) {
@@ -757,7 +759,11 @@ function requireSandboxAdmin(deps: WholeLoopPorts, repo: string): void {
 }
 
 /** Switches the sandbox's Actions on or off, and reads the setting back. */
-export function setSandboxActions(deps: WholeLoopPorts, repo: string, enabled: boolean): void {
+export function setSandboxActions(
+  deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox'>,
+  repo: string,
+  enabled: boolean
+): void {
   requireSandboxAdmin(deps, repo)
   deps.forge.setActionsEnabled(repo, enabled)
   if (deps.forge.actionsEnabled(repo) !== enabled) {
@@ -766,22 +772,32 @@ export function setSandboxActions(deps: WholeLoopPorts, repo: string, enabled: b
 }
 
 /** Disables one of the sandbox's workflows. */
-export function disableSandboxWorkflow(deps: WholeLoopPorts, repo: string, workflow: number): void {
+export function disableSandboxWorkflow(
+  deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox'>,
+  repo: string,
+  workflow: number
+): void {
   requireSandboxAdmin(deps, repo)
   deps.forge.disableWorkflow(repo, workflow)
 }
 
 /**
- * Switches Actions on with the trial's workflow the only one that can run:
- * every other active workflow is disabled, and the list read back must show
- * none active and each of the base commit's workflows disabled. The trial's
- * own may be missing from the list, since it was pushed while Actions was off.
+ * Switches Actions on with only the `allowed` workflows able to run: every
+ * other active workflow is disabled, and the list read back must show none
+ * active and each of the base commit's other workflows disabled. An allowed
+ * one may be missing from the list, since it was pushed while Actions was off.
  */
-async function enableTrialCheckAlone(deps: WholeLoopPorts, repo: string, clone: string, base: string): Promise<void> {
+export async function enableWorkflowsAlone(
+  deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox' | 'now' | 'sleep'>,
+  repo: string,
+  clone: string,
+  base: string,
+  allowed: readonly string[]
+): Promise<void> {
   const baseWorkflows = git(clone, ['ls-tree', '--name-only', base, '.github/workflows/'])
     .split('\n')
-    .filter((path) => /\.ya?ml$/.test(path) && path !== TRIAL_WORKFLOW_FILE)
-  const others = () => deps.forge.workflows(repo).filter((workflow) => workflow.path !== TRIAL_WORKFLOW_FILE)
+    .filter((path) => /\.ya?ml$/.test(path) && !allowed.includes(path))
+  const others = () => deps.forge.workflows(repo).filter((workflow) => !allowed.includes(workflow.path))
   setSandboxActions(deps, repo, true)
   const until = deps.now() + WORKFLOW_LIST_WAIT_MS
   for (;;) {
@@ -826,10 +842,16 @@ export function setupCommitRefusal(clone: string, setup: TrialSetup): string | n
  * fast-forwards the sandbox's `main` to it. The product reads its Principals
  * from the default branch alone, so the login is named there.
  */
-export function addSetupCommit(deps: WholeLoopPorts, repo: string, clone: string, base: string): TrialSetup {
+export function addSetupCommit(
+  deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox'>,
+  repo: string,
+  clone: string,
+  base: string,
+  configure: (text: string, login: string) => string = trialConfiguration
+): TrialSetup {
   const path = join(clone, TRIAL_CONFIG_FILE)
   if (!existsSync(path)) refuse('bad_setup_commit', `the base commit ${base} holds no ${TRIAL_CONFIG_FILE}`)
-  writeFileSync(path, trialConfiguration(readFileSync(path, 'utf8'), deps.forge.login()))
+  writeFileSync(path, configure(readFileSync(path, 'utf8'), deps.forge.login()))
   for (const [file, content] of [
     [TRIAL_WORKFLOW_FILE, TRIAL_WORKFLOW],
     [TRIAL_ACTION_FILE, TRIAL_ACTION]
@@ -862,7 +884,12 @@ export function addSetupCommit(deps: WholeLoopPorts, repo: string, clone: string
 }
 
 /** Fast-forwards the sandbox's `main` to the setup commit, and no other repository's. */
-export function writeSetupCommit(deps: WholeLoopPorts, repo: string, clone: string, commit: string): void {
+export function writeSetupCommit(
+  deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox'>,
+  repo: string,
+  clone: string,
+  commit: string
+): void {
   requireSandbox(deps, repo)
   deps.forge.pushMain(repo, clone, commit)
 }
@@ -885,7 +912,11 @@ export function evalTrialRecord(issue: IssueText): string {
 }
 
 /** Posts the eval-trial record on the trial Issue, for the text the forge now returns. */
-export function postEvalTrialRecord(deps: WholeLoopPorts, repo: string, issue: number): void {
+export function postEvalTrialRecord(
+  deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox'>,
+  repo: string,
+  issue: number
+): void {
   requireSandbox(deps, repo)
   deps.forge.createIssueComment(repo, issue, evalTrialRecord(deps.forge.issueText(repo, issue)))
 }
@@ -1254,15 +1285,44 @@ function refuseCase(split: WholeLoopSplit, id: string, code: WholeLoopRefusalCod
   return refuse(code, split === 'held-out' ? `case ${id}: ${code}` : `case ${id} ${reason}`)
 }
 
-/** The refusals that read and never write: options, the sandbox's identity and state, and the case. */
-async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
-  const parsed = parseOptions(options)
-  const sandbox = options.sandbox
+/** Refuses before any read of a case: the protected repository, and any sandbox but the freeze record's. */
+export function requireNamedSandbox(deps: Pick<WholeLoopPorts, 'freezeRecordSandbox'>, sandbox: string): void {
   if (sandbox.toLowerCase() === PROTECTED_REPOSITORY) {
     refuse('protected_repository', `a whole-loop trial never runs against ${PROTECTED_REPOSITORY}`)
   }
   const named = deps.freezeRecordSandbox()
   if (sandbox !== named) refuse('wrong_sandbox', `${sandbox} is not the sandbox the freeze record names, ${named}`)
+}
+
+/** Refuses a sandbox the login cannot read or administer, one that is not private, and one with anything still open. */
+export function requireIdleSandbox(deps: Pick<WholeLoopPorts, 'forge'>, sandbox: string): void {
+  const repository = deps.forge.repository(sandbox)
+  if (repository === null || repository.nameWithOwner.toLowerCase() !== sandbox.toLowerCase()) {
+    refuse('sandbox_unreadable', `the forge login cannot read ${sandbox}`)
+  }
+  if (repository.visibility.toUpperCase() !== 'PRIVATE') {
+    refuse(
+      'sandbox_public',
+      `${sandbox} is ${repository.visibility.toLowerCase()}; a trial runs only in a private sandbox`
+    )
+  }
+  if (repository.viewerPermission.toUpperCase() !== ADMIN_PERMISSION) {
+    refuse('no_admin_login', `the forge login holds ${repository.viewerPermission || 'no'} permission on ${sandbox}`)
+  }
+  const open = deps.forge.openItems(sandbox)
+  if (open.issues.length > 0 || open.pullRequests.length > 0) {
+    refuse(
+      'open_trial',
+      `${sandbox} still has open Issues [${open.issues.join(', ')}] and pull requests [${open.pullRequests.join(', ')}] from an earlier trial`
+    )
+  }
+}
+
+/** The refusals that read and never write: options, the sandbox's identity and state, and the case. */
+async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
+  const parsed = parseOptions(options)
+  const sandbox = options.sandbox
+  requireNamedSandbox(deps, sandbox)
   if (options.split === 'held-out' && (options.heldOutApproval ?? '') === '') {
     refuse('held_out_unapproved', 'a held-out case runs only with the held-out approval')
   }
@@ -1301,26 +1361,7 @@ async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
     )
   }
 
-  const repository = deps.forge.repository(sandbox)
-  if (repository === null || repository.nameWithOwner.toLowerCase() !== sandbox.toLowerCase()) {
-    refuse('sandbox_unreadable', `the forge login cannot read ${sandbox}`)
-  }
-  if (repository.visibility.toUpperCase() !== 'PRIVATE') {
-    refuse(
-      'sandbox_public',
-      `${sandbox} is ${repository.visibility.toLowerCase()}; a trial runs only in a private sandbox`
-    )
-  }
-  if (repository.viewerPermission.toUpperCase() !== ADMIN_PERMISSION) {
-    refuse('no_admin_login', `the forge login holds ${repository.viewerPermission || 'no'} permission on ${sandbox}`)
-  }
-  const open = deps.forge.openItems(sandbox)
-  if (open.issues.length > 0 || open.pullRequests.length > 0) {
-    refuse(
-      'open_trial',
-      `${sandbox} still has open Issues [${open.issues.join(', ')}] and pull requests [${open.pullRequests.join(', ')}] from an earlier trial`
-    )
-  }
+  requireIdleSandbox(deps, sandbox)
   if (!deps.forge.commitExists(sandbox, c.baseRevision)) {
     refuse('base_commit_missing', `${sandbox} does not hold the base commit ${c.baseRevision}`)
   }
@@ -1517,7 +1558,7 @@ interface OpenTrial {
 }
 
 /** Runs one clean-up step; a failure is logged, never thrown, so it hides no earlier error and stops no later step. */
-function attemptCleanUp(deps: WholeLoopPorts, what: string, run: () => void): void {
+export function attemptCleanUp(deps: Pick<WholeLoopPorts, 'log'>, what: string, run: () => void): void {
   try {
     run()
   } catch (error) {
@@ -1531,7 +1572,10 @@ function attemptCleanUp(deps: WholeLoopPorts, what: string, run: () => void): vo
  * from it. A read or close that fails is logged and the rest still close; the
  * next trial refuses a sandbox that still holds one.
  */
-export function closeSandboxItems(deps: WholeLoopPorts, repo: string): void {
+export function closeSandboxItems(
+  deps: Pick<WholeLoopPorts, 'forge' | 'freezeRecordSandbox' | 'log'>,
+  repo: string
+): void {
   requireSandbox(deps, repo)
   attemptCleanUp(deps, `closing what is open in ${repo}`, () => {
     const open = deps.forge.openItems(repo)
@@ -1564,7 +1608,7 @@ function openFolders(folder: string): void {
 }
 
 /** Removes the trial folder; a failure is logged with its path and changes neither the result nor the refusal. */
-function removeTrialFolder(deps: WholeLoopPorts, trialRoot: string): void {
+export function removeTrialFolder(deps: Pick<WholeLoopPorts, 'log'>, trialRoot: string): void {
   attemptCleanUp(deps, `removing the trial folder ${trialRoot}`, () => {
     openFolders(trialRoot)
     rmSync(trialRoot, { recursive: true, force: true })
@@ -1650,7 +1694,7 @@ async function openTrial<T>(
   if (pin === null) refuse('no_pinnable_file', `case ${c.id}: no_pinnable_file`)
   const issueBody = trialIssueBody(input, pin, options.project)
   const setup = addSetupCommit(deps, sandbox, clone, c.baseRevision)
-  await enableTrialCheckAlone(deps, sandbox, clone, c.baseRevision)
+  await enableWorkflowsAlone(deps, sandbox, clone, c.baseRevision, [TRIAL_WORKFLOW_FILE])
 
   // The product's title rule: the loop checks the Issue's title when it writes the pull request's body.
   const title = `Test(evals): Whole-loop trial ${c.id} attempt ${options.attempt}`
@@ -2374,12 +2418,12 @@ export async function runWholeLoopStartOnly(
 
 // ── Production ports ────────────────────────────────────────────────────────
 
-function gh(args: readonly string[]): { status: number; stdout: string; stderr: string } {
+export function gh(args: readonly string[]): { status: number; stdout: string; stderr: string } {
   const run = spawnSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   return { status: run.status ?? 1, stdout: run.stdout ?? '', stderr: run.stderr ?? '' }
 }
 
-function ghJson<T>(args: readonly string[]): T {
+export function ghJson<T>(args: readonly string[]): T {
   const run = gh(args)
   if (run.status !== 0) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed: ${run.stderr.trim().slice(-500)}`)
   return JSON.parse(run.stdout) as T
