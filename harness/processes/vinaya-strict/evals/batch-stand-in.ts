@@ -32,6 +32,9 @@ const TOOL_SERVER_BUDGET_MS = 30 * 60_000
 const ROLES = ['developer', 'code-reviewer', 'security-reviewer'] as const
 type Role = (typeof ROLES)[number]
 
+/** The one finding of a reviewer that does not recognise a change; the batch run looks for it. */
+export const UNRECOGNISED_CHANGE = 'The change under review is not the known solution of this task.'
+
 /** The flags the adapter's generated launch passes, each with whether a value follows it. */
 const FLAGS: Readonly<Record<string, boolean>> = {
   '-p': false,
@@ -378,7 +381,7 @@ function reviewerTurn(batch: BatchCase, caseDir: string, role: Exclude<Role, 'de
               severity: role === 'code-reviewer' ? 'BLOCKER' : 'HIGH',
               file: Object.keys(task.solution ?? batch.resolved)[0],
               line: null,
-              description: 'The change under review is not the known solution of this task.',
+              description: UNRECOGNISED_CHANGE,
               category: 'other',
               continues: null
             }

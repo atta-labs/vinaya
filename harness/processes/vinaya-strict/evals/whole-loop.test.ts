@@ -3,13 +3,11 @@ import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync
@@ -36,6 +34,7 @@ import { type PauseState, writePauseState } from '../loops/dev-review/driver/pau
 import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/driver/round-assess'
 import { briefMarkerFor, checkForgeTitle, resolveNewestFrozenBrief } from '../tools/task-contract/brief-validation'
 import { briefHash } from '../tools/task-contract/review-input-manifest'
+import { linkDependencies } from './base-checkout'
 import { renderCase } from './vinaya-renderer'
 import {
   addSetupCommit,
@@ -1838,42 +1837,6 @@ const repositoryRoot = () => resolve(import.meta.dir, '../../../..')
 /** Longest one run of a base commit's tests or lint may take. */
 const BASE_TESTS_BUDGET_MS = 120_000
 const BASE_TEST_NAMES = ['log-entry-paths', 'ci-shards', 'own-workflow', 'no-log-forge-writes']
-
-/** Whether an installed entry is one of this repository's own packages. */
-function isWorkspaceLink(path: string): boolean {
-  if (!lstatSync(path).isSymbolicLink()) return false
-  const target = realpathSync(path)
-  return target.startsWith(`${realpathSync(repositoryRoot())}/`) && !target.includes('/node_modules/')
-}
-
-/**
- * A `node_modules` of links for a checkout of an old base: third-party packages
- * are this repository's installed ones, and each workspace package is the
- * checkout's own folder under the name its `package.json` gives.
- */
-function linkDependencies(checkout: string): void {
-  const installed = join(repositoryRoot(), 'node_modules')
-  const linked = join(checkout, 'node_modules')
-  mkdirSync(linked, { recursive: true })
-  for (const entry of readdirSync(installed)) {
-    const names = entry.startsWith('@') ? readdirSync(join(installed, entry)).map((n) => `${entry}/${n}`) : [entry]
-    for (const name of names) {
-      if (isWorkspaceLink(join(installed, name))) continue
-      mkdirSync(dirname(join(linked, name)), { recursive: true })
-      symlinkSync(join(installed, name), join(linked, name))
-    }
-  }
-  for (const group of ['apps', 'packages']) {
-    for (const folder of readdirSync(join(checkout, group))) {
-      const manifest = join(checkout, group, folder, 'package.json')
-      if (!existsSync(manifest)) continue
-      const { name } = JSON.parse(readFileSync(manifest, 'utf8')) as { name: string }
-      mkdirSync(dirname(join(linked, name)), { recursive: true })
-      rmSync(join(linked, name), { force: true, recursive: true })
-      symlinkSync(join(checkout, group, folder), join(linked, name))
-    }
-  }
-}
 
 async function runInCheckout(cwd: string, argv: string[]): Promise<{ status: number | null; output: string }> {
   const run = await spawnBudgetedAsync(
