@@ -127,8 +127,10 @@ import {
   type TaskInput,
   withDeveloperContext,
   worktreeHeadOf,
-  worktreeStats
+  worktreeStats,
+  writeLiveRecord
 } from '@harness/workflow/executing/actions'
+import type { LiveRecordEntry } from '@harness/workflow/tools/task-contract/live-record'
 
 // Review locally, push once: the actions only version 2 of the developer-review Flow binds. The Developer pushes
 // every commit to its task branch as a storage push (cheap checks, no tests) while no pull request is open; each
@@ -1507,6 +1509,14 @@ export async function readCiOnce(
   const opened = openingRecord(results)
   const head = opened?.head ?? worktreeHeadOf(task) ?? ''
   const pr = opened?.pr ?? open.number
+  // The live record comes first, written and paused the same way: a line that ran before this pull request was open
+  // has its outcome only in the live step's result.
+  const unrecorded = await writeLiveRecordFor(task, results, pr, head)
+  if (unrecorded !== null) {
+    const detail = `the live record for pull request #${pr} at ${head} could not be written: ${unrecorded.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
+    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
+    return { exitCode: BACK, stdout: detail, refused: true }
+  }
   const evidence = await writeEvidenceFor(fns, pr, head)
   if (evidence !== null && !evidence.written) {
     const detail = `the Evidence block for pull request #${pr} at ${head} could not be written: ${evidence.reason.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
@@ -1520,6 +1530,42 @@ export async function readCiOnce(
     return { ...step, stdout: JSON.stringify({ ...record, evidence: 'written' }) }
   } catch {
     return step
+  }
+}
+
+/**
+ * Records on the pull request the outcomes the live-check step holds, when they ran on `head`; those of another
+ * head are never written. A failed write is tried once more. Answers null once nothing is left to write, else why
+ * the record could not be written.
+ */
+async function writeLiveRecordFor(task: TaskInput, results: Results, pr: number, head: string): Promise<string | null> {
+  const entries = liveOutcomesAt(results, head)
+  if (entries.length === 0) return null
+  const fns = v2Of(task)
+  const attempt = async (): Promise<string | null> => {
+    try {
+      await writeLiveRecord(task, pr, entries)
+      return null
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      fns.log?.(`Live record write for pull request #${pr} failed: ${reason.replace(/[\r\n]+/g, ' ')}`)
+      return reason
+    }
+  }
+  if ((await attempt()) === null) return null
+  await (fns.sleep ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms))))(1000)
+  return attempt()
+}
+
+/** The line outcomes the live-check step recorded, when it ran them on `head`; none otherwise. */
+function liveOutcomesAt(results: Results, head: string): LiveRecordEntry[] {
+  const live = results['run-live-checks']
+  if (!live || !('stdout' in live)) return []
+  try {
+    const record = JSON.parse(String(live.stdout)) as { head?: unknown; live?: unknown }
+    return record.head === head && Array.isArray(record.live) ? (record.live as LiveRecordEntry[]) : []
+  } catch {
+    return []
   }
 }
 
