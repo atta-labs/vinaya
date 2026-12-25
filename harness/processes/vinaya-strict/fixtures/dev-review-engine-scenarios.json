@@ -86,7 +86,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/git-defaults.ts",
-        "sha256": "7c7dd35b73f390056bc673bd5f0934b3aaa6e84f3bca7c704c0591135a94943e"
+        "sha256": "8a952c0aa8b92849a7daf9206461c5ed92e1d7f4c6c38c5043ec8ac97777a4d2"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/runtime-defaults.ts",
