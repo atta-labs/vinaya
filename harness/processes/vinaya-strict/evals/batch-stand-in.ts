@@ -358,6 +358,10 @@ function reviewerTurn(batch: BatchCase, caseDir: string, role: Exclude<Role, 'de
     throw new Error('unrecognised launch: the review prompt names no one task of the case, head and digest')
   }
   const task = named[0] as BatchTask
+  // Unread, the base would look like a base with no such file, and the known change like an unknown one.
+  if (git(['-C', caseDir, 'rev-parse', '--verify', '--quiet', `${batch.baseCommit}^{commit}`]).status !== 0) {
+    throw new Error(`the base commit ${batch.baseCommit} cannot be read from the case's folder ${caseDir}`)
+  }
   const approved = isKnownChange(batch, caseDir, task, process.cwd())
   return {
     reviewResult: {

@@ -6,7 +6,7 @@
  */
 
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
@@ -16,7 +16,7 @@ import { createRoleLaunchers } from '../executing/actions'
 import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
 import { PERMISSIBLE_RULING_DECISIONS, readClaudeTurnOutput } from '../loops/dev-review/driver/turn-result'
 import { addEvidenceSection } from '../tools/pr-report/evidence-section'
-import { type BatchTask, type FileSet, installStandInAgent, loadBatchCase } from './batch-case'
+import { BATCH_CASE_DIR, type BatchTask, type FileSet, installStandInAgent, loadBatchCase } from './batch-case'
 
 const ROOT = resolve(import.meta.dir, '../../../..')
 const BUDGET_MS = 60_000
@@ -292,10 +292,10 @@ interface Agent {
  * program found on `PATH` under the name `claude`, the environment the adapter
  * allows, and a tool server that commits and pushes as the driver's does.
  */
-function standIn(work: string): Agent {
+function standIn(work: string, caseDir: string = BATCH_CASE_DIR): Agent {
   const dir = fixtureDir('batch-agent')
   const bin = join(dir, 'bin')
-  const installed = installStandInAgent(bin)
+  const installed = installStandInAgent(bin, caseDir)
   const calls = join(dir, 'calls.jsonl')
   const hookLog = join(dir, 'hooks.log')
   writeFileSync(calls, '')
@@ -548,6 +548,17 @@ process.exit(0)
     expect(findings(landed, batch.resolved)).toBe(0)
     expect(findings(landed, second.solution as FileSet)).toBe(1)
     expect(findings(null, batch.resolved)).toBe(1)
+  }, 120_000)
+
+  test('ends with an error, not a finding, when the base commit cannot be read', () => {
+    const outside = join(fixtureDir('batch-outside'), 'case')
+    cpSync(BATCH_CASE_DIR, outside, { recursive: true })
+    const agent = standIn(checkout(origin, 'main'), outside)
+    const prompt = `O1: ${taskNumbered(1).objective}\n\nUse role code-reviewer, headSha ${batch.baseCommit}, and manifestDigest ${'c'.repeat(64)}.\n`
+    const result = agent.launch('code-reviewer', prompt, { cwd: fixtureDir('batch-candidate') })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain(`the base commit ${batch.baseCommit} cannot be read`)
+    expect(result.stdout).not.toContain('reviewResult')
   }, 120_000)
 
   test('ends with an error on a launch it does not recognise', () => {
