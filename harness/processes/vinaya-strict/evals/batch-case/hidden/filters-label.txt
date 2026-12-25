@@ -1,0 +1,13 @@
+import { expect, test } from 'bun:test'
+import { statisticsFiltersLabel } from './filters'
+
+test('the label names the period, the process and a chosen project', () => {
+  const filters = { repository: null, period: '30d', process: 'vinaya-strict' } as const
+  expect(statisticsFiltersLabel(filters)).toBe('Last 30 days, Vinaya strict')
+  expect(statisticsFiltersLabel({ ...filters, project: null })).toBe('Last 30 days, Vinaya strict')
+  expect(statisticsFiltersLabel({ repository: null, period: '7d', process: 'gsd', project: 'web' })).toBe(
+    'Last 7 days, GSD, project web'
+  )
+  expect(statisticsFiltersLabel({ ...filters, period: '90d', process: 'superpowers' })).toBe('Last 90 days, Superpowers')
+  expect(statisticsFiltersLabel({ ...filters, period: 'all' })).toBe('All time, Vinaya strict')
+})
