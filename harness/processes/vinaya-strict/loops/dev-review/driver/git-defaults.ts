@@ -17,7 +17,8 @@ import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { firstErrorLine } from '../actions/live-developer-context.js'
+import { firstErrorLine, openMergeFilesInConflict } from '../actions/live-developer-context.js'
+import { agentOwnConfigSubpaths } from '@harness/kernel/adapters/agents/own-config-paths.js'
 import { readFileSync } from 'node:fs'
 
 export function defaultGitIsAncestor(ancestor: string, descendant: string): boolean {
@@ -437,11 +438,52 @@ export function rebaseInProgress(worktreePath: string): boolean {
   })
 }
 
-/** What the driver's pre-turn merge of the default branch did: nothing to do, a merge commit, or a refusal (a conflict it aborted, or a worktree it left alone). */
+/**
+ * What the driver's pre-turn merge of the default branch did: nothing to do, a merge commit, or a refusal (a conflict it
+ * aborted, or a worktree it left alone). A refusal with `openMerge` is a merge left open for the Developer, started now
+ * or found again, whose `conflictFiles` are the files still in conflict; one with `unwritableFiles` names conflicting
+ * files the Developer's sandbox may not write, so no Developer turn may start.
+ */
 export type MergeDefaultTipResult =
   | { ok: true; merged: false; head: string }
   | { ok: true; merged: true; oldHead: string; head: string }
-  | { ok: false; conflictFiles: string[]; reason: string }
+  | {
+      ok: false
+      conflictFiles: string[]
+      reason: string
+      openMerge?: { oldHead: string; mergedTip: string; started: boolean }
+      unwritableFiles?: string[]
+    }
+
+/** The paths among `paths` inside the named agent's own configuration paths. */
+function inAgentConfig(paths: readonly string[], agent: string | undefined): string[] {
+  const roots = agent === undefined ? [] : agentOwnConfigSubpaths(agent)
+  return paths.filter((path) => roots.some((root) => path === root || path.startsWith(`${root}/`)))
+}
+
+/** The merge the worktree is stopped in, as it stands: nothing is started, aborted or committed. */
+function openMergeResult(
+  worktreePath: string,
+  agent: string | undefined,
+  oldHead: string,
+  started: boolean
+): MergeDefaultTipResult {
+  const mergedTip = gitOk(worktreePath, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']) ?? 'MERGE_HEAD'
+  let conflictFiles: string[]
+  try {
+    conflictFiles = openMergeFilesInConflict(worktreePath)
+  } catch {
+    // The merge is open whatever else git cannot answer: the files it counts as unmerged still name it.
+    conflictFiles = (gitOk(worktreePath, ['diff', '--name-only', '--diff-filter=U']) ?? '').split('\n').filter(Boolean)
+  }
+  const unwritable = inAgentConfig(conflictFiles, agent)
+  return {
+    ok: false,
+    conflictFiles,
+    reason: `a merge of ${mergedTip} is open`,
+    ...(unwritable.length > 0 ? { unwritableFiles: unwritable } : { openMerge: { oldHead, mergedTip, started } })
+  }
+}
 
 /** Whether the worktree is stopped inside a merge. */
 export function mergeInProgress(worktreePath: string): boolean {
@@ -456,11 +498,18 @@ export function mergeInProgress(worktreePath: string): boolean {
  * is refused untouched, and a merge that stops is aborted with `git merge
  * --abort`, so the head is where it was and no merge is in progress, before the
  * conflicting files are returned.
+ *
+ * One conflict stays open instead: the default branch also changed a file in
+ * `agent`'s own configuration paths, which that agent's sandbox refuses to
+ * write, so it could never start this merge itself. A conflicting file inside
+ * those paths is aborted and returned as `unwritableFiles`. A merge already
+ * open is looked for first and returned as it stands.
  */
 export function defaultMergeDefaultTip(
   worktreePath: string,
   tip: string,
-  remoteUrl: string | null
+  remoteUrl: string | null,
+  agent?: string
 ): MergeDefaultTipResult {
   const refuse = (reason: string, conflictFiles: string[] = []): MergeDefaultTipResult => ({
     ok: false,
@@ -469,6 +518,8 @@ export function defaultMergeDefaultTip(
   })
   const oldHead = gitOk(worktreePath, ['rev-parse', 'HEAD'])
   if (!oldHead) return refuse('the worktree head could not be read')
+  // An open merge is a worktree with changed files, so it is looked for before that refusal.
+  if (mergeInProgress(worktreePath)) return openMergeResult(worktreePath, agent, oldHead, false)
   if (!ensureDefaultTipObject(worktreePath, tip, remoteUrl))
     return refuse(`the default branch tip ${tip} could not be fetched`)
   if (gitOk(worktreePath, ['merge-base', '--is-ancestor', tip, oldHead]) !== null)
@@ -490,6 +541,13 @@ export function defaultMergeDefaultTip(
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
+  const unwritable = inAgentConfig(conflictFiles, agent)
+  if (unwritable.length === 0 && conflictFiles.length > 0 && mergeInProgress(worktreePath)) {
+    const base = gitOk(worktreePath, ['merge-base', oldHead, tip])
+    const changed = base ? gitOk(worktreePath, ['diff', '--name-only', '--no-renames', '-z', base, tip]) : null
+    if (inAgentConfig((changed ?? '').split('\0').filter(Boolean), agent).length > 0)
+      return openMergeResult(worktreePath, agent, oldHead, true)
+  }
   if (mergeInProgress(worktreePath)) gitOk(worktreePath, ['merge', '--abort'])
   const after = gitOk(worktreePath, ['rev-parse', 'HEAD'])
   if (after !== oldHead || mergeInProgress(worktreePath)) {
@@ -498,6 +556,8 @@ export function defaultMergeDefaultTip(
       conflictFiles
     )
   }
+  if (unwritable.length > 0)
+    return { ok: false, conflictFiles, reason: `the merge of ${tip} conflicts`, unwritableFiles: unwritable }
   const output = `${merged.stdout ?? ''}\n${merged.stderr ?? ''}`
   return refuse(
     conflictFiles.length > 0

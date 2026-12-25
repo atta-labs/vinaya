@@ -59,6 +59,11 @@ export interface DeveloperPromptFacts {
   keptWork: { dirtyFiles: readonly string[]; aheadCount: number } | null
   /** The pre-push hook's refusal of the Developer's last publication, quoted back so the next turn fixes its cause; absent or null when none is pending. */
   lastPushRefusal?: string | null
+  /**
+   * The files still in conflict in a merge of the default branch the driver left open in the worktree; an empty list
+   * when none is left; absent or null when no merge is open.
+   */
+  openMergeFiles?: readonly string[] | null
   /** True for the first Developer turn after the run resumed from a Principal ruling. */
   rulingsOwed?: boolean
   /** What a resumed session is told about where it is. */
@@ -172,10 +177,13 @@ export function issueRulingsBlock(rulings: readonly string[]): string | null {
 }
 
 /** The loop's `keptWorkNote`: the worktree's unpublished work is the Developer's own, to continue and publish. */
-export function keptWorkNote(kept: DeveloperPromptFacts['keptWork']): string | null {
+export function keptWorkNote(kept: DeveloperPromptFacts['keptWork'], openMerge = false): string | null {
   if (kept === null || (kept.dirtyFiles.length === 0 && kept.aheadCount === 0)) return null
+  // An open merge's own changes are not listed: its prompt names the files in conflict once.
+  const listed = kept.dirtyFiles.length > 0 ? kept.dirtyFiles.join(', ') : 'none'
+  const dirty = openMerge ? "the open merge's own changes" : listed
   return [
-    `Kept work: this task's worktree holds work left unpublished by an earlier pause, kept as it is by the driver — dirty file(s): ${kept.dirtyFiles.length > 0 ? kept.dirtyFiles.join(', ') : 'none'}; ${kept.aheadCount} commit(s) ahead of the remote.`,
+    `Kept work: this task's worktree holds work left unpublished by an earlier pause, kept as it is by the driver — dirty file(s): ${dirty}; ${kept.aheadCount} commit(s) ahead of the remote.`,
     "It is this task's own earlier work. Continue it and publish it through `publish_changes`; do not discard it, and do not refuse the task because of it.",
     'Pre-flight item 1 ("Clean status") accepts exactly this kept work: any other uncommitted change still fails it.'
   ].join(' ')
@@ -191,9 +199,26 @@ export function resumeContextBlock(resume: DeveloperPromptFacts['resume']): stri
   ].join('\n')
 }
 
+/** The last publication's refusal as this turn may quote it: with a merge open, one that orders a merge is left out. */
+function quotableRefusal(facts: DeveloperPromptFacts): string | null {
+  const refusal = facts.lastPushRefusal ?? null
+  return refusal !== null && facts.openMergeFiles != null && /\bgit merge(?![-\w])/.test(refusal) ? null : refusal
+}
+
 /** The standalone loop's commit-and-push prompt, naming the refusal the last publication met; null when there is none. */
 function pushRefusalPrompt(facts: DeveloperPromptFacts): string | null {
-  return facts.lastPushRefusal ? commitAndPushPrompt(facts.lastPushRefusal, publishingInstructionLine()) : null
+  const refusal = quotableRefusal(facts)
+  return refusal ? commitAndPushPrompt(refusal, publishingInstructionLine()) : null
+}
+
+/** What a turn is told while the driver's merge of the default branch is open; null when none is. */
+export function openMergePromptText(files: readonly string[] | null | undefined): string | null {
+  if (files == null) return null
+  const opening =
+    "The driver merged the default branch into this task's branch and left that merge open, because your sandbox cannot start it. Do not start, abort or commit a merge yourself, and do not reset, restore or stash the worktree. The uncommitted changes there are the merge's own, so they do not fail the clean-status pre-flight check. The publish_changes tool makes the merge commit."
+  if (files.length === 0) return `${opening}\n\nNo file is left in conflict: ${publishingInstructionLine()}`
+  const fileList = files.map((file) => `- ${file}`).join('\n')
+  return `${opening}\n\nResolve the file(s) still in conflict below, removing every conflict marker, then ${publishingInstructionLine()} File(s) still in conflict:\n\n${fileList}`
 }
 
 /**
@@ -465,7 +490,7 @@ function answerPromptText(
         facts.flow === 'v2' ? FLOW_V2_NOTE : null
       ])
     case 'unpushed':
-      return commitAndPushPrompt(facts.lastPushRefusal ?? null, publishingInstructionLine())
+      return commitAndPushPrompt(quotableRefusal(facts), publishingInstructionLine())
     case 'ask-confidence':
       return 'The driver holds no accepted `completed` turn result for this round, so it has no confidence to read. Change and publish nothing; report your turn result for the work already on this branch.'
     default:
@@ -503,7 +528,9 @@ function revisionPromptText(
   const forgeCiRed = gateOutput.find((gate) => gate.reference === 'read-forge-ci')
   return [
     kind === 'conflict'
-      ? conflictPromptText(latestSendBack(results))
+      ? facts.openMergeFiles != null
+        ? ''
+        : conflictPromptText(latestSendBack(results))
       : kind === 'gate-red' && forgeCiRed !== undefined
         ? forgeCiRed.summary
         : kind === 'gate-red'
@@ -566,10 +593,13 @@ export function developerPrompt(
   if (kind === 'first' || sessionless)
     return join([
       facts.sources.block,
+      openMergePromptText(facts.openMergeFiles),
       !sessionless
         ? null
         : results.develop === undefined && kind === 'conflict'
-          ? conflictPromptText(latestSendBack(results))
+          ? facts.openMergeFiles != null
+            ? null
+            : conflictPromptText(latestSendBack(results))
           : results.develop === undefined && (kind === 'ci-red' || kind === 'principal-send-back')
             ? (latestSendBack(results)?.detail ?? null)
             : (answerPromptText(kind, facts, results) ?? revisionPromptText(kind, facts, results)),
@@ -577,7 +607,7 @@ export function developerPrompt(
       `When your work is ready, ${publishingInstructionLine()}`,
       facts.flow === 'v2' ? FLOW_V2_NOTE : null,
       issueRulingsBlock(facts.issueRulings),
-      keptWorkNote(facts.keptWork),
+      keptWorkNote(facts.keptWork, facts.openMergeFiles != null),
       pushRefusalPrompt(facts),
       turnResultInstruction(facts.round),
       facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null,
@@ -608,6 +638,7 @@ export function developerPrompt(
     facts.sources.block,
     renderContextPacket(packet),
     resumeContextBlock(facts.resume),
+    openMergePromptText(facts.openMergeFiles),
     // The turn after a resume from a ruling carries the rulings' own words, not only their ordinal in the
     // packet: a ruling the Developer cannot read answers nothing.
     // Only the first turn after a resume from a ruling, as the loop's own dispatch carries it once.
