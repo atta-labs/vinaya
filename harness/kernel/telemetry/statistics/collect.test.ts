@@ -707,7 +707,7 @@ describe('the summary version', () => {
     expect((await createStatisticsStore(storeDir).get(traceIdFor('run-a')))?.summaryVersion).toBe(SUMMARY_VERSION)
   })
 
-  test.each([8, null])('a stored summary with version %s is rebuilt once from the server', async (version) => {
+  test.each([9, 8, null])('a stored summary with version %s is rebuilt once from the server', async (version) => {
     const { folder, storeDir, route, store, current } = await outdated(version)
     route.requests.length = 0
     const report = await collectSummaries({ folder, storeDir, server: route.server() })

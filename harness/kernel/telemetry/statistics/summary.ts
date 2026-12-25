@@ -7,7 +7,7 @@
  */
 
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
-import type { OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
+import { identityOf, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 
 /** A figure the records hold, or unknown with the reason they do not. */
 export type Figure<T> = { readonly known: true; readonly value: T } | { readonly known: false; readonly reason: string }
@@ -102,7 +102,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 9
+export const SUMMARY_VERSION = 10
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -111,13 +111,28 @@ export const summaryVersionOf = (summary: RunSummary): number =>
 /** The summary stamped with the version it is built with now, as the store keeps it. */
 export const withSummaryVersion = (summary: RunSummary): RunSummary => ({ ...summary, summaryVersion: SUMMARY_VERSION })
 
-/** One pause, in the order the run started them. A value the records do not hold reads `unknown`. */
+/** One pause, in the order the run started them. A why the records do not hold reads `unknown`. */
 export type PauseEntry = {
   readonly why: string
-  /** The cause the run reported when it paused; never replaced by a verified one. */
+  /**
+   * The cause the run reported when it paused; never replaced by a verified one. `unrecorded` when the pause's records
+   * name none; `unknown` is a cause the run recorded as such.
+   */
   readonly cause: string
   /** The cause a verification record named for this pause; `null` when none exists. */
   readonly verifiedCause: string | null
+  /** When the pause ended and who ended it (`person` or `run`). Optional: older summaries have none. */
+  readonly end?: Figure<{ readonly at: string; readonly by: string }>
+  /**
+   * The ruling kind that ended the pause, `unknown` for a ruling that names none; `null` when no ruling ended it;
+   * unknown when its end was not recorded. Optional: older summaries have none.
+   */
+  readonly ruling?: Figure<string | null>
+  /**
+   * Whether it is an earlier pause come back: same round, why and cause, and the run itself ended the one before.
+   * Optional: older summaries have none.
+   */
+  readonly raisedAgain?: boolean
 }
 
 /** What one check judged: coding-agent tool calls and check runs, how many it refused or did not pass, and why. */
@@ -639,41 +654,99 @@ function highestRoundNamed(records: readonly OtelRecord[]): number | null {
 
 const UNKNOWN_VALUE = 'unknown'
 
-function pauseEntriesOf(records: readonly OtelRecord[]): Figure<readonly PauseEntry[]> {
-  const groups = new Map<string, OtelRecord[]>()
+/** A value no record names, told apart from one recorded as `unknown`. */
+const UNRECORDED = 'unrecorded'
+
+type RecordedPause = {
+  /** The trace and span id, which the pauses of one round of an older run share. */
+  readonly key: string
+  readonly at: bigint
+  readonly start: OtelRecord | null
+  /** The span that ended this pause; `null` when the records hold none for it. */
+  readonly span: OtelRecord | null
+  /** It has no end of its own, though another pause under its id has one: the end was lost. */
+  readonly endLost: boolean
+}
+
+/**
+ * The run's pauses in the order they started: one per recorded start, a start read twice counted once by its event
+ * identity, and one per pause span that has no start. Where several starts share one id, an ended span belongs to the
+ * start whose time is the span's start time, and no other start is given an end.
+ */
+function pausesOf(records: readonly OtelRecord[]): RecordedPause[] {
+  const groups = new Map<string, { starts: Map<string, OtelRecord>; spans: OtelRecord[] }>()
   for (const r of records) {
-    if ((r.kind === 'started' && r.name === E.pauseStarted) || isSpan(r, S.pause)) {
-      const key = `${r.traceId}:${r.spanId}`
-      groups.set(key, [...(groups.get(key) ?? []), r])
+    const isStart = r.kind === 'started' && r.name === E.pauseStarted
+    if (!isStart && !isSpan(r, S.pause)) continue
+    const key = `${r.traceId}:${r.spanId}`
+    const group = groups.get(key) ?? { starts: new Map<string, OtelRecord>(), spans: [] }
+    groups.set(key, group)
+    if (isStart) group.starts.set(identityOf(r), r)
+    else group.spans.push(r)
+  }
+  const pauses: RecordedPause[] = []
+  for (const [key, { starts, spans }] of groups) {
+    const ended = spans.find((r) => intervalOf(r) !== null)
+    if (starts.size === 0) {
+      const span = ended ?? (spans[0] as OtelRecord)
+      pauses.push({ key, at: ns(span.startTime) ?? ns(span.time) ?? 0n, start: null, span, endLost: false })
+      continue
+    }
+    for (const start of starts.values()) {
+      const span =
+        starts.size === 1
+          ? (ended ?? spans[0])
+          : spans.find((r) => intervalOf(r) !== null && ns(r.startTime) === ns(start.time))
+      pauses.push({
+        key,
+        at: ns(start.time) ?? 0n,
+        start,
+        span: span ?? null,
+        endLost: span === undefined && ended !== undefined
+      })
     }
   }
-  if (groups.size === 0) return unknown('no pause recorded')
-  const verified = records.filter((r) => isEvent(r, E.pauseVerified)).sort(byTime)
-  const entries = [...groups.entries()]
-    .map(([key, group]) => {
-      const first = Math.min(...group.map((r) => Number(ns(r.startTime) ?? ns(r.time) ?? 0n)))
-      const read = (name: string): string | null => {
-        for (const r of group) {
-          const value = str(r.attributes, name)
-          if (value !== null) return value
-        }
-        return null
-      }
-      const verifiedCause =
-        verified
-          .filter((r) => `${r.traceId}:${r.spanId}` === key)
-          .map((r) => str(r.attributes, A.pauseCause))
-          .filter((v): v is string => v !== null)
-          .at(-1) ?? null
-      const entry: PauseEntry = {
-        why: read(A.pauseWhy) ?? UNKNOWN_VALUE,
-        cause: read(A.pauseCause) ?? UNKNOWN_VALUE,
-        verifiedCause
-      }
-      return { first, entry }
-    })
-    .sort((a, b) => a.first - b.first)
-  return known(entries.map((e) => e.entry))
+  return pauses.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+}
+
+function pauseEntriesOf(records: readonly OtelRecord[]): Figure<readonly PauseEntry[]> {
+  const pauses = pausesOf(records)
+  if (pauses.length === 0) return unknown('no pause recorded')
+  // A verification names a span id. Where pauses share one, it is read as the latest of them begun by then.
+  const verified = new Map<RecordedPause, string>()
+  for (const r of records.filter((r) => isEvent(r, E.pauseVerified)).sort(byTime)) {
+    const cause = str(r.attributes, A.pauseCause)
+    const mine = pauses.filter((p) => p.key === `${r.traceId}:${r.spanId}`)
+    const target = mine.filter((p) => p.at <= (ns(r.time) ?? 0n)).at(-1) ?? mine[0]
+    if (cause !== null && target !== undefined) verified.set(target, cause)
+  }
+  /** Per round, why and cause: whether the run itself ended the latest such pause. */
+  const endedByRun = new Map<string, boolean>()
+  const entries = pauses.map((pause): PauseEntry => {
+    const sources = [pause.start, pause.span].filter((r): r is OtelRecord => r !== null)
+    const read = <T>(of: (attrs: Attrs) => T | null): T | null =>
+      sources.map((r) => of(r.attributes)).find((v) => v !== null) ?? null
+    const why = read((attrs) => str(attrs, A.pauseWhy)) ?? UNKNOWN_VALUE
+    const cause = read((attrs) => str(attrs, A.pauseCause)) ?? UNRECORDED
+    const round = read((attrs) => num(attrs, A.roundNumber))
+    const span = pause.span !== null && intervalOf(pause.span) !== null ? pause.span : null
+    const by = span === null ? UNRECORDED : (str(span.attributes, A.pauseBy) ?? UNRECORDED)
+    const kind = span === null ? null : str(span.attributes, A.rulingKind)
+    const ruled = by === 'person' || kind !== null
+    const same = JSON.stringify([round, why, cause])
+    const raisedAgain = round !== null && endedByRun.get(same) === true
+    endedByRun.set(same, by === 'run' && !ruled)
+    const noEnd = 'no end of the pause recorded'
+    return {
+      why,
+      cause,
+      verifiedCause: verified.get(pause) ?? null,
+      end: span === null ? unknown(noEnd) : known({ at: isoOf(ns(span.time) as bigint), by }),
+      ruling: span === null ? unknown(noEnd) : known(ruled ? (kind ?? UNKNOWN_VALUE) : null),
+      raisedAgain
+    }
+  })
+  return known(entries)
 }
 
 function rulingKindsOf(records: readonly OtelRecord[]): Figure<readonly string[]> {
@@ -808,17 +881,12 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
       ? ms(greenAt) - ms(startNs)
       : recordedGreen
 
-  const pauseIds = new Set<string>()
-  const pauseSpans = records.filter((r) => isSpan(r, S.pause))
-  for (const r of records) {
-    if ((r.kind === 'started' && r.name === E.pauseStarted) || isSpan(r, S.pause))
-      pauseIds.add(`${r.traceId}:${r.spanId}`)
-  }
-  const endedPauses = pauseSpans.filter((r) => intervalOf(r) !== null)
-  const openPauses = pauseIds.size - new Set(endedPauses.map((r) => `${r.traceId}:${r.spanId}`)).size
-  const waited = endedPauses.reduce((sum, r) => {
-    const i = intervalOf(r) as Interval
-    return sum + (i.endMs - i.startMs)
+  const pauses = pausesOf(records)
+  // A pause whose end was lost adds nothing to the time waited, so an older run's figure reads too low.
+  const openPauses = pauses.filter((p) => !p.endLost && (p.span === null || intervalOf(p.span) === null)).length
+  const waited = pauses.reduce((sum, p) => {
+    const i = p.span === null ? null : intervalOf(p.span)
+    return i === null ? sum : sum + (i.endMs - i.startMs)
   }, 0)
 
   const { seats, intervals } = summarizeSeats(records, ownAttrs)
@@ -897,9 +965,9 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
           ? known(ms(endNs) - ms(startNs))
           : unknown('no total time recorded'),
     timeToGreenMs: ended(timeToGreen, 'no time to green recorded'),
-    pauses: pauseIds.size,
+    pauses: pauses.length,
     waitedMs:
-      pauseIds.size === 0 ? known(0) : openPauses > 0 ? unknown(`${openPauses} pause(s) not ended`) : known(waited),
+      pauses.length === 0 ? known(0) : openPauses > 0 ? unknown(`${openPauses} pause(s) not ended`) : known(waited),
     seats,
     agentClockMs: intervals.length === 0 ? unknown('no agent span ended') : known(clockOf(intervals)),
     roundSummaries: roundRecords,
