@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { operatorCodexAuthPath, stageCodexAuth } from './auth'
@@ -22,6 +22,17 @@ describe('stageCodexAuth', () => {
     expect(readFileSync(staged, 'utf8')).toBe('{"tokens":"t"}')
     expect(lstatSync(staged).isSymbolicLink()).toBe(false)
     expect(statSync(staged).mode & 0o777).toBe(0o600)
+  })
+
+  test("takes the login alone: an instruction file, a config and a plugin of the person's folder stay there", () => {
+    const home = tempHome(true)
+    writeFileSync(join(home, '.codex', 'AGENTS.md'), 'personal instruction')
+    writeFileSync(join(home, '.codex', 'config.toml'), 'model = "personal"')
+    mkdirSync(join(home, '.codex', 'plugins', 'personal'), { recursive: true })
+    writeFileSync(join(home, '.codex', 'plugins', 'personal', 'plugin.json'), '{}')
+    const generated = join(mkdtempSync(join(tmpdir(), 'gen-')), 'developer')
+    stageCodexAuth(generated, { env: {}, home })
+    expect(readdirSync(generated)).toEqual(['auth.json'])
   })
 
   test('honours an existing CODEX_HOME', () => {
