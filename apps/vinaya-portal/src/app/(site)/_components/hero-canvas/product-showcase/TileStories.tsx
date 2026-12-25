@@ -87,7 +87,7 @@ export function EngineCompileTile() {
     <div className='@container h-full'>
       <TileReveal reveal={SLIDE} className={STRIP}>
         <ChromeFrame variant='window' className='flex flex-col'>
-          <Bar name='review-loop.flow.yaml' note='your workflow' />
+          <Bar name='review-loop.flow.yaml' note='one loop' />
           <CodeBlock className={CODE}>{FLOW}</CodeBlock>
         </ChromeFrame>
         <FlowLink label='compiles to' className={LINK} />
@@ -225,9 +225,9 @@ export function SdkAgentTile() {
                 className={cn(
                   'block min-h-4.5 transition-colors duration-300',
                   line.call === undefined || line.call >= made
-                    ? 'text-muted-foreground/60'
+                    ? 'text-muted-foreground'
                     : line.call === made - 1
-                      ? 'text-ring'
+                      ? 'text-ring-ink'
                       : 'text-foreground'
                 )}
               >
@@ -241,14 +241,14 @@ export function SdkAgentTile() {
           <Bar name='Vinaya Log' note='triage-42' />
           {/* the run's records under its name, and what the run wrote once it has ended */}
           <ol className='m-0 flex flex-1 list-none flex-col px-5 py-3 font-mono text-xs leading-4.5'>
-            <li className='min-h-9 text-muted-foreground/60'>run triage-42</li>
+            <li className='min-h-9 text-muted-foreground'>run triage-42</li>
             {CALLS.slice(0, made).map((row) => (
               <li key={row.record} className={cn('whitespace-nowrap', row.tone)}>
                 {row.record}
               </li>
             ))}
             {made === CALLS.length && (
-              <li className='mt-4.5 whitespace-nowrap text-muted-foreground/60'>{CALLS.length} records, 0 refused</li>
+              <li className='mt-4.5 whitespace-nowrap text-muted-foreground'>{CALLS.length} records, 0 refused</li>
             )}
           </ol>
         </ChromeFrame>

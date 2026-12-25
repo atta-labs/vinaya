@@ -3,8 +3,6 @@
    the scroll-driven default the hero's components fall back to. Class strings live here, in a .ts file, so Tailwind's
    scan generates them. */
 export type HeroTimeline = {
-  /** the figure the floating energy draws: the landing's loose streams, or the harness's halo of circles */
-  particles?: 'streams' | 'halo'
   /* the track's height (the hero is sticky inside it) */
   trackClass: string
   /* where the line of what Vinaya does sits on the track */
@@ -53,14 +51,6 @@ export type HeroTimeline = {
   firstScreen: boolean
   /* the title above the finished mark */
   title: boolean
-  /* the timeline stops at the end of the hero's own turn: the harness stays on the fabric, its loop running if it has one, and the
-     energy never rises to the mark */
-  holds: boolean
-  /* the loop, the infinity of currents round the harness on the fabric; without it the harness stands alone */
-  loop: boolean
-  /* the scene stands at the end of the hero's own turn from the first frame: built, turned and still, with no build
-     and no turn to watch */
-  still: boolean
   /* The words and buttons stand at full strength from the first frame (not lettered in),
      the scene fades in fast, and the page is never held while the intro plays */
   openingAtOnce?: boolean
@@ -140,10 +130,7 @@ export const LANDING_TIMELINE: HeroTimeline = {
   logoLift: 0.7,
   nameSub: false,
   firstScreen: false,
-  title: true,
-  holds: false,
-  loop: true,
-  still: false
+  title: true
 }
 
 /* The hero is one screen and nothing waits on the scroll or on the scene: what Vinaya is is readable from the first
@@ -169,29 +156,7 @@ export const SELF_PLAYING_TIMELINE: HeroTimeline = {
   logoLift: 0.15,
   nameSub: false,
   firstScreen: true,
-  title: true,
-  holds: false,
-  loop: true,
-  still: false
-}
-
-/* A product page's hero (the Harness page): the landing's scene as it stands at the end of its turn, from the first
-   frame and with nothing to watch play, the harness alone on the fabric, with no loop round it, under the page's own
-   words. It paints its own background and scrolls away with the page. */
-export const HARNESS_TIMELINE: HeroTimeline = {
-  ...SELF_PLAYING_TIMELINE,
-  particles: 'halo',
-  riseSeconds: 0,
-  riseAt: 0,
-  autoSeconds: 6,
-  energyEnds: false,
-  skyUnder: false,
-  frameShiftRem: 0,
-  firstScreen: false,
-  title: false,
-  holds: true,
-  loop: false,
-  still: true
+  title: true
 }
 
 /* The homepage's opening before the factory one, played by name: the retract opening. Its first frame is the original's harness at the end of its arms'
@@ -272,7 +237,3 @@ export function openingStart(timeline: HeroTimeline, waveAt: number): number {
   const lead = (timeline.undeployHold ?? 0) + (timeline.undeploySeconds ?? 0)
   return lead > 0 ? Math.max(0, waveAt - lead) : 0
 }
-
-/* when a scene second at or after the opening's wave is on screen, seconds after the first frame */
-export const openingRealAt = (timeline: HeroTimeline, sceneSecond: number, waveAt: number) =>
-  sceneSecond - openingStart(timeline, waveAt)

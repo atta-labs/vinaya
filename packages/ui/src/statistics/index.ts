@@ -3,9 +3,9 @@
 // from a picture passed in as props. Studio feeds them its Log reading; a landing page feeds them the mock. The data
 // itself, with no React in it, is its own package, `@vinaya/statistics`.
 
-export * from './answer-card'
-export * from './answer-page'
-export * from './board'
-export * from './parts'
-export * from './question-list'
-export * from './states'
+// The screens are public; the parts they are made of stay inside this folder.
+export { StatisticsAnswerCard } from './answer-card'
+export { StatisticsAnswerPage } from './answer-page'
+export { StatisticsBoard } from './board'
+export { StatisticsBarList, StatisticsCountStrip } from './parts'
+export { StatisticsQuestionList } from './question-list'

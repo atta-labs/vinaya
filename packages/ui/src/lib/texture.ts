@@ -1,23 +1,23 @@
 /**
  * A material a surface can be made of: `titanium`, bead-blasted, an even grain with no direction; `aluminium`, brushed,
- * its fine lines running across. Each fills a surface of any size. A surface takes one through its component's
- * `texture` prop; without one it keeps its flat fill.
+ * its fine lines running across. Each fills a surface of any size. The visitor picks which one every container wears
+ * (`material.ts`); no component takes one of its own.
  */
 export type Texture = 'titanium' | 'aluminium'
 
 /**
- * The theme colour a material is laid over (`textureTone`): the material then keeps that colour and only adds its
+ * The theme colour a material is laid over: the material then keeps that colour and only adds its
  * grain and light, so a card can match the page (`background`) or stay a card (`card`). Without one, the material
  * brings its own grey.
  */
-export type TextureTone = 'background' | 'card' | 'muted' | 'secondary' | 'accent' | 'popover'
+export type TextureTone = 'background' | 'card' | 'muted' | 'secondary'
 
 /**
- * What every container is made of by default — a frame, a showcase section, a showcase panel: the same plate,
+ * What every container is made of by default — a frame's surface, a showcase section, a showcase
+ * panel: the same plate,
  * whichever of them a page uses, so containers of one nature look one way without anyone comparing them. A container
  * is the plate on the page's own colour; a card inside it stays a card (`CARD_TONE`), a step lifted off the plate.
- * Change the look of every container here; one container that must differ takes its component's `texture` and
- * `textureTone` props.
+ * Change the look of every container here; no component takes a material of its own.
  */
 export const CONTAINER_MATERIAL: Texture = 'titanium'
 export const CONTAINER_TONE: TextureTone = 'background'
@@ -25,7 +25,7 @@ export const CONTAINER_TONE: TextureTone = 'background'
 export const CARD_TONE: TextureTone = 'card'
 /**
  * The tone of a plate things stand on: the theme's chrome colour, a step off the page in either scheme. The footer's
- * hexagons are cut from it, and so is a bento grid's plate when a grid asks for one (`ShowcaseGrid`'s `texture`).
+ * hexagons are cut from it.
  */
 export const PLATE_TONE: TextureTone = 'secondary'
 
@@ -44,9 +44,7 @@ const TONE_FILL: Record<TextureTone, string> = {
   background: 'bg-background',
   card: 'bg-card',
   muted: 'bg-muted',
-  secondary: 'bg-secondary',
-  accent: 'bg-accent',
-  popover: 'bg-popover'
+  secondary: 'bg-secondary'
 }
 
 /**

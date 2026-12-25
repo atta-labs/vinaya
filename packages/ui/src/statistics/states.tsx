@@ -2,22 +2,44 @@ import {
   STATISTICS_PERIOD_LABELS,
   STATISTICS_PROCESS_LABELS,
   type StatisticsFilters,
-  type StatisticsGap
+  type StatisticsGap,
+  type StatisticsPicture
 } from '@vinaya/statistics'
-import { TriangleAlert } from 'lucide-react'
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  DescriptionItem,
+  DescriptionList,
+  StatePanel
+} from '../components'
+import { countText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
-import { STATISTICS_TONE_INK } from './parts'
+import { ANSWER_COLUMNS } from './answer-card'
 
 /**
- * The board's states other than its answers: reading, an empty Log, and a source not reached. Each says what it
- * knows and draws no figure it does not have.
+ * The board's states other than its answers: reading, an empty Log, a Log not read, and a source not reached. Each says
+ * what it knows and draws no figure it does not have.
  */
+
+type StatisticsBoardState = StatisticsPicture['kind'] | 'failed' | 'partial'
+
+/**
+ * The state a picture puts the board in. A picture with no run is `empty` only when every source was read: with no
+ * source reached it `failed`, and with one missing it is `partial`, because the missing source may hold runs.
+ */
+export function statisticsBoardState(picture: StatisticsPicture): StatisticsBoardState {
+  if (picture.kind !== 'empty' || picture.gap === null) return picture.kind
+  return picture.gap.sources.some((source) => source.reached) ? 'partial' : 'failed'
+}
 
 const PLACEHOLDER = 'rounded-sm bg-muted-foreground/15 animate-pulse motion-reduce:animate-none'
 
 /** One card's place while its runs are read: placeholders, never a partial figure. */
-export function StatisticsReadingCard() {
+function StatisticsReadingCard() {
   return (
     <div
       aria-hidden
@@ -33,28 +55,27 @@ export function StatisticsReadingCard() {
   )
 }
 
+/** How many placeholders stand while the answers are not known: the two rows a wide screen shows. */
+const PLACEHOLDER_CARDS = 6
+
 /** The board while runs are read: how far it has got, and a placeholder card per answer. */
-export function StatisticsReading({
-  progress,
-  cards = 6
-}: {
-  progress: { read: number; total: number } | null
-  cards?: number
-}) {
+export function StatisticsReading({ progress }: { progress: { read: number; total: number } | null }) {
   return (
-    <section aria-label='Reading the Log' aria-busy='true' data-slot='statistics-reading'>
-      <div className='flex items-center gap-2.5 border-b border-border px-4 py-4 font-mono text-xs text-muted-foreground min-[701px]:px-6'>
-        <span aria-hidden className='size-2 rounded-full bg-primary animate-pulse motion-reduce:animate-none' />
-        {progress ? `Reading the Log · ${progress.read} of ${progress.total} runs` : 'Reading the Log'}
-      </div>
-      <div className='grid grid-cols-1 gap-x-4 p-4 min-[701px]:grid-cols-2 min-[701px]:p-6 min-[1101px]:grid-cols-3'>
-        {Array.from({ length: cards }, (_, index) => (
+    <section aria-label='Reading the Log' data-slot='statistics-reading' className='@container'>
+      <StatePanel
+        size='line'
+        state='loading'
+        title='Reading the Log'
+        className='border-b border-border px-4 py-4 @min-[701px]:px-6'
+      >
+        {progress ? `${countText(progress.read)} of ${countText(progress.total)} runs. ` : null}
+        No figure shows until its runs are read; nothing half-counted.
+      </StatePanel>
+      <div aria-busy className={ANSWER_COLUMNS}>
+        {Array.from({ length: PLACEHOLDER_CARDS }, (_, index) => (
           <StatisticsReadingCard key={index} />
         ))}
       </div>
-      <p className='m-0 px-4 pb-6 text-[0.8125rem] text-muted-foreground min-[701px]:px-6'>
-        No figure shows until its runs are read; nothing half-counted.
-      </p>
     </section>
   )
 }
@@ -89,50 +110,120 @@ export function StatisticsEmpty({
   /** Draw the title as plain text, so a picture inside a page adds no heading to its outline. */
   picture?: boolean
 }) {
-  const Title = picture ? 'p' : 'h2'
   const words = emptyWords(filters)
   return (
-    <section
-      aria-label='No runs yet'
+    <StatePanel
+      state='empty'
+      title={words.title}
+      level={picture ? undefined : 2}
       data-slot='statistics-empty'
-      className='m-4 flex min-h-64 flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed border-input bg-background p-6 text-center min-[701px]:m-6'
+      action={
+        <Button asChild variant='outline' size='sm'>
+          <NextLink href={connectHref} variant='unstyled'>
+            How to connect a workflow
+          </NextLink>
+        </Button>
+      }
     >
-      <Title className='m-0 text-base font-semibold text-foreground'>{words.title}</Title>
-      <p className='m-0 max-w-80 text-[0.8125rem] leading-normal text-muted-foreground'>{words.text}</p>
-      <NextLink
-        href={connectHref}
-        variant='unstyled'
-        className='mt-1 rounded-md border border-input px-3 py-2 font-mono text-xs text-foreground hover:bg-accent hover:text-accent-foreground'
-      >
-        How to connect a workflow
-      </NextLink>
-    </section>
+      {words.text}
+    </StatePanel>
+  )
+}
+
+/** Each source a picture read from, and what came of it. */
+function Sources({ gap }: { gap: StatisticsGap }) {
+  return (
+    <DescriptionList className='gap-1.5'>
+      {gap.sources.map((source) => (
+        <DescriptionItem key={source.name} size='xs' term={source.name} tone={source.reached ? 'success' : 'warning'}>
+          {source.detail}
+        </DescriptionItem>
+      ))}
+    </DescriptionList>
+  )
+}
+
+/** A Log that could not be read: no figure, no count and no word on whether there are runs, only that it is not known. */
+export function StatisticsFailed({
+  gap,
+  onRetry,
+  retrying,
+  picture = false
+}: {
+  gap: StatisticsGap
+  onRetry?: () => void
+  /** The Log is being read again. */
+  retrying?: boolean
+  /** Draw the title as plain text, so a picture inside a page adds no heading to its outline. */
+  picture?: boolean
+}) {
+  return (
+    <StatePanel
+      state='failed'
+      title='Statistics could not be read'
+      level={picture ? undefined : 2}
+      detail={<Sources gap={gap} />}
+      onRetry={onRetry}
+      retrying={retrying}
+      data-slot='statistics-failed'
+    >
+      The Log was not read, so no answer shows, and whether there are finished runs is not known.
+    </StatePanel>
+  )
+}
+
+/** No run in the sources that were read, with one not reached: said as that, never as no runs at all. */
+export function StatisticsPartlyRead({
+  gap,
+  onRetry,
+  retrying,
+  picture = false
+}: {
+  gap: StatisticsGap
+  onRetry?: () => void
+  /** The Log is being read again. */
+  retrying?: boolean
+  /** Draw the title as plain text, so a picture inside a page adds no heading to its outline. */
+  picture?: boolean
+}) {
+  return (
+    <StatePanel
+      state='partial'
+      title='No finished run in what was read'
+      level={picture ? undefined : 2}
+      detail={<Sources gap={gap} />}
+      onRetry={onRetry}
+      retrying={retrying}
+      data-slot='statistics-partly-read'
+    >
+      A source was not reached, and it may hold runs that would be counted here.
+    </StatePanel>
   )
 }
 
 /** A source not reached: named, with what was read instead; the answers from the sources that were read stay. */
-export function StatisticsGapNotice({ gap }: { gap: StatisticsGap }) {
+export function StatisticsGapNotice({
+  gap,
+  onRetry,
+  retrying
+}: {
+  gap: StatisticsGap
+  onRetry?: () => void
+  /** The Log is being read again. */
+  retrying?: boolean
+}) {
   return (
-    <div
-      role='status'
-      data-slot='statistics-gap'
-      className='flex flex-col gap-3 rounded-md border border-warning/45 bg-warning/10 px-3.5 py-3 text-[0.8125rem]'
-    >
-      <div className='flex items-start gap-2.5'>
-        <TriangleAlert aria-hidden className={cn('mt-0.5 size-4 flex-none', STATISTICS_TONE_INK.warning)} />
-        <span>
-          <span className='font-semibold text-foreground'>{gap.title}</span>{' '}
-          <span className='text-muted-foreground'>{gap.text}</span>
-        </span>
-      </div>
-      <div className='flex flex-col gap-1.5 font-mono text-xs'>
-        {gap.sources.map((source) => (
-          <div key={source.name} className='flex justify-between gap-3'>
-            <span className='text-foreground'>{source.name}</span>
-            <span className={source.reached ? 'text-success' : STATISTICS_TONE_INK.warning}>{source.detail}</span>
-          </div>
-        ))}
-      </div>
-    </div>
+    <Alert variant='warning' data-slot='statistics-gap'>
+      <AlertTitle>{gap.title}</AlertTitle>
+      <AlertDescription>{gap.text}</AlertDescription>
+      <Sources gap={gap} />
+      {onRetry ? (
+        <AlertAction>
+          <Button variant='outline' size='sm' loading={retrying} onClick={onRetry}>
+            Try again
+          </Button>
+        </AlertAction>
+      ) : null}
+    </Alert>
   )
 }

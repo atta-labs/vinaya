@@ -7,7 +7,7 @@ Badges: Document · Planner · Plan review · Batch
 ## Before you start
 
 ```callout-note
-This command is new. It has run in tests, and has not been used on a real document yet.
+This command is new. Its first half has run on a real document: plan, review, stop for approval. A full run from a document to merged code has not happened yet.
 ```
 
 - Vinaya is installed in the repository. See [Get started](/docs/start/get-started).

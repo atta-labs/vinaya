@@ -272,7 +272,7 @@ function Pipe({
           : 'pointer-events-none absolute inset-x-0 top-1/2 h-40 -translate-y-1/2'
       }
     >
-      <canvas ref={canvas} className='block size-full' />
+      <canvas ref={canvas} aria-hidden className='block size-full' />
     </div>
   )
 }
@@ -322,7 +322,7 @@ function Wall({
         className='pointer-events-none absolute left-1/2 -z-10 h-96 w-screen -translate-x-1/2 -translate-y-1/2 mask-x-from-70% mask-y-from-60%'
         style={{ opacity: shown, top: `calc(${at * 100}% + ${into ? at * 8.5 : 0}rem / 4)` }}
       >
-        <canvas ref={canvas} className='block size-full' />
+        <canvas ref={canvas} aria-hidden className='block size-full' />
       </div>
     )
   // Size the upright fabric to the track so both ends of the fade stay inside the pinned scene.

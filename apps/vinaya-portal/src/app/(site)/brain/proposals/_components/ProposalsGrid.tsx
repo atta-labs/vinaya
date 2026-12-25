@@ -1,4 +1,5 @@
 import {
+  Code,
   ShowcaseClose,
   ShowcaseGrid,
   ShowcaseHead,
@@ -15,8 +16,8 @@ import { PartBadge } from '../../_components/PartBadge'
 import { ApproveShot, KindsShot, ProposalShot, QuestionsShot, VersionShot } from './shots'
 
 /* Proposals' own page, told like every Brain part's: a head, one proposal on a big panel with the approval laid over
-   it, a bento of what a proposal changes and how, and a close. Proposals is defined, not built: every figure is
-   illustrative. */
+   it, a bento of what a proposal changes and how, and a close. A first command is built and the screen is planned:
+   every figure is illustrative. */
 
 const IMPROVE = BRAIN_PARTS[3]
 
@@ -26,28 +27,23 @@ export function ProposalsGrid() {
       <ShowcaseHead
         eyebrow='Improve'
         context='Vinaya Brain'
-        badge={<PartBadge status='defined' />}
+        badge={<PartBadge status='command' />}
         docs={IMPROVE.docs}
         titleId='proposals-title'
         title='Proposals'
         line='It proposes. You decide'
       >
-        Planned: the Council reads the Log across many runs and proposes changes to the process. A person approves, and
-        the change becomes a new process version. The pictures on this page are an example of the planned workflow.
+        Today the command <Code>vinaya council</Code> takes one finding and proposes one change, and you accept or
+        dismiss it. The screen is planned, with approval there and each approved change a new process version. The
+        pictures on this page are an example of it.
       </ShowcaseHead>
 
       <ShowcaseHeading
         id='proposals-what'
         title='What changes, and why'
-        line='Planned, shown as an example: each proposal names one change and the finding behind it. Nothing applies itself: a named person approves.'
+        line='Shown as an example: each proposal names one change and the finding behind it. Nothing applies itself: a named person approves.'
       >
-        <ShowcasePanel
-          colors={['orange', 'green']}
-          height='h-190 md:h-160'
-          light='top-right'
-          mark={PROPOSALS_ENGRAVING}
-          flip
-        >
+        <ShowcasePanel height='h-190 md:h-160' light='top-right' mark={PROPOSALS_ENGRAVING} flip>
           <ShowcasePiece height='md:h-140'>
             <ProposalShot />
           </ShowcasePiece>
@@ -66,7 +62,6 @@ export function ProposalsGrid() {
       >
         <ShowcaseGrid>
           <ShowcaseTile
-            colors={['green']}
             size='lg'
             title='Runs keep their version'
             picture={
@@ -78,7 +73,6 @@ export function ProposalsGrid() {
             An approved change becomes a new version. Runs in progress keep the one they started with.
           </ShowcaseTile>
           <ShowcaseTile
-            colors={['purple']}
             className='md:col-span-6 xl:col-span-2'
             title='It starts from the record'
             picture={
@@ -90,7 +84,6 @@ export function ProposalsGrid() {
             Ten questions the Log can answer. The Council looks for the patterns behind them.
           </ShowcaseTile>
           <ShowcaseTile
-            colors={['amber']}
             size='full'
             title='Four kinds of change'
             picture={
@@ -106,8 +99,8 @@ export function ProposalsGrid() {
 
       <ShowcaseClose
         id='proposals-close'
-        title='Defined, not built yet'
-        line='How a proposal is made, approved and versioned is written down in the docs.'
+        title='The command is built, the screen is planned'
+        line='The docs say how to run it, and how a proposal is made and decided.'
         docs={IMPROVE.docs}
       />
     </ShowcasePage>

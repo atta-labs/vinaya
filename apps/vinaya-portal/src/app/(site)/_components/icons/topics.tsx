@@ -295,13 +295,18 @@ export function EvidenceIcon({ className, size, weight, align, still = false }: 
   )
 }
 
+/** The factory as one hexagon, as it is carved into its tile (hero-tiles/tiles-marks.ts). */
 export function FactoryModeIcon({ className, size, weight, align, still = false }: IconProps) {
   const paused = useIconStill(still)
   return (
-    <Glyph size={size} weight={weight} align={align} className={className} viewBox='2.571 0.571 18.857 20.857'>
-      <path {...LINE} d='M3 21V11L9 15V11L15 15V7H21V21Z' />
-      <motion.g key={paused ? 'still-1' : 'moving-1'} {...iconMotion('mv-bob', paused)}>
-        <path {...DOT} d={hex(18, 3.7, 1.5)} />
+    <Glyph size={size} weight={weight} align={align} className={className} viewBox='1.971 1.171 20.057 21.857'>
+      <path {...LINE} d='M12 22.6L2.4 17.06V6.94L8.3 10.35V6.94L14.2 10.35V1.6L21.6 5.87V17.06Z' />
+      <motion.g
+        key={paused ? 'still-1' : 'moving-1'}
+        className='origin-center! [transform-box:fill-box]!'
+        {...iconMotion('a-pulse', paused)}
+      >
+        <path {...DOT} d={hex(12, 16, 2.6)} />
       </motion.g>
     </Glyph>
   )

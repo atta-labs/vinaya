@@ -33,7 +33,7 @@ type TabsProps = Omit<React.ComponentProps<'div'>, 'defaultValue' | 'onChange'> 
 }
 
 /**
- * The panels slide past each other (Ariakit's animated-TabPanel recipe), so
+ * The panels crossfade in place (Ariakit's animated-TabPanel recipe), so
  * they share one grid cell: Tabs gathers every `TabsContent` child into a
  * clipped stack where the first one stood. Everything else stays in place.
  */
@@ -125,8 +125,6 @@ type TabsTriggerProps = Omit<Ariakit.TabProps, 'id'> & {
   step?: React.ReactNode
 }
 
-const TRIGGER_FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-
 function TabsTrigger({ value, step, className, children, ...props }: TabsTriggerProps) {
   const { id, prefix } = useTabId(value)
   const selected = useSelected(id)
@@ -142,7 +140,6 @@ function TabsTrigger({ value, step, className, children, ...props }: TabsTrigger
           'group/step relative flex min-h-11 cursor-pointer flex-col items-center gap-1.5 rounded-xl px-2 py-2.5 text-center',
           'md:flex-row md:justify-center md:gap-3 md:px-3 md:py-2.5 md:text-left',
           'text-muted-foreground transition-colors duration-300 hover:text-foreground data-[active]:text-foreground',
-          TRIGGER_FOCUS,
           'disabled:pointer-events-none disabled:opacity-40',
           className
         )}
@@ -161,7 +158,9 @@ function TabsTrigger({ value, step, className, children, ...props }: TabsTrigger
           data-slot='tabs-step'
           className={cn(
             'relative grid size-8 shrink-0 place-items-center rounded-full border text-sm tabular-nums transition-colors duration-300 md:size-9 md:text-base',
-            selected ? 'border-ring bg-ring text-background' : 'border-border group-hover/step:border-foreground/40'
+            selected
+              ? 'border-transparent bg-ring-ink text-background'
+              : 'border-border group-hover/step:border-foreground/40'
           )}
         >
           {step}
@@ -181,9 +180,10 @@ function TabsTrigger({ value, step, className, children, ...props }: TabsTrigger
       className={cn(
         'relative h-auto cursor-pointer rounded-none bg-transparent px-4 pt-0 pb-3',
         'font-mono text-xs tracking-widest uppercase',
-        'text-foreground/40 transition-colors hover:bg-transparent hover:text-foreground/70',
+        'text-muted-foreground transition-colors hover:bg-transparent hover:text-foreground',
         'data-[active]:text-foreground',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0',
+        // a long list scrolls sideways and cuts at its edges, so the focus line stands inside the tab
+        '-outline-offset-2',
         'disabled:pointer-events-none disabled:opacity-40',
         className
       )}
@@ -215,14 +215,13 @@ type TabsContentProps = Omit<Ariakit.TabPanelProps, 'tabId'> & {
   value: TabValue
   /** Keep the panel in the DOM while hidden (Ariakit marks it `hidden`). */
   keepMounted?: boolean
-  forceMount?: boolean
 }
 
 /**
  * A panel that crossfades, in place, with the one it replaces, by opacity alone. `data-was-open` marks the panel that was showing a moment
  * ago; nothing animates on first render, only once a panel has been left.
  */
-function TabsContent({ value, keepMounted, forceMount, className, ...props }: TabsContentProps) {
+function TabsContent({ value, keepMounted, className, ...props }: TabsContentProps) {
   const { id } = useTabId(value)
   const store = Ariakit.useTabContext()
   const previous = usePrevious(Ariakit.useStoreState(store, 'selectedId'))
@@ -231,9 +230,10 @@ function TabsContent({ value, keepMounted, forceMount, className, ...props }: Ta
       tabId={id}
       data-slot='tabs-content'
       data-was-open={previous === id || undefined}
-      unmountOnHide={!(forceMount ?? keepMounted)}
+      unmountOnHide={!keepMounted}
       className={cn(
-        'col-start-1 row-start-1 mt-6 outline-none',
+        // a panel with nothing to press in it takes focus itself; the stack cuts at its sides, so the line stands inside
+        'col-start-1 row-start-1 mt-6 rounded-md -outline-offset-2',
         'transition-opacity duration-300 ease-out motion-reduce:transition-none',
         // Hidden state, only once a panel has been left (no animation on load).
         '[:has(>[data-was-open])>&]:opacity-0',

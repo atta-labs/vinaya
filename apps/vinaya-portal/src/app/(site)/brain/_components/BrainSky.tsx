@@ -2,12 +2,12 @@
 
 import { useEffect, useRef } from 'react'
 
-/* The landing's universe and fabric behind the Brain page's hero (brain-sky.js): the flow of points above, the sheet
+/* The landing's universe and fabric behind where the Brain runs (HowItLearns.tsx, brain-sky.js): the flow of points above, the sheet
    below, the pointer's light on it. It takes no clicks; under reduced motion it draws one still frame. */
 
 type Sky = { setRunning: (on: boolean) => void; dispose: () => void }
 
-/** `view`, when given, turns the view round: 0 a half turn away from the Brain, 1 the hero's own view facing it.
+/** `view`, when given, turns the view round: 0 a half turn away from the Brain, 1 the plain view facing it.
  * `bareOnPhone` draws only the floating energy on a narrow screen, with no fabric and no Brain. */
 export function BrainSky({
   view,

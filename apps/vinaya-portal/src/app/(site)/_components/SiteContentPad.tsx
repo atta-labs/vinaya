@@ -49,7 +49,7 @@ export function SiteContentPad({ children }: { children: ReactNode }) {
       ref={box}
       data-site-scroll=''
       data-overlay-header={overlayHeader ? '' : undefined}
-      className={`group/site-scroll h-dvh overflow-y-auto${noBarPad ? '' : ' pt-14'}`}
+      className={`group/site-scroll relative h-dvh overflow-y-auto${noBarPad ? '' : ' pt-14'}`}
     >
       {children}
     </div>

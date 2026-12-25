@@ -1,4 +1,4 @@
-import { ENGRAVING_CUT } from '@vinaya/ui'
+import { ENGRAVING_CUT, ENGRAVING_LIT } from '@vinaya/ui'
 import { TALL } from '../hero-spec/hexagon'
 import { FIRE, MACHINE, METAL, OWN } from '../hero-spec/metal'
 
@@ -31,7 +31,7 @@ export const ENGRAVING = {
  * as a letter's, so it is the time since the head passed, in seconds. */
 export const CUTTING = {
   /* how long a spot takes from white-hot to black */
-  cools: { word: 0.11, label: 0.085, icon: 0.12, planned: 0.085, opening: 0.2 },
+  cools: { crest: 0.16, word: 0.11, label: 0.085, icon: 0.12, planned: 0.085, opening: 0.2 },
   /* what it looks like on the way, in shares of that time, and how much of the black it covers */
   cooling: [
     { at: 0, color: 'core', strength: 1 },
@@ -64,7 +64,7 @@ export const HOVER = {
   reach: 1.24,
   ends: 0.7,
   /* how long it takes to come and to go, and how closely it trails the pointer, in seconds */
-  fade: 0.3,
+  fade: ENGRAVING_LIT.fade,
   trail: 0.1,
   /* the fire, which fills the groove as molten metal does: how long its two flames take from where the
      pointer came in to where they meet, how far they are at once, and how long it is hotter still behind them */
@@ -119,6 +119,9 @@ export const SHAPE = {
   detailY: 24,
   three: [-23, 5, 33],
   mark: 66,
+  /* a tile with a crest, a page's own mark over its word: how large that is, and where it, the word and what is under them
+     stand: `two`, without a label; and `three`, with one, all of it higher, as the tile gets narrower under its sides */
+  crest: { size: 78, two: [-31, 32, 58], three: [-42, 19, 46] },
   /* the side of an icon under a word */
   icon: 28,
   /* What does not shrink with the tiles, in pixels of the screen: how wide the lines of the edge and the groove stay, for
@@ -170,6 +173,7 @@ export const TIMING = {
   /* when each thing on a tile is cut, from its first spot to its last, in shares of the tile's run: the word first, then
      what stands under it, and all of it black again before the edge closes; and the opening's mark, in shares of its lap */
   cuts: {
+    crest: [0.02, 0.7],
     word: [0.03, 0.58],
     label: [0.36, 0.74],
     icon: [0.4, 0.74],

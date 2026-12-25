@@ -2,8 +2,9 @@ import { Frame, FrameSurface, ShowcaseHead, ShowcaseHeading, Text, cn } from '@v
 import { ArrowRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ButtonLink } from '../landing/ButtonLink'
-import { AuraGlow, type AuraPlace, type AuraShape } from '../AuraGlow'
+import type { AuraPlace, AuraShape } from '../AuraGlow'
 import { Figures } from './Figures'
+import { NumberedSection, SECTION } from './NumberedSection'
 import { SkyPage } from '../hero-canvas/SkyPage'
 import { WRAP } from '../../vinaya-process/_components/process-styles'
 
@@ -57,9 +58,6 @@ export interface PartNext {
   docs?: string
 }
 
-/** every section's room above and below; the hero takes the whole first screen instead */
-const SECTION = 'py-20 md:py-28'
-
 /** An id from words: lower case, one dash between them */
 const slug = (words: string): string => words.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
@@ -98,27 +96,26 @@ export function PartHero({ page }: { page: PartLandingContent }) {
  * picture, over the aura its place and tone pick. */
 export function PartBlock({ block, index, auras }: { block: PartBlockContent; index: number; auras: PartAuras }) {
   return (
-    <ShowcaseHeading
+    <NumberedSection
       id={`${slug(block.eyebrow)}-${index + 1}`}
-      eyebrow={`${String(index + 1).padStart(2, '0')} · ${block.eyebrow}`}
-      eyebrowTone='muted'
+      number={index + 1}
+      name={block.eyebrow}
       title={block.title}
       line={block.line}
-      className={cn(WRAP, SECTION, 'relative isolate')}
+      aura={{
+        at: auras.places[index % auras.places.length] ?? 'middle',
+        shape: auras.shape,
+        strong: auras.strong,
+        tone: auras.tones[index % auras.tones.length] ?? 'text-ring'
+      }}
     >
-      <AuraGlow
-        at={auras.places[index % auras.places.length] ?? 'middle'}
-        shape={auras.shape}
-        strong={auras.strong}
-        tone={auras.tones[index % auras.tones.length] ?? 'text-ring'}
-      />
       <div className='grid place-items-center'>
         {/* every picture is drawn on one 520 by 304 stage; it is scaled to its column, never redrawn */}
         <span aria-hidden='true' className='[zoom:0.64] sm:[zoom:0.95] md:[zoom:0.56] lg:[zoom:0.8] xl:[zoom:0.92]'>
           {block.art}
         </span>
       </div>
-    </ShowcaseHeading>
+    </NumberedSection>
   )
 }
 

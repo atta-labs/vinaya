@@ -13,12 +13,11 @@ import {
 import { Button, ChromeFrame, Text, cn } from '@vinaya/ui'
 import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
-import s from './proposals.module.css'
 
 /* The six shots the Proposals page shows: one proposal with its finding and evidence, the four kinds of change, the
    approve control with and without a login, the version a run keeps, the questions the Council starts from, and the
-   path from any process through the Log to a proposal. Proposals is not built yet: every shot is a sketch of what the
-   docs describe, and every figure in it is illustrative. */
+   path from any process through the Log to a proposal. The Proposals screen is planned: every shot is a sketch of what
+   it will show, and every figure in it is illustrative. */
 
 /** A window's top bar: a mono label and whatever sits on its right. */
 function Bar({ label, children }: { label: ReactNode; children?: ReactNode }) {
@@ -54,7 +53,7 @@ const EVIDENCE: [string, string][] = [
 
 export function ProposalShot() {
   return (
-    <ChromeFrame variant='window' className={s.zoomWide}>
+    <ChromeFrame variant='window' className='w-full lg:zoom-90 lg:w-270'>
       <Bar
         label={
           <>
@@ -76,7 +75,7 @@ export function ProposalShot() {
             <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
               WHAT CHANGES
             </Text>
-            <Text as='span' variant='title' size='xl' weight='medium' className='lg:text-2xl'>
+            <Text as='span' variant='title' size={{ base: 'xl', lg: '2xl' }} weight='medium'>
               Run the documentation check before push
             </Text>
           </div>
@@ -119,7 +118,7 @@ export function ProposalShot() {
               FROM THE FINDING
             </Text>
             <span className='flex items-start gap-2.5 rounded-md border border-warning/40 bg-warning/8 px-3.5 py-3'>
-              <Lightbulb aria-hidden className={cn('mt-0.5 size-4 shrink-0', s.warnInk)} />
+              <Lightbulb aria-hidden className='mt-0.5 size-4 shrink-0 text-warning-ink' />
               <Text as='span' size='sm' leading='snug'>
                 The same check fails late, round after round
               </Text>
@@ -162,7 +161,7 @@ const KINDS: { icon: LucideIcon; kind: string; what: string }[] = [
 
 export function KindsShot() {
   return (
-    <ChromeFrame variant='window' className={cn(s.zoomHalf, 'mt-6')}>
+    <ChromeFrame variant='window' className='mt-6 w-full'>
       <Bar label='WHAT A PROPOSAL CAN CHANGE' />
       {KINDS.map(({ icon: Icon, kind, what }) => (
         <div
@@ -190,7 +189,7 @@ export function KindsShot() {
 
 export function ApproveShot() {
   return (
-    <div className={cn('mt-6 flex flex-col gap-4', s.zoomHalf)}>
+    <div className='mt-6 flex w-full flex-col gap-4'>
       <ChromeFrame variant='window'>
         <Bar label='PLANNED EXAMPLE · SIGNED IN'>
           <Text as='span' size='xs' family='mono' tone='success' className='inline-flex items-center gap-2'>
@@ -238,7 +237,7 @@ const RUNS: { name: string; version: string; state: string; pinned: boolean }[] 
 
 export function VersionShot() {
   return (
-    <ChromeFrame variant='window' className={cn(s.zoomHalf, 'mt-6')}>
+    <ChromeFrame variant='window' className='mt-6 w-full'>
       <Bar label='PROCESS VERSIONS' />
       <div className='flex flex-wrap items-center gap-2 border-b border-border px-4 py-4 lg:flex-nowrap lg:gap-3 lg:px-5 lg:py-5'>
         <span className='rounded-md border border-border bg-background px-3 py-2'>
@@ -318,7 +317,7 @@ const QUESTIONS = [
 
 export function QuestionsShot() {
   return (
-    <ChromeFrame variant='window' className={cn(s.zoomHalf, 'mt-6')}>
+    <ChromeFrame variant='window' className='mt-6 w-full'>
       <Bar label='WHAT THE RECORD ANSWERS' />
       <ol className='grid grid-cols-1 px-4 py-2 lg:px-5'>
         {QUESTIONS.map((question, i) => (

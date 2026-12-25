@@ -58,23 +58,20 @@ function CollapsibleTrigger({ asChild, render, children, ...props }: Collapsible
   )
 }
 
-type CollapsibleContentProps = Omit<Ariakit.DisclosureContentProps, 'store'> & {
-  /** Stay in the DOM (collapsed, `hidden`) while closed. */
-  keepRendered?: boolean
-}
+type CollapsibleContentProps = Omit<Ariakit.DisclosureContentProps, 'store'>
 
 /**
  * Ariakit's animated-disclosure recipe: a one-row grid whose row grows from
  * `0fr` to `1fr` on `data-enter`, so the height animates to the content's real
  * size; the content fades in with it. Ariakit hides it once the transition ends.
  */
-function CollapsibleContent({ keepRendered = false, className, children, ...props }: CollapsibleContentProps) {
+function CollapsibleContent({ className, children, ...props }: CollapsibleContentProps) {
   const { isOpen } = useCollapsible()
   return (
     <Ariakit.DisclosureContent
       data-slot='collapsible-content'
       data-state={isOpen ? 'open' : 'closed'}
-      unmountOnHide={!keepRendered}
+      unmountOnHide
       className={cn(
         'grid grid-rows-[0fr] opacity-0 transition-[grid-template-rows,opacity] duration-200 ease-in',
         'data-enter:grid-rows-[1fr] data-enter:opacity-100 data-enter:duration-300 data-enter:ease-out',
@@ -94,6 +91,5 @@ export {
   type CollapsibleContentProps,
   type CollapsibleProps,
   CollapsibleTrigger,
-  type CollapsibleTriggerProps,
-  useCollapsible
+  type CollapsibleTriggerProps
 }

@@ -20,7 +20,7 @@ function lightSides(html: string): string[] {
 
 describe('ShowcaseTabs', () => {
   it('lists every point in the side bar with its count, the first one picked', () => {
-    const html = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} />)
+    const html = renderToStaticMarkup(<ShowcaseTabs tabs={TABS} />)
     for (const tab of TABS) expect(html).toContain(tab.title)
     expect(html).toContain('01 / 03')
     expect(html).toContain('03 / 03')
@@ -29,25 +29,23 @@ describe('ShowcaseTabs', () => {
   })
 
   it('shows the first point’s picture to begin with', () => {
-    const html = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} />)
+    const html = renderToStaticMarkup(<ShowcaseTabs tabs={TABS} />)
     expect(html).toContain('first picture')
   })
 
   it('lights its panel on the side bar’s side', () => {
     for (let run = 0; run < 4; run++) {
-      const right = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} layout='words-right' />)
-      const left = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} layout='words-left' />)
+      const right = renderToStaticMarkup(<ShowcaseTabs tabs={TABS} layout='words-right' />)
+      const left = renderToStaticMarkup(<ShowcaseTabs tabs={TABS} layout='words-left' />)
       expect(lightSides(right)).toEqual(['right'])
       expect(lightSides(left)).toEqual(['left'])
     }
   })
 
   it('lays the side bar and the picture on one frame, on a panel with no band of its own, the side bar on either side', () => {
-    const right = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} layout='words-right' />)
-    const left = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} layout='words-left' />)
+    const right = renderToStaticMarkup(<ShowcaseTabs tabs={TABS} layout='words-right' />)
+    const left = renderToStaticMarkup(<ShowcaseTabs tabs={TABS} layout='words-left' />)
     for (const html of [right, left]) expect(html.match(/data-slot="frame"/g)).toHaveLength(1)
-    const banded = renderToStaticMarkup(<ShowcaseTabs colors={['purple']} tabs={TABS} framed />)
-    expect(banded.match(/data-slot="frame"/g)).toHaveLength(2)
     expect(right).toContain('lg:order-2')
     expect(left).not.toContain('lg:order-2')
   })
@@ -56,7 +54,7 @@ describe('ShowcaseTabs', () => {
 describe('ShowcasePanel', () => {
   it('draws exactly one grey light', () => {
     const html = renderToStaticMarkup(
-      <ShowcasePanel colors={['green']}>
+      <ShowcasePanel>
         <p>piece</p>
       </ShowcasePanel>
     )
@@ -65,18 +63,9 @@ describe('ShowcasePanel', () => {
     expect(html).toContain('piece')
   })
 
-  it('stands in a band only when framed', () => {
-    const html = renderToStaticMarkup(
-      <ShowcasePanel colors={['green']} framed>
-        <p>piece</p>
-      </ShowcasePanel>
-    )
-    expect(html.match(/data-slot="frame"/g)).toHaveLength(1)
-  })
-
   it('mirrors its pieces on a wide screen when flipped', () => {
     const flipped = renderToStaticMarkup(
-      <ShowcasePanel colors={['green']} flip>
+      <ShowcasePanel flip>
         <p>piece</p>
       </ShowcasePanel>
     )
@@ -97,8 +86,8 @@ describe('ShowcasePiece', () => {
       </ShowcasePiece>
     )
     expect(back).toContain('data-slot="showcase-piece"')
-    expect(back).not.toContain('z-[2]')
-    expect(front).toContain('z-[2]')
+    expect(back).not.toContain('z-2')
+    expect(front).toContain('z-2')
   })
 
   it('runs a tall piece in front down the panel’s whole height', () => {

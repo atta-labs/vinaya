@@ -88,7 +88,18 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
+  }
+  /* THE focus look, the only one: a solid line in the theme's accent, clear of the control so it reads beside any fill.
+     Every control, link and region that takes focus gets it from here and writes nothing of its own. An outline, not a
+     ring: a ring is a box shadow, and any other box shadow on the element (`tile-rest`) would replace it.
+     `[data-focus-visible]` is Ariakit's mark on the item the keyboard is on where the browser's focus stays on the list
+     (a `Select`). What stands in a box that cuts at its edge (a scrolling row, a list) moves the line inside itself with
+     `-outline-offset-2`. Only a popup's own container, which takes focus by code, hides it with `outline-none`. */
+  :focus-visible,
+  [data-focus-visible] {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
   html {
     background: var(--background);
@@ -97,12 +108,6 @@
   body {
     @apply bg-background text-foreground;
     font-family: var(--font-sans);
-  }
-}
-
-@layer components {
-  .flex-distribute > * {
-    flex: 1 1 0%;
   }
 }
 
@@ -133,7 +138,36 @@
   }
 }
 
-/* Material textures, picked by a component's `texture` prop (`textureClass` in `src/lib/texture.ts`); the surface keeps
+/* The accent and the warning as ink. In the light scheme both hues are too pale for words and small signs, so there they
+   are mixed toward the foreground; the dark scheme takes them as they are. `text-*-ink` is for words and signs,
+   `bg-*-ink` for a fill that carries small words in `--background`, or a small mark. A drawing, a large light or a focus
+   line keeps the plain colour. */
+@utility text-ring-ink {
+  color: color-mix(in oklch, var(--ring) 78%, var(--foreground));
+  @variant dark {
+    color: var(--ring);
+  }
+}
+@utility bg-ring-ink {
+  background-color: color-mix(in oklch, var(--ring) 78%, var(--foreground));
+  @variant dark {
+    background-color: var(--ring);
+  }
+}
+@utility text-warning-ink {
+  color: color-mix(in oklch, var(--warning) 60%, var(--foreground));
+  @variant dark {
+    color: var(--warning);
+  }
+}
+@utility bg-warning-ink {
+  background-color: color-mix(in oklch, var(--warning) 60%, var(--foreground));
+  @variant dark {
+    background-color: var(--warning);
+  }
+}
+
+/* Material textures, laid by `textureClass` in `src/lib/texture.ts`; the surface keeps
    its own fill underneath while the image loads, and keeps its ink. */
 /* Aluminium, brushed: one rendered, lit sheet, its lines strongest where the light falls. Laid at its own size
    (1600 × 1000), and stretched on whichever side the surface is larger, so it always reaches every edge. */
@@ -161,7 +195,7 @@
       url("./textures/titanium-grain-dark.webp");
   }
 }
-/* The same materials as see-through layers, for a surface that keeps a theme colour of its own (`textureTone`): each
+/* The same materials as see-through layers, for a surface that keeps a theme colour of its own (`TextureTone`): each
    pixel a little lighter or darker than what is under it, so the grain and its light sit on any fill. */
 @utility texture-titanium-toned {
   /* light in a light scheme: the far side shaded a touch toward the ink, since a light fill has no room to brighten */

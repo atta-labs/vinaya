@@ -21,7 +21,6 @@ export interface FooterLink {
 
 export interface FooterProps {
   product: ProductId
-  tagline?: string
   links?: FooterLink[]
   /** Overrides the default mark + product name block entirely — for a consumer whose
    * header uses a real uploaded logo asset (not the built-in glyph) and wants the
@@ -36,7 +35,7 @@ export interface FooterProps {
    * its foot on each side.
    */
   variant?: 'bands' | 'card'
-  /** A mark cut into the site map's metal, in the free corner at its foot (an `EngravedMark`): a `card` footer's, on a wide screen. */
+  /** A mark cut into the site map's metal, in the corner at its foot, beside the map and never under it (an `EngravedMark`): a `card` footer's, on a wide screen. */
   stamp?: React.ReactNode
   /**
    * A small extra, such as a theme switch: in a `card` footer it sits on the middle of the frame's top band, in a
@@ -62,7 +61,7 @@ const MARKS: Record<ProductId, MarkComponent> = {
   vinaya: VinayaMark
 }
 
-export function Footer({ product, tagline, links = [], logo, map, variant = 'bands', stamp, aside }: FooterProps) {
+export function Footer({ product, links = [], logo, map, variant = 'bands', stamp, aside }: FooterProps) {
   const Mark = MARKS[product]
   const currentYear = new Date().getFullYear()
   const card = variant === 'card'
@@ -83,25 +82,34 @@ export function Footer({ product, tagline, links = [], logo, map, variant = 'ban
         {card && <div aria-hidden className='absolute inset-x-0 bottom-0 h-2 bg-secondary' />}
         <FrameOrNot card={card} notch={aside}>
           {map && card && (
+            // clipped, never `overflow-hidden`: the mark runs past the plate, and a hidden overflow can still be scrolled
+            // (by the browser, to bring the mark into view), which slides the light and the map off the plate's edges
             <div
               data-texture={CONTAINER_MATERIAL}
               className={cn(
-                'relative overflow-hidden rounded-xl px-6 py-12 text-foreground lg:py-16',
+                'relative flex overflow-clip rounded-xl px-6 py-12 text-foreground lg:py-16',
                 textureClass(CONTAINER_MATERIAL, CONTAINER_TONE)
               )}
             >
-              {/* cropped by the plate's own edges, like a maker's stamp. On a dark plate a second light falls on the metal
-                  there, under the mark: shade needs lit metal around it to read as a cut */}
+              {/* on a dark plate a second light falls on the metal under the mark: shade needs lit metal around it to read
+                  as a cut */}
               {stamp && (
-                <>
-                  <div
-                    aria-hidden
-                    className='absolute right-0 bottom-0 hidden h-full w-4/5 bg-radial-[ellipse_60%_75%_at_82%_78%] from-foreground/11 via-foreground/5 to-transparent dark:xl:block'
-                  />
-                  <div className='absolute -right-28 -bottom-21 max-xl:hidden'>{stamp}</div>
-                </>
+                <div
+                  aria-hidden
+                  className='absolute right-0 bottom-0 hidden h-full w-4/5 bg-radial-[ellipse_60%_75%_at_82%_78%] from-foreground/11 via-foreground/5 to-transparent dark:xl:block'
+                />
               )}
-              <div className='relative mx-auto max-w-5xl'>{map}</div>
+              {/* the map starts where the bar's column does, half its width (`max-w-5xl`) left of the middle, and is as wide
+                  as that column wherever the mark leaves it the room; where it does not, the map's own columns narrow */}
+              <div className='relative ml-[max(0px,calc(50%-32rem))] min-w-0 max-w-5xl flex-1'>{map}</div>
+              {/* the mark takes its own place beside the map, so no text can lie under it. The negative margins carry it
+                  over the plate's padding and past its edges, which crop it like a maker's stamp. Hidden when what was
+                  given draws nothing */}
+              {stamp && (
+                <div className='relative -mr-34 -mb-37 ml-auto shrink-0 self-end empty:hidden max-xl:hidden'>
+                  {stamp}
+                </div>
+              )}
             </div>
           )}
           <div
@@ -113,7 +121,7 @@ export function Footer({ product, tagline, links = [], logo, map, variant = 'ban
           >
             {/* Rows 2 and 3 share the site map's column, so their left and right edges line up with its first and last columns */}
             <div className='mx-auto flex max-w-5xl flex-col gap-8'>
-              {/* Row 2 — Mark + product name + tagline | links */}
+              {/* Row 2 — Mark + product name | links */}
               <div className='flex flex-col gap-6 md:flex-row md:items-start md:justify-between'>
                 <div>
                   {logo ?? (
@@ -123,11 +131,6 @@ export function Footer({ product, tagline, links = [], logo, map, variant = 'ban
                         {PRODUCT_NAMES[product]}
                       </Text>
                     </div>
-                  )}
-                  {tagline && (
-                    <Text size='sm' className='text-current/65'>
-                      {tagline}
-                    </Text>
                   )}
                 </div>
                 {links.length > 0 && (

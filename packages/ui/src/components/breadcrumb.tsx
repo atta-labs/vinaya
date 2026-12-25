@@ -1,14 +1,14 @@
 'use client'
 
 import { Role } from '@ariakit/react'
-import { ChevronRight, MoreHorizontal } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import type * as React from 'react'
+import { NextLink, type NextLinkProps } from '../lib/next-link'
 import { singleChild } from '../lib/slot'
 import { cn } from '../lib/utils'
 
-function Breadcrumb(props: React.ComponentProps<'nav'> & { separator?: React.ReactNode }) {
-  const { separator: _separator, ...rest } = props
-  return <nav aria-label='breadcrumb' data-slot='breadcrumb' {...rest} />
+function Breadcrumb(props: React.ComponentProps<'nav'>) {
+  return <nav aria-label='breadcrumb' data-slot='breadcrumb' {...props} />
 }
 
 function BreadcrumbList({ className, ...props }: React.ComponentProps<'ol'>) {
@@ -28,7 +28,11 @@ function BreadcrumbItem({ className, ...props }: React.ComponentProps<'li'>) {
   return <li data-slot='breadcrumb-item' className={cn('inline-flex items-center gap-1.5', className)} {...props} />
 }
 
-function BreadcrumbLink({ asChild, className, children, ...props }: React.ComponentProps<'a'> & { asChild?: boolean }) {
+type BreadcrumbLinkProps = Omit<NextLinkProps, 'variant' | 'active' | 'href'> &
+  // the child brings its own address
+  ({ asChild: true; href?: never } | { asChild?: false; href: NextLinkProps['href'] })
+
+function BreadcrumbLink({ asChild, href, className, children, ...props }: BreadcrumbLinkProps) {
   const classes = cn('transition-colors hover:text-foreground', className)
   const child = asChild ? singleChild(children) : undefined
   if (child)
@@ -41,9 +45,9 @@ function BreadcrumbLink({ asChild, className, children, ...props }: React.Compon
       />
     )
   return (
-    <a data-slot='breadcrumb-link' className={classes} {...props}>
+    <NextLink variant='unstyled' data-slot='breadcrumb-link' href={href ?? ''} className={classes} {...props}>
       {children}
-    </a>
+    </NextLink>
   )
 }
 
@@ -75,27 +79,4 @@ function BreadcrumbSeparator({ children, className, ...props }: React.ComponentP
   )
 }
 
-function BreadcrumbEllipsis({ className, ...props }: React.ComponentProps<'span'>) {
-  return (
-    <span
-      data-slot='breadcrumb-ellipsis'
-      role='presentation'
-      aria-hidden='true'
-      className={cn('flex h-9 w-9 items-center justify-center', className)}
-      {...props}
-    >
-      <MoreHorizontal className='h-4 w-4' />
-      <span className='sr-only'>More</span>
-    </span>
-  )
-}
-
-export {
-  Breadcrumb,
-  BreadcrumbEllipsis,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator
-}
+export { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator }

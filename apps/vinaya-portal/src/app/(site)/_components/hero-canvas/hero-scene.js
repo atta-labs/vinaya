@@ -164,10 +164,7 @@ const TIMELINE = {
   energyEnds: false,
   skyUnder: false,
   endLift: END_LIFT,
-  logoLift: LOGO_LIFT,
-  holds: false,
-  loop: true,
-  still: false
+  logoLift: LOGO_LIFT
 }
 
 /* Every design token the scene and its builders read, as one all-or-nothing snapshot, or
@@ -263,10 +260,6 @@ function startHeroScene(
     skyUnder,
     endLift,
     logoLift,
-    holds,
-    loop = true,
-    still = false,
-    particles = 'streams',
     captureAt,
     undeployHold = 0,
     undeploySeconds = 0
@@ -282,7 +275,7 @@ function startHeroScene(
   /* a scene led by an opening moves only as it is led, which is that opening's to answer for */
   const reduced = !led && matchMedia('(prefers-reduced-motion: reduce)').matches
   /* the harness stands built from the first frame: no beats, no flash, the loop leaving main at once */
-  const built = reduced || instantBuild || still
+  const built = reduced || instantBuild
 
   /* every colour comes from the theme, read once by mountHeroScene's readPalette(). The
      fabric's ink and strength come from heroColor and heroFabricAlpha, per scheme */
@@ -454,8 +447,8 @@ function startHeroScene(
       const seatY = -DISH - (harness.dims.coreRadius * SEAT_LIFT - harness.dims.coreRadius)
       harness.group.position.y = seatY
       scene.add(harness.group, field.mesh)
-      /* the fabric is not there until the shock wave builds it; reduced motion and a still scene stand it whole */
-      if (!(reduced || still)) field.hide()
+      /* the fabric is not there until the shock wave builds it; reduced motion stands it whole */
+      if (!reduced) field.hide()
       const beam = buildBeam(THREE, { ink, sand, card, topY: seatY + harness.dims.coreLift, depth: 34, rimRadius: 9 })
       scene.add(beam.group)
       /* the portal test: the pit under the sheet is the page's own background, in either scheme, so where the sheet
@@ -482,8 +475,6 @@ function startHeroScene(
             ? harness.dims.gripR + 11 * harness.dims.k - 20 * harness.dims.k * Math.cos(Math.PI / 6)
             : undefined
       })
-      // a timeline with no loop (hero-timeline.ts `loop`) builds it all the same but never shows it
-      infinity.group.visible = loop
       scene.add(infinity.group)
       live = { harness, field, beam, infinity, voidMeshes }
       applyTheme() // a theme flip during the async build lands on the tokens read now, not at kickoff
@@ -928,7 +919,7 @@ function startHeroScene(
         harness.group.updateMatrixWorld(true)
         /* each bolt's slot lights once */
         const charges = bolts.map((b) => boltCharge(b))
-        const flow = buildEnergyFlow(THREE, { pattern: particles })
+        const flow = buildEnergyFlow(THREE)
         scene.add(flow.points)
         const mind = buildIntelligence(THREE)
         scene.add(mind.ring, mind.energy)
@@ -1081,20 +1072,17 @@ function startHeroScene(
         const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)) * rate
         last = now
         const t = sceneSecond(real)
-        /* a still timeline stands at the end of the hero's own turn from the first frame, as reduced motion does */
-        const pTargetRaw =
-          reduced || still
-            ? split
-            : locked
-              ? 0
-              : autoSeconds > 0
-                ? autoFrom < 0
-                  ? 0
-                  : clamp01(((now - autoFrom) / 1000 - holdSeconds) / autoSeconds)
-                : progress()
-        /* a timeline that holds stops at the end of the hero's own turn, before the rise to the mark */
-        const pTarget = holds ? Math.min(pTargetRaw, split) : pTargetRaw
-        if (reduced || still || locked) {
+        /* reduced motion stands at the end of the hero's own turn from the first frame */
+        const pTarget = reduced
+          ? split
+          : locked
+            ? 0
+            : autoSeconds > 0
+              ? autoFrom < 0
+                ? 0
+                : clamp01(((now - autoFrom) / 1000 - holdSeconds) / autoSeconds)
+              : progress()
+        if (reduced || locked) {
           pSmooth = pTarget // no added motion under reduced-motion; exact 0 through the build lock
         } else if (releasedAt >= 0 && now - releasedAt < RELEASE_MS) {
           // the intro just ended: ease from the gated 0 to the live scroll position, whatever it is
@@ -1153,7 +1141,7 @@ function startHeroScene(
           if (hero.dataset.heroEnergy !== energy) hero.dataset.heroEnergy = energy
         }
         // The lockup flip (lockup-flip.js) follows this same gated progress, not the raw scroll.
-        const over = reduced || still || (energyEnds ? after >= DRAIN_S + LIT_S : pTarget >= 1)
+        const over = reduced || (energyEnds ? after >= DRAIN_S + LIT_S : pTarget >= 1)
         settledFor = over ? settledFor + dt : 0
         const heroP = p.toFixed(4)
         if (hero.dataset.heroP !== heroP) hero.dataset.heroP = heroP
@@ -1210,17 +1198,13 @@ function startHeroScene(
         state.buildFlash = built ? 0 : clamp01(1 - (tb - FLASH_T) / 2.2)
         /* the shock wave fires on its beat; a harness that stands built from the first frame (instantBuild) still waits
            for its moment, the charge's handoff on the portal test, so it is seen; only reduced motion fires it at once */
-        const waveDue =
-          reduced || still || (built ? t >= (cosmos ? CHARGE_AT + CHARGE_HANDOFF * CHARGE_DUR : 0) : tb >= WAVE_T)
+        const waveDue = reduced || (built ? t >= (cosmos ? CHARGE_AT + CHARGE_HANDOFF * CHARGE_DUR : 0) : tb >= WAVE_T)
         if (!firedWave && waveDue) {
           firedWave = true
           waveAt = t
-          // a still scene has nothing play: its fabric stands settled, with no wave run across it
-          if (!still) {
-            field.pulse()
-            // the wave builds the fabric as it runs out (hidden until now, see where the field is made)
-            field.build()
-          }
+          field.pulse()
+          // the wave builds the fabric as it runs out (hidden until now, see where the field is made)
+          field.build()
           hero.dataset.heroWave = 'on' // the portal test's name comes in from here (HeroPortalCopy.tsx)
         }
 
@@ -1256,8 +1240,7 @@ function startHeroScene(
           if (rayc.ray.intersectPlane(groundPlane, hit)) field.setCursor(hit)
         }
         beam.update(t, camera)
-        // a timeline with no loop never updates it: its update would show it again
-        if (loop && !idle)
+        if (!idle)
           infinity.update(
             t,
             /* never before the shock wave: the infinity leaves main just behind its front, as on main's own build */
@@ -1321,7 +1304,7 @@ function startHeroScene(
           const below = rise < 0.999
           harness.group.visible = below
           beam.group.visible = below
-          infinity.group.visible = below && loop
+          infinity.group.visible = below
         }
         field.setFade(...FABRIC.far.map((share) => dist * share))
         cosmos.face(camera)

@@ -54,6 +54,7 @@ import {
   UNSUPPORTED_BLOCKER_MARK,
   validateDeveloperTurnResult
 } from '../executing/developer/developer-turn-result'
+import { uncausedRedCheckSentence } from '../loops/dev-review/v2/v2-actions'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 
@@ -64,6 +65,27 @@ import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 
 const PROCESS = loadProcess(resolve(import.meta.dir, '..'), { flow: 'v1' })
 const AGENTS: readonly Agent[] = ['claude', 'codex']
+
+test('a red required check names the way out for a failure the change did not cause', () => {
+  const sentence = uncausedRedCheckSentence()
+  expect(sentence).toContain('change nothing and report the turn completed')
+  expect(sentence).toContain('the loop then asks the code host for at most one rerun of the failed jobs')
+  expect(sentence).toContain('still red afterwards stops the run')
+
+  // Each of the four red-check send-backs carries it.
+  const source = readFileSync(join(import.meta.dir, '../loops/dev-review/v2/v2-actions.ts'), 'utf8')
+  const sendBacks = source.split('\n').filter((line) => line.includes('publish the fix with publish_changes'))
+  expect(sendBacks).toHaveLength(4)
+  for (const line of sendBacks) expect(line).toContain('${uncausedRedCheckSentence()}')
+
+  const route = routeBlocker('test_failure', 'unsupported', { capped: false, repairTried: false })
+  const failure = route.route === 'refuse' ? route.failure : ''
+  expect(failure).toStartWith('blocker.kind: test_failure ')
+  expect(failure).toContain(UNSUPPORTED_BLOCKER_MARK)
+  expect(failure).toContain(
+    'When this turn answers a red required check whose failure your change did not cause, change nothing and report the turn completed'
+  )
+})
 const TASK = 7
 const BRANCH = 'task/issue-7'
 const PR = 70

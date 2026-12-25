@@ -61,3 +61,16 @@ harness/processes/vinaya-strict/checks/registry.ts  harness/processes/vinaya-str
 harness/processes/vinaya-strict/integration/config/config-golden.ts  harness/processes/vinaya-strict/loops/dev-review/loop.md
 harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts  harness/processes/vinaya-strict/loops/dev-review/loop.md
 harness/processes/vinaya-strict/integration/config-reference.ts  harness/processes/vinaya-strict/loops/dev-review/loop.md
+packages/ui/src/lib/texture.ts  apps/vinaya-portal/design/DESIGN.md
+packages/ui/src/lib/material.ts  apps/vinaya-portal/design/DESIGN.md
+packages/ui/src/lib/color-scheme.ts  apps/vinaya-portal/design/DESIGN.md
+packages/ui/src/components/showcase.tsx  apps/vinaya-portal/design/DESIGN.md
+packages/ui/src/components/frame.tsx  apps/vinaya-portal/design/DESIGN.md
+apps/vinaya-portal/src/app/(site)/page.tsx  apps/vinaya-portal/design/DESIGN.md
+apps/vinaya-portal/src/app/(site)/harness/page.tsx  apps/vinaya-portal/design/DESIGN.md
+apps/vinaya-portal/src/app/(site)/brain/page.tsx  apps/vinaya-portal/design/DESIGN.md
+apps/vinaya-portal/src/app/(site)/harness/_components/HarnessLifeCycle.tsx  apps/vinaya-portal/design/DESIGN.md
+apps/vinaya-portal/src/app/(site)/_components/hero-tiles/TilesStage.tsx  apps/vinaya-portal/design/DESIGN.md
+apps/vinaya-portal/src/app/design-system/layout.tsx  apps/vinaya-portal/design/DESIGN.md
+apps/vinaya-portal/src/app/design-system/_components/shell/DesignSystemShell.tsx  apps/vinaya-portal/design/DESIGN.md
+apps/vinaya-portal/src/app/(site)/_components/loop-page/loop-kit.tsx  apps/vinaya-portal/design/DESIGN.md

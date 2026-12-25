@@ -9,7 +9,7 @@ import { ArtCard, ArtFrame, Chip, Label, Meta, type Mood, Threads, Tick, useLoop
 import { CodeCard } from './CodeCard'
 
 /* A flow file, run as a graph. The YAML on the left names three steps: the Developer's, the gates', the Reviewer's,
-   and a decision that sends a rejected round back to the Developer, at most three times. The Engine compiles it: the
+   and a decision that sends a rejected round back to the Developer, at most eight times, the loop's default. The Engine compiles it: the
    three steps appear as the graph's nodes, one by one. Then it runs: each node runs in turn, its lines lit in the
    file; the Reviewer asks for changes, the loop back carries the run to round two, and round two is approved.
 
@@ -32,7 +32,7 @@ const LINES = [
   ['  type: agent', 2],
   ['  decision:', 2],
   ['    if_false: develop', 2],
-  ['    max_revisions: 3', 2]
+  ['    max_revisions: 8', 2]
 ] as const
 
 const CYCLE = 46

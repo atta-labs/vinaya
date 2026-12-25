@@ -1,6 +1,5 @@
 'use client'
 
-import { cn } from '@vinaya/ui'
 import { useEffect, useRef } from 'react'
 import { readThemeColors } from '../../_components/canvas/theme-colors'
 
@@ -32,7 +31,7 @@ const MOTES = Array.from({ length: COUNT }, (_, i) => ({
   accent: i % 5 === 0
 }))
 
-export function DriftingMotes({ className }: { className?: string }) {
+export function DriftingMotes() {
   const ref = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
@@ -96,7 +95,5 @@ export function DriftingMotes({ className }: { className?: string }) {
     }
   }, [])
 
-  return (
-    <canvas ref={ref} aria-hidden className={cn('pointer-events-none absolute inset-0 -z-10 size-full', className)} />
-  )
+  return <canvas ref={ref} aria-hidden className='pointer-events-none absolute inset-0 -z-10 size-full' />
 }

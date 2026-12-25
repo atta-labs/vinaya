@@ -1,36 +1,27 @@
-'use client'
-
-import { motion } from 'motion/react'
 import type * as React from 'react'
 import { cn } from '../lib/utils'
 
-type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline' | 'label' | 'code' | 'status'
-type BadgeSize = '2xs' | 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl'
+type BadgeVariant = 'default' | 'secondary' | 'outline' | 'label' | 'code' | 'status'
+type BadgeSize = '2xs' | 'xs' | 'sm' | 'md'
 /** A status colour on an outlined badge: its text and a light border in that colour. */
-type BadgeTone = 'primary' | 'accent' | 'success' | 'warning' | 'destructive' | 'retired'
+type BadgeTone = 'primary' | 'accent' | 'success' | 'warning' | 'destructive'
 
-type BadgeProps = React.HTMLAttributes<HTMLElement> & {
+type BadgeProps = Omit<React.ComponentProps<'span'>, 'onClick'> & {
   size?: BadgeSize
   variant?: BadgeVariant
   tone?: BadgeTone
-  href?: string
-  onHover?: React.MouseEventHandler<HTMLElement>
 }
 
 const sizeClasses: Record<BadgeSize, string> = {
   '2xs': 'h-4 px-1.5 text-[9px]',
   xs: 'px-1.5 py-0.5 text-xs',
   sm: 'px-2.5 py-0.5 text-xs',
-  md: 'px-3 py-1.5 text-sm',
-  lg: 'px-4 py-2 text-base',
-  xl: 'px-5 py-2.5 text-lg',
-  '2xl': 'px-6 py-3 text-xl'
+  md: 'px-3 py-1.5 text-sm'
 }
 
 const variantClasses: Record<BadgeVariant, string> = {
   default: 'bg-primary text-primary-foreground',
   secondary: 'bg-secondary text-secondary-foreground',
-  destructive: 'bg-destructive text-destructive-foreground',
   outline: 'border border-border bg-background text-foreground',
   // a quiet outlined tag: regular weight, muted ink
   label: 'border border-border bg-background font-normal text-muted-foreground',
@@ -43,11 +34,10 @@ const variantClasses: Record<BadgeVariant, string> = {
 
 const toneClasses: Record<BadgeTone, string> = {
   primary: 'border-primary/40 text-primary',
-  accent: 'border-ring/40 text-ring',
+  accent: 'border-ring/40 text-ring-ink',
   success: 'border-success/40 text-success',
-  warning: 'border-warning/40 text-warning',
-  destructive: 'border-destructive/40 text-destructive',
-  retired: 'border-dashed text-muted-foreground line-through'
+  warning: 'border-warning/40 text-warning-ink',
+  destructive: 'border-destructive/40 text-destructive'
 }
 
 /** On a status pill the tone tints the border, the fill and the dot; the label keeps its plain ink. */
@@ -56,52 +46,23 @@ const statusToneClasses: Record<BadgeTone, string> = {
   accent: 'border-ring/40 bg-ring/12 before:bg-ring',
   success: 'border-success/40 bg-success/12 before:bg-success',
   warning: 'border-warning/40 bg-warning/12 before:bg-warning',
-  destructive: 'border-destructive/40 bg-destructive/12 before:bg-destructive',
-  retired: 'border-dashed text-muted-foreground line-through'
+  destructive: 'border-destructive/40 bg-destructive/12 before:bg-destructive'
 }
 
-// Motion's own event props (onAnimationStart, onDrag…) differ from React's, so
-// the native attributes are passed through as plain props.
-type MotionSafe = Record<string, unknown>
-
-function Badge({
-  children,
-  size = 'md',
-  variant = 'default',
-  tone,
-  className,
-  onClick,
-  href,
-  onHover,
-  ...props
-}: BadgeProps) {
-  const classes = cn(
-    'inline-flex items-center justify-center rounded-md font-medium transition-all',
-    sizeClasses[size],
-    variantClasses[variant],
-    tone && (variant === 'status' ? statusToneClasses[tone] : toneClasses[tone]),
-    className
-  )
-  const rest = props as MotionSafe
-
-  if (href) {
-    return (
-      <motion.a href={href} className={classes} onMouseEnter={onHover} {...rest}>
-        {children}
-      </motion.a>
-    )
-  }
-  if (onClick) {
-    return (
-      <motion.button type='button' onClick={onClick} className={classes} onMouseEnter={onHover} {...rest}>
-        {children}
-      </motion.button>
-    )
-  }
+/** A small tag: a state, a kind, an identifier. It is never pressed itself: wrap it in a `NextLink` or a `Button`. */
+function Badge({ size = 'md', variant = 'default', tone, className, ...props }: BadgeProps) {
   return (
-    <motion.div className={classes} onMouseEnter={onHover} {...rest}>
-      {children}
-    </motion.div>
+    <span
+      data-slot='badge'
+      className={cn(
+        'inline-flex items-center justify-center rounded-md font-medium',
+        sizeClasses[size],
+        variantClasses[variant],
+        tone && (variant === 'status' ? statusToneClasses[tone] : toneClasses[tone]),
+        className
+      )}
+      {...props}
+    />
   )
 }
 

@@ -4,34 +4,24 @@ import { Laptop } from 'lucide-react'
 import type { HTMLAttributes, ReactNode } from 'react'
 import { cn, Text } from '@vinaya/ui'
 import { BrandIcon } from '../components/BrandIcon'
-import { useEnvironment } from '../environment-context'
-import { fillEnv } from '../types'
 import { Linked } from './links'
 import { DiagramMock } from './mocks'
-import type { NodeState } from './moment'
-import type { DiagramNode, DiagramTone } from './nodes'
+import type { DiagramNode } from './nodes'
 
 /**
- * One card of the diagram: a `DiagramContainer` in its card style. Its look is
- * its `state`; its colour is its `tone`; its text wraps rather than cutting off,
- * and the tag never wraps.
+ * One card of the diagram: a `DiagramContainer` in its card style. Its text wraps
+ * rather than cutting off, and the tag never wraps.
  */
 export function DiagramCard({
   node,
-  state = 'done',
   className,
-  children,
-  onClick
+  children
 }: {
   node: DiagramNode
-  state?: NodeState
   className?: string
   /** Child cards, for a container such as the loop or the runtimes. */
   children?: ReactNode
-  onClick?: (n: DiagramNode) => void
 }) {
-  const env = useEnvironment()
-  const covered = state === 'impossible'
   const body = !node.compact && (node.lines?.length || node.mock || children)
   return (
     <Linked id={node.id}>
@@ -39,8 +29,6 @@ export function DiagramCard({
         variant='card'
         as='div'
         data-node={node.id}
-        data-state={state}
-        tone={node.tone}
         title={node.title}
         tag={node.tag}
         icon={
@@ -50,12 +38,7 @@ export function DiagramCard({
           </>
         }
         compact={node.compact}
-        lit={!covered}
-        dashed={covered || node.dashed}
-        faded={covered}
-        muted={state === 'future'}
-        current={state === 'now'}
-        onClick={onClick ? () => onClick(node) : undefined}
+        dashed={node.dashed}
         className={className}
       >
         {body && (
@@ -72,7 +55,7 @@ export function DiagramCard({
                   tone='muted'
                   className='break-words'
                 >
-                  {fillEnv(mono ? l.slice(1) : l, env)}
+                  {mono ? l.slice(1) : l}
                 </Text>
               )
             })}
@@ -85,27 +68,15 @@ export function DiagramCard({
   )
 }
 
-/** A stage label: thin rule above, mono label in ink (the frames carry no hue); dimmed with its frame until reached. */
-export function DiagramBand({
-  label,
-  lit,
-  className
-}: {
-  label: string
-  tone: DiagramTone
-  /** The stage is current: the rule and label in full ink. */
-  lit?: boolean
-  className?: string
-}) {
+/** A stage's label, mono in ink; dimmed with its frame until reached. */
+function DiagramBand({ label }: { label: string }) {
   return (
-    <div
-      className={cn('flex items-center gap-3 border-t pt-2', lit ? 'border-foreground' : 'border-border', className)}
-    >
+    <div className='flex items-center gap-3'>
       <Text
         as='span'
         variant='eyebrow'
         size='xs'
-        tone={lit ? 'foreground' : 'muted'}
+        tone='foreground'
         className='min-w-0 transition-colors duration-300 in-data-scroll:group-not-data-active/frame:text-muted-foreground'
       >
         {label}
@@ -115,12 +86,11 @@ export function DiagramBand({
 }
 
 /**
- * Every element of the diagram: a coloured frame, an optional title, and what
- * goes inside. Two title styles: `stage` (the default) puts a mono band on top
- * and lays the children out in a grid, for the stages and the Log and Studio
- * column; `card` puts a bold title, icon and tag on top and the children in a
- * padded body, for every card (`DiagramCard`). Border, colour and state follow
- * the same rules in both.
+ * Every element of the diagram: a frame, a title, and what goes inside. Two
+ * title styles: `stage` (the default) puts a mono band on top and lays the
+ * children out in a grid, for the stages and the Log and Studio; `card` puts a
+ * bold title, icon and tag on top and the children in a padded body, for every
+ * card (`DiagramCard`). The border follows the same rules in both.
  */
 export function DiagramContainer({
   variant = 'stage',
@@ -128,92 +98,71 @@ export function DiagramContainer({
   tag,
   icon,
   compact = false,
-  tone,
-  lit = true,
-  soft = false,
   dashed = false,
-  muted = false,
-  faded = false,
-  current = false,
   as: As = 'section',
   className,
   children,
-  onClick,
   ...rest
 }: {
   variant?: 'stage' | 'card'
-  /** The label on top; leave it out for an untitled group. */
-  title?: string
+  /** The label on top. */
+  title: string
   /** Card style: a short mono tag at the title's right. */
   tag?: string
   /** Card style: an icon before the title. */
   icon?: ReactNode
   /** Card style: a title-only card, so the title row closes the card. */
   compact?: boolean
-  tone: DiagramTone
-  /** Border and title in full ink. Off: a neutral frame. */
-  lit?: boolean
-  /** Unlit but still faintly toned: a section nested inside another stage. */
-  soft?: boolean
   dashed?: boolean
-  /** Not reached yet. */
-  muted?: boolean
-  /** Not possible in this flow: barely there. */
-  faded?: boolean
-  /** Where the walk is now: a heavier ink ring. */
-  current?: boolean
   as?: 'section' | 'aside' | 'div'
   className?: string
   children?: ReactNode
-  onClick?: () => void
-} & Omit<HTMLAttributes<HTMLElement>, 'title' | 'onClick'>) {
+} & Omit<HTMLAttributes<HTMLElement>, 'title'>) {
   const card = variant === 'card'
   return (
     <As
       {...rest}
-      onClick={onClick}
       className={cn(
         // `group/frame`: a frame's own title dims with it while the reader has not reached it.
-        'group/frame rounded-md border transition-[opacity,border-color] duration-300',
+        'group/frame rounded-md border transition-[border-color] duration-300',
         card
           ? 'relative flex min-w-0 flex-col gap-0 overflow-hidden bg-card p-0 text-card-foreground'
           : 'grid gap-3 p-3',
-        // Frames and their labels are drawn in one ink; the tone stays on the graphics, the Log and Studio and the arrows.
+        // Frames and their labels are drawn in one ink; the tone stays on the graphics.
         // On a still diagram that lights on scroll (`data-scroll`), a frame not reached yet is dimmed (border and title)
         // and a frame reached takes the ring at 70%, and keeps it.
         'in-data-scroll:not-data-active:border-border in-data-scroll:data-active:border-ring/70',
-        lit ? 'border-foreground' : soft ? 'border-foreground/30' : 'border-border',
+        'border-foreground',
         dashed && 'border-dashed',
-        muted && (card ? 'opacity-30' : 'opacity-60'),
-        faded && 'opacity-25',
-        current && 'ring-2 ring-foreground/40',
-        onClick && 'cursor-pointer',
         className
       )}
     >
       {card ? (
         <>
-          {title && (
-            <div
-              className={cn(
-                'flex flex-row items-center justify-between gap-3 px-3 pt-2.5',
-                compact ? 'pb-2.5' : 'pb-1'
-              )}
+          <div
+            className={cn('flex flex-row items-center justify-between gap-3 px-3 pt-2.5', compact ? 'pb-2.5' : 'pb-1')}
+          >
+            <Text
+              as='span'
+              size='sm'
+              weight='semibold'
+              tracking='normal'
+              className='flex min-w-0 flex-1 items-center gap-2 leading-5 text-card-foreground transition-colors duration-300 in-data-scroll:group-not-data-active/frame:text-muted-foreground'
             >
-              <span className='flex min-w-0 flex-1 items-center gap-2 text-[13px] font-semibold leading-5 tracking-normal text-card-foreground transition-colors duration-300 in-data-scroll:group-not-data-active/frame:text-muted-foreground'>
-                {icon}
-                <span className='min-w-0 break-words'>{title}</span>
-              </span>
-              {tag && (
-                <span className='shrink-0 truncate font-mono text-[10px] leading-5 text-muted-foreground'>{tag}</span>
-              )}
-            </div>
-          )}
+              {icon}
+              <span className='min-w-0 break-words'>{title}</span>
+            </Text>
+            {tag && (
+              <Text as='span' size='2xs' family='mono' tone='muted' className='shrink-0 truncate leading-5'>
+                {tag}
+              </Text>
+            )}
+          </div>
           {children && <div className='flex min-h-0 min-w-0 flex-1 flex-col gap-0.5 px-3 pt-0 pb-3'>{children}</div>}
         </>
       ) : (
         <>
-          {title && <DiagramBand label={title} tone={tone} lit={lit} className='border-t-0 pt-0' />}
+          <DiagramBand label={title} />
           {children}
         </>
       )}
