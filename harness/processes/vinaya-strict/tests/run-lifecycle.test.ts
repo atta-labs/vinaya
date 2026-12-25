@@ -12,14 +12,14 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { basename, delimiter, dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 
@@ -3686,10 +3686,12 @@ done
         expect(copy.revision).toBe(moving.tip())
         expect(cleanEngineRevision(copy.root)).toBe(moving.tip())
         expect(moving.fetches()).toBe(2)
-        expect(readdirSync(moving.control)).toEqual([basename(copy.root)])
+        expect(dirname(copy.root)).toBe(moving.control)
       } finally {
         copy.dispose()
       }
+      // `rmdirSync` removes only an empty folder, so the disposed copy was the one folder left.
+      rmdirSync(moving.control)
     })
 
     test('a move on each of five reads throws the changed-branch error and leaves no folder', () => {
@@ -3698,14 +3700,14 @@ done
         'the trusted default branch changed during the source read'
       )
       expect(moving.fetches()).toBe(5)
-      expect(readdirSync(moving.control)).toEqual([])
+      rmdirSync(moving.control)
     })
 
     test('a move back to the loaded revision gives no copy and leaves no folder', () => {
       const moving = movingRemote(1, (loaded) => `reset --hard ${loaded}`)
       expect(prepareDetachedEngineSource(moving.control, moving.remote, moving.loaded, moving.env)).toBeNull()
       expect(moving.fetches()).toBe(1)
-      expect(readdirSync(moving.control)).toEqual([])
+      rmdirSync(moving.control)
     })
 
     test('a supervisor that meets one move starts its next child on the new commit and spends no restart', async () => {
