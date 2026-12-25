@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import type { LogHandle } from '@attalabs/vinaya-log-sdk/writer'
 import type { BatchScope } from '@harness/kernel/run-paths'
 import { taskToolError, type TaskStartResult, type TaskToolErrorKind } from '@harness/kernel/tools/catalog/task-tools'
-import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
+import { runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths'
 import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose'
 import { newestPrincipalRulingOrdinal } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import {
@@ -34,8 +34,16 @@ import {
   describeUsageLimitPause,
   isGitHubConnectionFailure,
   isGitHubRateLimitError,
-  rateLimitWaitMs
+  isSelfResumingPauseDetail,
+  isUsageLimitPauseDetail,
+  MAX_INFRASTRUCTURE_RETRIES,
+  rateLimitWaitMs,
+  usageLimitAgentFromDetail,
+  usageLimitResetFromDetail
 } from '../driver/round-assess.js'
+import { defaultControlStoreDeps, readLoopState } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { readEngineRestarts } from '@harness/workflow/bin/run-lifecycle.js'
+import { isInputChangePause } from '../../../executing/handoff'
 import type { CallerContext } from '@harness/workflow/integration/server'
 import {
   type BatchDecision,
@@ -73,9 +81,11 @@ import {
 } from './batch-record'
 import { type AgentVendor, getProcessSnapshot } from '../dispatch/dispatch'
 import {
+  isAutomaticRecoveryPause,
   isDriverPidAlive,
   readDriverLock as readTokenedDriverLock,
   pauseMarker,
+  type PauseState,
   readPauseState,
   sanitizePublicPauseDetail
 } from '../driver/pause-resume.js'
@@ -84,6 +94,7 @@ import {
   claimLaunchIsAlive,
   createTaskStartHandler,
   defaultLaunch,
+  defaultPauseDisposition,
   defaultTaskStartDeps,
   type LaunchOptions,
   readStartClaims,
@@ -871,14 +882,18 @@ export const EXITED_GRACE_MS = 10 * 60 * 1000
 
 function isExitedPause(disposition: BatchDecision['disposition']): boolean {
   return (
-    disposition.kind === 'paused' && disposition.reason === 'stale_driver' && disposition.detail === EXITED_RUN_DETAIL
+    disposition.kind === 'paused' &&
+    !disposition.driverLive &&
+    disposition.reason === 'stale_driver' &&
+    disposition.detail === EXITED_RUN_DETAIL
   )
 }
 
 /**
  * How the batch ends, or null while it still moves: a task is ready, running or published.
  * A task waiting on a paused or cancelled sibling cannot move, so the batch ends with that
- * pause. Paused outranks cancelled outranks merged.
+ * pause, unless a live run holds it: that run goes on after the answer, and the batch waits
+ * for it. Paused outranks cancelled outranks merged.
  */
 export function classifyEnding(decisions: readonly BatchDecision[]): BatchEnding | null {
   const kinds = decisions.map(({ disposition }) => disposition.kind)
@@ -886,6 +901,8 @@ export function classifyEnding(decisions: readonly BatchDecision[]): BatchEnding
     return null
   // A held start refusal is a pause a person sees, yet the batch starts the task itself once an input changes.
   if (decisions.some(({ disposition }) => disposition.kind === 'paused' && disposition.startRefused)) return null
+  // A live paused run merges and releases what waits on it only while the batch is there to see it.
+  if (decisions.some(({ disposition }) => disposition.kind === 'paused' && disposition.driverLive)) return null
   if (kinds.some((kind) => kind === 'paused')) return 'paused'
   if (kinds.some((kind) => kind === 'cancelled')) return 'cancelled'
   if (kinds.every((kind) => kind === 'merged')) return 'merged'
@@ -1763,6 +1780,8 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
     // While the budget is below the floor: when the next code host read may happen, and the reset already announced.
     let budgetHoldUntil: number | null = null
     let announcedReset: number | null = null
+    // The pauses of live runs this process has said it waits on, each by its task and the pause's time.
+    const waitingOn = new Set<string>()
     while (!stop?.aborted) {
       // The source is checked only here, where the loop waits for its next tick: never inside a tick or a dispatch.
       if (tickedSinceSourceCheck) {
@@ -1951,13 +1970,26 @@ export function createBatchController(batch: BatchRecord, deps: BatchControllerD
         await pause()
         continue
       }
+      // With nothing left but to wait on a live paused run, say once for each pause who must answer.
+      const busy = decisions.some(({ disposition }) =>
+        ['ready', 'running', 'stopped', 'published'].includes(disposition.kind)
+      )
+      for (const { id, disposition } of busy ? [] : decisions) {
+        if (disposition.kind !== 'paused' || !disposition.driverLive) continue
+        const key = `${id} ${disposition.pausedAt}`
+        if (waitingOn.has(key)) continue
+        waitingOn.add(key)
+        log(
+          `task ${id}: the batch waits for the answer of the ${disposition.addressee} to its pause (${disposition.reason}), and goes on by itself after it`
+        )
+      }
       // Nothing can move and nothing is waiting on a pause: the plan is stuck on something no run can change.
       const moving = decisions.some(
         ({ disposition }) =>
           ['ready', 'running', 'stopped', 'published', 'waiting_capacity', 'waiting_conflict'].includes(
             disposition.kind
           ) ||
-          (disposition.kind === 'paused' && disposition.startRefused === true)
+          (disposition.kind === 'paused' && (disposition.startRefused === true || disposition.driverLive === true))
       )
       if (
         !moving &&
@@ -2024,6 +2056,41 @@ function stateWithoutLockedProcess(root: string, task: number): ReturnType<typeo
   return { kind: 'no_driver' }
 }
 
+/** Whether the retries a watching run may spend without a ruling are spent. A count that cannot be read is spent. */
+function retryBudgetSpent(root: string, issue: number, held: PauseState): boolean {
+  try {
+    const loop = readLoopState(
+      defaultControlStoreDeps(() => tasksExecutionRoot(root)),
+      issue
+    )
+    const restarts = readEngineRestarts(root, issue)
+    if (loop.status === 'corrupt' || restarts === null) return true
+    const looped = loop.status === 'ok' ? loop.value.budgets.infrastructureRetries : 0
+    return Math.max(held.infrastructureRetries ?? 0, looped, restarts) >= MAX_INFRASTRUCTURE_RETRIES
+  } catch {
+    return true
+  }
+}
+
+/**
+ * The pause of a live run that only a person can end, or null when the run is working or ends its pause by itself.
+ * It decides as the run's own watch does, from this host's records alone. A resolution of any kind, no pause and a
+ * record that cannot be read are no pause; a resolution is written before the watching run goes on.
+ */
+function livePauseForAPerson(root: string, issue: number): PauseState | null {
+  const disposition = defaultPauseDisposition(issue, root)
+  if (disposition !== 'awaiting_ruling' && disposition !== 'self_resuming') return null
+  const held = readPauseState(root, issue)
+  if (held === null || isSelfResumingPauseDetail(held.detail)) return null
+  if (isUsageLimitPauseDetail(held.detail)) {
+    const limited = usageLimitAgentFromDetail(held.detail)
+    const switched = limited !== null && held.agent !== undefined && limited !== held.agent
+    return switched || usageLimitResetFromDetail(held.detail) !== null ? null : held
+  }
+  if (!isAutomaticRecoveryPause(held.reason) && !isInputChangePause(held.reason)) return held
+  return retryBudgetSpent(root, issue, held) ? held : null
+}
+
 function readRunStateOnThisHost(
   task: BatchTask,
   batch: Pick<BatchRecord, 'tranche'>,
@@ -2037,6 +2104,18 @@ function readRunStateOnThisHost(
     const lock = readDriverLock(root, task.issue)
     if (lock && lock.pid === state.pid && startedAfterRecord(lock.pid, lock.startedAt)) {
       state = stateWithoutLockedProcess(root, task.issue)
+    }
+  }
+  // A run paused for a person keeps its process, which watches for the answer: live, and held all the same.
+  const held = state.kind === 'running' ? livePauseForAPerson(root, task.issue) : null
+  if (held) {
+    return {
+      recorded: true,
+      driverLive: true,
+      publishedRound: null,
+      pausedAt: held.pausedAt,
+      // Only a ruling or a cancel ends this pause, whatever a reader of a dead run's pause would say.
+      pause: { reason: held.reason, detail: held.detail, disposition: 'awaiting_ruling' }
     }
   }
   switch (state.kind) {
