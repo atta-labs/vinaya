@@ -262,9 +262,10 @@ function dependencyOrder(facts: BatchFacts): ClaimVerdict {
 function samePlaceLanded(facts: BatchFacts): ClaimVerdict {
   if (facts.samePlace.length === 0) return notShown('no two tasks change one place')
   for (const { tasks, conflict } of facts.samePlace) {
-    if (conflict !== true) return notShown(`tasks ${tasks.join(' and ')} had no conflict`)
+    if (conflict === false) return notShown(`tasks ${tasks.join(' and ')} had no conflict`)
     const missing = tasks.filter((number) => facts.tasks.find((task) => task.number === number)?.mergedAt == null)
-    if (missing.length > 0) return fail(`task ${missing.join(' and ')} did not land after the conflict`)
+    if (missing.length > 0) return fail(`task ${missing.join(' and ')} did not land`)
+    if (conflict === null) return notShown(`the conflict between tasks ${tasks.join(' and ')} could not be read`)
   }
   return pass
 }
@@ -317,6 +318,8 @@ export interface RecordedProcess {
   pid: number
   startedAt?: string | null | undefined
   recordedAt?: string | undefined
+  /** True while the runner holds this process as a child that has not ended, so its id names nothing else. */
+  held?: (() => boolean) | undefined
 }
 
 function readJson(path: string): Record<string, unknown> | null {
@@ -383,6 +386,7 @@ function processTable(): ProcessRow[] {
 
 /** Whether the live process holding the recorded id is the one recorded. A start that cannot be read is not. */
 function isRecorded(recorded: RecordedProcess): boolean {
+  if (recorded.held?.() === true) return true
   if (typeof recorded.startedAt === 'string') {
     return getProcessSnapshot(recorded.pid)?.startedAt === recorded.startedAt
   }
@@ -750,9 +754,13 @@ async function awaitBatch(batch: BatchProcess, deps: BatchPorts, deadline: numbe
   }
 }
 
-/** Runs the batch case once and writes its result, or refuses before any forge write. */
+/** Runs the batch case once and writes its result, or refuses before the batch starts. */
 export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): Promise<BatchRunOutcome> {
   const { sandbox } = options
+  let stopAsked = false
+  deps.interrupted.then(() => {
+    stopAsked = true
+  })
   try {
     const { batch: committed, revision } = preflight(options, deps)
     const root = mkdtempSync(join(deps.workRoot(), 'batch-run-'))
@@ -771,6 +779,9 @@ export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): 
         const closedOff = taskRunEnvironment(deps.environment, sandbox, runtimeDirectory)
         const env = { ...closedOff, PATH: `${binDir}${delimiter}${closedOff.PATH ?? ''}` }
         requireStandIn(env.PATH, binDir)
+        // Publication is mostly synchronous: give a signal that arrived during it a turn before starting.
+        await new Promise((done) => setTimeout(done, 10))
+        if (stopAsked) throw new Error('the runner was asked to stop before the batch started')
 
         deps.log(`batch-run: ${tranche} on ${sandbox}; every agent is the stand-in, no model is called`)
         const started = deps.now()
@@ -780,7 +791,15 @@ export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): 
           cwd: published.clone,
           env
         })
-        running = { pid: process_.pid, startedAt: getProcessSnapshot(process_.pid)?.startedAt ?? null }
+        let ended = false
+        process_.exited.then(() => {
+          ended = true
+        })
+        running = {
+          pid: process_.pid,
+          startedAt: getProcessSnapshot(process_.pid)?.startedAt ?? null,
+          held: () => !ended
+        }
         const end = await awaitBatch(
           process_,
           deps,
@@ -893,17 +912,25 @@ export const GH_BATCH_FORGE: BatchForge = {
   }
 }
 
-/** The hidden test in a copy of the clone at the commit, run with no credential in its environment. */
+/**
+ * The hidden test beside the commit's files of its own folder, and nothing else
+ * of the repository: no configuration preloads a module that needs installed
+ * dependencies. Run with no credential in its environment.
+ */
 export function runHiddenTest(request: HiddenRequest): boolean {
-  const copy = join(request.workDirectory, 'repository')
-  git(request.workDirectory, ['clone', '--quiet', '--no-local', '--no-checkout', '--', request.clone, copy])
-  git(copy, ['fetch', '--quiet', 'origin', '+refs/remotes/origin/main:refs/remotes/origin/final'])
-  git(copy, ['checkout', '--quiet', '--detach', request.commit])
-  const target = join(copy, safeRelativePath(request.path))
-  mkdirSync(dirname(target), { recursive: true })
-  writeFileSync(target, request.content)
-  const ran = spawnSync(process.execPath, ['test', `./${request.path}`], {
-    cwd: copy,
+  const folder = join(request.workDirectory, 'files')
+  const test = safeRelativePath(request.path)
+  const put = (path: string, content: string) => {
+    mkdirSync(dirname(join(folder, path)), { recursive: true })
+    writeFileSync(join(folder, path), content)
+  }
+  const beside = git(request.clone, ['ls-tree', '-r', '--name-only', request.commit, '--', dirname(test)])
+  for (const path of beside.split('\n').filter(Boolean)) {
+    put(safeRelativePath(path), git(request.clone, ['show', `${request.commit}:${path}`]))
+  }
+  put(test, request.content)
+  const ran = spawnSync(process.execPath, ['test', `./${test}`], {
+    cwd: folder,
     env: { PATH: process.env.PATH ?? '', HOME: request.workDirectory },
     encoding: 'utf8',
     timeout: HIDDEN_TEST_BUDGET_MS
@@ -927,12 +954,22 @@ export function spawnBatch(request: BatchRequest): BatchProcess {
   return { pid: child.pid, exited }
 }
 
+/** The signals that ask the runner to stop: a hang-up is one, since the detached batch does not get it. */
+export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+
+/** Resolves at the first of them. The listeners stay, so a second signal cannot end the clean-up. */
+export function stopRequested(source: { on(signal: string, listener: () => void): unknown }): Promise<void> {
+  return new Promise((done) => {
+    for (const name of STOP_SIGNALS) source.on(name, () => done())
+  })
+}
+
 function productionPorts(): BatchPorts {
   const shared = productionWholeLoopPorts()
-  const interrupted = new Promise<void>((done) => {
-    process.on('SIGINT', () => done())
-    process.on('SIGTERM', () => done())
-  })
+  const interrupted = stopRequested(process)
+  // A closed terminal fails later writes to it; that must not end the clean-up.
+  process.stdout.on('error', () => {})
+  process.stderr.on('error', () => {})
   return {
     forge: GH_BATCH_FORGE,
     remoteUrl: shared.remoteUrl,

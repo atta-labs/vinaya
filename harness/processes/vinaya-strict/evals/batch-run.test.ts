@@ -7,7 +7,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
+import { EventEmitter } from 'node:events'
+import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
+import { type PauseState, writePauseState } from '../loops/dev-review/driver/pause-resume'
 import type { IssueText } from '../tools/plan-review/record'
 import { judgePlanReviewRecord } from '../tools/plan-review/record'
 import { PLAN_REVIEW_QUESTION_VERSION } from '../tools/plan-review/result'
@@ -30,6 +33,10 @@ import {
   type ClaimId,
   judgeBatch,
   runBatchCase,
+  runHiddenTest,
+  STOP_SIGNALS,
+  stopRequested,
+  stopRunProcesses,
   type TaskFacts
 } from './batch-run'
 import { type ForgeComment, TRIAL_CONFIG_FILE } from './whole-loop'
@@ -80,6 +87,16 @@ beforeAll(() => {
   caseDir = join(root, 'case')
   cpSync(BATCH_CASE_DIR, caseDir, { recursive: true })
   const stored = JSON.parse(readFileSync(join(caseDir, 'case.json'), 'utf8')) as { baseCommit: string }
+  // The committed case's source files, so its solutions and hidden tests run on the fixture's base.
+  const real = resolve(import.meta.dir, '../../../..')
+  const folder = 'packages/statistics/src'
+  for (const path of sh(real, ['ls-tree', '-r', '--name-only', stored.baseCommit, folder]).split('\n')) {
+    mkdirSync(dirname(join(source, path)), { recursive: true })
+    writeFileSync(join(source, path), `${sh(real, ['show', `${stored.baseCommit}:${path}`])}\n`)
+  }
+  sh(source, ['add', '-A'])
+  sh(source, ['commit', '-q', '-m', 'the case sources'])
+  base = sh(source, ['rev-parse', 'HEAD'])
   writeFileSync(join(caseDir, 'case.json'), JSON.stringify({ ...stored, baseCommit: base }))
 })
 
@@ -233,7 +250,7 @@ function harness(input: { startBatch?: (request: BatchRequest) => ReturnType<Bat
       if (input.startBatch) return input.startBatch(request)
       return { ...longProcess(), exited: Promise.resolve(3) }
     },
-    hiddenTest: () => true,
+    hiddenTest: runHiddenTest,
     environment: process.env,
     interrupted: new Promise(() => {}),
     workRoot: () => workRoot,
@@ -414,7 +431,120 @@ function goodFacts(): BatchFacts {
   }
 }
 
+/**
+ * Plays what a batch leaves behind: real commits, a real conflict and its
+ * repair and squash merges in the sandbox repository, each run's driver log and
+ * the third task's pause record.
+ */
+async function playBatch(forge: FakeForge, request: BatchRequest): Promise<void> {
+  const tranche = request.argv[2] as string
+  const runtime = request.env.VINAYA_RUNTIME_DIR as string
+  const batch = loadBatchCase(join(request.cwd, '.git', 'vinaya-batch-case'))
+  const work = join(fixtureDir('batch-run-play'), 'repository')
+  sh(dirname(work), ['clone', '-q', forge.bare, work])
+  const pullRequests = new Map<string, BatchPullRequest>()
+  forge.pullRequestOfBranch = (_repo?: string, branch?: string) => pullRequests.get(branch as string) ?? null
+
+  const commit = (files: Record<string, string>, message: string) => {
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(work, path)), { recursive: true })
+      writeFileSync(join(work, path), content)
+    }
+    sh(work, ['add', '-A'])
+    sh(work, ['commit', '-q', '-m', message])
+  }
+  const branchOf = (number: number) => `task/${tranche}/${number}`
+  const start = (number: number, files: Record<string, string>) => {
+    appendRoleLine(loopLogPathFor(null, number, runtime), 'developer', 'started')
+    sh(work, ['checkout', '-q', '-B', branchOf(number), 'main'])
+    commit(files, `task ${number}`)
+  }
+  const publishHead = (number: number, merged: { mergedAt: string; mergeCommit: string } | null) => {
+    const headRefOid = sh(work, ['rev-parse', branchOf(number)])
+    sh(work, ['push', '-q', '--force', 'origin', `${headRefOid}:refs/pull/${100 + number}/head`])
+    pullRequests.set(branchOf(number), {
+      number: 100 + number,
+      state: merged === null ? 'OPEN' : 'MERGED',
+      headRefOid,
+      mergedAt: merged?.mergedAt ?? null,
+      mergeCommit: merged?.mergeCommit ?? null
+    })
+  }
+  const later = () => new Promise((done) => setTimeout(done, 15))
+  const merge = async (number: number) => {
+    await later()
+    appendRoleLine(loopLogPathFor(null, number, runtime), 'developer', 'approved')
+    sh(work, ['checkout', '-q', 'main'])
+    sh(work, ['merge', '-q', '--squash', branchOf(number)])
+    sh(work, ['commit', '-q', '-m', `merge task ${number}`])
+    sh(work, ['push', '-q', 'origin', 'main'])
+    publishHead(number, { mergedAt: new Date().toISOString(), mergeCommit: sh(work, ['rev-parse', 'HEAD']) })
+    await later()
+  }
+  const solution = (number: number) => batch.tasks[number - 1]?.solution as Record<string, string>
+
+  start(1, solution(1))
+  start(2, solution(2))
+  start(3, { 'notes.txt': 'no solution\n' })
+  writePauseState(runtime, { task: 3, prNumber: 103, pausedAt: new Date().toISOString() } as PauseState)
+  publishHead(3, null)
+  await merge(1)
+
+  // The second task's published head conflicts with the first's merge, and is repaired on its branch.
+  publishHead(2, null)
+  sh(work, ['checkout', '-q', branchOf(2)])
+  const conflicted = spawnSync('git', ['merge', '-q', 'main'], { cwd: work, encoding: 'utf8' })
+  if (conflicted.status === 0) throw new Error('the two solutions did not conflict')
+  commit(batch.resolved, 'repair the conflict')
+  await merge(2)
+
+  start(4, solution(4))
+  await merge(4)
+}
+
+describe('the batch run reads its facts', () => {
+  it('the batch run judges its claims from real commits, merges, run records and hidden tests', async () => {
+    const played = harness({
+      startBatch: (request) => ({ ...longProcess(), exited: playBatch(played.forge, request).then(() => 3) })
+    })
+    const outcome = await runBatchCase(played.options, played.deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(outcome.result.claims).toEqual(Object.fromEntries(CLAIM_IDS.map((id) => [id, { verdict: 'pass' }])) as never)
+    expect(outcome.result.passed).toBe(true)
+  }, 120_000)
+
+  it('the batch run judges its claims: a hidden test that fails on the final main branch', async () => {
+    const played = harness({
+      startBatch: (request) => ({
+        ...longProcess(),
+        exited: playBatch(played.forge, request).then(() => {
+          const work = join(fixtureDir('batch-run-break'), 'repository')
+          sh(dirname(work), ['clone', '-q', played.bare, work])
+          writeFileSync(join(work, 'packages/statistics/src/window.ts'), 'export const nothing = 0\n')
+          sh(work, ['commit', '-q', '-am', 'break'])
+          sh(work, ['push', '-q', 'origin', 'main'])
+          return 3
+        })
+      })
+    })
+    const outcome = await runBatchCase(played.options, played.deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(outcome.result.claims['ended-paused']).toEqual({
+      verdict: 'fail',
+      reason: 'hidden tests fail on the final main branch for task 4'
+    })
+  }, 120_000)
+})
+
 describe('the batch run judges its claims', () => {
+  it('says which task did not land when the conflict could not be read', () => {
+    const facts = goodFacts()
+    facts.samePlace = [{ tasks: [1, 2], conflict: null }]
+    expect(judgeBatch(facts)['same-place-landed']).toMatchObject({ verdict: 'not-shown' })
+    ;(facts.tasks[1] as TaskFacts).mergedAt = null
+    expect(judgeBatch(facts)['same-place-landed']).toEqual({ verdict: 'fail', reason: 'task 2 did not land' })
+  })
+
   const verdicts = (facts: BatchFacts) => {
     const claims = judgeBatch(facts)
     return Object.fromEntries(CLAIM_IDS.map((id) => [id, claims[id].verdict])) as Record<ClaimId, string>
@@ -529,11 +659,48 @@ describe('the batch run always ends', () => {
     return { start, started, unrelated, runFolder: () => runFolder }
   }
 
-  it.each(['a normal end', 'a time limit', 'an error'] as const)(
+  it('asks to stop on a hang-up as on an interrupt, and stays listening', async () => {
+    expect([...STOP_SIGNALS]).toEqual(['SIGINT', 'SIGTERM', 'SIGHUP'])
+    for (const name of STOP_SIGNALS) {
+      const source = new EventEmitter()
+      const asked = stopRequested(source)
+      source.emit(name)
+      await asked
+      expect(source.listenerCount(name)).toBe(1)
+    }
+  })
+
+  it('starts no batch when asked to stop before it', async () => {
+    const { forge, deps, options, requests } = harness()
+    deps.interrupted = Promise.resolve()
+    await expect(runBatchCase(options, deps)).rejects.toThrow('before the batch started')
+    expect(requests).toEqual([])
+    expect(forge.openItems()).toEqual({ issues: [], pullRequests: [] })
+    expect(forge.actions).toBe(false)
+  }, 60_000)
+
+  it('stops a batch it still holds even when its start time could not be read', async () => {
+    const batch = longProcess()
+    await stopRunProcesses(fixtureDir('batch-run-held'), { pid: batch.pid, startedAt: null, held: () => true })
+    await batch.exited
+    expect(alive(batch.child)).toBe(false)
+  })
+
+  it.each(['a normal end', 'a time limit', 'an error', 'a signal'] as const)(
     'stops only the recorded processes and leaves nothing open after %s',
     async (ending) => {
-      const batch = recordingBatch(ending === 'a time limit' ? 'never' : 'by-itself')
-      const { forge, deps, options } = harness({ startBatch: batch.start })
+      const batch = recordingBatch(ending === 'a time limit' || ending === 'a signal' ? 'never' : 'by-itself')
+      let signalled = () => {}
+      const { forge, deps, options } = harness({
+        startBatch: (request) => {
+          const started = batch.start(request)
+          if (ending === 'a signal') setTimeout(signalled, 100)
+          return started
+        }
+      })
+      deps.interrupted = new Promise((done) => {
+        signalled = done
+      })
       if (ending === 'an error') {
         forge.pullRequestOfBranch = () => {
           throw new Error('the code host is down')
@@ -544,7 +711,8 @@ describe('the batch run always ends', () => {
       else {
         const outcome = await run
         if (!outcome.ok) throw new Error(outcome.refusal.detail)
-        expect(outcome.result.end.kind).toBe(ending === 'a time limit' ? 'timed-out' : 'exited')
+        const kinds = { 'a normal end': 'exited', 'a time limit': 'timed-out', 'a signal': 'interrupted' } as const
+        expect(outcome.result.end.kind).toBe(kinds[ending])
       }
       expect(batch.started).toHaveLength(4)
       await Promise.all(batch.started.map((process_) => process_.exited))
