@@ -54,7 +54,6 @@ import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-comman
 import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import type { VendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
-import { readRepoCiSetup } from '@harness/workflow/integration/config/compose.js'
 import type { InitDeps } from '../src/commands/init.js'
 import { parseAgentsFlag, runInit, runInitProduct } from '../src/commands/init.js'
 import { runEject } from '../src/commands/eject.js'
@@ -2954,12 +2953,14 @@ describe('onboarding notes: correct groups and per-vendor wording (PR #279 revie
 
   it("this repository's checks and review workflows render to the committed files", () => {
     const repoRoot = join(import.meta.dir, '../../..')
+    // Read as plain JSON: importing the config loader would add this suite to every config change's test selection.
+    const config = JSON.parse(readFileSync(join(repoRoot, CONFIG_PATH), 'utf-8')) as { ci?: { setup?: string } }
     const ops = buildInitOps({
       owner: 'atta-labs',
       repo: 'vinaya',
       hookDir: '.husky',
       selfHost: detectVendoredVinaya(repoRoot),
-      ciSetup: readRepoCiSetup(repoRoot),
+      ciSetup: config.ci?.setup ?? null,
       agents: new Set<AgentVendor>()
     })
     for (const path of [CHECKS_WORKFLOW_PATH, REVIEW_WORKFLOW_PATH]) {
