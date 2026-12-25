@@ -11,8 +11,9 @@
  *     a link or state a scope the Issue grammar refuses.
  *  2. **The published tranche.** Actions off, the base commit pushed to the
  *     sandbox's `main`, an isolated clone, the setup commit (the login as the
- *     only Principal, no Log destination, no wait for a CI workflow, and the
- *     configuration snapshot that belongs to that configuration), the
+ *     only Principal, a Log `url` pointed at a closed address on this machine,
+ *     no wait for a CI workflow, and the configuration snapshot that belongs
+ *     to that configuration), the
  *     review gate and the trial check the only workflows that can run, and the
  *     four task Issues with the tranche's label and an eval-trial record. The
  *     tranche's name carries the run's own suffix: the product reads a task's

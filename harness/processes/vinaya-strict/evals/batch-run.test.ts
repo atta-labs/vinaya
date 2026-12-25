@@ -26,6 +26,7 @@ import { generatedSnapshot, linkDependencies } from './base-checkout'
 import { BATCH_CASE_DIR, installStandInAgent, loadBatchCase } from './batch-case'
 import {
   addBatchSetupCommit,
+  batchConfiguration,
   ALLOWED_WORKFLOW_FILES,
   BATCH_RUN_FORM,
   type BatchFacts,
@@ -45,7 +46,14 @@ import {
   type TaskFacts
 } from './batch-run'
 import { UNRECOGNISED_CHANGE } from './batch-stand-in'
-import { type ForgeComment, TRIAL_ACTION_FILE, TRIAL_CONFIG_FILE, TRIAL_WORKFLOW_FILE } from './whole-loop'
+import {
+  CLOSED_LOG_URL,
+  type ForgeComment,
+  topLevelMembers,
+  TRIAL_ACTION_FILE,
+  TRIAL_CONFIG_FILE,
+  TRIAL_WORKFLOW_FILE
+} from './whole-loop'
 
 const SANDBOX = 'example-owner/whole-loop-sandbox'
 const LOGIN = 'trial-bot'
@@ -796,6 +804,24 @@ describe('the batch run always ends', () => {
     },
     60_000
   )
+})
+
+describe('the batch configuration’s Log destination keeps its shape', () => {
+  it('keeps this repository’s header settings and closes its address', () => {
+    const text = readFileSync(resolve(import.meta.dir, '../../../../vinaya.config.json'), 'utf8')
+    const original = JSON.parse(text).logs
+    const made = batchConfiguration(text, 'trial-bot')
+
+    const stays = Object.entries(original).filter(([key]) => key !== 'folder' && key !== 'otlp')
+    expect(JSON.parse(made).logs).toEqual({ ...Object.fromEntries(stays), url: CLOSED_LOG_URL })
+    const readHeaders = topLevelMembers(text)
+      .filter((member) => member.key === 'logs')
+      .flatMap((member) => topLevelMembers(member.text.slice(member.text.indexOf(':') + 1).trim()))
+      .find((setting) => setting.key === 'readHeaders')
+    expect(readHeaders).toBeDefined()
+    expect(made).toContain(readHeaders?.text as string)
+    expect(made).not.toContain(new URL(original.url).host)
+  })
 })
 
 describe('the batch run writes the setup commit', () => {
