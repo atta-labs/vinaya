@@ -71,7 +71,7 @@ export function IssueChip({
   )
 }
 
-/** Hot mode is a person and one agent in the agent's own app: the real ChatWindow, three lines. */
+/** A vibe issue is a person and one agent in the agent's own app: the real ChatWindow, three lines. */
 export function MiniChat() {
   return (
     <div className='mt-1.5 min-w-0'>
@@ -94,7 +94,7 @@ export function EventList({ fill }: { fill?: boolean } = {}) {
     ['loop.round_started', 'round 2', 'log'],
     ['gate.result', 'green', 'log'],
     ['review.verdict', 'approve', 'log'],
-    ['hot.commit', 'pushed', 'hot'],
+    ['change.pushed', 'vibe', 'hot'],
     ['archive.task_closed', 'merged', 'retro']
   ]
   const live = moment ? eventsAt(finished(moment)) : null
@@ -164,7 +164,7 @@ export function LoopBars({ fill }: { fill?: boolean } = {}) {
     ['loop 1', 'done', [[0, 100, 'retro']]],
     ['loop 2', 'running', [[0, 55, 'exec']]],
     ['loop 3', 'queued', []],
-    ['hot', 'hot', [[0, 70, 'hot']]]
+    ['vibe', 'live', [[0, 70, 'hot']]]
   ]
   const all = moment
     ? rowsAt(finished(moment)).map((r) => [r.label, r.state, r.segments] as (typeof sample)[number])

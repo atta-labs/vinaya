@@ -105,7 +105,7 @@ describe('custom icon rendering', () => {
     expect(iconForHref('/docs/process/executing')).toBe(ELEMENT_ICONS.executing)
     expect(iconForHref('/docs/process/retrospecting')).toBe(ELEMENT_ICONS.retrospecting)
     expect(iconForHref('/docs/features/log/event-contract')).toBeUndefined()
-    expect(iconForHref('/docs/features/studio/mission-control')).toBeUndefined()
+    expect(iconForHref('/docs/features/brain/mission-control')).toBeUndefined()
     expect(iconForHref('/docs/features/configuration/trust')).toBeUndefined()
   })
 

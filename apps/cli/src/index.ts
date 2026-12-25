@@ -12,6 +12,7 @@ import {
   readBatchStatus,
   registerOperationRecord,
   runBatch,
+  runBuild,
   runCouncil,
   runVibeCheck,
   runVibeReview,
@@ -192,6 +193,10 @@ try {
         console.error(`Unknown 'pr' subcommand: ${subcommand ?? '(none)'} (expected 'rule')`)
         process.exit(2)
       }
+      break
+    }
+    case 'build': {
+      await (await import('./commands/build.js')).buildCommand(args, runBuild)
       break
     }
     case 'batch': {

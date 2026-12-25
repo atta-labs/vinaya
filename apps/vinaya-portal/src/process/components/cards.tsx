@@ -104,7 +104,7 @@ export function OutputCard({ data, status }: { data: OutputCardData; status?: Re
   return (
     <Card>
       <CardHeader>
-        <Eyebrow tone={data.hot ? 'hot' : undefined}>{data.hot ? 'Hot Issue' : 'Backlog Issue'}</Eyebrow>
+        <Eyebrow tone={data.hot ? 'hot' : undefined}>{data.hot ? 'Vibe Issue' : 'Backlog Issue'}</Eyebrow>
         <CardTitle size='md' family='mono'>
           #{data.issue} · {data.title}
         </CardTitle>
@@ -313,7 +313,7 @@ const flowShort: Record<FlowKey, string> = {
   feature: 'Complex work',
   medium: 'Medium work',
   backlog: 'Simple task',
-  hot: 'Hot issue'
+  hot: 'Vibe issue'
 }
 
 /** Each complexity's icon in the menu: layers for the bigger pieces of work, one box for a single task, a flame for a fix. */

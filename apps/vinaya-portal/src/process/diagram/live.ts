@@ -54,7 +54,7 @@ export function rowsAt(m: Moment): LiveRow[] {
     const state = r < rank('loop') ? 'queued' : r <= rank('merge') ? 'hot' : 'done'
     return [
       {
-        label: 'hot',
+        label: 'vibe',
         issue: t.issue,
         state,
         segments: state === 'queued' ? [] : [[0, state === 'done' ? 100 : 70, state === 'done' ? 'retro' : 'hot']]
