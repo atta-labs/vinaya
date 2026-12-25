@@ -1,7 +1,7 @@
 'use client'
 
 import { Badge } from '@vinaya/ui'
-import { FlowLink } from '../../../../(site)/_components/hero-canvas/product-showcase/FlowLink'
+import { FlowLink } from '@/app/(site)/_components/hero-canvas/product-showcase/FlowLink'
 import { OnScreen, Replay } from '../../sheet'
 
 export function Flow() {

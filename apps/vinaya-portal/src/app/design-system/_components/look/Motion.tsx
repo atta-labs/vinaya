@@ -11,7 +11,7 @@ import {
   TableRow,
   Text
 } from '@vinaya/ui'
-import { ELEMENT_ICONS } from '../../../(site)/_components/icons/registry'
+import { ELEMENT_ICONS } from '@/app/(site)/_components/icons/registry'
 import { MOTION_RULES, MOVEMENTS } from '../../_data/look'
 import { Fact, Line, Rows, Words } from '../page-parts'
 import { OnScreen } from '../sheet'

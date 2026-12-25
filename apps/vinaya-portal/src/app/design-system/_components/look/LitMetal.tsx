@@ -1,9 +1,9 @@
 'use client'
 
-import { TilesShell } from '../../../(site)/_components/hero-tiles/TilesShell'
-import { TilesStage } from '../../../(site)/_components/hero-tiles/TilesStage'
-import { weighsOf } from '../../../(site)/_components/hero-tiles/tiles-place'
-import { STEPS } from '../../../(site)/harness/_components/HarnessTilesHero'
+import { TilesShell } from '@/app/(site)/_components/hero-tiles/TilesShell'
+import { TilesStage } from '@/app/(site)/_components/hero-tiles/TilesStage'
+import { weighsOf } from '@/app/(site)/_components/hero-tiles/tiles-place'
+import { STEPS } from '@/app/(site)/harness/_components/HarnessTilesHero'
 
 const weighs = weighsOf(STEPS)
 

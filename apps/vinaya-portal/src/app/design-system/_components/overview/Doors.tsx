@@ -2,7 +2,7 @@
 
 import { Button, Input, ShowcaseGrid, ShowcaseTile, ShowcaseTilePicture, StatusMark, Toggle } from '@vinaya/ui'
 import { CONTROLS_HREF, LOOK_HREF, PRODUCT_HREF } from '../../_data/nav'
-import { StationTile, STATIONS } from '../../../(site)/_components/hero-canvas/product-showcase/HarnessShot'
+import { StationTile, STATIONS } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
 import { MATERIALS } from '../look/material-samples'
 import { MaterialPlate } from '../look/MaterialPlate'
 

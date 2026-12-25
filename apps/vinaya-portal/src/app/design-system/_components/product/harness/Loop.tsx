@@ -1,7 +1,7 @@
 'use client'
 
-import { LoopMark } from '../../../../(site)/_components/LoopPanel'
-import type { LoopKind } from '../../../../(site)/_components/loop-page/loop-kind'
+import { LoopMark } from '@/app/(site)/_components/LoopPanel'
+import type { LoopKind } from '@/app/(site)/_components/loop-page/loop-kind'
 import { Replay, State, States } from '../../sheet'
 
 const LOOPS: readonly { kind: LoopKind; name: string }[] = [

@@ -1,7 +1,7 @@
 'use client'
 
 import { CraftedHexagon, EngravedMark, Frame, FrameSurface } from '@vinaya/ui'
-import { MISSION_CONTROL_ENGRAVING, STATISTICS_ENGRAVING } from '../../../../(site)/_components/engravings'
+import { MISSION_CONTROL_ENGRAVING, STATISTICS_ENGRAVING } from '@/app/(site)/_components/engravings'
 import { State, States } from '../../sheet'
 
 export function HexagonTile() {

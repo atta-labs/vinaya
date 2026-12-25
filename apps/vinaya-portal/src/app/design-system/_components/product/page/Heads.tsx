@@ -1,9 +1,9 @@
 'use client'
 
 import { Button, ShowcaseHead, ShowcaseHeading, Text } from '@vinaya/ui'
-import { PART_WORDS } from '../../../../(site)/_components/hero-canvas/part-words'
-import { BRAIN_PARTS } from '../../../../(site)/_components/site-pages'
-import { PartBadge } from '../../../../(site)/brain/_components/PartBadge'
+import { PART_WORDS } from '@/app/(site)/_components/hero-canvas/part-words'
+import { BRAIN_PARTS } from '@/app/(site)/_components/site-pages'
+import { PartBadge } from '@/app/(site)/brain/_components/PartBadge'
 import { Shown } from './Shown'
 
 const [SEE] = BRAIN_PARTS

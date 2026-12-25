@@ -2,18 +2,12 @@
 
 import { MotionProvider, ShowcaseGrid, ShowcaseTile, ShowcaseTilePicture } from '@vinaya/ui'
 import type { ComponentType } from 'react'
-import { PART_WORDS, type PartKey } from '../../../../(site)/_components/hero-canvas/part-words'
-import { HarnessWorkflowTile } from '../../../../(site)/_components/hero-canvas/product-showcase/HarnessWorkflowTile'
-import {
-  EngineCompileTile,
-  SdkAgentTile
-} from '../../../../(site)/_components/hero-canvas/product-showcase/TileStories'
-import { TileLinkTitle } from '../../../../(site)/_components/TileLinkTitle'
-import { ManyRunsShot, ProposalShot } from '../../../../(site)/brain/findings/_components/shots'
-import {
-  LogFeedPeek,
-  MissionControlPeek
-} from '../../../../(site)/brain/mission-control/_components/MissionControlShowcase'
+import { PART_WORDS, type PartKey } from '@/app/(site)/_components/hero-canvas/part-words'
+import { HarnessWorkflowTile } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessWorkflowTile'
+import { EngineCompileTile, SdkAgentTile } from '@/app/(site)/_components/hero-canvas/product-showcase/TileStories'
+import { TileLinkTitle } from '@/app/(site)/_components/TileLinkTitle'
+import { ManyRunsShot, ProposalShot } from '@/app/(site)/brain/findings/_components/shots'
+import { LogFeedPeek, MissionControlPeek } from '@/app/(site)/brain/mission-control/_components/MissionControlShowcase'
 import { Shown } from './Shown'
 
 /* The site's two grids of picture tiles, from the pages' own tiles, pictures and words: `VinayaIntro` on the landing,

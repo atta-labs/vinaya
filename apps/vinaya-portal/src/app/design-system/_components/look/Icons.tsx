@@ -1,7 +1,7 @@
 'use client'
 
 import { ShowcaseHeading, useLive } from '@vinaya/ui'
-import { ELEMENT_ICONS, type Element } from '../../../(site)/_components/icons/registry'
+import { ELEMENT_ICONS, type Element } from '@/app/(site)/_components/icons/registry'
 import { inWords } from '../../_lib/words'
 import { Fact } from '../page-parts'
 import { OnScreen } from '../sheet'

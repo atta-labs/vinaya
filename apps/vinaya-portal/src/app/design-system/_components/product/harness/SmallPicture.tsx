@@ -1,6 +1,6 @@
 'use client'
 
-import { BuildArt } from '../../../../(site)/_components/loop-page/BuildArt'
+import { BuildArt } from '@/app/(site)/_components/loop-page/BuildArt'
 import { Replay } from '../../sheet'
 
 /** The Developer at work, as the build loop's page draws it, on the kit's one stage of 520 by 304. */

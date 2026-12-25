@@ -1,6 +1,6 @@
 'use client'
 
-import { type At, StationTile, STATIONS } from '../../../../(site)/_components/hero-canvas/product-showcase/HarnessShot'
+import { type At, StationTile, STATIONS } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
 import { State, States } from '../../sheet'
 
 /** A station's four states, in the words the page uses for them. */

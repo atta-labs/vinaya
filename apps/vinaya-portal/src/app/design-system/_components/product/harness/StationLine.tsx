@@ -3,8 +3,8 @@
 import { Frame, Text } from '@vinaya/ui'
 import { useInView, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
-import { type At, StationTile, STATIONS } from '../../../../(site)/_components/hero-canvas/product-showcase/HarnessShot'
-import { LoopArc, Wire } from '../../../../(site)/_components/hero-canvas/product-showcase/line-parts'
+import { type At, StationTile, STATIONS } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
+import { LoopArc, Wire } from '@/app/(site)/_components/hero-canvas/product-showcase/line-parts'
 import { Replay } from '../../sheet'
 import { STATION_WORDS } from './StationStates'
 
