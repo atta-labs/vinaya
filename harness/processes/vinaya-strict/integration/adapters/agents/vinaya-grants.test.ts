@@ -632,13 +632,19 @@ describe('a role that writes its scratch directory keeps npm cache there', () =>
   test('both vendors launch the Developer with npm_config_cache in its scratch directory', () => {
     expect(generateClaudeSettings(grants, paths).env).toEqual({
       ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
       npm_config_cache: '/scratch/npm-cache'
     })
     expect(generateCodexConfig(grants, paths).env.npm_config_cache).toBe('/scratch/npm-cache')
   })
   test('a reviewer, which writes nowhere, gets no cache setting', () => {
     const reviewer = loadRoleGrants(grantsPath('code-reviewer'))
-    expect(generateClaudeSettings(reviewer, paths).env).toEqual({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false' })
+    expect(generateClaudeSettings(reviewer, paths).env).toEqual({
+      ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1'
+    })
     expect(generateCodexConfig(reviewer, paths).env.npm_config_cache).toBeUndefined()
   })
 })

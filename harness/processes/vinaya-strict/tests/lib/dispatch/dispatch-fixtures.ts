@@ -550,7 +550,7 @@ export const RESUME_VENDOR_FIXTURES: ResumeVendorFixture[] = [
     // `--verbose` is required by the CLI when `-p` is paired with
     // `stream-json`; the resume path streams for the same reason the first
     // turn does (Issue #447, O5).
-    resumeArgv: (id) => ['-p', '-r', id, '--verbose', '--output-format', 'stream-json']
+    resumeArgv: (id) => ['-p', '-r', id, '--verbose', '--output-format', 'stream-json', '--setting-sources', '']
   },
   {
     agent: 'codex',
