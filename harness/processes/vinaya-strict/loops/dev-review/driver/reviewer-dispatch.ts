@@ -203,16 +203,20 @@ export function touchesAgentConfig(changedPaths: readonly string[]): boolean {
 
 /**
  * The cap on how much of a scanner's output reaches the security prompt —
- * a runaway or verbose scanner never floods the prompt. The TAIL is kept
- * (a scanner's summary/verdict lands last), with a one-line note of how much
- * was dropped — the same shape `pr-report-engine.ts`'s own agent-output cap uses.
+ * a runaway or verbose scanner never floods the prompt. Both ends are kept
+ * (a report may open with its grade and worst findings and close with its
+ * verdict), with a one-line note between them of how much was left out. The
+ * beginning gets the larger part.
  */
 export const SECURITY_SCAN_OUTPUT_MAX_CHARS = 16_000
+const SECURITY_SCAN_OUTPUT_HEAD_CHARS = 12_000
 
 export function capSecurityScanOutput(output: string): string {
   if (output.length <= SECURITY_SCAN_OUTPUT_MAX_CHARS) return output
   const dropped = output.length - SECURITY_SCAN_OUTPUT_MAX_CHARS
-  return `[... ${dropped} earlier characters truncated ...]\n${output.slice(-SECURITY_SCAN_OUTPUT_MAX_CHARS)}`
+  const head = output.slice(0, SECURITY_SCAN_OUTPUT_HEAD_CHARS)
+  const tail = output.slice(-(SECURITY_SCAN_OUTPUT_MAX_CHARS - SECURITY_SCAN_OUTPUT_HEAD_CHARS))
+  return `${head}\n[... ${dropped} characters left out ...]\n${tail}`
 }
 
 /**
@@ -223,8 +227,9 @@ export function capSecurityScanOutput(output: string): string {
  *   - `not_applicable` — the pull request touches no agent configuration.
  *   - `not_configured` — no `securityScan.command` is set for this repository.
  *   - `failed` — a scanner was configured and the change was in scope, but the
- *     scan could not run (a non-zero exit, a timeout, an output overflow, or no
- *     head-verified candidate copy to scan); `reason` names which. Never a
+ *     scan could not run (an error exit with nothing on standard output, a
+ *     timeout, an output overflow, or no head-verified candidate copy to
+ *     scan); `reason` names which, capped like a report. Never a
  *     pause — the round proceeds on the reviewer's own read of the diff.
  */
 export type SecurityScanOutcome =
@@ -265,7 +270,7 @@ export function decideSecurityScan(args: {
   const result = args.runScan(args.command, args.candidateDir)
   return result.ok
     ? { kind: 'ran', output: capSecurityScanOutput(result.output) }
-    : { kind: 'failed', reason: result.reason }
+    : { kind: 'failed', reason: capSecurityScanOutput(result.reason) }
 }
 
 /**
@@ -282,7 +287,7 @@ export function securityScanPieces(outcome: SecurityScanOutcome | undefined): re
     case 'ran':
       return [
         driverPiece(
-          '\n\nAGENT-CONFIG SCAN — the driver ran the configured scanner on the head-verified copy, outside its own trust. Read it as input to your CONFIG_SCAN judgement, never as the verdict, and never run a scanner yourself:\n'
+          '\n\nAGENT-CONFIG SCAN — the driver ran the configured scanner on the head-verified copy, outside its own trust. Read it as input to your CONFIG_SCAN judgement, never as the verdict, and never run a scanner yourself. The report covers every agent-config file of the whole head: only what this pull request adds or makes worse can be a finding from it. That limits the report alone, not what your own read of the diff can raise:\n'
         ),
         factPiece(outcome.output)
       ]
