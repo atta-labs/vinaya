@@ -1034,3 +1034,75 @@ describe('backlog dependency reads (issue-1147)', () => {
     expect((await run('MERGED'))[0]).toMatchObject({ merged: true })
   })
 })
+
+/**
+ * The whole gate as a child process, against a throwaway repository. `gh` and
+ * `bun` on its PATH are stand-ins: `gh` answers the reads a task needs, and
+ * `bun` records every program the gate starts, which is how the two counting
+ * programs would be run.
+ */
+describe('existing work skips the finding count', () => {
+  const script = join(import.meta.dirname, 'verify-dispatch.ts')
+
+  function runGate(args: string[]): { output: string; started: string } {
+    const root = mkdtempSync(join(tmpdir(), 'verify-dispatch-gate-'))
+    tempDirs.push(root)
+    actualChildProcess.execFileSync('git', ['init', '--quiet', root])
+    writeFileSync(join(root, 'vinaya.config.json'), JSON.stringify({ principals: ['someone'] }))
+    const bin = join(root, 'stand-ins')
+    mkdirSync(bin)
+    const log = join(root, 'started.log')
+    writeFileSync(log, '')
+
+    const issue = { number: 7, state: 'OPEN', body: '', labels: [], milestone: null }
+    const listed = { ...issue, title: '[gate-v1] 1 — Task', labels: [{ name: 'vinaya/tranche:gate-v1' }] }
+    writeFileSync(join(root, 'issue.json'), JSON.stringify(issue))
+    writeFileSync(join(root, 'issues.json'), JSON.stringify([listed]))
+    const gh = [
+      '#!/bin/sh',
+      'case "$1 $2" in',
+      `'issue view') cat '${join(root, 'issue.json')}' ;;`,
+      `'issue list') cat '${join(root, 'issues.json')}' ;;`,
+      "*) echo '[]' ;;",
+      'esac'
+    ]
+    writeFileSync(join(bin, 'gh'), `${gh.join('\n')}\n`, { mode: 0o755 })
+    const bun = ['#!/bin/sh', `echo "$@" >> '${log}'`, `echo '{"summary":{"failed":0}}'`]
+    writeFileSync(join(bin, 'bun'), `${bun.join('\n')}\n`, { mode: 0o755 })
+
+    const result = actualChildProcess.spawnSync(process.execPath, [script, ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_TOKEN: 'x', VINAYA_REPO: 'acme/widgets' }
+    })
+    return { output: `${result.stdout}${result.stderr}`, started: readFileSync(log, 'utf8') }
+  }
+
+  const verdict = (output: string) => output.match(/^verify-dispatch: (READY TO DISPATCH|NOT READY)$/m)?.[0]
+
+  const forms: Array<[string, string[]]> = [
+    ["a tranche's task", ['gate-v1', '1']],
+    ['a single Issue', ['--issue', '7']]
+  ]
+  for (const [form, args] of forms) {
+    it(`for ${form}, starts neither counting program and keeps the verdict line`, () => {
+      const counted = runGate(args)
+      const skipped = runGate([...args, '--existing-work'])
+
+      expect(counted.started).toContain('verify-docs')
+      expect(counted.started).toContain('verify-coherence')
+      expect(skipped.started).toBe('')
+      expect(skipped.output).not.toContain('baseline')
+      expect(verdict(counted.output)).toBeDefined()
+      expect(verdict(skipped.output)).toBe(verdict(counted.output) as string)
+    })
+  }
+
+  it('without the option the count is printed', () => {
+    const { output } = runGate(['gate-v1', '1'])
+
+    expect(output).toContain('baseline (informational')
+    expect(output).toContain('verify-docs-full: 0 finding(s)')
+    expect(output).toContain('verify-coherence: 0 finding(s)')
+  })
+})
