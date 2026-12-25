@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import type { TaskResumeResult, TaskToolRef } from '@harness/kernel/tools/catalog/task-tools'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { buildForNode, nodePath } from '../../built-copy'
 import { isDriverPidAlive, readDriverLock } from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
 import {
   readTaskIssueFacts,
@@ -1828,6 +1829,84 @@ exit 1
       }
     })
   })
+})
+
+describe('the program a task start spawns', () => {
+  const START = join(import.meta.dir, '../../../loops/dev-review/run-control/start')
+  const TASK_ARGS = ['task', 'run', 'task-operator-v1', '2', '--agent', 'claude']
+
+  /** A `#!/bin/sh` program that records its name and arguments, one run per line. */
+  const recorder = (path: string, record: string, name: string) => {
+    writeFileSync(path, `#!/bin/sh\necho "${name} $*" >> '${record}'\n`)
+    chmodSync(path, 0o755)
+  }
+
+  /** Calls `defaultLaunch` of `module` from a process of `runtime` with exactly `env`. */
+  const launch = (runtime: string, module: string, folder: string, env: Record<string, string>) => {
+    const caller = join(folder, 'caller.mjs')
+    writeFileSync(
+      caller,
+      `import { defaultLaunch } from ${JSON.stringify(module)}
+await defaultLaunch(
+  { ref: { tranche: 'task-operator-v1', id: '2' }, agent: 'claude', issue: 101 },
+  { requestId: 'req_built', caller: 'operator-1' },
+  ${JSON.stringify(join(folder, 'runtime'))}
+)
+`
+    )
+    const run = spawnSync(runtime, [caller], { cwd: folder, env, encoding: 'utf8' })
+    expect({ status: run.status, stderr: run.stderr }).toMatchObject({ status: 0 })
+  }
+
+  it("a built copy on Node starts its own package's entry on Node, whatever the PATH holds, unless overridden", async () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-task-start-built-')))
+    try {
+      const packageDir = join(folder, 'node_modules/@attalabs/vinaya')
+      const module = await buildForNode(`${START}.ts`, packageDir, 'start-module')
+      const record = join(folder, 'started.log')
+      writeFileSync(
+        join(packageDir, 'dist/index.js'),
+        `import { appendFileSync } from 'node:fs'
+appendFileSync(${JSON.stringify(record)}, JSON.stringify({ runtime: process.execPath, args: process.argv.slice(2) }) + '\\n')
+`
+      )
+      const decoys = join(folder, 'decoys')
+      const empty = join(folder, 'empty')
+      mkdirSync(decoys)
+      mkdirSync(empty)
+      recorder(join(decoys, 'vinaya'), record, 'decoy')
+      const override = join(folder, 'override')
+      recorder(override, record, 'override')
+      const node = nodePath()
+      const started = () => {
+        const lines = readFileSync(record, 'utf8').trim().split('\n')
+        rmSync(record)
+        return lines
+      }
+      const own = [JSON.stringify({ runtime: node, args: TASK_ARGS })]
+
+      launch(node, module, folder, { PATH: `${decoys}:/usr/bin:/bin`, HOME: folder })
+      expect(started()).toEqual(own)
+      launch(node, module, folder, { PATH: empty, HOME: folder })
+      expect(started()).toEqual(own)
+      launch(node, module, folder, { PATH: `${decoys}:/usr/bin:/bin`, HOME: folder, [TASK_RUN_COMMAND_ENV]: override })
+      expect(started()).toEqual([`override ${TASK_ARGS.join(' ')}`])
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }, 120_000)
+
+  it('from source it starts the `vinaya` on the PATH', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'vinaya-task-start-source-'))
+    try {
+      const record = join(folder, 'started.log')
+      recorder(join(folder, 'vinaya'), record, 'on-path')
+      launch(process.execPath, `${START}.ts`, folder, { PATH: `${folder}:/usr/bin:/bin`, HOME: folder })
+      expect(readFileSync(record, 'utf8')).toBe(`on-path ${TASK_ARGS.join(' ')}\n`)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }, 120_000)
 })
 
 describe('defaultPauseDisposition: a pause the run finished past', () => {

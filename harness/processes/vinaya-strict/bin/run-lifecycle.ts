@@ -172,12 +172,21 @@ function liveReservedChild(lock: EngineDriverLock, isPidAlive: LockDeps['isPidAl
 function withEngineLockTransaction<T>(root: string, task: number, operation: () => T): T {
   const path = runPath(root, task, { area: 'control', file: 'engine-lock.sqlite' })
   ensureRunDir(dirname(path), root)
-  // Loaded on use: a Node-built CLI bundles this file, and Node cannot load a file that imports `bun:sqlite`.
-  const { Database } = createRequire(import.meta.url)('bun:sqlite') as typeof import('bun:sqlite')
-  const database = new Database(path)
+  // The database module Node and Bun both have, so the Engine on Bun and a batch on Node lock the same file. Loaded
+  // on use, so a process that takes no lock never loads it.
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')
+  const database = new DatabaseSync(path)
   try {
     database.exec('PRAGMA busy_timeout = 5000')
-    return database.transaction(operation).immediate()
+    database.exec('BEGIN IMMEDIATE')
+    try {
+      const result = operation()
+      database.exec('COMMIT')
+      return result
+    } catch (error) {
+      database.exec('ROLLBACK')
+      throw error
+    }
   } finally {
     database.close()
   }

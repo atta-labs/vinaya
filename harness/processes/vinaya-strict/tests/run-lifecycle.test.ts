@@ -4,6 +4,7 @@ import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { describe, expect, test } from 'bun:test'
 import { recordedHandoff } from './handoff-fakes'
+import { buildForNode, nodePath } from './built-copy'
 import { handoffHaltReason } from '../executing/log-events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { testForge } from './round-fakes'
@@ -94,6 +95,7 @@ import {
   revisionMovedLine,
   roleTimeouts,
   runIdentityOfTask,
+  releaseEngineReservation,
   takeDriverLock,
   liveResumeDeps,
   RULING_FORGE_WAIT_CEILING_MS,
@@ -456,6 +458,110 @@ describe('one Engine runner per task', () => {
       hostRepair: false
     })
   })
+})
+
+// --- one lock file, both runtimes -------------------------------------------------
+
+describe('the driver lock on Node and on Bun', () => {
+  /** A built copy of the lifecycle module, and the way to run a script against it on Node. */
+  const builtCopy = async () => {
+    const folder = fixtureDir('lifecycle-built-')
+    const module = await buildForNode(join(import.meta.dir, '../bin/run-lifecycle.ts'), folder, 'lifecycle')
+    const onNode = (body: string) => {
+      const script = join(folder, 'caller.mjs')
+      writeFileSync(
+        script,
+        `import { releaseEngineReservation, takeDriverLock } from ${JSON.stringify(module)}\n${body}`
+      )
+      return spawnSync(nodePath(), [script], { encoding: 'utf8', timeout: 30_000 })
+    }
+    return { folder, onNode }
+  }
+  const release = (root: string) =>
+    `releaseEngineReservation(${JSON.stringify(root)}, ${TASK}, 4242, 'mine')\nconsole.log('released')`
+  const lock = { pid: 4242, startedAt: 'then', token: 'mine' }
+
+  /** A process of `runtime` that holds the task's lock database for a while, then writes `marker` and lets go. */
+  const hold = async (runtime: string, folder: string, root: string) => {
+    const script = join(folder, 'holder.mjs')
+    const marker = join(folder, `let-go-${runtime === process.execPath ? 'bun' : 'node'}`)
+    writeFileSync(
+      script,
+      `import { writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+const database = new DatabaseSync(process.argv[2])
+database.exec('BEGIN IMMEDIATE')
+console.log('held')
+setTimeout(() => {
+  writeFileSync(process.argv[3], '')
+  database.exec('COMMIT')
+  database.close()
+}, 1500)
+`
+    )
+    const database = runPath(root, TASK, { area: 'control', file: 'engine-lock.sqlite' })
+    mkdirSync(dirname(database), { recursive: true })
+    const child = spawn(runtime, [script, database, marker], { stdio: ['ignore', 'pipe', 'inherit'] })
+    const ended = new Promise<void>((done) => child.on('close', () => done()))
+    await new Promise<void>((held, failed) => {
+      child.stdout.once('data', () => held())
+      child.once('close', () => failed(new Error('the holder ended before it held the lock')))
+    })
+    return { marker, ended }
+  }
+
+  test('a built copy on Node releases a lock that Bun wrote, and each runtime waits for a holder on the other', async () => {
+    const { folder, onNode } = await builtCopy()
+    const root = fixtureDir('lifecycle-shared-')
+    const supervised = {
+      pid: 4242,
+      now: () => new Date(0),
+      isPidAlive: () => false,
+      token: 'mine',
+      narrate: () => {}
+    }
+    expect(takeDriverLock(root, TASK, supervised).acquired).toBe(true)
+    const released = onNode(release(root))
+    expect({ status: released.status, out: released.stdout }).toEqual({ status: 0, out: 'released\n' })
+    expect(readDriverLock(root, TASK)).toBeNull()
+
+    writeDriverLock(root, TASK, lock)
+    const bunHolder = await hold(process.execPath, folder, root)
+    expect(onNode(release(root)).status).toBe(0)
+    expect(existsSync(bunHolder.marker)).toBe(true)
+    expect(readDriverLock(root, TASK)).toBeNull()
+    await bunHolder.ended
+
+    writeDriverLock(root, TASK, lock)
+    const nodeHolder = await hold(nodePath(), folder, root)
+    releaseEngineReservation(root, TASK, lock.pid, lock.token)
+    expect(existsSync(nodeHolder.marker)).toBe(true)
+    expect(readDriverLock(root, TASK)).toBeNull()
+    await nodeHolder.ended
+  }, 120_000)
+
+  test('work that throws leaves the lock as it was, and the database free', async () => {
+    const { onNode } = await builtCopy()
+    const root = fixtureDir('lifecycle-throws-')
+    writeDriverLock(root, TASK, lock)
+    const thrown = onNode(`try {
+  takeDriverLock(${JSON.stringify(root)}, ${TASK}, {
+    pid: 7,
+    now: () => new Date(0),
+    isPidAlive: () => false,
+    token: 'other',
+    narrate: () => {
+      throw new Error('the work failed')
+    }
+  })
+} catch (error) {
+  console.log(error.message)
+}`)
+    expect({ status: thrown.status, out: thrown.stdout }).toEqual({ status: 0, out: 'the work failed\n' })
+    expect(readDriverLock(root, TASK)).toEqual(lock)
+    releaseEngineReservation(root, TASK, lock.pid, lock.token)
+    expect(readDriverLock(root, TASK)).toBeNull()
+  }, 120_000)
 })
 
 // --- re-run ----------------------------------------------------------------------

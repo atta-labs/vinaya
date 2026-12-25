@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
+import ts from 'typescript'
 import { parse } from 'yaml'
 import { fixtureDir } from '../../harness/kernel/conformance/unit/test-temp-fixture.ts'
 import {
@@ -305,6 +306,41 @@ describe('the packed install is used from a repository without Vinaya source, on
     const crashed = outcomes.filter((o) => o.status === 'error' || o.errors.some((e) => OWN_ERROR.test(e.message)))
     expect(crashed.map((o) => `${o.name}: ${o.errors.map((e) => e.message).join(' | ')}`)).toEqual([])
   }, 360_000)
+
+  test('a batch of the installed command line answers on its own: no open tasks to run, and no record to show', async () => {
+    const bin = join(run.installDir, 'node_modules/.bin/vinaya')
+    const repo = customerRepo('src/cart.js')
+    const started = await start(bin, ['batch', 'run', 'nothing-here', '--agent', 'claude'], repo)
+    expect({ status: started.status, stderr: started.stderr.slice(-2000) }).toMatchObject({ status: 1 })
+    expect(started.stderr).toContain('tranche nothing-here has no open task Issues')
+    const shown = await start(bin, ['batch', 'status', 'nothing-here'], repo)
+    expect({ status: shown.status, stderr: shown.stderr.slice(-2000) }).toMatchObject({ status: 1 })
+    expect(shown.stderr).toContain('No batch record for tranche nothing-here on this host.')
+  }, 150_000)
+
+  test('no built program that Node runs reads a module location value only Bun has', () => {
+    const dist = join(installed, 'dist')
+    // The Engine runner is the one program that runs on Bun.
+    const files = (readdirSync(dist, { recursive: true }) as string[]).filter(
+      (file) => file.endsWith('.js') && file !== join('programs', 'run-engine.js')
+    )
+    expect(files).toContain('index.js')
+    const reading: string[] = []
+    for (const file of files) {
+      const source = ts.createSourceFile(file, readFileSync(join(dist, file), 'utf8'), ts.ScriptTarget.Latest, true)
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isPropertyAccessExpression(node) &&
+          ts.isMetaProperty(node.expression) &&
+          ['dir', 'path', 'file'].includes(node.name.text)
+        )
+          reading.push(`dist/${file}: import.meta.${node.name.text}`)
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
+    expect(reading).toEqual([])
+  }, 120_000)
 
   test('no shipped check program dies of an error in its own code', async () => {
     const binDir = join(installed, 'dist/checks/bin')

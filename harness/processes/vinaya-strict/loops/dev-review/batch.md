@@ -250,7 +250,13 @@ dispatched is not started a second time.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:createTaskStartHandler({ -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:agent: () => choice.agent, -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:launch: launchFor(choice.launch), -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:[...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)], -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:[...lead, ...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)], -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:return FROM_SOURCE ? { program: 'vinaya', lead: [] } : { program: process.execPath, lead: [cliEntryFor()] } -->
+The task run uses the command line `VINAYA_TASK_RUN_COMMAND` names. Without
+it, a batch of an installed package starts the task with its own installed
+command line on the runtime it runs on, whatever `vinaya` the PATH holds, and
+also when it holds none. A batch run from Vinaya's own source starts the
+`vinaya` on the PATH.
 The controller launches nothing itself. It starts a task through the task start
 handler, built with the agent and the launch chosen for that task (see Agent and
 model per task), so claims, readiness, pause dispositions and liveness checks
@@ -694,6 +700,12 @@ of a claimed task answers from its claim (see Dispatch).
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:// The source is checked only here, where the loop waits for its next tick: never inside a tick or a dispatch. -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:`loop source changed from ${running} to ${prepared.revision}; handing the batch to a process on the new source` -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:currentTip: () => currentEngineSource(origin()), -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts contains:if (root === undefined) return undefined -->
+Only a batch run from Vinaya's own source moves. A batch of an installed
+package has no loop source: it reads no folder around the package as a source
+checkout, hands the batch to no other process and writes no line about its
+source. The rest of this section is about a batch run from source.
+
 Between two ticks, never while a tick or a dispatch is in progress, the batch
 compares the default branch's tip on the remote, read as the task driver reads
 it, with the source revision it runs on. When they differ it writes one line
