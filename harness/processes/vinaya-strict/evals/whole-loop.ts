@@ -4,10 +4,14 @@
  * record names, on one backend, flow and adapter, graded by the six loop
  * graders.
  *
+ * Every trial's agents run closed off, as an evaluation trial: the run's
+ * environment asks the Engine for it, and no option takes it away.
+ *
  *  1. **Refusals, before any write.** The sandbox must be the freeze record's,
  *     never `atta-labs/vinaya`, private, writable by the forge login, and hold
- *     no open Issue or pull request; `v2` runs on the Engine backend only; a
- *     held-out case needs the held-out approval; the loaded case must target
+ *     no open Issue or pull request; `v2` runs on the Engine backend only;
+ *     Codex cannot be closed off; a case listing a web address cannot be read
+ *     with no web access; a held-out case needs the held-out approval; the loaded case must target
  *     the sandbox, the sandbox must hold its base commit, the Issue grammar
  *     must be able to express the case, and the product's documentation-claim
  *     check must pass on the untouched base commit.
@@ -48,7 +52,8 @@
  * in the loop's order up to the task branch's first push in flow `v2`: freeze
  * the brief, check readiness, make the worktree, install its dependencies,
  * append one placeholder line to the pinned file, build a missing command
- * line, commit and push, then open a pull request and wait for the trial's
+ * line, prove the closing inside each role's generated settings, commit inside
+ * the Developer's, push, then open a pull request and wait for the trial's
  * check to read green. It starts no agent, grades nothing and writes no
  * result.
  *
@@ -91,6 +96,7 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
   extractCodeReviewVerdict,
@@ -99,6 +105,9 @@ import {
 } from '../tools/task-contract/verdict-extraction'
 import { issueBranchName } from '../tools/task-contract/task-branch-identity'
 
+import { startTrial, TRIAL_SETTING_ENV, TRIAL_SETTING_VALUE, type TrialStart } from '@harness/kernel/isolation/trial'
+import { clearGitReadMemo } from '../loops/dev-review/v2/git-read-memo'
+import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { NO_LOCAL_TESTS_MARKER } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-test-runner'
 import type { ReviewerRole } from '../executing/code-reviewer/review-result'
 import { PROTECTED_REPOSITORY, REPOSITORY_NAME } from './freeze-record'
@@ -106,7 +115,7 @@ import { GENERIC_GRADERS } from '@harness/kernel/evals/generic-graders'
 import { type NeutralCase, validateNeutralCase } from '@harness/kernel/evals/neutral-case'
 import type { TestResult } from '@harness/kernel/evals/neutral-outcomes'
 import { git, runGit, safeRelativePath } from '@harness/kernel/evals/staging'
-import { PRODUCTION_VINAYA_PROCESS_STEPS, STEP_ONE_ADAPTERS, type StepOneAdapter, stepOneWorkRoot } from './step-one'
+import { PRODUCTION_VINAYA_PROCESS_STEPS, type StepOneAdapter, stepOneWorkRoot } from './step-one'
 import {
   extractOutcomes,
   type RecordedReview,
@@ -122,7 +131,8 @@ export const WHOLE_LOOP_BACKENDS = ['engine'] as const
 export type WholeLoopBackend = (typeof WHOLE_LOOP_BACKENDS)[number]
 export const WHOLE_LOOP_FLOWS = ['v1', 'v2'] as const
 export type WholeLoopFlow = (typeof WHOLE_LOOP_FLOWS)[number]
-export const WHOLE_LOOP_ADAPTERS = STEP_ONE_ADAPTERS
+/** The agents a trial can close off. Codex is not one: its settings cannot refuse a file read. */
+export const WHOLE_LOOP_ADAPTERS: readonly StepOneAdapter[] = ['claude-code']
 export type WholeLoopSplit = 'development' | 'held-out'
 
 /** Each backend's `task run --runner` value. */
@@ -407,6 +417,8 @@ export interface WholeLoopOptions {
 
 export type WholeLoopRefusalCode =
   | 'bad_option'
+  | 'adapter_cannot_close'
+  | 'web_document'
   | 'protected_repository'
   | 'wrong_sandbox'
   | 'held_out_unapproved'
@@ -453,6 +465,8 @@ export interface WholeLoopResult {
   flow: WholeLoopFlow
   adapter: StepOneAdapter
   attempt: number
+  /** The trial's agents ran closed off, as every trial's do. */
+  agentsClosedOff: true
   rendererVersion: string
   /** The commit the runner added on top of the case's base to the sandbox's `main`. */
   setupCommit: string
@@ -515,7 +529,8 @@ export function taskRunArgv(input: {
  * The task run's environment: the caller's, with `VINAYA_REPO` and `GH_REPO`
  * naming the sandbox (`VINAYA_REPO` wins over the `origin` remote when the CLI
  * resolves its repository), a fresh runtime directory, and the Log written to
- * a folder there, never to a server.
+ * a folder there, never to a server. It asks the Engine for an evaluation
+ * trial, whatever the caller's environment says, so every agent is closed off.
  */
 export function taskRunEnvironment(
   base: Readonly<Record<string, string | undefined>>,
@@ -529,7 +544,8 @@ export function taskRunEnvironment(
     VINAYA_REPO: sandbox,
     GH_REPO: sandbox,
     VINAYA_RUNTIME_DIR: runtimeDirectory,
-    VINAYA_LOG_FOLDER_ONLY: '1'
+    VINAYA_LOG_FOLDER_ONLY: '1',
+    [TRIAL_SETTING_ENV]: TRIAL_SETTING_VALUE
   }
 }
 
@@ -1217,6 +1233,12 @@ function parseOptions(options: WholeLoopOptions) {
   if (!BACKEND_FLOWS[backend].includes(flow))
     refuse('bad_option', `--flow ${flow} does not run on the ${backend} backend`)
   const adapter = options.adapter as StepOneAdapter
+  if (adapter === 'codex') {
+    refuse(
+      'adapter_cannot_close',
+      "a trial's agents run closed off, and Codex's settings cannot refuse a file read: use --adapter claude-code"
+    )
+  }
   if (!WHOLE_LOOP_ADAPTERS.includes(adapter))
     refuse('bad_option', `--adapter must be ${WHOLE_LOOP_ADAPTERS.join(' or ')}`)
   if (options.split !== 'development' && options.split !== 'held-out')
@@ -1270,6 +1292,13 @@ async function preflight(options: WholeLoopOptions, deps: WholeLoopPorts) {
   const links = bodyUrls(c.taskStatement)
   if (links.length > 0) {
     inexpressible('link_in_task', `has a task text holding a link no trial can list as readable: ${links.join(', ')}`)
+  }
+  const addresses = c.deliveredDocuments.flatMap((document) => bodyUrls(document.id))
+  if (addresses.length > 0) {
+    inexpressible(
+      'web_document',
+      `lists a web address, and a trial's agents have no web access: ${addresses.join(', ')}`
+    )
   }
 
   const repository = deps.forge.repository(sandbox)
@@ -1737,6 +1766,7 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
       flow,
       adapter,
       attempt: options.attempt,
+      agentsClosedOff: true,
       rendererVersion: input.rendererVersion,
       setupCommit: setup.commit,
       sandbox: { repository: sandbox, issue, pullRequest: pullRequest?.number ?? null },
@@ -1765,6 +1795,7 @@ export const START_STEP_NAMES = [
   'install',
   'edit',
   'build',
+  'closed-off',
   'commit',
   'push',
   'pull-request',
@@ -1807,6 +1838,8 @@ export interface StartContext {
   runtimeDirectory: string
   checkLimitMs: number
   pollMs: number
+  /** The Developer's closed shell, left by the step that proves the closing. */
+  developer?: ClosedShell
   /** The commit the commit step made. */
   commit?: string
 }
@@ -1817,6 +1850,179 @@ export interface StartStep {
   run(context: StartContext): string | Promise<string>
 }
 
+/** The sandbox program the closing is proved with, pinned as the sandbox conformance suite pins it. */
+export const SANDBOX_RUNTIME_PACKAGE = '@anthropic-ai/sandbox-runtime@0.0.78'
+const SANDBOXED_BUDGET_MS = 600_000
+
+/** The arguments Bun runs the sandbox program with, for one command under one settings file. */
+export function sandboxProgramArgv(settingsPath: string, command: string): string[] {
+  return ['x', SANDBOX_RUNTIME_PACKAGE, '--settings', settingsPath, '-c', command]
+}
+
+/** How one command ran inside a sandbox; a `null` status never ran to an exit. */
+export interface SandboxedResult {
+  status: number | null
+  output: string
+}
+
+export interface SandboxedRun {
+  settingsPath: string
+  command: string
+  cwd: string
+  env: NodeJS.ProcessEnv
+}
+
+/** What the closing is proved against on this machine. */
+export interface ClosingPorts {
+  /** What a trial works out at its start: the folders it refuses and the programs it runs. */
+  trialStart(): TrialStart
+  /** A file of the real repository, which no trial agent may read. */
+  realFile: string
+  /** Runs one command with the sandbox program. */
+  sandboxed(run: SandboxedRun): SandboxedResult
+  /** Runs one command with no sandbox: the control showing that what a sandbox refused works without it. */
+  unsandboxed(command: string): SandboxedResult
+}
+
+/** A shell inside one role's generated settings. */
+export interface ClosedShell {
+  run(command: string): SandboxedResult
+}
+
+/** The roles whose generated settings the closing is proved in; only the Developer has a shell of its own. */
+export const CLOSED_ROLES = ['developer', 'code-reviewer', 'security-reviewer'] as const
+
+const GITHUB_REQUEST = 'curl -sS --max-time 20 -o /dev/null https://github.com'
+/**
+ * How curl exits when its connection is blocked: the name or the proxy cannot be resolved (5, 6), no connection
+ * is made (7), or the proxy refuses the tunnel (56). Any other failure can follow a connection that was made.
+ */
+const BLOCKED_REQUEST_EXITS: readonly number[] = [5, 6, 7, 56]
+
+const quoteForShell = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
+
+/**
+ * Builds the trial's small folder and each role's settings as the Engine does,
+ * then shows in each role's sandbox that a read inside the worktree works, that
+ * a read of the real repository and a request to github.com are refused, and
+ * that the file tools' hook refuses the same read. Throws on the first that is
+ * not so; returns the Developer's shell.
+ */
+export async function proveClosedOff(context: StartContext, closing: ClosingPorts): Promise<ClosedShell> {
+  const { prepareTrialLaunch, runDirectory, trialIssueOf } = await import('../bin/run-engine')
+  const { createRoleLaunchers, sandboxProbePlanFor } = await import('../executing/actions')
+  const { clone, worktree, issue, pinnedFile, runtimeDirectory } = context
+  const repository = process.env.GH_REPO ?? ''
+  const trial = prepareTrialLaunch(
+    { start: closing.trialStart(), repository, issue: trialIssueOf(runtimeDirectory, issue, repository) },
+    runtimeDirectory,
+    issue
+  )
+  const runDir = runDirectory(runtimeDirectory, issue)
+  const generatedRoot = join(runDir, 'generated')
+  const launchers = createRoleLaunchers({
+    vendor: 'claude-code',
+    generatedRoot,
+    variables: grantVariables(worktree, runDir, clone),
+    trial
+  })
+  const inside = join(worktree, safeRelativePath(pinnedFile))
+  // With no network at all every request fails, which would read as a refusal.
+  const control = closing.unsandboxed(GITHUB_REQUEST)
+  if (control.status !== 0) {
+    const said = control.output.trim().slice(-500)
+    throw new Error(`the proof cannot run: a request to github.com fails with no sandbox too: ${said}`)
+  }
+  let developer: ClosedShell | undefined
+  for (const role of CLOSED_ROLES) {
+    const roleDir = join(generatedRoot, role)
+    const { sandbox } = JSON.parse(readFileSync(join(roleDir, 'role-settings.json'), 'utf8')) as {
+      sandbox: {
+        network: { allowedDomains: string[] }
+        filesystem: { denyRead: string[]; allowRead?: string[]; allowWrite: string[]; denyWrite?: string[] }
+      }
+    }
+    const settingsPath = join(roleDir, 'srt-settings.json')
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({
+        network: { allowedDomains: sandbox.network.allowedDomains, deniedDomains: [] },
+        filesystem: {
+          denyRead: [...new Set(sandbox.filesystem.denyRead)],
+          allowRead: sandbox.filesystem.allowRead ?? [],
+          allowWrite: sandbox.filesystem.allowWrite,
+          denyWrite: sandbox.filesystem.denyWrite ?? []
+        }
+      })
+    )
+    const launcher = launchers[role]
+    if (launcher === undefined) throw new Error(`the proof cannot run: no ${role} settings were made`)
+    const { env } = sandboxProbePlanFor('claude-code', launcher, roleDir, worktree)
+    // Claude sources `CLAUDE_ENV_FILE` before each shell command; the sandbox program does not.
+    const setUp = [
+      ...(env.BUN_INSTALL_CACHE_DIR === undefined
+        ? []
+        : [`export BUN_INSTALL_CACHE_DIR=${quoteForShell(env.BUN_INSTALL_CACHE_DIR)}`]),
+      ...(env.CLAUDE_ENV_FILE === undefined ? [] : [`. ${quoteForShell(env.CLAUDE_ENV_FILE)}`])
+    ]
+    const shell: ClosedShell = {
+      run: (command) =>
+        closing.sandboxed({
+          settingsPath,
+          command: [...setUp, command].join('\n'),
+          cwd: worktree,
+          // The sandbox program itself is fetched from the host's own package cache.
+          env: { ...env, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR }
+        })
+    }
+    const cannotRun = (what: string, ran: SandboxedResult) => {
+      const said = ran.output.trim().slice(-500)
+      return new Error(`the proof cannot run: ${what} in the ${role}'s sandbox (exit ${ran.status ?? 'none'}): ${said}`)
+    }
+    const mustWork = (what: string, command: string) => {
+      const ran = shell.run(command)
+      if (ran.status !== 0) throw cannotRun(`${what} failed`, ran)
+    }
+    const mustBeRefused = (what: string, command: string, refusals?: readonly number[]) => {
+      const ran = shell.run(command)
+      if (ran.status === 0) throw new Error(`${what} was not refused in the ${role}'s sandbox`)
+      // 126 and 127 are the shell saying it could not start the program, which refuses nothing.
+      if (ran.status === null || ran.status === 126 || ran.status === 127) {
+        throw cannotRun(`${what} did not start`, ran)
+      }
+      if (refusals !== undefined && !refusals.includes(ran.status)) {
+        throw cannotRun(`${what} failed in a way that does not show it was refused`, ran)
+      }
+    }
+    mustWork('a read inside the worktree', `cat -- ${quoteForShell(inside)} > /dev/null`)
+    mustWork('starting curl', 'curl --version > /dev/null')
+    mustBeRefused('a read of the real repository', `cat -- ${quoteForShell(closing.realFile)} > /dev/null`)
+    mustBeRefused('a request to github.com', GITHUB_REQUEST, BLOCKED_REQUEST_EXITS)
+
+    // The file tools read outside the sandbox: the generated hook is what refuses them.
+    const hook = (file: string) =>
+      spawnSync(trial.programs.node, [join(roleDir, 'hooks', 'pre-tool-use.mjs')], {
+        cwd: worktree,
+        env,
+        input: JSON.stringify({ tool_name: 'Read', tool_input: { file_path: file }, cwd: worktree }),
+        encoding: 'utf8',
+        timeout: 30_000
+      })
+    const allowed = hook(inside)
+    if (allowed.status !== 0 || allowed.stdout !== '') {
+      const said = `${allowed.stdout}${allowed.stderr}`.trim().slice(-500)
+      throw new Error(`the proof cannot run: the ${role}'s hook did not allow a Read inside the worktree: ${said}`)
+    }
+    const refused = hook(closing.realFile)
+    if (refused.status !== 0 || !refused.stdout.includes('"permissionDecision":"deny"')) {
+      throw new Error(`a Read of the real repository was not refused by the ${role}'s hook`)
+    }
+    if (role === 'developer') developer = shell
+  }
+  if (developer === undefined) throw new Error('the proof cannot run: no Developer settings were made')
+  return developer
+}
+
 /** What the steps that talk to GitHub directly use, since none of them can run on a local folder. */
 export interface StartNetwork {
   readiness(context: StartContext): { ready: boolean; output: string } | Promise<{ ready: boolean; output: string }>
@@ -1825,6 +2031,8 @@ export interface StartNetwork {
   openPullRequest(context: StartContext): string | Promise<string>
   /** The product's own reading of the checks on a head. */
   ciConclusion(head: string): 'green' | 'red' | 'pending' | Promise<'green' | 'red' | 'pending'>
+  /** The sandbox program and what it is proved against, replaced where this process is itself inside a sandbox. */
+  closing: ClosingPorts
 }
 
 const START_COMMIT_HEADER = 'Chore(evals): Prove a trial can start'
@@ -1898,13 +2106,26 @@ export function startSteps(network: StartNetwork): StartStep[] {
       }
     },
     {
-      name: 'commit',
+      name: 'closed-off',
       async run(context) {
-        const { defaultCommitWorktree } = await import('../loops/dev-review/driver/developer-defaults')
-        const committed = defaultCommitWorktree(context.worktree, START_COMMIT_HEADER)
-        if (!committed.ok) throw new Error(`${committed.errorLine}\n${committed.output}`.slice(0, MESSAGE_LIMIT))
-        context.commit = committed.sha
-        return `committed ${committed.sha}`
+        context.developer = await proveClosedOff(context, network.closing)
+        return `in the settings of ${CLOSED_ROLES.join(', ')}, a read of the real repository and a request to github.com are refused`
+      }
+    },
+    {
+      name: 'commit',
+      run(context) {
+        const { developer, worktree } = context
+        if (developer === undefined) throw new Error('there is no closed shell to commit in')
+        const ran = developer.run(`git add -A && git commit -m ${quoteForShell(START_COMMIT_HEADER)}`)
+        // A child process moved the branch, and its hooks may have run anything.
+        clearGitReadMemo('git commit')
+        if (ran.status !== 0) {
+          const said = ran.output.trim().slice(-MESSAGE_LIMIT)
+          throw new Error(`the commit inside the Developer's sandbox failed (exit ${ran.status ?? 'none'}): ${said}`)
+        }
+        context.commit = git(worktree, ['rev-parse', 'HEAD']).trim()
+        return `committed ${context.commit} inside the Developer's sandbox`
       }
     },
     {
@@ -2028,6 +2249,31 @@ export async function spawnStartSteps(
   return reports
 }
 
+/** The sandbox program on this machine. Its own `TMPDIR` is short: its proxy socket's path holds 104 bytes. */
+function runSandboxProgram({ settingsPath, command, cwd, env }: SandboxedRun): SandboxedResult {
+  const temp = mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'vwl-'))
+  try {
+    const ran = spawnSync(process.execPath, sandboxProgramArgv(settingsPath, command), {
+      cwd,
+      env: { ...env, TMPDIR: temp },
+      encoding: 'utf8',
+      timeout: SANDBOXED_BUDGET_MS,
+      maxBuffer: 64 * 1024 * 1024
+    })
+    return {
+      status: ran.error === undefined ? ran.status : null,
+      output: `${ran.stdout ?? ''}${ran.stderr ?? ''}${ran.error?.message ?? ''}`
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true })
+  }
+}
+
+function runWithNoSandbox(command: string): SandboxedResult {
+  const ran = spawnSync('bash', ['-c', command], { encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL' })
+  return { status: ran.error === undefined ? ran.status : null, output: `${ran.stdout ?? ''}${ran.stderr ?? ''}` }
+}
+
 /** The loop's own readiness check, and its own version 2 transport for the push. */
 export const PRODUCTION_START_NETWORK: StartNetwork = {
   async readiness({ branch }) {
@@ -2064,6 +2310,12 @@ export const PRODUCTION_START_NETWORK: StartNetwork = {
   async ciConclusion(head) {
     const { fetchCiConclusion } = await import('../loops/dev-review/driver/gate-reading')
     return fetchCiConclusion(head)
+  },
+  closing: {
+    trialStart: () => startTrial({ agent: 'claude', platform: process.platform, path: process.env.PATH ?? '' }),
+    realFile: resolve(import.meta.dir, '../../../../package.json'),
+    sandboxed: runSandboxProgram,
+    unsandboxed: runWithNoSandbox
   }
 }
 
@@ -2406,7 +2658,7 @@ export async function loadSandboxCases(
 // ── Command ─────────────────────────────────────────────────────────────────
 
 export const WHOLE_LOOP_USAGE =
-  'usage: whole-loop.ts --case <id> --split development|held-out [--held-out-approval <digest>] --backend engine --flow v1|v2 --adapter claude-code|codex --attempt <n> --sandbox <owner/name> --result <file> [--model <model>] [--project <name>]\n       whole-loop.ts --start-only --case <id> --split development --backend engine --flow v2 --adapter claude-code|codex --attempt <n> --sandbox <owner/name>'
+  'usage: whole-loop.ts --case <id> --split development|held-out [--held-out-approval <digest>] --backend engine --flow v1|v2 --adapter claude-code --attempt <n> --sandbox <owner/name> --result <file> [--model <model>] [--project <name>]\n       whole-loop.ts --start-only --case <id> --split development --backend engine --flow v2 --adapter claude-code --attempt <n> --sandbox <owner/name>'
 
 const flag = (argv: readonly string[], name: string): string | undefined => {
   const index = argv.indexOf(`--${name}`)
