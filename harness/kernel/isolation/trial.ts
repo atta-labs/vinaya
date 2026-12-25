@@ -48,7 +48,7 @@ export function trialDeniedRoots(platform: string): TrialDeniedRoots {
       `an evaluation trial cannot work out what to refuse on ${platform}: the list is known for macOS only, so no agent is started`
     )
   const people = ['/Users', '/private/tmp', '/private/var/folders', '/private/var/tmp', '/Volumes']
-  return { shell: [...people, '/System/Volumes/Data'], fileTools: [...people, '/System/Volumes', '/.vol'] }
+  return { shell: [...people, '/System/Volumes/Data', '/.vol'], fileTools: [...people, '/System/Volumes', '/.vol'] }
 }
 
 export interface TrialPrograms {

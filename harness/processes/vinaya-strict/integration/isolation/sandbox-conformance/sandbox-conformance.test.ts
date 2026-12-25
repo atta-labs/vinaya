@@ -45,6 +45,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -1893,6 +1894,8 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent setting
     const normal = openTrialSandboxSession({ platform: process.platform, trial: false })
     try {
       const repoFile = join(REPO_ROOT, 'package.json')
+      // The same file, named by its device and file number.
+      const { dev, ino } = statSync(repoFile)
       const cache = join(homedir(), '.bun', 'install', 'cache')
       const github = 'curl -sS -m 60 -o /dev/null https://github.com'
       expect(existsSync(cache)).toBe(true)
@@ -1925,6 +1928,7 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent setting
       for (const command of [
         `cat ${JSON.stringify(repoFile)}`,
         `cat ${JSON.stringify(join('/System/Volumes/Data', repoFile))}`,
+        `cat /.vol/${dev}/${ino}`,
         `ls ${JSON.stringify(cache)}`,
         `cat ${JSON.stringify(trial.engineSourceFile)}`,
         // A hard link would give a refused file a readable name.
@@ -1934,7 +1938,7 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent setting
         const result = await trial.run(command, {})
         expect(result.exitCode, `the trial must refuse: ${command}\n${result.output}`).not.toBe(0)
       }
-      for (const command of [`cat ${JSON.stringify(repoFile)}`, github]) {
+      for (const command of [`cat ${JSON.stringify(repoFile)}`, `cat /.vol/${dev}/${ino}`, github]) {
         const result = await normal.run(command, {})
         expect(result.exitCode, `a normal run must allow: ${command}\n${result.output}`).toBe(0)
       }

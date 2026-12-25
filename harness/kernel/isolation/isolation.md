@@ -264,6 +264,7 @@ An evaluation trial asks whether the agents can do a task whose answer already e
 
 - Checks, tests and Test plan commands that the driver runs on the agent's own code run outside this sandbox, with the machine's files and network. Code written to look around could do so, and what it prints can come back to the agent.
 - A hard link made before the trial, inside a readable folder, to a file outside it. Whether the sandbox also stops the shell from making one during the trial is what the probe's hard-link step asks.
+- The file-tool check follows links when the hook runs, and the tool opens the path afterwards. A process left running in the sandbox could swap a file in the worktree for a link to a refused file in between, and the file tools do not pass through the sandbox.
 - What else the Claude program reads for itself without a tool call was not checked.
 - The operator's own Claude user settings and hooks still load. A user setting that allows more can widen what a trial's agent reads or reaches.
 - The operating system's folders are readable, and so are installed programs outside the folders named above.
