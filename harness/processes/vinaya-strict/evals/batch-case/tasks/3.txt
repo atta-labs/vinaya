@@ -1,0 +1,54 @@
+**Project:** vinaya
+**Tier:** 1
+
+## Objectives
+
+O1. The statistics filters module exports `statisticsPeriodForDays(days)`, which takes a number of days and returns the `StatisticsPeriod` that reaches back that far: `7d` for `7`, `30d` for `30`, `90d` for `90`, and `null` for any other number.
+
+## Surface
+
+in: packages/statistics
+out: apps
+
+## Documentation
+
+None
+
+## Planner's rationale
+
+**Boundary** — Add the function in `packages/statistics/src/filters.ts` and export it under exactly that name. Pinned files: `packages/statistics/src/filters.ts`. Out: `apps/vinaya-portal`, `apps/vinaya-studio` and `packages/ui/src/statistics`, whose uses of this module need no change.
+
+**Sizing** — One objective, one pull request.
+
+**Project(s) + blast radius** — The statistics package alone; it is private and gains no dependency.
+blast-radius-ack: one review lens is enough for one added function.
+
+**Dependency rationale** — `Depends-on: —`; `Conflicts-with: —`. Why: it needs no other change.
+
+**Traps to avoid** — Change no existing export and add no other one.
+
+**Suggested agent-class** — mid: one small function.
+
+**Stop-and-escalate** — Stop when a stop condition below holds.
+
+**Docs to keep coherent** — no-doc-surface
+
+## Check decisions
+
+`changeset-coverage`: Add no changeset, since the statistics package is private.
+`doc-claims`: Keep every claim comment true.
+`reader-resolvable-prose`: Describe behaviour, never a task or forge number.
+
+## Parts
+
+Part 1 (O1) — the period for a number of days can be asked for
+
+## Test plan
+
+```
+bunx biome check packages/statistics → exits 0 (O1)
+```
+
+## Stop conditions
+
+- The stated name or place contradicts the code.

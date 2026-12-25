@@ -242,30 +242,75 @@ describe('computeFindings', () => {
     expect(time[0]?.threshold).toEqual({ name: 'taskMinutes', value: 120 })
   })
 
-  test('a revert, an incident or a blocking security finding is listed below every threshold', () => {
-    const blocking = run('c', {
-      findingCategories: known(['security']),
-      roundSummaries: [
-        {
-          number: 1,
-          outcome: U(),
-          filesChanged: U(),
-          linesAdded: U(),
-          linesRemoved: U(),
-          timeMs: U(),
-          verdicts: U(),
-          findings: known({ total: 1, bySeverity: { high: 1 }, blocking: 1, notBlocking: 0, bySeat: {} }),
-          confidence: U(),
-          extraTurnSpent: U(),
-          comparison: U()
-        }
-      ]
-    })
-    const out = findingsOf(
-      computeFindings([run('a', { reverts: 1 }), run('b', { incidents: 1 }), blocking, run('d')], {}, thresholds)
-    ).filter((f) => f.kind === 'severe-run')
+  const roundWith = (
+    number: number,
+    bySeat: Record<string, { total: number; blocking: number }> | null
+  ): RunSummary['roundSummaries'][number] => {
+    const seats = Object.values(bySeat ?? {})
+    const total = seats.reduce((n, s) => n + s.total, 0)
+    const blocking = seats.reduce((n, s) => n + s.blocking, 0)
+    return {
+      number,
+      outcome: U(),
+      filesChanged: U(),
+      linesAdded: U(),
+      linesRemoved: U(),
+      timeMs: U(),
+      verdicts: U(),
+      findings:
+        bySeat === null
+          ? U()
+          : known({ total, bySeverity: { high: total }, blocking, notBlocking: total - blocking, bySeat }),
+      confidence: U(),
+      extraTurnSpent: U(),
+      comparison: U()
+    }
+  }
+  const severeOf = (...runs: RunSummary[]) =>
+    findingsOf(computeFindings([...runs, run('y'), run('z')], {}, thresholds)).filter((f) => f.kind === 'severe-run')
+
+  test('a revert, an incident or a blocking finding of the security reviewer is listed below every threshold', () => {
+    const blocking = run('c', { roundSummaries: [roundWith(1, { security: { total: 1, blocking: 1 } })] })
+    const out = severeOf(run('a', { reverts: 1 }), run('b', { incidents: 1 }), blocking, run('d'))
     expect(out.map((f) => f.runIds[0])).toEqual(['a', 'b', 'c'])
     expect(out[0]?.threshold).toBeNull()
+    expect(out[2]?.count).toBe(1)
+    expect(out[2]?.detail).toBe('run c: 1 blocking security finding(s) in its rounds')
+  })
+
+  test('blocking security findings are summed over the rounds, and a round with unknown findings adds none', () => {
+    const out = severeOf(
+      run('a', {
+        reverts: 1,
+        roundSummaries: [
+          roundWith(1, { security: { total: 2, blocking: 1 }, 'code-reviewer': { total: 3, blocking: 3 } }),
+          roundWith(2, null),
+          roundWith(3, { security: { total: 1, blocking: 1 } })
+        ]
+      })
+    )
+    expect(out).toHaveLength(1)
+    expect(out[0]?.count).toBe(3)
+    expect(out[0]?.detail).toBe('run a: 1 revert(s), 2 blocking security finding(s) in its rounds')
+    expect(severeOf(run('b', { roundSummaries: [roundWith(1, null)] }))).toEqual([])
+  })
+
+  test('a blocking finding of the code reviewer alone does not make a run severe, whatever its category', () => {
+    const r = run('a', {
+      findingCategories: known(['security']),
+      roundSummaries: [roundWith(1, { 'code-reviewer': { total: 1, blocking: 1 } })]
+    })
+    expect(severeOf(r)).toEqual([])
+  })
+
+  test('a security finding that does not block does not make a run severe, even beside a blocking code finding', () => {
+    const r = run('a', {
+      findingCategories: known(['security', 'correctness']),
+      roundSummaries: [
+        roundWith(1, { security: { total: 1, blocking: 0 }, 'code-reviewer': { total: 1, blocking: 1 } })
+      ]
+    })
+    expect(severeOf(r)).toEqual([])
   })
 
   test('too few kept runs return not enough data', () => {

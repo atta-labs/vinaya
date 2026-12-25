@@ -15,7 +15,7 @@
  * pattern this repo's other daily-drift notification channels use.
  */
 
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { join } from 'node:path'
 import { ensureLabelExists as ensureLabelExistsShared } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import { findDeadBranchPushes } from '@harness/kernel/gates/ring2-audits/dead-branch-push-audit'
@@ -118,9 +118,13 @@ function gatherFacts(repo: { owner: string; repo: string }): DeadBranchFact[] {
   return facts
 }
 
-function listLabelNames(repoFlag: string): string[] {
-  const existing = shJson<Array<{ name: string }>>(`gh label list -R ${repoFlag} --json name --limit 200`) ?? []
-  return existing.map((l) => l.name)
+/** `sh` turns a failure into an empty text, so the label read runs `gh` itself and lets it throw. */
+function readDeadBranchLabel(args: string[]): string {
+  return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: COMMAND_TIMEOUT_MS })
+}
+
+function reportUnreadLabel(error: unknown): void {
+  console.log(`[dead-branch-audit] non-fatal: command failed — ${(error as Error).message.trim()}`)
 }
 
 function createLabel(repoFlag: string, name: string, description: string, color: string): void {
@@ -129,7 +133,11 @@ function createLabel(repoFlag: string, name: string, description: string, color:
 
 /** GitHub label descriptions cap at 100 chars. */
 function ensureLabelExists(repo: { owner: string; repo: string }): void {
-  ensureLabelExistsShared(`${repo.owner}/${repo.repo}`, LABEL, LABEL_DESCRIPTION, { listLabelNames, createLabel })
+  ensureLabelExistsShared(`${repo.owner}/${repo.repo}`, LABEL, LABEL_DESCRIPTION, {
+    gh: readDeadBranchLabel,
+    createLabel,
+    onReadFailure: reportUnreadLabel
+  })
 }
 
 function commentIdFromUrl(url: string): string | null {

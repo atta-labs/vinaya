@@ -1,0 +1,9 @@
+import { statisticsPeriodDays, type StatisticsFilters } from './filters'
+
+const DAY_MS = 86_400_000
+
+/** When the chosen period starts, counted back from `nowMs`; `null` reaches every run. */
+export function statisticsWindowStart(filters: StatisticsFilters, nowMs: number): number | null {
+  const days = statisticsPeriodDays(filters.period)
+  return days === null ? null : nowMs - days * DAY_MS
+}

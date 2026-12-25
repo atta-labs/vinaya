@@ -82,7 +82,7 @@ A unit of work is the task a run names.
 
 | Key | Effect |
 | --- | --- |
-| `logs.otlp`, `logs.readHeaders` | The Log server to read, and its read credential (`${VAR}` filled from the environment). The config check also needs `logs.url`; see [Run Vinaya Brain](/docs/features/brain/run#configuration) |
+| `logs.otlp`, `logs.readHeaders` | The Log server to read, and its read credential (`${VAR}` filled from the environment). `logs.readHeaders` requires `logs.otlp` or `logs.url` |
 | `logs.folder` | The local copy to read |
 | `runtimeDir` | Parent of the `statistics` folder |
 

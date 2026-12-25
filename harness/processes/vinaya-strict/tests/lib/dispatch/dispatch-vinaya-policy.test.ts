@@ -251,7 +251,7 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
     {
       agent: 'claude',
       model: 'opus',
-      argv: ['-p', '--verbose', '--output-format', 'stream-json', '--model', 'opus']
+      argv: ['-p', '--verbose', '--output-format', 'stream-json', '--setting-sources', '', '--model', 'opus']
     },
     {
       agent: 'codex',
@@ -332,7 +332,9 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
       '-p',
       '--verbose',
       '--output-format',
-      'stream-json'
+      'stream-json',
+      '--setting-sources',
+      ''
     ])
   })
 
@@ -547,6 +549,29 @@ function makeGitCheckout(opts: { checkoutBranch: string; defaultBranch?: string;
 }
 
 describe('dispatchRole — O1 (#543): background-execution deny rule', () => {
+  it('turns off notes, instruction files and account connectors on the launched process itself', () => {
+    const home = tempDir('vinaya-dispatch-home-')
+    const cwd = tempDir('vinaya-dispatch-cwd-')
+    const binDir = tempDir('vinaya-dispatch-bin-')
+    const envOut = join(cwd, 'env.out')
+    writeFakeBinary(binDir, 'claude', `#!/bin/sh\nenv > "${envOut}"\ncat > /dev/null\necho '{}'\nexit 0\n`)
+    const promptFile = join(cwd, 'prompt.txt')
+    writeFileSync(promptFile, PROMPT_FILE_CONTENT)
+
+    const r = runDispatch(
+      ['developer', '--agent', 'claude', '--prompt-file', promptFile],
+      cwd,
+      home,
+      `${binDir}:${pathWithoutRealVendors()}`
+    )
+    expect(r.status).toBe(0)
+
+    const env = readFileSync(envOut, 'utf8').split('\n')
+    expect(env).toContain('CLAUDE_CODE_DISABLE_AUTO_MEMORY=1')
+    expect(env).toContain('CLAUDE_CODE_DISABLE_CLAUDE_MDS=1')
+    expect(env).toContain('ENABLE_CLAUDEAI_MCP_SERVERS=false')
+  })
+
   it('wires --settings into a claude dispatch, whose hook denies a Bash call with run_in_background:true and is silent otherwise', () => {
     const home = tempDir('vinaya-dispatch-home-')
     const cwd = tempDir('vinaya-dispatch-cwd-')
@@ -582,6 +607,9 @@ describe('dispatchRole — O1 (#543): background-execution deny rule', () => {
     // Dispatch's own execution posture rides on the settings file
     // itself — no operator export required.
     expect(settings.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe('1')
+    // Saved memory notes and instruction files are off on the older dispatch too.
+    expect(settings.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe('1')
+    expect(settings.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1')
     expect(Number(settings.env.BASH_MAX_TIMEOUT_MS)).toBeGreaterThan(600000)
     // O6 (issue-706): the default equals the maximum, from the SAME written
     // value, so a command naming no timeout of its own (a `git push` behind

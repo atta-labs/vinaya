@@ -11,11 +11,12 @@
  * differs; `bun scripts/package-compat/facts.ts --write` records an intended one.
  */
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
+import ts from 'typescript'
 import { parse } from 'yaml'
 import { fixtureDir } from '../../harness/kernel/conformance/unit/test-temp-fixture.ts'
 import {
@@ -170,6 +171,218 @@ describe('every published package matches the snapshot from a scratch install ou
         [pkg.name]: packagesBefore[pkg.name] ?? {}
       })
   })
+})
+
+// ── A customer's repository, on Node alone ──────────────────────────────────
+
+/** What a program prints when it dies of an error in its own code: Node's uncaught-error footer, or its own message. */
+const OWN_ERROR =
+  /^Node\.js v\d+|ERR_INVALID_ARG|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|Cannot find (module|package)|argument must be of type|\bis not defined\b/m
+
+const ISSUE = JSON.stringify({
+  body: '## Surface\n\nin: src\nout: vendor\n',
+  title: 'A task',
+  state: 'OPEN',
+  labels: []
+})
+
+describe('the packed install is used from a repository without Vinaya source, on Node with no Bun on the PATH', () => {
+  let env: Record<string, string> = {}
+  let inside = ''
+  let excluded = ''
+  let installed = ''
+
+  /** A repository on a single Issue task's branch, one commit past the default branch, changing `file`. */
+  const customerRepo = (file: string): string => {
+    const root = realpathSync(fixtureDir('package-compat-customer-'))
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, env, stdio: 'pipe' })
+    const commit = (path: string, message: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true })
+      writeFileSync(join(root, path), 'export {}\n')
+      git('add', '-A')
+      git('commit', '-q', '-m', message)
+    }
+    git('init', '-q', '-b', 'main')
+    git('remote', 'add', 'origin', 'https://github.com/acme/shop.git')
+    commit('src/index.js', 'Chore: start the shop')
+    git('update-ref', 'refs/remotes/origin/main', 'main')
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    git('switch', '-q', '-c', 'task/issue-7')
+    commit(file, 'Feat: a change')
+    return root
+  }
+
+  type Started = { status: number | null; stdout: string; stderr: string; failedToStart: boolean }
+
+  /** Runs a program with its input closed; the time bound kills its whole process group. */
+  const start = (program: string, args: string[], cwd: string, timeout = 60_000) =>
+    new Promise<Started>((resolve) => {
+      const child = spawn(program, args, { cwd, env, detached: true })
+      let stdout = ''
+      let stderr = ''
+      let stopped = false
+      const timer = setTimeout(() => {
+        stopped = true
+        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
+      }, timeout)
+      child.stdin.on('error', () => {})
+      child.stdin.end()
+      child.stdout.setEncoding('utf8').on('data', (text: string) => {
+        stdout += text
+      })
+      child.stderr.setEncoding('utf8').on('data', (text: string) => {
+        stderr += text
+      })
+      const done = (status: number | null, spawnError?: Error) => {
+        clearTimeout(timer)
+        // 126 and 127 are the shell's and `env`'s "cannot run this" statuses.
+        const failedToStart = !stopped && (spawnError !== undefined || status === 126 || status === 127)
+        resolve({ status, stdout, stderr: spawnError ? String(spawnError) : stderr, failedToStart })
+      }
+      child.on('error', (error) => done(null, error))
+      child.on('close', (status) => done(status))
+    })
+
+  /** Starts several programs at a time and returns, in order, each one that never started or died of its own error. */
+  const died = async (starts: Array<{ name: string; start: () => Promise<Started> }>): Promise<string[]> => {
+    const found: string[] = []
+    let next = 0
+    const worker = async () => {
+      while (next < starts.length) {
+        const index = next++
+        const program = starts[index] as (typeof starts)[number]
+        const { stdout, stderr, failedToStart } = await program.start()
+        if (failedToStart || OWN_ERROR.test(`${stdout}\n${stderr}`))
+          found[index] = `${program.name}: ${stderr.slice(-600)}`
+      }
+    }
+    await Promise.all(Array.from({ length: 8 }, worker))
+    return found.filter(Boolean)
+  }
+
+  type Outcome = { name: string; status: string; errors: Array<{ message: string }> }
+  const check = async (cwd: string, ...args: string[]): Promise<Outcome[]> => {
+    const bin = join(run.installDir, 'node_modules/.bin/vinaya-check')
+    const result = await start(bin, [...args, '--json'], cwd, 300_000)
+    const json = result.stdout.slice(result.stdout.indexOf('{'))
+    expect({ stderr: result.stderr.slice(-2000), json: json.startsWith('{') }).toMatchObject({ json: true })
+    return (JSON.parse(json) as { data: { checks: Outcome[] } }).data.checks
+  }
+
+  beforeAll(() => {
+    installed = join(run.installDir, 'node_modules/@attalabs/vinaya')
+    const tools = realpathSync(fixtureDir('package-compat-tools-'))
+    const node = execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim()
+    symlinkSync(node, join(tools, 'node'))
+    writeFileSync(
+      join(tools, 'gh'),
+      `#!/bin/sh\nif [ "$1 $2" = "issue view" ]; then\n  printf '%s' '${ISSUE}'\n  exit 0\nfi\ncase "$1 $2" in\n  "api "*|"pr list"|"issue list") echo "[]"; exit 0 ;;\nesac\necho "stand-in gh: not handled: $*" >&2\nexit 1\n`
+    )
+    chmodSync(join(tools, 'gh'), 0o755)
+    env = {
+      PATH: `${tools}:/usr/bin:/bin`,
+      HOME: realpathSync(fixtureDir('package-compat-home-')),
+      TMPDIR: tmpdir()
+    }
+    inside = customerRepo('src/cart.js')
+    excluded = customerRepo('vendor/lib.js')
+  }, 120_000)
+
+  test('no bun is found on that PATH', () => {
+    expect(spawnSync('/bin/sh', ['-c', 'command -v bun'], { env }).status).not.toBe(0)
+  })
+
+  test('the Surface check passes a branch inside the Surface and refuses an excluded path by name', async () => {
+    expect(await check(inside, 'surface-scope')).toMatchObject([{ name: 'surface-scope', status: 'pass' }])
+    const [refused] = await check(excluded, 'surface-scope')
+    expect(refused).toMatchObject({ name: 'surface-scope', status: 'fail' })
+    expect(refused?.errors.map((e) => e.message).join('\n')).toContain('`vendor/lib.js`')
+  }, 120_000)
+
+  test('the whole registered check set reports no check as crashed', async () => {
+    const outcomes = await check(inside, '--all')
+    expect(outcomes.map((o) => o.name)).toContain('surface-scope')
+    const crashed = outcomes.filter((o) => o.status === 'error' || o.errors.some((e) => OWN_ERROR.test(e.message)))
+    expect(crashed.map((o) => `${o.name}: ${o.errors.map((e) => e.message).join(' | ')}`)).toEqual([])
+  }, 360_000)
+
+  test('a batch of the installed command line answers on its own: no open tasks to run, and no record to show', async () => {
+    const bin = join(run.installDir, 'node_modules/.bin/vinaya')
+    const repo = customerRepo('src/cart.js')
+    const started = await start(bin, ['batch', 'run', 'nothing-here', '--agent', 'claude'], repo)
+    expect({ status: started.status, stderr: started.stderr.slice(-2000) }).toMatchObject({ status: 1 })
+    expect(started.stderr).toContain('tranche nothing-here has no open task Issues')
+    const shown = await start(bin, ['batch', 'status', 'nothing-here'], repo)
+    expect({ status: shown.status, stderr: shown.stderr.slice(-2000) }).toMatchObject({ status: 1 })
+    expect(shown.stderr).toContain('No batch record for tranche nothing-here on this host.')
+  }, 150_000)
+
+  test('no built program that Node runs reads a module location value only Bun has', () => {
+    const dist = join(installed, 'dist')
+    // The Engine runner is the one program that runs on Bun.
+    const files = (readdirSync(dist, { recursive: true }) as string[]).filter(
+      (file) => file.endsWith('.js') && file !== join('programs', 'run-engine.js')
+    )
+    expect(files).toContain('index.js')
+    const reading: string[] = []
+    for (const file of files) {
+      const source = ts.createSourceFile(file, readFileSync(join(dist, file), 'utf8'), ts.ScriptTarget.Latest, true)
+      const read = (name: ts.Node | undefined) => {
+        if (
+          name &&
+          (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) &&
+          ['dir', 'path', 'file'].includes(name.text)
+        )
+          reading.push(`dist/${file}: import.meta.${name.text}`)
+      }
+      // The three ways to read a property: by dot, by bracket and by destructuring.
+      const visit = (node: ts.Node) => {
+        if (ts.isPropertyAccessExpression(node) && ts.isMetaProperty(node.expression)) read(node.name)
+        if (ts.isElementAccessExpression(node) && ts.isMetaProperty(node.expression)) read(node.argumentExpression)
+        if (
+          ts.isVariableDeclaration(node) &&
+          node.initializer &&
+          ts.isMetaProperty(node.initializer) &&
+          ts.isObjectBindingPattern(node.name)
+        )
+          for (const element of node.name.elements) read(element.propertyName ?? element.name)
+        ts.forEachChild(node, visit)
+      }
+      visit(source)
+    }
+    expect(reading).toEqual([])
+  }, 120_000)
+
+  test('no shipped check program dies of an error in its own code', async () => {
+    const binDir = join(installed, 'dist/checks/bin')
+    const programs = readdirSync(binDir).filter((file) => file.endsWith('.js'))
+    expect(programs).toContain('check-surface-scope.js')
+    const starts = programs.map((file) => {
+      const path = join(binDir, file)
+      // These two sweep a whole repository when started, so they are only imported.
+      const importOnly = file === 'verify-docs.js' || file === 'verify-coherence.js'
+      const args = importOnly ? ['--input-type=module', '-e', `await import(${JSON.stringify(path)})`] : [path]
+      return { name: file, start: () => start('node', args, inside) }
+    })
+    expect(await died(starts)).toEqual([])
+  }, 600_000)
+
+  test('no installed command but the Engine runner dies of an error in its own code', async () => {
+    const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')) as {
+      bin: Record<string, string>
+    }
+    // The Engine runner is the one command that runs on Bun.
+    const commands = Object.keys(manifest.bin).filter((name) => name !== 'vinaya-run-engine')
+    expect(commands).toContain('vinaya')
+    // Some commands ignore the help option and do their work, so they get a repository of their own and a time bound.
+    const repo = customerRepo('src/cart.js')
+    const starts = commands.map((name) => ({
+      name,
+      start: () => start(join(run.installDir, 'node_modules/.bin', name), ['--help'], repo, 20_000)
+    }))
+    expect(await died(starts)).toEqual([])
+  }, 900_000)
 })
 
 // ── The comparison ──────────────────────────────────────────────────────────

@@ -56,6 +56,7 @@ import { type ConfinementRequest, resolveBunInstallCacheDir } from '@harness/ker
 import { resolveGitCommonDir } from '@harness/kernel/connectors/git/git-dirs.js'
 import { sourceManifestPath, sourceReceiptsPath, sourceStoreDir } from '@harness/kernel/source-manifest.js'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables.js'
+import { makeTrialFolder, startTrial, type TrialLaunch } from '@harness/kernel/isolation/trial.js'
 import { createRoleLaunchers, sandboxProbePlanFor } from '@harness/workflow/executing/actions.js'
 import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
 import { isSuiteInput, REPO_ROOT } from './command-sources.js'
@@ -585,5 +586,97 @@ export function openEngineSandboxSession(agent: Agent, role = 'developer'): Sand
         { ...plan.env, TMPDIR: scratchDir, ...env },
         `engine-codex[${role}]: ${command}`
       )
+  }
+}
+
+export type TrialSandboxSession = SandboxSession & {
+  /** A file of a full copy of the Engine's source, where a continued run keeps one: in the task's control folder. */
+  readonly engineSourceFile: string
+}
+
+/**
+ * A Developer's shell on a clone of its own, inside the sandbox block the Engine generates for it: with the
+ * settings of an evaluation trial, or with a normal run's. The platform is the caller's to say.
+ */
+export function openTrialSandboxSession(options: { platform: string; trial: boolean }): TrialSandboxSession {
+  // Short, as the Claude scratch directory is: the sandbox's proxy socket lives under it.
+  const root = realpathSync(mkdtempSync(join(claudeScratchRoot(), 'vt-')))
+  const worktreeDir = join(root, 'clone')
+  git(['clone', '--quiet', '--depth', '1', `file://${REPO_ROOT}`, worktreeDir])
+  const runDir = join(root, 'engine-runs', '1')
+  const sourceCopy = join(runDir, 'control', 'engine-source-probe')
+  mkdirSync(sourceCopy, { recursive: true })
+  const engineSourceFile = join(sourceCopy, 'a.ts')
+  writeFileSync(engineSourceFile, 'export {}\n')
+  const variables = grantVariables(worktreeDir, runDir, worktreeDir)
+  const scratch = variables.SCRATCH as string
+  let trial: TrialLaunch | undefined
+  if (options.trial) {
+    const start = startTrial({ agent: 'claude', platform: options.platform, path: process.env.PATH ?? '' })
+    trial = {
+      ...start,
+      folder: makeTrialFolder({
+        folder: join(runDir, 'trial'),
+        repository: 'owner/trial',
+        issue: { number: 1, title: 'A trial task', body: 'The frozen text.' },
+        programs: start.programs,
+        scratch
+      }),
+      scratchRoot: join(runDir, 'trial-scratch')
+    }
+  }
+  const generatedRoot = join(runDir, 'generated')
+  const launchers = createRoleLaunchers({
+    vendor: 'claude-code',
+    generatedRoot,
+    variables,
+    ...(trial === undefined ? {} : { trial })
+  })
+  const roleDir = join(generatedRoot, 'developer')
+  const generated = JSON.parse(readFileSync(join(roleDir, 'role-settings.json'), 'utf8')) as {
+    sandbox: {
+      network: { allowedDomains: string[] }
+      filesystem: { denyRead: string[]; allowRead?: string[]; allowWrite: string[] }
+    }
+  }
+  const settingsPath = join(runDir, 'srt-settings.json')
+  writeFileSync(
+    settingsPath,
+    JSON.stringify({
+      network: { allowedDomains: generated.sandbox.network.allowedDomains, deniedDomains: [] },
+      filesystem: {
+        denyRead: [...new Set(generated.sandbox.filesystem.denyRead)],
+        allowRead: generated.sandbox.filesystem.allowRead ?? [],
+        allowWrite: generated.sandbox.filesystem.allowWrite,
+        denyWrite: []
+      }
+    })
+  )
+  const plan = sandboxProbePlanFor('claude-code', launchers.developer!, roleDir, worktreeDir, stripVinayaEnv())
+  // Claude sources `CLAUDE_ENV_FILE` before each shell command; the raw runtime does not.
+  const asAgentShell = (command: string): string => {
+    const { BUN_INSTALL_CACHE_DIR: cache, CLAUDE_ENV_FILE: envFile } = plan.env
+    return [
+      ...(cache === undefined ? [] : [`export BUN_INSTALL_CACHE_DIR=${JSON.stringify(cache)}`]),
+      ...(envFile === undefined ? [] : [`. ${JSON.stringify(envFile)}`]),
+      command
+    ].join('\n')
+  }
+  return {
+    agent: 'claude',
+    worktreeDir,
+    engineSourceFile,
+    sourceStore: sourceCopy,
+    runOutside: (command, env) => runOutsideSandbox(worktreeDir, command, env),
+    run: (command, env) =>
+      runIn(
+        [process.execPath, 'x', SANDBOX_RUNTIME_PACKAGE, '--settings', settingsPath, '-c', asAgentShell(command)],
+        worktreeDir,
+        // The runtime is fetched by this same process tree, from the host's own package cache; `asAgentShell`
+        // gives the command inside its own again.
+        { TMPDIR: scratch, ...plan.env, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR, ...env },
+        `${options.trial ? 'trial' : 'normal'}: ${command}`
+      ),
+    dispose: () => rmSync(root, { recursive: true, force: true })
   }
 }

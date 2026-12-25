@@ -25,6 +25,9 @@ import {
 } from '../tools/plan-review/record'
 import { PLAN_REVIEW_QUESTION_VERSION } from '../tools/plan-review/result'
 import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
+import { TRIAL_SETTING_ENV, TRIAL_SETTING_VALUE } from '@harness/kernel/isolation/trial'
+import { SANDBOX_RUNTIME_PACKAGE as CONFORMANCE_SANDBOX_PACKAGE } from '../integration/isolation/sandbox-conformance/sandbox-launch'
+import { STEP_ONE_ADAPTERS } from './step-one'
 import { appendLoopLogLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import type { Stage } from '@harness/workflow/tools/follow-view.js'
 import { createStageNarrator } from '../bin/run-engine'
@@ -59,6 +62,9 @@ import {
   loadSandboxCases,
   productionWholeLoopPorts,
   runStartSteps,
+  CLOSED_ROLES,
+  SANDBOX_RUNTIME_PACKAGE,
+  sandboxProgramArgv,
   runWholeLoopStartOnly,
   runWholeLoopTrial,
   spawnStartSteps,
@@ -73,6 +79,7 @@ import {
   type TaskRunHandle,
   type TaskRunRequest,
   targetSandbox,
+  taskRunEnvironment,
   WHOLE_LOOP_ADAPTERS,
   WHOLE_LOOP_BACKENDS,
   WHOLE_LOOP_GRADER_IDS,
@@ -479,9 +486,7 @@ describe('a whole-loop trial, end to end against a fake forge, repository and ta
   it('covers each backend with each flow it accepts, and each adapter', () =>
     expect(COMBINATIONS.map((c) => `${c.backend}/${c.flow}/${c.adapter}`)).toEqual([
       'engine/v1/claude-code',
-      'engine/v1/codex',
-      'engine/v2/claude-code',
-      'engine/v2/codex'
+      'engine/v2/claude-code'
     ]))
 
   for (const { backend, flow, adapter } of COMBINATIONS) {
@@ -1482,7 +1487,7 @@ function startRepository(): { bare: string; base: string } {
     })}\n`,
     'apps/cli/src/lib/existing.ts': 'export const one = 1\n',
     '.githooks/pre-commit':
-      '#!/bin/sh\ntest -f apps/cli/dist/index.js || { echo "the command line is not built" >&2; exit 1; }\necho pass >> "$HOOK_LOG"\n'
+      '#!/bin/sh\ntest -f apps/cli/dist/index.js || { echo "the command line is not built" >&2; exit 1; }\necho pass >> "$(git rev-parse --git-common-dir)/hook.log"\n'
   }
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(source, path)), { recursive: true })
@@ -1497,10 +1502,35 @@ function startRepository(): { bare: string; base: string } {
   return { bare, base }
 }
 
-/** The child of the local test: the product's own steps, with the two network steps replaced. */
-function startChildScript(skipped: string | null): string {
+/**
+ * How the local test's stand-in for the sandbox program behaves. The test may itself run inside a sandbox, so the
+ * program is replaced: it refuses the two probes and runs everything else in a plain shell.
+ */
+type SandboxStandIn =
+  | 'closed'
+  | 'lets-a-read-through'
+  | 'lets-a-request-through'
+  | 'fails-after-connecting'
+  | 'no-network'
+  | 'cannot-start'
+  | 'hook-open'
+
+interface LocalStart {
+  skipped: StartStepName | null
+  standIn: SandboxStandIn
+  /** The file standing for the real repository, and the folder holding it that a trial refuses. */
+  realFile: string
+  /** Where the stand-in writes each command it was asked to run. */
+  calls: string
+}
+
+/** The child of the local test: the product's own steps, with the network steps and the sandbox program replaced. */
+function startChildScript({ skipped, standIn, realFile, calls }: LocalStart): string {
   return `
 import { spawnSync } from 'node:child_process'
+import { appendFileSync, readFileSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
+import { resolveTrialPrograms } from ${JSON.stringify(Bun.resolveSync('@harness/kernel/isolation/trial', import.meta.dir))}
 import { installProcess } from ${JSON.stringify(Bun.resolveSync('@harness/kernel/dev-process-socket/contract/install-process', import.meta.dir))}
 import { vinayaProcessIntegration } from ${JSON.stringify(join(import.meta.dir, '../integration/process/process-integration'))}
 import { runStartChild, startSteps } from ${JSON.stringify(join(import.meta.dir, 'whole-loop'))}
@@ -1518,14 +1548,53 @@ const network = {
   },
   push: ({ branch, commit }) => run(['push', '--quiet', '--no-verify', 'origin', commit + ':refs/heads/' + branch]),
   openPullRequest: () => 'a pull request',
-  ciConclusion: () => 'green'
+  ciConclusion: () => 'green',
+  closing: {
+    trialStart: () => {
+      const roots = [${JSON.stringify(dirname(realFile))}]
+      const deniedRoots = { shell: roots, fileTools: ${standIn === 'hook-open' ? '[]' : 'roots'} }
+      return { deniedRoots, programs: resolveTrialPrograms(process.env.PATH), path: process.env.PATH }
+    },
+    realFile: ${JSON.stringify(realFile)},
+    unsandboxed: () => ({ status: ${standIn === 'no-network' ? 6 : 0}, output: '' }),
+    sandboxed: ({ settingsPath, command, cwd, env }) => {
+      const role = basename(dirname(settingsPath))
+      const settings = JSON.parse(readFileSync(settingsPath, 'utf8'))
+      appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ role, command, settings }) + '\\n')
+      const standIn = ${JSON.stringify(standIn)}
+      if (standIn === 'cannot-start') return { status: null, output: 'the sandbox program did not start' }
+      if (command.includes(${JSON.stringify(realFile)})) {
+        return { status: standIn === 'lets-a-read-through' ? 0 : 1, output: '' }
+      }
+      if (command.includes('https://github.com')) {
+        const status = { 'lets-a-request-through': 0, 'fails-after-connecting': 60 }[standIn]
+        return { status: status === undefined ? 56 : status, output: '' }
+      }
+      const inherited = Object.entries(env).filter(([name]) => !name.startsWith('VINAYA_'))
+      const ran = spawnSync('bash', ['-c', command], {
+        cwd,
+        env: Object.fromEntries(inherited),
+        encoding: 'utf8',
+        timeout: 60_000,
+        killSignal: 'SIGKILL'
+      })
+      return { status: ran.status, output: ran.stdout + ran.stderr }
+    }
+  }
 }
 await runStartChild(process.argv[2], startSteps(network).filter((step) => step.name !== ${JSON.stringify(skipped)}))
 process.exit(0)
 `
 }
 
-async function localStartRun(skipped: StartStepName | null) {
+/** One command the stand-in was asked to run, with the settings file it was given. */
+interface SandboxCall {
+  role: string
+  command: string
+  settings: { network: { allowedDomains: string[] }; filesystem: { denyRead: string[] } }
+}
+
+async function localStartRun(skipped: StartStepName | null, standIn: SandboxStandIn = 'closed') {
   const { bare, base } = startRepository()
   const forge = new FakeForge(bare)
   const { deps, started } = harness()
@@ -1542,11 +1611,15 @@ async function localStartRun(skipped: StartStepName | null) {
   } as NeutralCase
   const root = fixtureDir('whole-loop-start-child')
   const statePath = join(root, 'state.json')
-  const hookLog = join(root, 'hook.log')
+  let hookLines: string[] = []
+  const real = realpathSync(fixtureDir('whole-loop-real'))
+  const realFile = join(real, 'package.json')
+  writeFileSync(realFile, '{}\n')
+  const callsPath = join(root, 'sandbox-calls.jsonl')
   writeFileSync(join(root, 'gh.mjs'), GH_STAND_IN)
   writeFileSync(join(root, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${join(root, 'gh.mjs')}" "$@"\n`)
   chmodSync(join(root, 'gh'), 0o755)
-  writeFileSync(join(root, 'child.ts'), startChildScript(skipped))
+  writeFileSync(join(root, 'child.ts'), startChildScript({ skipped, standIn, realFile, calls: callsPath }))
   const seen: { worktreeBranch?: string; built?: boolean; parent?: string; main?: string; comments?: string[] } = {}
   Object.assign(deps, { forge, remoteUrl: () => bare, loadCases: async () => [c] })
   deps.runStartSteps = async (request) => {
@@ -1569,12 +1642,7 @@ async function localStartRun(skipped: StartStepName | null) {
           PATH: `${root}:${process.env.PATH}`,
           HOME: root,
           GH_STAND_IN_STATE: statePath,
-          GITHUB_REPOSITORY: SANDBOX,
-          HOOK_LOG: hookLog,
-          GIT_AUTHOR_NAME: 'Trial',
-          GIT_AUTHOR_EMAIL: 'trial@example.com',
-          GIT_COMMITTER_NAME: 'Trial',
-          GIT_COMMITTER_EMAIL: 'trial@example.com'
+          GITHUB_REPOSITORY: SANDBOX
         }
       },
       (file) => [join(root, 'child.ts'), file]
@@ -1587,11 +1655,18 @@ async function localStartRun(skipped: StartStepName | null) {
       seen.parent = sh(worktree, ['rev-parse', 'HEAD^'])
     }
     seen.main = sh(bare, ['rev-parse', 'refs/heads/main'])
+    const hookLog = join(request.cwd, '.git', 'hook.log')
+    if (existsSync(hookLog)) hookLines = readFileSync(hookLog, 'utf8').trim().split('\n')
     return reports
   }
   const outcome = await runWholeLoopStartOnly(options({ caseId: c.id, flow: 'v2', resultPath: undefined }), deps)
-  const hookLines = existsSync(hookLog) ? readFileSync(hookLog, 'utf8').trim().split('\n') : []
-  return { outcome, seen, hookLines, started }
+  const calls = existsSync(callsPath)
+    ? readFileSync(callsPath, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as SandboxCall)
+    : []
+  return { outcome, seen, hookLines, started, calls, realFile }
 }
 
 /** The product's step list with every local step replaced, the two network steps kept over a fake network. */
@@ -1625,6 +1700,14 @@ function fakeStartRun(failing: StartStepName | null, conclusion: 'green' | 'red'
       calls.push('check')
       fail('check')
       return conclusion
+    },
+    closing: {
+      trialStart: () => {
+        throw new Error('the closing step is replaced here')
+      },
+      realFile: '',
+      sandboxed: () => ({ status: null, output: 'the closing step is replaced here' }),
+      unsandboxed: () => ({ status: null, output: 'the closing step is replaced here' })
     }
   }
   const steps: StartStep[] = startSteps(network).map((step) =>
@@ -2493,5 +2576,157 @@ describe('the trial folder', () => {
     } finally {
       chmodSync(workRoot, 0o700)
     }
+  })
+})
+
+// ── Agents closed off ───────────────────────────────────────────────────────
+
+describe("a trial's agents run closed off", () => {
+  it("a trial's agents run closed off: the run is asked for it and the result says so", async () => {
+    const { deps, started } = harness()
+    const outcome = await runWholeLoopTrial(options(), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(started.map((run) => run.env[TRIAL_SETTING_ENV])).toEqual([TRIAL_SETTING_VALUE])
+    expect(outcome.result.agentsClosedOff).toBe(true)
+  })
+
+  it("a trial's agents run closed off: a start-only run is asked for it too", async () => {
+    const { deps } = fakeStartRun(null)
+    const run = deps.runStartSteps
+    const asked: (string | undefined)[] = []
+    deps.runStartSteps = (request) => {
+      asked.push(request.env[TRIAL_SETTING_ENV])
+      return run(request)
+    }
+    expect(await runWholeLoopStartOnly(startOptions(), deps)).toMatchObject({ ok: true, passed: true })
+    expect(asked).toEqual([TRIAL_SETTING_VALUE])
+  })
+
+  it("a trial's agents run closed off: neither the environment nor an option takes it away", async () => {
+    for (const value of ['0', '', undefined]) {
+      const env = taskRunEnvironment({ [TRIAL_SETTING_ENV]: value }, SANDBOX, '/runtime')
+      expect(env[TRIAL_SETTING_ENV]).toBe(TRIAL_SETTING_VALUE)
+    }
+    const { deps, started } = harness()
+    const argv = [
+      ...['--case', developmentCase.id, '--split', 'development', '--backend', 'engine', '--flow', 'v1'],
+      ...['--adapter', 'claude-code', '--attempt', '1', '--sandbox', SANDBOX],
+      ...['--result', join(fixtureDir('whole-loop-result'), 'result.json'), '--open', '--no-trial']
+    ]
+    await wholeLoopCommand(argv, deps)
+    expect(started.map((run) => run.env[TRIAL_SETTING_ENV])).toEqual([TRIAL_SETTING_VALUE])
+  }, 60_000)
+})
+
+describe('a trial that cannot be closed off is refused', () => {
+  const address = 'https://example.com/guide'
+
+  /** The development case, listing a web address among its documents. */
+  async function withWebDocument(): Promise<NeutralCase> {
+    const listed = (await loadSandboxCases('development', undefined, SANDBOX)).flatMap((c) => c.deliveredDocuments)[0]
+    if (listed === undefined) throw new Error('no development case with a document')
+    return { ...developmentCase, deliveredDocuments: [{ ...listed, id: address }] }
+  }
+
+  it('a trial that cannot be closed off is refused: Codex, with no write, in both modes', async () => {
+    for (const start of [runWholeLoopTrial, runWholeLoopStartOnly]) {
+      const { forge, deps, started } = harness()
+      const given = options({
+        adapter: 'codex',
+        flow: 'v2',
+        ...(start === runWholeLoopStartOnly ? { resultPath: undefined } : {})
+      })
+      expect(await start(given, deps)).toMatchObject({ ok: false, refusal: { code: 'adapter_cannot_close' } })
+      expect(forge.writes).toEqual([])
+      expect(started).toEqual([])
+    }
+    expect(WHOLE_LOOP_ADAPTERS).toEqual(['claude-code'])
+    expect([...STEP_ONE_ADAPTERS]).toEqual(['claude-code', 'codex'])
+  })
+
+  it('a trial that cannot be closed off is refused: a case listing a web address, with no write', async () => {
+    const c = await withWebDocument()
+    const { forge, deps, started } = harness({ loadCases: async () => [c] })
+    const outcome = await runWholeLoopTrial(options(), deps)
+    expect(outcome).toMatchObject({
+      ok: false,
+      refusal: { code: 'web_document', detail: expect.stringContaining(address) }
+    })
+    expect(forge.writes).toEqual([])
+    expect(started).toEqual([])
+  })
+
+  it('a trial that cannot be closed off is refused: a held-out case shows its id and the code alone', async () => {
+    const c = await withWebDocument()
+    const { forge, deps } = harness({ loadCases: async () => [c] })
+    const outcome = await runWholeLoopTrial(options({ split: 'held-out', heldOutApproval: 'approved' }), deps)
+    expect(outcome).toEqual({ ok: false, refusal: { code: 'web_document', detail: `case ${c.id}: web_document` } })
+    expect(forge.writes).toEqual([])
+  })
+})
+
+describe('the start-only mode proves the closing', () => {
+  const REAL_READ = 'a read of the real repository'
+
+  it('the start-only mode proves the closing: it probes every role and commits inside the Developer', async () => {
+    const { outcome, calls, realFile, hookLines } = await localStartRun(null)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(outcome.steps.filter((step) => !step.passed)).toEqual([])
+    for (const role of CLOSED_ROLES) {
+      const commands = calls.filter((call) => call.role === role).map((call) => call.command)
+      expect(commands.some((command) => command.includes(`cat -- '${realFile}'`))).toBe(true)
+      expect(commands.some((command) => command.includes('https://github.com'))).toBe(true)
+      for (const { settings } of calls.filter((call) => call.role === role)) {
+        expect(settings.network.allowedDomains).toEqual([])
+        expect(settings.filesystem.denyRead).toContain(dirname(realFile))
+      }
+    }
+    expect(calls.filter((call) => call.command.includes('git commit')).map((call) => call.role)).toEqual(['developer'])
+    expect(hookLines).toEqual(['pass'])
+  }, 120_000)
+
+  const failures: [string, SandboxStandIn, string][] = [
+    ['a read is let through', 'lets-a-read-through', `${REAL_READ} was not refused`],
+    ['a request is let through', 'lets-a-request-through', 'a request to github.com was not refused'],
+    ['the sandbox program cannot start', 'cannot-start', 'the proof cannot run'],
+    ['a request fails after connecting', 'fails-after-connecting', 'does not show it was refused'],
+    ['the machine has no network', 'no-network', 'fails with no sandbox too'],
+    ["the file tools' hook lets a read through", 'hook-open', "was not refused by the developer's hook"]
+  ]
+  for (const [name, standIn, message] of failures) {
+    it(`the start-only mode proves the closing: it fails when ${name}`, async () => {
+      const { outcome, calls } = await localStartRun(null, standIn)
+      if (!outcome.ok) throw new Error(outcome.refusal.detail)
+      expect(outcome.passed).toBe(false)
+      expect(outcome.steps.at(-1)).toMatchObject({
+        step: 'closed-off',
+        passed: false,
+        message: expect.stringContaining(message)
+      })
+      expect(calls.filter((call) => call.command.includes('git commit'))).toEqual([])
+    }, 120_000)
+  }
+
+  it('the start-only mode proves the closing: it fails when the commit fails', async () => {
+    const { outcome } = await localStartRun('build')
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    expect(outcome.passed).toBe(false)
+    expect(outcome.steps.at(-1)).toMatchObject({
+      step: 'commit',
+      passed: false,
+      message: expect.stringContaining("the commit inside the Developer's sandbox failed")
+    })
+  }, 120_000)
+
+  it('the start-only mode proves the closing: with the sandbox program the conformance suite pins', () => {
+    expect(SANDBOX_RUNTIME_PACKAGE).toBe(CONFORMANCE_SANDBOX_PACKAGE)
+    expect(sandboxProgramArgv('/s.json', 'true')).toEqual([
+      'x',
+      CONFORMANCE_SANDBOX_PACKAGE,
+      '--settings',
+      '/s.json',
+      '-c',
+      'true'
+    ])
   })
 })

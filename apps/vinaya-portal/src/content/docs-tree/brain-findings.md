@@ -37,7 +37,7 @@ It reads your machine's copy of the Log and, when one is set, your Log server. I
 | A refused write | Pull request texts that a check refused |
 | A kind of review finding | Rounds where the same category stays open |
 | A task over its limit | Tasks with too many rounds or too many minutes |
-| A severe run | Runs with a revert or an incident. One is enough to be listed, once there are enough runs to list any finding |
+| A severe run | Runs with a revert, an incident or a blocking finding from the security reviewer. One is enough to be listed, once there are enough runs to list any finding |
 
 Each finding shows its count, what it is out of when that is known, the runs and tasks behind it, what it cost in rounds, stops and minutes, and when it was first and last seen.
 

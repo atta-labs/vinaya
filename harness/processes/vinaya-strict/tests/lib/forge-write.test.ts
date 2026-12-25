@@ -21,6 +21,7 @@ import {
   collectTaskIssueErrors,
   type MilestoneSource,
   DEFERRED_FINDINGS_LABEL,
+  ensureTrancheLabelExistsOutcome,
   deferredFindingsMarker,
   type GhRunner,
   isPendingOnlyFailure,
@@ -1884,6 +1885,9 @@ describe('readPinnedFileImporters — path-exact, not basename-exact', () => {
 // request (never by title), idempotent on a republish (O2).
 // ---------------------------------------------------------------------------
 
+/** More labels than one list page of 200, none of them the deferred findings label. */
+const OTHER_LABELS = Array.from({ length: 250 }, (_, i) => `label-${i}`)
+
 /** A fake forge over one in-memory issue store; records every `gh` invocation so a test can assert what was and was not written. */
 function fakeForge(labelPresent = true): {
   gh: GhRunner
@@ -1897,8 +1901,17 @@ function fakeForge(labelPresent = true): {
   const bodyFileArg = (args: string[]): string => readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8')
   const gh: GhRunner = (args) => {
     calls.push(args)
-    if (args[0] === 'label' && args[1] === 'list')
-      return JSON.stringify(labelExists ? [{ name: DEFERRED_FINDINGS_LABEL }] : [])
+    // As `gh` answers: a label list holds at most its limit (30 unless asked), and the fixed label comes last.
+    if (args[0] === 'label' && args[1] === 'list') {
+      const at = args.indexOf('--limit')
+      const limit = at === -1 ? 30 : Number(args[at + 1])
+      const names = [...OTHER_LABELS, ...(labelExists ? [DEFERRED_FINDINGS_LABEL] : [])]
+      return JSON.stringify(names.slice(0, limit).map((name) => ({ name })))
+    }
+    if (args[0] === 'api' && args[1] === 'repos/{owner}/{repo}/labels/vinaya%2Fdeferred') {
+      if (!labelExists) throw new Error('gh: Not Found (HTTP 404)')
+      return JSON.stringify({ name: DEFERRED_FINDINGS_LABEL })
+    }
     if (args[0] === 'label' && args[1] === 'create') {
       labelExists = true
       return ''
@@ -2025,6 +2038,22 @@ describe('upsertDeferredFindingsIssue — one tracking Issue per pull request (#
       true
     )
     expect(forge.issues).toHaveLength(1)
+  })
+
+  it('finds the label past the 200th and creates nothing', () => {
+    const forge = fakeForge()
+    upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, forge.gh)
+    expect(forge.calls.some((a) => a[0] === 'label')).toBe(false)
+  })
+
+  it('reports a failed label read and creates nothing', () => {
+    const calls: string[][] = []
+    const gh: GhRunner = (args) => {
+      calls.push(args)
+      throw new Error('gh: Server Error (HTTP 500)')
+    }
+    expect(() => upsertDeferredFindingsIssue({ prNumber: 55, entries: [OUTSIDE] }, gh)).toThrow('HTTP 500')
+    expect(calls).toHaveLength(1)
   })
 
   it('renders `(no location)` for a finding that carried none', () => {
@@ -2657,5 +2686,82 @@ describe('the forge write path records its check runs with where write', () => {
         .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
       expect(options.filter((line) => /^ {4}where: 'write',?$/.test(line))).toHaveLength(1)
     }
+  })
+})
+
+describe('the tranche label in a repository with more than 200 labels', () => {
+  let dir: string
+  let originalPath: string | undefined
+
+  /**
+   * A `gh` that answers as the real command does: a label list holds at most
+   * its limit (30 unless asked), a label read by name is found wherever it
+   * sits, and creating a label that exists is refused. `vinaya/tranche:old`
+   * comes after the first 250 labels.
+   */
+  function serveGh(readFailure = ''): void {
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/usr/bin/env bun
+const { appendFileSync } = require('node:fs')
+const args = process.argv.slice(2)
+appendFileSync(${JSON.stringify(join(dir, 'calls'))}, JSON.stringify(args) + '\\n')
+const labels = [...Array.from({ length: 250 }, (_, i) => 'label-' + i), 'vinaya/tranche:old']
+const fail = (text) => { process.stderr.write(text + '\\n'); process.exit(1) }
+if (args[0] === 'label' && args[1] === 'list') {
+  const at = args.indexOf('--limit')
+  const limit = at === -1 ? 30 : Number(args[at + 1])
+  console.log(JSON.stringify(labels.slice(0, limit).map((name) => ({ name }))))
+} else if (args[0] === 'api') {
+  if (${JSON.stringify(readFailure)}) fail(${JSON.stringify(readFailure)})
+  const name = decodeURIComponent(args[1].split('/labels/')[1])
+  if (!labels.includes(name)) fail('gh: Not Found (HTTP 404)')
+  console.log(JSON.stringify({ name }))
+} else if (args[0] === 'label' && args[1] === 'create') {
+  if (labels.includes(args[2])) fail('label already exists')
+} else fail('unexpected call')
+`
+    )
+    execFileSync('chmod', ['+x', join(dir, 'gh')])
+  }
+
+  const creations = (): string[][] =>
+    readFileSync(join(dir, 'calls'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as string[])
+      .filter((args) => args[0] === 'label' && args[1] === 'create')
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vinaya-tranche-label-'))
+    originalPath = process.env.PATH
+    process.env.PATH = `${dir}:${process.env.PATH ?? ''}`
+  })
+
+  afterEach(() => {
+    process.env.PATH = originalPath
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('finds a label past the 200th and creates nothing', () => {
+    serveGh()
+    expect(ensureTrancheLabelExistsOutcome('old')).toEqual([])
+    expect(creations()).toEqual([])
+  })
+
+  it('creates a missing label once, with its colour and description', () => {
+    serveGh()
+    expect(ensureTrancheLabelExistsOutcome('new')).toEqual([])
+    expect(creations()).toEqual([
+      ['label', 'create', 'vinaya/tranche:new', '--color', '1D76DB', '--description', 'Tranche: new']
+    ])
+  })
+
+  it('reports a read that fails for another reason and creates nothing', () => {
+    serveGh('gh: Server Error (HTTP 500)')
+    const errors = ensureTrancheLabelExistsOutcome('new')
+    expect(errors.map((e) => e.check)).toEqual(['forge-fetch'])
+    expect(errors[0]?.message).toContain('HTTP 500')
+    expect(creations()).toEqual([])
   })
 })
