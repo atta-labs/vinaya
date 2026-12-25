@@ -549,6 +549,29 @@ function makeGitCheckout(opts: { checkoutBranch: string; defaultBranch?: string;
 }
 
 describe('dispatchRole — O1 (#543): background-execution deny rule', () => {
+  it('turns off notes, instruction files and account connectors on the launched process itself', () => {
+    const home = tempDir('vinaya-dispatch-home-')
+    const cwd = tempDir('vinaya-dispatch-cwd-')
+    const binDir = tempDir('vinaya-dispatch-bin-')
+    const envOut = join(cwd, 'env.out')
+    writeFakeBinary(binDir, 'claude', `#!/bin/sh\nenv > "${envOut}"\ncat > /dev/null\necho '{}'\nexit 0\n`)
+    const promptFile = join(cwd, 'prompt.txt')
+    writeFileSync(promptFile, PROMPT_FILE_CONTENT)
+
+    const r = runDispatch(
+      ['developer', '--agent', 'claude', '--prompt-file', promptFile],
+      cwd,
+      home,
+      `${binDir}:${pathWithoutRealVendors()}`
+    )
+    expect(r.status).toBe(0)
+
+    const env = readFileSync(envOut, 'utf8').split('\n')
+    expect(env).toContain('CLAUDE_CODE_DISABLE_AUTO_MEMORY=1')
+    expect(env).toContain('CLAUDE_CODE_DISABLE_CLAUDE_MDS=1')
+    expect(env).toContain('ENABLE_CLAUDEAI_MCP_SERVERS=false')
+  })
+
   it('wires --settings into a claude dispatch, whose hook denies a Bash call with run_in_background:true and is silent otherwise', () => {
     const home = tempDir('vinaya-dispatch-home-')
     const cwd = tempDir('vinaya-dispatch-cwd-')

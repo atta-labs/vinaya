@@ -168,12 +168,16 @@ describe('the developer before and after the capability contract', () => {
     // Intended: workspace-write no longer opens /tmp or $TMPDIR beside the named writable roots.
     const tmpClosed = 'exclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n'
     expect(codex.files['config.toml']).toContain(tmpClosed)
+    // Intended: no skill is listed, so none of the person's own reaches the role.
+    const skillsOff = '[skills]\ninclude_instructions = false\n\n'
+    expect(codex.files['config.toml']).toContain(skillsOff)
     expect(
       (codex.files['config.toml'] as string)
         .replace(credentialEnv, '')
         .replace(connectorOff, '')
         .replace('required = true\n', '')
         .replace(tmpClosed, '')
+        .replace(skillsOff, '')
     ).toBe((before.codex.files['config.toml'] as string).replace('"run_checks",', '"run_checks","repair_plan",'))
     expect(codex.files['rules/role.rules']).toBe(before.codex.files['rules/role.rules'] as string)
     // The hook's code learned flag-anywhere rules; the policy it embeds is unchanged.

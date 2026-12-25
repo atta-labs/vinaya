@@ -426,10 +426,10 @@ const LAUNCHED_SHAPES: readonly RoleContract[] = [
 ]
 
 const STORED_NORMAL_LAUNCHES: string[][] = [
-  ['developer', 'cb072cea09aa3086', '47e785a44d04ecd8'],
-  ['code-reviewer', 'ff4c7bcf5fc3e77f', 'ae191842d9cdb7f8'],
-  ['security-reviewer', 'ff4c7bcf5fc3e77f', 'ae191842d9cdb7f8'],
-  ['plan-reviewer', 'bb56dfaff9b876c8', '1bd7e6b01b5f7a13']
+  ['developer', 'cb072cea09aa3086', 'bfe058ab94c3bf53'],
+  ['code-reviewer', 'ff4c7bcf5fc3e77f', '70481646dc8ffac0'],
+  ['security-reviewer', 'ff4c7bcf5fc3e77f', '70481646dc8ffac0'],
+  ['plan-reviewer', 'bb56dfaff9b876c8', '9e42ae359068520f']
 ]
 
 /** A trial on a throwaway tree: `base` stands for the folders that hold people's files. */
@@ -499,6 +499,7 @@ describe('a launch loads nothing of the person', () => {
       const codex = generateCodexConfig(grants, paths)
       expect(codex.env.CODEX_HOME).toBe('/generated')
       expect(codex.files['config.toml']).toContain('plugins = false')
+      expect(codex.files['config.toml']).toContain('[skills]\ninclude_instructions = false\n')
     })
 })
 
