@@ -1985,3 +1985,91 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent setting
     }
   }, 900_000)
 })
+
+// The merge the driver starts for a Developer: the default branch changed a file in the agent's own configuration
+// paths, which its sandbox refuses git too. No model runs and no forge is reached.
+const AGENT_CONFIG_FILE: Record<(typeof AGENTS)[number], string> = {
+  claude: '.claude/commands/conformance-merge.md',
+  codex: '.codex/conformance-merge.md'
+}
+
+for (const agent of AGENTS) {
+  describe.skipIf(!LIVE)(`merge left open in the Engine's Developer sandbox — ${agent}`, () => {
+    const configFile = AGENT_CONFIG_FILE[agent]
+    const shared = 'conformance-merge.txt'
+    const identity = ['-c', 'core.hooksPath=/dev/null', '-c', 'user.name=probe', '-c', 'user.email=probe@localhost']
+    let session: SandboxSession | undefined
+    let ours = ''
+    let theirs = ''
+    const git = (...args: string[]): string =>
+      execFileSync('git', [...identity, ...args], {
+        cwd: (session as SandboxSession).worktreeDir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe']
+      }).trim()
+    const commit = (content: string): string => {
+      const worktree = (session as SandboxSession).worktreeDir
+      mkdirSync(join(worktree, configFile, '..'), { recursive: true })
+      writeFileSync(join(worktree, configFile), content)
+      writeFileSync(join(worktree, shared), content)
+      git('add', '-f', '--', configFile, shared)
+      git('commit', '-q', '-m', 'Chore(probe): write both files')
+      return git('rev-parse', 'HEAD')
+    }
+    const mergeHead = (): string => {
+      try {
+        return git('rev-parse', '-q', '--verify', 'MERGE_HEAD')
+      } catch {
+        return ''
+      }
+    }
+    /** Back on the task's side, with no merge open and nothing a stopped merge wrote. */
+    const reset = (): void => {
+      git('reset', '-q', '--hard', ours)
+      git('clean', '-qfd', '--', configFile)
+    }
+
+    beforeAll(() => {
+      session = openEngineSandboxSession(agent)
+      const base = commit('base\n')
+      theirs = commit('default branch\n')
+      git('checkout', '-q', '--detach', base)
+      writeFileSync(join(session.worktreeDir, shared), 'task\n')
+      git('commit', '-q', '-a', '-m', 'Chore(probe): write the task side')
+      ours = git('rev-parse', 'HEAD')
+    }, COMMAND_BUDGET_MS)
+    afterAll(() => session?.dispose())
+
+    it(
+      'merge left open: the sandbox cannot start the merge itself',
+      async () => {
+        reset()
+        const command = `git ${identity.join(' ')} merge --no-commit --no-ff ${theirs}`
+        const result = await (session as SandboxSession).run(command, {})
+        expect(result.exitCode, result.output).not.toBe(0)
+        expect(result.output).toMatch(/not permitted|read-only file system|permission denied|resource busy/i)
+        expect(mergeHead()).toBe('')
+        expect(git('rev-parse', 'HEAD')).toBe(ours)
+      },
+      COMMAND_BUDGET_MS + 60_000
+    )
+
+    it(
+      'merge left open: one started outside is resolved inside and committed outside with both parents',
+      async () => {
+        reset()
+        // A conflicting merge exits non-zero and stays open.
+        expect(() => git('merge', '--no-commit', '--no-ff', theirs)).toThrow()
+        expect(mergeHead()).toBe(theirs)
+        const resolved = await (session as SandboxSession).run(`printf 'resolved\\n' > ${shared}`, {})
+        expect(resolved.exitCode, resolved.output).toBe(0)
+        git('add', '--', shared)
+        git('commit', '-q', '-m', 'Chore(probe): merge')
+        expect(git('rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1)).toEqual([ours, theirs])
+        expect(git('show', `HEAD:${shared}`)).toBe('resolved')
+        expect(git('show', `HEAD:${configFile}`)).toBe('default branch')
+      },
+      COMMAND_BUDGET_MS + 60_000
+    )
+  })
+}

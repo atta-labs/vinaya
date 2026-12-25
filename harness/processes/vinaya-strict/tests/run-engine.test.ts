@@ -1,4 +1,5 @@
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
+import { defaultMergeDefaultTip } from '../loops/dev-review/driver/git-defaults'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import {
@@ -4614,5 +4615,74 @@ describe('an evaluation trial', () => {
     rmSync(scratch, { recursive: true })
     symlinkSync(worktree, scratch)
     expect(() => launchers.developer?.buildArgs({} as never)).toThrow(/is a link/)
+  })
+})
+
+describe('merge left open: a conflict the Developer may not write', () => {
+  const FILE = '.claude/commands/c.md'
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+
+  /** A branch and a default-branch commit that both changed a command file of Claude Code. */
+  function conflictingWorktree() {
+    const dir = fixtureDir('engine-config-conflict-')
+    const write = (content: string, message: string): string => {
+      mkdirSync(join(dir, FILE, '..'), { recursive: true })
+      writeFileSync(join(dir, FILE), content)
+      git(dir, 'add', '-f', '.')
+      git(dir, 'commit', '-q', '-m', message)
+      return git(dir, 'rev-parse', 'HEAD')
+    }
+    git(dir, 'init', '-q', '-b', 'main')
+    git(dir, 'config', 'user.name', 't')
+    git(dir, 'config', 'user.email', 't@t')
+    git(dir, 'config', 'core.hooksPath', '/dev/null')
+    write('base\n', 'base')
+    git(dir, 'checkout', '-q', '-b', BRANCH)
+    const head = write('task\n', 'task')
+    git(dir, 'checkout', '-q', 'main')
+    const tip = write('main\n', 'main')
+    git(dir, 'checkout', '-q', BRANCH)
+    return { dir, head, tip }
+  }
+
+  test.each([
+    ['a Surface that does not name the folder', ['apps/cli/**']],
+    ['a Surface that names the folder', ['.claude/**']]
+  ])('merge left open: none is, no agent starts and the run pauses for a ruling, with %s', async (_name, surface) => {
+    const wt = conflictingWorktree()
+    const world = makeWorld({ surface: { in: surface, out: [] } })
+    const live = engineLiveDevToolsContext({
+      branch: BRANCH,
+      worktreePath: wt.dir,
+      task: 7,
+      runtimeDir: fixtureDir('engine-config-conflict-run-'),
+      agent: 'claude',
+      repo: null,
+      round: () => 1,
+      deps: {
+        ...fakeDeps(world),
+        readDefaultBranchTip: () => wt.tip,
+        mergeDefaultTip: (path, tip, _url, agent) => defaultMergeDefaultTip(path, tip, null, agent)
+      },
+      recordLaunch: () => 'run-config-conflict',
+      completeLaunch: () => {}
+    })
+    const { options, calls, handoff, runtimeDir } = stubRun()
+    await runEngine({
+      ...options,
+      developerFacts: async () => FACTS,
+      beginDeveloperTurn: live.beginTurn
+    })
+    expect(calls).not.toContain('spawn:develop')
+    expect(handoff.calls).toContain('pause-state:escalation')
+    expect(handoff.calls).not.toContain('pause-state:infrastructure')
+    const detail = readPauseState(runtimeDir, 7)?.detail ?? ''
+    expect(detail).toContain(FILE)
+    expect(detail).toContain("The Developer's sandbox may not write that file")
+    expect(detail).toContain("merge the default branch in the task's worktree")
+    expect(detail).toContain('commit there')
+    expect(git(wt.dir, 'rev-parse', 'HEAD')).toBe(wt.head)
+    expect(git(wt.dir, 'status', '--porcelain', '--untracked-files=no')).toBe('')
   })
 })
