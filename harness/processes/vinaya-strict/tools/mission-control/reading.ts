@@ -23,6 +23,7 @@ import {
   CHANGE_LEAVES_AFTER_MS,
   committedTerminalEnd,
   FEED_CAP,
+  GITHUB_LIMIT_PAUSE_CAUSE,
   type FeedLine,
   type FindingCounts,
   PERSON_NEEDED_PAUSE_CODES,
@@ -44,6 +45,15 @@ import {
 } from './picture'
 
 type Fields = Record<string, unknown>
+
+/** The story's own words for a pause with that cause, from the Log's narration. */
+const GITHUB_LIMIT_LINE = narrateRecord({
+  kind: 'event',
+  name: E.pauseStarted,
+  startTime: null,
+  time: '0',
+  attributes: { [A.pauseCause]: GITHUB_LIMIT_PAUSE_CAUSE }
+})?.text
 
 const PRINCIPAL = 'the Principal'
 const LOOP = 'the loop'
@@ -75,6 +85,17 @@ function fieldsOf(value: unknown): Fields | null {
 
 type Standing = Pick<TaskPicture, 'state' | 'amber' | 'reason' | 'decision'>
 
+/** Who a pause waits on: a recorded cause the loop waits out comes before the reason code. */
+function pauseWaitsOn(code: string | null, reason: string | null, cause?: string): 'person' | 'loop' | null {
+  if (cause === GITHUB_LIMIT_PAUSE_CAUSE) return reasonWaitsOn(code, reason, cause)
+  return code !== null && PERSON_NEEDED_PAUSE_CODES.includes(code) ? 'person' : reasonWaitsOn(code, reason)
+}
+
+/** A record's pause cause when it is the known one the reading acts on; any other value is left out. */
+function knownCause(value: unknown): typeof GITHUB_LIMIT_PAUSE_CAUSE | undefined {
+  return value === GITHUB_LIMIT_PAUSE_CAUSE ? value : undefined
+}
+
 /** The one state a task is in at `now`, from its signals and its last sign. `now` `null` (no tick yet) reads as no silence at all. */
 export function standingOf(task: TaskPicture, now: number | null): Standing {
   const { pause, handoff, stop, endedReady, exit, change } = task.signals
@@ -82,10 +103,7 @@ export function standingOf(task: TaskPicture, now: number | null): Standing {
   if (change) return { state: change.state, amber: false, reason: null, decision: null }
   if (handoff) return { state: 'needs_you', amber: false, reason: reasonSentence(handoff.class), decision: null }
   if (pause) {
-    const waitsOn =
-      pause.code !== null && PERSON_NEEDED_PAUSE_CODES.includes(pause.code)
-        ? 'person'
-        : reasonWaitsOn(pause.code, pause.reason)
+    const waitsOn = pauseWaitsOn(pause.code, pause.reason, pause.cause)
     const recorded = pause.code ?? pause.reason
     if (waitsOn === 'person') {
       return { state: 'needs_you', amber: false, reason: reasonSentence(recorded), decision: null }
@@ -196,8 +214,12 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
       return standing.reason !== null && Object.values(REASON_SENTENCES).includes(standing.reason)
         ? `${capital(standing.reason)}.`
         : `Stopped: ${standing.reason ?? standing.decision}.`
-    case 'running':
-      return standing.amber ? 'No sign of life for five minutes or more.' : (latest ?? 'Running.')
+    case 'running': {
+      if (standing.amber) return 'No sign of life for five minutes or more.'
+      // The round's end can be recorded after the pause, so a run waiting out a GitHub limit keeps the pause's line.
+      const waiting = task.signals.pause?.cause === GITHUB_LIMIT_PAUSE_CAUSE
+      return (waiting ? GITHUB_LIMIT_LINE : latest) ?? 'Running.'
+    }
     case 'needs_you':
       return latest ?? 'Waiting for a person.'
     case 'stopped_itself':
@@ -919,8 +941,11 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     // Only a reason the narration's table or the loop's own person-needed codes know is kept; free text is not.
     const recorded = text(a[A.pauseWhy])
     const why = recorded !== null && knownCode(recorded) !== null ? recorded : 'paused'
+    const cause = knownCause(a[A.pauseCause])
     if (!late) {
-      signals.pause = { code: why, reason: why }
+      signals.pause = { code: why, reason: why, ...(cause === undefined ? {} : { cause }) }
+      // A decided pause records a stop for a person just before it, and the run goes on by itself.
+      if (cause === GITHUB_LIMIT_PAUSE_CAUSE && signals.stop?.condition === 'principal_stop') signals.stop = null
       markEnd()
     }
   } else if (isSpanOf(record, S.pause)) {
@@ -1073,7 +1098,12 @@ export function permittedNarratable(record: OtelRecord): NarratableRecord | null
       // A reason the narration's table does not know is not shown: the pause is told bare.
       const why = text(a[A.pauseWhy])
       const known = why !== null && (reasonWaitsOn(why) !== null || PERSON_NEEDED_PAUSE_CODES.includes(why))
-      return keep({ ...roundAttributes, ...(known ? { [A.pauseWhy]: why } : {}) })
+      const cause = knownCause(a[A.pauseCause])
+      return keep({
+        ...roundAttributes,
+        ...(known ? { [A.pauseWhy]: why } : {}),
+        ...(cause === undefined ? {} : { [A.pauseCause]: cause })
+      })
     }
     case E.stopRuleMet:
       return keep(
@@ -1115,7 +1145,7 @@ function personNeededByRecord(record: OtelRecord, narratable: NarratableRecord):
   if (isSpanOf(record, S.round)) return a[A.roundOutcome] === 'escalated'
   if (record.name === E.pauseStarted) {
     const why = text(a[A.pauseWhy])
-    return why !== null && (PERSON_NEEDED_PAUSE_CODES.includes(why) || reasonWaitsOn(why, why) === 'person')
+    return pauseWaitsOn(why, why, knownCause(a[A.pauseCause])) === 'person'
   }
   if (record.name === E.stopRuleMet) {
     const rule = text(a[A.rule])

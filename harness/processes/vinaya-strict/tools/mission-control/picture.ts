@@ -180,10 +180,13 @@ export type FeedLine = {
   lengthMs?: number | null
 }
 
+/** The one pause cause the reading acts on: a refused GitHub request limit, which the loop waits out itself. */
+export const GITHUB_LIMIT_PAUSE_CAUSE = 'forge-rate-limit'
+
 /** The facts the state rules read. Each is set and cleared by the events the README names. */
 export type TaskSignals = {
-  /** An open pause: its code and three-value reason, as recorded. */
-  pause: { code: string | null; reason: string | null } | null
+  /** An open pause: its code and three-value reason, as recorded, and its cause when it is one of the known causes. */
+  pause: { code: string | null; reason: string | null; cause?: typeof GITHUB_LIMIT_PAUSE_CAUSE } | null
   /** An open handoff to a person, by its class. */
   handoff: { class: string } | null
   /**

@@ -43,6 +43,8 @@ Every task is in exactly one state. Screens list them in this order:
 
 A pause is an event and death is silence, so a paused loop is never presumed dead. A pause the loop answers itself, such as a driver restarting on newer code, leaves the liveness rules in charge. The reasons a person must answer, and those the loop answers itself, come from the Log narration's own table, plus the person-needed set in `picture.ts` (`PERSON_NEEDED_PAUSE_CODES`): the loop's own `developer_turn_<kind>` pause codes, written when it pauses on a Developer turn result.
 
+A pause recorded with the cause `forge-rate-limit` is one the loop answers itself, whatever reason code it names: GitHub's request limit is used up, and the run goes on once GitHub resets it. Such a task stays running under the liveness rules above, its line says so, and the stop for a person that a decided pause records just before it does not hold it. The story still carries that stop's own line. A pause with no cause or another one is read by its reason code.
+
 ## Time
 
 The driver records a heartbeat at most every five minutes, and an open run's writer records a sign of life itself after two minutes with nothing written. Every record of a run, the sign of life included, moves its task's last sign; only a tick moves silence, so a record's arrival alone never turns a task amber or dead. At a tick, a running task silent for five minutes or more shows its amber warning. Silent for ten minutes or more, twice the heartbeat interval, with no exit recorded, it is presumed dead. Before the first tick there is no silence.

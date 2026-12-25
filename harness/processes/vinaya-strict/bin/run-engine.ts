@@ -57,7 +57,11 @@ import {
 } from '../tools/task-contract/forge/forge-write'
 import { readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
 import {
+  GRAPHQL_RESET_MAX_QUESTIONS,
+  GRAPHQL_RESET_QUESTION_ARGS,
+  GRAPHQL_RESET_QUESTION_TIMEOUT_MS,
   rateLimitBudget,
+  readGraphqlResetAnswer,
   readRateLimitReset,
   type RateLimitReader
 } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
@@ -5848,10 +5852,29 @@ export function childArgv(args: EngineArgs): string[] {
 
 const execFileAsync = promisify(execFile)
 
-async function readStartupRateLimitReset(signal: AbortSignal): Promise<number | null> {
-  const { stdout } = await execFileAsync('gh', ['api', 'rate_limit'], { signal, timeout: 30_000 })
-  const read = (): string => stdout
-  return readRateLimitReset('GraphQL', read) ?? readRateLimitReset('REST', read)
+/**
+ * The reset a child refused at startup waits for. The refused budget is not known here, so a GraphQL budget with no
+ * request left is looked for first, in the headers of GraphQL answers, then a spent REST budget. The signal stops
+ * either read, which then rejects. `gh` names the command run, so a test can give a stand-in.
+ */
+export async function readStartupRateLimitReset(signal: AbortSignal, gh = 'gh'): Promise<number | null> {
+  for (let asked = 0; asked < GRAPHQL_RESET_MAX_QUESTIONS; asked += 1) {
+    let response: string
+    try {
+      const options = { signal, timeout: GRAPHQL_RESET_QUESTION_TIMEOUT_MS }
+      response = (await execFileAsync(gh, [...GRAPHQL_RESET_QUESTION_ARGS], options)).stdout
+    } catch (error) {
+      if (signal.aborted) throw error
+      // A refused request makes `gh` exit with an error while the answer is still on its standard output.
+      const stdout = (error as { stdout?: unknown }).stdout
+      response = typeof stdout === 'string' ? stdout : ''
+    }
+    const answer = readGraphqlResetAnswer(response)
+    if (answer.kind === 'spent') return answer.reset
+    if (answer.kind === 'unreadable') break
+  }
+  const { stdout } = await execFileAsync(gh, ['api', 'rate_limit'], { signal, timeout: 30_000 })
+  return readRateLimitReset('REST', () => stdout)
 }
 
 /**

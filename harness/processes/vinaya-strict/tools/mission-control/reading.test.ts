@@ -1627,3 +1627,42 @@ describe('the record reading — runs of tasks that left the board', () => {
     expect(after[`trace-left-${left - 1}`]).toBe(1000 + left - 1)
   })
 })
+
+describe('the record reading — a pause for a GitHub limit', () => {
+  const WORDS = /GitHub's request limit is used up, and the run goes on by itself/
+
+  async function limitPaused(task: number, cause: 'forge-rate-limit' | 'forge-timeout', decided = false) {
+    const { runId, log } = startRun(task)
+    log.round.started({ number: 1 })
+    if (decided) log.run.stopRuleMet({ rule: 'person_stop' })
+    log.run.paused({ round: 1, why: decided ? 'developer_rate_limited' : 'infrastructure', cause })
+    if (decided) log.round.ended({ outcome: 'changes_requested' })
+    return await recordsOf(runId, T0)
+  }
+
+  it('a GitHub limit leaves the task running, not waiting for a person, and its line gives the reason', async () => {
+    for (const [number, decided] of [
+      [501, false],
+      [502, true]
+    ] as const) {
+      const events = await limitPaused(number, 'forge-rate-limit', decided)
+      const task = only(tick(reduceAllRecords(emptyPicture(), events), T0 + MIN).picture)
+      expect(task).toMatchObject({ state: 'running', whoActs: 'the loop', attentionSince: null })
+      expect(task.nowLine).toMatch(WORDS)
+      const paused = task.feed.find((entry) => WORDS.test(entry.text))
+      expect(paused?.personNeeded).toBe(false)
+    }
+  })
+
+  it('a GitHub limit with ten minutes of no sign of life still reads as presumed dead', async () => {
+    const events = await limitPaused(503, 'forge-rate-limit')
+    const task = only(tick(reduceAllRecords(emptyPicture(), events), T0 + PRESUMED_DEAD_AFTER_MS + MIN).picture)
+    expect(task.state).toBe('presumed_dead')
+  })
+
+  it('a pause like the one for a GitHub limit with another cause still waits for a person', async () => {
+    const events = await limitPaused(504, 'forge-timeout')
+    const task = only(tick(reduceAllRecords(emptyPicture(), events), T0 + MIN).picture)
+    expect(task).toMatchObject({ state: 'needs_you', reason: 'paused: a role or file the round needed was missing' })
+  })
+})
