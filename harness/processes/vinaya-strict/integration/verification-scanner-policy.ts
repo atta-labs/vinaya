@@ -214,6 +214,7 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
     roots: ['apps/vinaya-portal/src/'],
     trigger: 'content'
   },
+  { test: 'packages/ui/src/focus.test.ts', roots: ['packages/ui/src/'], trigger: 'content' },
   {
     test: 'harness/processes/vinaya-strict/checks/docs/docs-coherence.test.ts',
     roots: ['harness/processes/vinaya-strict/checks/docs/fixtures/docs-coherence/'],
