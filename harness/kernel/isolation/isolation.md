@@ -242,6 +242,40 @@ If any condition fails, the unconfined refusal applies exactly as on a host, and
 
 **Why it never weakens a host.** Each condition is a fact a host dispatch cannot meet by accident. The review loop, `vinaya-dispatch` and `task run` never pass `containerMode`, so on a host the first condition already fails and nothing in this section applies; an environment variable cannot pass it. A host normally has no `/.dockerenv`, and a driver that itself runs inside a container still fails the first condition. A host that runs several tasks also holds their socket directories under the shared socket root. The token is read only in container mode, so setting `CLAUDE_CODE_OAUTH_TOKEN` on a host changes no confined dispatch's login.
 
+## 4f. The closed launch of an evaluation trial
+
+<!-- VINAYA:CLAIM: harness/kernel/isolation/trial.ts contains:export const TRIAL_SETTING_ENV = 'VINAYA_EVALUATION_TRIAL' -->
+An evaluation trial asks whether the agents can do a task whose answer already exists, so their launches are closed. `VINAYA_EVALUATION_TRIAL=1` starts a task run as an evaluation trial. The Engine reads the setting once, at its start. Any other value, a Codex run, a shadow run, a system other than macOS, or a `PATH` without Bun or Node is refused before any agent starts. A run stays what it started as: the Engine records a trial in the task's run folder, refuses to continue it without the setting, and refuses to continue a normal run with it. Without the setting every launch is the normal one of §4a. A trial only takes access away from that launch. The role grants do not change.
+
+**What a trial's agent can read.** In `/Users`, `/private/tmp`, `/private/var/folders`, `/private/var/tmp` and `/Volumes`: the task worktree, its Git folder (the worktree's own and the common one), the role's scratch folder, a reviewer's copy for its own round, the trial's small folder, and the program files of Bun and Node (the files, not their folders). Everything else there is refused, among it the real repository, other worktrees and run folders, the Bun package cache, the shared temporary folders and the Engine's copy of its source. The operating system's own folders stay readable. The credential refusals of §4a stay.
+
+- A shell can replace a folder it may write, so the list is not taken on trust. A launch is refused, when the launch settings are made and again before every agent turn, when the worktree, a Git folder or the scratch folder is a link, when the Git folder is not the common one or one of its worktrees, or when the worktree or common folder differ from the ones the trial's first launch recorded. The file-tool hook drops an entry that has since become a link.
+- The shell is held by Claude's sandbox: `filesystem.denyRead` names those folders, `filesystem.allowRead` the list, and `failIfUnavailable` refuses a host with no sandbox.
+- The file tools do not pass through that sandbox. The generated hook runs before every tool, follows links, and compares the files a path leads through with the files on that list and the refused folders, by device and file number, never by spelling. So another case, another Unicode form or another route to the same folder is judged the same. `Grep` and `Glob` with no path are judged on the working folder, a `Glob` pattern is judged too, and a path with `..`, a leading `~`, a link that leads nowhere or a name over 4096 characters is refused. A hook that fails to run ends with exit code 2, which refuses the call.
+
+**What it can reach and call.** The shell has no network host. There is no web tool, and the driver tool that fetches a web page is neither granted nor answered. The tools left are the shell, the file tools, the task-list tools, tool search, the driver's other tools and the final structured answer, each only where the role's grants already allow it. Any other tool is refused. The two reviewers are held to the same rules as the Developer.
+
+**What Claude loads by itself.** The trial sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY` and `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, so no memory file is loaded into an agent's context, the operator's own included.
+
+**What it can write.** The normal writable roots without the Bun package cache.
+
+**The trial's small folder** (`makeTrialFolder`) is one no role may write. It holds links to Bun and Node, a Git settings file with a fixed name and address, the folders the Turbo and Vercel settings are pointed at, and a `gh` program placed first on `PATH`. That `gh` answers `issue view` for the trial's own Issue from a copy frozen at the trial's first start, and refuses every other request. The repository's hooks therefore still judge the real Issue text, and the driver judges it again at the push from GitHub. `HOME` is unchanged, because Claude's own login needs it.
+
+**What a trial does not close.** An agent in a trial can still get at the following.
+
+- Checks, tests and Test plan commands that the driver runs on the agent's own code run outside this sandbox, with the machine's files and network. Code written to look around could do so, and what it prints can come back to the agent.
+- A hard link made before the trial, inside a readable folder, to a file outside it. Whether the sandbox also stops the shell from making one during the trial is what the probe's hard-link step asks.
+- The file-tool check follows links when the hook runs, and the tool opens the path afterwards. A process left running in the sandbox could swap a file in the worktree for a link to a refused file in between, and the file tools do not pass through the sandbox.
+- What else the Claude program reads for itself without a tool call was not checked.
+- The operator's own Claude user settings and hooks still load. A user setting that allows more can widen what a trial's agent reads or reaches.
+- The operating system's folders are readable, and so are installed programs outside the folders named above.
+- Whatever history the task's own Git folder holds.
+- The model may remember the public repository.
+- The macOS Keychain also answers through its system service, as §4a discloses. Other system services, such as file search and the process list, were not checked.
+- The driver itself is not confined.
+
+The conformance suite asks about the shell's side with no model (§9, "a trial's agent settings"): inside the generated trial settings Git and a commit through the repository's hooks must work, while the real repository, the package cache, the Engine's source copy, a new hard link to a repository file and github.com must be refused, and the normal settings must reach the repository and github.com. It runs only on macOS with `VINAYA_SANDBOX_CONFORMANCE=1`, and CI does not run it, so this side is proven only for a head it has passed on. The hook and the generated settings are proved in `harness/kernel/adapters/agents/parity.test.ts`.
+
 ## 5. The run-directory guard — owner-only, symlink-refusing, with one exemption above the runtime root
 
 Every run-file directory under `runtimeDir` (`harness/kernel/run-paths.ts`'s `ensureRunDir`, itself a thin wrapper over the checkpoint connector's `mkdirNoSymlinks`, exported so the control store's own writers share the identical check rather than a second copy) is created and re-asserted owner-only (mode `0700`) on every write, walking one path segment at a time from the filesystem root down to the target directory. This is a co-tenancy defense, not a hardening nicety: `runtimeDir` is a shared, configurable tree, and any account able to write into it before this process's own run can pre-plant a symlink or a wrong-owner directory at a missing ancestor — `mkdirSync(dir, { recursive: true })` treats an existing symlink-to-directory as already present and silently follows it, so every writer reaching this store's own file operations next would operate inside whatever real directory that symlink resolves to.
