@@ -426,10 +426,10 @@ const LAUNCHED_SHAPES: readonly RoleContract[] = [
 ]
 
 const STORED_NORMAL_LAUNCHES: string[][] = [
-  ['developer', '6e7be0d4031716e2', '47e785a44d04ecd8'],
-  ['code-reviewer', '310756b5e32da760', 'ae191842d9cdb7f8'],
-  ['security-reviewer', '310756b5e32da760', 'ae191842d9cdb7f8'],
-  ['plan-reviewer', '68de70d114d1b440', '1bd7e6b01b5f7a13']
+  ['developer', 'cb072cea09aa3086', '47e785a44d04ecd8'],
+  ['code-reviewer', 'ff4c7bcf5fc3e77f', 'ae191842d9cdb7f8'],
+  ['security-reviewer', 'ff4c7bcf5fc3e77f', 'ae191842d9cdb7f8'],
+  ['plan-reviewer', 'bb56dfaff9b876c8', '1bd7e6b01b5f7a13']
 ]
 
 /** A trial on a throwaway tree: `base` stands for the folders that hold people's files. */
@@ -474,6 +474,33 @@ function trialTree() {
 }
 
 const settingsOf = (config: GeneratedAgentConfig) => JSON.parse(generatedFile(config, 'role-settings.json'))
+
+describe('a launch loads nothing of the person', () => {
+  const paths = {
+    generatedDir: '/generated',
+    outputSchemaPath: '/output.schema.json',
+    outputSchema: {},
+    variables: { WORKTREE: '/repo/worktree', SCRATCH: '/run/scratch' }
+  }
+
+  for (const contract of LAUNCHED_SHAPES)
+    test(`${contract.role}: no setting source, no notes or instruction files, a generated Codex home`, () => {
+      const grants = resolveRoleGrants(contract)
+      const claude = generateClaudeSettings(grants, paths)
+      for (const args of [claude.launch, claude.resumeLaunch as string[]]) {
+        expect(args.filter((arg) => arg === '--setting-sources')).toHaveLength(1)
+        expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
+        expect(args[args.indexOf('--settings') + 1]).toBe('/generated/role-settings.json')
+        expect(args[args.indexOf('--mcp-config') + 1]).toBe('/generated/role-mcp.json')
+        expect(args).toContain('--strict-mcp-config')
+      }
+      expect(claude.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe('1')
+      expect(claude.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1')
+      const codex = generateCodexConfig(grants, paths)
+      expect(codex.env.CODEX_HOME).toBe('/generated')
+      expect(codex.files['config.toml']).toContain('plugins = false')
+    })
+})
 
 describe('an evaluation trial', () => {
   test('a normal launch is unchanged by the trial option', () => {

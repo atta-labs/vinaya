@@ -188,8 +188,9 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
     'stream-json',
     '--settings',
     settingsPath,
+    // No source: neither the person's settings, hooks and plugins nor the branch's are loaded. `--settings` is still read.
     '--setting-sources',
-    'user',
+    '',
     // The built-ins offered, by name; an empty list offers none, where leaving the flag out offers the default set.
     // MCP tools and the structured-output tool `--json-schema` adds are offered either way.
     '--tools',
@@ -217,6 +218,9 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
     // The claude.ai account connectors are no tool of the role: its only MCP server is the loop's own.
     env: {
       ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
+      // Saved memory notes and instruction files load whatever the setting sources say.
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
       ...scratchCacheEnv(writableRoots, paths.variables),
       ...trial?.env
     },

@@ -251,7 +251,7 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
     {
       agent: 'claude',
       model: 'opus',
-      argv: ['-p', '--verbose', '--output-format', 'stream-json', '--model', 'opus']
+      argv: ['-p', '--verbose', '--output-format', 'stream-json', '--setting-sources', '', '--model', 'opus']
     },
     {
       agent: 'codex',
@@ -332,7 +332,9 @@ describe('dispatchRole — model selection (O1/O2/O4, #456)', () => {
       '-p',
       '--verbose',
       '--output-format',
-      'stream-json'
+      'stream-json',
+      '--setting-sources',
+      ''
     ])
   })
 
@@ -582,6 +584,9 @@ describe('dispatchRole — O1 (#543): background-execution deny rule', () => {
     // Dispatch's own execution posture rides on the settings file
     // itself — no operator export required.
     expect(settings.env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).toBe('1')
+    // Saved memory notes and instruction files are off on the older dispatch too.
+    expect(settings.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe('1')
+    expect(settings.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1')
     expect(Number(settings.env.BASH_MAX_TIMEOUT_MS)).toBeGreaterThan(600000)
     // O6 (issue-706): the default equals the maximum, from the SAME written
     // value, so a command naming no timeout of its own (a `git push` behind

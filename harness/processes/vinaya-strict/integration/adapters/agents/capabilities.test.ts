@@ -232,11 +232,21 @@ describe('the developer before and after the capability contract', () => {
       '--verbose',
       '--output-format',
       'stream-json',
-      ...before.claude.launch.slice(2, 6),
+      ...before.claude.launch.slice(2, 5),
+      // Intended: no setting source is named, so nothing of the person's setup is loaded.
+      '',
       '--tools',
       offered.join(','),
       ...before.claude.launch.slice(6)
     ])
+    // Intended: saved memory notes and instruction files are turned off.
+    expect(claude.env).toEqual({
+      ...before.claude.env,
+      ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+      npm_config_cache: '/scratch/npm-cache'
+    })
     const now = JSON.parse(claude.files['role-settings.json'] as string)
     const then = JSON.parse(before.claude.files['role-settings.json'] as string)
     expect(now.permissions.allow).toEqual(
