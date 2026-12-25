@@ -11,7 +11,8 @@
  *     a link or state a scope the Issue grammar refuses.
  *  2. **The published tranche.** Actions off, the base commit pushed to the
  *     sandbox's `main`, an isolated clone, the setup commit (the login as the
- *     only Principal, no Log destination, no wait for a CI workflow), the
+ *     only Principal, no Log destination, no wait for a CI workflow, and the
+ *     configuration snapshot that belongs to that configuration), the
  *     review gate and the trial check the only workflows that can run, and the
  *     four task Issues with the tranche's label and an eval-trial record. The
  *     tranche's name carries the run's own suffix: the product reads a task's
@@ -19,6 +20,7 @@
  *     would otherwise read as this run's merge.
  *  3. **The batch.** The stand-in's folder goes first on `PATH` of one
  *     `batch run` with capacity 3, started as a child, closed off as a trial is.
+ *     The run stops it early when it can no longer pass (`watchForStuckRun`).
  *  4. **The claims.** Five, judged from the run records, the merge times the
  *     forge gives and the commits in the clone.
  *  5. **The end.** However the run ends, every process this run recorded is
@@ -27,10 +29,16 @@
  */
 
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
+import {
+  CONFIG_GOLDEN_SNAPSHOT_REL,
+  gitGeneratorContext,
+  runBuiltInGenerator
+} from '../tools/task-contract/generated-output'
 import { bodyUrls, parseIssueSurface } from '../tools/task-contract/issue-validation'
 import { trancheLabel } from '../tools/task-contract/forge/labels'
 import { readIssueAgentAndModel } from '../tools/task-contract/forge/forge-write'
 import { type PauseState, readPauseState } from '../loops/dev-review/driver/pause-resume'
+import { heldVerdictPath } from '../loops/dev-review/driver/reviewer-dispatch'
 import { getProcessSnapshot } from '../loops/dev-review/dispatch/dispatch'
 import { readProcessStart } from '../loops/dev-review/run-control/process-start'
 import { readStartClaims } from '../loops/dev-review/run-control/start'
@@ -52,6 +60,7 @@ import {
 } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { BATCH_CASE_DIR, type BatchCase, installStandInAgent, loadBatchCase, STAND_IN_PROGRAM } from './batch-case'
+import { UNRECOGNISED_CHANGE } from './batch-stand-in'
 import { stepOneWorkRoot } from './step-one'
 import {
   addSetupCommit,
@@ -65,6 +74,8 @@ import {
   GH_FORGE,
   gh,
   ghJson,
+  INSTALL_BUDGET_MS,
+  INSTALL_COMMAND,
   postEvalTrialRecord,
   productionWholeLoopPorts,
   Refused,
@@ -81,6 +92,7 @@ import {
   topLevelMembers,
   TRIAL_WORKFLOW_FILE,
   trialConfiguration,
+  type TrialSetup,
   type WholeLoopForge,
   type WholeLoopRefusal
 } from './whole-loop'
@@ -102,6 +114,10 @@ const STOP_GRACE_MS = 2_000
 /** A process that started this much after a record was written is not the one that wrote it. */
 const RECORD_MARGIN_MS = 2_000
 const HIDDEN_TEST_BUDGET_MS = 600_000
+/** The shortest time between two reads of the code host while the batch runs. */
+const FORGE_READ_MS = 60_000
+/** How long a batch with only its paused task left may take to end; its own longest wait between reads is shorter. */
+export const PAUSED_ONLY_GRACE_MS = 10 * 60_000
 const REPOSITORY_ROOT = resolve(import.meta.dir, '../../../..')
 
 export const CLAIM_IDS = ['two-at-once', 'dependency-order', 'same-place-landed', 'pause-held', 'ended-paused'] as const
@@ -166,6 +182,8 @@ export interface BatchPorts {
   /** Throws when the source checkout is not clean, so what runs would have no name. */
   revision(): SourceRevision
   installStandIn(binDir: string, caseDir: string): void
+  /** Gives a checkout the dependencies its own programs run with. */
+  installDependencies(checkout: string): void
   startBatch(request: BatchRequest): BatchProcess
   /** Whether the hidden test passes on the commit. */
   hiddenTest(request: HiddenRequest): boolean
@@ -186,7 +204,14 @@ export interface BatchRunOptions {
   pollMs?: number
 }
 
-export type BatchEnd = { kind: 'exited'; code: number } | { kind: 'timed-out' } | { kind: 'interrupted' }
+export type BatchEnd =
+  | { kind: 'exited'; code: number }
+  | { kind: 'timed-out' }
+  | { kind: 'interrupted' }
+  /** A stand-in reviewer of the case's `task` did not recognise its change. */
+  | { kind: 'unrecognised-change'; task: number }
+  /** Every task with a solution had merged, and the batch still did not end. */
+  | { kind: 'paused-task-only' }
 
 export interface BatchRunResult {
   form: typeof BATCH_RUN_FORM
@@ -284,7 +309,17 @@ function pauseHeld(facts: BatchFacts): ClaimVerdict {
   return pass
 }
 
+/** Why the run stopped a batch that could no longer pass, or `null` for another end. */
+function stuckReason(end: BatchEnd): string | null {
+  if (end.kind === 'unrecognised-change') return `task ${end.task}: the stand-in did not recognise the change`
+  if (end.kind === 'paused-task-only')
+    return 'nothing was left but the paused task, and the batch did not end by itself'
+  return null
+}
+
 function endedPaused(facts: BatchFacts): ClaimVerdict {
+  const stuck = stuckReason(facts.end)
+  if (stuck !== null) return fail(stuck)
   if (facts.end.kind !== 'exited') return fail(`the batch did not end by itself: ${facts.end.kind}`)
   if (facts.end.code !== BATCH_PAUSED_EXIT) return fail(`the batch exited ${facts.end.code}, not ${BATCH_PAUSED_EXIT}`)
   const merged = facts.tasks.filter((task) => task.mergedAt !== null)
@@ -561,6 +596,48 @@ interface Published {
   issues: Map<number, number>
 }
 
+/**
+ * The configuration snapshot the committed setup makes stale, rendered by the
+ * commit's own generator in a checkout of its own, never in the clone the batch
+ * runs in. Empty for a commit that holds no snapshot or whose snapshot is right.
+ */
+function renewedSnapshot(
+  deps: Pick<BatchPorts, 'installDependencies'>,
+  root: string,
+  clone: string,
+  commit: string
+): Map<string, Buffer> {
+  const held = runGit(clone, ['cat-file', 'blob', `${commit}:${CONFIG_GOLDEN_SNAPSHOT_REL}`])
+  if (held.status !== 0) return new Map()
+  const checkout = join(root, 'setup-checkout')
+  git(root, ['clone', '--quiet', '--shared', '--no-checkout', '--', clone, checkout])
+  git(checkout, ['checkout', '--quiet', '--detach', commit])
+  const failed = (reason: string): never =>
+    refuse('bad_setup_commit', `the configuration snapshot could not be renewed: ${reason}`)
+  try {
+    deps.installDependencies(checkout)
+  } catch (error) {
+    failed(error instanceof Error ? error.message : String(error))
+  }
+  const context = gitGeneratorContext(checkout, commit, null)
+  const generated = runBuiltInGenerator('config-golden', () => null, root, undefined, context)
+  if (!generated.ok) return failed(generated.reason)
+  return new Map([...generated.outputs].filter(([, bytes]) => !bytes.equals(held.stdout)))
+}
+
+/** A trial's setup commit, with no wait for a CI workflow and with the snapshot of that configuration. */
+export function addBatchSetupCommit(
+  deps: Pick<BatchPorts, 'forge' | 'freezeRecordSandbox' | 'installDependencies'>,
+  sandbox: string,
+  root: string,
+  clone: string,
+  base: string
+): TrialSetup {
+  return addSetupCommit(deps, sandbox, clone, base, batchConfiguration, (commit) =>
+    renewedSnapshot(deps, root, clone, commit)
+  )
+}
+
 /** Prepares the sandbox as a published tranche. */
 async function publish(
   deps: BatchPorts,
@@ -580,7 +657,7 @@ async function publish(
       : cloneIsolation(clone, committed.baseCommit)
   if (isolation !== null) refuse('clone_not_isolated', isolation)
 
-  const setup = addSetupCommit(deps, sandbox, clone, committed.baseCommit, batchConfiguration)
+  const setup = addBatchSetupCommit(deps, sandbox, root, clone, committed.baseCommit)
   await enableWorkflowsAlone(deps, sandbox, clone, committed.baseCommit, ALLOWED_WORKFLOW_FILES)
   // A workflow an earlier whole-loop trial disabled stays disabled until it is enabled again.
   for (const workflow of deps.forge.workflows(sandbox)) {
@@ -746,7 +823,70 @@ function gatherFacts(
 
 // ── The runner ──────────────────────────────────────────────────────────────
 
-async function awaitBatch(batch: BatchProcess, deps: BatchPorts, deadline: number, pollMs: number): Promise<BatchEnd> {
+/** Whether a verdict held for any round of the Issue's run has the stand-in's finding. */
+function holdsUnrecognisedChange(runtimeDirectory: string, issue: number): boolean {
+  const rounds = dirname(dirname(heldVerdictPath(runtimeDirectory, issue, 1, 'reviewer')))
+  if (!existsSync(rounds)) return false
+  return readdirSync(rounds)
+    .filter((name) => /^\d+$/.test(name))
+    .some((round) =>
+      (['reviewer', 'security'] as const).some((role) => {
+        const verdict = heldVerdictPath(runtimeDirectory, issue, Number(round), role)
+        return existsSync(verdict) && readFileSync(verdict, 'utf8').includes(UNRECOGNISED_CHANGE)
+      })
+    )
+}
+
+/**
+ * Asked at each poll: the end of a batch that can no longer pass, or `null`.
+ * A change the stand-in did not recognise has no second answer, so the loop
+ * would retry it for ever. A paused run's process stays alive to watch for a
+ * ruling and reads as running, so a batch with only that task left may never
+ * end: once the pause is recorded the code host is read, once a minute at most,
+ * and ten minutes after every other task is merged the batch is stopped.
+ */
+function watchForStuckRun(
+  deps: BatchPorts,
+  sandbox: string,
+  published: Published,
+  runtimeDirectory: string
+): () => BatchEnd | null {
+  const { batch, issues } = published
+  const issueOf = (number: number) => issues.get(number) as number
+  const paused = batch.tasks.filter((task) => task.solution === null)
+  const unmerged = new Set(batch.tasks.filter((task) => task.solution !== null).map((task) => task.number))
+  let readAt = Number.NEGATIVE_INFINITY
+  let allMergedAt: number | null = null
+  return () => {
+    const unknown = batch.tasks.find((task) => holdsUnrecognisedChange(runtimeDirectory, issueOf(task.number)))
+    if (unknown !== undefined) return { kind: 'unrecognised-change', task: unknown.number }
+    const isRecorded = paused.every((task) => readPauseState(runtimeDirectory, issueOf(task.number)) !== null)
+    if (paused.length === 0 || !isRecorded) return null
+    const now = deps.now()
+    if (allMergedAt === null && now - readAt >= FORGE_READ_MS) {
+      readAt = now
+      try {
+        for (const number of unmerged) {
+          const found = deps.forge.pullRequestOfBranch(sandbox, `task/${batch.tranche}/${number}`)
+          if (found?.mergedAt != null) unmerged.delete(number)
+        }
+        if (unmerged.size === 0) allMergedAt = now
+      } catch (error) {
+        // Only a watch: the next read tries again, and the time limit still holds.
+        deps.log(`batch-run: reading the code host failed: ${String(error)}`)
+      }
+    }
+    return allMergedAt !== null && now - allMergedAt >= PAUSED_ONLY_GRACE_MS ? { kind: 'paused-task-only' } : null
+  }
+}
+
+async function awaitBatch(
+  batch: BatchProcess,
+  deps: BatchPorts,
+  deadline: number,
+  pollMs: number,
+  stuck: () => BatchEnd | null
+): Promise<BatchEnd> {
   let code: number | null = null
   let interrupted = false
   batch.exited.then((exit) => {
@@ -759,6 +899,8 @@ async function awaitBatch(batch: BatchProcess, deps: BatchPorts, deadline: numbe
     await Promise.race([batch.exited, deps.interrupted, deps.sleep(pollMs)])
     if (code !== null) return { kind: 'exited', code }
     if (interrupted) return { kind: 'interrupted' }
+    const end = stuck()
+    if (end !== null) return end
     if (deps.now() >= deadline) return { kind: 'timed-out' }
   }
 }
@@ -813,8 +955,11 @@ export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): 
           process_,
           deps,
           started + (options.timeLimitMs ?? BATCH_TIME_LIMIT_MS),
-          options.pollMs ?? POLL_MS
+          options.pollMs ?? POLL_MS,
+          watchForStuckRun(deps, sandbox, published, runtimeDirectory)
         )
+        const stuck = stuckReason(end)
+        if (stuck !== null) deps.log(`batch-run: stopping the batch: ${stuck}`)
         const wallTimeMs = deps.now() - started
         await stopRunProcesses(runtimeDirectory, running)
 
@@ -947,6 +1092,15 @@ export function runHiddenTest(request: HiddenRequest): boolean {
   return ran.status === 0
 }
 
+/** The install a trial's own checkout gets, within the same time limit. */
+function installDependencies(checkout: string): void {
+  const [program, ...args] = INSTALL_COMMAND as [string, ...string[]]
+  const ran = spawnSync(program, args, { cwd: checkout, encoding: 'utf8', timeout: INSTALL_BUDGET_MS })
+  if (ran.status !== 0) {
+    throw new Error(`installing the dependencies failed: ${(ran.stderr || String(ran.error ?? '')).slice(-500)}`)
+  }
+}
+
 /** Starts the batch in its own process group. */
 export function spawnBatch(request: BatchRequest): BatchProcess {
   const child = spawn(process.execPath, [request.cli, ...request.argv], {
@@ -993,6 +1147,7 @@ function productionPorts(): BatchPorts {
     installStandIn: (binDir, caseDir) => {
       installStandInAgent(binDir, caseDir)
     },
+    installDependencies,
     startBatch: spawnBatch,
     hiddenTest: runHiddenTest,
     environment: process.env,

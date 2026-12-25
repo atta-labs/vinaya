@@ -8,6 +8,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { ownPatchReader } from '@harness/kernel/connectors/git/patch-id'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { parseReviewResult, semanticErrors as reviewErrors } from '../executing/code-reviewer/review-result'
@@ -16,7 +17,11 @@ import { createRoleLaunchers } from '../executing/actions'
 import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
 import { PERMISSIBLE_RULING_DECISIONS, readClaudeTurnOutput } from '../loops/dev-review/driver/turn-result'
 import { addEvidenceSection } from '../tools/pr-report/evidence-section'
+import { CONFIG_GOLDEN_SNAPSHOT_REL } from '../tools/task-contract/generated-output'
+import { generatedSnapshot, linkDependencies } from './base-checkout'
 import { BATCH_CASE_DIR, type BatchTask, type FileSet, installStandInAgent, loadBatchCase } from './batch-case'
+import { addBatchSetupCommit, batchConfiguration } from './batch-run'
+import { addSetupCommit } from './whole-loop'
 
 const ROOT = resolve(import.meta.dir, '../../../..')
 const BUDGET_MS = 60_000
@@ -583,4 +588,107 @@ process.exit(0)
     expect(agent.calls()).toEqual([])
     expect(existsSync(join(work, '.vinaya-reviewer-inputs'))).toBe(false)
   }, 120_000)
+})
+
+const SANDBOX = 'example-owner/whole-loop-sandbox'
+
+/** A clone of a new sandbox with the case's base on `main`, and what writes a setup commit to it. */
+function sandboxClone() {
+  const remote = throwawayOrigin()
+  const root = fixtureDir('batch-setup')
+  const clone = join(root, 'clone')
+  git(root, 'clone', '--quiet', '--single-branch', '--branch', 'main', '--no-tags', remote, clone)
+  git(clone, 'config', 'user.name', 'Stand In')
+  git(clone, 'config', 'user.email', 'stand-in@example.invalid')
+  const forge = {
+    repository: () => ({ nameWithOwner: SANDBOX, visibility: 'PRIVATE', viewerPermission: 'ADMIN' }),
+    login: () => 'trial-bot',
+    pushMain: (_repo: string, from: string, commit: string) => {
+      git(from, 'push', '--quiet', 'origin', `${commit}:refs/heads/main`)
+    }
+  }
+  const deps = { forge, freezeRecordSandbox: () => SANDBOX, installDependencies: linkDependencies }
+  return { root, clone, deps: deps as unknown as Parameters<typeof addBatchSetupCommit>[0] }
+}
+
+/**
+ * A task branch cut from `setup` with the task's solution, then what the
+ * product's snapshot generator renews on it, and the diff a reviewer reads.
+ */
+function taskBranch(clone: string, setup: string, task: BatchTask) {
+  git(clone, 'checkout', '--quiet', '-b', `task/${batch.tranche}/${task.number}`, setup)
+  write(clone, task.solution as FileSet)
+  git(clone, 'commit', '--quiet', '--no-verify', '--all', '-m', 'Solution')
+  const snapshot = generatedSnapshot(clone, git(clone, 'rev-parse', 'HEAD').trim(), fixtureDir('batch-renew'))
+  writeFileSync(join(clone, CONFIG_GOLDEN_SNAPSHOT_REL), snapshot)
+  if (git(clone, 'status', '--porcelain') !== '') {
+    git(clone, 'commit', '--quiet', '--no-verify', '--all', '-m', 'Renew the snapshot')
+  }
+  const candidate = fixtureDir('batch-candidate')
+  write(candidate, task.solution as FileSet)
+  write(candidate, { '.vinaya-reviewer-inputs/diff.patch': git(clone, 'diff', setup, 'HEAD') })
+  return { candidate, changed: git(clone, 'diff', '--name-only', setup, 'HEAD').split('\n').filter(Boolean).sort() }
+}
+
+/** The number of findings of each stand-in reviewer on the candidate. */
+function reviewerFindings(work: string, candidate: string, task: BatchTask): (number | null)[] {
+  const agent = standIn(work)
+  const headSha = git(work, 'rev-parse', 'HEAD').trim()
+  return (['code-reviewer', 'security-reviewer'] as const).map((role) => {
+    const prompt = `O1: ${task.objective}\n\nUse role ${role}, headSha ${headSha}, and manifestDigest ${'d'.repeat(64)}.\n`
+    const result = agent.launch(role, prompt, { cwd: candidate })
+    expect([result.status, result.stderr]).toEqual([0, ''])
+    const parsed = parseReviewResult(readClaudeTurnOutput(result.stdout).raw)
+    if (!parsed.ok) throw new Error(parsed.errors.join('; '))
+    return parsed.result.status === 'completed' ? parsed.result.findings.length : null
+  })
+}
+
+describe('the batch run’s setup commit', () => {
+  const task = taskNumbered(1)
+  const solution = Object.keys(task.solution ?? {})
+
+  test('leaves the diff the product makes of a task branch holding the known change alone', () => {
+    const { root, clone, deps } = sandboxClone()
+    const setup = addBatchSetupCommit(deps, SANDBOX, root, clone, batch.baseCommit)
+    const branch = taskBranch(clone, setup.commit, task)
+    expect(branch.changed).toEqual(solution)
+    expect(reviewerFindings(clone, branch.candidate, task)).toEqual([0, 0])
+  }, 300_000)
+
+  test('without the snapshot, the diff the product makes is refused by both stand-in reviewers', () => {
+    const { clone, deps } = sandboxClone()
+    const setup = addSetupCommit(deps, SANDBOX, clone, batch.baseCommit, batchConfiguration)
+    const branch = taskBranch(clone, setup.commit, task)
+    expect(branch.changed).toEqual([...solution, CONFIG_GOLDEN_SNAPSHOT_REL].sort())
+    expect(reviewerFindings(clone, branch.candidate, task)).toEqual([1, 1])
+  }, 300_000)
+})
+
+describe('a repaired conflict', () => {
+  test.each([
+    [1, 2],
+    [2, 1]
+  ])(
+    'carries the approvals when task %i lands before task %i',
+    (first, second) => {
+      const remote = throwawayOrigin()
+      const work = checkout(remote, `task/${batch.tranche}/${second}`)
+      write(work, taskNumbered(second).solution as FileSet)
+      git(work, 'commit', '--quiet', '--all', '-m', 'Solution')
+      const approved = git(work, 'rev-parse', 'HEAD').trim()
+      land(remote, taskNumbered(first).solution as FileSet)
+      git(work, 'fetch', '--quiet', 'origin')
+      expect(run('git', ['merge', '--quiet', 'origin/main'], work).status).toBe(1)
+      write(work, batch.resolved)
+      git(work, 'commit', '--quiet', '--all', '--no-edit')
+      const repaired = git(work, 'rev-parse', 'HEAD').trim()
+
+      const reader = ownPatchReader(git(work, 'rev-parse', 'origin/main').trim(), { cwd: work })
+
+      expect(reader.patchIdOf(approved)).not.toBeNull()
+      expect(reader.patchIdOf(repaired)).toBe(reader.patchIdOf(approved))
+    },
+    120_000
+  )
 })
