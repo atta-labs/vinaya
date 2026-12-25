@@ -35,6 +35,8 @@ vinaya build --approve <fingerprint>
 
 The fingerprint names that exact plan. Vinaya records your approval, publishes each task as a GitHub Issue and starts the tranche's [batch](/docs/process/executing/batches) in the background, on the agent that planned it.
 
+If a published Issue was changed, so that it is no longer the text you approved, the command names the task and the Issue and stops. No batch starts. Make the Issue equal to the approved text again, then run the same command: it publishes nothing twice and goes on. Other warnings from publishing are printed and stop nothing.
+
 ### Follow the batch
 ```bash
 vinaya batch status <tranche>
@@ -108,6 +110,7 @@ When the first command refuses the document or the checkout, no Planner starts.
 | Approve | Your GitHub login is not a named Principal |
 | Approve | It runs inside an agent session that Vinaya started |
 | Approve | Publishing was refused, or the batch did not start |
+| Approve | A published Issue differs from the approved text |
 
 A refusal exits with code `3`, and a wrong command line with code `2`.
 
