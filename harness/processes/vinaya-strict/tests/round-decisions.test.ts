@@ -1503,6 +1503,12 @@ describe('a widen-only request through the controller acceptance', () => {
     expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
   })
 
+  test('agent settings: a request to widen that names .mcp.json pauses for a person', async () => {
+    const judged = await judge(ask('Need `.mcp.json` changed', ['widen_surface']))
+    expect(judged.decision).not.toBe('correction')
+    expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+  })
+
   test('a protected path the Surface covers is judged as the push refusal judges it: a correction', async () => {
     const judged = await judge(ask('Need `.github/workflows/ci.yml` changed', ['widen_surface']))
     expect(judged.decision).toBe('correction')

@@ -1181,7 +1181,20 @@ describe('touchesAgentConfig — applicability from the fixed path list', () => 
   })
 
   it('exposes the fixed glob list', () => {
-    expect([...AGENT_CONFIG_GLOBS]).toEqual(['.claude/**', '.mcp.json', '.agents/**'])
+    expect([...AGENT_CONFIG_GLOBS]).toEqual(['.claude/**', '.mcp.json', '.agents/**', '.codex/**'])
+  })
+})
+
+describe('agent settings and the security scan', () => {
+  it('agent settings: a change under .codex/ starts the scan', () => {
+    expect(touchesAgentConfig(['.codex/config.toml'])).toBe(true)
+    const out = decideSecurityScan({
+      command: ['scan'],
+      changedPaths: ['.codex/hooks.json'],
+      candidateDir: '/tmp/candidate',
+      runScan: () => ({ ok: true, output: 'scanned' })
+    })
+    expect(out).toEqual({ kind: 'ran', output: 'scanned' })
   })
 })
 

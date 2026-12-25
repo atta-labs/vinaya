@@ -200,7 +200,7 @@ const factPiece = (text: string): ReviewerPromptPiece => ({ fact: text })
  * in code, never configurable). A pull request whose diff touches any of these
  * is scanned; one that touches none is `not_applicable`.
  */
-export const AGENT_CONFIG_GLOBS: readonly string[] = ['.claude/**', '.mcp.json', '.agents/**']
+export const AGENT_CONFIG_GLOBS: readonly string[] = ['.claude/**', '.mcp.json', '.agents/**', '.codex/**']
 
 /** Whether any of the pull request's changed paths is agent configuration, by `AGENT_CONFIG_GLOBS` — the same `globCoversPath` matcher the Issue's own Surface checks use, never a second matcher. */
 export function touchesAgentConfig(changedPaths: readonly string[]): boolean {
@@ -300,7 +300,7 @@ export function securityScanPieces(outcome: SecurityScanOutcome | undefined): re
     case 'not_applicable':
       return [
         driverPiece(
-          '\n\nAGENT-CONFIG SCAN: not applicable — this pull request changes no agent configuration (.claude/**, .mcp.json, .agents/**), so no scanner was run.'
+          '\n\nAGENT-CONFIG SCAN: not applicable — this pull request changes no agent configuration (.claude/**, .mcp.json, .agents/**, .codex/**), so no scanner was run.'
         )
       ]
     case 'not_configured':

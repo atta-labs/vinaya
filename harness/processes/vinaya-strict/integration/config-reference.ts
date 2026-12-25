@@ -790,7 +790,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'securityScan',
     type: 'object (optional)',
     semantics: [
-      "The agent-configuration security scanner the dev-review-loop runs before the security pass. When a pull request touches agent configuration (`.claude/**`, `.mcp.json`, `.agents/**` — a fixed list, never configurable) and this key is set, the driver runs the scanner once per round on the head-verified candidate copy, in a constructed environment carrying no forge credential, with a time limit and an output cap, and hands the result to the security reviewer's prompt as input to its judgement — never the verdict.",
+      "The agent-configuration security scanner the dev-review-loop runs before the security pass. When a pull request touches agent configuration (`.claude/**`, `.mcp.json`, `.agents/**`, `.codex/**` — a fixed list, never configurable) and this key is set, the driver runs the scanner once per round on the head-verified candidate copy, in a constructed environment carrying no forge credential, with a time limit and an output cap, and hands the result to the security reviewer's prompt as input to its judgement — never the verdict.",
       "The scan runs outside the driver's trust: the security reviewer itself is denied `npx` and never runs a scanner. Absent, the security pass is told no scanner is configured and the round proceeds unchanged — a missing, not-applicable, or failed scan never pauses the loop.",
       "Read only from the default-branch trust anchor (the same trust class as `reviewPolicy`/`principals`), never the pull request's own checkout: the key names a subprocess that runs in the driver's environment, so a pull request must not be able to redirect it in its own diff."
     ],
