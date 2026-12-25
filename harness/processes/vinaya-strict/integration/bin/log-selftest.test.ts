@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -8,7 +8,6 @@ import {
   installConfigProvider,
   type ProvidedConfig
 } from '@harness/kernel/config/loader/config-provider.js'
-import { resetTrustAnchorConfigMemo } from '@harness/kernel/log/log-sink.js'
 import {
   buildSelftestLine,
   LOG_SELFTEST_OPERATION,
@@ -351,12 +350,13 @@ describe('vinaya log selftest — the read credential goes only to an address it
   function selftestWith(local: unknown) {
     writeFileSync(join(root, 'vinaya.config.json'), JSON.stringify({ logs: local }))
     process.chdir(root)
-    resetTrustAnchorConfigMemo()
     return runLogSelftest(realLogSelftestDeps())
   }
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'vinaya-log-selftest-'))
+    // Its own repository root: default-branch settings are remembered per root, so no case reads another's.
+    mkdirSync(join(root, '.git'))
     calls = []
     provider = configProvider()
     const anchor = { logs: { url: OLDER_URL } } as ProvidedConfig
@@ -380,7 +380,6 @@ describe('vinaya log selftest — the read credential goes only to an address it
     else process.env.VINAYA_REPO = repo
     delete process.env.LOG_SELFTEST_TEST_READ_TOKEN
     installConfigProvider(provider)
-    resetTrustAnchorConfigMemo()
     rmSync(root, { recursive: true, force: true })
   })
 
