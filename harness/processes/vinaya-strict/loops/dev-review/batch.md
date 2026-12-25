@@ -252,11 +252,6 @@ dispatched is not started a second time.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:launch: launchFor(choice.launch), -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:[...lead, ...taskRunArgsFor(target.ref), '--agent', target.agent, ...launchOptionArgs(options)], -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/start.ts contains:return FROM_SOURCE ? { program: 'vinaya', lead: [] } : { program: process.execPath, lead: [cliEntryFor()] } -->
-The task run uses the command line `VINAYA_TASK_RUN_COMMAND` names. Without
-it, a batch of an installed package starts the task with its own installed
-command line on the runtime it runs on, whatever `vinaya` the PATH holds, and
-also when it holds none. A batch run from Vinaya's own source starts the
-`vinaya` on the PATH.
 The controller launches nothing itself. It starts a task through the task start
 handler, built with the agent and the launch chosen for that task (see Agent and
 model per task), so claims, readiness, pause dispositions and liveness checks
@@ -264,6 +259,12 @@ stay the one implementation every start shares. The batch never continues a
 paused task: the loop resumes a task itself after a ruling. The one exception
 is a pause a network outage left behind, which reads as a stopped run (see
 Restart).
+
+The task run the start handler launches uses the command line
+`VINAYA_TASK_RUN_COMMAND` names. Without it, a batch of an installed package
+starts the task with its own installed command line on the runtime it runs on,
+whatever `vinaya` the PATH holds, and also when it holds none. A batch run from
+Vinaya's own source starts the `vinaya` on the PATH.
 
 ### A refused start
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { TaskResumeResult, TaskToolRef } from '@harness/kernel/tools/catalog/task-tools'
 import { spawnSync } from 'node:child_process'
+import { spawnSyncBudgeted } from '@harness/kernel/conformance/unit/process-fixture'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1854,7 +1855,7 @@ await defaultLaunch(
 )
 `
     )
-    const run = spawnSync(runtime, [caller], { cwd: folder, env, encoding: 'utf8' })
+    const run = spawnSyncBudgeted(runtime, [caller], { cwd: folder, env, encoding: 'utf8' })
     expect({ status: run.status, stderr: run.stderr }).toMatchObject({ status: 0 })
   }
 

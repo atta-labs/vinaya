@@ -328,13 +328,25 @@ describe('the packed install is used from a repository without Vinaya source, on
     const reading: string[] = []
     for (const file of files) {
       const source = ts.createSourceFile(file, readFileSync(join(dist, file), 'utf8'), ts.ScriptTarget.Latest, true)
-      const visit = (node: ts.Node) => {
+      const read = (name: ts.Node | undefined) => {
         if (
-          ts.isPropertyAccessExpression(node) &&
-          ts.isMetaProperty(node.expression) &&
-          ['dir', 'path', 'file'].includes(node.name.text)
+          name &&
+          (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) &&
+          ['dir', 'path', 'file'].includes(name.text)
         )
-          reading.push(`dist/${file}: import.meta.${node.name.text}`)
+          reading.push(`dist/${file}: import.meta.${name.text}`)
+      }
+      // The three ways to read a property: by dot, by bracket and by destructuring.
+      const visit = (node: ts.Node) => {
+        if (ts.isPropertyAccessExpression(node) && ts.isMetaProperty(node.expression)) read(node.name)
+        if (ts.isElementAccessExpression(node) && ts.isMetaProperty(node.expression)) read(node.argumentExpression)
+        if (
+          ts.isVariableDeclaration(node) &&
+          node.initializer &&
+          ts.isMetaProperty(node.initializer) &&
+          ts.isObjectBindingPattern(node.name)
+        )
+          for (const element of node.name.elements) read(element.propertyName ?? element.name)
         ts.forEachChild(node, visit)
       }
       visit(source)
