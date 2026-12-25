@@ -374,11 +374,16 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     expect(summary?.workGroup).toEqual({ known: true, value: 'tranche-x' })
     expect(summary?.hostId).toEqual({ known: true, value: 'host-1' })
     expect(summary?.settingsDigest).toEqual({ known: true, value: 'sha256:set' })
-    expect(summary?.pauseEntries).toEqual({
+    expect(summary?.pauseEntries).toMatchObject({
       known: true,
       value: [
-        { why: 'needs ruling', cause: 'reported-a', verifiedCause: 'verified-a' },
-        { why: 'unknown', cause: 'unknown', verifiedCause: null }
+        {
+          why: 'needs ruling',
+          cause: 'reported-a',
+          verifiedCause: 'verified-a',
+          ruling: { known: true, value: 'send_back' }
+        },
+        { why: 'unknown', cause: 'unrecorded', verifiedCause: null, ruling: { known: true, value: 'unknown' } }
       ]
     })
     expect(summary?.rulingKinds).toEqual({ known: true, value: ['send_back', 'unknown'] })
@@ -457,8 +462,78 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     } else throw new Error('expected judged')
   })
 
-  test('the summary version is 9', () => {
-    expect(SUMMARY_VERSION).toBe(9)
+  test('the summary version is 10', () => {
+    expect(SUMMARY_VERSION).toBe(10)
+  })
+})
+
+describe('summarizeRun: each pause of a run', () => {
+  const start = (time: number, attrs: Attrs = {}, spanId = 'pause-1') =>
+    event(E.pauseStarted, time, { [A.roundNumber]: 2, [A.pauseWhy]: 'escalation', ...attrs }, 'started', spanId)
+  const ended = (from: number, to: number, attrs: Attrs = {}, spanId = 'pause-1') =>
+    span(S.pause, from, to, attrs, RUN, spanId)
+  const entriesOf = (records: OtelRecord[]) => {
+    const entries = summarizeRun([...baseRun(), ...records])?.pauseEntries
+    if (!entries?.known) throw new Error('expected pause entries')
+    return entries.value
+  }
+  const noEnd = { known: false, reason: 'no end of the pause recorded' } as const
+  const endedAt = (seconds: number, by: string) => ({
+    known: true as const,
+    value: { at: new Date(seconds * 1000).toISOString(), by }
+  })
+
+  test('old records with three starts under one id give three pauses, one with the surviving end and ruling', () => {
+    const records = [
+      start(150),
+      start(200),
+      start(300),
+      ended(200, 230, { [A.pauseBy]: 'person', [A.rulingKind]: 'continue' })
+    ]
+    const summary = summarizeRun([...baseRun(), ...records])
+    expect(summary?.pauses).toBe(3)
+    expect(summary?.waitedMs).toEqual({ known: true, value: 30_000 })
+    expect(entriesOf(records).map((e) => [e.end, e.ruling, e.raisedAgain])).toEqual([
+      [noEnd, noEnd, false],
+      [endedAt(230, 'person'), { known: true, value: 'continue' }, false],
+      [noEnd, noEnd, false]
+    ])
+  })
+
+  test('starts under one id with no end at all leave the time waited unknown', () => {
+    const summary = summarizeRun([...baseRun(), start(150), start(200)])
+    expect(summary?.pauses).toBe(2)
+    expect(summary?.waitedMs).toEqual({ known: false, reason: '2 pause(s) not ended' })
+  })
+
+  test('a start read from two sources is one', () => {
+    const one = { ...start(150), eventId: 'writer:1' }
+    const records = [one, { ...one, source: 'server' }, ended(150, 160)]
+    expect(summarizeRun([...baseRun(), ...records])?.pauses).toBe(1)
+  })
+
+  test('a missing cause reads unrecorded and a recorded unknown reads unknown', () => {
+    const records = [start(150, {}, 'a'), start(200, { [A.pauseCause]: 'unknown' }, 'b')]
+    expect(entriesOf(records).map((e) => e.cause)).toEqual(['unrecorded', 'unknown'])
+  })
+
+  test('a pause raised again after the run ended it is marked, one after a person is not', () => {
+    const records = [
+      start(150, {}, 'a'),
+      ended(150, 160, { [A.pauseBy]: 'run' }, 'a'),
+      start(170, {}, 'b'),
+      ended(170, 180, { [A.pauseBy]: 'person' }, 'b'),
+      start(190, {}, 'c'),
+      ended(190, 195, { [A.pauseBy]: 'run' }, 'c'),
+      // Another cause, and another round, are not the same pause come back.
+      start(200, { [A.pauseCause]: 'other' }, 'd'),
+      ended(200, 205, { [A.pauseBy]: 'run' }, 'd'),
+      start(210, { [A.roundNumber]: 3 }, 'e'),
+      start(220, {}, 'f')
+    ]
+    expect(entriesOf(records).map((e) => e.raisedAgain)).toEqual([false, true, false, false, false, true])
+    expect(entriesOf(records)[1]?.ruling).toEqual({ known: true, value: 'unknown' })
+    expect(entriesOf(records)[0]?.ruling).toEqual({ known: true, value: null })
   })
 })
 

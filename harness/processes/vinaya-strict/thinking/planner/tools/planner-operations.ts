@@ -1834,8 +1834,11 @@ const CHECK_PUBLISH = 'plan-publish'
 /** One task of a publication: its number in the plan, the Issue it is, and the link the forge returned (absent for a task published earlier). */
 export type PublishedTask = { task: number; issue: number; url: string | null; alreadyPublished: boolean }
 
+/** A published task that got no review record because its Issue is not the approved text, with the warning that says so. */
+export type TaskWithoutReviewRecord = { task: number; issue: number; finding: CheckError }
+
 export type PublishOutcome =
-  | { ok: true; tasks: PublishedTask[]; warnings: CheckError[] }
+  | { ok: true; tasks: PublishedTask[]; warnings: CheckError[]; withoutReviewRecord: TaskWithoutReviewRecord[] }
   | {
       ok: false
       findings: CheckError[]
@@ -1905,7 +1908,7 @@ function relatedIssuesByTask(draft: PlanDraft): Map<number, number[]> {
  * no current one, as a comment that edits nothing on the Issue. A record is
  * posted only for an Issue whose live text equals the text the draft shows for
  * it, so it never vouches for a text that was not approved; a task whose Issue
- * differs is named in a warning. A related task's text, the comments or the
+ * differs is named in a warning and added to `withoutRecord`. A related task's text, the comments or the
  * trusted principals that cannot be read stop the posting, naming what. Each
  * record names every related task's hash outside its `## Documentation`
  * section too, so a later change only inside that section leaves the record
@@ -1916,7 +1919,8 @@ function postPlanReviewRecords(
   approved: ReadonlySet<number>,
   fingerprint: string,
   forge: PlannerForge,
-  warnings: CheckError[]
+  warnings: CheckError[],
+  withoutRecord: TaskWithoutReviewRecord[]
 ): CheckError[] | null {
   const stopped = (message: string, recovery: string) => [makeCheckError(CHECK_PUBLISH, message, recovery)]
   const retry = 'Check the forge connection, then call `plan_publish` again; it posts the records still missing.'
@@ -1958,13 +1962,13 @@ function postPlanReviewRecords(
     }
     const expected = publishedIssueOf(draft, task)
     if (issueDifferences(own, expected).length > 0) {
-      warnings.push(
-        makeCheckError(
-          CHECK_PUBLISH,
-          `Issue #${issue} of task ${task.number} differs from the text \`plan_draft_preview\` shows, so no review record was posted for it`,
-          `Edit Issue #${issue} to match the preview, then call \`plan_publish\` again.`
-        )
+      const differing = makeCheckError(
+        CHECK_PUBLISH,
+        `Issue #${issue} of task ${task.number} differs from the text \`plan_draft_preview\` shows, so no review record was posted for it`,
+        `Edit Issue #${issue} to match the preview, then call \`plan_publish\` again.`
       )
+      warnings.push(differing)
+      withoutRecord.push({ task: task.number, issue, finding: differing })
       continue
     }
     const relatedTexts = new Map<number, IssueText>()
@@ -2273,9 +2277,17 @@ export async function publishApprovedTasks(
   }
   // A vibe draft's record names the fingerprint its whole-draft check passed at, standing in for the review
   // round, so its first brief freezes without a hand-posted record; an edit to the Issue later makes it stale.
-  const recordFindings = postPlanReviewRecords(draft, approved, status.fingerprint, forge, warnings)
+  const withoutReviewRecord: TaskWithoutReviewRecord[] = []
+  const recordFindings = postPlanReviewRecords(
+    draft,
+    approved,
+    status.fingerprint,
+    forge,
+    warnings,
+    withoutReviewRecord
+  )
   if (recordFindings !== null) return stopAt(recordFindings)
-  return { ok: true, tasks: published, warnings }
+  return { ok: true, tasks: published, warnings, withoutReviewRecord }
 }
 
 // --- the plan review -------------------------------------------------------------

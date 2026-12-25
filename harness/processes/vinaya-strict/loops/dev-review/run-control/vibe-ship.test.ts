@@ -1563,6 +1563,57 @@ describe('vibe ship again on a branch whose pull request is open', () => {
   })
 })
 
+describe('vibe ship on a published Issue that got no review record', () => {
+  it('stops before a brief is frozen, shows the warnings, and goes on after the repair', async () => {
+    const w = world()
+    let changed = true
+    const printed: string[] = []
+    const planner = w.deps.planner
+    w.deps.out = (line) => printed.push(line)
+    w.deps.planner = (cwd) => {
+      const seat = planner(cwd)
+      return {
+        ...seat,
+        call: async (tool, args) => {
+          const answer = await seat.call(tool, args)
+          if (tool !== 'plan_publish' || !answer.ok) return answer
+          const missing = {
+            task: 1,
+            issue: ISSUE,
+            check: 'plan-publish',
+            message: `Issue #${ISSUE} of task 1 differs from the approved text`,
+            recovery: `Edit Issue #${ISSUE} to match the preview.`
+          }
+          const warnings = [{ check: 'gate', message: 'an ordinary remark', recovery: 'none' }]
+          return {
+            ok: true,
+            result: {
+              ...answer.result,
+              warnings: changed ? [...warnings, missing] : warnings,
+              withoutReviewRecord: changed ? [missing] : []
+            }
+          }
+        }
+      }
+    }
+    await runVibeShip({ agent: 'claude' }, w.deps)
+    printed.length = 0
+    const stopped = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(stopped.kind).toBe('refused')
+    expect(stopped.message).toContain(`Issue #${ISSUE} of task 1 differs`)
+    expect(stopped.message).toContain(`vinaya vibe ship --approve ${FINGERPRINT}`)
+    expect(printed).toEqual(['Warning: an ordinary remark'])
+    expect(w.calls).not.toContain('program task-brief --issue')
+
+    changed = false
+    printed.length = 0
+    const resumed = await runVibeShip({ approve: FINGERPRINT }, w.deps)
+    expect(resumed.kind, resumed.message).toBe('opened')
+    expect(printed).toContain('Warning: an ordinary remark')
+    expect(w.calls).toContain('program task-brief --issue')
+  })
+})
+
 describe('a refused first ship, run again', () => {
   const recordFile = (w: World) => join(w.runtime, 'vibe-ship', `${vibeDraftName('feature/shine')}.json`)
   const onHost = (w: World): string =>

@@ -82,6 +82,8 @@ import {
   WHOLE_LOOP_ADAPTERS,
   WHOLE_LOOP_BACKENDS,
   WHOLE_LOOP_GRADER_IDS,
+  CLOSED_LOG_URL,
+  trialConfiguration,
   type WholeLoopPorts,
   type WholeLoopForge,
   type WholeLoopOptions
@@ -925,7 +927,11 @@ describe('one setup commit names the Principal and adds the trial check', () => 
     expect(seen?.main).toBe(outcome.result.setupCommit)
     expect(seen?.parents).toBe(`${outcome.result.setupCommit} ${repository.base}`)
     expect(seen?.changed).toEqual(SETUP_FILES)
-    expect(seen?.config).toEqual({ runner: 'vinaya-engine', logs: { keepDays: 3 }, principals: [LOGIN] })
+    expect(seen?.config).toEqual({
+      runner: 'vinaya-engine',
+      logs: { keepDays: 3, url: CLOSED_LOG_URL },
+      principals: [LOGIN]
+    })
 
     const [workflowText = '', actionText = ''] = seen?.files ?? []
     expect(workflowText.startsWith('#')).toBe(true)
@@ -947,6 +953,36 @@ describe('one setup commit names the Principal and adds the trial check', () => 
       'bunx biome check .',
       'bunx turbo typecheck'
     ])
+  })
+})
+
+describe('the setup commit’s Log destination keeps its shape', () => {
+  const configure = (logs: unknown) => trialConfiguration(JSON.stringify({ logs }), LOGIN)
+  const address = 'https://log.example/v1/repos/owner/name/events'
+
+  it('a url keeps its header settings, their text unchanged, and gets the closed address', () => {
+    const headers = '"headers": { "authorization": "Bearer ${INGEST_TOKEN}" }'
+    const readHeaders = '"readHeaders": {\n      "authorization": "Bearer ${READ_TOKEN}"\n    }'
+    const made = trialConfiguration(
+      `{\n  "logs": {\n    "url": "${address}",\n    ${headers},\n    ${readHeaders}\n  }\n}\n`,
+      LOGIN
+    )
+    expect(made).toContain(`"logs": {\n    "url": "${CLOSED_LOG_URL}",\n    ${headers},\n    ${readHeaders}\n  }`)
+    expect(new URL(CLOSED_LOG_URL).hostname).toBe('127.0.0.1')
+  })
+
+  it('holds no part of the original address, and drops folder and otlp', () => {
+    const made = configure({ url: address, folder: '/var/log/trial', otlp: { endpoint: address }, keepDays: 3 })
+    for (const part of ['log.example', '/v1/repos', 'owner/name']) expect(made).not.toContain(part)
+    expect(JSON.parse(made).logs).toEqual({ url: CLOSED_LOG_URL, keepDays: 3 })
+  })
+
+  it('a logs with folder or otlp and no url gets no url', () => {
+    const rest = { headers: { authorization: 'a' }, readHeaders: { authorization: 'b' } }
+    for (const destination of [{ folder: '/var/log/trial' }, { otlp: { endpoint: address } }]) {
+      expect(JSON.parse(configure({ ...destination, ...rest, keepDays: 3 })).logs).toEqual({ keepDays: 3 })
+      expect(JSON.parse(configure({ ...destination, ...rest }))).toEqual({ principals: [LOGIN] })
+    }
   })
 })
 
@@ -1836,7 +1872,7 @@ describe('a start-only run', () => {
 const repositoryRoot = () => resolve(import.meta.dir, '../../../..')
 /** Longest one run of a base commit's tests or lint may take. */
 const BASE_TESTS_BUDGET_MS = 120_000
-const BASE_TEST_NAMES = ['log-entry-paths', 'ci-shards', 'own-workflow', 'no-log-forge-writes']
+const BASE_TEST_NAMES = ['log-entry-paths', 'ci-shards', 'own-workflow', 'no-log-forge-writes', 'log-destination']
 
 async function runInCheckout(cwd: string, argv: string[]): Promise<{ status: number | null; output: string }> {
   const run = await spawnBudgetedAsync(
@@ -1848,7 +1884,7 @@ async function runInCheckout(cwd: string, argv: string[]): Promise<{ status: num
 }
 
 describe('the setup commit keeps the base lint and workflow tests green', () => {
-  it('the setup commit keeps the base lint and workflow tests green on the oldest and newest development base', async () => {
+  it('the setup commit keeps the base lint, workflow and base Log destination test green on the oldest and newest development base', async () => {
     const bare = realSandbox()
     const cases = await loadSandboxCases('development', undefined, SANDBOX)
     const dated = cases.map((c) => {
@@ -1889,6 +1925,9 @@ describe('the setup commit keeps the base lint and workflow tests green', () => 
         .filter((file) => BASE_TEST_NAMES.some((name) => file.endsWith(`/${name}.test.ts`)))
         .map((file) => `./${file.slice('apps/cli/'.length)}`)
       expect(tests.length).toBeGreaterThanOrEqual(3)
+      expect({ base, tests }).toMatchObject({
+        tests: expect.arrayContaining([expect.stringMatching(/\/log-destination\.test\.ts$/)])
+      })
       const run = () => runInCheckout(join(clone, 'apps/cli'), [process.execPath, 'test', '--timeout=60000', ...tests])
       const ran = await run()
       expect({ base, ...ran }).toMatchObject({ status: 0 })

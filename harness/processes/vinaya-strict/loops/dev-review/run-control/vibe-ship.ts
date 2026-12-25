@@ -916,7 +916,11 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       refuse(`The fingerprint ${fingerprint} is not the stored draft's (${checked.fingerprint}).`)
     }
     if (record.issue === undefined) {
-      const issue = (await approveAndPublish(seat, draft, fingerprint, 'the Issue'))[0]?.issue
+      const published = await approveAndPublish(seat, draft, fingerprint, 'the Issue', {
+        out: deps.out,
+        again: `vinaya vibe ship --approve ${fingerprint}`
+      })
+      const issue = published[0]?.issue
       if (typeof issue !== 'number') refuse('Publishing reported no Issue.')
       record.issue = issue
       writeRecord(path, record)
