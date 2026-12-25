@@ -3,8 +3,10 @@ import { PART_ENGRAVINGS } from '@/app/(site)/_components/engravings'
 
 /* The marks the opening's hexagon can carry, cut into it as every engraving of the site is. */
 
-/** A nut at the end of an arm, solid: its slot is too fine to be cut. The fire crosses it along `d`. */
-const nut = (d: string, shape: string, delay: number) => ({ d, width: 5, delay, duration: 0.2, shape })
+/** A solid shape the fire crosses along `d`. */
+const solid = (d: string, shape: string, width: number, delay: number) => ({ d, width, delay, duration: 0.2, shape })
+/** A nut at the end of an arm, solid: its slot is too fine to be cut. */
+const nut = (d: string, shape: string, delay: number) => solid(d, shape, 5, delay)
 const line = (d: string, width: number, delay: number, duration: number) => ({ d, width, delay, duration })
 
 /** Vinaya Harness's icon (icons/harness.tsx) on a 24-unit square: main held at the centre by four arms, each with its
@@ -34,3 +36,23 @@ export const OPENING_MARKS = {
 } satisfies Record<string, { engraving: Engraving; share: number }>
 
 export type OpeningMark = keyof typeof OPENING_MARKS
+
+/** The factory, one hexagon: its foot and its right side are the hexagon's own, its roof two saw teeth and a stack that
+ * all rise as the hexagon's upper sides do, and what it makes is the solid hexagon in it, main in the harness. Its lines are
+ * as wide as the harness's, and it stands on the same square. */
+const FACTORY_ENGRAVING: Engraving = {
+  size: 24,
+  depth: 0.36,
+  strokes: [
+    line('M7.2 19.83L2.4 17.06V6.94L8.3 10.35V6.94L14.2 10.35V1.6L21.6 5.87V17.06L12 22.6Z', 1.6, 0, 0.8),
+    solid('M9.2 16H14.8', 'M12.00 13.40L14.25 14.70L14.25 17.30L12.00 18.60L9.75 17.30L9.75 14.70Z', 6, 0.7)
+  ]
+}
+
+/** What a tile can carry over its word: a page's own mark, or the factory's. */
+export const CREST_MARKS = {
+  ...OPENING_MARKS,
+  factory: { engraving: FACTORY_ENGRAVING }
+} satisfies Record<string, { engraving: Engraving }>
+
+export type CrestMark = keyof typeof CREST_MARKS

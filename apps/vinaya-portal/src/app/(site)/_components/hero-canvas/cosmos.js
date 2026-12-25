@@ -341,17 +341,9 @@ export function buildBlackHole(THREE, { radius, seed = 11 }) {
    graphics card. */
 
 /* each page draws the same flow in its own figure, six streams each (the shader holds six):
-   `streams`, the landing's loose rings at every height; `halo`, the harness's crown, tight rings orbiting the mark at its own
-   height, close and quick, turning against each other, and a little far off, floating just above the horizon; `synapse`, the brain's, loose rings like the landing's at every
+   `streams`, the landing's loose rings at every height; `synapse`, the brain's, loose rings like the landing's at every
    height, slower and set at their own angles. Columns: radius, height, wave amplitude, wave count · speed, width, squash, phase */
 const PATTERNS = {
-  halo: [
-    [2.2, 0.9, 0.12, 2, 0.04, 0.12, 1, 0.0],
-    [2.7, 1.4, 0.16, 3, -0.034, 0.14, 1, 1.6],
-    ...FLOW.close,
-    [26.0, 3.2, 0.8, 5, 0.003, 1.4, 0.6, 2.0],
-    [30.0, 4.6, 1.0, 7, -0.002, 1.8, 0.55, 5.0]
-  ],
   synapse: [
     [5.4, 1.6, 1.0, 3, 0.006, 0.45, 0.75, 0.6],
     [7.2, 3.0, 1.2, 2, -0.004, 0.6, 0.8, 2.1],
@@ -362,8 +354,6 @@ const PATTERNS = {
   ],
   streams: null
 }
-/* the share of each figure's points shown (the rest fade out one by one, as setFull does): the halo is sparser */
-const KEEP = { halo: 0.5 }
 const FLOW_VS = `
   uniform float uTime; uniform float uDpr; uniform float uKeep;
   uniform vec4 uA[6]; uniform vec4 uB[6];
@@ -419,7 +409,7 @@ export function buildEnergyFlow(THREE, { seed = FLOW.seed, pattern = 'streams' }
       ...rampUniforms(THREE),
       uTime: { value: 0 },
       uDpr: { value: 1 },
-      uKeep: { value: (KEEP[pattern] ?? 1) * 1.08 },
+      uKeep: { value: 1.08 },
       uA: { value: streams.map((s) => new THREE.Vector4(s[0], s[1], s[2], s[3])) },
       uB: { value: streams.map((s) => new THREE.Vector4(s[4], s[5], s[6], s[7])) }
     },

@@ -3,6 +3,7 @@
 import * as Ariakit from '@ariakit/react'
 import { CheckIcon } from 'lucide-react'
 import * as React from 'react'
+import { LAYER } from '../lib/layers'
 import { resolveRender } from '../lib/slot'
 import { cn } from '../lib/utils'
 import { popupMotion } from './popover'
@@ -52,17 +53,15 @@ function DropdownMenuContent({ className, sideOffset = 4, ...props }: ContentPro
       gutter={sideOffset}
       data-side={currentPlacement?.split('-')[0]}
       className={cn(
-        'z-50 min-w-32 overflow-hidden rounded-md border border-border bg-popover p-1 text-popover-foreground outline-none',
+        // no taller than the room beside its button: a longer list scrolls inside, and the arrow keys bring each item in
+        LAYER.popup,
+        'max-h-(--popover-available-height) min-w-32 overflow-x-hidden overflow-y-auto overscroll-contain rounded-md border border-border bg-popover p-1 text-popover-foreground outline-none',
         popupMotion,
         className
       )}
       {...props}
     />
   )
-}
-
-function DropdownMenuGroup(props: Ariakit.MenuGroupProps) {
-  return <Ariakit.MenuGroup data-slot='dropdown-menu-group' {...props} />
 }
 
 function DropdownMenuLabel({ className, ...props }: Ariakit.MenuGroupLabelProps) {
@@ -76,7 +75,7 @@ function DropdownMenuLabel({ className, ...props }: Ariakit.MenuGroupLabelProps)
 }
 
 const itemClass =
-  'relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none ' +
+  'relative flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm -outline-offset-2 ' +
   'data-active-item:bg-accent data-active-item:text-accent-foreground aria-disabled:pointer-events-none aria-disabled:opacity-50'
 
 type ItemProps = Omit<Ariakit.MenuItemProps, 'store'> & {
@@ -89,35 +88,6 @@ function DropdownMenuItem({ className, asChild, render, children, ...props }: It
     <Ariakit.MenuItem data-slot='dropdown-menu-item' className={cn(itemClass, className)} render={element} {...props}>
       {render || !asChild ? children : undefined}
     </Ariakit.MenuItem>
-  )
-}
-
-type CheckboxItemProps = Omit<Ariakit.MenuItemCheckboxProps, 'store' | 'name' | 'checked' | 'onChange'> & {
-  checked?: boolean
-  onCheckedChange?: (checked: boolean) => void
-}
-
-function DropdownMenuCheckboxItem({ className, children, checked, onCheckedChange, ...props }: CheckboxItemProps) {
-  const name = React.useId()
-  return (
-    <Ariakit.MenuItemCheckbox
-      data-slot='dropdown-menu-checkbox-item'
-      name={name}
-      checked={checked}
-      onChange={(event) => onCheckedChange?.(event.target.checked)}
-      className={cn(itemClass, 'pr-2 pl-8', className)}
-      {...props}
-    >
-      <span className='pointer-events-none absolute left-2 flex size-3.5 items-center justify-center'>
-        <Ariakit.MenuItemCheck
-          data-slot='dropdown-menu-item-indicator'
-          className='flex size-4 items-center justify-center'
-        >
-          <CheckIcon className='size-4' />
-        </Ariakit.MenuItemCheck>
-      </span>
-      {children}
-    </Ariakit.MenuItemCheckbox>
   )
 }
 
@@ -200,19 +170,11 @@ function DropdownMenuSeparator({ className, ...props }: Omit<Ariakit.MenuSeparat
 
 export {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
-  type CheckboxItemProps as DropdownMenuCheckboxItemProps,
   DropdownMenuContent,
-  type ContentProps as DropdownMenuContentProps,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  type ItemProps as DropdownMenuItemProps,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
-  type RadioGroupProps as DropdownMenuRadioGroupProps,
   DropdownMenuRadioItem,
-  type RadioItemProps as DropdownMenuRadioItemProps,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  type TriggerProps as DropdownMenuTriggerProps
+  DropdownMenuTrigger
 }

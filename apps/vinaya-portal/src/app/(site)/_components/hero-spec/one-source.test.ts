@@ -12,7 +12,14 @@ import ts from 'typescript'
    one does, nor is a new page until it is listed. */
 
 const SITE = join(import.meta.dir, '../..')
-const HEROES = ['_components/hero-canvas', '_components/hero-spec', '_components/hero-tiles', 'harness', 'brain']
+const HEROES = [
+  '_components/hero-canvas',
+  '_components/hero-factory',
+  '_components/hero-spec',
+  '_components/hero-tiles',
+  'harness',
+  'brain'
+]
 const SPEC = '_components/hero-spec/'
 
 /** the file an import means, from the site's folder; none for a package's or for one that is no code */
@@ -47,7 +54,8 @@ const PAGES = [
   'brain/findings/',
   'brain/mission-control/',
   'brain/proposals/',
-  'brain/statistics/'
+  'brain/statistics/',
+  'factory/'
 ]
 for (const page of PAGES) follow(`${page}page.tsx`)
 const sources = [...reached.values()].filter(({ file }) => HEROES.some((folder) => file.startsWith(`${folder}/`)))
@@ -103,6 +111,7 @@ describe('what the heroes share', () => {
         '_components/hero-canvas/hero-scene.js',
         '_components/hero-canvas/factory-scene.js',
         '_components/hero-canvas/sky-scene.js',
+        '_components/hero-factory/deploy-scene.js',
         '_components/hero-tiles/tiles-scene.js',
         '_components/hero-tiles/tiles-backdrop.js'
       ])

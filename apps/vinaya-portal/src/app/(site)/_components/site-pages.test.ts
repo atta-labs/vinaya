@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { findDocsPage } from '../docs/_lib/portal-docs'
 import { SITE_MENUS } from './site-nav'
-import { BRAIN_HREF, BRAIN_PARTS, SITE_DOCS, brainPartHref, docsFor } from './site-pages'
+import { BRAIN_HREF, BRAIN_PARTS, WAY_DOCS, brainPartHref } from './site-pages'
 
 const brainMenu = SITE_MENUS.find((menu) => menu.name === 'Vinaya Brain')
 const brainRows = brainMenu?.sections.flatMap((section) => section.items) ?? []
@@ -30,9 +30,8 @@ describe('the Brain menu', () => {
   })
 })
 
-describe('SITE_DOCS', () => {
-  it.each(Object.entries(SITE_DOCS))('points %s at a docs page that exists', (key, href) => {
-    expect(findDocsPage(href as string)).toBeDefined()
-    expect(docsFor(key as Parameters<typeof docsFor>[0])).toBe(href)
+describe('WAY_DOCS', () => {
+  it.each(Object.entries(WAY_DOCS))('points %s at a docs page that exists', (_, href) => {
+    expect(findDocsPage(href)).toBeDefined()
   })
 })

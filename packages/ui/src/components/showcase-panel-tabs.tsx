@@ -4,7 +4,7 @@ import { motion } from 'motion/react'
 import type { ReactNode } from 'react'
 import { useState } from 'react'
 import { cn } from '../lib/utils'
-import { type ShowcaseColor, ShowcasePanel } from './showcase'
+import { ShowcasePanel } from './showcase'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs'
 import { Heading } from './typography/heading'
 import { Text } from './typography/text'
@@ -31,13 +31,11 @@ export interface ShowcasePanelTab {
  * On a phone the words run in a row that scrolls sideways. `height` sizes the panel.
  */
 export function ShowcasePanelTabs({
-  colors,
   tabs,
   height = 'h-150 lg:h-160',
   label,
   className
 }: {
-  colors: [ShowcaseColor, ...ShowcaseColor[]]
   tabs: readonly ShowcasePanelTab[]
   height?: string
   /** What the row of tabs is, for assistive technology. */
@@ -53,7 +51,6 @@ export function ShowcasePanelTabs({
       className={cn('flex flex-col gap-8 lg:gap-10', className)}
     >
       <ShowcasePanel
-        colors={colors}
         height={height}
         head={
           <TabsList
@@ -67,10 +64,9 @@ export function ShowcasePanelTabs({
                 className={cn(
                   'shrink-0 border-r border-b border-border px-5 pt-4 pb-4 text-left last:border-r-0 md:px-6 md:pt-6 md:pb-6 lg:px-7',
                   'whitespace-nowrap font-sans text-xl font-semibold leading-none tracking-tight normal-case sm:text-2xl lg:text-3xl xl:text-4xl',
-                  'bg-card text-muted-foreground/70 hover:text-foreground/80',
+                  'bg-card text-muted-foreground hover:text-foreground',
                   // the open tab is see-through: the panel's own light runs up into it
                   'data-[active]:border-b-transparent data-[active]:bg-transparent data-[active]:text-foreground',
-                  'focus-visible:ring-inset',
                   // the shared indicator is the open tab's accent line, along its top edge
                   '[&>[aria-hidden]]:top-0 [&>[aria-hidden]]:bottom-auto [&>[aria-hidden]]:bg-ring'
                 )}

@@ -4,6 +4,7 @@ import '../../_components/hero-canvas/hero-core.css'
 import type { CMSTheme } from '@vinaya/cms'
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, Code, Lightbulb, ListChecks, type LucideIcon, NotebookPen, ShieldCheck, Zap } from 'lucide-react'
+import { motion } from 'motion/react'
 import { BrandIcon, type Brand } from '@/process/components/BrandIcon'
 import {
   Badge,
@@ -28,7 +29,6 @@ import { BoardShot } from '../mission-control/_components/shots'
 import { ProposalShot } from '../proposals/_components/shots'
 import { StatisticsPeek as StatisticsShot } from '../statistics/_components/StatisticsShowcase'
 import { usePinnedFrames } from '../../vinaya-process/_components/use-pinned-progress'
-import css from './how-it-learns.module.css'
 import { BrainSky } from './BrainSky'
 import { Browser, Laptop, PlaceThemes, Rack } from './places'
 
@@ -119,7 +119,8 @@ const LOG_LINES = [
   ['11:06:41', 'onchain-rewind 905', 'Checks passed on push', 'good']
 ] as const
 
-const TONE = { warn: css.warn, bad: css.bad, good: css.good, '': undefined } as const
+/** How a line went, as the ink of its words. */
+const TONE = { warn: 'warning', bad: 'destructive', good: 'success', '': undefined } as const
 
 const SCREENS = [
   { title: 'Any workflow', line: 'Plan, code, review: the Vinaya Harness, or your own tools.' },
@@ -161,71 +162,129 @@ const STAGE_TINT = {
   review: 'from-success/9'
 } as const
 
-/** One step: who plays it, by an agent's drawn icon (drawn bare: the drawing is its own frame), a tool's brand or a
- * generic icon, in a round node; its name under it. */
-function StepNode({ step }: { step: Step }) {
+/** The dot before a stage's name, in the stage's own colour. */
+const STAGE_DOT = {
+  plan: 'bg-chart-5 outline-chart-5/35',
+  code: 'bg-ring outline-ring/35',
+  review: 'bg-success outline-success/35'
+} as const
+
+/** The column of the lanes each stage's steps sit in. */
+const STAGE_COLUMN = { plan: 'col-start-2', code: 'col-start-3', review: 'col-start-4' } as const
+
+/** The columns the bands, the stage heads and every lane share, so they line up: the loop's name, then a stage each. */
+const LANE_GRID = 'grid grid-cols-[216px_repeat(3,minmax(0,1fr))] gap-x-4'
+
+/* Where the gap after each stage column sits on the lane's line, as a share of the line's length on the pinned screen
+   (848 px: three columns of 266.7 px, the two 16 px gaps between them and 16 px past the last). The line is drawn only in
+   the gaps, so it joins plan, code and review without crossing over them. */
+const LANE_GAPS = {
+  plan: [0.3145, 0.3333],
+  code: [0.6478, 0.6667],
+  review: [0.9811, 1]
+} as const
+
+/** What a step is drawn as: an agent's icon, a tool's brand in its own colour, or a generic icon. */
+function StepIcon({ step, className }: { step: Step; className?: string }) {
   return (
-    <li className={css.step}>
-      <span className={cn(css.node, step.agent && css.bare)}>
-        <span className={cn(css.stepIcon, step.tone)}>
-          {step.agent && <NamedIcon name={step.agent} size='fill' />}
-          {step.brand && <BrandIcon brand={step.brand} className='size-full' />}
-          {step.Icon && <step.Icon className='size-full text-foreground' strokeWidth={1.5} />}
-        </span>
+    <span className={cn('inline-flex', step.tone, className)}>
+      {step.agent && <NamedIcon name={step.agent} size='fill' />}
+      {step.brand && <BrandIcon brand={step.brand} className='size-full' />}
+      {step.Icon && <step.Icon className='size-full text-foreground' strokeWidth={1.5} />}
+    </span>
+  )
+}
+
+/** A loop's own icon. */
+function LoopIcon({ loop, className }: { loop: Loop; className?: string }) {
+  return (
+    <span className={cn('inline-flex flex-none', className)}>
+      {'name' in loop.icon ? (
+        <NamedIcon name={loop.icon.name} size='fill' />
+      ) : (
+        <loop.icon.Icon className='size-full text-foreground' strokeWidth={1.5} />
+      )}
+    </span>
+  )
+}
+
+/** One step on a lane: a round node on the line, its name under it. An agent is drawn bare: the drawing is its own
+ * frame, its hexagon filled with the page's colour so the stage's tint stops at its edge. */
+function LaneStep({ step }: { step: Step }) {
+  return (
+    <li className='relative flex justify-center'>
+      <span
+        className={cn(
+          'inline-flex size-13 items-center justify-center rounded-full outline-6 outline-background',
+          !step.agent && 'border border-border bg-card'
+        )}
+      >
+        {step.agent ? (
+          <span className='relative isolate inline-flex'>
+            <span aria-hidden='true' className='absolute top-2.25 left-1.25 -z-1 size-9 clip-hexagon bg-background' />
+            <StepIcon step={step} className='size-11.5' />
+          </span>
+        ) : (
+          <StepIcon step={step} className='size-6.5' />
+        )}
       </span>
-      <span className={css.stepName}>{step.name}</span>
+      <Text
+        as='span'
+        size='sm'
+        leading='tight'
+        tone={step.agent ? 'foreground' : 'muted'}
+        className='absolute top-full left-1/2 mt-2 -translate-x-1/2 whitespace-nowrap'
+      >
+        {step.name}
+      </Text>
     </li>
   )
 }
 
-/** One loop, as one lane: its name, then a track running through the three stage columns with its steps as nodes on
- * it; the scroll draws the track over `draw`. Below 900 px wide the lane stacks: a row per stage, its name
- * then its steps. */
+/** One loop, as one lane: its name, then a line running through the three stage columns with its steps as nodes on it;
+ * the scroll draws the line over `draw`. */
 function LoopLane({ loop, draw }: { loop: Loop; draw: readonly [number, number] }) {
   return (
-    <div className={cn(css.lane, loop.vinaya && css.vinaya)}>
-      <span className={css.loopHead}>
-        <span className={css.loopIcon}>
-          {'name' in loop.icon ? (
-            <NamedIcon name={loop.icon.name} size='fill' />
-          ) : (
-            <loop.icon.Icon className='size-full text-foreground' strokeWidth={1.5} />
-          )}
-        </span>
+    <div className={cn('relative h-28 items-center', LANE_GRID)}>
+      <span className='col-start-1 row-start-1 flex min-w-0 items-center gap-3 pl-1'>
+        <LoopIcon loop={loop} className='size-7' />
         <span className='flex min-w-0 flex-col'>
-          <span className={css.loopName}>{loop.name}</span>
-          <span className={css.loopNote}>{loop.note}</span>
+          <Text as='span' size='lg' weight='medium' tracking='tight' className='whitespace-nowrap'>
+            {loop.name}
+          </Text>
+          <Text as='span' size='xs' family='mono' tone='muted' className='truncate'>
+            {loop.note}
+          </Text>
         </span>
       </span>
-      <div className={css.row}>
-        <Wire className={css.track} draw={draw} />
-        {STAGES.map((stage) => (
-          <Fragment key={stage.role}>
-            {/* the stage's name beside its steps, shown only where the loops stack below 900 px wide */}
-            <span className={cn(css.stageTag, css[stage.role])}>
-              <i />
-              {stage.name}
-            </span>
-            <ul className={css.stageSteps}>
-              {loop.steps
-                .filter((step) => step.role === stage.role)
-                .map((step) => (
-                  <StepNode key={step.name} step={step} />
-                ))}
-            </ul>
-          </Fragment>
-        ))}
-      </div>
+      {STAGES.map((stage) => (
+        <Fragment key={stage.role}>
+          <Wire
+            draw={draw}
+            part={LANE_GAPS[stage.role]}
+            className={cn('row-start-1 -mr-4 w-4 justify-self-end', STAGE_COLUMN[stage.role])}
+          />
+          <ul className={cn('relative z-1 row-start-1 flex items-center justify-evenly', STAGE_COLUMN[stage.role])}>
+            {loop.steps
+              .filter((step) => step.role === stage.role)
+              .map((step) => (
+                <LaneStep key={step.name} step={step} />
+              ))}
+          </ul>
+        </Fragment>
+      ))}
     </div>
   )
 }
 
-/** The loops that write the Log: the stage columns, a lane per loop, the lanes merging into the line to the Log. */
-function LoopCards({ className }: { className?: string }) {
+/** The loops that write the Log, across a wide screen: the stage columns and a lane per loop. On the pinned screen
+ * (`merge`) the three lanes merge at the right into the one line to the Log, and light with it once it has started. */
+function LoopLanes({ merge, className }: { merge?: boolean; className?: string }) {
   return (
-    <div className={cn(css.loops, className)}>
-      <div className={css.lanes}>
-        <div aria-hidden='true' className={css.bands}>
+    <div className={className}>
+      {/* room under the last lane, so its steps' names never sit on the stage columns' bottom edge */}
+      <div className='relative pb-6'>
+        <div aria-hidden='true' className={cn('pointer-events-none absolute inset-0', LANE_GRID)}>
           <span />
           {/* the three stage columns: tiles on one frame's band, as far apart as the band is thick */}
           <Frame className='col-span-3 -m-1 grid grid-cols-3'>
@@ -237,71 +296,191 @@ function LoopCards({ className }: { className?: string }) {
             ))}
           </Frame>
         </div>
-        <div className={css.stages}>
+        <div className={cn('relative h-10 items-center', LANE_GRID)}>
           <span />
           {STAGES.map((stage) => (
-            <span key={stage.role} className={cn(css.stage, css[stage.role])}>
-              <i />
-              {stage.name}
+            <span key={stage.role} className='flex items-center justify-center gap-2'>
+              <span className={cn('size-1.5 rounded-full outline-2', STAGE_DOT[stage.role])} />
+              <Text as='span' variant='eyebrow' weight='normal' tone='muted'>
+                {stage.name}
+              </Text>
             </span>
           ))}
         </div>
         {LOOPS.map((loop, i) => (
           <LoopLane key={loop.name} loop={loop} draw={LANE_DRAW[i] ?? LANE_DRAW[0]} />
         ))}
-        <span aria-hidden='true' className={css.merge} />
-      </div>
-    </div>
-  )
-}
-
-/**
- * A wire: a faint hairline the scroll fills with light over its stretch `draw` of the pin's progress, one packet riding
- * the light's tip. The frame scales the light and places the packet, across or, for a `down` wire, down.
- */
-function Wire({ className, draw, down }: { className?: string; draw: readonly [number, number]; down?: boolean }) {
-  return (
-    <span
-      aria-hidden='true'
-      data-wire={draw.join(' ')}
-      data-down={down || undefined}
-      className={cn(css.wire, down && css.down, className)}
-    >
-      <b />
-      <i className={down ? 'hidden' : undefined} />
-    </span>
-  )
-}
-
-/** The Log's lines, scrolling up, each coloured by how it went. */
-function LogLines() {
-  return (
-    // faded at both ends by a mask, not by a painted gradient, so the fade follows whatever surface is under it
-    <div aria-hidden='true' className={cn(css.stream, 'mask-y-from-80%')}>
-      <div className={css.roll}>
-        {[0, 1].flatMap((copy) =>
-          LOG_LINES.map(([time, where, what, tone]) => (
-            <div key={`${copy}-${time}`} className={css.entry}>
-              <span className={css.time}>{time}</span>
-              <span className={TONE[tone]}>
-                <span className={css.where}>{where} · </span>
-                {what}
-              </span>
-            </div>
-          ))
+        {merge && (
+          // a bracket from the first lane's line to the last's, the middle lane's line running through it
+          <span
+            aria-hidden='true'
+            className={cn(
+              'absolute top-23.75 -right-14 h-56.5 w-14 rounded-r-4xl border-2 border-l-0 border-border/80 transition-colors duration-300',
+              'after:absolute after:inset-x-0 after:top-27.75 after:h-0.5 after:bg-border/80',
+              'group-has-[>[data-wire][data-on]]/flow:border-ring/75 group-has-[>[data-wire][data-on]]/flow:after:bg-ring/75'
+            )}
+          />
         )}
       </div>
     </div>
   )
 }
 
+/** The loops that write the Log, on a phone or a tablet: one card, a block per loop. Its name, then a row per stage:
+ * the stage's name on the left and its steps beside it in two equal columns, which line up from row to row and loop to
+ * loop. The rows carry the order, so no line is drawn. From the `sm` width every size steps up. */
+function LoopList({ className }: { className?: string }) {
+  return (
+    <Card texture={false} className={cn('px-4 max-[375px]:px-3 sm:px-6', className)}>
+      {LOOPS.map((loop) => (
+        <div
+          key={loop.name}
+          className='flex flex-col gap-2.5 border-border/70 py-3.5 not-first:border-t sm:gap-3.5 sm:py-5'
+        >
+          <span className='flex min-w-0 items-center gap-2.5'>
+            <LoopIcon loop={loop} className='size-5.5 sm:size-6.5' />
+            <span className='flex min-w-0 flex-wrap items-baseline gap-x-2.5'>
+              <Text
+                as='span'
+                size={{ base: 'lg', sm: 'xl' }}
+                weight='medium'
+                leading='snug'
+                tracking='tight'
+                className='whitespace-nowrap'
+              >
+                {loop.name}
+              </Text>
+              <Text as='span' size='xs' family='mono' tone='muted' className='truncate'>
+                {loop.note}
+              </Text>
+            </span>
+          </span>
+          <div className='grid grid-cols-[60px_minmax(0,1fr)] items-center gap-y-2 sm:grid-cols-[104px_minmax(0,1fr)] sm:gap-y-3'>
+            {STAGES.map((stage) => (
+              <Fragment key={stage.role}>
+                <span className='flex items-center gap-1.75'>
+                  <span className={cn('size-1.5 rounded-full', STAGE_DOT[stage.role])} />
+                  <Text as='span' variant='eyebrow' size={{ base: '2xs', sm: 'xs' }} weight='normal' tone='muted'>
+                    {stage.name}
+                  </Text>
+                </span>
+                <ul className='grid grid-cols-2 gap-x-2.5 gap-y-2 max-[375px]:gap-x-1.5'>
+                  {loop.steps
+                    .filter((step) => step.role === stage.role)
+                    .map((step) => (
+                      // a stage with one step gives it the whole row
+                      <li
+                        key={step.name}
+                        className='flex min-w-0 items-center gap-2 only:col-span-full max-[375px]:gap-1.5'
+                      >
+                        <span className='inline-flex size-7 flex-none items-center justify-center rounded-full border border-border bg-background outline-6 outline-background max-[375px]:size-6 sm:size-9.5'>
+                          {/* an agent's drawing, antennae and all, is drawn larger than a plain icon */}
+                          <StepIcon step={step} className={step.agent ? 'size-5 sm:size-7' : 'size-3.5 sm:size-4.75'} />
+                        </span>
+                        <Text as='span' size={{ base: 'sm', sm: 'lg' }} leading='tight' className='min-w-0 truncate'>
+                          {step.name}
+                        </Text>
+                      </li>
+                    ))}
+                </ul>
+              </Fragment>
+            ))}
+          </div>
+        </div>
+      ))}
+    </Card>
+  )
+}
+
+/**
+ * A wire: a faint hairline the scroll fills with light over its stretch `draw` of the pin's progress, one packet riding
+ * the light's tip, shown only while the wire is drawing. The frame scales the light and places the packet, across or, for
+ * a `down` wire, down. `part` is the share of a longer line this wire shows, where the rest of that line is not drawn: it
+ * fills as the line's tip crosses it, and carries no packet. A `down` wire hangs from the middle of its parent's foot to
+ * the bottom of the screen, which clips it. Under reduced motion a wire stands full.
+ */
+function Wire({
+  className,
+  draw,
+  part,
+  down
+}: {
+  className?: string
+  draw: readonly [number, number]
+  part?: readonly [number, number]
+  down?: boolean
+}) {
+  return (
+    <span
+      aria-hidden='true'
+      data-wire={[...draw, ...(part ?? [])].join(' ')}
+      data-down={down || undefined}
+      className={cn(
+        'group/wire block bg-border/55',
+        down ? 'absolute top-full left-1/2 -ml-px h-screen w-0.5' : 'relative h-0.5 flex-1',
+        className
+      )}
+    >
+      <span
+        className={cn(
+          'absolute inset-0 bg-ring/75 motion-reduce:scale-100',
+          down ? 'origin-top scale-y-0' : 'origin-left scale-x-0'
+        )}
+      />
+      <span
+        className={cn(
+          'absolute -top-0.75 left-0 size-2 rounded-full bg-ring opacity-0 outline-2 outline-ring/35 transition-opacity duration-200 group-data-live/wire:opacity-100 motion-reduce:hidden',
+          (down || part) && 'hidden'
+        )}
+      />
+    </span>
+  )
+}
+
+/** The Log's lines, scrolling up, each coloured by how it went. The list is written twice and moves up by one of its
+ * two copies, so each pass ends where the next begins; still, it stands at its first line. */
+function LogLines() {
+  const reduced = useReducedMotion()
+  return (
+    // faded at both ends by a mask, not by a painted gradient, so the fade follows whatever surface is under it
+    <div aria-hidden='true' className='relative h-75 overflow-hidden mask-y-from-80%'>
+      <motion.div
+        key={reduced ? 'still' : 'rolling'}
+        className='flex flex-col'
+        animate={reduced ? undefined : { transform: ['translateY(0%)', 'translateY(-50%)'] }}
+        transition={{ duration: 22, ease: 'linear', repeat: Number.POSITIVE_INFINITY }}
+      >
+        {[0, 1].flatMap((copy) =>
+          LOG_LINES.map(([time, where, what, tone]) => (
+            <div
+              key={`${copy}-${time}`}
+              className='grid grid-cols-[72px_minmax(0,1fr)] gap-2.5 pb-2.25 min-[900px]:grid-cols-[84px_minmax(0,1fr)]'
+            >
+              <Text as='span' size='sm' family='mono' tone='muted'>
+                {time}
+              </Text>
+              {/* on a narrow screen a line wraps rather than cutting off */}
+              <Text as='span' size='sm' family='mono' tone={TONE[tone]} className='min-[900px]:truncate'>
+                <span className='text-muted-foreground'>{where} · </span>
+                {what}
+              </Text>
+            </div>
+          ))
+        )}
+      </motion.div>
+    </div>
+  )
+}
+
 function LogCard({ className }: { className?: string }) {
   return (
-    <Card className={cn(css.log, className)}>
+    <Card className={cn('flex flex-col gap-3 px-5.5 py-4.5', className)}>
       <span className='flex items-center justify-between'>
-        <span className={css.kicker}>
-          <span className={css.dot} />
-          Vinaya Log
+        <span className='flex items-center gap-2'>
+          <span className='size-2 rounded-full bg-ring' />
+          <Text as='span' variant='eyebrow' weight='normal' tone='muted'>
+            Vinaya Log
+          </Text>
         </span>
         <Badge variant='status' tone='success' size='xs'>
           Live
@@ -325,8 +504,11 @@ function PartPeek({ id }: { id: string }) {
   const Shot = PEEKS[id]
   if (!Shot) return null
   return (
-    <span aria-hidden='true' className={cn(css.peek, 'group-hover:opacity-100 group-focus-visible:opacity-100')}>
-      <span className={css.peekShot}>
+    <span
+      aria-hidden='true'
+      className='pointer-events-none absolute top-13 right-0 bottom-0 left-5/12 -z-1 hidden overflow-hidden opacity-75 mask-l-from-55% mask-b-from-30% mask-b-to-72% group-hover:opacity-100 group-focus-visible:opacity-100 min-[900px]:block'
+    >
+      <span className='block w-270 zoom-34'>
         <Shot />
       </span>
     </span>
@@ -337,8 +519,8 @@ function PartPeek({ id }: { id: string }) {
 function BrainCard({ className }: { className?: string }) {
   return (
     // the four parts: tiles on the plate, lit under the pointer as every grid of tiles that opens somewhere is
-    // (ShowcaseGrid's `alive`). The two that are built, Mission Control and Statistics, are the product: they take the
-    // large tiles; the two still planned sit in a short row under them
+    // (ShowcaseGrid's `alive`). The two with a screen, Mission Control and Statistics, take the large
+    // tiles; the two that are commands today, their screens planned, sit in a short row under them
     <ShowcaseGrid alive className={cn('grid-cols-2 md:grid-cols-2', className)}>
       {BRAIN_PARTS.map((part) => (
         <NextLink
@@ -346,25 +528,32 @@ function BrainCard({ className }: { className?: string }) {
           href={brainPartHref(part)}
           variant='unstyled'
           className={cn(
-            'group relative isolate flex h-full min-w-0 flex-col overflow-hidden rounded-xl text-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            'group relative isolate flex h-full min-w-0 flex-col overflow-hidden rounded-xl text-foreground no-underline',
             // one inset on every tile, so the four parts' words line up across the grid
             part.built ? 'min-h-64 gap-5 p-6' : 'gap-2 px-6 py-4'
           )}
         >
-          <span className={css.partTop}>
-            <span className={css.verb}>{part.verb}</span>
+          <span className='flex items-center justify-between gap-2.5'>
+            <Text as='span' variant='eyebrow' size='2xs' weight='normal' tone='muted'>
+              {part.verb}
+            </Text>
             <Badge variant={part.built ? 'status' : 'label'} tone={part.built ? 'success' : undefined} size='xs'>
-              {part.built ? 'Built' : 'Defined'}
+              {part.built ? 'Built' : 'Command'}
             </Badge>
           </span>
-          <span className={cn(css.partIcon, part.built ? 'size-16!' : 'hidden!')}>
-            <NamedIcon name={part.id} size='fill' />
-          </span>
-          {/* a planned part's tile is a short row: no room for a corner of its screen */}
+          {/* the tile of a part with no screen yet is a short row: no room for its icon or a corner of its screen */}
+          {part.built && (
+            <span className='inline-flex size-16'>
+              <NamedIcon name={part.id} size='fill' />
+            </span>
+          )}
           {part.built && <PartPeek id={part.id} />}
-          <span className={cn(css.partName, part.built && 'mt-auto')}>
-            {part.name}
-            <Button asChild variant='outline' size='sm' className={css.partCta}>
+          {/* a phone's tile is too narrow for the name and its button side by side: the button goes under the name */}
+          <span className='mt-auto flex flex-col items-start justify-between gap-2.5 min-[900px]:flex-row min-[900px]:items-center'>
+            <Text as='span' size='lg' weight='medium'>
+              {part.name}
+            </Text>
+            <Button asChild variant='outline' size='sm' className='flex-none'>
               <span>
                 Explore
                 <ArrowRight aria-hidden />
@@ -380,39 +569,72 @@ function BrainCard({ className }: { className?: string }) {
 /** Where each screen sits on the track: side by side. */
 const PLACE_ON_TRACK = ['col-start-1', 'col-start-2', 'col-start-3'] as const
 
+/** Each screen's glow: a soft light behind its body, in the colour of what it shows. */
+const GLOW = [
+  'bg-radial-[40%_45%_at_40%_62%] from-chart-5/14',
+  'bg-radial-[40%_45%_at_50%_62%] from-ring/12',
+  'bg-radial-[40%_45%_at_50%_62%] from-success/12'
+] as const
+
+function Glow({ index }: { index: number }) {
+  return (
+    <span
+      aria-hidden='true'
+      className={cn('pointer-events-none absolute inset-0 to-transparent to-70%', GLOW[index])}
+    />
+  )
+}
+
+/** The body of a pinned screen, 416 px tall: its middle is the line's height on every screen. */
+const PINNED_BODY = 'group/flow absolute inset-x-0 top-1/2 z-1 -mt-35.75 flex h-104 items-center'
+
 /** One pinned screen: its glow, its title and line, and its body on the line. */
 function Screen({ index }: { index: number }) {
   const screen = SCREENS[index]
   if (!screen) return null
   return (
-    <div data-screen={index} className={cn(css.screen, PLACE_ON_TRACK[index])}>
-      <span aria-hidden='true' className={cn(css.glow, [css.glow0, css.glow1, css.glow2][index])} />
-      <div className={css.head}>
-        <h3 className={css.title}>{screen.title}</h3>
-        <p className={css.line}>{screen.line}</p>
+    <div
+      data-screen={index}
+      className={cn(
+        'relative h-full overflow-hidden transition-opacity duration-500 motion-reduce:transition-none',
+        PLACE_ON_TRACK[index]
+      )}
+    >
+      <Glow index={index} />
+      <div className='absolute inset-x-0 top-1/2 z-2 -mt-74.25 flex flex-col items-center gap-4.5 text-center'>
+        <Heading level={3} variant='headline' weight='medium' tracking='tight'>
+          {screen.title}
+        </Heading>
+        <Text variant='lead' tone='muted'>
+          {screen.line}
+        </Text>
       </div>
       {index === 0 && (
-        <div className={cn(css.body, css.flow)}>
-          <span className={css.lead} />
-          <LoopCards className={css.loopsPinned} />
+        <div className={PINNED_BODY}>
+          {/* room on the left so the loops sit centred, and the line leaves from their right edge */}
+          <span className='-mr-140 w-1/2 flex-none' />
+          {/* the 24 px on top balances the room under the last lane, so the middle lane's line, where the merge sends the
+              line out, sits on the body's middle */}
+          <LoopLanes merge className='mt-6 h-110 w-280 flex-none pr-14' />
           <Wire draw={DRAW.loopsOut} />
         </div>
       )}
       {index === 1 && (
-        <div className={cn(css.body, css.flow)}>
+        <div className={PINNED_BODY}>
           <Wire draw={DRAW.logIn} />
-          <LogCard className={css.logPinned} />
+          <LogCard className='w-165 flex-none' />
           <Wire draw={DRAW.logOut} />
         </div>
       )}
       {index === 2 && (
-        <div className={cn(css.body, css.flow)}>
+        <div className={PINNED_BODY}>
           <Wire draw={DRAW.brainIn} />
-          <div className={css.brainHold}>
-            <BrainCard className={cn(css.brainPinned, 'w-215!')} />
+          <div className='relative flex-none'>
+            <BrainCard className={'w-215'} />
             <Wire draw={DRAW.brainDown} down />
           </div>
-          <span className={css.end} />
+          {/* keeps the card centred where the line would have left */}
+          <span className='flex-1' />
         </div>
       )}
     </div>
@@ -428,22 +650,32 @@ function SideScreen({ index }: { index: number }) {
   const into = [undefined, DRAW.logIn, DRAW.brainIn][index]
   const out = [DRAW.loopsOut, DRAW.logOut][index]
   return (
-    <div data-screen={index} className={cn(css.sideScreen, 'justify-center', PLACE_ON_TRACK[index])}>
-      <span aria-hidden='true' className={cn(css.glow, [css.glow0, css.glow1, css.glow2][index])} />
-      <div className={css.sideHead}>
-        <h3 className={css.sideTitle}>{screen.title}</h3>
-        <p className={css.sideLine}>{screen.line}</p>
+    <div
+      data-screen={index}
+      className={cn(
+        'relative flex h-full flex-col justify-center gap-4 overflow-hidden pt-22 pb-6 transition-opacity duration-500 motion-reduce:transition-none',
+        PLACE_ON_TRACK[index]
+      )}
+    >
+      <Glow index={index} />
+      <div className='relative z-1 flex min-h-34 flex-col items-center gap-2.5 px-6 pt-0.5 text-center'>
+        <Heading level={3} size='4xl' weight='medium' leading='none'>
+          {screen.title}
+        </Heading>
+        <Text tone='muted' className='max-w-136'>
+          {screen.line}
+        </Text>
       </div>
       {/* the card stays close under its title: the two sit together in the middle of the screen, never a gap between */}
-      <div className={cn(css.sideBody, 'max-h-136')}>
-        {into ? <Wire draw={into} className={css.sideWire} /> : <span className={css.sideWire} />}
-        <div data-side-card className={cn(css.sideCard, 'relative w-[min(32rem,calc(100%-40px))]!')}>
-          {index === 0 && <LoopCards />}
+      <div className={'relative z-1 flex max-h-136 min-h-0 flex-1 items-center'}>
+        {into ? <Wire draw={into} className='min-w-4 flex-1' /> : <span className='min-w-4 flex-1' />}
+        <div data-side-card className='relative w-[calc(100%-40px)] max-w-128 flex-none'>
+          {index === 0 && <LoopList />}
           {index === 1 && <LogCard />}
           {index === 2 && <BrainCard />}
           {index === 2 && <Wire draw={DRAW.brainDown} down />}
         </div>
-        {out ? <Wire draw={out} className={css.sideWire} /> : <span className={css.sideWire} />}
+        {out ? <Wire draw={out} className='min-w-4 flex-1' /> : <span className='min-w-4 flex-1' />}
       </div>
     </div>
   )
@@ -756,7 +988,12 @@ function Stacked() {
               {screen.line}
             </Text>
           </div>
-          {i === 0 && <LoopCards className='w-full max-w-xl' />}
+          {i === 0 && (
+            <>
+              <LoopList className='w-full max-w-xl min-[900px]:hidden' />
+              <LoopLanes className='hidden w-full max-w-xl min-[900px]:block' />
+            </>
+          )}
           {i === 1 && <LogCard className='w-full max-w-xl' />}
           {i === 2 && <BrainCard className='w-full max-w-xl' />}
         </div>
@@ -786,7 +1023,7 @@ function useDownWires(section: RefObject<HTMLElement | null>, enabled: boolean) 
         const length = Math.max(1, screen.getBoundingClientRect().bottom - wire.getBoundingClientRect().top)
         const draw = Math.min(Math.max(past / length, 0), 1)
         // no lit line down: only the particle travels it
-        if (fill) fill.style.transform = 'scaleY(0)'
+        if (fill) fill.style.scale = '1 0'
         if (packet) packet.style.top = `${(draw * length - 4).toFixed(1)}px`
         wire.toggleAttribute('data-live', draw > 0 && draw < 1)
         wire.toggleAttribute('data-on', draw > 0)
@@ -826,14 +1063,15 @@ export function HowItLearns({ shade, themes }: { shade: boolean | number; themes
       if (strip) strip.style.transform = `translate3d(${(-at * 100) / 3}%, 0, 0)`
     }
     for (const wire of section.querySelectorAll<HTMLElement>('[data-wire]:not([data-down])')) {
-      const [from = 0, to = 1] = (wire.dataset.wire ?? '').split(' ').map(Number)
-      const draw = easeInOutQuad(progressBetween(p, from, to))
+      const [from = 0, to = 1, start = 0, end = 1] = (wire.dataset.wire ?? '').split(' ').map(Number)
+      // the light's tip along the whole line, then how much of the part this wire shows it has crossed
+      const draw = progressBetween(easeInOutQuad(progressBetween(p, from, to)), start, end)
       // a wire whose light has not moved since the last frame is left alone: only the one being drawn changes
       if (drawn.get(wire) === draw) continue
       drawn.set(wire, draw)
       const [fill, packet] = wire.children as unknown as [HTMLElement?, HTMLElement?]
       const down = wire.hasAttribute('data-down')
-      if (fill) fill.style.transform = `${down ? 'scaleY' : 'scaleX'}(${draw.toFixed(4)})`
+      if (fill) fill.style.scale = down ? `1 ${draw.toFixed(4)}` : `${draw.toFixed(4)} 1`
       if (packet) packet.style[down ? 'top' : 'left'] = `calc(${draw.toFixed(4)} * (100% - 8px))`
       wire.toggleAttribute('data-live', draw > 0 && draw < 1)
       wire.toggleAttribute('data-on', draw > 0)

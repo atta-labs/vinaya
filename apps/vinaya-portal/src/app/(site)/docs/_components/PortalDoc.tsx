@@ -11,11 +11,11 @@ import {
   Code,
   NextLink,
   Heading,
+  TerminalCommand,
   Text
 } from '@vinaya/ui'
 import { iconForPage } from '../../_components/icons'
 import { DOCS_NAV, type DocsGroup, sectionId, topKey } from '../_lib/portal-docs'
-import { CommandBlock } from '../(standalone)/cli/_components/CommandBlock'
 import { commandSlug } from '../(standalone)/cli/_components/command-slug'
 import { DetailText } from '../(standalone)/cli/_components/DetailText'
 import { ConfigFieldSection } from '../(standalone)/config/_components/ConfigFieldSection'
@@ -136,13 +136,17 @@ export function CommandList({ names }: { names: string[] }) {
           <Heading level={3} variant='docSubsection' family='mono'>
             {command.name}
           </Heading>
-          <CommandBlock
-            command={
-              command.name === 'init' || command.name === 'quickstart'
-                ? `npx @attalabs/vinaya ${command.name}`
-                : `vinaya ${command.name}`
-            }
-          />
+          {/* the box is as wide as its command, not as the column */}
+          <div className='flex'>
+            <TerminalCommand
+              size='sm'
+              command={
+                command.name === 'init' || command.name === 'quickstart'
+                  ? `npx @attalabs/vinaya ${command.name}`
+                  : `vinaya ${command.name}`
+              }
+            />
+          </div>
           <Text family='sans'>{command.description}</Text>
           {command.details?.map((paragraph) => (
             <DetailText key={paragraph} text={paragraph} />

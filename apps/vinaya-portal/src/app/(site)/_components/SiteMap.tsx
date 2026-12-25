@@ -7,18 +7,19 @@ import { SITE_MENUS, type SiteMenu } from './site-nav'
 /**
  * Where each menu sits at desktop width, on a grid of four even columns. The Vinaya Harness fills the first rows, its
  * blocks four to a row. Vinaya Brain and Docs share the row under it: the Brain over two columns, its blocks side by
- * side, then Docs.
+ * side, then Docs, then the factory's own page.
  */
 const PLACE: Record<string, string> = {
   'Vinaya Harness': 'xl:col-span-4 xl:col-start-1',
   'Vinaya Brain': 'xl:col-span-2 xl:col-start-1',
-  Docs: 'xl:col-span-1 xl:col-start-3'
+  Docs: 'xl:col-span-1 xl:col-start-3',
+  'Vinaya Factory': 'xl:col-span-1 xl:col-start-4'
 }
 
 /**
  * The docs page that explains each row, by the row's name. The map is the way into the docs: a row leads to the page
- * that explains it, not to the site page that shows it. A row with no entry (the Docs menu's own rows) already leads
- * to the docs.
+ * that explains it, not to the site page that shows it. A row with no entry leads where the menu says: the
+ * Docs menu's own rows to the docs, the factory's to its page.
  */
 const DOCS_OF: Record<string, string> = {
   'Complex work': '/docs/process/guides/from-a-goal',
@@ -44,7 +45,6 @@ const DOCS_OF: Record<string, string> = {
   'Task scope checks': '/docs/process/gates/ring1-pull-request-checks',
   'Review evidence checks': '/docs/process/gates/ring1-pull-request-checks',
   'All the checks': '/docs/process/checks',
-  'Factory mode': '/docs/process/vinaya-keys',
   'The loop': '/docs/process/vinaya-keys',
   'Your log server': '/docs/features/log/delivery',
   'Your own checks': '/docs/features/configuration/the-file-and-its-keys',

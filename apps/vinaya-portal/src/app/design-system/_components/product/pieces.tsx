@@ -1,0 +1,57 @@
+import type { ComponentType } from 'react'
+import type { PieceId } from '../../_data/product'
+import { Alerts } from './brain/Alerts'
+import { AnswerCards, Questions } from './brain/Answers'
+import { Board } from './brain/Board'
+import { Descriptions } from './brain/Descriptions'
+import { Drawer } from './brain/Drawer'
+import { Feed } from './brain/Feed'
+import { Figures } from './brain/Figures'
+import { ScreenStates } from './brain/ScreenStates'
+import { Stats } from './brain/Stats'
+import { StatusMarks } from './brain/StatusMarks'
+import { Terminal } from './brain/Terminal'
+import { AppWindow } from './harness/AppWindow'
+import { Command } from './harness/Command'
+import { Flow } from './harness/Flow'
+import { Loop } from './harness/Loop'
+import { Engraved, HexagonTile } from './harness/Marks'
+import { SmallPicture } from './harness/SmallPicture'
+import { StationLine } from './harness/StationLine'
+import { StationStates } from './harness/StationStates'
+import { Bento } from './page/Bento'
+import { PageHeads, SectionHeading } from './page/Heads'
+import { Band, BigFigures, ChoiceTiles, NumberedLines, Panel } from './page/Panels'
+
+/** Each piece's specimen. A piece in `PRODUCT_GROUPS` without one here is a type error. */
+export const PIECES: Record<PieceId, ComponentType> = {
+  'page-head': PageHeads,
+  'section-heading': SectionHeading,
+  bento: Bento,
+  'showcase-panel': Panel,
+  'choice-tiles': ChoiceTiles,
+  band: Band,
+  'numbered-lines': NumberedLines,
+  'big-figures': BigFigures,
+  'station-tile': StationStates,
+  'station-line': StationLine,
+  'flow-link': Flow,
+  'small-picture': SmallPicture,
+  'loop-mark': Loop,
+  'hexagon-tile': HexagonTile,
+  'engraved-mark': Engraved,
+  'terminal-command': Command,
+  'app-window': AppWindow,
+  'status-mark': StatusMarks,
+  stat: Stats,
+  'description-list': Descriptions,
+  alert: Alerts,
+  'figure-strip': Figures,
+  board: Board,
+  'live-feed': Feed,
+  'task-drawer': Drawer,
+  terminal: Terminal,
+  'answer-card': AnswerCards,
+  'question-list': Questions,
+  'screen-states': ScreenStates
+}

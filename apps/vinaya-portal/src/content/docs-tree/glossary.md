@@ -35,7 +35,7 @@ Parent: Reference
 
 **Execution** — Work performed by an actor against an Intent: a Developer turn, a review, a planning pass.
 
-**Factory mode** — Today, the `factoryMode` key: the merge switch. With it on, Vinaya merges an approved, green pull request with no person. Planned: factory mode will mean every factory switch is on. See [Merge](/docs/process/executing/batches#merge).
+**factoryMode** — The key of the merge switch, and of that switch alone. Planned: one setting that turns all switches on. See [Merge](/docs/process/executing/batches#merge).
 
 **Factory switch** — The setting that decides whether a station waits for a person or goes on alone. Off by default, and read from the default branch only. It never removes a check or a review. Today only the merge switch exists; the other two are planned.
 
@@ -77,7 +77,7 @@ Parent: Reference
 
 **Planner** — The role that reads the code first, cuts work into tasks, and drafts each as an Issue with its facts, scope and relations.
 
-**Principal** — A person accountable for what merges, named in `principals`. There is no built-in one. Approves the plan, rules on pauses, works live on vibe issues, and merges unless the merge switch is on.
+**Principal** — A person accountable for what merges, named in `principals`. There is no built-in one. Approves the plan, rules when a run stops, works live on vibe issues, and merges releases and vibe issues. Merges every other pull request too, unless the merge switch is on.
 
 **Proposal** — One change that the Council suggests for one finding. A person accepts or dismisses it. See [Proposals](/docs/features/proposals).
 
@@ -99,7 +99,7 @@ Parent: Reference
 
 **Scope ruling** — A ruling of kind widen-surface, change-objectives or waive. It makes the reviews given before it stale. So does a send-back ruling, which is not a scope ruling. A ruling with no kind counts as a scope ruling.
 
-**Software factory** — What Vinaya is: Vinaya Harness and Vinaya Brain working as one line. A document goes in, merged code comes out, then the factory learns from its own runs and proposes how to work better. Its stages are Define, Build, Merge, Learn and Propose. See [the overview](/docs/start).
+**Software factory** — What Vinaya is: Vinaya Harness and Vinaya Brain working as one line. Document in, merged code out, then the factory learns from its own runs and proposes how to work better. Its stages are Define, Build, Merge, Learn and Propose. See [the overview](/docs/start).
 
 **Station** — A point in the software factory where the line waits for a person or goes on alone. There are three: plan approval, merge and proposal approval.
 

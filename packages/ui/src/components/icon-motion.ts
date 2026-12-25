@@ -30,6 +30,13 @@ const stepEnd = (progress: number) => (progress < 1 ? 0 : 1)
 // icon moves with the same asymmetric character.
 export const SIGNATURE = [0.75, 0, 0.12, 1] as const
 
+/**
+ * The family's easing on each of `steps` steps by itself. The browser runs an opacity loop on its own and lays a single
+ * easing over the whole of it, which moves every hold and fade off its time and away from the scale beside it, that eases
+ * step by step; a list is taken step by step by both.
+ */
+const eachStep = (steps: number) => Array.from({ length: steps }, () => SIGNATURE)
+
 // Timings from the approved motion reference. Important origin utilities on the drawings
 // override Motion’s SVG centering defaults without constant inline styles.
 const moves = {
@@ -113,11 +120,11 @@ const moves = {
   },
   'mv-seq': {
     animate: { opacity: [0, 0, 1, 1, 0] },
-    transition: { duration: 3, times: [0, 0.08, 0.16, 0.88, 1], ease: SIGNATURE }
+    transition: { duration: 3, times: [0, 0.08, 0.16, 0.88, 1], ease: eachStep(4) }
   },
   'mv-new': {
     animate: { opacity: [0, 0, 1, 1, 1, 0], scale: [0.3, 0.3, 1.3, 1, 1, 1] },
-    transition: { duration: 3, times: [0, 0.08, 0.18, 0.26, 0.88, 1], ease: SIGNATURE }
+    transition: { duration: 3, times: [0, 0.08, 0.18, 0.26, 0.88, 1], ease: eachStep(5) }
   },
   'mv-orbit': {
     animate: { strokeDashoffset: [1, 0, 0, 0], opacity: [1, 1, 1, 0] },
@@ -144,7 +151,12 @@ const moves = {
     animate: { opacity: [0, 0, 1, 1, 0] },
     transition: { duration: 5, times: [0, 0.38, 0.5, 0.88, 1], ease: 'easeInOut' }
   },
-  'mv-blink': { animate: { opacity: [1, 0, 1] }, transition: { duration: 1.1, times: [0, 0.5, 1], ease: stepEnd } },
+  // A cursor's blink: on for one half, off for the other, with no fade. The holds are in the keyframes, not in a step
+  // easing: the browser runs an opacity loop itself and lays an easing function over the whole loop, so a step hides it.
+  'mv-blink': {
+    animate: { opacity: [1, 1, 0, 0] },
+    transition: { duration: 1.1, times: [0, 0.5, 0.5, 1], ease: 'linear' }
+  },
   'mv-flame': {
     animate: { scaleY: [0.6, 1.15] },
     transition: { duration: 0.6, times: [0, 1], ease: SIGNATURE, repeatType: 'reverse' }
@@ -202,7 +214,7 @@ const moves = {
   // Findings: the bulb's neurons fire one after another, the network quiets, a check draws itself.
   'learn-fire': {
     animate: { opacity: [0, 1, 0, 0], scale: [0.4, 1.3, 1, 1] },
-    transition: { duration: 4, times: [0, 0.06, 0.16, 1], ease: SIGNATURE }
+    transition: { duration: 4, times: [0, 0.06, 0.16, 1], ease: eachStep(3) }
   },
   'learn-net': {
     animate: { opacity: [1, 1, 0.28, 0.28, 1] },

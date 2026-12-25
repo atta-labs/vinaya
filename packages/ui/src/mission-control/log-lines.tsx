@@ -2,6 +2,7 @@
 
 import { type ReactNode, type Ref, type UIEvent, useLayoutEffect, useRef } from 'react'
 import { Button } from '../components'
+import { useScrolls } from '../lib/scroll-box'
 import { cn } from '../lib/utils'
 
 /**
@@ -94,6 +95,7 @@ export function LogLines({
   const oneRow = ONE_ROW[oneRowFrom]
   const own = useRef<HTMLDivElement | null>(null)
   const newest = lines[0]?.key ?? null
+  const scrolls = useScrolls(own, `${lines.length} ${newest}`)
 
   useLayoutEffect(() => {
     const el = own.current
@@ -110,11 +112,11 @@ export function LogLines({
         }}
         role='log'
         aria-label={label}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must take focus so a keyboard can scroll it.
-        tabIndex={0}
+        // a stop for the Tab key only while there is something to scroll to; the terminal hands it the focus either way
+        tabIndex={scrolls ? 0 : -1}
         onScroll={onScroll}
         className={cn(
-          'grid min-h-0 flex-1 grid-cols-[16px_minmax(0,1fr)] content-start gap-y-1.75 overflow-y-auto pt-3 pb-4.5 font-mono text-sm leading-normal outline-none',
+          'grid min-h-0 flex-1 grid-cols-[16px_minmax(0,1fr)] content-start gap-y-1.75 overflow-y-auto pt-3 pb-4.5 font-mono text-sm leading-normal -outline-offset-2',
           oneRow.grid,
           gutter && 'px-4 lg:px-6'
         )}
@@ -146,7 +148,7 @@ export function LogLines({
                   variant='ghost'
                   size='block'
                   aria-haspopup='dialog'
-                  className={cn(LINE_CLASS, 'py-0')}
+                  className={cn(LINE_CLASS, 'py-0 -outline-offset-2')}
                   onClick={line.onSelect}
                 >
                   {parts}

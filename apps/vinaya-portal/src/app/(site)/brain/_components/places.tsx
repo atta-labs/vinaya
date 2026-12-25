@@ -291,7 +291,7 @@ const NOTE_CHAR_MS = 22
 
 /** A line under a machine saying how it is started and opened. It writes itself out, a character at a time, the
  * first time it comes into view, then stays. Under reduced motion it is simply there. */
-export function Note({ children, className }: { children: string; className?: string }) {
+function Note({ children, className }: { children: string; className?: string }) {
   const box = useRef<HTMLParagraphElement>(null)
   const seen = useInView(box, { once: true, amount: 0.9 })
   const reduced = useReducedMotion()
@@ -496,22 +496,6 @@ export function Browser({
       <div className={cn('min-h-0 flex-1', off && 'bg-background')}>
         <Board still={still} off={off} opens={opens} />
       </div>
-    </div>
-  )
-}
-
-/** Team Brain on a narrow screen: the rack beside the browser, and how it is started and opened under them. */
-export function TeamPlace({ className, still }: { className?: string; still: boolean }) {
-  return (
-    <div className={cn('mx-auto flex w-full flex-col items-center gap-6', className)}>
-      {/* the rack and the browser side by side, the same height, as one group */}
-      <div className='flex h-64 w-full gap-3 sm:h-90'>
-        <Rack still={still} className='h-full w-20 flex-none sm:w-28' />
-        <Browser still={still} className='h-full min-w-0 flex-1' />
-      </div>
-      <Note className='max-w-xl'>
-        One person starts it once, on a team server. Everyone opens it through the team's login.
-      </Note>
     </div>
   )
 }

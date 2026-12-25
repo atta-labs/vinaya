@@ -2,6 +2,7 @@
 
 import * as Ariakit from '@ariakit/react'
 import * as React from 'react'
+import { LAYER } from '../lib/layers'
 import { resolveRender } from '../lib/slot'
 import { cn } from '../lib/utils'
 
@@ -32,10 +33,6 @@ function PopoverTrigger({ asChild, render, children, ...props }: TriggerProps) {
       {render || !asChild ? children : undefined}
     </Ariakit.PopoverDisclosure>
   )
-}
-
-function PopoverAnchor(props: Ariakit.PopoverAnchorProps) {
-  return <Ariakit.PopoverAnchor data-slot='popover-anchor' {...props} />
 }
 
 /**
@@ -76,7 +73,8 @@ function PopoverContent({ className, side = 'bottom', align = 'center', sideOffs
       gutter={sideOffset}
       data-side={currentPlacement?.split('-')[0]}
       className={cn(
-        'z-50 w-72 rounded-md border border-border bg-popover p-4 text-popover-foreground outline-none',
+        LAYER.popup,
+        'w-72 rounded-md border border-border bg-popover p-4 text-popover-foreground outline-none',
         popupMotion,
         className
       )}
@@ -85,4 +83,4 @@ function PopoverContent({ className, side = 'bottom', align = 'center', sideOffs
   )
 }
 
-export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger }
+export { Popover, PopoverContent, PopoverTrigger }

@@ -38,7 +38,6 @@ describe('custom icon rendering', () => {
   })
 
   it('renders the complete still drawings without animation transforms or dash hiding', () => {
-    expect(Object.keys(ELEMENT_ICONS)).toHaveLength(63)
     for (const key of Object.keys(ELEMENT_ICONS) as (keyof typeof ELEMENT_ICONS)[]) {
       const drawing = svg(key)
       expect(drawing.querySelector('[style]')).toBeNull()

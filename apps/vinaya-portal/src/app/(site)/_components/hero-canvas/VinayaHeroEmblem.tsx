@@ -2,7 +2,7 @@
 
 import './hero-core.css'
 
-import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useServerInsertedHTML } from 'next/navigation'
 import { Heading } from '@vinaya/ui'
 import { useHeroLockupNodes } from '../hero-lockup-context'
@@ -47,7 +47,7 @@ const INTRO_LOCK_MAX_MS = 15000
    anything is painted, so hero-core.css keeps the default's words out of sight until the older ones take their place. */
 const NAMED_WORDS = `if(${JSON.stringify(NAMED_OPENINGS)}.includes(new URLSearchParams(location.search).get('opening')))document.documentElement.dataset.heroWords='named'`
 
-function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactNode }) {
+function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
   const skyUnder = timeline.skyUnder
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -62,12 +62,12 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
   useServerInsertedHTML(() => {
     if (marked.current || !opensAtOnce(timeline)) return null
     marked.current = true
-    return <script>{`${NAMED_WORDS};${copy ? '' : FIRST_STARS}`}</script>
+    return <script>{`${NAMED_WORDS};${FIRST_STARS}`}</script>
   })
   /* the homepage's words are the default opening's until the address is read, before the browser paints this render */
-  const home = !copy && opensAtOnce(timeline)
+  const home = opensAtOnce(timeline)
   const [named, setNamed] = useState(false)
-  const older = !copy && (!home || named)
+  const older = !home || named
   useLayoutEffect(() => {
     if (!home || heroOpening(timeline).factory) return
     const page = document.documentElement
@@ -280,7 +280,7 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
             data-opening={opensAtOnce(timeline) ? 'at-once' : undefined}
             className='absolute inset-0 z-0 opacity-0 transition-opacity duration-1600 ease-out data-[on=on]:opacity-100 data-[opening=at-once]:duration-300 motion-reduce:opacity-100'
           >
-            <canvas ref={canvasRef} className='absolute inset-0 block h-full w-full' />
+            <canvas ref={canvasRef} aria-hidden className='absolute inset-0 block h-full w-full' />
           </div>
           {factory ? (
             <Suspense>
@@ -304,7 +304,6 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
             />
           ) : null}
 
-          {copy}
           {home && !named ? (
             <>
               <FactoryCopy />
@@ -353,20 +352,15 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
 // `SiteContentPad` (`(site)/_components/SiteContentPad.tsx`) skips its `pt-14` on the
 // landing route specifically so this section starts at the true page top, y=0 — the
 // canvas paints under the fixed, transparent TopBarChromeHost.
-//
-// `copy` puts a page's own words over the scene in place of the landing's (HeroPortalCopy); the scene keeps its
-// shield under the copy's element marked `data-hero-h1b`, when it has one.
 export function VinayaHeroEmblem({
-  timeline = SELF_PLAYING_TIMELINE,
-  copy
+  timeline = SELF_PLAYING_TIMELINE
 }: {
   /* the hero's timeline (hero-timeline.ts); the landing's when not given */
   timeline?: HeroTimeline
-  copy?: ReactNode
 }) {
   return (
     <section id='hero' className={timeline.skyUnder ? 'relative w-full' : 'relative w-full bg-background'}>
-      <EmblemInner timeline={timeline} copy={copy} />
+      <EmblemInner timeline={timeline} />
     </section>
   )
 }

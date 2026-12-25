@@ -1,6 +1,7 @@
 import { Hexagon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
+import { DESIGN_SYSTEM_HREF } from '../../design-system/_data/nav'
 import { DOCS_NAV, DOCS_PAGES } from '../docs/_lib/portal-docs'
 
 import { NamedIcon } from './icons'
@@ -13,6 +14,7 @@ import {
   BRAIN_PARTS,
   DEV_REVIEW_LOOP_HREF,
   ENGINE_HREF,
+  FACTORY_HREF,
   HARNESS_HREF,
   PLAN_REVIEW_LOOP_HREF,
   brainPartHref
@@ -24,8 +26,9 @@ const DOCS_GET_STARTED = '/docs/start/get-started'
 
 /**
  * The site's one navigation, shared by every top bar: the site's own, the docs
- * shell's and the Vinaya process app's. Two menus say what Vinaya is (the Vinaya Harness, which runs the agents, and
- * Vinaya Brain, which learns from every run over the Log), then the docs; Studio, the app, is a link of its own. The bar
+ * shell's and the Vinaya process app's. Two menus come first, the two products (the Vinaya Harness, which runs the agents, and
+ * Vinaya Brain, which learns from every run over the Log). The factory follows, a plain link to the page of what they
+ * make together, then the docs; Studio, the app, is a link of its own. The bar
  * marks the active one.
  *
  * Every row carries a drawn icon of the site's own family, found by the row's name, and a line short enough to sit
@@ -63,19 +66,14 @@ export interface SiteMenu {
 }
 
 /** A menu as the top bar draws it. */
-const menuLink = (
-  menu: SiteMenu,
-  panel: Pick<TopBarLinkGroup, 'sectionsLayout' | 'columns' | 'dense' | 'aside' | 'note' | 'panelClassName'> = {}
-): TopBarLinkGroup => ({
+const menuLink = (menu: SiteMenu, panelClassName: string): TopBarLinkGroup => ({
   label: group(menu.short ?? menu.name),
   accessibleName: menu.name,
   items: menu.sections.flatMap((section) => section.items),
   sections: menu.sections,
-  ...panel
+  panelClassName
 })
 
-const LOOP_HREF = DEV_REVIEW_LOOP_HREF
-const PLAN_REVIEW_HREF = PLAN_REVIEW_LOOP_HREF
 // Each menu is as wide as what it holds, no wider: the list and its preview; the list and its preview; two
 // columns of cards under the docs' overview.
 const HARNESS_WIDTH = 'w-[min(43rem,calc(100vw-2rem))]'
@@ -89,7 +87,6 @@ const mapRow = (label: string, fallback: string, iconName = label): TopBarGroupI
 const mapBlock = (title: string, items: TopBarGroupItem[]): TopBarGroupSection => ({
   title,
   description: '',
-  layout: 'list',
   items
 })
 
@@ -106,8 +103,8 @@ const HARNESS_MAP: TopBarGroupSection[] = [
     mapRow('Build', '/harness#three-stages', 'Executing'),
     mapRow('Merge', '/harness#three-stages', 'Gates'),
     mapRow('Learn', '/harness#three-stages', 'Vinaya Brain'),
-    mapRow('How planning works', PLAN_REVIEW_HREF, 'planner-and-reviewer'),
-    mapRow('How the loop works', LOOP_HREF, 'developer-and-reviewers'),
+    mapRow('How planning works', PLAN_REVIEW_LOOP_HREF, 'planner-and-reviewer'),
+    mapRow('How the loop works', DEV_REVIEW_LOOP_HREF, 'developer-and-reviewers'),
     mapRow('Vinaya Engine', ENGINE_HREF)
   ]),
   mapBlock('Agents', [
@@ -132,7 +129,7 @@ const HARNESS_MAP: TopBarGroupSection[] = [
     mapRow('All the checks', '/harness#what-you-get')
   ]),
   mapBlock('Fully configurable', [
-    mapRow('Factory mode', '/harness#what-you-get'),
+    mapRow('Factory switches', `${FACTORY_HREF}#the-line`, 'factory-mode'),
     mapRow('The loop', '/harness#what-you-get'),
     mapRow('Your log server', '/harness#what-you-get'),
     mapRow('Your own checks', '/harness#what-you-get'),
@@ -142,7 +139,7 @@ const HARNESS_MAP: TopBarGroupSection[] = [
 
 const HARNESS_STEPS: TopBarGroupItem[] = [
   {
-    ...row('Plan review loop', PLAN_REVIEW_HREF, 'Draft, review, approve', 'planner-and-reviewer'),
+    ...row('Plan review loop', PLAN_REVIEW_LOOP_HREF, 'Draft, review, approve', 'planner-and-reviewer'),
     eyebrow: 'Plan',
     preview: {
       title: 'A doc in, approved tasks out',
@@ -151,11 +148,11 @@ const HARNESS_STEPS: TopBarGroupItem[] = [
     }
   },
   {
-    ...row('Dev review loop', LOOP_HREF, 'Develop, review, merge', 'developer-and-reviewers'),
+    ...row('Dev review loop', DEV_REVIEW_LOOP_HREF, 'Develop, review, merge', 'developer-and-reviewers'),
     eyebrow: 'Build',
     preview: {
-      title: 'A task in, a merged PR out',
-      line: 'Built and judged, until it merges.',
+      title: 'A task in, a reviewed PR out',
+      line: 'Built and judged, until it is ready to merge.',
       art: <LoopPreview kind='dev' />
     }
   },
@@ -218,20 +215,20 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     }
   },
   {
-    ...row('Findings', brainPartHref(BRAIN_PARTS[2]), 'Planned: repeat costs'),
+    ...row('Findings', brainPartHref(BRAIN_PARTS[2]), 'Repeat costs; screen planned'),
     eyebrow: 'Learn',
     preview: {
       title: 'See what keeps costing the team',
-      line: 'Planned. The scene is an example.',
+      line: 'The command is built. The screen is planned.',
       art: <FindingScene />
     }
   },
   {
-    ...row('Proposals', brainPartHref(BRAIN_PARTS[3]), 'Planned: approve changes'),
+    ...row('Proposals', brainPartHref(BRAIN_PARTS[3]), 'One fix each; screen planned'),
     eyebrow: 'Improve',
     preview: {
       title: 'One change per finding. You approve.',
-      line: 'Planned. The scene is an example.',
+      line: 'The command is built. The screen is planned.',
       art: <ProposalScene />
     }
   }
@@ -272,7 +269,7 @@ const BRAIN: SiteMenu = {
 const DOCS_CAPTIONS: Record<(typeof DOCS_NAV)[number]['id'], string> = {
   start: 'Install and run a task',
   process: 'Workflow, roles and gates',
-  brain: 'Runs and metrics; findings planned',
+  brain: 'Runs, metrics and findings',
   log: 'The record of each run',
   configuration: 'Settings and trust',
   reference: 'CLI, contracts and checks'
@@ -307,16 +304,36 @@ const DOCS_SECTIONS: TopBarGroupSection[] = [
   }
 ]
 
-const DOCS: SiteMenu = { name: 'Docs', sections: DOCS_SECTIONS }
+/** The top bar lists the docs alone; the footer adds the design system, a reference page outside the docs. */
+const DOCS: SiteMenu = {
+  name: 'Docs',
+  sections: DOCS_SECTIONS,
+  footer: DOCS_SECTIONS.map((section) => ({
+    ...section,
+    items: [...section.items, row('Design system', DESIGN_SYSTEM_HREF, 'What every Vinaya screen is made of', 'Parts')]
+  }))
+}
 
-/** Every menu, in the bar's order: the top bar draws them as menus and the footer lists them in full. */
-export const SITE_MENUS: SiteMenu[] = [HARNESS, BRAIN, DOCS]
+/** The factory's page, by its sections. The top bar has it as a plain link, so only the footer lists these. */
+const FACTORY: SiteMenu = {
+  name: 'Vinaya Factory',
+  short: 'Factory',
+  sections: [
+    mapBlock('Vinaya Factory', [
+      mapRow('The line', `${FACTORY_HREF}#the-line`, 'factory-mode'),
+      mapRow('Limits', `${FACTORY_HREF}#limits`, 'Configuration'),
+      mapRow('Rules for every switch', `${FACTORY_HREF}#switches`, 'Gates'),
+      mapRow('Built and coming', `${FACTORY_HREF}#today`, 'Parts')
+    ])
+  ]
+}
+
+/** Everything the footer lists in full: the bar's menus in the bar's order, then the factory. */
+export const SITE_MENUS: SiteMenu[] = [HARNESS, BRAIN, DOCS, FACTORY]
 
 export const SITE_LINKS: TopBarNavItem[] = [
-  menuLink(HARNESS, { panelClassName: HARNESS_WIDTH }),
-  menuLink(BRAIN, { panelClassName: BRAIN_WIDTH }),
-  menuLink(DOCS, { panelClassName: DOCS_WIDTH })
+  menuLink(HARNESS, HARNESS_WIDTH),
+  menuLink(BRAIN, BRAIN_WIDTH),
+  { label: 'Factory', href: FACTORY_HREF },
+  menuLink(DOCS, DOCS_WIDTH)
 ]
-
-/** Vinaya Brain's overview page, which leads to each of its parts' own pages, Mission Control first. */
-export const STUDIO_HREF = BRAIN_HREF

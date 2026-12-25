@@ -1,13 +1,9 @@
 'use client'
 
-import { lazy, type ReactNode } from 'react'
-import { Button, NextLink, ShowcaseHead } from '@vinaya/ui'
+import type { ReactNode } from 'react'
+import { Button, NextLink, ShowcaseHead, Text } from '@vinaya/ui'
 import { PART_WORDS } from '@/app/(site)/_components/hero-canvas/part-words'
-import { HeroSwitch } from '@/app/(site)/_components/hero-tiles/HeroSwitch'
 import { HarnessTilesHero } from './HarnessTilesHero'
-
-/* the page's hero before the tiles (`/harness?hero=3d`), its code fetched for that address only */
-const HarnessSceneHero = lazy(() => import('./HarnessSceneHero').then((m) => ({ default: m.HarnessSceneHero })))
 
 function Head({ children }: { children: ReactNode }) {
   return (
@@ -15,9 +11,9 @@ function Head({ children }: { children: ReactNode }) {
       center
       eyebrow={PART_WORDS.harness.title}
       titleId='harness-hero-title'
-      title='Your coding agents, from plan to merge'
+      title='From plan to merge.'
       actions={
-        <div data-hero-h1b className='pointer-events-auto flex flex-wrap justify-center gap-3'>
+        <div className='flex flex-wrap justify-center gap-3'>
           <Button asChild size='lg'>
             <NextLink href='/docs/start/get-started' variant='unstyled'>
               Install
@@ -40,25 +36,13 @@ function Head({ children }: { children: ReactNode }) {
    Harness is in one line, and the two ways in — over the four metal tiles of the work (HarnessTilesHero). */
 export function HarnessHero() {
   return (
-    <HeroSwitch
-      hero={
-        <HarnessTilesHero
-          head={
-            <Head>
-              <span className='block text-balance'>You approve the plan. Vinaya does the rest.</span>
-            </Head>
-          }
-        />
-      }
-      old={
-        <HarnessSceneHero
-          head={
-            <Head>
-              Vinaya plans the work, builds and reviews every task, and merges it when it is green. You approve the
-              plan.
-            </Head>
-          }
-        />
+    <HarnessTilesHero
+      head={
+        <Head>
+          <Text as='span' variant='intro' tone='muted' className='block text-balance'>
+            Your coding agents do the work. You approve the plan.
+          </Text>
+        </Head>
       }
     />
   )

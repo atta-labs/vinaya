@@ -1,4 +1,3 @@
-import { getPortalCms } from '@/lib/portal-cms'
 import { SELF_PLAYING_TIMELINE } from './_components/hero-canvas/hero-timeline'
 import { ProductPortals } from './_components/hero-canvas/ProductPortals'
 import { SkyPage } from './_components/hero-canvas/SkyPage'
@@ -14,16 +13,14 @@ import { HarnessSteps } from './vinaya-process/_components/HarnessSteps'
    parts in the order of one task's story, the harness, the Log and the Brain (ProductFamily.tsx), then the product
    portals, then
    Zero lock-in: the install command and the eject, side by side (ZeroLockInSection.tsx). */
-export default async function HomePage() {
-  const { branding } = await getPortalCms()
-  const logoUrl = branding?.logoSolidDark?.url ?? branding?.logoSolidLight?.url ?? null
+export default function HomePage() {
   return (
     <main>
       <SkyPage>
         <VinayaHeroEmblem timeline={SELF_PLAYING_TIMELINE} />
         {/* the hero is not pinned (the page does not scroll until its intro is up at the mark): it scrolls
             away natively, scene and words together, and the statement follows it */}
-        <VinayaIntro logoUrl={logoUrl} />
+        <VinayaIntro />
         {/* one task's story: the harness runs it, in three steps on one frame after its opening crossing (the harness
             page owns the detail), the Log records it and the Brain reads the record */}
         <HarnessSteps

@@ -9,11 +9,11 @@ export const familyClasses = {
 export const toneClasses = {
   muted: 'text-muted-foreground',
   foreground: 'text-foreground',
-  accent: 'text-ring',
+  // the site's accent, dark enough in the light scheme to read at any size (`globals.css`)
+  accent: 'text-ring-ink',
   // a status as ink: passed, needs attention, failed
   success: 'text-success',
-  // the warning hue alone is too light to read as text, so its ink is mixed towards the foreground
-  warning: 'text-[color-mix(in_oklch,var(--warning)_65%,var(--foreground))]',
+  warning: 'text-warning-ink',
   destructive: 'text-destructive'
 } as const
 

@@ -52,6 +52,8 @@ export const VINAYA_ENGRAVING: Engraving = {
 }
 
 const RUN = [0.4, 0.05, 0.45, 1] as const
+/** What a mark can stand in that takes the pointer and the keyboard for it. */
+const LINKS = 'a, button, summary, [role=button]'
 /** How fast the fire runs, against the times its strokes are written with: above 1 is slower. */
 const PACE = 1.15
 /** What still glows behind the fire's head, as shares of the stroke, laid over each other: hot right behind the head,
@@ -71,9 +73,10 @@ export interface EngravedMarkProps {
    */
   fire?: boolean
   /** Keep the engraving in the metal while the fire runs through it, for a mark its owner lights again and again. Any
-   * other mark lights itself when the pointer comes over it, unless `hover` is off. */
+   * other mark lights itself when the pointer comes over it, or over the link or button it is in, and when that is focused
+   * from the keyboard, unless `hover` is off. */
   carved?: boolean
-  /** The fire runs through it again when the pointer comes over it (on by default). */
+  /** The fire runs through it again when it, or the link or button it is in, is pointed at or focused (on by default). */
   hover?: boolean
   /** The fire has gone out. */
   onCold?: () => void
@@ -97,8 +100,6 @@ export function EngravedMark({
   const still = useReducedMotion() === true
   const [cold, setCold] = useState(false)
   const [touched, setTouched] = useState(false)
-  // the pointer has moved onto the mark and not left it since: one visit, one fire
-  const pointed = useRef(false)
   const first = fire && !cold
   const forging = !still && (first || touched)
   const burning = forging && seen
@@ -110,6 +111,34 @@ export function EngravedMark({
   useEffect(() => {
     if (!fire) setCold(false)
   }, [fire])
+
+  // a fire already burning runs out first
+  useEffect(() => {
+    const host = box.current?.closest(LINKS) ?? box.current
+    if (asleep || !host) return
+    // the pointer has moved onto it and not left it since: one visit, one fire
+    let pointed = false
+    // only a pointer that moves onto it lights it: a page scrolled under a resting pointer enters it too, unmoved
+    const onMove = (event: Event) => {
+      if (pointed || !(event instanceof PointerEvent) || (event.movementX === 0 && event.movementY === 0)) return
+      pointed = true
+      setTouched(true)
+    }
+    const onLeave = () => {
+      pointed = false
+    }
+    const onFocus = () => {
+      if (host.matches(':focus-visible')) setTouched(true)
+    }
+    host.addEventListener('pointermove', onMove)
+    host.addEventListener('pointerleave', onLeave)
+    host.addEventListener('focus', onFocus)
+    return () => {
+      host.removeEventListener('pointermove', onMove)
+      host.removeEventListener('pointerleave', onLeave)
+      host.removeEventListener('focus', onFocus)
+    }
+  }, [asleep])
 
   const burnt = () => {
     setCold(true)
@@ -180,24 +209,6 @@ export function EngravedMark({
       aria-hidden
       data-slot='engraved-mark'
       data-state={forging ? (burning ? 'forging' : 'bare') : 'engraved'}
-      // a fire already burning runs out first
-      // only a pointer that moves onto it lights it: a page scrolled under a resting pointer enters it too, unmoved
-      onPointerLeave={
-        asleep
-          ? undefined
-          : () => {
-              pointed.current = false
-            }
-      }
-      onPointerMove={
-        asleep
-          ? undefined
-          : (event) => {
-              if (pointed.current || (event.movementX === 0 && event.movementY === 0)) return
-              pointed.current = true
-              if (!forging) setTouched(true)
-            }
-      }
       className={cn('relative aspect-square', asleep && 'pointer-events-none', className)}
     >
       {/* the floor of the cut */}

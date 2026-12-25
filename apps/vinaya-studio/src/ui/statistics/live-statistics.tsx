@@ -1,6 +1,6 @@
 'use client'
 
-import { StatisticsAnswerPage, StatisticsBoard } from '@vinaya/ui'
+import { KeepPlace, StatisticsAnswerPage, StatisticsBoard } from '@vinaya/ui'
 import {
   filtersFromParams,
   paramsFromFilters,
@@ -12,7 +12,7 @@ import {
   type StatisticsReply
 } from '@vinaya/statistics'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { StudioRoutes } from '@/lib/studio-routes'
 import { taskPageHref, useStudioRoutes } from '@/ui/mission-control/links'
 
@@ -57,33 +57,55 @@ function useFilters(): { filters: StatisticsFilters; named: Record<string, strin
 
 type Read<T> = { state: 'reading' } | { state: 'read'; value: T } | { state: 'failed'; message: string }
 
-/** Reads the Statistics route for the `named` filters (and one answer, when named); a newer read replaces an older one. */
+/**
+ * Reads the Statistics route for the `named` filters (and one answer, when named); a newer read replaces an older one.
+ * `retry` reads the same thing again: what was read before stays until the answer comes, and `retrying` says so.
+ */
 function useStatistics(
   route: string,
   named: Record<string, string>,
   answer: StatisticsAnswerId | null
-): Read<StatisticsReply> {
+): { read: Read<StatisticsReply>; retry: () => void; retrying: boolean } {
   const [read, setRead] = useState<Read<StatisticsReply>>({ state: 'reading' })
+  const [attempt, setAttempt] = useState(0)
+  const [retrying, setRetrying] = useState(false)
+  const retry = useCallback(() => {
+    setRetrying(true)
+    setAttempt((made) => made + 1)
+  }, [])
+  const made = useRef(attempt)
   const search = new URLSearchParams({ ...named, ...(answer ? { answer } : {}) }).toString()
   const query = search ? `?${search}` : ''
   useEffect(() => {
     const controller = new AbortController()
-    setRead({ state: 'reading' })
+    const again = made.current !== attempt
+    made.current = attempt
+    if (!again) {
+      setRead({ state: 'reading' })
+      setRetrying(false)
+    }
     fetch(`${route}${query}`, { cache: 'no-store', signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Studio answered ${response.status}`)
-        setRead({ state: 'read', value: (await response.json()) as StatisticsReply })
+        const value = (await response.json()) as StatisticsReply
+        if (controller.signal.aborted) return
+        setRead({ state: 'read', value })
+        setRetrying(false)
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setRead({ state: 'failed', message: error instanceof Error ? error.message : 'the read failed' })
+        setRetrying(false)
       })
     return () => controller.abort()
-  }, [route, query])
-  return read
+  }, [route, query, attempt])
+  return { read, retry, retrying }
 }
 
-/** A read that failed, as the board's gap: the source is named, and no figure is drawn. */
+/**
+ * A read that failed: a picture whose one source was not reached, which the board shows as not read, never as a Log
+ * with no runs. No figure is drawn.
+ */
 function failedPicture(filters: StatisticsFilters, message: string): StatisticsPicture {
   return {
     kind: 'empty',
@@ -103,7 +125,7 @@ export function LiveStatisticsBoard() {
   const router = useRouter()
   const pathname = usePathname()
   const routes = useStudioRoutes()
-  const read = useStatistics(routes.statistics, named, null)
+  const { read, retry, retrying } = useStatistics(routes.statistics, named, null)
   const picture: StatisticsPicture =
     read.state === 'reading'
       ? { kind: 'reading', filters, progress: null }
@@ -113,12 +135,16 @@ export function LiveStatisticsBoard() {
           ? read.value.picture
           : failedPicture(filters, 'Studio answered something other than a picture')
   return (
-    <StatisticsBoard
-      picture={picture}
-      links={linksFor(picture.filters, routes)}
-      processChips={false}
-      onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next)}`, { scroll: false })}
-    />
+    <KeepPlace pending={retrying}>
+      <StatisticsBoard
+        picture={picture}
+        links={linksFor(picture.filters, routes)}
+        processChips={false}
+        onRetry={retry}
+        retrying={retrying}
+        onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next)}`, { scroll: false })}
+      />
+    </KeepPlace>
   )
 }
 
@@ -126,16 +152,31 @@ export function LiveStatisticsBoard() {
 export function LiveStatisticsAnswer({ id }: { id: StatisticsAnswerId }) {
   const { filters, named } = useFilters()
   const routes = useStudioRoutes()
-  const read = useStatistics(routes.statistics, named, id)
+  const { read, retry, retrying } = useStatistics(routes.statistics, named, id)
   const links = linksFor(filters, routes)
   const detail: StatisticsAnswerDetail | null =
     read.state === 'read' && read.value.kind === 'detail' ? read.value.detail : null
-  if (read.state === 'read' && detail !== null) return <StatisticsAnswerPage detail={detail} links={links} />
-  const picture: StatisticsPicture =
-    read.state === 'reading'
-      ? { kind: 'reading', filters, progress: null }
-      : read.state === 'failed'
-        ? failedPicture(filters, read.message)
-        : { kind: 'empty', filters, processRuns: null, gap: null }
-  return <StatisticsBoard picture={picture} links={links} processChips={false} />
+  return (
+    <KeepPlace pending={retrying}>
+      {detail !== null ? (
+        <StatisticsAnswerPage detail={detail} links={links} onRetry={retry} retrying={retrying} />
+      ) : read.state === 'read' ? (
+        // No run stands behind the answer. The reply cannot say why, and the board's own read can: the Log holds none, or
+        // a source of it was not reached.
+        <LiveStatisticsBoard />
+      ) : (
+        <StatisticsBoard
+          picture={
+            read.state === 'reading'
+              ? { kind: 'reading', filters, progress: null }
+              : failedPicture(filters, read.message)
+          }
+          links={links}
+          processChips={false}
+          onRetry={retry}
+          retrying={retrying}
+        />
+      )}
+    </KeepPlace>
+  )
 }

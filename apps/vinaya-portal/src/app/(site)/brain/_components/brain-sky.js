@@ -1,9 +1,9 @@
-/* The Brain page's hero backdrop: the landing's universe and its fabric, with nothing standing on them. The fabric is
+/* The backdrop of where the Brain runs (HowItLearns.tsx): the landing's universe and its fabric, with nothing standing on them. The fabric is
    the landing's own sheet (field-3d.js buildField), flat, with its random ripples running through it and the pointer's
    light on it; the universe is the energy flowing above it (cosmos.js buildEnergyFlow). The view looks across the
    sheet towards its horizon, square to its grid as on the landing, so the sheet fills the lower part of the screen
    and the flow the upper part. The view holds still, unless a page turns it (`view`): at 0 it faces the other way, its
-   back to the Brain; at 1 it is the hero's own view, facing it. It walks round the universe's middle, always facing it.
+   back to the Brain; at 1 it is the plain view, facing it. It walks round the universe's middle, always facing it.
 
    Far behind it all a storm plays (brain-storm.js): the landing's brain hangs big and faint in the sky, and every few
    seconds lightning strikes the sheet on one side of the words, which ripples out from where it lands.

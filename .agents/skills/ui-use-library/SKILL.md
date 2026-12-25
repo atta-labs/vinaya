@@ -10,6 +10,8 @@ Read this before any routine UI work under `apps/vinaya-*` or `packages/ui`: a p
 - **a new component** — a component in an app's `src/ui`, a page's `_components`, or the library itself;
 - **a design plugin's type choices** — a design or review plugin that proposes its own font sizes, weights, colours or spacing.
 
+For a whole page, a section, a diagram or a mock-up of the public site, start with the `ui-design-page` skill (`.agents/skills/ui-design-page/SKILL.md`): it points to the site's look and to the page patterns that already exist, which this table does not list.
+
 Each of those is usually a need the library already meets. The library is `@vinaya/ui`, under `packages/ui/src`; `packages/ui/src/components/index.ts` lists every component it exports. The table below names, for each routine need, the component that expresses it and the one or two props that carry the design. The component's own file holds the rest of its props; read it before using it.
 
 This skill applies the three UI rule files at the repository root; it does not replace them:
@@ -27,25 +29,49 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | Page header: the page's eyebrow, title, faded second line and intro | `ShowcaseHead` inside `ShowcasePage` | `eyebrow`, `title`, `line` (the intro is its children) | `packages/ui/src/components/showcase.tsx` |
 | Section header: a section's eyebrow, big title and line over what it shows | `ShowcaseHeading` | `eyebrow`, `eyebrowTone`, `title`, `line` | `packages/ui/src/components/showcase.tsx` |
 | Demo window: a window of the app, drawn on a page | `ChromeFrame` | `variant='window'` | `packages/ui/src/components/chrome-frame.tsx` |
-| Demo laid on a framed panel, one piece over another | `ShowcasePanel`, `ShowcasePiece`, `ShowcaseElement` | `colors` on the panel; `front`, `height` on a piece | `packages/ui/src/components/showcase.tsx` |
+| Demo laid on a framed panel, one piece over another | `ShowcasePanel`, `ShowcasePiece`, `ShowcaseElement` | `height`, `light` on the panel; `front`, `height` on a piece | `packages/ui/src/components/showcase.tsx` |
 | Status badge: a state with its dot | `Badge` | `variant='status'`, `tone` | `packages/ui/src/components/badge.tsx` |
 | Tag or identifier | `Badge` | `variant='label'` or `variant='code'` | `packages/ui/src/components/badge.tsx` |
+| The state of a task, pull request, round, run, verdict or seat | `StatusMark` | `kind`, `state` | `packages/ui/src/components/status-mark.tsx` |
+| A screen with nothing to show, still loading, or a read that failed | `StatePanel` | `state`, `title` | `packages/ui/src/components/state-panel.tsx` |
+| A notice that needs attention, beside content that stands | `Alert`, `AlertTitle`, `AlertDescription`, `AlertAction` | `variant` (`info`, `warning`, `failed`), `emphasis` (`strong` only for work that waits on a person); `level` on the title | `packages/ui/src/components/alert.tsx` |
 | In-place swap: content that replaces other content without moving the box | `FadeSwap` | `swapKey` | `packages/ui/src/components/fade-swap.tsx` |
 | Small label: the word above a title, a column or a group | `Text` | `variant='eyebrow'`, `tone` | `packages/ui/src/components/typography/text.tsx` |
 | Body text | `Text` | `size`, `tone` | `packages/ui/src/components/typography/text.tsx` |
 | The paragraph under a title | `Text` | `variant='lead'` | `packages/ui/src/components/typography/text.tsx` |
 | A large figure or statistic | `Text` | `variant='figure'` or `variant='stat'` | `packages/ui/src/components/typography/text.tsx` |
+| One figure with its label | `Stat` | `value` (`null` when it is not known), `label`, `note`, `tone`, `layout`, `size` | `packages/ui/src/components/stat.tsx` |
+| A list of terms and values: facts about one thing | `DescriptionList`, `DescriptionItem` | `term`, `tone`, `size` on an item | `packages/ui/src/components/description-list.tsx` |
+| A time, a duration or a count as text | No component: the functions of `@vinaya/ui/format` | `durationText`, `ageText`, `waitText`, `clockText`, `countText`, `tokenText`, `percentText` | `packages/ui/src/lib/format.ts` |
 | Heading text | `Heading` | `level`, `variant` | `packages/ui/src/components/typography/heading.tsx` |
 | A surface that groups content, with a title | `Card`, `CardHeader`, `CardTitle`, `CardContent` | — (parts, as shadcn names them) | `packages/ui/src/components/card.tsx` |
 | An action | `Button` | `variant`, `size` | `packages/ui/src/components/button.tsx` |
+| A link in text, in a menu, round a card | `NextLink` | `variant` (`unstyled` round something with its own look), `active` | `packages/ui/src/lib/next-link.tsx` |
+| A link that looks like a button | `Button` round `NextLink` | `asChild` on the button, `variant='unstyled'` on the link | `packages/ui/src/components/button.tsx` |
+| On or off, a filter chip | `Toggle` | `variant` (`chip` for a filter), `pressed` | `packages/ui/src/components/toggle.tsx` |
+| Views of one thing in one place | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` | `variant` on the list (`steps` for exactly three steps) | `packages/ui/src/components/tabs.tsx` |
+| One thing shown larger, the page waiting | `Dialog`, `DialogContent`, `DialogTitle` | — (width by class) | `packages/ui/src/components/dialog.tsx` |
+| A panel from the edge of the screen | `Sheet`, `SheetContent`, `SheetTitle` | `side` | `packages/ui/src/components/sheet.tsx` |
+| Actions behind a button. A value the page keeps showing in a field is a `Select`. A `DropdownMenu` lists actions; `DropdownMenuRadioItem` belongs only inside such a menu, for one setting among its actions. | `DropdownMenu`, `DropdownMenuContent`, `DropdownMenuRadioItem` | — | `packages/ui/src/components/dropdown-menu.tsx` |
+| One value or several from a list, kept readable | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` | `variant`, `chosen` on the trigger | `packages/ui/src/components/select.tsx` |
+| One line to type in | `Input` | — | `packages/ui/src/components/input.tsx` |
+| The same facts about several things | `Table` and its parts | `variant`, `stickyHeader` | `packages/ui/src/components/table` |
+| Several features at a glance | `ShowcaseGrid`, `ShowcaseTile` | `alive` on the grid; `size`, `href` on a tile | `packages/ui/src/components/showcase.tsx` |
+| Several surfaces read as one object | `Frame`, `FrameSurface` | `size` (`xs`, or the default) | `packages/ui/src/components/frame.tsx` |
+| A command to run in a terminal | `TerminalCommand` | `command`, `size` | `packages/ui/src/components/terminal-command.tsx` |
+| Code in a sentence, code in a block | `Code`, `CodeBlock` | — | `packages/ui/src/components/code.tsx` |
+| Text that opens in place | `Collapsible`, `CollapsibleTrigger`, `CollapsibleContent` | — | `packages/ui/src/components/collapsible.tsx` |
+| A row or a column | `Flex` | `direction`, `gap`, `align`, `justify` | `packages/ui/src/components/layout/flex.tsx` |
 
-`Text` and `Heading` take the type props listed in `.claude/rules/ui-components.md` (`variant`, `size`, `weight`, `family`, `tone`, `leading`, `tracking`, `caps`, `italic`); pick from the values their props types declare, never a class. The portal's `/system` gallery (`apps/vinaya-portal/src/process/system`) shows the tokens, badges, eyebrows and cards above as they render.
+For a command, copy the landing's section "In with one command / Out with one command", `apps/vinaya-portal/src/app/(site)/_components/landing/ZeroLockInSection.tsx`. Its label and command are one ready-made part, `LabeledCommandCopy`, in `LandingInteractions.tsx` beside it; a muted sentence goes under.
+
+`Text` and `Heading` take the type props listed in `.claude/rules/ui-components.md` (`variant`, `size`, `weight`, `family`, `tone`, `leading`, `tracking`, `caps`, `italic`); pick from the values their props types declare, never a class. The design system page (`/design-system`) shows the components above as they render.
 
 `packages/ui/src/skill-table.test.ts` reads every component this table names and fails when one is not exported from the package, so a renamed or removed component fails CI here before it misleads anyone.
 
 ## What the check refuses
 
-The `atta-labs/ui-rules` check refuses an arbitrary type size, tracking, leading, radius or spacing value written as a class (`text-[…]`, `tracking-[…]`, `leading-[…]`, `rounded-[…]`, a spacing utility with `[…]`). Existing ones are counted in its baseline, `scripts/vinaya-checks/ui-rules.baseline.json`: a file's count may stay or fall, never rise. Each refusal carries a recovery prompt: for a type size, tracking or leading it names the `Text` or `Heading` prop to use instead, and the table above says which component carries that prop; for a radius or spacing it names a class from the theme's scale. Lower a count when an edit touches the line; never raise the baseline to let a new class through.
+The `atta-labs/ui-rules` check refuses palette and absolute colours, colour literals, new CSS variables, other icon packages and raw interactive elements in app code. It also refuses an arbitrary type size, tracking, leading, radius or spacing value written as a class (`text-[…]`, `tracking-[…]`, `leading-[…]`, `rounded-[…]`, a spacing utility with `[…]`). It does not see files git does not know, nor focus, contrast, names or layout: `.claude/rules/ui-components.md` has the full list. Existing arbitrary values are counted in its baseline, `scripts/vinaya-checks/ui-rules.baseline.json`: a file's count may stay or fall, never rise. Each refusal carries a recovery prompt: for a type size, tracking or leading it names the `Text` or `Heading` prop to use instead, and the table above says which component carries that prop; for a radius or spacing it names a class from the theme's scale. Lower a count when an edit touches the line; never raise the baseline to let a new class through.
 
 ## When to use `ui-new-component` instead
 
@@ -58,3 +84,6 @@ Never for a **composite** the app can build from library parts: a banner, a rail
 - Every visible piece of text goes through `Text` or `Heading`, set by props.
 - Every label, status, header and demo window is the component the table names.
 - No new class sets a size, tracking, leading, radius, spacing or colour that a prop already carries.
+- Every colour follows "Which colour for what" in `.claude/rules/ui-theme-tokens.md`: small accent words only in the page's own eyebrow, never `text-ring` or `text-warning` for words, no status ink on its own tint.
+- Every control has a visible focus line, a name, and the states listed in `.claude/rules/ui-components.md`.
+- You looked at it rendered, in both schemes, with the keyboard.

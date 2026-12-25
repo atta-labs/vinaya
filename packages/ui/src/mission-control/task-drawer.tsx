@@ -1,7 +1,10 @@
 'use client'
 
-import { classifyDocumentationSource } from '@attalabs/harness/issue-documentation'
 import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
   Button,
   Card,
   Flex,
@@ -10,6 +13,10 @@ import {
   SheetContent,
   SheetHeader,
   SheetTitle,
+  Stat,
+  StatePanel,
+  StatusMark,
+  statusOf,
   Table,
   TableBody,
   TableCell,
@@ -24,64 +31,25 @@ import {
   Text,
   toneClasses
 } from '../components'
+import { clockText, countText, durationText, percentText, tokenText, updateTimeText, waitText } from '../lib/format'
 import { cn } from '../lib/utils'
 import { NextLink } from '../lib/next-link'
-import { ArrowRight, ArrowUpRight, Check, ChevronRight, Hand, Minus, TriangleAlert, X } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, ChevronRight, Hand, TriangleAlert, X } from 'lucide-react'
 import { type RefObject, useMemo } from 'react'
-import type { ReviewerView, StoryEntryView, TaskStateName, TaskView, TokensView } from '@vinaya/mission-control'
-import type { MissionControlLinks } from '@vinaya/mission-control'
-import { clockText, TaskTerminal, timeZoneOf } from './task-terminal'
+import type { ReviewerView, StoryEntryView, TaskStateName, TaskView } from '@vinaya/mission-control'
+import { isPullRequestUrl, type MissionControlLinks } from '@vinaya/mission-control'
+import { useMotion } from './motion'
+import { runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
+import { TaskTerminal } from './task-terminal'
 
 export const PERSON_NEEDED_STATES: readonly TaskStateName[] = ['needs_you', 'presumed_dead', 'stopped_itself']
-
-function durationText(ms: number | null | undefined): string {
-  if (ms == null || !Number.isFinite(ms)) return 'unknown'
-  const seconds = Math.max(0, Math.floor(ms / 1_000))
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  return `${Math.floor(hours / 24)}d`
-}
-
-function elapsed(now: number, since: number | null | undefined): number | null {
-  return since != null && Number.isFinite(since) && since > 0 ? Math.max(0, now - since) : null
-}
-
-/** How an age reads: its largest unit (`4m`), or down to the second (`4m 12s`), so it counts in sight. */
-export type AgeDetail = 'unit' | 'seconds'
-
-/** An age down to the second, its parts held together so a narrow cell never breaks a line inside it. */
-function secondsText(ms: number | null): string {
-  if (ms === null || ms < 60_000) return durationText(ms)
-  const seconds = Math.floor(ms / 1_000)
-  const two = (part: number) => String(part % 60).padStart(2, '0')
-  const minutes = Math.floor(seconds / 60)
-  const parts =
-    minutes < 60
-      ? [`${minutes}m`, `${two(seconds)}s`]
-      : [`${Math.floor(minutes / 60)}h`, `${two(minutes)}m`, `${two(seconds)}s`]
-  return parts.join('\u00a0')
-}
-
-export function waitText(now: number, since: number | null, detail: AgeDetail = 'unit'): string {
-  const age = elapsed(now, since)
-  return detail === 'seconds' ? secondsText(age) : durationText(age)
-}
-
-/** A recorded time as the clock in the served zone, followed by that zone's name; "unknown" when none was recorded. */
-export function updateTimeText(at: number | null, timeZone?: string | null): string {
-  const clock = clockText(at, timeZone)
-  return clock === 'unknown' ? clock : `${clock} ${timeZoneOf(timeZone)}`
-}
 
 const STORY_MARKS = {
   chevron: { Icon: ChevronRight, label: 'Progress', className: 'size-4 text-muted-foreground' },
   tick: { Icon: Check, label: 'Done', className: 'size-4 text-success' },
   cross: { Icon: X, label: 'Failed', className: 'size-4 text-destructive' },
-  warning: { Icon: TriangleAlert, label: 'Warning', className: 'size-4 text-warning' },
-  person: { Icon: Hand, label: 'Needs a person', className: 'size-4 text-warning' }
+  warning: { Icon: TriangleAlert, label: 'Warning', className: 'size-4 text-warning-ink' },
+  person: { Icon: Hand, label: 'Needs a person', className: 'size-4 text-warning-ink' }
 }
 
 export type FeedMarkName = keyof typeof STORY_MARKS
@@ -110,18 +78,6 @@ export function StoryMark({ mark }: { mark: FeedMarkName }) {
   )
 }
 
-function safeTrackerHref(value: TaskView['trackerUrl']): string | null {
-  if (!value) return null
-  const source = classifyDocumentationSource(value)
-  if (source.kind !== 'url') return null
-  try {
-    const url = new URL(source.url)
-    return url.username || url.password ? null : source.url
-  } catch {
-    return null
-  }
-}
-
 /** A story line's ink, by its mark. */
 const STORY_INK: Record<FeedMarkName, string> = {
   chevron: toneClasses.foreground,
@@ -132,7 +88,7 @@ const STORY_INK: Record<FeedMarkName, string> = {
 }
 
 function Story({ entries, timeZone }: { entries: StoryEntryView[]; timeZone?: string | null }) {
-  if (entries.length === 0) return <Text tone='muted'>No story entries recorded.</Text>
+  if (entries.length === 0) return <StatePanel size='line' state='empty' title='No story entries recorded.' />
 
   return (
     <div className='flex flex-col font-mono text-sm' data-story=''>
@@ -159,47 +115,33 @@ function Story({ entries, timeZone }: { entries: StoryEntryView[]; timeZone?: st
   )
 }
 
-const VERDICTS = {
-  approve: { ...STORY_MARKS.tick, label: 'Approved' },
-  changes_requested: { ...STORY_MARKS.cross, label: 'Changes requested' },
-  not_reviewed: { Icon: Minus, className: 'size-4 text-muted-foreground', label: 'Not reviewed' }
-}
-
 function ReviewerResult({ reviewer }: { reviewer: ReviewerView | undefined }) {
   if (!reviewer) return <span className='text-muted-foreground'>unknown</span>
 
-  const { Icon, className, label } = VERDICTS[reviewer.outcome]
+  const { word } = statusOf('verdict', reviewer.outcome)
   const severities = reviewer.shared ? null : reviewer.findings?.severities
   const counts = Object.entries(severities ?? {})
     .filter(([, count]) => count > 0)
     .map(([severity, count]) => `${count} ${severity}`)
     .join(' · ')
-  const ink =
-    reviewer.outcome === 'approve'
-      ? 'text-success'
-      : reviewer.outcome === 'changes_requested'
-        ? 'text-destructive'
-        : 'text-muted-foreground'
-  // One short line per cell: the verdict's icon and one word or count; the verdict, blocking total and severities are the hover.
-  const short =
-    reviewer.outcome === 'approve'
-      ? 'approved'
-      : reviewer.outcome === 'changes_requested'
-        ? reviewer.blocking == null
-          ? 'changes'
-          : `${reviewer.blocking} blocking`
-        : null
-  const detail = [label, `blocking ${reviewer.blocking ?? 'unknown'}`, counts].filter(Boolean).join(' · ')
+  // One short line per cell: the verdict's word, or how many findings block; the verdict, blocking total and severities
+  // are the hover.
+  const blocking = reviewer.outcome === 'changes_requested' ? reviewer.blocking : null
   return (
-    <span className={cn('inline-flex min-w-0 max-w-full items-center gap-1.5 whitespace-nowrap', ink)} title={detail}>
-      <Icon aria-label={label} className={cn(className, 'shrink-0 text-current')} />
-      {short ? <span className='truncate'>{short}</span> : null}
-    </span>
+    <StatusMark
+      kind='verdict'
+      state={reviewer.outcome}
+      size='sm'
+      className='whitespace-nowrap'
+      title={[word, `blocking ${reviewer.blocking ?? 'unknown'}`, counts].filter(Boolean).join(' · ')}
+    >
+      {blocking == null ? undefined : `${countText(blocking)} blocking`}
+    </StatusMark>
   )
 }
 
 function Rounds({ task }: { task: TaskView }) {
-  if (task.rounds.length === 0) return <Text tone='muted'>No rounds recorded.</Text>
+  if (task.rounds.length === 0) return <StatePanel size='line' state='empty' title='No rounds recorded.' />
 
   const roles = new Set(task.reviewerRoles)
   for (const round of task.rounds) {
@@ -236,7 +178,7 @@ function Rounds({ task }: { task: TaskView }) {
                   —
                 </Text>
               ) : (
-                `${round.confidence}%`
+                percentText(round.confidence / 100)
               )}
             </TableCell>
             {columns.map((role) => (
@@ -251,47 +193,54 @@ function Rounds({ task }: { task: TaskView }) {
   )
 }
 
-const tokenNumber = new Intl.NumberFormat('en-US')
-
-function tokenText(tokens: TokensView): string {
-  let known = false
-  let partial = false
-  let sum = 0
-  for (const { input, output, unknownTurns } of Object.values(tokens)) {
-    known ||= input != null || output != null
-    partial ||= input == null || output == null || unknownTurns > 0
-    sum += (input ?? 0) + (output ?? 0)
-  }
-  if (!known) return 'unknown'
-  return tokenNumber.format(sum) + (partial ? '+' : '')
-}
-
 function Usage({ task, now }: { task: TaskView; now: number }) {
-  const { state, attentionSince } = task
-  const hasOpenWait = state !== 'running' && state !== 'merged' && state !== 'closed'
-  const openWait = hasOpenWait ? elapsed(now, attentionSince) : 0
-  const waited = task.waitedMs == null || openWait == null ? null : task.waitedMs + openWait
-  const ended = task.state === 'ready_to_merge' || task.state === 'merged' || task.state === 'closed'
-  const runEnd = task.readyAt ?? (ended ? null : now)
-  const running = runEnd === null ? null : elapsed(runEnd, task.startedAt)
+  const tokens = taskTokens(task)
   const usage = [
-    ['Running for', durationText(running)],
-    ['Waited on you', durationText(waited)],
-    ['Tokens', tokenText(task.tokens)]
-  ]
+    ['Running for', durationText(runningMs(task, now))],
+    ['Waited on you', durationText(waitedMs(task, now))],
+    ['Tokens', tokenText(tokens.known, { partial: tokens.partial ? '+' : '' })]
+  ] as const
 
   return (
     <div className='grid grid-cols-3 gap-2.5'>
       {usage.map(([label, value]) => (
-        <Card key={label} variant='flat' className='flex flex-col gap-1.5 p-3'>
-          <Text as='span' variant='eyebrow' size='xs' tone='muted'>
-            {label}
-          </Text>
-          <Text as='span' size='xl' family='mono'>
-            {value}
-          </Text>
+        <Card key={label} variant='flat' className='p-3'>
+          <Stat value={value} label={label} />
         </Card>
       ))}
+    </div>
+  )
+}
+
+/** Where the task and its pull request stand, as the board's row shows them, each with its word. */
+function Standing({ task }: { task: TaskView }) {
+  const { paused } = useMotion()
+  const prHref = isPullRequestUrl(task.prUrl) ? task.prUrl : null
+  return (
+    <div role='group' aria-label='Where it stands' className='flex flex-wrap items-center gap-x-5 gap-y-2 pt-0.5'>
+      <StatusMark kind='task' state={task.state} animated={!paused} />
+      <span className='flex items-center gap-2'>
+        {/* a number recorded with no state is a pull request all the same: only its state is not known */}
+        {task.prState !== null || task.pr === null ? (
+          <StatusMark kind='pull-request' state={task.prState ?? 'none'} />
+        ) : null}
+        {task.pr === null ? null : prHref ? (
+          <NextLink
+            href={prHref}
+            variant='link'
+            target='_blank'
+            rel='noopener noreferrer'
+            prefetch={false}
+            className='inline-flex min-h-6 items-center gap-0.5 font-mono text-xs'
+          >
+            pull request {task.pr} <ArrowUpRight aria-hidden className='size-3' />
+          </NextLink>
+        ) : (
+          <Text as='span' size='xs' family='mono' tone='muted'>
+            pull request {task.pr}
+          </Text>
+        )}
+      </span>
     </div>
   )
 }
@@ -308,7 +257,7 @@ type TaskDrawerProps = {
 }
 
 export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, links }: TaskDrawerProps) {
-  const trackerHref = safeTrackerHref(task.trackerUrl)
+  const trackerHref = trackerHrefOf(task.trackerUrl)
   const taskHref = links?.taskHref?.(repository, task.task) ?? null
   const readFor = links?.readTerminal
   const taskNumber = task.task
@@ -353,6 +302,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
               <SheetTitle className='wrap-anywhere font-sans text-xl font-medium leading-snug'>
                 {task.title ?? 'Task'}
               </SheetTitle>
+              <Standing task={task} />
             </div>
             <div className='flex shrink-0 items-center gap-2'>
               {taskHref ? (
@@ -373,36 +323,32 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
           </div>
         </SheetHeader>
         {PERSON_NEEDED_STATES.includes(task.state) ? (
-          <Card
+          // its clock runs, so it is a named place, not something spoken again every second
+          <Alert
             role='region'
             aria-label='Needs you'
-            variant={task.state === 'needs_you' ? 'warning' : 'destructive'}
-            className='mx-6 mt-4.5 flex flex-col gap-2.5 px-4.5 py-4'
+            variant={task.state === 'needs_you' ? 'warning' : 'failed'}
+            emphasis='strong'
+            className='mx-6 mt-4.5'
           >
-            <Text
-              as='span'
-              variant='eyebrow'
-              size='xs'
-              weight='bold'
-              tone={task.state === 'needs_you' ? 'warning' : 'destructive'}
-            >
-              NEEDS YOU · WAITING {waitText(now, task.attentionSince)}
-            </Text>
+            <AlertTitle>NEEDS YOU · WAITING {waitText(now, task.attentionSince)}</AlertTitle>
             <Text size='md' leading='normal' className='wrap-anywhere'>
               {task.reason ?? 'unknown'}
             </Text>
-            {task.command ? (
-              <TerminalCommand size='sm' command={task.command} />
-            ) : (
-              <Text size='sm' family='mono' tone='muted'>
-                unknown
-              </Text>
-            )}
-            <Text tone='muted' size='xs' className='wrap-anywhere'>
+            <AlertAction>
+              {task.command ? (
+                <TerminalCommand size='sm' command={task.command} />
+              ) : (
+                <Text size='sm' family='mono' tone='muted'>
+                  unknown
+                </Text>
+              )}
+            </AlertAction>
+            <AlertDescription>
               Vinaya Brain only reads. Run it from a checkout of {repository}; the row moves on when the loop picks it
               up.
-            </Text>
-          </Card>
+            </AlertDescription>
+          </Alert>
         ) : null}
         <Tabs defaultValue='story' className='flex min-h-0 min-w-0 flex-1 flex-col px-6 pt-4.5 pb-4'>
           <TabsList aria-label='Task details' className='overflow-x-auto'>

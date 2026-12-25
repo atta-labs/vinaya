@@ -140,14 +140,33 @@ test('shows the recorded tracker and task identity, needs-you command and note, 
   expect(page?.textContent?.trim()).toBe('Open task page')
   expect(dialog.querySelector('button[data-slot="sheet-close"]')?.textContent).toBe('Close')
 
-  const needsYou = dialog.querySelector('[aria-label="Needs you"]')
+  const needsYou = dialog.querySelector('[role="region"][aria-label="Needs you"]')
   expect(needsYou?.textContent).toContain('NEEDS YOU · WAITING 2m')
+  expect(needsYou?.getAttribute('data-emphasis')).toBe('strong')
   expect(needsYou?.textContent).toContain('A ruling is due')
   expect(needsYou?.textContent).toContain('vinaya task status')
   expect(needsYou?.textContent).toContain(
     'Vinaya Brain only reads. Run it from a checkout of example/own-repo; the row moves on when the loop picks it up.'
   )
   expect(dialog.querySelector('[data-slot="sheet-footer"]')).toBeNull()
+})
+
+test("says where the task and its pull request stand, in the board's words and colours", async () => {
+  const PR = 'https://example.com/pull/91'
+  const dialog = await show({ state: 'merged', pr: 91, prUrl: PR, prState: 'merged', prStateSince: NOW })
+  const standing = dialog.querySelector('[aria-label="Where it stands"]')
+  const marks = Array.from(standing?.querySelectorAll('[data-slot="status-mark"]') ?? [])
+  expect(marks.map((mark) => [mark.getAttribute('data-kind'), mark.textContent])).toEqual([
+    ['task', 'Merged'],
+    ['pull-request', 'Merged']
+  ])
+  for (const mark of marks) expect(mark.className).toContain('text-chart-5')
+  expect(standing?.querySelector('a')?.getAttribute('href')).toBe(PR)
+  expect(standing?.querySelector('a')?.textContent?.trim()).toBe('pull request 91')
+
+  const none = (await show({ state: 'needs_a_look' })).querySelector('[aria-label="Where it stands"]')
+  expect(none?.textContent).toBe('Needs a lookNo pull request')
+  expect(none?.querySelector('[data-kind="task"]')?.className).toContain('text-warning-ink')
 })
 
 test('uses plain task numbers for missing or unsafe tracker links and names unknown usage', async () => {
@@ -162,17 +181,10 @@ test('uses plain task numbers for missing or unsafe tracker links and names unkn
     expect(head?.textContent).toContain('#17')
     expect(head?.textContent).toContain('· model unknown')
     expect(head?.querySelectorAll('a')).toHaveLength(1)
-    expect(dialog.querySelector('[aria-label="Needs you"]')?.textContent).toContain('WAITING unknown')
+    expect(dialog.querySelector('[role="region"][aria-label="Needs you"]')?.textContent).toContain('WAITING unknown')
   }
   const usage = await chooseTab('Usage')
-  expect(Array.from(usage.querySelectorAll('span'), (field) => field.textContent)).toEqual([
-    'Running for',
-    'unknown',
-    'Waited on you',
-    'unknown',
-    'Tokens',
-    'unknown'
-  ])
+  expect(figuresOf(usage)).toEqual(['Running for', 'unknown', 'Waited on you', 'unknown', 'Tokens', 'unknown'])
 })
 
 test('opens a recorded tracker link on browsers without URL.parse', async () => {
@@ -227,18 +239,22 @@ test('reads the story and the rounds in the zone the server served', async () =>
   expect(rounds.querySelector('[title="started 11:33:34 Asia/Bangkok"]')).not.toBeNull()
 })
 
+/** Each usage figure as its label, then its value, in the order they stand. */
+const figuresOf = (usage: Element) =>
+  Array.from(usage.querySelectorAll('[data-slot="stat"]'), (stat) => [
+    stat.querySelector('[data-slot="stat-label"]')?.textContent,
+    stat.querySelector('[data-slot="stat-value"]')?.textContent
+  ]).flat()
+
 test('uses the recorded ready time and shows unknown when an ended run lacks it', async () => {
   for (const [readyAt, expected] of [
     [undefined, 'unknown'],
     [null, 'unknown'],
-    [NOW - 3 * MIN, '7m']
+    [NOW - 3 * MIN, '7m 00s']
   ] as const) {
     await show({ state: 'ready_to_merge', startedAt: NOW - 10 * MIN, readyAt })
     const usage = await chooseTab('Usage')
-    expect(Array.from(usage.querySelectorAll('span'), (field) => field.textContent).slice(0, 2)).toEqual([
-      'Running for',
-      expected
-    ])
+    expect(figuresOf(usage).slice(0, 2)).toEqual(['Running for', expected])
   }
 })
 
@@ -246,18 +262,15 @@ test('shows the total wait only when the current wait can be aged or there is no
   for (const [state, attentionSince, waitedMs, expected] of [
     ['ready_to_merge', null, 0, 'unknown'],
     ['needs_a_look', null, 3 * MIN, 'unknown'],
-    ['ready_to_merge', NOW - 2 * MIN, 0, '2m'],
-    ['needs_a_look', NOW - 2 * MIN, 3 * MIN, '5m'],
+    ['ready_to_merge', NOW - 2 * MIN, 0, '2m 00s'],
+    ['needs_a_look', NOW - 2 * MIN, 3 * MIN, '5m 00s'],
     ['running', null, 0, '0s'],
-    ['merged', null, 3 * MIN, '3m'],
-    ['closed', null, 3 * MIN, '3m']
+    ['merged', null, 3 * MIN, '3m 00s'],
+    ['closed', null, 3 * MIN, '3m 00s']
   ] as const) {
     await show({ state, attentionSince, waitedMs })
     const usage = await chooseTab('Usage')
-    expect(Array.from(usage.querySelectorAll('span'), (field) => field.textContent).slice(2, 4)).toEqual([
-      'Waited on you',
-      expected
-    ])
+    expect(figuresOf(usage).slice(2, 4)).toEqual(['Waited on you', expected])
   }
 })
 
@@ -324,18 +337,11 @@ test('shows story lengths, per-seat review results and known or partial usage', 
   expect(cellsOf(first)[3]?.textContent).toBe('1 blocking')
   expect(cellsOf(first)[3]?.querySelector('[title$="· 1 flagged"]')).not.toBeNull()
   expect(cellsOf(second)[1]?.textContent).toBe('—')
-  expect(cellsOf(second)[2]?.textContent).toBe('changes')
+  expect(cellsOf(second)[2]?.textContent).toBe('Changes requested')
   expect(cellsOf(second)[2]?.querySelector('[title="Changes requested · blocking unknown"]')).not.toBeNull()
-  expect(cellsOf(second)[3]?.textContent).toBe('approved')
+  expect(cellsOf(second)[3]?.textContent).toBe('Approved')
   expect(cellsOf(second)[3]?.querySelector('[title="Approved · blocking 0"]')).not.toBeNull()
 
   const usage = await chooseTab('Usage')
-  expect(Array.from(usage.querySelectorAll('span'), (field) => field.textContent)).toEqual([
-    'Running for',
-    '10m',
-    'Waited on you',
-    '5m',
-    'Tokens',
-    '1,600+'
-  ])
+  expect(figuresOf(usage)).toEqual(['Running for', '10m 00s', 'Waited on you', '5m 00s', 'Tokens', '1,600+'])
 })

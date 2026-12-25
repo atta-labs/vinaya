@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { ENGRAVING_CLASSES, ENGRAVING_CUT } from '../lib/engraving'
+import { ENGRAVING_CLASSES, ENGRAVING_CUT, ENGRAVING_FIRE, ENGRAVING_LIT } from '../lib/engraving'
 import { EngravedMark } from './engraved-mark'
 
 describe('EngravedMark', () => {
@@ -25,5 +25,22 @@ describe('EngravedMark', () => {
 
   test('is decoration: hidden from assistive technology', () => {
     expect(renderToStaticMarkup(<EngravedMark />)).toContain('aria-hidden="true"')
+  })
+
+  test('is defined at rest and lit, each for both schemes', () => {
+    const { floor, heat, wall, lip, spill } = ENGRAVING_LIT
+    const pairs = [
+      ENGRAVING_CUT.floor,
+      ENGRAVING_CUT.wall,
+      ...[floor, ...heat, wall, lip, spill].map((l) => l.strength)
+    ]
+    for (const pair of pairs) {
+      expect(pair).toHaveLength(2)
+      for (const strength of pair) {
+        expect(strength).toBeGreaterThan(0)
+        expect(strength).toBeLessThanOrEqual(1)
+      }
+    }
+    for (const { color } of [floor, ...heat, lip, spill]) expect(ENGRAVING_FIRE[color]).toContain('var(--')
   })
 })

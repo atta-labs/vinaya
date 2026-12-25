@@ -8,7 +8,7 @@ import { Button, Dialog, DialogContent, DialogTitle, Text } from '@vinaya/ui'
 
 // The docs show the process diagram as a picture, never as the interactive walk: no flow tabs, no stage buttons,
 // nothing to pick. A guide shows its own flow's part only; the whole-process view draws every flow at once. Both
-// are the design system's diagrams (`process/diagram/ProcessFlows`).
+// are the process diagrams (`process/diagram/ProcessFlows`).
 
 /** A diagram in a centred modal, read-only: as wide as the diagram reads well, its body scrolling under a fixed
     header, closed with Esc, a click outside or the X in its corner. */
