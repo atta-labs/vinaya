@@ -42,7 +42,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-dispatch.ts",
-        "sha256": "c8fc0cdbbcbe70cb4e960704cf16404290401b952dcd7d9f4b203c4a9f8fbcff"
+        "sha256": "58ff65952d5b1a96526f5c12298e4a5f937d94d782795f4d8f112d5f27c6b005"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-isolation.ts",
@@ -50,7 +50,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-turn.ts",
-        "sha256": "236cdbabc80bbcb76e938907dfb744e02a13ffa86d9c775919be4790f15b7c4a"
+        "sha256": "cdfdd99d1a91c27426c77c919fee2d4c35c52ff5b45f3dacb3e66f7bbda07568"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/round-assess.ts",

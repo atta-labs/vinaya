@@ -83,11 +83,12 @@ export async function dispatchReviewerRole(
   let lastHandle: DispatchHandle | null = null
   for (let attempt = 1; attempt <= 2; attempt++) {
     const { dir: scratchDir, paths: candidateInputPaths } = input.stageAttempt(attempt)
-    const basePrompt = renderReviewerDispatchPrompt(role, facts, roleDoctrine, candidateInputPaths)
-    const sharedPrompt =
-      role === 'security' && input.securityScanFact !== undefined
-        ? `${basePrompt}\n\nThe CI line is the overall pull request CI status. For the secrets line, use the individual atta-labs/secret-scan status on the judged head (${input.securityScanFact}) independently of the overall CI status. Only cite a pass when the individual status is pass.`
-        : basePrompt
+    const sharedPrompt = renderReviewerDispatchPrompt(
+      role,
+      input.securityScanFact === undefined ? facts : { ...facts, secretScanResult: input.securityScanFact },
+      roleDoctrine,
+      candidateInputPaths
+    )
     const prompt =
       input.promptParagraph === undefined
         ? sharedPrompt
