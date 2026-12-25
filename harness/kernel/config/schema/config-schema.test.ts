@@ -9,6 +9,7 @@ import {
   lintEnvDeclarations,
   resolveAgentVendors,
   resolveLogsHeaderValues,
+  resolveLogsReadHeadersFor,
   resolveLogsSetting,
   resolveRuntimeDirSetting,
   resolveTaskRunner,
@@ -144,6 +145,21 @@ describe('the kernel configuration resolvers', () => {
       })
     ).toEqual({ url: 'https://example.test', headers: { A: 'anchored' } })
     expect(resolveTrustAnchorLogsDestination({ folder: '/x' }, { logs: { folder: '/y' } })).toBeNull()
+  })
+
+  test('read headers apply only to the server address the same configuration names', () => {
+    const older = 'https://older.example.test/events'
+    const readHeaders = { authorization: 'read' }
+    expect(resolveLogsReadHeadersFor(older, { logs: { url: older, readHeaders } })).toEqual(readHeaders)
+    expect(
+      resolveLogsReadHeadersFor(older, { logs: { otlp: { url: 'https://collector.example.test' }, readHeaders } })
+    ).toBeUndefined()
+    expect(
+      resolveLogsReadHeadersFor(older, { logs: { url: 'https://other.example.test/events', readHeaders } })
+    ).toBeUndefined()
+    expect(resolveLogsReadHeadersFor(older, { logs: { url: older } })).toBeUndefined()
+    expect(resolveLogsReadHeadersFor(older, { logs: false })).toBeUndefined()
+    expect(resolveLogsReadHeadersFor(older, null)).toBeUndefined()
   })
 
   test('header references resolve from the environment, an unset one to the empty string', () => {

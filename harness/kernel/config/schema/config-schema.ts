@@ -455,6 +455,20 @@ export function resolveTrustAnchorLogsDestination(
 }
 
 /**
+ * The raw `logs.readHeaders` (`${VAR}` references intact) a request to `serverUrl` may carry: only when the same
+ * configuration names that address as its `logs.url`. An unattended run can take its server from the default branch
+ * while the working tree's `readHeaders` belong to its own `logs.otlp` collector; `undefined` then, so that
+ * credential never reaches an address its configuration did not name.
+ */
+export function resolveLogsReadHeadersFor(
+  serverUrl: string,
+  config: Pick<KernelConfig, 'logs'> | null
+): Record<string, string> | undefined {
+  const logs = config?.logs || undefined
+  return logs?.url === serverUrl ? logs.readHeaders : undefined
+}
+
+/**
  * Substitutes `${VAR_NAME}` references in a `logs` header value with the named
  * environment variable. An unset variable resolves to the empty string, so a
  * missing credential surfaces as an authentication failure at the destination,

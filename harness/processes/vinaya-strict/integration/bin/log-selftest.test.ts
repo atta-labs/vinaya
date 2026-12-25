@@ -1,4 +1,14 @@
-import { describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  configProvider,
+  type ConfigProvider,
+  installConfigProvider,
+  type ProvidedConfig
+} from '@harness/kernel/config/loader/config-provider.js'
+import { resetTrustAnchorConfigMemo } from '@harness/kernel/log/log-sink.js'
 import {
   buildSelftestLine,
   LOG_SELFTEST_OPERATION,
@@ -324,5 +334,74 @@ describe('buildSelftestLine — a schema-valid marked event carrying its own id'
     expect(parsed.meta.event_id).toBe('my-event-id')
     expect(parsed.meta.schema).toBe(4)
     expect(line.endsWith('\n')).toBe(true)
+  })
+})
+
+describe('vinaya log selftest — the read credential goes only to an address its own config names', () => {
+  const OLDER_URL = 'https://older.example.test/v1/repos/acme/widget/events'
+  const READ_HEADERS = { authorization: 'Bearer ${LOG_SELFTEST_TEST_READ_TOKEN}' }
+  const realFetch = globalThis.fetch
+  const realCwd = process.cwd()
+  const repo = process.env.VINAYA_REPO
+  let provider: ConfigProvider
+  let root: string
+  let calls: { url: string; authorization: string | null }[]
+
+  /** `local` is the working tree's `logs`; the default branch names the older server. */
+  function selftestWith(local: unknown) {
+    writeFileSync(join(root, 'vinaya.config.json'), JSON.stringify({ logs: local }))
+    process.chdir(root)
+    resetTrustAnchorConfigMemo()
+    return runLogSelftest(realLogSelftestDeps())
+  }
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'vinaya-log-selftest-'))
+    calls = []
+    provider = configProvider()
+    const anchor = { logs: { url: OLDER_URL } } as ProvidedConfig
+    installConfigProvider({
+      homeDir: provider.homeDir,
+      loadConfig: () => provider.loadConfig(),
+      loadTrustAnchorConfig: () => anchor,
+      loadTrustAnchorConfigAsync: async () => anchor
+    })
+    process.env.VINAYA_REPO = 'acme/widget'
+    process.env.LOG_SELFTEST_TEST_READ_TOKEN = SECRET
+    globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string> }) => {
+      calls.push({ url: String(input), authorization: init?.headers?.authorization ?? null })
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+  })
+  afterEach(() => {
+    globalThis.fetch = realFetch
+    process.chdir(realCwd)
+    if (repo === undefined) delete process.env.VINAYA_REPO
+    else process.env.VINAYA_REPO = repo
+    delete process.env.LOG_SELFTEST_TEST_READ_TOKEN
+    installConfigProvider(provider)
+    resetTrustAnchorConfigMemo()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('asks the default branch’s older server nothing when the working tree names only the collector', async () => {
+    const result = await selftestWith({
+      otlp: { url: 'https://collector.example.test' },
+      readHeaders: READ_HEADERS
+    })
+    expect(calls).toEqual([])
+    expect(result.pass).toBe(false)
+    if (!result.pass) {
+      expect(result.reason).toContain(`no read credential is configured for ${OLDER_URL}`)
+      expect(result.reason).not.toContain(SECRET)
+    }
+  })
+
+  it('still sends the credential to the older server when the working tree names both', async () => {
+    await selftestWith({ url: OLDER_URL, readHeaders: READ_HEADERS })
+    expect(calls[0]).toEqual({
+      url: 'https://older.example.test/v1/repos/acme/widget/stats',
+      authorization: `Bearer ${SECRET}`
+    })
   })
 })
