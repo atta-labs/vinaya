@@ -1467,6 +1467,16 @@ export interface RecordedRoundTestFailure {
   budgetKilled?: string[]
   atHead?: RoundTestHeadRuns
   atBase?: RoundTestBaseRun
+  /** The file's first failing case and its error line; absent in a record that kept none, and when none was found. */
+  failedCase?: RoundTestFailedCase
+  /** Set when no failure was found for the file: `log` is the path of the run's kept log, `null` when none was kept. */
+  notFound?: { log: string | null }
+}
+
+/** A failing file's first failing case: its name with its enclosing blocks, and the line of its own error. */
+export interface RoundTestFailedCase {
+  name: string
+  error: string
 }
 
 /** What the round-test step recorded: the round and head it ran for, and the sanitized result of its run. */
@@ -1647,6 +1657,10 @@ export function failedRoundTest(results: Results): {
   atBase?: RoundTestBaseRun
   /** Set when the task's change adds or modifies the file. */
   changed?: boolean
+  /** The file's first failing case and its error line, when the record holds them. */
+  failedCase?: RoundTestFailedCase
+  /** Set when no failure was found for the file, with the path of the run's kept log or `null`. */
+  notFound?: { log: string | null }
   otherFailures: Array<{
     test: string
     location: string
@@ -1655,6 +1669,8 @@ export function failedRoundTest(results: Results): {
     atHead?: RoundTestHeadRuns
     atBase?: RoundTestBaseRun
     changed?: boolean
+    failedCase?: RoundTestFailedCase
+    notFound?: { log: string | null }
   }>
   otherFailuresOmitted: number
   /** The failing files that fail at the base commit too, each with its location: named, never blocking. */
@@ -1828,6 +1844,31 @@ export const firstFailureLine = (excerpt: string): string => {
   return line.length > MAX_ERROR_LINE_CHARS ? `${line.slice(0, MAX_ERROR_LINE_CHARS)}…` : line
 }
 
+/** The words that say no failure was found for a failing file, with where the run's log is kept, or that none was. */
+const noFailureFoundText = (notFound: { log: string | null }): string =>
+  `no failing case was found in the run's recorded result or in the file's own output; ${
+    notFound.log !== null ? `the run's kept log is ${notFound.log}` : 'no log of the run was kept'
+  }`
+
+/**
+ * What a log line or a finding says of a failing file's failure, after the file is named. With a recorded first
+ * failing case: its name (left out for a failure the runner could not name) and its error line, as recorded. With
+ * no failure found: {@link noFailureFoundText}. A result recorded with neither field is read as it always was, from
+ * its quoted failure lines ({@link firstFailureLine}).
+ */
+export const roundTestFailureLine = (failure: {
+  excerpt: string
+  failedCase?: RoundTestFailedCase
+  notFound?: { log: string | null }
+}): string => {
+  if (failure.failedCase !== undefined) {
+    const { name, error } = failure.failedCase
+    return [isUnnamedTest(name) ? '' : name, error].filter((part) => part !== '').join(': ')
+  }
+  if (failure.notFound !== undefined) return noFailureFoundText(failure.notFound)
+  return firstFailureLine(failure.excerpt)
+}
+
 /**
  * Folds a red round test into the round's verdicts: the code reviewer's `APPROVE` becomes `REQUEST CHANGES` and one
  * blocking finding names the first failing test at its `file:line`. An escalation from either reviewer is left as it
@@ -1839,13 +1880,15 @@ function foldRoundTestFailure(
     test: string
     location: string
     excerpt: string
+    failedCase?: RoundTestFailedCase
+    notFound?: { log: string | null }
     otherFailures: Array<{ test: string }>
     otherFailuresOmitted: number
     preExisting: Array<{ test: string }>
   }
 ): VerdictObservation[] {
   if (verdicts.some((verdict) => verdict.verdict === 'ESCALATE')) return verdicts
-  const line = firstFailureLine(failure.excerpt)
+  const line = roundTestFailureLine(failure)
   const omitted = failure.otherFailuresOmitted > 0 ? ` and ${failure.otherFailuresOmitted} more` : ''
   const others =
     failure.otherFailures.length > 0

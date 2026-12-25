@@ -74,6 +74,12 @@ import {
 import { testGroupEndLine, testGroupStartLine } from '../../harness/kernel/gates/ring0-hooks/pre-push/push-progress.js'
 import { JUNIT_REPORT_ENV, junitRunConfig } from '../../harness/kernel/gates/ring0-hooks/pre-push/junit-store.js'
 import {
+  type FailedCase,
+  MAX_RECORDED_CASE_ERROR_CHARS,
+  MAX_RECORDED_FAILED_CASES
+} from '../../harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
+import { sanitizeForgeText } from '../../harness/processes/vinaya-strict/loops/dev-review/run-control/pr-facts.js'
+import {
   createTestTempRun,
   removeTestTempRun,
   TEST_TEMP_ROOT_ENV,
@@ -486,6 +492,126 @@ export function vitestJsonFailedFiles(text: string): string[] | null {
   }
 }
 
+/** A JUnit attribute or body text as it was before the writer escaped it: numeric references, line breaks included. */
+function xmlDecoded(text: string): string {
+  const point = (code: number): string =>
+    Number.isInteger(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
+  return xmlText(
+    text
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => point(Number.parseInt(hex, 16)))
+      .replace(/&#(\d+);/g, (_, digits: string) => point(Number(digits)))
+  )
+}
+
+/** The name of a failure that belongs to no test case: the placeholder Bun gives a failing hook. */
+const UNNAMED_CASE = '(unnamed)'
+
+/**
+ * The failing cases a Bun JUnit report holds, in report order: each `<testcase>` with a `<failure>` or `<error>`,
+ * under the `file` of its top-level `<testsuite>`, as written. A case's name is its own with its enclosing blocks
+ * before it, outermost first, joined as Bun prints them; a failing hook is the case `(unnamed)`. Its error is the
+ * element's text, which starts with the error and holds the stack, or, for an empty element (a case that timed out),
+ * its type and message. Attribute and body text are read unescaped. None when the text is not a Bun JUnit report.
+ */
+export function bunJunitFailingCases(xml: string): { file: string; name: string; error: string }[] {
+  if (!/<testsuites\b/.test(xml)) return []
+  const found: { file: string; name: string; error: string }[] = []
+  const attr = (attrs: string, name: string): string | undefined => {
+    const value = new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1]
+    return value === undefined ? undefined : xmlDecoded(value)
+  }
+  // The suites the reader is inside: the file's own first, then each enclosing block.
+  const suites: { name: string; file: string | undefined }[] = []
+  let current: { name: string; taken: boolean } | null = null
+  const token =
+    /<(\/?)(testsuite|testcase)\b([^>]*?)(\/?)>|<(failure|error)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:failure|error)>)/g
+  for (const match of xml.matchAll(token)) {
+    const [, closing, element, attrs = '', selfClosing, failure, failureAttrs = '', body] = match
+    if (failure !== undefined) {
+      const file = suites[0]?.file
+      if (current === null || current.taken || file === undefined) continue
+      current.taken = true
+      const text = body === undefined ? '' : xmlDecoded(body).trim()
+      const typed = [attr(failureAttrs, 'type'), attr(failureAttrs, 'message')].filter(
+        (part): part is string => part !== undefined && part !== ''
+      )
+      const name = [...suites.slice(1).map((suite) => suite.name), current.name].join(' > ')
+      found.push({ file, name, error: text !== '' ? text : typed.join(': ') })
+      continue
+    }
+    if (element === 'testsuite') {
+      if (closing) suites.pop()
+      else if (!selfClosing) suites.push({ name: attr(attrs, 'name') ?? '', file: attr(attrs, 'file') })
+      continue
+    }
+    if (closing) current = null
+    else current = selfClosing ? null : { name: attr(attrs, 'name') ?? UNNAMED_CASE, taken: false }
+  }
+  return found
+}
+
+/**
+ * The failing cases a Vitest JSON report holds, in report order, under each failed file's name as written: every
+ * failed assertion by its full name with its failure messages, and, for a failed file that names no failed assertion
+ * (it did not load), the file's own message as the case `(unnamed)`. A failed file with neither gives nothing. None
+ * when the text is not a Vitest JSON report.
+ */
+export function vitestJsonFailingCases(text: string): { file: string; name: string; error: string }[] {
+  let report: { testResults?: unknown }
+  try {
+    report = JSON.parse(text) as { testResults?: unknown }
+  } catch {
+    return []
+  }
+  if (report === null || typeof report !== 'object' || !Array.isArray(report.testResults)) return []
+  const found: { file: string; name: string; error: string }[] = []
+  for (const result of report.testResults as {
+    name?: unknown
+    status?: unknown
+    message?: unknown
+    assertionResults?: unknown
+  }[]) {
+    if (result?.status !== 'failed' || typeof result.name !== 'string') continue
+    const assertions = (Array.isArray(result.assertionResults) ? result.assertionResults : []) as {
+      status?: unknown
+      fullName?: unknown
+      title?: unknown
+      failureMessages?: unknown
+    }[]
+    const failed = assertions.filter((assertion) => assertion?.status === 'failed')
+    for (const assertion of failed) {
+      const named = [assertion.fullName, assertion.title].find(
+        (value): value is string => typeof value === 'string' && value.trim() !== ''
+      )
+      const messages = Array.isArray(assertion.failureMessages)
+        ? assertion.failureMessages.filter((message): message is string => typeof message === 'string')
+        : []
+      found.push({ file: result.name, name: named?.trim() ?? UNNAMED_CASE, error: messages.join('\n').trim() })
+    }
+    if (failed.length === 0 && typeof result.message === 'string' && result.message.trim() !== '')
+      found.push({ file: result.name, name: UNNAMED_CASE, error: result.message.trim() })
+  }
+  return found
+}
+
+/**
+ * The failing cases of one file as a recorded result keeps them. Each name and each error is untrusted test output:
+ * it passes whole through the forge-text sanitizer and is cut only afterwards, so a secret the cut would split is
+ * redacted first. At most ten cases are kept, each error at most 1,200 characters; the cases left out are counted,
+ * on top of `omitted`, the count an earlier bounding already left out.
+ */
+export function boundedFailedCases(
+  cases: readonly FailedCase[],
+  omitted = 0
+): { cases: FailedCase[]; omitted?: number } {
+  const kept = cases.slice(0, MAX_RECORDED_FAILED_CASES).map((entry) => ({
+    name: sanitizeForgeText(entry.name, 200),
+    error: sanitizeForgeText(entry.error, MAX_RECORDED_CASE_ERROR_CHARS)
+  }))
+  const left = Math.max(0, omitted) + Math.max(0, cases.length - MAX_RECORDED_FAILED_CASES)
+  return { cases: kept, ...(left > 0 ? { omitted: left } : {}) }
+}
+
 /**
  * The files a Bun JUnit report names, as the execution check reads them.
  * Bun writes each entry's `file` relative to the process's working directory
@@ -610,7 +736,15 @@ export type GroupOutcome = {
   trusted: boolean
   confirmed: string[]
   obligations: string[]
+  /**
+   * For each scheduled test the report names failing with at least one failing case, those cases and each one's own
+   * error, sanitized and bounded ({@link boundedFailedCases}). Absent when the report named no failing case.
+   */
+  failures?: GroupFailure[]
 }
+
+/** One failing scheduled test of a group, repository-relative, with the failing cases its runner's report holds. */
+export type GroupFailure = { test: string; cases: FailedCase[]; omitted?: number }
 
 /** What one runner start left: its exit, and its report's text, when it left one. */
 export type GroupRun = { status: number | null; signal: string | null; report: string | null }
@@ -622,14 +756,20 @@ export function groupOutcomeOf(
   repoRoot: string,
   roots: readonly string[]
 ): GroupOutcome {
-  const untrusted = (executed: string[] = [], failed: string[] = [], unreported: string[] = []): GroupOutcome => ({
+  const untrusted = (
+    executed: string[] = [],
+    failed: string[] = [],
+    unreported: string[] = [],
+    failures: GroupFailure[] = []
+  ): GroupOutcome => ({
     group: group.id,
     executed,
     failed,
     unreported,
     trusted: false,
     confirmed: [],
-    obligations: [...group.tests]
+    obligations: [...group.tests],
+    ...(failures.length > 0 ? { failures } : {})
   })
   if (run.signal || run.report === null) return untrusted()
   const text = run.report
@@ -648,7 +788,18 @@ export function groupOutcomeOf(
       : (vitestJsonFailures(text)?.files ?? []).map((e) => ({ file: e.file, count: e.failedTests }))
   const mapped = failures.map((e) => ({ ...e, id: scheduledTestOf(group, e.file, repoRoot) }))
   const failed = [...new Set(mapped.flatMap((e) => (e.id === null ? [] : [e.id])))].sort()
-  if (irregular) return untrusted(executed, failed, unreported)
+  // Each failing file's cases and their own errors, from the same report text; a file with no case read has none.
+  const casesOf = new Map<string, FailedCase[]>()
+  for (const entry of group.runner === 'bun' ? bunJunitFailingCases(text) : vitestJsonFailingCases(text)) {
+    const id = scheduledTestOf(group, entry.file, repoRoot)
+    if (id === null || !failed.includes(id)) continue
+    casesOf.set(id, [...(casesOf.get(id) ?? []), { name: entry.name, error: entry.error }])
+  }
+  const failingCases: GroupFailure[] = failed.flatMap((test) => {
+    const cases = casesOf.get(test)
+    return cases === undefined ? [] : [{ test, ...boundedFailedCases(cases) }]
+  })
+  if (irregular) return untrusted(executed, failed, unreported, failingCases)
 
   let trusted = run.status === 0
   if (!trusted && failed.length > 0 && mapped.every((e) => e.id !== null)) {
@@ -678,7 +829,7 @@ export function groupOutcomeOf(
     bunJunitFailures(text)?.total === 0
   )
     trusted = true
-  if (!trusted) return untrusted(executed, failed, unreported)
+  if (!trusted) return untrusted(executed, failed, unreported, failingCases)
   const unconfirmed = new Set([...failed, ...unreported])
   const confirmed = executed.filter((id) => !unconfirmed.has(id))
   const kept = new Set(confirmed)
@@ -689,7 +840,8 @@ export function groupOutcomeOf(
     unreported,
     trusted: true,
     confirmed,
-    obligations: group.tests.filter((id) => !kept.has(id))
+    obligations: group.tests.filter((id) => !kept.has(id)),
+    ...(failingCases.length > 0 ? { failures: failingCases } : {})
   }
 }
 

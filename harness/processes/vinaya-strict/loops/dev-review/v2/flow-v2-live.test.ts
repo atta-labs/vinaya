@@ -71,6 +71,7 @@ import {
   runExplicitCommandsLive,
   runReadyGateLive,
   classifyReadyFailuresLive,
+  readRoundTestFailure,
   runRoundTestsLive,
   stagedPullRequestStore,
   withV2DevTools
@@ -2384,6 +2385,9 @@ describe('runRoundTestsLive', () => {
     hangMs?: number
     exit?: number
     output?: string
+    /** How many characters of passing-test lines `run` prints after `output`, then `outputTail`. */
+    fillerChars?: number
+    outputTail?: string
     name?: string
     events?: string
     pidFile?: string
@@ -2401,6 +2405,8 @@ describe('runRoundTestsLive', () => {
       unreported?: string[]
       native?: boolean
       completed?: boolean
+      /** The failing cases the result records for each failing file, as the real adapter writes them. */
+      failures?: { file: string; cases: { name: string; error: string }[]; omitted?: number }[]
     }
   }
 
@@ -2438,6 +2444,11 @@ for (let group = 0; group < (cfg.groups ?? 0); group += 1) {
 }
 if (cfg.hangMs) await Bun.sleep(cfg.hangMs)
 console.log(cfg.output ?? '')
+if (cfg.fillerChars) {
+  const line = '(pass) a quiet case that passes [0.10ms]\\n'
+  process.stdout.write(line.repeat(Math.ceil(cfg.fillerChars / line.length)))
+}
+if (cfg.outputTail) console.log(cfg.outputTail)
 if (cfg.result) {
   const r = cfg.result
   writeFileSync(join(dir, 'pre-push-last-result.json'), JSON.stringify({
@@ -2445,7 +2456,8 @@ if (cfg.result) {
     selection: { head, selected: cfg.selected ?? [], ...(r.native === false ? {} : { native: { version: 1, ...(cfg.nativeGroups ? { groups: cfg.nativeGroups } : {}) } }) },
     failed: r.outcome === 'passed' ? [] : (r.failed ?? 'all'), elapsedSeconds: 1,
     recordedAt: new Date().toISOString(), native: { completed: r.completed !== false },
-    ...(r.unreported ? { unreported: r.unreported } : {})
+    ...(r.unreported ? { unreported: r.unreported } : {}),
+    ...(r.failures ? { failures: r.failures } : {})
   }))
 }
 note('out ' + (cfg.name ?? ''))
@@ -2632,7 +2644,8 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
     const { dir, head } = repoWith({
       selected: ['a.test.ts'],
       exit: 1,
-      output: 'a.test.ts:\nerror: expected 1 to be 2\n      at __DIR__/src/thing.ts:12:3\n 0 pass\n 1 fail',
+      output:
+        'a.test.ts:\nerror: expected 1 to be 2\n      at __DIR__/src/thing.ts:12:3\n(fail) a holds [1.00ms]\n 0 pass\n 1 fail',
       result: { outcome: 'failed', failed: ['__DIR__/a.test.ts'] }
     })
     const result = await runRoundTestsLive({ ...common(dir), head })
@@ -2647,9 +2660,9 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
       selected: ['a.test.ts', 'b.test.ts', 'c.test.ts'],
       exit: 1,
       output:
-        'a.test.ts:\nerror: expected 1 to be 2\n      at __DIR__/src/thing.ts:12:3\n' +
-        'b.test.ts:\nerror: expected b to hold\n      at __DIR__/src/b.ts:7:1\n' +
-        'c.test.ts:\nerror: expected c to hold\n      at __DIR__/src/c.ts:9:2\n 0 pass\n 3 fail',
+        'a.test.ts:\nerror: expected 1 to be 2\n      at __DIR__/src/thing.ts:12:3\n(fail) a holds [1.00ms]\n' +
+        'b.test.ts:\nerror: expected b to hold\n      at __DIR__/src/b.ts:7:1\n(fail) b holds [1.00ms]\n' +
+        'c.test.ts:\nerror: expected c to hold\n      at __DIR__/src/c.ts:9:2\n(fail) c holds [1.00ms]\n 0 pass\n 3 fail',
       result: { outcome: 'failed', failed: ['__DIR__/a.test.ts', '__DIR__/b.test.ts', '__DIR__/c.test.ts'] }
     })
     const result = await runRoundTestsLive({ ...common(dir), head })
@@ -2810,17 +2823,249 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
     expect(groupDirectoryOf('pkg/a.test.ts:\nerror: x', 'pkg/a.test.ts')).toBeUndefined()
   })
 
-  test('a header the capture cannot map to the file leaves the whole output as the first file excerpt', async () => {
-    const { dir, head } = repoWith({
+  test('a round that finds no failure says so: nothing is quoted, the file stands alone, and the kept log is named only when it exists', async () => {
+    // A header the capture cannot map to the failing file, an output that names the file nowhere, and a file whose
+    // own part holds no `(fail)` line: none holds a failure, whatever errors and frames the output prints.
+    const outputs = [
+      ['./a.test.ts:', ...aBlock].join('\n'),
+      ['error: printed by another file', '      at __DIR__/pkg/other.ts:9:1', '(fail) other [1ms]'].join('\n'),
+      ['pkg/a.test.ts:', 'error: printed by a passing test', '      at __DIR__/pkg/a.ts:5:1', '(pass) a [1ms]'].join(
+        '\n'
+      )
+    ]
+    for (const output of outputs) {
+      const { dir, head } = repoWith({
+        selected: ['pkg/a.test.ts'],
+        exit: 1,
+        output,
+        result: { outcome: 'failed', failed: ['__DIR__/pkg/a.test.ts'] }
+      })
+      const result = await runRoundTestsLive({ ...common(dir), head })
+      expect(result.outcome).toBe('failed')
+      expect(result.firstFailure?.excerpt).toBe('')
+      expect(result.firstFailure?.location).toBe('pkg/a.test.ts')
+      expect(result.firstFailure?.failedCase).toBeUndefined()
+      // No progress directory took a copy of the capture, so no log was kept.
+      expect(result.firstFailure?.notFound).toEqual({ log: null })
+    }
+
+    // With a progress directory, the copy of the capture outlives the round's own folder: its path is given.
+    const savedRegistry = process.env.VINAYA_PROCESS_REGISTRY_DIR
+    process.env.VINAYA_PROCESS_REGISTRY_DIR = fixtureDir('round-kept-log-registry-')
+    try {
+      const { dir, head } = repoWith({
+        selected: ['pkg/a.test.ts', 'pkg/b.test.ts'],
+        exit: 1,
+        output: outputs[0] as string,
+        result: { outcome: 'failed', failed: ['__DIR__/pkg/a.test.ts', '__DIR__/pkg/b.test.ts'] }
+      })
+      const progress = progressContextOf(join(fixtureDir('round-kept-log-runtime-'), 'engine-runs', '9'))
+      if (progress === null) throw new Error('not an Engine run directory')
+      const result = await runRoundTestsLive({ ...common(dir), head, progress })
+      const log = result.firstFailure?.notFound?.log ?? ''
+      expect(log).toMatch(/round-tests-\d+\.out$/)
+      expect(readFileSync(log, 'utf8')).toContain('./a.test.ts:')
+      expect(result.firstFailure?.excerpt).toBe('')
+      expect(result.firstFailure?.location).toBe('pkg/a.test.ts')
+      // A further failing file with no failure found says the same, with the same kept log.
+      expect(result.otherFailures?.[0]).toMatchObject({ test: 'pkg/b.test.ts', location: 'pkg/b.test.ts', excerpt: '' })
+      expect(result.otherFailures?.[0]?.notFound).toEqual({ log })
+    } finally {
+      if (savedRegistry === undefined) delete process.env.VINAYA_PROCESS_REGISTRY_DIR
+      else process.env.VINAYA_PROCESS_REGISTRY_DIR = savedRegistry
+    }
+  }, 120_000)
+
+  type FailureRead = ReturnType<typeof readRoundTestFailure> & { names?: string[] }
+
+  /**
+   * One red run, as a repository at `root` would print and record it. The failing file ran first: a passing case of
+   * its own printed an error before the real one. A later file's passing case printed an error with a frame too.
+   */
+  const realFailure = (root: string) => {
+    const failingFile = [
+      startLine(['pkg/a.test.ts']),
+      './a.test.ts:',
+      'error: printed by a passing case of the failing file',
+      `      at <anonymous> (${root}/pkg/noise.ts:1:1)`,
+      '(pass) outer > a quiet case [0.10ms]',
+      'error: printed before the failing case ran',
+      ' 9 | expect(value).toBe(2)',
+      'error: expect(received).toBe(expected)',
+      '',
+      'Expected: 2',
+      'Received: 1',
+      '',
+      `      at helper (${root}/pkg/src/thing.ts:12:3)`,
+      '(fail) outer > holds the value [0.30ms]',
+      '(fail) outer > ends in time [50.00ms]',
+      '  ^ this test timed out after 50ms.',
+      endLine
+    ].join('\n')
+    const laterFile = [
+      'pkg/z.test.ts:',
+      'error: printed by a later passing file',
+      `      at <anonymous> (${root}/pkg/later.ts:7:1)`,
+      '(pass) z [0.10ms]'
+    ].join('\n')
+    // What the runner's own report held: the error with its stack, relative to the folder the runner started in.
+    const error = [
+      'AssertionError: expect(received).toBe(expected)',
+      '',
+      'Expected: 2',
+      'Received: 1',
+      '',
+      '      at toBe (node_modules/lib/index.ts:3:1)',
+      '      at helper (src/thing.ts:12:3)',
+      '      at a.test.ts:9:5'
+    ].join('\n')
+    return {
+      failingFile,
+      laterFile,
+      error,
+      nativeGroups: [{ group: 'g1', runner: 'bun', cwd: 'pkg', tests: ['pkg/a.test.ts'] }],
+      failures: [
+        {
+          file: `${root}/pkg/a.test.ts`,
+          cases: [
+            { name: 'outer > holds the value', error },
+            { name: 'outer > ends in time', error: 'TimeoutError: test timed out' }
+          ],
+          omitted: 3
+        }
+      ]
+    }
+  }
+  /** What passing tests printed: none of it may reach the Developer. */
+  const printedByPassingTests = [
+    'printed by a passing case of the failing file',
+    'printed before the failing case ran',
+    'printed by a later passing file',
+    'noise.ts',
+    'later.ts'
+  ]
+
+  /** The failure as the record gives it: the report's own cases and errors, located in the group's folder. */
+  const expectFromRecord = (read: FailureRead | undefined, error: string) => {
+    expect(read?.failedCase).toEqual({
+      name: 'outer > holds the value',
+      error: 'AssertionError: expect(received).toBe(expected)'
+    })
+    expect(read?.location).toBe('pkg/src/thing.ts:12')
+    expect(read?.excerpt).toBe(
+      [
+        error,
+        '(fail) outer > holds the value',
+        'TimeoutError: test timed out',
+        '(fail) outer > ends in time',
+        '… and 3 more failing case(s) in this file'
+      ].join('\n')
+    )
+    expect(read?.notFound).toBeUndefined()
+    for (const line of printedByPassingTests) expect(read?.excerpt).not.toContain(line)
+  }
+
+  /** The failure as the failing file's own part of a short output gives it: each failing case from its last error line. */
+  const expectFromOutput = (read: FailureRead | undefined) => {
+    expect(read?.failedCase).toEqual({
+      name: 'outer > holds the value',
+      error: 'error: expect(received).toBe(expected)'
+    })
+    expect(read?.location).toBe('pkg/src/thing.ts:12')
+    const lines = (read?.excerpt ?? '').split('\n')
+    expect(lines[0]).toBe('error: expect(received).toBe(expected)')
+    expect(lines).toContain('Expected: 2')
+    expect(lines).toContain('Received: 1')
+    expect(lines).toContain('(fail) outer > holds the value [0.30ms]')
+    expect(lines.slice(-2)).toEqual(['(fail) outer > ends in time [50.00ms]', '  ^ this test timed out after 50ms.'])
+    expect(read?.notFound).toBeUndefined()
+    for (const line of printedByPassingTests) expect(read?.excerpt).not.toContain(line)
+  }
+
+  test("a failing file's failure is read from the record, then from its own failing lines, then not at all", () => {
+    const root = '/work/repository'
+    const run = realFailure(root)
+    const file = `${root}/pkg/a.test.ts`
+    const base = { file, worktreePath: root, groups: run.nativeGroups, limit: 2_000, keptLog: null }
+    // The part of a long run that is read back: the failing file's own part is no longer in it.
+    const filler = '(pass) a quiet case that passes [0.10ms]\n'.repeat(11_000)
+    const tail = `${run.failingFile}\n${filler}${run.laterFile}`.slice(-400_000)
+    expect(tail).not.toContain('a.test.ts:')
+
+    expectFromRecord(readRoundTestFailure({ ...base, output: tail, failures: run.failures }), run.error)
+    // The record's cases win over the file's own lines when both are there.
+    expectFromRecord(
+      readRoundTestFailure({ ...base, output: `${run.failingFile}\n${run.laterFile}`, failures: run.failures }),
+      run.error
+    )
+    // The lines stay inside the limit: the first case's error is cut to fit, and its `(fail)` line still names it.
+    const cut = readRoundTestFailure({ ...base, output: tail, failures: run.failures, limit: 80 })
+    expect(cut.excerpt.length).toBeLessThanOrEqual(80)
+    expect(cut.excerpt.startsWith('AssertionError: expect(received).toBe(expected)')).toBe(true)
+    expect(cut.excerpt.endsWith('…\n(fail) outer > holds the value')).toBe(true)
+    // With the total limit spent no line is quoted, and the case and the location are still told.
+    const spent = readRoundTestFailure({ ...base, output: tail, failures: run.failures, limit: 0 })
+    expect(spent).toMatchObject({ excerpt: '', location: 'pkg/src/thing.ts:12' })
+    expect(spent.failedCase?.name).toBe('outer > holds the value')
+    expect(spent.notFound).toBeUndefined()
+    // With no frame inside the repository the location is the file alone.
+    const noFrame = [{ file, cases: [{ name: 'a', error: 'Error: boom\n      at node_modules/x/index.ts:1:1' }] }]
+    expect(readRoundTestFailure({ ...base, output: tail, failures: noFrame }).location).toBe('pkg/a.test.ts')
+
+    // A result with no cases for the file (an older run adapter wrote it), or with malformed ones: the file's own part.
+    for (const failures of [undefined, [], [{ file, cases: [] }], [{ file, cases: [{ name: 1 }] }], 'no list'])
+      expectFromOutput(readRoundTestFailure({ ...base, output: `${run.failingFile}\n${run.laterFile}`, failures }))
+    // Its own part gone from what was read back: no failure is found, and nothing another file printed is used.
+    for (const keptLog of [null, '/runs/7/progress/round-tests-1.out'])
+      expect(readRoundTestFailure({ ...base, output: tail, failures: undefined, keptLog })).toEqual({
+        location: 'pkg/a.test.ts',
+        excerpt: '',
+        notFound: { log: keptLog }
+      })
+  })
+
+  test("a round quotes the real failure, never a passing test's error", async () => {
+    const run = realFailure('__DIR__')
+    // From the record, with the failing file's output more than 400,000 characters before the end of the capture.
+    const long = {
       selected: ['pkg/a.test.ts'],
       exit: 1,
-      output: ['./a.test.ts:', ...aBlock].join('\n'),
+      output: run.failingFile,
+      fillerChars: 420_000,
+      outputTail: run.laterFile
+    }
+    const recorded = repoWith({
+      ...long,
+      nativeGroups: run.nativeGroups,
+      result: { outcome: 'failed', failed: ['__DIR__/pkg/a.test.ts'], failures: run.failures }
+    })
+    const fromRecord = (await runRoundTestsLive({ ...common(recorded.dir), head: recorded.head })).firstFailure
+    expectFromRecord(fromRecord, run.error)
+    // The case names the classifier compares with a rerun are never the record's: the capture's tail holds none here.
+    expect(fromRecord?.names).toEqual([])
+
+    // The same run with no cases in its result: the failing file's part is gone from the capture's tail, so no failure
+    // is found, and nothing another file printed is quoted or located.
+    const gone = repoWith({
+      ...long,
+      nativeGroups: run.nativeGroups,
       result: { outcome: 'failed', failed: ['__DIR__/pkg/a.test.ts'] }
     })
-    const result = await runRoundTestsLive({ ...common(dir), head })
-    expect(result.firstFailure?.excerpt).toContain('+  2,')
-    expect(result.firstFailure?.location).toBe('pkg/a.ts:5')
-  })
+    const lost = (await runRoundTestsLive({ ...common(gone.dir), head: gone.head })).firstFailure
+    expect(lost).toMatchObject({ excerpt: '', location: 'pkg/a.test.ts', notFound: { log: null } })
+
+    // With no cases in the result and a short output, the failing file's own part gives each failing case.
+    const short = repoWith({
+      selected: ['pkg/a.test.ts'],
+      exit: 1,
+      output: `${run.failingFile}\n${run.laterFile}`,
+      nativeGroups: run.nativeGroups,
+      result: { outcome: 'failed', failed: ['__DIR__/pkg/a.test.ts'] }
+    })
+    const fromOutput = (await runRoundTestsLive({ ...common(short.dir), head: short.head })).firstFailure
+    expectFromOutput(fromOutput)
+    expect(fromOutput?.names).toEqual(['outer > holds the value', 'outer > ends in time'])
+  }, 180_000)
 
   test('a failing test with no frame inside the repository names the file alone', async () => {
     const { dir, head } = repoWith({
