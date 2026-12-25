@@ -249,7 +249,9 @@ describe('the developer before and after the capability contract', () => {
       ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
       CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
-      npm_config_cache: '/scratch/npm-cache'
+      npm_config_cache: '/scratch/npm-cache',
+      TURBO_CACHE_DIR: '/scratch/turbo-cache',
+      TURBO_TELEMETRY_DISABLED: '1'
     })
     const now = JSON.parse(claude.files['role-settings.json'] as string)
     const then = JSON.parse(before.claude.files['role-settings.json'] as string)

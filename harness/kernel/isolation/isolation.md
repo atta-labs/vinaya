@@ -296,6 +296,11 @@ A launched agent gets what its role grants and what the launch gives it, not the
 
 **Sign-in.** The person's subscription login works as before for both. A sign-in that depends on a personal setting no longer works with Claude Code: a helper program that prints a key (`apiKeyHelper`), a cloud provider's credential refresh command, or an address, token or provider switch written in the `env` block of the personal settings. No such setting is copied over. The other way is the environment, and only where the launch passes it on: an attended `vinaya-dispatch` inherits the environment of the shell that starts it. The Engine and unattended dispatch pass a named list of variables that holds none of these, so such a sign-in does not work there.
 
+**Where the package manager and build tool caches of a role go.** A role the Engine launches that may write its scratch folder keeps them there: the launch sets `npm_config_cache` to its `npm-cache` folder and `TURBO_CACHE_DIR` to its `turbo-cache` folder, for both agents and for the Developer of a trial (§4f). A role that may not write its scratch folder gets no cache folder setting.
+
+<!-- VINAYA:CLAIM: harness/kernel/isolation/policy.ts contains:TURBO_CACHE_DIR: `${scratch}/turbo-cache`, -->
+The default places are outside what a role may write. npm uses `~/.npm`. Turbo, in a linked worktree, uses the `.turbo` folder of the main checkout, and fails when it cannot create it, which stops a commit hook that runs it. No role gets either folder as a writable one: a role could then change what a later run outside the sandbox reads from the cache. A role that gets the two cache folders also gets `TURBO_TELEMETRY_DISABLED=1`, because the sandbox blocks the host Turbo sends usage data to. The cost is that a role reads nothing another run left in the main checkout's cache, so the first Turbo run of a task starts cold.
+
 ## 5. The run-directory guard — owner-only, symlink-refusing, with one exemption above the runtime root
 
 Every run-file directory under `runtimeDir` (`harness/kernel/run-paths.ts`'s `ensureRunDir`, itself a thin wrapper over the checkpoint connector's `mkdirNoSymlinks`, exported so the control store's own writers share the identical check rather than a second copy) is created and re-asserted owner-only (mode `0700`) on every write, walking one path segment at a time from the filesystem root down to the target directory. This is a co-tenancy defense, not a hardening nicety: `runtimeDir` is a shared, configurable tree, and any account able to write into it before this process's own run can pre-plant a symlink or a wrong-owner directory at a missing ancestor — `mkdirSync(dir, { recursive: true })` treats an existing symlink-to-directory as already present and silently follows it, so every writer reaching this store's own file operations next would operate inside whatever real directory that symlink resolves to.
@@ -424,6 +429,8 @@ How to run it:
   It prints each command's exit status under each agent. Every entry runs on inputs it can pass on: `verify-dispatch` on a tranche task that is dispatchable now, `check --all` with the body of the branch's open pull request. Where the forge offers neither, that entry is skipped and says so. A listed known failure is also run with no sandbox around it, in the same worktree with the same inputs; if it fails there too, it is no sandbox denial and the suite fails until the entry is removed (for `check-all`, per check, as above).
 
 Without `VINAYA_SANDBOX_CONFORMANCE=1`, an ordinary run of the test file runs only the command-list checks.
+
+The suite also runs one Turbo task on a small package inside each agent's Engine Developer sandbox (`openEngineSandboxSession`), with no Turbo variable of its own, and requires the cache entry to be in the `turbo-cache` folder of that session's scratch folder. An exit status alone proves nothing where the main checkout already holds a cache.
 
 ### The credential-confinement probes — inside the Engine launch shape
 

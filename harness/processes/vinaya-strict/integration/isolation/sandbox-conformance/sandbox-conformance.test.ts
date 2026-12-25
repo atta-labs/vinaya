@@ -1888,6 +1888,37 @@ for (const agent of AGENTS) {
 }
 
 // No model runs: these are shell commands inside the sandbox each set of generated settings describes.
+for (const agent of AGENTS) {
+  describe.skipIf(!LIVE)(`Turbo in the Engine's Developer sandbox — ${agent}`, () => {
+    let session: SandboxSession | undefined
+    beforeAll(async () => {
+      session = openEngineSandboxSession(agent)
+      const installed = await session.runOutside(INSTALL, {})
+      if (installed.exitCode !== 0) throw new Error(`install failed: ${installed.output}`)
+    }, COMMAND_BUDGET_MS + 60_000)
+    afterAll(() => session?.dispose())
+
+    it(
+      'runs a Turbo task and keeps its cache entry in the scratch folder',
+      async () => {
+        const s = session as SandboxSession
+        // No Turbo variable is passed here: the launch environment alone must set them.
+        const result = await s.run('bun run typecheck --filter=@attalabs/test-selection', {})
+        expect(result.exitCode, result.output).toBe(0)
+        // The scratch folder as the launch names it. Where the main checkout already holds a cache, Turbo exits 0
+        // without it too, so only the entry in this folder proves where the cache went.
+        const named = await s.run(`printf 'SCRATCH=%s\\n' "\${npm_config_cache%/npm-cache}"`, {})
+        const scratch = named.output.match(/^SCRATCH=(\/.+)$/m)?.[1]
+        expect(scratch, named.output).toBeDefined()
+        const cache = join(scratch as string, 'turbo-cache')
+        expect(existsSync(cache), result.output).toBe(true)
+        expect(readdirSync(cache).some((name) => name.endsWith('.tar.zst'))).toBe(true)
+      },
+      COMMAND_BUDGET_MS * 2 + 60_000
+    )
+  })
+}
+
 describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent settings", () => {
   it('refuse the real repository, the caches and github.com, which a normal run reaches', async () => {
     const trial = openTrialSandboxSession({ platform: process.platform, trial: true })

@@ -448,14 +448,21 @@ export function normalizedCapabilities(grants: RoleGrants, vendor: 'claude' | 'c
 }
 
 /**
- * The launch environment that keeps package-manager caches inside the role's own writable scratch directory: a
- * sandboxed agent may not write `~/.npm`, so an `npx` it runs (an adopter's doctrine command is one) would fail on
- * its cache. Only a role that may write its scratch directory gets one.
+ * The launch environment that keeps package-manager and build-tool caches inside the role's own writable scratch
+ * directory. A sandboxed agent may not write `~/.npm`, so an `npx` it runs (an adopter's doctrine command is one)
+ * would fail on its cache. Turbo keeps the cache of a linked worktree in the main checkout, which no role may write,
+ * and fails when that folder cannot be created; its usage data goes to a host the sandbox blocks. Only a role that
+ * may write its scratch directory gets these settings.
  */
 export function scratchCacheEnv(
   writableRoots: readonly string[],
   variables: Readonly<Record<string, string>> | undefined
 ): Record<string, string> {
   const scratch = variables?.SCRATCH
-  return scratch !== undefined && writableRoots.includes(scratch) ? { npm_config_cache: `${scratch}/npm-cache` } : {}
+  if (scratch === undefined || !writableRoots.includes(scratch)) return {}
+  return {
+    npm_config_cache: `${scratch}/npm-cache`,
+    TURBO_CACHE_DIR: `${scratch}/turbo-cache`,
+    TURBO_TELEMETRY_DISABLED: '1'
+  }
 }

@@ -426,7 +426,7 @@ const LAUNCHED_SHAPES: readonly RoleContract[] = [
 ]
 
 const STORED_NORMAL_LAUNCHES: string[][] = [
-  ['developer', 'cb072cea09aa3086', 'bfe058ab94c3bf53'],
+  ['developer', '2eb66e922038bafa', 'de5471ec626e95db'],
   ['code-reviewer', 'ff4c7bcf5fc3e77f', '70481646dc8ffac0'],
   ['security-reviewer', 'ff4c7bcf5fc3e77f', '70481646dc8ffac0'],
   ['plan-reviewer', 'bb56dfaff9b876c8', '9e42ae359068520f']
@@ -540,6 +540,16 @@ describe('an evaluation trial', () => {
         if (saved[i] === undefined) delete process.env[name]
         else process.env[name] = saved[i]
       })
+    }
+  })
+
+  test('a trial keeps its build cache in its own scratch folder', () => {
+    const { variables, trial, paths } = trialTree()
+    for (const contract of LAUNCHED_SHAPES) {
+      const grants = resolveRoleGrants(contract)
+      const { env } = generateClaudeSettings(grants, { ...paths, trial })
+      if (contract.role === 'developer') expect(env.TURBO_CACHE_DIR).toBe(join(variables.SCRATCH, 'turbo-cache'))
+      else expect(env.TURBO_CACHE_DIR).toBeUndefined()
     }
   })
 
