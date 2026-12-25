@@ -10,7 +10,7 @@ Nothing here runs an agent or decides acceptance. Those come later; this layer g
 
 The harness is internal tooling. No CLI entry, command or other library module imports it — only the harness itself and tests do. `harness/processes/vinaya-strict/evals/suites/not-shipped.test.ts` walks every tracked source file in the repository, reads its imports with the TypeScript compiler's pre-processor (static imports, re-exports, `import()` and `require`) — a relative specifier and an aliased one (`@harness/kernel/…`, `@harness/workflow/…`, resolved through the kernel's one reading of the shared alias table in `harness/kernel/imports/alias-table.ts`) both name a path of the repository — and fails on any importer outside `harness/kernel/evals/`, `harness/processes/vinaya-strict/evals/` and the tests. Because the published CLI bundles only what its entry reaches, nothing of the harness ships. The evals import kernel and workflow files through those two aliases, never through a relative path that climbs three or more folders.
 
-Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
+Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `batch-run.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
 
 A program of the harness that runs `bun test` and reads its JUnit report back (the structure proof's `run-proof.ts`) names that report through `VINAYA_JUNIT_REPORT`: each `bunfig.toml` writes JUnit to one fixed path that the test preload links to the file this variable names, so a `--reporter-outfile` alone is never written and every case would read back as missing.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/structure-proof/run-proof.ts contains:[JUNIT_REPORT_ENV]: report -->
@@ -463,6 +463,40 @@ It reads the role from the settings path in its arguments, the prompt from its i
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-case.ts contains:export function loadBatchCase(dir: string = BATCH_CASE_DIR): BatchCase { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-case.ts contains:export function installStandInAgent(binDir: string, caseDir: string = BATCH_CASE_DIR): string { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-stand-in.ts contains:export function readLaunch(args: readonly string[]): Launch { -->
+
+### The batch run
+
+`harness/processes/vinaya-strict/evals/batch-run.ts` runs the batch case end to end in the whole-loop runner's sandbox, with the product's own `batch run` and its own task runs, reviews, gate and merges. Every agent is the stand-in, so no model is called. It has no mode with real agents, and the runner never merges.
+
+```sh
+bun harness/processes/vinaya-strict/evals/batch-run.ts --sandbox <owner/name> --result <file>
+```
+
+It exits `0` when all five claims pass, `1` when one does not and `2` on a refusal or a wrong command. It runs on macOS, as a closed-off trial does, and takes at most three hours.
+
+- **Refusals, before any forge write.** Every refusal of a whole-loop trial about the sandbox: not the freeze record's, `atta-labs/vinaya`, not private, a login without admin rights, anything still open (`protected_repository`, `wrong_sandbox`, `sandbox_public`, `no_admin_login`, `open_trial`). Also a source checkout that is not clean (`unnamed_source`), a base commit the checkout does not hold or that fails the documentation-claim check, and a task text that names an agent, holds a link or states a scope the Issue grammar refuses. After publishing, and before the batch starts, it refuses when the first `claude` on `PATH` is not the stand-in (`real_agent_on_path`).
+- **The published tranche.** Actions is switched off, the base commit is pushed from a bare copy of this checkout to the sandbox's `main`, and the sandbox is cloned as for a trial. The setup commit is a trial's, and also drops `prePush.readyTests` and `prePush.requiredCi`, so the tests run on this machine in place of a CI workflow that stays off. The only workflows that can run are the review gate, the workflow that runs it again after a verdict and the trial's check; the gate is enabled again where an earlier trial disabled it. The four task Issues get the tranche's label and an eval-trial record. The tranche's name is the case's with the run's own suffix, since the product reads a task's state from its branch name and an earlier run's merged pull request would read as this run's merge. The task texts and known answers are unchanged.
+- **The batch.** One `batch run <tranche> --agent claude --capacity 3` starts in the clone as a child of the runner, with the environment a closed-off trial gets and the stand-in's folder first on `PATH`. The paused task is never answered, so the batch is meant to end with exit code `3`.
+- **The claims.** Each is `pass`, `fail` or `not-shown`; a claim whose situation did not arise is `not-shown`, never `pass`.
+
+| Claim | Passes when | Read from |
+|---|---|---|
+| `two-at-once` | two task runs were running at the same time | the first and last time of each run's driver log |
+| `dependency-order` | the dependent task started after its dependency merged, and its head holds that merge | run logs, the forge's merge times, commits in the clone |
+| `same-place-landed` | the two tasks that change one file both merged, and Git, merging the first commit each published again, reports a conflict neither was built to avoid | commits in the clone |
+| `pause-held` | the task with no solution is still paused and unmerged, and another merged after it paused | the run's pause record, the forge |
+| `ended-paused` | the batch ended by itself with exit code `3`, and each merged task's hidden test passes on the sandbox's final `main` | the child's exit, a copy of the clone |
+
+  The sandbox requires no checks, so a merge may land while the trial's own check still runs; the last claim is therefore judged on the final `main`, never on checks.
+- **The end.** However the run ends, a time limit, an error or `SIGINT` among them, the runner stops the batch, then every process the run's own runtime folder records, with its process group and children, matched by process id and start time and never by program name, and the recorded agent groups. It then closes everything open in the sandbox, switches Actions off and removes its folder. Pushed branches stay, as after a trial.
+- **The result** has its own form, `vinaya-batch-run`, with no suite and no grader verdicts, so no whole-loop reader accepts it. It says that no model ran (`modelRan: false`) and names the product revision that ran at the start and at the end. A batch moves to new source when this repository's `main` moves, which cannot be switched off, so a run whose revision changed has every claim `not-shown`.
+
+It shows that the batch orders, runs side by side, repairs a conflict, holds a pause and merges through the real gate. It does not show that a real agent can do any of the work: whether a model solves the tasks, repairs the conflict correctly, reviews well or asks for a ruling at the right time, and what that costs, only a run with real agents can show.
+
+`batch-run.test.ts` drives the runner with a made-up code host over a local repository and a made-up batch process: the product's own tranche reader and batch start accept the published Issues, each refusal starts no batch, each claim is broken alone, and the stopping is tried on real processes.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-run.ts contains:export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): Promise<BatchRunOutcome> { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-run.ts contains:export const BATCH_RUN_FORM = 'vinaya-batch-run' -->
 
 ## Trial staging
 
