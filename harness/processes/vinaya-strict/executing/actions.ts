@@ -143,6 +143,7 @@ import {
   persistManifestRecord,
   ReviewerInfrastructureFailure,
   ReviewerResultRejected,
+  writeHeldDecision,
   writeHeldVerdict,
   type RoundVerdictParse,
   type SecurityScanOutcome,
@@ -2879,6 +2880,22 @@ function inputsChangedDetail(
   }
 }
 
+/**
+ * Records the round's decision beside its held reviews, so a run without this checkpoint reads them as an approval
+ * only for a round judged approved. A record that cannot be written is logged and never fails the round: the pair
+ * then costs a fresh review.
+ */
+function recordRoundDecision(task: TaskInput, results: Results, round: number, decision: string): void {
+  const { reviewer, security } = heldVerdictBodies(results) ?? { reviewer: null, security: null }
+  if (reviewer === null || security === null) return
+  try {
+    writeHeldDecision(task.runtimeDir, task.issueNumber, round, { reviewer, security }, decision)
+  } catch (error) {
+    const log = task.v2?.log ?? ((line: string) => process.stderr.write(`${line}\n`))
+    log(`round ${round}: the decision record beside the held reviews was not written: ${String(error)}`)
+  }
+}
+
 /** The round's verdicts, observed by the assessment, which decides the round. */
 function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCode: number; stdout: string } {
   const { results } = context
@@ -2914,6 +2931,7 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
     ...recordedDeferredFindings(results).filter((entry) => entry.round !== round),
     ...deferredEntriesForRound(round, verdicts)
   ]
+  recordRoundDecision(task, results, round, decision.type)
   const stdout = recordOutput(results, state, {
     decision,
     events: assessment.events,
