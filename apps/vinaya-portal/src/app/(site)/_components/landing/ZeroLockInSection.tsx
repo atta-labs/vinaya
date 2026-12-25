@@ -1,8 +1,8 @@
-import { cn, EngravedMark, Heading, NextLink, Text, textureClass } from '@vinaya/ui'
+import { cn, EngravedMark, Heading, Text, textureClass } from '@vinaya/ui'
+import { INSTALL_COMMAND } from '../install-command'
+import { ClosingLink } from './ClosingLink'
 import { LabeledCommandCopy } from './LandingInteractions'
 import { WipeReveal } from './WipeReveal'
-
-const QUICKSTART_COMMAND = 'npx @attalabs/vinaya quickstart'
 
 // Zero lock-in, the landing's last word: a titanium plate with the install and the eject on it, and beside them the
 // Vinaya mark, forged into the bare metal once as the plate comes into view. The one place on the site where the mark
@@ -24,24 +24,14 @@ export function ZeroLockInSection() {
             <WipeReveal late>Out with one command</WipeReveal>
           </Heading>
           <div className='mt-9 flex w-full flex-col gap-5 sm:flex-row sm:flex-wrap'>
-            <LabeledCommandCopy
-              href='/docs/start/cli#command-quickstart'
-              label='plug in'
-              command={QUICKSTART_COMMAND}
-            />
+            <LabeledCommandCopy href='/docs/start/cli#command-quickstart' label='plug in' command={INSTALL_COMMAND} />
             <LabeledCommandCopy href='/docs/start/cli#command-eject' label='unplug' command='vinaya eject' />
           </div>
           <Text variant='lead' tone='muted' className='mt-8 max-w-xl text-balance'>
             Eject removes Vinaya's managed setup from your repository, and lists any GitHub labels it created for you to
             remove by hand.
           </Text>
-          <NextLink
-            href='/docs/start/cli'
-            variant='unstyled'
-            className='mt-4 border-b-[1.5px] border-foreground py-2 text-lg font-medium'
-          >
-            See the CLI
-          </NextLink>
+          <ClosingLink href='/docs/start/cli'>See the CLI</ClosingLink>
         </div>
       </div>
     </section>

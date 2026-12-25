@@ -2,30 +2,38 @@
 
 import * as Ariakit from '@ariakit/react'
 import type { CMSTheme } from '@vinaya/cms'
+import { Moon, SlidersHorizontal, Sun } from 'lucide-react'
 import { AnimatePresence, motion, useAnimate, useReducedMotion } from 'motion/react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { COLOR_SCHEME_ATTRIBUTE, type ColorScheme } from '../lib/color-scheme'
+import { useSetColorScheme } from '../lib/color-scheme-toggle'
 import { useTheme } from '../lib/theme-context'
+import { LAYER } from '../lib/layers'
 import { cn } from '../lib/utils'
+import { Button } from './button'
 import { CraftedHexagon } from './crafted-hexagon'
+import { popupMotion } from './popover'
 import { RadioGroup, RadioItem } from './radio-group'
-import { HEXAGON_FRAME, SURFACE_FADE_MS, SurfaceItems, useSurface } from './surface-items'
+import { HEXAGON_FRAME, SURFACE_FADE_MS, SURFACES, SurfaceItems, SurfaceSwatch, useSurface } from './surface-items'
+import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip'
+import { Text } from './typography/text'
 
 export interface ThemeSwitchProps {
   /** The themes to offer, one hexagon each. */
   themes: CMSTheme[]
   /**
-   * How the list deploys from the trigger: `down`, one column below it; `sides`, one row along an edge. With its own
-   * trigger, `sides` is one hexagon in two halves: the coloured one opens the themes to its left, the textured one the
-   * surfaces to its right. On a phone, too narrow for one line, the themes fold into rows of three.
-   */
-  direction?: 'down' | 'sides'
-  /**
-   * What the list hangs from. By default the current theme's hexagon, set in the frame's own colour (`--secondary`) as
-   * if an edge thickened into it, and then the list offers only the other themes. Pass another element (the
-   * colour-scheme toggle) to hang the list from it instead; the list then offers every theme, the current one larger.
+   * What the list hangs from. By default one hexagon in two halves, set in the frame's own colour (`--secondary`) as if
+   * an edge thickened into it: the coloured one opens the themes to its left, only the others, the textured one the
+   * surfaces to its right. Pass another element (the colour-scheme toggle) to hang the list from it instead; the list
+   * then offers every theme, on both sides, the current one larger.
    */
   children?: React.ReactNode
+  /**
+   * `sides` (the default) unfolds its rows left and right of the trigger. `compact` is for a bar: one icon
+   * button, opening one small panel under it with the theme, the surface and the light or dark scheme, a row each. With
+   * a single theme there is no theme row. It takes no `children`.
+   */
+  variant?: 'sides' | 'compact'
 }
 
 export interface ThemeSwitchRowProps {
@@ -148,18 +156,16 @@ function Swatch({
 }
 
 /**
- * The hexagons themselves, as radio items of the enclosing `RadioGroup`, in a column or a row. Each floats gently in
+ * The hexagons themselves, as radio items of the enclosing `RadioGroup`, in a row. On their own each floats gently in
  * place; the one the pointer (or focus) is on turns an eighth of a turn and shows the picked look, without growing,
  * and the rest stay where they are.
  */
 function HexItems({
   themes,
-  axis,
   enter,
   spread
 }: {
   themes: CMSTheme[]
-  axis: 'column' | 'row'
   enter: boolean
   /** A row that deploys sideways from a centre: `left` slides out leftward, `right` rightward, nearest first. */
   spread?: 'left' | 'right'
@@ -176,9 +182,9 @@ function HexItems({
 
   return themes.map((t, i) => {
     const active = t._id === theme?._id
-    // how far this one is from where it comes out, in order: down the column, or out from the centre along the row
+    // how far this one is from where it comes out, in order: out from the centre along the row
     const step = spread === 'left' ? themes.length - 1 - i : i
-    // where it comes from and folds back to: above for the column, the centre for a sideways row
+    // where it comes from and folds back to: the centre for a sideways row, above for one on its own
     const away = spread
       ? { opacity: 0, x: (spread === 'left' ? 1 : -1) * (12 + step * 42), scale: 0.4 }
       : { opacity: 0, y: -14, scale: 0.4 }
@@ -186,6 +192,8 @@ function HexItems({
     return (
       <motion.div
         key={t._id}
+        // the one the keyboard is on stands over its neighbours, so they never cover its focus line
+        className='has-focus-visible:z-10'
         initial={enter ? (reduce ? { opacity: 0 } : away) : false}
         animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
         exit={
@@ -201,7 +209,7 @@ function HexItems({
         transition={{ ...SPRING, delay: reduce || !enter ? 0 : step * 0.018 }}
       >
         <motion.div
-          // a column hangs free and floats a little; a row along a frame's edge sits on the line and holds still
+          // a row on its own floats a little; a row along a frame's edge sits on the line and holds still
           animate={reduce || spread ? undefined : { y: [0, -1.5, 0, 1.5, 0], x: [0, 0.8, 0, -0.8, 0] }}
           transition={{ duration: 2.4 + (i % 4) * 0.35, repeat: Number.POSITIVE_INFINITY, ease: 'easeInOut' }}
         >
@@ -217,14 +225,12 @@ function HexItems({
             render={
               <motion.div
                 className={cn(
-                  'flex cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  axis === 'column'
-                    ? 'my-1 size-6'
-                    : spread
-                      ? // its square box overlaps its neighbours' where the hexagons touch, so the box takes no pointer:
-                        // only the hexagon frame drawn inside it does, and hexagons that touch never overlap
-                        'pointer-events-none relative -mx-0.5 size-9 sm:-mx-0.75 sm:size-12'
-                      : 'size-7'
+                  'flex cursor-pointer items-center justify-center rounded-full',
+                  spread
+                    ? // its square box overlaps its neighbours' where the hexagons touch, so the box takes no pointer:
+                      // only the hexagon frame drawn inside it does, and hexagons that touch never overlap
+                      'pointer-events-none relative -mx-0.5 size-9 sm:-mx-0.75 sm:size-12'
+                    : 'size-7'
                 )}
                 // The picked one rests clearly larger than the rest.
                 animate={{ scale: active && !reduce ? 1.3 : 1 }}
@@ -370,7 +376,7 @@ function Sheen() {
     schedule(1500 + Math.random() * 1500)
     return () => window.clearTimeout(timer)
   }, [reduce, band, animateBand])
-  if (reduce) return null
+  // drawn under reduced motion too, where it never lights: the server cannot know, and both must draw the same
   return (
     <svg viewBox='0 0 24 24' aria-hidden className='pointer-events-none absolute inset-0 size-6 text-foreground'>
       <defs>
@@ -399,6 +405,35 @@ const FLAT = '100,50 75,93.3 25,93.3 0,50 25,6.7 75,6.7'
 
 /** The two halves of the switch's own hexagon. */
 type Side = 'theme' | 'surface'
+
+/** The plate under the switch's hexagon, split down the middle: the right is the footer's own plate, in the page's
+ * surface; the left is washed in the theme's accent. */
+function SplitPlate({ line }: { line?: string }) {
+  return (
+    <>
+      <span aria-hidden className={cn('absolute inset-0', HEXAGON_FRAME)} />
+      <svg viewBox='0 0 100 100' aria-hidden className='absolute inset-0 size-full'>
+        <polygon points='50,0 50,100 6.7,75 6.7,25' fill={line} fillOpacity={0.35} />
+      </svg>
+    </>
+  )
+}
+
+/** The left half of the switch's hexagon, in the theme's colour. */
+function ThemeHalf({ primary, line, className }: { primary?: string; line?: string; className?: string }) {
+  return (
+    <svg viewBox='0 0 24 24' aria-hidden className='absolute inset-0 size-full overflow-visible'>
+      <polygon
+        points={LEFT_HALF}
+        fill={primary}
+        stroke={line}
+        strokeWidth={1.25}
+        strokeLinejoin='round'
+        className={className}
+      />
+    </svg>
+  )
+}
 
 /**
  * The switch's own hexagon, in two halves: the theme's colour on the left, the page's surface on the right. Pointing at
@@ -441,24 +476,10 @@ function SplitTrigger({
   ] as const
   return (
     <div data-slot='theme-switch-trigger' className='relative flex size-20 items-center justify-center'>
-      {/* the plate, split down the middle: the right is the footer's own plate, in the page's surface; the left is
-          washed in the theme's accent */}
-      <span aria-hidden className={cn('absolute inset-0', HEXAGON_FRAME)} />
-      <svg viewBox='0 0 100 100' aria-hidden className='absolute inset-0 size-full'>
-        <polygon points='50,0 50,100 6.7,75 6.7,25' fill={line} fillOpacity={0.35} />
-      </svg>
+      <SplitPlate line={line} />
       <span ref={tease} aria-hidden className='flex'>
         <span ref={beat} className='relative flex size-12'>
-          <svg viewBox='0 0 24 24' aria-hidden className='absolute inset-0 size-full overflow-visible'>
-            <polygon
-              points={LEFT_HALF}
-              fill={primary}
-              stroke={line}
-              strokeWidth={1.25}
-              strokeLinejoin='round'
-              className={quiet('theme')}
-            />
-          </svg>
+          <ThemeHalf primary={primary} line={line} className={quiet('theme')} />
           {/* the right: the hexagon cut into the plate; as the light crosses the left, a fire runs through this one */}
           <CraftedHexagon
             half
@@ -477,10 +498,7 @@ function SplitTrigger({
           key={side}
           aria-label={label}
           aria-expanded={shown === side}
-          className={cn(
-            'absolute inset-y-0 w-1/2 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            place
-          )}
+          className={cn('absolute inset-y-0 w-1/2 cursor-pointer', place)}
           onPointerEnter={(event) => {
             onHot(true)
             if (event.pointerType === 'mouse') onShow(side)
@@ -501,9 +519,10 @@ function SplitTrigger({
 
 /**
  * A nameless theme switch: a trigger and a list of hexagons, one per theme, each in that theme's own colours, that
- * deploys from it in one `direction`. Pointing at the trigger, focusing it or tapping it deploys the list: the hexagons
- * come out fast, one after another, then float; the one under the pointer turns and shows the picked look; a click swaps
- * the page to its theme in place and leaves the list open. Moving away, tapping elsewhere or Escape folds them back.
+ * deploys from it to its sides, in one row along an edge; on a phone, too narrow for one line, in rows of three.
+ * Pointing at the trigger, focusing it or tapping it deploys the list: the hexagons come out fast, one after another;
+ * the one under the pointer turns and shows the picked look; a click swaps the page to its theme in place and leaves the
+ * list open. Moving away, tapping elsewhere or Escape folds them back.
  * The list belongs to its trigger: it opens only while the trigger can be seen and folds the moment it cannot. The
  * themes' names reach screen readers only.
  */
@@ -518,7 +537,11 @@ const HOLD_MIN_MS = 250
 /** Once the switch has held still this long, in ms, the page has settled and the hold ends early. */
 const HOLD_SETTLED_MS = 200
 
-export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwitchProps) {
+export function ThemeSwitch({ variant = 'sides', ...props }: ThemeSwitchProps) {
+  return variant === 'compact' ? <CompactSwitch themes={props.themes} /> : <SideSwitch {...props} />
+}
+
+function SideSwitch({ themes, children }: Omit<ThemeSwitchProps, 'variant'>) {
   const radio = useThemeRadio(themes)
   const { theme } = useTheme()
   const scheme = useScheme()
@@ -526,8 +549,6 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
   const [open, setOpen] = useState(false)
   const [hot, setHot] = useState(false)
   const [spins, setSpins] = useState(0)
-  // how many times the pointer has arrived on the trigger hexagon: each arrival adds a full turn
-  const [arrivals, setArrivals] = useState(0)
   const [tease, animateTease] = useAnimate<HTMLSpanElement>()
   const [order, setOrder] = useState<string[]>([])
   const closing = useRef<number | undefined>(undefined)
@@ -536,9 +557,8 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
   const inside = useRef(false)
   // A mouse opens the list by pointing, so its click leaves it open; a tap or a key press opens and closes it.
   const pointer = useRef<string>('mouse')
-  const ownTrigger = children === undefined
-  // one hexagon, two halves: the themes on its left, the surfaces on its right
-  const split = ownTrigger && direction === 'sides'
+  // its own trigger is one hexagon in two halves: the themes on its left, the surfaces on its right
+  const split = children === undefined
   const [side, setSide] = useState<Side>('theme')
   // the half a press began on while its row was open: that press closes it
   const pressed = useRef<Side | null>(null)
@@ -581,19 +601,18 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
     }
   }, [open])
 
-  // Every 7 to 14 seconds, while the list is closed and nothing points at it, the trigger hexagon twitches once, picked
-  // at random: a quick quarter turn and back, a small beat, or a little shake.
+  // Every 7 to 14 seconds, while the list is closed and nothing points at it, the trigger hexagon twitches once: a small
+  // beat, or a little shake, picked at random.
   useEffect(() => {
-    if (!ownTrigger || reduce || open || hot) return
+    if (!split || reduce || open || hot) return
     let timer = 0
     const schedule = () => {
       timer = window.setTimeout(
         () => {
           const node = tease.current
           if (node) {
-            const pick = Math.floor(Math.random() * 3)
-            if (pick === 0 && !split) animateTease(node, { rotate: [0, 90, 0] }, { duration: 0.7, ease: 'easeInOut' })
-            else if (pick === 1) animateTease(node, { scale: [1, 1.12, 1] }, { duration: 0.45, ease: 'easeInOut' })
+            if (Math.random() < 1 / 3)
+              animateTease(node, { scale: [1, 1.12, 1] }, { duration: 0.45, ease: 'easeInOut' })
             else animateTease(node, { rotate: [0, -10, 10, -6, 6, 0] }, { duration: 0.5, ease: 'easeInOut' })
           }
           schedule()
@@ -603,14 +622,14 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
     }
     schedule()
     return () => window.clearTimeout(timer)
-  }, [ownTrigger, split, reduce, open, hot, tease, animateTease])
+  }, [split, reduce, open, hot, tease, animateTease])
 
   // the longer side's count: every theme but the trigger's own on one side, or every theme split over two
   const widest = split ? themes.length - 1 : Math.ceil(themes.length / 2)
   // One line each side while it fits beside the trigger; rows of three only when the page is too narrow for it.
   const [stack, setStack] = useState(false)
   useEffect(() => {
-    if (!open || direction === 'down') return
+    if (!open) return
     const measure = () => {
       const node = root.current
       if (!node) return
@@ -623,13 +642,13 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [open, direction, widest])
+  }, [open, widest])
 
   if (themes.length < 2 || !theme) return <>{children}</>
 
   // With its own hexagon as the trigger, the current theme is the trigger and the list offers only the others, each
   // once, in places that hold still: a pick puts the theme left behind where the picked one was.
-  const listed = ownTrigger ? themes.filter((t) => t._id !== theme._id).map((t) => t._id) : themes.map((t) => t._id)
+  const listed = split ? themes.filter((t) => t._id !== theme._id).map((t) => t._id) : themes.map((t) => t._id)
   const placed = order.length === listed.length && listed.every((id) => order.includes(id)) ? order : listed
   const items = placed.flatMap((id) => themes.find((t) => t._id === id) ?? [])
   const half = split ? items.length : Math.ceil(items.length / 2)
@@ -697,6 +716,14 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
     requestAnimationFrame(step)
   }
 
+  // once the list is drawn anew, focus the theme left behind: it stands where the picked one was
+  const focusTheme = (id: string) => {
+    requestAnimationFrame(() => {
+      const items = root.current?.querySelectorAll<HTMLElement>('[data-slot=radio-item]') ?? []
+      for (const item of items) if (item.dataset.value === id) item.focus({ preventScroll: true })
+    })
+  }
+
   const trigger = split ? (
     <SplitTrigger
       theme={theme}
@@ -715,42 +742,6 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
         setOpen(!closes)
       }}
     />
-  ) : ownTrigger ? (
-    <Ariakit.Button
-      data-slot='theme-switch-trigger'
-      aria-label='Theme'
-      aria-expanded={open}
-      className='relative flex size-20 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring'
-      onPointerEnter={() => {
-        setHot(true)
-        setArrivals((n) => n + 1)
-      }}
-      onPointerLeave={() => setHot(false)}
-      onFocus={() => setHot(true)}
-      onBlur={() => setHot(false)}
-      onClick={(event) => {
-        if (event.detail === 0 || pointer.current !== 'mouse') setOpen((current) => !current)
-        else setOpen(true)
-      }}
-    >
-      {/* the edge's own colour, thickened into a hexagon holding the current theme's swatch */}
-      <span aria-hidden className={cn('absolute inset-0', HEXAGON_FRAME)} />
-      <span className='flex scale-200'>
-        {/* now and then, while nobody is near, a small unprompted twitch: an invitation to point at it */}
-        <motion.span ref={tease} className='flex'>
-          {/* each time the pointer arrives it spins one full turn, fast then settling */}
-          <motion.span
-            className='relative flex'
-            initial={false}
-            animate={{ rotate: reduce ? 0 : arrivals * 360 }}
-            transition={SPIN}
-          >
-            <Swatch theme={theme} scheme={scheme} active turns={spins} />
-            <Sheen />
-          </motion.span>
-        </motion.span>
-      </span>
-    </Ariakit.Button>
   ) : (
     <div data-slot='theme-switch-trigger' className='flex'>
       {children}
@@ -761,7 +752,6 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
     <div
       ref={root}
       data-slot='theme-switch'
-      data-direction={direction}
       className='relative flex items-center justify-center'
       onPointerDown={(event) => {
         pointer.current = event.pointerType
@@ -790,50 +780,40 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
         {...radio}
         onValueChange={(id) => {
           holdInPlace()
+          // picked by keyboard, the hexagon under the focus leaves the list, and the focus would leave the switch with it
+          const byKey = root.current?.querySelector('[data-slot=radio-item]:focus-visible') != null
           radio.onValueChange(id)
-          if (ownTrigger) {
+          if (split) {
             setSpins((n) => n + 1)
             setOrder(placed.map((slot) => (slot === id ? theme._id : slot)))
+            if (byKey) focusTheme(theme._id)
           }
         }}
         className='contents'
       >
-        {direction === 'down' ? (
-          // the column hangs right under the trigger and touches it, so the pointer never leaves on its way down
-          <div className='absolute top-full left-1/2 z-50 flex -translate-x-1/2 flex-col items-center pt-0.5 pb-1'>
-            <AnimatePresence>{open && <HexItems themes={items} axis='column' enter />}</AnimatePresence>
-          </div>
-        ) : (
-          <>
-            {/* each side is as tall as the trigger and touches it, so the pointer can travel out to the farthest
+        {/* each side is as tall as the trigger and touches it, so the pointer can travel out to the farthest
                 theme, even a little above or below the row, without ever leaving the switch; only where the page is
                 too narrow for one line does each side fold into rows of three, nested like a honeycomb */}
-            <div
-              className={cn(
-                'absolute top-0 right-full z-50 flex h-full -mr-1.25 items-center gap-0',
-                stack &&
-                  'w-28 flex-wrap content-center justify-end sm:w-36.75 [&>*:nth-child(n+4)]:-mt-2.25 sm:[&>*:nth-child(n+4)]:-mt-3 [&>*:nth-child(6n+4):last-child]:mr-4 sm:[&>*:nth-child(6n+4):last-child]:mr-5.25 [&>*:nth-child(6n+5):last-child]:mr-4 sm:[&>*:nth-child(6n+5):last-child]:mr-5.25 [&>*:nth-child(6n)]:mr-4 sm:[&>*:nth-child(6n)]:mr-5.25'
-              )}
-            >
-              <AnimatePresence>
-                {open && (!split || side === 'theme') && (
-                  <HexItems themes={items.slice(0, half)} axis='row' enter spread='left' />
-                )}
-              </AnimatePresence>
-            </div>
-            <div
-              className={cn(
-                'absolute top-0 left-full z-50 flex h-full -ml-1.25 items-center gap-0',
-                stack &&
-                  'w-24 flex-wrap content-center sm:w-31.5 [&>*:nth-child(4)]:ml-4 sm:[&>*:nth-child(4)]:ml-5.25 [&>*:nth-child(n+4)]:-mt-2.25 sm:[&>*:nth-child(n+4)]:-mt-3'
-              )}
-            >
-              <AnimatePresence>
-                {open && <HexItems themes={items.slice(half)} axis='row' enter spread='right' />}
-              </AnimatePresence>
-            </div>
-          </>
-        )}
+        <div
+          className={cn(
+            'absolute top-0 right-full z-50 flex h-full -mr-1.25 items-center gap-0',
+            stack &&
+              'w-28 flex-wrap content-center justify-end sm:w-36.75 [&>*:nth-child(n+4)]:-mt-2.25 sm:[&>*:nth-child(n+4)]:-mt-3 [&>*:nth-child(6n+4):last-child]:mr-4 sm:[&>*:nth-child(6n+4):last-child]:mr-5.25 [&>*:nth-child(6n+5):last-child]:mr-4 sm:[&>*:nth-child(6n+5):last-child]:mr-5.25 [&>*:nth-child(6n)]:mr-4 sm:[&>*:nth-child(6n)]:mr-5.25'
+          )}
+        >
+          <AnimatePresence>
+            {open && (!split || side === 'theme') && <HexItems themes={items.slice(0, half)} enter spread='left' />}
+          </AnimatePresence>
+        </div>
+        <div
+          className={cn(
+            'absolute top-0 left-full z-50 flex h-full -ml-1.25 items-center gap-0',
+            stack &&
+              'w-24 flex-wrap content-center sm:w-31.5 [&>*:nth-child(4)]:ml-4 sm:[&>*:nth-child(4)]:ml-5.25 [&>*:nth-child(n+4)]:-mt-2.25 sm:[&>*:nth-child(n+4)]:-mt-3'
+          )}
+        >
+          <AnimatePresence>{open && <HexItems themes={items.slice(half)} enter spread='right' />}</AnimatePresence>
+        </div>
       </RadioGroup>
       {split && (
         <RadioGroup
@@ -853,6 +833,248 @@ export function ThemeSwitch({ themes, direction = 'sides', children }: ThemeSwit
   )
 }
 
+/** How long the pointer rests on the compact switch before it opens, so one crossing the bar opens nothing, in ms. */
+const COMPACT_OPEN_MS = 80
+/** How long the pointer may be off the compact switch and its panel before it closes, in ms. */
+const COMPACT_LEAVE_MS = 300
+
+/** What the compact switch and its panel are called. */
+const COMPACT_NAME = 'Look: theme, surface and scheme'
+
+/** The two colour schemes, as the compact switch's panel offers them. */
+const SCHEMES = [
+  { id: 'light', name: 'Light', Icon: Sun },
+  { id: 'dark', name: 'Dark', Icon: Moon }
+] as const satisfies readonly { id: ColorScheme; name: string; Icon: typeof Sun }[]
+
+/** One row of the compact switch's panel: what is chosen, what is picked now, and under them the options on one grid. */
+function Choice({
+  name,
+  now,
+  value,
+  onValueChange,
+  children
+}: {
+  name: string
+  now?: string
+  value: string | null
+  onValueChange: (value: string) => void
+  children: React.ReactNode
+}) {
+  return (
+    <div className='flex flex-col gap-1.5'>
+      <div aria-hidden className='flex items-baseline justify-between gap-4'>
+        <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
+          {name}
+        </Text>
+        <Text as='span' family='sans' size='sm' weight='medium' tone='foreground' data-now>
+          {now}
+        </Text>
+      </div>
+      {/* a hexagon is narrower than its box: the row reaches out by the difference, so the drawings meet the words' edges.
+          On a phone the boxes stand closer, so nine still make one line */}
+      <RadioGroup
+        aria-label={name}
+        value={value}
+        onValueChange={onValueChange}
+        className='-mx-1 flex flex-wrap gap-1 max-sm:gap-x-0.25'
+      >
+        {children}
+      </RadioGroup>
+    </div>
+  )
+}
+
+/**
+ * One option of the compact switch's panel: a hexagon with its name in a tooltip, the same size in every row and the
+ * picked one edged in the accent. A click spins it one full turn. Escape closes the tooltip and the panel at once.
+ */
+function HexOption({
+  value,
+  name,
+  picked,
+  edge = 'stroke-muted-foreground',
+  children
+}: {
+  value: string
+  name: string
+  picked: boolean
+  /** Its edge at rest; an option that draws its own passes `stroke-none`. */
+  edge?: string
+  /** What the hexagon shows, told whether it is pointed at or focused. */
+  children: (hot: boolean) => React.ReactNode
+}) {
+  const panel = Ariakit.useHovercardContext()
+  const reduce = useReducedMotion() ?? false
+  const [hot, setHot] = useState(false)
+  const [turns, setTurns] = useState(0)
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        data-slot='radio-item'
+        render={
+          <RadioItem
+            value={value}
+            aria-label={name}
+            // a mouse pick lets go of the focus, so moving away closes the panel
+            onClick={(event) => {
+              if (event.detail > 0) event.currentTarget.blur()
+              setTurns((n) => n + 1)
+            }}
+            onPointerEnter={() => setHot(true)}
+            onPointerLeave={() => setHot(false)}
+            onFocus={() => setHot(true)}
+            onBlur={() => setHot(false)}
+            className='relative block size-9 cursor-pointer rounded-full focus-visible:z-10'
+          />
+        }
+      >
+        <motion.span
+          aria-hidden
+          className='absolute inset-0'
+          initial={false}
+          animate={{ rotate: reduce ? 0 : turns * 360 }}
+          transition={SPIN}
+        >
+          {children(hot)}
+          <svg viewBox='0 0 24 24' aria-hidden className='absolute inset-0 size-full overflow-visible'>
+            <polygon
+              points={OUTER}
+              strokeWidth={picked ? 1.75 : 1}
+              strokeLinejoin='round'
+              className={cn('fill-none', picked ? 'stroke-ring' : hot ? 'stroke-foreground' : edge)}
+            />
+          </svg>
+        </motion.span>
+      </TooltipTrigger>
+      <TooltipContent
+        hideOnEscape={() => {
+          panel?.hide()
+          return true
+        }}
+      >
+        {name}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * The switch for a bar, an Ariakit hovercard whose anchor is also a button: pointing at the button opens the panel, a tap
+ * or Enter opens and closes it, and only the keyboard moves the focus inside. Escape closes it and gives the focus back.
+ */
+function CompactSwitch({ themes }: { themes: CMSTheme[] }) {
+  const { theme } = useTheme()
+  const scheme = useScheme()
+  const setScheme = useSetColorScheme()
+  const radio = useThemeRadio(themes)
+  const surface = useSurface()
+  const store = Ariakit.useHovercardStore({
+    placement: 'bottom-end',
+    showTimeout: COMPACT_OPEN_MS,
+    hideTimeout: COMPACT_LEAVE_MS
+  })
+  const side = Ariakit.useStoreState(store, 'currentPlacement').split('-')[0]
+  const pointer = useRef<string>('mouse')
+  const fadingUntil = useRef(0)
+  if (!theme) return null
+
+  return (
+    <>
+      <Ariakit.HovercardAnchor
+        store={store}
+        render={
+          <Ariakit.PopoverDisclosure
+            store={store}
+            // a mouse has already opened it by pointing, so its click leaves it open
+            toggleOnClick={(event) => event.detail === 0 || pointer.current !== 'mouse' || !store.getState().open}
+            render={<Button variant='outline' size='icon' />}
+          />
+        }
+        data-slot='theme-switch-trigger'
+        aria-label={COMPACT_NAME}
+        onPointerDown={(event) => {
+          pointer.current = event.pointerType
+        }}
+        onClick={(event) => store.setAutoFocusOnShow(event.detail === 0)}
+      >
+        <SlidersHorizontal aria-hidden />
+      </Ariakit.HovercardAnchor>
+      <Ariakit.Hovercard
+        store={store}
+        data-slot='theme-switch-panel'
+        data-side={side}
+        aria-label={COMPACT_NAME}
+        portal
+        // the bar it hangs from does not scroll with the page
+        fixed
+        unmountOnHide
+        // a press between two hexagons must not focus the panel: one that holds the focus stays open
+        focusable={false}
+        gutter={8}
+        // while a picked surface fades in the browser points at nothing, so the pointer only seems to have left
+        hideOnHoverOutside={() => performance.now() >= fadingUntil.current}
+        className={cn(
+          LAYER.popup,
+          'flex max-w-(--popover-available-width) flex-col gap-4 rounded-md border border-border bg-popover p-4 text-popover-foreground outline-none max-sm:px-3',
+          popupMotion,
+          // it opens over a page's headline, so it never fades: solid from its first frame, it only slides and grows
+          'transition-[scale,translate] motion-reduce:transition-none'
+        )}
+      >
+        {themes.length > 1 && (
+          <Choice name='Theme' now={theme.name} {...radio}>
+            {themes.map((each) => {
+              const picked = each._id === theme._id
+              return (
+                <HexOption key={each._id} value={each._id} name={each.name} picked={picked} edge='stroke-none'>
+                  {(hot) => (
+                    <Swatch theme={each} scheme={scheme} active={picked || hot} turns={0} className='block size-full' />
+                  )}
+                </HexOption>
+              )
+            })}
+          </Choice>
+        )}
+        <Choice
+          name='Surface'
+          now={SURFACES.find(({ id }) => id === surface.picked)?.name}
+          value={surface.picked}
+          onValueChange={(id) => {
+            fadingUntil.current = performance.now() + SURFACE_FADE_MS
+            surface.pick(id)
+          }}
+        >
+          {SURFACES.map(({ id, name }) => (
+            <HexOption key={id} value={id} name={name} picked={id === surface.picked}>
+              {/* `clip-hexagon` fills its box; at this scale it is the hexagon the edge is drawn around */}
+              {() => <SurfaceSwatch id={id} className='size-full scale-88 clip-hexagon' />}
+            </HexOption>
+          ))}
+        </Choice>
+        <Choice
+          name='Scheme'
+          now={SCHEMES.find(({ id }) => id === scheme)?.name}
+          value={scheme}
+          onValueChange={(id) => setScheme(id === 'light' ? 'light' : 'dark')}
+        >
+          {SCHEMES.map(({ id, name, Icon }) => (
+            <HexOption key={id} value={id} name={name} picked={id === scheme}>
+              {/* each in the theme's own page and ink for that scheme */}
+              {() => (
+                <svg viewBox='0 0 24 24' className='block size-full'>
+                  <polygon points={OUTER} fill={themeColor(theme, id, 'background')} />
+                  <Icon x={6.5} y={6.5} width={11} height={11} color={themeColor(theme, id, 'foreground')} />
+                </svg>
+              )}
+            </HexOption>
+          ))}
+        </Choice>
+      </Ariakit.Hovercard>
+    </>
+  )
+}
+
 /**
  * The same hexagons for a screen with no hover, such as a phone's menu: one row, always shown, a tap swapping the theme.
  */
@@ -861,7 +1083,7 @@ export function ThemeSwitchRow({ themes, className }: ThemeSwitchRowProps) {
   if (themes.length < 2) return null
   return (
     <RadioGroup aria-label='Theme' {...radio} className={cn('flex flex-wrap items-center', className)}>
-      <HexItems themes={themes} axis='row' enter={false} />
+      <HexItems themes={themes} enter={false} />
     </RadioGroup>
   )
 }

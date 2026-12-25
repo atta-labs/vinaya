@@ -2,97 +2,71 @@
 
 import type { ReactNode } from 'react'
 import { cn } from '@vinaya/ui'
-import type { Stage } from '../types'
 import { DiagramCard, DiagramContainer } from './DiagramCard'
 import { Linked } from './links'
-import { type Moment, type NodeState, nodeState, shows, stageState } from './moment'
-import { bands, type DiagramNode, nodes } from './nodes'
+import { bands, type DiagramNode, type Drawn, nodes, shows } from './nodes'
 
 /**
- * The diagram's chunks. One component per stage; each takes the moment and
- * renders its cards with one shared state, so a stage reads as one thing:
- * everything in it lights together, mutes together, is covered together.
- * `ProcessDiagram` composes them; `/system/diagram-elements` shows them alone.
+ * The diagram's chunks. One component per stage; each takes what is drawn and
+ * renders its own cards of it. `ProcessDiagram` composes them.
  */
-export type StageProps = { moment: Moment; onNode?: (n: DiagramNode) => void }
+type StageProps = { drawn: Drawn }
 
-/** Whether any of these nodes is drawn at this moment: a row or column with none is left out whole. */
-const anyShown = (ids: string[], m: Moment) => ids.some((id) => shows(nodes[id] as DiagramNode, m))
+/** Whether any of these nodes is drawn: a row or column with none is left out whole. */
+const anyShown = (ids: string[], drawn: Drawn) => ids.some((id) => shows(nodes[id] as DiagramNode, drawn))
 
 /** A row of cards: the whole diagram's fixed columns, or, when only one flow's part is drawn, equal columns for
  * whatever cards remain, so the row closes up instead of leaving holes. */
-const row = (m: Moment, columns: string) => (m.only ? 'grid-flow-col auto-cols-fr' : columns)
+const row = (drawn: Drawn, columns: string) => (drawn === 'all' ? columns : 'grid-flow-col auto-cols-fr')
 
 const Card = ({
   id,
-  moment,
-  onNode,
+  drawn,
   className,
   children
 }: StageProps & { id: string; className?: string; children?: ReactNode }) => {
   const n = nodes[id] as DiagramNode
-  if (!shows(n, moment)) return null
+  if (!shows(n, drawn)) return null
   return (
-    <DiagramCard node={n} state={nodeState(n, moment)} onClick={onNode} className={className}>
+    <DiagramCard node={n} className={className}>
       {children}
     </DiagramCard>
   )
 }
 
-/** The frame of a stage: band on top, a tone-coloured rule that lights when the stage is current. */
+/** The frame of a stage: its label on top, its cards in it. */
 function StageGroup({
   band,
-  at,
-  moment,
-  nested = false,
   className,
   children
 }: {
   band: keyof typeof bands
-  at: Stage | 'always'
-  moment: Moment
-  /** A section inside another stage's container: the same tone, its border at reduced opacity until it is current. */
-  nested?: boolean
   className?: string
   children: ReactNode
 }) {
-  const b = bands[band]
-  const state: NodeState = at === 'always' ? 'always' : stageState(at, moment)
-  // A still picture shows every stage in its own colour; the walk lights only the stage it is at.
-  const toned = state === 'now' || moment.settled === true || moment.allFlows === true
   return (
     <Linked id={band}>
-      <DiagramContainer
-        title={b.label}
-        tone={b.tone}
-        lit={toned}
-        soft={nested}
-        muted={state === 'future'}
-        data-node={band}
-        data-stage={band}
-        data-state={state}
-        className={className}
-      >
+      <DiagramContainer title={bands[band].label} data-node={band} className={className}>
         {children}
       </DiagramContainer>
     </Linked>
   )
 }
 
-/** Where the need comes from: Linear, Jira, or the engineer. The diagram's upstream stage and the walk's first section both render this. */
-function UpstreamCards(p: StageProps & { className?: string }) {
+/** Where the need comes from: Linear, Jira, or the engineer. */
+function UpstreamCards(p: StageProps) {
   return (
-    <div className={cn('grid gap-3', row(p.moment, 'grid-cols-12'), p.className)}>
-      <Card id='linear' moment={p.moment} onNode={p.onNode} className={p.moment.only ? undefined : 'col-span-4'} />
-      <Card id='jira' moment={p.moment} onNode={p.onNode} className={p.moment.only ? undefined : 'col-span-5'} />
-      <Card id='need' moment={p.moment} onNode={p.onNode} className={p.moment.only ? undefined : 'col-span-3'} />
+    <div className={cn('grid gap-3', row(p.drawn, 'grid-cols-12'))}>
+      <Card id='linear' drawn={p.drawn} className={p.drawn === 'all' ? 'col-span-4' : undefined} />
+      <Card id='jira' drawn={p.drawn} className={p.drawn === 'all' ? 'col-span-5' : undefined} />
+      <Card id='need' drawn={p.drawn} className={p.drawn === 'all' ? 'col-span-3' : undefined} />
     </div>
   )
 }
 
 export function StageUpstream(p: StageProps) {
   return (
-    <StageGroup band='product' at='upstream' moment={p.moment} className='border-dashed'>
+    <StageGroup band='product' className='border-dashed'>
       <UpstreamCards {...p} />
     </StageGroup>
   )
@@ -102,12 +76,12 @@ export function StageThinking(p: StageProps) {
   // The whole diagram keeps its fixed columns (the Architect sits over the tranche Planner, the
   // planned bar under the three Planners). One flow's part draws fewer cards: each row then
   // centres its cards at half width, so a lone Architect and Planner sit in the middle, stacked.
-  const only = p.moment.only === true
+  const only = p.drawn !== 'all'
   const rowCls = only ? 'flex justify-center gap-3' : 'grid grid-cols-12 gap-3'
   const cardCls = only ? 'w-[calc((100%-0.75rem)/2)]' : 'col-span-3'
   return (
-    <StageGroup band='stage1' at='planner' moment={p.moment} className='gap-8'>
-      {anyShown(['architect'], p.moment) && (
+    <StageGroup band='stage1' className='gap-8'>
+      {anyShown(['architect'], p.drawn) && (
         <div className={rowCls}>
           <Card id='architect' {...p} className={cardCls} />
         </div>
@@ -118,7 +92,7 @@ export function StageThinking(p: StageProps) {
         <Card id='planner-backlog' {...p} className={cardCls} />
         <Card id='hot-issue' {...p} className={cardCls} />
       </div>
-      {anyShown(['planned-bar'], p.moment) && (
+      {anyShown(['planned-bar'], p.drawn) && (
         <div className='grid grid-cols-12 gap-3'>
           <Card id='planned-bar' {...p} className={only ? 'col-span-12' : 'col-span-9'} />
         </div>
@@ -128,9 +102,9 @@ export function StageThinking(p: StageProps) {
 }
 
 /** The loop with its driver, Developer and Reviewers: one card, reused wherever the loop is drawn. */
-export function DevReviewLoop(p: StageProps & { className?: string }) {
+function DevReviewLoop(p: StageProps) {
   return (
-    <Card id='loop' {...p} className={p.className}>
+    <Card id='loop' {...p}>
       <div className='mt-1 grid gap-6'>
         <Card id='driver' {...p} />
         <div className='grid grid-cols-2 gap-2'>
@@ -143,7 +117,7 @@ export function DevReviewLoop(p: StageProps & { className?: string }) {
 }
 
 /** The Engine and the four runtimes under the loop. */
-export function Runtime(p: StageProps) {
+function Runtime(p: StageProps) {
   return (
     <div className='@container grid gap-2'>
       {/* four across when the stage is wide enough for the titles, two otherwise: a container query, not a viewport one */}
@@ -159,10 +133,10 @@ export function Runtime(p: StageProps) {
 
 export function StageExecuting(p: StageProps) {
   return (
-    <StageGroup band='stage2' at='loop' moment={p.moment}>
+    <StageGroup band='stage2'>
       {/* the loop and hot mode are the two ways to execute: equal halves */}
-      <div className={cn('grid gap-3', row(p.moment, 'grid-cols-2'))}>
-        {anyShown(['loop', 'engine'], p.moment) && (
+      <div className={cn('grid gap-3', row(p.drawn, 'grid-cols-2'))}>
+        {anyShown(['loop', 'engine'], p.drawn) && (
           <div className='grid content-start gap-2'>
             <DevReviewLoop {...p} />
             <Card id='engine' {...p} />
@@ -182,10 +156,10 @@ export function StageExecuting(p: StageProps) {
   )
 }
 
-export function StageGates(p: StageProps) {
+function StageGates(p: StageProps) {
   return (
-    <StageGroup band='gates' nested at='loop' moment={p.moment}>
-      <div className={cn('grid gap-3', row(p.moment, 'grid-cols-3'))}>
+    <StageGroup band='gates'>
+      <div className={cn('grid gap-3', row(p.drawn, 'grid-cols-3'))}>
         <Card id='ring0' {...p} />
         <Card id='ring1' {...p} />
         <Card id='ring2' {...p} />
@@ -194,10 +168,10 @@ export function StageGates(p: StageProps) {
   )
 }
 
-export function StageClosure(p: StageProps) {
+function StageClosure(p: StageProps) {
   return (
-    <StageGroup band='closure' nested at='merge' moment={p.moment}>
-      <div className={cn('grid gap-3', row(p.moment, 'grid-cols-3'))}>
+    <StageGroup band='closure'>
+      <div className={cn('grid gap-3', row(p.drawn, 'grid-cols-3'))}>
         <Card id='replan' {...p} />
         <Card id='recover' {...p} />
         <Card id='merge' {...p} />
@@ -206,10 +180,10 @@ export function StageClosure(p: StageProps) {
   )
 }
 
-export function StageRetrospecting(p: StageProps) {
+function StageRetrospecting(p: StageProps) {
   return (
-    <StageGroup band='stage3' nested at='archive' moment={p.moment}>
-      <div className={cn('grid gap-3', row(p.moment, 'grid-cols-4'))}>
+    <StageGroup band='stage3'>
+      <div className={cn('grid gap-3', row(p.drawn, 'grid-cols-4'))}>
         <Card id='archivist' {...p} />
         <Card id='tranche-archivist' {...p} />
         <Card id='milestone-close' {...p} />
@@ -219,38 +193,36 @@ export function StageRetrospecting(p: StageProps) {
   )
 }
 
-/** Self-improvement's two cards: the report and the Improver's proposals. Stage 4 of the diagram; the other flows' last step renders it too. */
-export function ImproverCards(p: StageProps & { className?: string }) {
+/** Self-improvement's two cards: the report and the Improver's proposals. */
+function ImproverCards(p: StageProps) {
   return (
-    <div className={cn('grid grid-cols-2 gap-3', p.className)}>
-      <Card id='stats' moment={p.moment} onNode={p.onNode} />
-      <Card id='improver' moment={p.moment} onNode={p.onNode} />
+    <div className='grid grid-cols-2 gap-3'>
+      <Card id='stats' drawn={p.drawn} />
+      <Card id='improver' drawn={p.drawn} />
     </div>
   )
 }
 
 export function StageImprovement(p: StageProps) {
   return (
-    <StageGroup band='stage4' at='improve' moment={p.moment}>
+    <StageGroup band='stage4'>
       <ImproverCards {...p} />
     </StageGroup>
   )
 }
 
-/** The right column: the Log and Studio, always on, sharing the height. */
-/** The Log and Studio, alive at the moment. `row` puts the two side by side (the process page's right column); default stacks them (the diagram's column). */
-export function Observability(p: StageProps & { className?: string; row?: boolean }) {
+/** The Log and Studio, side by side under the stages. */
+export function Observability(p: StageProps) {
   return (
     <DiagramContainer
       as='aside'
       title={bands.observe.label}
-      tone='log'
       dashed
-      className={cn('flex min-h-0 min-w-0 flex-col rounded-l-none border-foreground/60', p.className)}
+      className='flex min-h-0 min-w-0 flex-col rounded-none border-x-0 border-b-0 border-foreground/60'
     >
-      <div className={cn('flex min-h-0 flex-1 gap-3', p.row ? 'flex-row' : 'flex-col')}>
-        <Card id='log' moment={p.moment} onNode={p.onNode} className='min-h-0 min-w-0 flex-1' />
-        <Card id='studio' moment={p.moment} onNode={p.onNode} className='min-h-0 min-w-0 flex-1' />
+      <div className='flex min-h-0 flex-1 flex-row gap-3'>
+        <Card id='log' drawn={p.drawn} className='min-h-0 min-w-0 flex-1' />
+        <Card id='studio' drawn={p.drawn} className='min-h-0 min-w-0 flex-1' />
       </div>
     </DiagramContainer>
   )

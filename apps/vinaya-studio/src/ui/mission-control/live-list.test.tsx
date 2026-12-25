@@ -428,7 +428,7 @@ describe('last sign and motion', () => {
 })
 
 const countsOf = (out: string) =>
-  [...out.matchAll(/data-count="(\w+)"[^>]*>.*?data-count-value="">(\d+)</g)].map((m) => `${m[1]}:${m[2]}`)
+  [...out.matchAll(/data-count="(\w+)"[^>]*>.*?data-slot="stat-value"[^>]*>(\d+)</g)].map((m) => `${m[1]}:${m[2]}`)
 
 describe('the counts bar', () => {
   it('shows six counts in the product order, with no count for merged or closed', () => {
@@ -610,7 +610,8 @@ describe('what the page says about its connection', () => {
   it('is connecting before the first snapshot, never an empty board', () => {
     const state = stateOf([], { phase: 'connecting', lastUpdateAt: null })
     expect(kind(state)).toBe('connecting')
-    expect(html(state)).not.toContain('No tasks in this Log')
+    expect(html(state)).not.toContain('No task is on the board')
+    expect(html(state)).toContain('data-board-empty="connecting"')
   })
 
   it('is catching up while the repository is read, and empty only once it is live and complete', () => {
@@ -618,10 +619,72 @@ describe('what the page says about its connection', () => {
       repo('widgets', [], { status: { live: false, connection: 'catching-up', reason: null } })
     ])
     expect(kind(catching)).toBe('catching-up')
-    expect(html(catching)).not.toContain('No tasks in this Log')
+    expect(html(catching)).not.toContain('No task is on the board')
     const empty = stateOf([repo('widgets', [])])
     expect(kind(empty)).toBe('empty')
-    expect(html(empty)).toContain('No tasks in this Log.')
+    expect(html(empty)).toContain('No task is on the board.')
+    expect(html(empty)).toContain('data-board-empty="empty"')
+  })
+
+  it('says every task left once each has outlived its hour, never that none was received', () => {
+    const merged = task(1, { state: 'merged', prState: 'merged', prStateSince: NOW - 61 * MIN })
+    const out = html(stateOf([repo('widgets', [merged])]))
+    expect(out).toContain('data-board-empty="aged-off"')
+    expect(out).toContain('Every task received has left the board.')
+    expect(out).toContain('leaves one hour after it ends')
+    expect(out).not.toContain('No task is on the board')
+    expect(out).not.toContain('No tasks received')
+  })
+
+  it('prints no count of a Log it has not read, and a real zero once it has', () => {
+    const unread = html(stateOf([], { phase: 'connecting', lastUpdateAt: null }))
+    expect(countsOf(unread)).toEqual([])
+    expect(unread).toContain('aria-label="running: not known"')
+    expect(countsOf(html(stateOf([repo('widgets', [])])))).toHaveLength(6)
+  })
+
+  it('offers to reconnect once the page stopped trying, and a click asks for it', async () => {
+    const dom = new JSDOM('<!doctype html><div id="root"></div>')
+    const { requestAnimationFrame, cancelAnimationFrame } = globalThis
+    const saved = {
+      window: globalThis.window,
+      document: globalThis.document,
+      requestAnimationFrame,
+      cancelAnimationFrame
+    }
+    Object.assign(globalThis, {
+      window: dom.window,
+      document: dom.window.document,
+      // a press that moves the focus asks for a frame; this test needs none drawn
+      requestAnimationFrame: () => 0,
+      cancelAnimationFrame: () => {},
+      IS_REACT_ACT_ENVIRONMENT: true
+    })
+    try {
+      const container = dom.window.document.getElementById('root') as HTMLElement
+      const root = createRoot(container)
+      let asked = 0
+      const state = stateOf([repo('widgets', [task(1)])], { phase: 'failed', attempts: 21 })
+      await act(async () => root.render(createElement(LiveList, { state, now: NOW, onRetry: () => (asked += 1) })))
+      const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Reconnect')
+      await act(async () => button?.click())
+      expect(asked).toBe(1)
+      // the page tries again and withdraws the offer: the same button stays, busy, with the focus it had
+      button?.focus()
+      const trying = stateOf([repo('widgets', [task(1)])], { phase: 'connecting', attempts: 0 })
+      await act(async () => root.render(createElement(LiveList, { state: trying, now: NOW, onRetry: () => {} })))
+      expect(button?.isConnected).toBe(true)
+      expect(button?.getAttribute('aria-busy')).toBe('true')
+      expect(dom.window.document.activeElement).toBe(button as Element)
+      // connected, there is nothing left to say
+      const open = stateOf([repo('widgets', [task(1)])])
+      await act(async () => root.render(createElement(LiveList, { state: open, now: NOW, onRetry: () => {} })))
+      expect(button?.isConnected).toBe(false)
+      await act(async () => root.unmount())
+    } finally {
+      Object.assign(globalThis, saved)
+      dom.window.close()
+    }
   })
 
   it('is live with rows', () => {
@@ -637,7 +700,7 @@ describe('what the page says about its connection', () => {
     expect(kind(limited)).toBe('source-limited')
     const out = html(limited)
     expect(out).toContain('started at 5000')
-    expect(out).not.toContain('No tasks in this Log')
+    expect(out).not.toContain('No task is on the board')
   })
 
   it('names a refused credential apart from an unreachable source', () => {
@@ -660,7 +723,7 @@ describe('what the page says about its connection', () => {
       expect(kind(state)).toBe('disconnected')
       const out = html(state)
       expect(out).toContain('data-task-row')
-      expect(out).not.toContain('No tasks')
+      expect(out).not.toMatch(/No tasks?\b/)
     }
   })
 })
@@ -954,7 +1017,8 @@ describe('the connected list', () => {
     expect(container.querySelector('[data-task="7"]')?.getAttribute('data-state')).toBe('presumed_dead')
     expect(container.querySelector('[data-state-icon="presumed_dead"]')?.getAttribute('title')).toBe('Presumed dead')
     // a change only the server's silence clock made: the counts move with no event and no reload
-    const value = (name: string) => container.querySelector(`[data-count="${name}"] [data-count-value]`)?.textContent
+    const value = (name: string) =>
+      container.querySelector(`[data-count="${name}"] [data-slot="stat-value"]`)?.textContent
     expect(value('presumed_dead')).toBe('1')
     expect(value('running')).toBe('0')
     expect(drawer?.textContent).toContain('NEEDS YOU · WAITING unknown')

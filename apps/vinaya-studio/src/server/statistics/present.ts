@@ -1,9 +1,10 @@
-import type {
-  CompletionAnswer,
-  Coverage,
-  RoundCount,
-  Samples,
-  UnknownFigure
+import {
+  type CompletionAnswer,
+  type Coverage,
+  isGreen,
+  type RoundCount,
+  type Samples,
+  type UnknownFigure
 } from '@harness/kernel/telemetry/statistics/answers-recorded.ts'
 import { STATISTICS_QUESTIONS } from '@harness/kernel/telemetry/statistics/questions.ts'
 import type { Figure, RunSummary } from '@harness/kernel/telemetry/statistics/summary.ts'
@@ -26,6 +27,7 @@ import {
   type StatisticsTone,
   type StatisticsUnknown
 } from '@vinaya/statistics'
+import { countText, durationText, percentText, tokenText } from '@vinaya/ui/format'
 
 /**
  * The one translation from the harness's eleven Statistics answers to the picture the Statistics screens draw. A pure
@@ -196,24 +198,14 @@ export function processRunsOf(
 // ---------------------------------------------------------------------------
 // Words
 
-const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`
+const plural = (count: number, one: string, many = `${one}s`): string =>
+  `${countText(count)} ${count === 1 ? one : many}`
 
-/** A duration in words: `41s`, `16m 20s`, `2h 05m`. */
-export function durationWords(ms: number): string {
-  const seconds = Math.round(ms / 1000)
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`
-  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`
-}
+/** A duration in words, to the nearest second: `41s`, `16m 20s`, `2h 05m`. */
+const durationWords = (ms: number): string => durationText(Math.round(ms / 1_000) * 1_000)
 
 /** A token count in words: `940`, `12K`, `1.9M`. */
-export function tokenWords(tokens: number): string {
-  if (tokens < 1000) return String(Math.round(tokens))
-  if (tokens < 1_000_000) return `${Math.round(tokens / 1000)}K`
-  if (tokens < 1_000_000_000) return `${(tokens / 1_000_000).toFixed(tokens < 10_000_000 ? 1 : 0)}M`
-  return `${(tokens / 1_000_000_000).toFixed(tokens < 10_000_000_000 ? 1 : 0)}B`
-}
+const tokenWords = (tokens: number): string => tokenText(tokens, { compact: true })
 
 /** The middle value; for an even count, the lower of the two middle values, so it is always a recorded figure. */
 export function median(values: readonly number[]): number | null {
@@ -222,7 +214,7 @@ export function median(values: readonly number[]): number | null {
   return sorted[Math.floor((sorted.length - 1) / 2)] as number
 }
 
-const percent = (part: number, whole: number): string => `${Math.round((part / whole) * 100)}%`
+const percent = (part: number, whole: number): string => percentText(part / whole)
 const share = (part: number, whole: number): number => (whole > 0 ? Math.min(1, Math.max(0, part / whole)) : 0)
 
 function bar(label: string, value: string, fraction: number, tone: StatisticsTone = 'primary'): StatisticsBar {
@@ -395,7 +387,7 @@ function card(
 // The eleven answers
 
 function q1(a: CompletionAnswer, used: readonly RunSummary[]): Presented {
-  const green = used.filter((r) => r.stopRule.known && r.stopRule.value === 'approved').length
+  const green = used.filter(isGreen).length
   const items = [...a.models]
     .sort((x, y) => y.started.count - x.started.count || (x.model < y.model ? -1 : 1))
     .map((m): Item => {
@@ -960,7 +952,7 @@ export function presentStatisticsPicture(
 const MAX_RUNS_LISTED = 20
 
 function runStateOf(run: RunSummary): StatisticsRun['state'] {
-  if (run.stopRule.known && run.stopRule.value === 'approved') return 'green'
+  if (isGreen(run)) return 'green'
   if (run.stopRule.known && run.stopRule.value === 'escalated') return 'escalated'
   // A run the sweep closed is ended, not waiting: its pause ended with it.
   if (run.pauses > 0 && run.sweptBecause === undefined) return 'paused'

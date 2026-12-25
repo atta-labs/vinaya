@@ -298,12 +298,15 @@ export const MIN_PASSAGE_LENGTH = 12
 
 const squash = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
-/** The text of the draft's agreed scope a passage may be quoted from: each item and each left-out reason. */
+/** The text of the draft's agreed scope a passage may be quoted from: each item, each left-out reason and the document they were read out of. */
 function scopeTexts(draft: PlanDraft): string[] {
-  return draft.scope.flatMap((s) => [
-    squash(s.item),
-    ...(s.disposition.kind === 'left-out' ? [squash(s.disposition.reason)] : [])
-  ])
+  return [
+    ...draft.scope.flatMap((s) => [
+      squash(s.item),
+      ...(s.disposition.kind === 'left-out' ? [squash(s.disposition.reason)] : [])
+    ]),
+    ...(draft.scopeDocument === undefined ? [] : [squash(draft.scopeDocument)])
+  ]
 }
 
 /** Errors in one piece of evidence: a location that is not there, a foreign passage. */

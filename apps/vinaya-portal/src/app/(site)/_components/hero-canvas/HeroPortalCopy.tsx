@@ -1,5 +1,6 @@
 'use client'
 
+import { INSTALL_COMMAND } from '../install-command'
 import { useEffect, useRef } from 'react'
 import { ArrowDown } from 'lucide-react'
 import { Button, clamp01, Heading, TerminalCommand, Text } from '@vinaya/ui'
@@ -26,8 +27,6 @@ const LINE = 'One governed loop for your agents to plan, build, review, and impr
 const TITLE = ['The engineering harness', 'for software teams']
 /* the same words as one plain line under the name, on a timeline that asks for it (`nameSub`) */
 const NAME_SUB = TITLE.join(' ')
-/* the install command, on a timeline that shows it on the first screen (`firstScreen`) */
-const INSTALL = 'npx @attalabs/vinaya quickstart'
 /* what Vinaya does, in one line, shown with the install command */
 const PITCH = 'Agents build, review and merge. You approve the plan.'
 /* where the words sit: the title centred over the mark, the name at the bottom left; on one screen the title is at
@@ -277,10 +276,10 @@ export function HeroPortalCopy({
                   leading='none'
                   className='m-0'
                 >
-                  <LetterText text={NAME[0] ?? ''} mode='flicker' spread={0.9} />
+                  <LetterText text={NAME[0] ?? ''} spread={0.9} />
                 </Heading>
                 <Heading level={3} variant='title' weight='normal' family='sans' tone='muted' className='m-0 mt-3'>
-                  <LetterText text={NAME[1] ?? ''} mode='flicker' delay={0.25} spread={0.9} />
+                  <LetterText text={NAME[1] ?? ''} delay={0.25} spread={0.9} />
                 </Heading>
               </>
             ) : (
@@ -295,7 +294,7 @@ export function HeroPortalCopy({
               >
                 {TITLE.map((line, li) => (
                   <span key={line} className='block'>
-                    <LetterText text={line} mode='flicker' delay={li * 0.25} spread={0.9} />
+                    <LetterText text={line} delay={li * 0.25} spread={0.9} />
                   </span>
                 ))}
               </Heading>
@@ -390,7 +389,7 @@ export function HeroPortalCopy({
                     {PITCH}
                   </Text>
                   <div className='max-md:hidden'>
-                    <TerminalCommand command={INSTALL} size='sm' />
+                    <TerminalCommand command={INSTALL_COMMAND} size='sm' />
                   </div>
                   <Text size='sm' tone='muted' className='m-0 mt-3 max-md:hidden'>
                     Runs inside Claude Code or Codex, on your own subscription.

@@ -90,18 +90,19 @@ export const DOCS_NAV: DocsGroup[] = [
           ),
           md(
             `${P}/guides`,
+            'from-a-document',
+            'From a document',
+            'One command, from a document to a running batch',
+            'guide-from-a-document.md'
+          ),
+          md(
+            `${P}/guides`,
             'from-one-issue',
             'Simple task',
             'A single fix as a backlog Issue',
             'guide-from-one-issue.md'
           ),
-          md(
-            `${P}/guides`,
-            'hot-issue',
-            'Hot issue (planned)',
-            'Hot mode: you and one agent, live',
-            'guide-hot-issue.md'
-          )
+          md(`${P}/guides`, 'vibe-issue', 'Vibe issue', 'Work live with one agent, then ship it', 'guide-vibe-issue.md')
         ]
       },
       {
@@ -127,7 +128,7 @@ export const DOCS_NAV: DocsGroup[] = [
                 'The Planner, tranches and Issues',
                 '1.2.1.2-tranches-and-tasks.md'
               ),
-              md(`${P}/thinking`, 'issue-kinds', 'Issue kinds', 'Planned, backlog, hot', '1.2.1.3-issue-kinds.md'),
+              md(`${P}/thinking`, 'issue-kinds', 'Issue kinds', 'Planned, backlog, vibe', '1.2.1.3-issue-kinds.md'),
               md(
                 `${P}/thinking`,
                 'readiness-and-frozen-brief',
@@ -145,7 +146,13 @@ export const DOCS_NAV: DocsGroup[] = [
             children: [
               md(`${P}/executing`, 'the-loop', 'The loop', 'Developer, reviewers, rounds', '1.2.2.1-the-loop.md'),
               md(`${P}/executing`, 'batches', 'Batches', 'Many Issues within capacity', '1.2.2.2-batches.md'),
-              md(`${P}/executing`, 'hot-mode', 'Hot mode', 'The Principal and an agent, live', '1.2.2.3-hot-mode.md'),
+              md(
+                `${P}/executing`,
+                'vibe-issue',
+                'Vibe issue',
+                'The Principal and an agent, live',
+                '1.2.2.3-vibe-issue.md'
+              ),
               md(
                 `${P}/executing`,
                 'the-operator',
@@ -195,7 +202,7 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Working with it',
             href: `${P}/working-with-it`,
-            line: 'The three commands, rulings, Studio',
+            line: 'The three commands, rulings, Mission Control',
             source: '1.2.6-working-with-it.md'
           }
         ]
@@ -271,55 +278,49 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Overview',
             href: `${F}/brain`,
-            line: 'What the Brain shows and measures; finding and proposing are planned',
+            line: 'What the Brain shows, measures, finds and proposes',
             source: 'brain-overview.md'
           },
           {
             title: 'Telemetry',
             href: `${F}/telemetry`,
-            line: 'The record, counted: cost, time, review strictness',
+            line: 'The engine under Statistics and findings',
             source: 'telemetry.md'
           },
           {
-            title: 'Studio',
-            href: `${F}/studio`,
-            line: 'The readers of the record',
-            source: '1.1.2-studio.md',
+            title: 'Run Vinaya Brain',
+            href: `${F}/brain/run`,
+            line: 'On your machine, or on a server for your team',
+            source: '1.1.2-run-brain.md',
             children: [
               md(
-                `${F}/studio`,
+                `${F}/brain`,
                 'mission-control',
                 'Mission Control',
                 'The live view of work in flight',
                 '1.1.2.1-mission-control.md'
               ),
               md(
-                `${F}/studio`,
-                'dashboard-and-statistics',
+                `${F}/brain`,
+                'statistics',
                 'Statistics',
-                'Planned work and measures',
-                '1.1.2.2-dashboard-and-statistics.md'
+                'Ten questions answered from the Log',
+                '1.1.2.2-statistics.md'
               ),
               md(
-                `${F}/studio`,
+                `${F}/brain`,
                 'many-repositories',
                 'Many repositories',
-                'One Studio across repositories',
+                'One page across repositories',
                 '1.1.2.3-many-repositories.md'
               )
             ]
           },
-          md(
-            F,
-            'studio/findings',
-            'Findings',
-            'Planned: investigate recurring patterns in the Log',
-            'brain-findings.md'
-          ),
+          md(`${F}/brain`, 'findings', 'Findings', 'What keeps repeating across runs', 'brain-findings.md'),
           {
             title: 'Proposals',
             href: `${F}/proposals`,
-            line: 'Planned: the Log turns runs into proposals; the Principal approves',
+            line: 'One finding, one proposed change, one decision',
             source: '1.1.4-self-improvement.md'
           }
         ]
@@ -338,12 +339,12 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Overview',
             href: `${F}/log`,
-            line: 'Every governed act, delivered live',
+            line: 'The record of every run',
             source: '1.1.1-log.md'
           },
-          md(`${F}/log`, 'narration', 'Narration', 'Read a task log in plain language', 'log-narration.md'),
-          md(`${F}/log`, 'delivery', 'Delivery', 'Deliver events to a folder or server', '1.1.1.2-delivery.md'),
-          md(`${F}/log`, 'sdk', 'Log SDK', 'Your own loop reports to the Log', '1.1.1.6-log-sdk.md')
+          md(`${F}/log`, 'narration', 'Narration', 'Read a run in plain language', 'log-narration.md'),
+          md(`${F}/log`, 'delivery', 'Delivery', 'The local copy, and where it is sent', '1.1.1.2-delivery.md'),
+          md(`${F}/log`, 'sdk', 'Log SDK', 'Record your own loop or workflow', '1.1.1.6-log-sdk.md')
         ]
       },
       {
@@ -353,7 +354,7 @@ export const DOCS_NAV: DocsGroup[] = [
             `${F}/log`,
             'event-contract',
             'Event contract',
-            'Families, header, schema versions',
+            'Runs, spans, events and names',
             '1.1.1.1-event-contract.md'
           ),
           md(`${F}/log`, 'custom-events', 'Custom events', 'Declare your own events', '1.1.1.3-custom-events.md'),
@@ -432,7 +433,7 @@ export const DOCS_NAV: DocsGroup[] = [
             'What every process must define, including the generic gates',
             '1.1.3.1-process-contract.md'
           ),
-          md(D, 'adapters', 'Adapters', 'Runtime, tracker, code host, Log destination', '1.1.3.2-adapters.md'),
+          md(D, 'adapters', 'Adapters', 'Tracker, forge, agents and the Log', '1.1.3.2-adapters.md'),
           md(D, 'loader', 'Loader', 'Install, pin, upgrade, resume', '1.1.3.3-loader.md'),
           md(D, 'conformance', 'Conformance', 'Proving a different process runs unchanged', '1.1.3.4-conformance.md'),
           md(D, 'logging', 'Logging', 'What a process supplies so the Log records its runs', 'dev-process-logging.md')
@@ -444,7 +445,7 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Harness commands',
             href: C,
-            line: 'Install, gates, the Log, Studio and rulings, help',
+            line: 'Install, run tasks, work live, rulings, Vinaya Brain',
             source: '1.1.6-cli.md'
           },
           md(C, 'vinaya-process', 'Vinaya process commands', 'The three agent commands', 'cli-vinaya-process.md')
@@ -463,7 +464,7 @@ export const DOCS_NAV: DocsGroup[] = [
           md(I, 'adapters', 'Adapters', 'GitHub, claude or codex, the Log destination', 'integration-adapters.md'),
           md(I, 'loader', 'Loader', 'Package, selection, pinning', 'integration-loader.md'),
           md(I, 'conformance', 'Conformance', 'When Vinaya conforms', 'integration-conformance.md'),
-          md(I, 'logging', 'Logging', 'Event types mapped to the generic families', 'integration-logging.md')
+          md(I, 'logging', 'Logging', 'Log records mapped to the generic families', 'integration-logging.md')
         ]
       },
       {
@@ -473,7 +474,7 @@ export const DOCS_NAV: DocsGroup[] = [
           {
             title: 'Events',
             href: `${P}/events`,
-            line: 'Every Log event Vinaya records',
+            line: 'Every span and event of the Log',
             source: '1.2-log-event-reference.md'
           },
           {
@@ -495,17 +496,33 @@ export const DOCS_NAV: DocsGroup[] = [
 ]
 
 /** Top-level config keys by half; nested keys follow their parent. Removed keys are not shown. */
-export const HARNESS_KEYS = ['logs', 'runtimeDir', 'dispatch', 'principals', 'releaseActor', 'managed', 'ci', 'tokens']
+export const HARNESS_KEYS = [
+  'logs',
+  'runtimeDir',
+  'dispatch',
+  'runner',
+  'principals',
+  'releaseActor',
+  'managed',
+  'ci',
+  'tokens',
+  'findings',
+  'council'
+]
 export const PROCESS_KEYS = [
   'roles',
   'briefSchema',
   'reviewPolicy',
+  'factoryMode',
+  'batch',
+  'scopeBoundary',
   'planning',
   'projects',
   'blastRadius',
   'checks',
   'rings',
   'prePush',
+  'generatedOutputs',
   'securityScan',
   'gateCutovers',
   'proseGates',

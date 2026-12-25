@@ -272,8 +272,8 @@ export function logsSchema<Events extends z.ZodTypeAny>(events: Events) {
     .refine((v) => v.headers === undefined || v.url !== undefined, {
       message: 'logs: headers requires url'
     })
-    .refine((v) => v.readHeaders === undefined || v.url !== undefined, {
-      message: 'logs: readHeaders requires url'
+    .refine((v) => v.readHeaders === undefined || v.url !== undefined || v.otlp !== undefined, {
+      message: 'logs: readHeaders requires otlp or url'
     })
     .or(z.literal(false))
     .optional()
@@ -452,6 +452,20 @@ export function resolveTrustAnchorLogsDestination(
   if (!anchored) return null
   if ('url' in local) return 'url' in anchored && anchored.url === local.url ? anchored : null
   return 'folder' in anchored && anchored.folder === local.folder ? anchored : null
+}
+
+/**
+ * The raw `logs.readHeaders` (`${VAR}` references intact) a request to `serverUrl` may carry: only when the same
+ * configuration names that address as its `logs.url`. An unattended run can take its server from the default branch
+ * while the working tree's `readHeaders` belong to its own `logs.otlp` collector; `undefined` then, so that
+ * credential never reaches an address its configuration did not name.
+ */
+export function resolveLogsReadHeadersFor(
+  serverUrl: string,
+  config: Pick<KernelConfig, 'logs'> | null
+): Record<string, string> | undefined {
+  const logs = config?.logs || undefined
+  return logs?.url === serverUrl ? logs.readHeaders : undefined
 }
 
 /**

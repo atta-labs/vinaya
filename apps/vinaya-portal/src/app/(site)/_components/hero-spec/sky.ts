@@ -1,6 +1,6 @@
-/* What every hero stands in: the fabric, a sheet of hairlines, and the fine points drifting over it. The landing and the
-   old heroes draw both on the graphics card (hero-canvas/field-3d.js, cosmos.js `buildEnergyFlow`, brain-sky.js); the
-   tiles draw the same on two flat canvases (hero-tiles/tiles-backdrop.js). These are the numbers they share. */
+/* What every hero stands in: the fabric, a sheet of hairlines, and the fine points drifting over it. The landing
+   and the Brain page's last scene draw both on the graphics card (hero-canvas/field-3d.js, cosmos.js `buildEnergyFlow`,
+   brain-sky.js); the tiles draw the same on two flat canvases (hero-tiles/tiles-backdrop.js). These are the numbers they share. */
 
 /** The sheet, in the scene's own lengths. */
 export const FABRIC = {

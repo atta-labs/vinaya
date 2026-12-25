@@ -52,13 +52,12 @@
  * throwaway worktree this module adds and removes.
  */
 
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createInterface } from 'node:readline'
 import { ghApiGet, ghApiGetAllPagesAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
 import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
@@ -77,7 +76,7 @@ import { objectivesOf } from '@harness/workflow/tools/task-contract/objectives.j
 import { isProtectedAdminPath } from '@harness/workflow/tools/task-contract/protected-paths.js'
 import { newestVerdictBodies } from '@harness/workflow/tools/review-gate.js'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
-import { cliEntryFor, programFile } from '@harness/workflow/tools/programs.js'
+import { programFile } from '@harness/workflow/tools/programs.js'
 import { formatVibeCheck, runVibeCheck, type VibeCheckReport } from '@harness/workflow/integration/vibe-check.js'
 import { gitPath } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
 import { identityOf, type ProcessIdentity } from '@harness/kernel/conformance/unit/process-registry.js'
@@ -92,12 +91,25 @@ import {
 import { readSecretScan, SECRET_SCAN_WAIT_BOUND_MS, SECRET_SCAN_WAIT_INTERVAL_MS } from '../bin/review-post.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
 import type { MergeChecks } from './batch-merge.js'
+import {
+  approveAndPublish,
+  callPlanner,
+  DISPATCHED_SESSION_MARKERS,
+  dispatchedPlannerSeat,
+  dispatchPlanner,
+  git,
+  plannerDoctrineCommand,
+  type PlannerSeatClient,
+  readForgeLogin,
+  refuse,
+  refuseDispatchedSession,
+  refuseUnlessPrincipal,
+  startPlannerSeat,
+  tryGit
+} from './planner-seat.js'
 
 /** The workflow name a shipped session's Log run is marked with. */
 export const VIBE_WORKFLOW = 'vibe'
-
-/** The planner tools the dispatched Planner never holds: only the command's second invocation approves and publishes. */
-export const WITHHELD_PLANNER_TOOLS = ['plan_approve', 'plan_publish'] as const
 
 /**
  * `--agent` drafts a branch's first Issue, or updates its open pull request once one is published; `adds` are the
@@ -146,15 +158,6 @@ type ShipRecord = {
   brief?: string
   pullRequest?: string
   marked?: boolean
-}
-
-/** One answer of the Planner's tool server: the tool's result, or the refusal's message. */
-export type PlannerCall = { ok: true; result: Record<string, unknown> } | { ok: false; message: string }
-
-/** A connection to the Planner's tool server, over which the command calls the real planner operations. */
-export type PlannerSeatClient = {
-  call: (tool: string, args: Record<string, unknown>) => Promise<PlannerCall>
-  close: () => void
 }
 
 export type VibeShipDeps = {
@@ -292,103 +295,12 @@ async function liveRequiredChecks(pr: number, head: string): Promise<RequiredChe
   return requiredChecksStateOf(fetchMergeChecks({ owner, repo }, pr), head)
 }
 
-function git(cwd: string, args: readonly string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe']
-  }).trim()
-}
-
-function tryGit(cwd: string, args: readonly string[]): string | null {
-  try {
-    return git(cwd, args)
-  } catch {
-    return null
-  }
-}
-
 function run(command: string, args: readonly string[], cwd: string): ProgramRun {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: process.env })
   return {
     status: result.status ?? 1,
     stdout: result.stdout ?? '',
     stderr: result.error ? String(result.error.message) : (result.stderr ?? '')
-  }
-}
-
-/**
- * The Planner's tool server program and its seat argument. It runs with `bun`:
- * the plan review it serves keeps its checkpoints in Bun's SQLite, which is
- * also why this module never imports the planner operations itself.
- */
-function plannerSeatServer(): { command: string; args: string[] } {
-  return { command: 'bun', args: [programFile('task-tools-serve'), '--seat', 'planner'] }
-}
-
-/** Starts the Planner's tool server in `cwd` and speaks its line-delimited JSON-RPC over standard input and output. */
-function startPlannerSeat(cwd: string): PlannerSeatClient {
-  const server = plannerSeatServer()
-  const child = spawn(server.command, server.args, { cwd, env: process.env, stdio: ['pipe', 'pipe', 'pipe'] })
-  const pending = new Map<number, (message: Record<string, unknown>) => void>()
-  let stderr = ''
-  let ended: string | null = null
-  child.stderr.setEncoding('utf8')
-  child.stderr.on('data', (chunk: string) => {
-    stderr = (stderr + chunk).slice(-4000)
-  })
-  const fail = (why: string) => {
-    ended = why
-    for (const resolve of pending.values()) resolve({ error: { message: why } })
-    pending.clear()
-  }
-  child.on('error', (error) => fail(`the Planner's tool server could not start: ${error.message}`))
-  child.on('exit', (code) => fail(`the Planner's tool server exited (${code}): ${stderr.trim()}`))
-  createInterface({ input: child.stdout }).on('line', (line) => {
-    let message: Record<string, unknown>
-    try {
-      message = JSON.parse(line) as Record<string, unknown>
-    } catch {
-      return
-    }
-    const resolve = typeof message.id === 'number' ? pending.get(message.id) : undefined
-    if (resolve) {
-      pending.delete(message.id as number)
-      resolve(message)
-    }
-  })
-  let nextId = 1
-  const request = (method: string, params: unknown): Promise<Record<string, unknown>> =>
-    new Promise((resolve) => {
-      if (ended !== null) return resolve({ error: { message: ended } })
-      const id = nextId++
-      pending.set(id, resolve)
-      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
-    })
-  const ready = request('initialize', {
-    protocolVersion: '2025-06-18',
-    capabilities: {},
-    clientInfo: { name: 'vinaya-vibe-ship', version: '1' }
-  }).then(() => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`))
-  return {
-    call: async (tool, args) => {
-      await ready
-      const answer = await request('tools/call', { name: tool, arguments: args })
-      const error = answer.error as { message?: string } | undefined
-      if (error) return { ok: false, message: error.message ?? 'the call failed' }
-      const result = answer.result as { isError?: boolean; structuredContent?: Record<string, unknown> } | undefined
-      const content = result?.structuredContent ?? {}
-      if (result?.isError) {
-        const refusal = content.error as { message?: string } | undefined
-        return { ok: false, message: refusal?.message ?? JSON.stringify(content) }
-      }
-      return { ok: true, result: content }
-    },
-    close: () => {
-      child.stdin.end()
-      child.kill()
-    }
   }
 }
 
@@ -420,17 +332,11 @@ const LIVE: VibeShipDeps = {
   runtimeDir: runtimeDirForThisRepo,
   remoteDefault: (cwd) => resolveRemoteDefaultBranch(cwd),
   projects: readRegisteredProjects,
-  planner: startPlannerSeat,
+  planner: (cwd) => startPlannerSeat(cwd, 'vinaya-vibe-ship'),
   dispatch: dispatchRole,
-  plannerSeat: () => ({ ...plannerSeatServer(), withheldTools: WITHHELD_PLANNER_TOOLS }),
-  doctrineCommand: () => `${process.execPath} ${cliEntryFor()} doctrine --role planner --print`,
-  readActor: () => {
-    try {
-      return ghApiGet<{ login: string }>('user').login
-    } catch {
-      return null
-    }
-  },
+  plannerSeat: dispatchedPlannerSeat,
+  doctrineCommand: plannerDoctrineCommand,
+  readActor: readForgeLogin,
   principals: () => resolveTrustedPrincipals(),
   // With `bun`, like the tool server: the brief preparation reaches the same SQLite-backed modules.
   install: (checkout) => run('bun', ['install', '--frozen-lockfile'], checkout),
@@ -525,11 +431,6 @@ async function liveReviewCovers(pr: number, issue: number, head: string): Promis
   return verdicts.reviewer?.includes(head) === true && verdicts.security?.includes(head) === true
 }
 
-class Refusal extends Error {}
-const refuse = (message: string): never => {
-  throw new Refusal(message)
-}
-
 /** The draft a branch's Issue is stored under: `vibe-` and the branch name as a slug. */
 export function vibeDraftName(branch: string): string {
   const slug = branch
@@ -599,13 +500,6 @@ function recordPath(deps: VibeShipDeps, draft: string): string {
 
 type DraftTask = { title: string; body: string; labels: string[] }
 type StoredDraft = { singleIssue?: boolean; head?: string; tasks: DraftTask[] }
-
-/** Calls one planner tool and refuses with `what` and the tool's own refusal when it refuses. */
-async function callPlanner(seat: PlannerSeatClient, tool: string, args: Record<string, unknown>, what: string) {
-  const answer = await seat.call(tool, args)
-  if (!answer.ok) refuse(`${what}: ${answer.message}`)
-  return (answer as Extract<PlannerCall, { ok: true }>).result
-}
 
 /** The checks a vibe Issue's draft must pass before it is shown for approval or published. */
 async function checkDraft(seat: PlannerSeatClient, draftName: string, changed: readonly string[]) {
@@ -857,20 +751,7 @@ async function draftAndReview(deps: VibeShipDeps, agent: 'claude' | 'codex'): Pr
   const changed = git(deps.cwd, ['diff', '--name-only', fit.base, fit.head, '--']).split('\n').filter(Boolean)
   const diff = git(deps.cwd, ['diff', '--no-ext-diff', '--no-textconv', fit.base, fit.head, '--'])
   const prompt = plannerPrompt(deps, fit, draft, changed, diff)
-  const scratch = mkdtempSync(join(tmpdir(), 'vinaya-vibe-ship-'))
-  let handle: Awaited<ReturnType<typeof dispatchRole>>
-  try {
-    const promptFile = join(scratch, 'planner-prompt.md')
-    writeFileSync(promptFile, prompt)
-    handle = await deps.dispatch('planner', agent, prompt, {
-      promptFile,
-      cwd: deps.cwd,
-      plannerSeat: deps.plannerSeat()
-    })
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-  if (handle.failureReason) refuse(`The Planner dispatch on ${agent} failed: ${handle.failureReason}.`)
+  await dispatchPlanner(deps, agent, prompt)
   const seat = deps.planner(deps.cwd)
   let checked: Awaited<ReturnType<typeof checkDraft>>
   try {
@@ -997,25 +878,13 @@ function programFailure(name: string, result: ProgramRun): string {
   return `\`vinaya-${name}\` failed (exit ${result.status}): ${(result.stderr || result.stdout).trim()}`
 }
 
-/**
- * The environment variables every agent session `dispatchRole` starts carries.
- * The approving run refuses under any of them, so a dispatched agent — the
- * Planner this command starts included — never runs the Principal's step.
- */
-export const DISPATCHED_SESSION_MARKERS = ['VINAYA_ROLE', 'VINAYA_DRIVER_PID'] as const
-
 function writeRecord(path: string, record: ShipRecord): void {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`)
 }
 
 async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<VibeShipResult> {
-  const marker = DISPATCHED_SESSION_MARKERS.find((name) => (deps.env[name] ?? '') !== '')
-  if (marker !== undefined) {
-    refuse(
-      `The approving run is the Principal's own step and refuses inside a dispatched agent session (${marker} is set).`
-    )
-  }
+  refuseDispatchedSession(deps.env)
   const fit = fitBranch(deps, false)
   const draft = vibeDraftName(fit.branch)
   const path = recordPath(deps, draft)
@@ -1030,10 +899,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   const settle = () => settleShippedHead(deps, { record, path, fit, after })
   const shippedHead = settle()
   const shipFit: Fit = { ...fit, head: shippedHead }
-  const actor = deps.readActor()
-  if (!isPrincipal(actor, deps.principals())) {
-    refuse(`Only a configured Principal can approve and publish a vibe Issue (${actor ?? 'no forge identity'}).`)
-  }
+  refuseUnlessPrincipal(deps, 'a vibe Issue')
   const changed = git(deps.cwd, ['diff', '--name-only', fit.base, shippedHead, '--']).split('\n').filter(Boolean)
   const seat = deps.planner(deps.cwd)
   let task: DraftTask
@@ -1050,9 +916,7 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
       refuse(`The fingerprint ${fingerprint} is not the stored draft's (${checked.fingerprint}).`)
     }
     if (record.issue === undefined) {
-      await callPlanner(seat, 'plan_approve', { tranche: draft, fingerprint }, 'The approval was refused')
-      const published = await callPlanner(seat, 'plan_publish', { tranche: draft }, 'Publishing the Issue was refused')
-      const issue = (published.tasks as { issue?: number }[] | undefined)?.[0]?.issue
+      const issue = (await approveAndPublish(seat, draft, fingerprint, 'the Issue'))[0]?.issue
       if (typeof issue !== 'number') refuse('Publishing reported no Issue.')
       record.issue = issue
       writeRecord(path, record)

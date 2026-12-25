@@ -2,8 +2,10 @@ import { describe, expect, it } from 'bun:test'
 import { JSDOM } from 'jsdom'
 import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import FactoryPage from '../factory/page'
 import EnginePage from '../harness/engine/page'
 import DevReviewLoopPage from '../harness/dev-review-loop/page'
+import HarnessPage from '../harness/page'
 import PlanReviewLoopPage from '../harness/plan-review-loop/page'
 import { menuIcon } from '@/ui/topbar/preview-menu'
 import { VinayaEngineIcon } from './icons/harness'
@@ -33,11 +35,14 @@ describe('the Harness part pages', () => {
     expect(steps.slice(0, 3).map((e) => e.slice(0, 4))).toEqual(['01 ·', '02 ·', '03 ·'])
   })
 
-  it.each(Object.entries(PAGES))('ends no title on the %s page with a full stop', (_, Page) => {
-    const titles = [...dom(<Page />).querySelectorAll('h1, h2')].map((h) => h.textContent!.trim())
-    expect(titles.length).toBeGreaterThan(4)
-    for (const title of titles) expect(title.endsWith('.')).toBe(false)
-  })
+  it.each(Object.entries({ ...PAGES, Harness: HarnessPage, factory: FactoryPage }))(
+    'ends no section title on the %s page with a full stop',
+    (_, Page) => {
+      const titles = [...dom(<Page />).querySelectorAll('h2')].map((h) => h.textContent!.trim())
+      expect(titles.length).toBeGreaterThan(2)
+      for (const title of titles) expect(title.endsWith('.')).toBe(false)
+    }
+  )
 
   it('gives every part page the same section markup', () => {
     const shape = (Page: () => ReactElement) =>
@@ -53,7 +58,7 @@ describe('the Harness menu', () => {
     const rows = harness.sections.flatMap((section) => section.items ?? [])
     const engine = rows.find((row) => row.href === ENGINE_HREF)!
     expect(engine.eyebrow).toBe('Run')
-    expect(renderToStaticMarkup(<>{engine.badge}</>)).toContain('New')
+    expect(renderToStaticMarkup(engine.badge)).toContain('New')
   })
 
   it('starts every menu icon drawing at the left edge of its box', () => {

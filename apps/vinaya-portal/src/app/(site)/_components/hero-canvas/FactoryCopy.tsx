@@ -1,6 +1,6 @@
 'use client'
 
-import { Heading, Text } from '@vinaya/ui'
+import { Heading } from '@vinaya/ui'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import { ButtonLink } from '../landing/ButtonLink'
 import { DOCS_HOME, GITHUB } from './HeroPortalCopy'
@@ -14,7 +14,7 @@ import { DOCS_HOME, GITHUB } from './HeroPortalCopy'
 const STEPS = ['Define', 'Build', 'Merge', 'Learn', 'Propose']
 
 /* the colour of the current in the unit's groove, as its lettering takes it */
-const LIT = 'text-ring dark:text-[color-mix(in_oklab,var(--ring)_66%,var(--foreground))]'
+const LIT = 'text-ring-ink dark:text-[color-mix(in_oklab,var(--ring)_66%,var(--foreground))]'
 
 /** One name of the row, twice over: in the muted ink, and lit. `large`: the one name the five become, larger than them. */
 function StepName({ large = false, children }: { large?: boolean; children: string }) {
@@ -28,8 +28,7 @@ function StepName({ large = false, children }: { large?: boolean; children: stri
       <div
         aria-hidden
         data-lit
-        className={`absolute inset-0 opacity-0 ${LIT}`}
-        style={{ textShadow: '0 0 1.4rem color-mix(in oklab, var(--ring) 50%, transparent)' }}
+        className={`absolute inset-0 opacity-0 [text-shadow:0_0_1.4rem_color-mix(in_oklab,var(--ring)_50%,transparent)] ${LIT}`}
       >
         <Heading plain {...set} family='sans' className={`text-current ${small}`}>
           {children}
@@ -56,15 +55,17 @@ export function FactoryCopy() {
         >
           Vinaya
         </Heading>
-        <Text
+        <Heading
+          plain
+          size='4xl'
           leading='tight'
           tracking='tight'
           weight='normal'
           tone='muted'
-          className='m-0 mt-3 text-balance text-4xl leading-tight max-sm:mx-auto max-sm:mt-1.75 max-sm:max-w-[20rem] max-sm:text-3xl sm:pb-1.25 sm:[@media(max-height:46rem)]:pb-0'
+          className='m-0 mt-3 text-balance max-sm:mx-auto max-sm:mt-1.75 max-sm:max-w-[20rem] max-sm:text-3xl sm:pb-1.25 sm:[@media(max-height:46rem)]:pb-0'
         >
           The software factory for engineering teams
-        </Text>
+        </Heading>
         <ul
           data-part='steps'
           className='relative m-0 mt-[clamp(0.875rem,2.5vh,1.75rem)] flex list-none flex-wrap justify-center gap-x-8 p-0 max-sm:gap-x-4'

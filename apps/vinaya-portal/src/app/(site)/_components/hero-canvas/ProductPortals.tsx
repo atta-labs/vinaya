@@ -76,14 +76,14 @@ export function ProductPortals({ sky = false }: { sky?: boolean }) {
       aria-label='The product'
       className={cn('group/portals relative isolate overflow-hidden px-6 py-10 md:py-16', !sky && 'bg-background')}
     >
-      <canvas ref={canvasRef} className='pointer-events-none absolute inset-0 block size-full' />
+      <canvas ref={canvasRef} aria-hidden className='pointer-events-none absolute inset-0 block size-full' />
       <div className='relative mx-auto grid max-w-4xl gap-12 md:grid-cols-3 md:gap-2 group-data-[portal-flight]/portals:invisible'>
         {DOORS.map((door, i) => (
           <NextLink
             key={door.href}
             href={door.href}
             variant='unstyled'
-            className='grid grid-rows-[auto_auto_1fr] justify-items-center gap-4 text-center focus-visible:outline-2 focus-visible:outline-ring md:grid-rows-subgrid md:row-span-3'
+            className='grid grid-rows-[auto_auto_1fr] justify-items-center gap-4 text-center md:grid-rows-subgrid md:row-span-3'
             onFocus={(event) => {
               if (event.currentTarget.matches(':focus-visible')) setFocused(i)
             }}

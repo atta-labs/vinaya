@@ -10,6 +10,7 @@ import {
 import { BRAIN_PARTS, type BrainPart, brainPartHref } from '@/app/(site)/_components/site-pages'
 import { TilesShell } from '@/app/(site)/_components/hero-tiles/TilesShell'
 import { TilesStage } from '@/app/(site)/_components/hero-tiles/TilesStage'
+import { weighsOf } from '@/app/(site)/_components/hero-tiles/tiles-place'
 import type { TileDetail, TilesConfig } from '@/app/(site)/_components/hero-tiles/tiles-scene'
 
 /* each part's own icon, engraved under its name */
@@ -34,6 +35,8 @@ export const PARTS: TilesConfig = {
   enters: true
 }
 
+const weighs = weighsOf(PARTS)
+
 const STORY = `A metal tile with the Brain mark breaks into four tiles, and one fire runs through them in order: ${BRAIN_PARTS.map(
   ({ verb, name, built }) => `${verb}, ${name}${built ? '' : ', planned'}.`
 ).join(' ')}`
@@ -46,7 +49,7 @@ const STORY = `A metal tile with the Brain mark breaks into four tiles, and one 
 export function BrainTilesHero({ shade, head }: { shade: boolean | number; head: ReactNode }) {
   return (
     <TilesShell aria-labelledby='brain-hero-title' shade={shade} head={head}>
-      <TilesStage config={PARTS} label={STORY} />
+      <TilesStage config={PARTS} label={STORY} weighs={weighs} />
     </TilesShell>
   )
 }

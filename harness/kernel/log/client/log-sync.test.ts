@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import type { LogCache, LogSource, SourcePage } from '../sync/contracts'
 import { createMemoryCache } from '../sync/memory-cache'
-import { type LogSyncDeps, LOGS_CACHE_DIR_NAME, runLogSync } from './log-sync.js'
+import {
+  type ConfigProvider,
+  installConfigProvider,
+  type ProvidedConfig,
+  uninstallConfigProvider
+} from '../../config/loader/config-provider.js'
+import { type LogSyncDeps, LOGS_CACHE_DIR_NAME, realLogSyncDeps, runLogSync } from './log-sync.js'
 import type { RejectedDiagnostic, ServerLogSource } from './log-sync-server-source.js'
 
 // `runLogSync` is proved against injected seams, never a real folder or
@@ -254,5 +260,79 @@ describe('runLogSync — the cache directory and rebuild (O3)', () => {
     const { deps, out } = baseDeps()
     await runLogSync({ rebuild: true, json: false }, deps)
     expect(out.join('')).toContain('cannot be recovered')
+  })
+})
+
+describe('runLogSync — the read credential goes only to an address its own config names', () => {
+  const OLDER_URL = 'https://older.example.test/v1/repos/acme/widget/events'
+  const READ_HEADERS = { authorization: 'Bearer ${LOG_SYNC_TEST_READ_TOKEN}' }
+  const realFetch = globalThis.fetch
+  const role = process.env.VINAYA_ROLE
+  let previous: ConfigProvider | null
+  let calls: { url: string; authorization: string | null }[]
+
+  /** An unattended run: `local` is the working tree's `logs`, and the default branch names the older server. */
+  async function syncWith(local: unknown): Promise<{ code: number; err: string }> {
+    installConfigProvider({
+      homeDir: '/tmp/vinaya-log-sync-test-home',
+      loadConfig: () => ({ logs: local }) as ProvidedConfig,
+      loadTrustAnchorConfig: () => ({ logs: { url: OLDER_URL } }) as ProvidedConfig,
+      loadTrustAnchorConfigAsync: async () => ({ logs: { url: OLDER_URL } }) as ProvidedConfig
+    })
+    const err: string[] = []
+    const { deps } = baseDeps()
+    const real = realLogSyncDeps()
+    const code = await runLogSync(
+      { rebuild: false, json: false },
+      {
+        ...real,
+        resolveRepo: deps.resolveRepo,
+        cacheDir: deps.cacheDir,
+        deleteCacheFile: deps.deleteCacheFile,
+        openCache: deps.openCache,
+        stdout: () => {},
+        stderr: (t) => err.push(t)
+      }
+    )
+    return { code, err: err.join('') }
+  }
+
+  beforeEach(() => {
+    previous = uninstallConfigProvider()
+    calls = []
+    process.env.VINAYA_ROLE = 'developer'
+    process.env.LOG_SYNC_TEST_READ_TOKEN = SECRET
+    globalThis.fetch = (async (input: unknown, init?: { headers?: Record<string, string> }) => {
+      calls.push({ url: String(input), authorization: init?.headers?.authorization ?? null })
+      // The events route answers with no lines; the stats and rejected routes answer with an empty object.
+      const body = String(input).includes('/events') ? '' : '{"rejected":[]}'
+      return new Response(body, { status: 200, headers: { 'vinaya-log-next-after': '0' } })
+    }) as unknown as typeof fetch
+  })
+  afterEach(() => {
+    globalThis.fetch = realFetch
+    if (role === undefined) delete process.env.VINAYA_ROLE
+    else process.env.VINAYA_ROLE = role
+    delete process.env.LOG_SYNC_TEST_READ_TOKEN
+    uninstallConfigProvider()
+    if (previous) installConfigProvider(previous)
+  })
+
+  it('asks the default branch’s older server nothing when the working tree names only the collector', async () => {
+    const { code, err } = await syncWith({
+      otlp: { url: 'https://collector.example.test' },
+      readHeaders: READ_HEADERS
+    })
+    expect(calls).toEqual([])
+    expect(code).toBe(2)
+    expect(err).toContain(`no read credential is configured for ${OLDER_URL}`)
+    expect(err).not.toContain(SECRET)
+  })
+
+  it('still reads the older server with the credential when the working tree names both', async () => {
+    await syncWith({ url: OLDER_URL, readHeaders: READ_HEADERS })
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls.every((call) => call.url.startsWith('https://older.example.test/'))).toBe(true)
+    expect(calls[0]?.authorization).toBe(`Bearer ${SECRET}`)
   })
 })

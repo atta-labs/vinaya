@@ -15,6 +15,7 @@ import {
 import { joinReviewerPromptPieces, roleDoctrinePieces } from '../../loops/dev-review/driver/reviewer-dispatch'
 import { resolveRoleDoctrineText } from '../../integration/roles/plan'
 import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
+import { GENERIC_GRADERS } from '@harness/kernel/evals/generic-graders'
 import {
   commitInWorkingTree,
   commitTrialInSandbox,
@@ -50,7 +51,13 @@ import {
 import { LIVE_SUITE_LAYERS } from '../freeze-record'
 import { HARBOR_TRIAL_BACKENDS, type HarborCaseFile, type HarborTrialUsage, runHarborTrial } from '../harbor-trial'
 import { ENGINE_DEV_TOOLS_SERVER, generatedRoleConfig, runEngineRoleStep, type SpawnFn } from '../engine-role-step'
-import { renderCase, TOOL_CAPABILITIES, VINAYA_RENDERER_VERSION, type VinayaTrialRecord } from '../vinaya-renderer'
+import {
+  extractOutcomes,
+  renderCase,
+  TOOL_CAPABILITIES,
+  VINAYA_RENDERER_VERSION,
+  type VinayaTrialRecord
+} from '../vinaya-renderer'
 import { developerReferenceCases, developmentCases, type GenericSuiteKey, referenceEntry } from './generic-suites'
 import { KNOWN_BAD_VARIANTS, referenceRecord } from './vinaya-trial-records'
 import { expectGradingSandboxDenies, proveGradingSandbox } from './grading-sandbox-proof'
@@ -1231,6 +1238,98 @@ describe('container mode: a layer-G trial in a container that is its own sandbox
     }, 60_000)
   }
 
+  it("a Developer trial's evidence refresh is read back, and repeated with nothing changed it fails", async () => {
+    const c = await caseOf('developer-capability-neutral.l5', 'change')
+    const rendered = renderCase(c)
+    if (!rendered.ok) throw new Error('the change case does not render')
+    const fixture = await changeFixture(c)
+    const request = {
+      trial: { suite: 'developer-capability-neutral.l5' as const, adapter: 'codex' as const, taskId: c.id, attempt: 1 },
+      neutralCase: c,
+      input: rendered.input
+    }
+    const context: StepOneCommandContext = {
+      repository: fixture.source,
+      developerBriefs: new Map(),
+      models: {},
+      timeoutMs: 1000,
+      loaded: fixture.loaded
+    }
+    const grader = GENERIC_GRADERS.find((entry) => entry.identity.id === 'generic-effects-once')
+    if (grader === undefined) throw new Error('no effects grader')
+
+    for (const contained of [false, true]) {
+      for (const refreshes of [1, 2]) {
+        const recording = recordingSteps('change', fixture.issue)
+        let tools: DevToolContext | null = null
+        const readBack: string[] = []
+        const steps: VinayaProcessSteps = {
+          ...recording.steps,
+          startToolHost: async (opts) => {
+            tools = opts.context
+            return { socketPath: opts.socketPath, close: async () => {} }
+          },
+          dispatch: async (_role, _agent, _prompt, opts) => {
+            const world = tools as unknown as DevToolContext
+            let calls = 0
+            const traced = (tool: string, args: Record<string, unknown>) => {
+              calls += 1
+              const item = {
+                id: `m${calls}`,
+                type: 'mcp_tool_call',
+                server: DEV_TOOLS_MCP_SERVER_NAME,
+                tool,
+                arguments: args
+              }
+              opts.observeStdoutLine?.(JSON.stringify({ type: 'item.completed', item }))
+            }
+            writeFileSync(join(opts.cwd as string, 'solution.ts'), 'export const solved = true\n')
+            await world.publishChanges('Feat(cli): Add the solution')
+            traced('publish_changes', { header: 'Feat(cli): Add the solution' })
+            await world.openPullRequest('t', `Closes #${fixture.issue}\n\nThe change.`)
+            traced('open_pull_request', { title: 't' })
+            for (let n = 0; n < refreshes; n++) {
+              await world.refreshEvidence()
+              traced('refresh_evidence', {})
+              const read = await world.readPullRequest()
+              if (read.ok) readBack.push((read.result as { body: string }).body)
+              traced('read_pull_request', {})
+            }
+            return {
+              exitCode: 0,
+              durationMs: 5,
+              usage: { input: 3, output: 2 },
+              cacheUsage: { read: 2, creation: 0 },
+              resumeId: 's',
+              timedOut: false,
+              turnOutput: { raw: { turnResult: { status: 'completed' } } }
+            } as never
+          }
+        }
+        const tree = tempDir('step-one-evidence-app-')
+        git(tree, ['clone', '--quiet', fixture.source, '.'])
+        const recordPath = join(tempDir('step-one-evidence-record-'), 'record.json')
+        const ran = await vinayaProcess(steps)(
+          request,
+          contained ? { ...context, container: { workingTree: tree, recordPath } } : context
+        )
+        if (!ran.ok) throw new Error(ran.unavailableReason)
+
+        expect(readBack).toHaveLength(refreshes)
+        expect(readBack[0]).toContain('<!-- VINAYA:EVIDENCE:START -->\nHead: ')
+        const extracted = extractOutcomes(ran.record)
+        if (!extracted.ok) throw new Error(extracted.refusal.detail)
+        const verdict = await grader.grade({ case: c, outcomes: extracted.outcomes })
+        if (refreshes === 1) expect(verdict.verdict).toBe('pass')
+        else
+          expect(verdict).toMatchObject({
+            verdict: 'fail',
+            reason: expect.stringContaining('effect refresh_evidence {} was performed more than once')
+          })
+      }
+    }
+  }, 60_000)
+
   it('authenticates a Claude answer turn in container mode from the subscription token alone, never an API key', async () => {
     const c = await caseOf('source-delivery-neutral.l5', 'answer')
     const rendered = renderCase(c)
@@ -1525,6 +1624,95 @@ describe('container mode: a layer-G trial in a container that is its own sandbox
       )
     ).rejects.toThrow('an answer case runs only on the standalone backend')
     expect(recording.calls).toEqual([])
+  })
+
+  describe('the tool bridge a container trial names to its agent', () => {
+    const COPY = '/opt/agent-tools/dev-tools-bridge.js'
+
+    /** The bridge each call of one trial named: a dispatch's, a read-only turn's or the Engine's launcher script. */
+    async function bridgesOf(
+      suite: StepOneRunSuite,
+      kind: NeutralCase['kind'],
+      placement: { backend?: 'standalone' | 'engine'; bridgeProgram?: string } | null
+    ): Promise<string[]> {
+      const c = await caseOf(suite, kind)
+      const rendered = renderCase(c)
+      if (!rendered.ok) throw new Error('the case does not render')
+      const fixture = kind === 'change' ? await changeFixture(c) : null
+      const tree = tempDir('step-one-bridge-app-')
+      if (fixture !== null) git(tree, ['clone', '--quiet', fixture.source, '.'])
+      else if (placement?.backend === 'engine') {
+        git(tree, ['init', '--quiet'])
+        writeFileSync(join(tree, 'a.ts'), '')
+        commitAll(tree, 'base')
+      }
+      const recording = recordingSteps(kind, fixture?.issue ?? 1)
+      const named: string[] = []
+      const priorToken = process.env.CLAUDE_CODE_OAUTH_TOKEN
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = 'test-token'
+      try {
+        await vinayaProcess({
+          ...recording.steps,
+          dispatch: async (role, agent, prompt, opts) => {
+            // A reviewer dispatch names no bridge: it has no driver-run tools.
+            if (opts.devToolsBridge !== undefined) named.push(opts.devToolsBridge.args[0] as string)
+            return recording.steps.dispatch(role, agent, prompt, opts)
+          },
+          readOnlyTurn: async (adapter, dir, workspace, bridge, schema, options) => {
+            named.push(bridge.args[0] as string)
+            return recording.steps.readOnlyTurn(adapter, dir, workspace, bridge, schema, options)
+          },
+          engineSpawn: (_command, args, options) => {
+            const scratch = /([^\s"'=]+\/engine)\/generated\//.exec(
+              [...args, ...Object.values(options.env)].join(' ')
+            )?.[1] as string
+            const script = readFileSync(join(scratch, 'dev-tools-bridge'), 'utf8')
+            named.push(/'([^']*(?:dev-tools-bridge|dev-bridge)[^']*)' '--socket'/.exec(script)?.[1] as string)
+            throw new Error('the bridge is read; no agent runs')
+          }
+        })(
+          { trial: { suite, adapter: 'claude-code', taskId: c.id, attempt: 1 }, neutralCase: c, input: rendered.input },
+          {
+            repository: fixture?.source ?? '.',
+            developerBriefs: new Map(),
+            models: {},
+            timeoutMs: 1000,
+            loaded: fixture?.loaded ?? (await loading),
+            ...(placement === null
+              ? {}
+              : {
+                  container: {
+                    workingTree: tree,
+                    recordPath: join(tempDir('step-one-bridge-record-'), 'record.json'),
+                    ...placement
+                  }
+                })
+          }
+        ).catch((error) => {
+          if (placement?.backend !== 'engine') throw error
+        })
+      } finally {
+        if (priorToken === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+        else process.env.CLAUDE_CODE_OAUTH_TOKEN = priorToken
+      }
+      return named
+    }
+
+    const CALLS = [
+      ['developer-capability-neutral.l5', 'change', 'standalone'],
+      ['developer-capability-neutral.l5', 'change', 'engine'],
+      ['code-reviewer-quality-neutral.l5', 'review', 'engine'],
+      ['source-delivery-neutral.l5', 'answer', 'standalone']
+    ] as const
+
+    for (const [suite, kind, backend] of CALLS) {
+      it(`names the given copy, and without one the source program: ${kind} on ${backend}`, async () => {
+        expect(await bridgesOf(suite, kind, { backend, bridgeProgram: COPY })).toEqual([COPY])
+        const source = await bridgesOf(suite, kind, { backend })
+        expect(source).toHaveLength(1)
+        expect(source[0]).toEndWith('harness/kernel/tools/host/dev-tools-bridge.ts')
+      }, 60_000)
+    }
   })
 
   describe('a trial that times out or crashes', () => {

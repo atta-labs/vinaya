@@ -1,23 +1,22 @@
 'use client'
 
-import { classifyDocumentationSource } from '@attalabs/harness/issue-documentation'
 import {
   isPullRequestUrl,
   type ReviewerView,
   type RoundView,
   seatTitle,
-  type TaskStateName,
   type TaskView,
-  type TerminalFetch,
-  type TokensView
+  type TerminalFetch
 } from '@vinaya/mission-control'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { createContext, memo, type ReactNode, useContext, useState } from 'react'
 import {
   ACTIVITY_GLYPH_STATE_LABELS,
   ActivityGlyph,
-  Badge,
-  type BadgeTone,
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbLink,
@@ -26,17 +25,34 @@ import {
   BreadcrumbSeparator,
   Button,
   Card,
+  DescriptionItem,
+  DescriptionList,
   Flex,
   Heading,
+  StatePanel,
+  StatusMark,
   TerminalCommand,
   Text
 } from '../components'
-import type { HeadingProps, TypeTone } from '../types'
+import type { HeadingProps } from '../types'
+import {
+  clockText,
+  durationText,
+  elapsedBetween,
+  elapsedSince,
+  percentText,
+  tokenText,
+  UNKNOWN_WORD as UNKNOWN,
+  updateTimeText
+} from '../lib/format'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
-import { seatMark } from './live-list'
-import { PERSON_NEEDED_STATES, updateTimeText } from './task-drawer'
-import { clockText, TaskTerminal, type TerminalTurn } from './task-terminal'
+import { type BoardStatus, ConnectionNotice, seatMark } from './live-list'
+import { useMotion } from './motion'
+import { PERSON_NEEDED_STATES } from './task-drawer'
+import { roundTokens, runningMs, taskTokens, type TokenCount, trackerHref, waitedMs } from './task-facts'
+import { TaskTerminal, type TerminalTurn } from './task-terminal'
+import { useReconnect } from './use-reconnect'
 
 export type TaskPageViewProps = {
   repository: string
@@ -47,24 +63,15 @@ export type TaskPageViewProps = {
   read: TerminalFetch
   /** Where the breadcrumb's "Mission Control" leads: the board the page was opened from. */
   backHref: string
+  /**
+   * Where the source of `task` stands (`boardStatus`), so the page says why a task is missing and when its facts may be
+   * old. Without it the page says neither.
+   */
+  status?: BoardStatus
+  /** Connects again; given only once the page has stopped trying by itself. */
+  onRetry?: () => void
   /** Draw the page as a picture inside another page: its titles are plain text and add no heading to the outline. */
   picture?: boolean
-}
-
-/**
- * One task's page: its head, the wait it is in, its rounds, its terminal and its details, drawn from a task passed in
- * as props. Studio feeds it its live picture and its terminal endpoint; a landing page feeds it the mock engine.
- */
-const UNKNOWN = 'unknown'
-const STATES: Record<TaskStateName, { label: string; tone?: BadgeTone }> = {
-  needs_you: { label: 'Needs you', tone: 'warning' },
-  presumed_dead: { label: 'Presumed dead', tone: 'destructive' },
-  stopped_itself: { label: 'Stopped itself', tone: 'destructive' },
-  needs_a_look: { label: 'Needs a look', tone: 'warning' },
-  running: { label: 'Running', tone: 'primary' },
-  ready_to_merge: { label: 'Ready to merge', tone: 'success' },
-  merged: { label: 'Merged', tone: 'success' },
-  closed: { label: 'Closed' }
 }
 
 /** Whether the page is a picture inside another page, whose titles are plain text. */
@@ -82,33 +89,6 @@ function SectionHeading({ children }: { children: ReactNode }) {
       {children}
     </PageHeading>
   )
-}
-const ROUND_OUTCOMES = { green: 'Green', changes_requested: 'Changes requested', escalated: 'Escalated' }
-const VERDICTS = { approve: 'Approved', changes_requested: 'Changes requested', not_reviewed: 'Not reviewed' }
-
-function elapsed(start: number | null | undefined, end: number | null | undefined): number | null {
-  return start != null && end != null && start > 0 && end >= start && Number.isFinite(end - start) ? end - start : null
-}
-
-function durationText(ms: number | null): string {
-  if (ms === null) return UNKNOWN
-  const seconds = Math.floor(ms / 1000)
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
-}
-
-function trackerHref(address: TaskView['trackerUrl']): string | null {
-  if (!address) return null
-  const source = classifyDocumentationSource(address)
-  if (source.kind !== 'url') return null
-  try {
-    const url = new URL(source.url)
-    return url.username || url.password ? null : source.url
-  } catch {
-    return null
-  }
 }
 
 function Fact({ children }: { children: ReactNode }) {
@@ -139,8 +119,6 @@ function RecordedLink({ href, children }: { href: string | null; children: React
 
 function TaskFactsLine({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
   const latestRound = task.rounds.at(-1)?.n ?? UNKNOWN
-  const runEnded = task.state === 'ready_to_merge' || task.state === 'merged' || task.state === 'closed'
-  const running = elapsed(task.startedAt, task.readyAt ?? (runEnded ? null : now))
   const prHref = isPullRequestUrl(task.prUrl) ? task.prUrl : null
   return (
     <div
@@ -156,7 +134,7 @@ function TaskFactsLine({ repository, task, now }: { repository: string; task: Ta
       <Fact>{task.model ?? 'model unknown'}</Fact>
       <Fact>{task.machine ?? 'machine unknown'}</Fact>
       <Fact>started {updateTimeText(task.startedAt ?? null, task.timeZone)}</Fact>
-      <Fact>running {durationText(running)}</Fact>
+      <Fact>running {durationText(runningMs(task, now))}</Fact>
       <Fact>
         round {latestRound} of {task.roundLimit ?? UNKNOWN}
       </Fact>
@@ -164,36 +142,38 @@ function TaskFactsLine({ repository, task, now }: { repository: string; task: Ta
   )
 }
 
-function WaitingCard({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
-  const amber = task.state === 'needs_you'
+function WaitingNotice({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
+  const picture = useContext(PictureContext)
   return (
-    <Card
+    // its clock runs, so it is a named place, not something spoken again every second
+    <Alert
       role='region'
       aria-label='What to do'
-      variant={amber ? 'warning' : 'destructive'}
-      className='mx-4 mt-5 grid items-center gap-x-6 gap-y-3.5 px-4 py-4 sm:mx-7 sm:grid-cols-[minmax(0,1fr)_auto] sm:px-5 sm:py-4.5'
+      variant={task.state === 'needs_you' ? 'warning' : 'failed'}
+      emphasis='strong'
+      className='mx-4 mt-5 sm:mx-7'
     >
-      <div className='flex flex-col gap-2'>
-        <PageHeading level={2} size='xs' family='mono' tracking='widest' tone={amber ? 'warning' : 'destructive'}>
-          WAITING ON YOU · {durationText(elapsed(task.attentionSince, now))} · SINCE{' '}
-          {updateTimeText(task.attentionSince, task.timeZone)}
-        </PageHeading>
-        <Text size='md' leading='normal' tone='foreground' className='wrap-anywhere'>
-          {task.reason ?? UNKNOWN}
-        </Text>
-      </div>
-      <div className='flex min-w-0 flex-col items-start gap-1.5 sm:items-end'>
-        {task.command && <TerminalCommand size='sm' command={task.command} />}
-        <Text tone='muted' size='xs'>
-          Vinaya Brain only reads. Run it from a checkout of {repository}; this page moves on when the loop picks it up.
-        </Text>
-      </div>
-    </Card>
+      <AlertTitle level={picture ? undefined : 2}>
+        WAITING ON YOU · {durationText(elapsedSince(now, task.attentionSince))} · SINCE{' '}
+        {updateTimeText(task.attentionSince, task.timeZone)}
+      </AlertTitle>
+      <Text size='md' leading='normal' tone='foreground' className='wrap-anywhere'>
+        {task.reason ?? UNKNOWN}
+      </Text>
+      {task.command && (
+        <AlertAction>
+          <TerminalCommand size='sm' command={task.command} />
+        </AlertAction>
+      )}
+      <AlertDescription>
+        Vinaya Brain only reads. Run it from a checkout of {repository}; this page moves on when the loop picks it up.
+      </AlertDescription>
+    </Alert>
   )
 }
 
 function confidenceText(round: RoundView): string {
-  if (round.confidence != null) return `${round.confidence}%`
+  if (round.confidence != null) return percentText(round.confidence / 100)
   return round.n === 1 ? 'not asked in round one' : UNKNOWN
 }
 
@@ -209,30 +189,6 @@ function verdictCounts(reviewer: ReviewerView): string | null {
   return line === '' ? null : line
 }
 
-/** A reviewer's verdict word, coloured by its outcome. */
-function Verdict({ reviewer }: { reviewer: ReviewerView }) {
-  const tone: TypeTone =
-    reviewer.outcome === 'approve' ? 'success' : reviewer.outcome === 'changes_requested' ? 'destructive' : 'muted'
-  return (
-    <Text
-      as='span'
-      size='xs'
-      family='mono'
-      tone={tone}
-      className='whitespace-nowrap text-right'
-      data-verdict={reviewer.outcome}
-    >
-      {VERDICTS[reviewer.outcome]}
-    </Text>
-  )
-}
-
-const OUTCOME_TONE: Record<NonNullable<RoundView['outcome']>, TypeTone> = {
-  green: 'success',
-  changes_requested: 'destructive',
-  escalated: 'warning'
-}
-
 function RoundCard({
   round,
   runStartedAt,
@@ -244,6 +200,7 @@ function RoundCard({
   timeZone: TaskView['timeZone']
   onChoose: (turn: TerminalTurn) => void
 }) {
+  const { paused } = useMotion()
   return (
     <Card variant='flat' className='flex w-75 shrink-0 flex-col overflow-hidden sm:w-90'>
       <div className='flex items-baseline gap-2.5 whitespace-nowrap border-b border-border px-3.5 py-3'>
@@ -254,9 +211,13 @@ function RoundCard({
           started {updateTimeText(round.startedAt, timeZone)} · {durationText(round.wallMs)}
         </Text>
         <span className='flex-1' />
-        <Text as='span' size='xs' tone={round.outcome ? OUTCOME_TONE[round.outcome] : 'muted'}>
-          {round.outcome ? ROUND_OUTCOMES[round.outcome] : UNKNOWN}
-        </Text>
+        {round.outcome ? (
+          <StatusMark kind='round' state={round.outcome} size='sm' className='shrink-0 self-center' />
+        ) : (
+          <Text as='span' size='xs' tone='muted'>
+            {UNKNOWN}
+          </Text>
+        )}
       </div>
       {round.seats.map(({ seat, state, startedAt, endedAt }) => {
         const title = seatTitle(seat)
@@ -282,15 +243,25 @@ function RoundCard({
               }}
             >
               <span className='row-span-3 self-start'>
-                <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} />
+                <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} animated={!paused} />
               </span>
               <Text as='span' size='sm' className='truncate'>
                 {title}
               </Text>
-              {reviewer ? <Verdict reviewer={reviewer} /> : <span />}
+              {reviewer ? (
+                <StatusMark
+                  kind='verdict'
+                  state={reviewer.outcome}
+                  size='sm'
+                  className='font-mono whitespace-nowrap'
+                  data-verdict={reviewer.outcome}
+                />
+              ) : (
+                <span />
+              )}
               <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
                 {clockText(startedAt ?? null, timeZone)} → {clockText(endedAt ?? null, timeZone)} ·{' '}
-                {durationText(elapsed(startedAt, endedAt))}
+                {durationText(elapsedBetween(startedAt, endedAt))}
               </Text>
               <Text
                 as='span'
@@ -319,10 +290,13 @@ const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoo
     <section aria-label='Rounds' className='flex flex-col gap-3'>
       <div className='flex flex-wrap items-baseline gap-3.5'>
         <SectionHeading>Rounds</SectionHeading>
-        <Text as='span' size='xs' tone='muted'>
-          Click an agent: the terminal jumps to its turn.
-        </Text>
+        {task.rounds.length > 0 ? (
+          <Text as='span' size='xs' tone='muted'>
+            Click an agent: the terminal jumps to its turn.
+          </Text>
+        ) : null}
       </div>
+      {task.rounds.length === 0 ? <StatePanel size='line' state='empty' title='No rounds recorded.' /> : null}
       {/* One row of rounds that scrolls sideways, as the board's round columns do, however many rounds the run reaches. */}
       <div className='flex gap-3 overflow-x-auto pb-2'>
         {task.rounds.map((round) => (
@@ -356,17 +330,16 @@ const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoo
 
 type Detail = [label: string, value: string]
 
-function DetailRows({ rows }: { rows: Detail[] }) {
-  return rows.map(([label, value]) => (
-    <div key={label} className='flex flex-wrap items-baseline justify-between gap-2'>
-      <Text as='span' size='sm'>
-        {label}
-      </Text>
-      <Text as='span' size='sm' family='mono' className='wrap-anywhere'>
-        {value}
-      </Text>
-    </div>
-  ))
+function Details({ rows, className }: { rows: Detail[]; className?: string }) {
+  return (
+    <DescriptionList className={className}>
+      {rows.map(([label, value]) => (
+        <DescriptionItem key={label} term={label}>
+          {value}
+        </DescriptionItem>
+      ))}
+    </DescriptionList>
+  )
 }
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
@@ -385,65 +358,23 @@ function timeByRole(task: TaskView, now: number): Detail[] {
   for (const round of task.rounds) {
     for (const { seat, state, startedAt, endedAt } of round.seats) {
       if (state === 'not_started') continue
-      const ms = elapsed(startedAt, endedAt)
+      const ms = elapsedBetween(startedAt, endedAt)
       if (ms === null) incomplete.add(seat)
       byRole.set(seat, (byRole.get(seat) ?? 0) + (ms ?? 0))
     }
   }
-  const { state, attentionSince, waitedMs } = task
-  const hasOpenWait = state !== 'running' && state !== 'merged' && state !== 'closed'
-  const openWait = hasOpenWait ? elapsed(attentionSince, now) : 0
   const rows = Array.from(
     byRole,
     ([seat, ms]): Detail => [seatTitle(seat), durationText(incomplete.has(seat) ? null : ms)]
   )
-  rows.push(['Waiting on you', durationText(waitedMs == null || openWait === null ? null : waitedMs + openWait)])
+  rows.push(['Waiting on you', durationText(waitedMs(task, now))])
   return rows
 }
 
-type TokenCount = { known: number | null; partial: boolean }
-const tokenNumber = new Intl.NumberFormat('en-US')
+const tokenWords = ({ known, partial }: TokenCount) => tokenText(known, { partial: partial ? ' + unknown' : '' })
 
-function tokenCount(usage: TokensView[string] | undefined): TokenCount {
-  const { input, output, unknownTurns } = usage ?? { input: null, output: null, unknownTurns: 0 }
-  return {
-    known: input == null && output == null ? null : (input ?? 0) + (output ?? 0),
-    partial: input == null || output == null || unknownTurns > 0
-  }
-}
-
-function tokenText({ known, partial }: TokenCount): string {
-  if (known === null) return UNKNOWN
-  return tokenNumber.format(known) + (partial ? ' + unknown' : '')
-}
-
-function taskTokenCount(tokens: TokensView, rounds: RoundView[]): TokenCount {
-  const missingCompletedSeat = rounds.some(({ seats }) =>
-    seats.some(
-      ({ seat, state, endedAt }) =>
-        (endedAt != null || state === 'done' || state === 'changes_requested') && !Object.hasOwn(tokens, seat)
-    )
-  )
-  const total: TokenCount = { known: null, partial: missingCompletedSeat }
-  for (const usage of Object.values(tokens)) {
-    const count = tokenCount(usage)
-    total.partial ||= count.partial
-    if (count.known !== null) total.known = (total.known ?? 0) + count.known
-  }
-  return total
-}
-
-function Tokens({ rounds, tokens }: { rounds: RoundView[]; tokens: TokensView }) {
-  const counts = rounds.map((round) => {
-    const usage = new Map(Object.entries(round.tokens ?? {}))
-    const roles = new Set(usage.keys())
-    for (const { seat, state } of round.seats) {
-      if (state !== 'not_started') roles.add(seat)
-    }
-    return { n: round.n, rows: Array.from(roles, (role) => ({ role, count: tokenCount(usage.get(role)) })) }
-  })
-  const total = taskTokenCount(tokens, rounds)
-  total.partial ||= counts.some(({ rows }) => rows.length === 0 || rows.some(({ count }) => count.partial))
+function Tokens({ task }: { task: TaskView }) {
+  const counts = task.rounds.map((round) => ({ n: round.n, rows: roundTokens(round) }))
   return (
     <Panel title='Tokens'>
       {counts.map(({ n, rows }) => (
@@ -452,33 +383,33 @@ function Tokens({ rounds, tokens }: { rounds: RoundView[]; tokens: TokensView })
             Round {n}
           </PageHeading>
           {rows.length ? (
-            <DetailRows rows={rows.map(({ role, count }) => [seatTitle(role), tokenText(count)])} />
+            <Details className='gap-1' rows={rows.map(({ role, count }) => [seatTitle(role), tokenWords(count)])} />
           ) : (
             <Fact>{UNKNOWN}</Fact>
           )}
         </Flex>
       ))}
-      <DetailRows rows={[['Total', tokenText(total)]]} />
+      <Details rows={[['Total', tokenWords(taskTokens(task))]]} />
     </Panel>
   )
 }
 
-function Details({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
+function SidePanels({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
   return (
     <Flex role='complementary' aria-label='Task details' direction='column' gap={5} className='min-w-0'>
       <Panel title='Where the time went'>
-        <DetailRows rows={timeByRole(task, now)} />
+        <Details rows={timeByRole(task, now)} />
       </Panel>
-      <Tokens rounds={task.rounds} tokens={task.tokens} />
+      <Tokens task={task} />
       <Panel title='Stated confidence'>
         {task.rounds.length ? (
-          <DetailRows rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
+          <Details rows={task.rounds.map((round) => [`Round ${round.n}`, confidenceText(round)])} />
         ) : (
           <Fact>{UNKNOWN}</Fact>
         )}
       </Panel>
       <Panel title='Facts'>
-        <DetailRows
+        <Details
           rows={[
             ['Repository', repository],
             ['Machine', task.machine ?? UNKNOWN],
@@ -495,6 +426,10 @@ function Details({ repository, task, now }: { repository: string; task: TaskView
   )
 }
 
+/**
+ * One task's page: its head, the wait it is in, its rounds, its terminal and its details, drawn from a task passed in
+ * as props. Studio feeds it its live picture and its terminal endpoint; a landing page feeds it the mock engine.
+ */
 export function TaskPageView(props: TaskPageViewProps) {
   return (
     <PictureContext.Provider value={props.picture ?? false}>
@@ -503,9 +438,66 @@ export function TaskPageView(props: TaskPageViewProps) {
   )
 }
 
-function TaskPageBody({ repository, taskNumber, task, now, read, backHref, picture }: TaskPageViewProps) {
+/** Why the page has no task to show: still being read, the connection down, or no such task on the board. */
+function MissingTask({ status, onRetry }: { status: BoardStatus; onRetry?: () => void }) {
+  const reconnect = useReconnect(status, onRetry)
+  const level = useContext(PictureContext) ? undefined : 2
+  switch (status.kind) {
+    case 'connecting':
+    case 'catching-up':
+      return (
+        <StatePanel state='loading' title='Reading this task' retrying={reconnect.retrying} retryLabel='Reconnect'>
+          {status.detail}
+        </StatePanel>
+      )
+    case 'disconnected':
+      return (
+        <StatePanel
+          state='disconnected'
+          level={level}
+          title='Disconnected; this task was not received'
+          {...reconnect}
+          retryLabel='Reconnect'
+        >
+          Whether it is running is not known until Vinaya Brain connects again.
+        </StatePanel>
+      )
+    case 'credential-failure':
+      return (
+        <StatePanel state='failed' level={level} title='This task could not be read'>
+          {status.detail}
+        </StatePanel>
+      )
+    case 'source-limited':
+      return (
+        <StatePanel state='partial' level={level} title='This task is not in what was read'>
+          The Log source cannot vouch for everything, so the task may exist all the same.
+        </StatePanel>
+      )
+    case 'live':
+    case 'empty':
+      return (
+        <StatePanel state='not-found' level={level} title='This task is not on the board'>
+          Its run has recorded no event yet, or it was merged or closed more than an hour ago: a finished task leaves
+          the board after one hour.
+        </StatePanel>
+      )
+  }
+}
+
+function TaskPageBody({
+  repository,
+  taskNumber,
+  task,
+  now,
+  read,
+  backHref,
+  status,
+  onRetry,
+  picture
+}: TaskPageViewProps) {
   const [scrollToTurn, setScrollToTurn] = useState<TerminalTurn>()
-  const state = task && STATES[task.state]
+  const { paused } = useMotion()
   return (
     <div className='flex flex-col'>
       <div className='flex flex-col gap-2.5 border-b border-border px-4 pt-5.5 pb-5 sm:px-7'>
@@ -533,16 +525,17 @@ function TaskPageBody({ repository, taskNumber, task, now, read, backHref, pictu
           <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
             {task?.title ?? `Task ${taskNumber}`}
           </PageHeading>
-          {state && (
-            <Badge variant='status' size='sm' tone={state.tone} data-task-state-badge>
-              {state.label}
-            </Badge>
-          )}
+          {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
         </div>
         {task && <TaskFactsLine repository={repository} task={task} now={now} />}
       </div>
+      {/* With the task held, its facts stay and a line says how old they may be; without it, the page says why. */}
+      {status && task ? (
+        <ConnectionNotice status={status} onRetry={onRetry} className='border-b border-border px-4 py-3.5 sm:px-7' />
+      ) : null}
+      {status && !task ? <MissingTask status={status} onRetry={onRetry} /> : null}
       {task && PERSON_NEEDED_STATES.includes(task.state) && (
-        <WaitingCard repository={repository} task={task} now={now} />
+        <WaitingNotice repository={repository} task={task} now={now} />
       )}
       <div
         className={cn('grid items-start gap-7 px-4 pt-6 pb-7 sm:px-7', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}
@@ -562,7 +555,7 @@ function TaskPageBody({ repository, taskNumber, task, now, read, backHref, pictu
             />
           </section>
         </div>
-        {task && <Details repository={repository} task={task} now={now} />}
+        {task && <SidePanels repository={repository} task={task} now={now} />}
       </div>
     </div>
   )

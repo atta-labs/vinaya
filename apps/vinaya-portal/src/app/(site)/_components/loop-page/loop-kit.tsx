@@ -43,8 +43,8 @@ export function Slot({ className, children }: { className: string; children?: Re
 export type Mood = 'muted' | 'accent' | 'warning' | 'success' | 'destructive'
 export const MOOD_TEXT: Record<Mood, string> = {
   muted: 'text-muted-foreground',
-  accent: 'text-ring',
-  warning: 'text-warning',
+  accent: 'text-ring-ink',
+  warning: 'text-warning-ink',
   success: 'text-success',
   destructive: 'text-destructive'
 }

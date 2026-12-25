@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
+  BATCH_EXIT,
   type BatchControllerDeps,
   createBatchController,
   createBatchStartHandler,
@@ -21,6 +22,7 @@ import {
 } from './batch-record'
 import { startBatch } from './batch-start'
 import { processStartedAfterRecord, readProcessStart } from './process-start'
+import { writePauseState } from '../driver/pause-resume.js'
 import { readDriverLock } from './task-status'
 import { readRunOnThisHost } from './batch-controller'
 import { releaseEngineReservation } from '@harness/workflow/bin/run-lifecycle.js'
@@ -1052,3 +1054,36 @@ for (const agent of ['claude', 'codex'] as const) {
     }
   })
 }
+
+describe('a paused run that no process holds', () => {
+  test('a paused run with no live process ends the batch with exit code 3', async () => {
+    const batch = makeBatch()
+    const w = world(batch)
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const write = (file: string, value: unknown) => {
+      const path = runPath(runtimeDir, 101, { area: 'task', file })
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, JSON.stringify(value))
+    }
+    write('driver.pid.json', { pid: 999_999, startedAt: '2026-12-22T00:00:00.000Z' })
+    writePauseState(runtimeDir, {
+      task: 101,
+      round: 1,
+      head: 'a'.repeat(40),
+      branch: `task/${tranche}/1`,
+      prNumber: null,
+      reason: 'escalation',
+      pausedAt: '2026-12-22T01:00:00.000Z'
+    })
+    const stop = new AbortController()
+    const { controller, lines } = w.process({
+      ...realReaders,
+      readRun: (task) => readRunOnThisHost(task, batch, runtimeDir),
+      // A batch that did not end by itself fails here in place of looping.
+      sleep: async () => stop.abort()
+    })
+    expect(await controller.run(stop.signal)).toBe(BATCH_EXIT.paused)
+    expect(lines.some((line) => line.includes('waits for the answer'))).toBe(false)
+    expect(w.launches).toEqual([])
+  })
+})

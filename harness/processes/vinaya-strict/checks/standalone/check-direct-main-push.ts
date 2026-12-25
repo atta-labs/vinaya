@@ -55,11 +55,9 @@ function fetchAssociatedMergedPrs(sha: string, owner: string, repo: string): num
   return prs.filter((pr) => pr.merged_at !== null).map((pr) => pr.number)
 }
 
-function listLabelNames(repoFlag: string): string[] {
-  const existing: Array<{ name: string }> = JSON.parse(
-    sh(['gh', 'label', 'list', '-R', repoFlag, '--json', 'name', '--limit', '200'])
-  )
-  return existing.map((l) => l.name)
+/** `sh` drops the error output, and the label read needs it to tell a missing label from a failure. */
+function readDirectPushLabel(args: string[]): string {
+  return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 }
 
 function createLabel(repoFlag: string, name: string, description: string, color: string): void {
@@ -67,7 +65,10 @@ function createLabel(repoFlag: string, name: string, description: string, color:
 }
 
 function ensureLabelExists(owner: string, repo: string): void {
-  ensureLabelExistsShared(`${owner}/${repo}`, LABEL, LABEL_DESCRIPTION, { listLabelNames, createLabel })
+  ensureLabelExistsShared(`${owner}/${repo}`, LABEL, LABEL_DESCRIPTION, {
+    gh: readDirectPushLabel,
+    createLabel
+  })
 }
 
 function incidentAlreadyOpen(sha: string, owner: string, repo: string): boolean {

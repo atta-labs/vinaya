@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import type { BoardStatus } from '@vinaya/ui'
 import type { RoundView, TaskView, TerminalLineView } from '@/lib/mission-control/protocol'
 import { mockNextNavigation, TestSearchParams } from '@/testing/next-navigation'
 import type { TerminalFetch } from './task-terminal'
@@ -170,7 +171,7 @@ test('shows the facts, waiting card and rounds in the zone the server served', a
   const facts = root.querySelector('[aria-label="Task facts"]')
   expect(facts?.textContent).toContain('started 17:00:00 Asia/Bangkok')
   expect(root.textContent).toContain('SINCE 17:10:00 Asia/Bangkok')
-  expect(root.textContent).toContain('started 17:00:00 Asia/Bangkok · 4m 0s')
+  expect(root.textContent).toContain('started 17:00:00 Asia/Bangkok · 4m 00s')
   expect(root.textContent).not.toContain('UTC')
 })
 
@@ -193,15 +194,51 @@ test('shows the breadcrumb, recorded links, task state, facts and waiting instru
     'codex',
     'studio-dev',
     'started 10:00:00 UTC',
-    'running 12m 0s',
+    'running 12m 00s',
     'round 2 of 3'
   ])
-  expect(root.textContent).toContain('WAITING ON YOU · 2m 0s · SINCE 10:10:00 UTC')
+  expect(root.textContent).toContain('WAITING ON YOU · 2m 00s · SINCE 10:10:00 UTC')
+  expect(root.querySelector('[aria-label="What to do"]')?.getAttribute('data-emphasis')).toBe('strong')
   expect(root.textContent).toContain('A ruling is due')
   expect(root.textContent).toContain('vinaya task resume')
   expect(root.textContent).toContain(
     `Vinaya Brain only reads. Run it from a checkout of ${REPOSITORY}; this page moves on when the loop picks it up.`
   )
+})
+
+test('says why it has no task to show, and says the connection dropped while it holds one', async () => {
+  const container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+  const show = (kind: BoardStatus['kind'], task?: TaskView) =>
+    act(async () =>
+      root.render(
+        <TaskPageView
+          repository={REPOSITORY}
+          taskNumber={17}
+          task={task}
+          now={NOW}
+          read={read}
+          status={{ kind, label: 'Disconnected', detail: 'The picture below may be out of date.' }}
+        />
+      )
+    )
+  const panel = () => container.querySelector('[data-slot="state-panel"]')
+  for (const [kind, state, words] of [
+    ['connecting', 'loading', 'Reading this task'],
+    ['disconnected', 'disconnected', 'this task was not received'],
+    ['credential-failure', 'failed', 'This task could not be read'],
+    ['source-limited', 'partial', 'This task is not in what was read'],
+    ['live', 'not-found', 'This task is not on the board']
+  ] as const) {
+    await show(kind)
+    expect(panel()?.getAttribute('data-state')).toBe(state)
+    expect(panel()?.textContent).toContain(words)
+  }
+  await show('disconnected', waitingTask)
+  expect(container.querySelector('[aria-label="Connection"]')?.textContent).toContain('may be out of date')
+  expect(container.querySelector('[aria-label="Task facts"]')).not.toBeNull()
+  await show('live', waitingTask)
+  expect(container.querySelector('[aria-label="Connection"]')).toBeNull()
 })
 
 test('preserves the header repository choice in the Mission Control breadcrumb', async () => {
@@ -225,8 +262,8 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   const root = await render()
   const rounds = root.querySelector('[aria-label="Rounds"]')
   expect(rounds?.querySelector('[aria-label="Code review: changes requested"]')).not.toBeNull()
-  expect(rounds?.textContent).toContain('started 10:00:00 UTC · 4m 0s')
-  expect(rounds?.textContent).toContain('10:05:00 → 10:08:00 · 3m 0sconfidence 91%')
+  expect(rounds?.textContent).toContain('started 10:00:00 UTC · 4m 00s')
+  expect(rounds?.textContent).toContain('10:05:00 → 10:08:00 · 3m 00sconfidence 91%')
   expect(rounds?.textContent).toContain('Code reviewChanges requested')
   expect(rounds?.querySelector('[data-seat-row="code-reviewer"] [data-verdict-counts]')?.textContent).toBe(
     'Blocking: 1 · Findings: 1 high · 1 low'
@@ -235,7 +272,7 @@ test('shows turns, the recorded verdict and separate finding counts, and the tas
   expect(rounds?.textContent).not.toContain('Blocking: 0')
   expect(rounds?.textContent).toContain('Round 3Not started yet')
   const details = root.querySelector('[role="complementary"]')
-  expect(details?.textContent).toContain('Developer4m 0sCode review3m 0sSecurity reviewunknownWaiting on you5m 0s')
+  expect(details?.textContent).toContain('Developer4m 00sCode review3m 00sSecurity reviewunknownWaiting on you5m 00s')
   expect(details?.textContent).toContain(
     'TokensRound 1Developer1,200Code reviewunknownRound 2Developer150Security reviewunknown'
   )

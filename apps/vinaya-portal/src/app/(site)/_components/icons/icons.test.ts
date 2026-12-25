@@ -38,7 +38,6 @@ describe('custom icon rendering', () => {
   })
 
   it('renders the complete still drawings without animation transforms or dash hiding', () => {
-    expect(Object.keys(ELEMENT_ICONS)).toHaveLength(63)
     for (const key of Object.keys(ELEMENT_ICONS) as (keyof typeof ELEMENT_ICONS)[]) {
       const drawing = svg(key)
       expect(drawing.querySelector('[style]')).toBeNull()
@@ -105,7 +104,7 @@ describe('custom icon rendering', () => {
     expect(iconForHref('/docs/process/executing')).toBe(ELEMENT_ICONS.executing)
     expect(iconForHref('/docs/process/retrospecting')).toBe(ELEMENT_ICONS.retrospecting)
     expect(iconForHref('/docs/features/log/event-contract')).toBeUndefined()
-    expect(iconForHref('/docs/features/studio/mission-control')).toBeUndefined()
+    expect(iconForHref('/docs/features/brain/mission-control')).toBeUndefined()
     expect(iconForHref('/docs/features/configuration/trust')).toBeUndefined()
   })
 

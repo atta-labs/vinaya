@@ -1,8 +1,8 @@
 'use client'
 
-import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 import { CONTAINER_MATERIAL, CONTAINER_TONE, NextLink, textureClass } from '@vinaya/ui'
-import { mountBackdrop } from './tiles-backdrop'
+import { mountBackdrop, type Weighs } from './tiles-backdrop'
 import { HEXAGON_CLIPS_LINKS, hexagonPath, TALL } from '../hero-spec/hexagon'
 import { COLORS, CORNER, METAL, OWN } from '../hero-spec/metal'
 import { SHAPE } from './tiles-tokens'
@@ -120,6 +120,12 @@ const SHOWN_ON = {
    (tiles-backdrop.js). It is only laid over the page, so it moves nothing. */
 const BACKDROP =
   'absolute inset-x-0 opacity-0 transition-opacity duration-1600 ease-out motion-reduce:transition-none data-drawn:opacity-100'
+/** Plays a stage's scene on its canvas, as tiles-scene.js `mountTiles` does. */
+export type MountStage = (
+  options: Parameters<typeof mountTiles>[0]
+) => Pick<ReturnType<typeof mountTiles>, 'point' | 'focus' | 'dispose'>
+const loadTiles = (): Promise<MountStage> => import('./tiles-scene').then(({ mountTiles }) => mountTiles)
+
 type Stills = Record<keyof typeof SHOWN_ON, { src: string }>
 const STILLS: Record<OpeningMark, Stills> = {
   harness: { dark: harnessDark, light: harnessLight, darkSmall: harnessDarkSmall, lightSmall: harnessLightSmall },
@@ -133,7 +139,7 @@ const STILLS: Record<OpeningMark, Stills> = {
    page reached without a render of its own shows the files. */
 const FILES = 'src/app/(site)/_components/hero-tiles'
 const written = new Map<string, string>()
-function writtenStill(mark: OpeningMark, kind: keyof typeof SHOWN_ON): string | undefined {
+export function writtenStill(mark: string, kind: keyof typeof SHOWN_ON): string | undefined {
   if (typeof window !== 'undefined') return undefined
   const name = `${mark}-${kind.replace('Small', '-small')}`
   if (!written.has(name)) {
@@ -155,32 +161,48 @@ function writtenStill(mark: OpeningMark, kind: keyof typeof SHOWN_ON): string | 
  * once its word and all that is cut into it are there, and cold, and lights while that is pointed at or focused. The stage's
  * own box says how far it is: `data-settled`, the tiles stand in their places, and `data-ready`, how many are finished. The
  * config is read once, on mount.
+ *
+ * Another hero whose tiles are drawn by a scene of its own stands on the same stage (hero-factory/FactoryStage.tsx): it says
+ * which `scene`, the `room` it takes, the `canvas` over that room, and its own `still` picture.
  */
 export function TilesStage({
   config,
   label,
-  backdrop = true
+  weighs,
+  scene: loadScene = loadTiles,
+  room = ROOM,
+  canvas: over = CANVAS,
+  still
 }: {
   config: TilesConfig
   /** What the tiles tell, in words. */
   label: string
-  /** The fabric and the particles behind the tiles (tiles-backdrop.js). */
-  backdrop?: boolean
+  /** What hangs over the fabric, which lies far below the tiles (tiles-below.js) and needs room under them. */
+  weighs: Weighs
+  /** Fetches the scene; read once, on mount. */
+  scene?: () => Promise<MountStage>
+  /** The classes of the stage's own box, and of the canvas over it and the links' box, which is the same. */
+  room?: string
+  canvas?: string
+  /** What stands there until the scene does, in place of the opening's own still. */
+  still?: ReactNode
 }) {
   const stage = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   /* lights the tile a resting pointer is on */
   const look = useRef<() => void>(() => {})
+  /* what moves the fabric with the opening, and with the tile that is pointed at or focused */
+  const fabric = useRef<Moves>(STANDS_STILL)
   const [rects, setRects] = useState<TileRect[]>([])
   const [settled, setSettled] = useState(false)
   const [ready, setReady] = useState<boolean[]>(() => config.tiles.map(() => false))
 
   useEffect(() => {
     let cancelled = false
-    let scene: ReturnType<typeof mountTiles> | undefined
-    import('./tiles-scene').then(({ mountTiles }) => {
+    let scene: ReturnType<MountStage> | undefined
+    loadScene().then((mount) => {
       if (cancelled || !canvas.current || !stage.current) return
-      scene = mountTiles({
+      scene = mount({
         canvas: canvas.current,
         host: stage.current,
         config,
@@ -195,7 +217,8 @@ export function TilesStage({
         },
         onPlaced: setRects,
         onSettled: () => setSettled(true),
-        onReady: setReady
+        onReady: setReady,
+        onMoment: (T) => fabric.current.moveTo(T)
       })
     })
     /* A tile whose link is pointed at, or focused from the keyboard, takes light (`point`). A finger lights nothing: it
@@ -205,9 +228,13 @@ export function TilesStage({
     const box = stage.current
     let pointed: Element | null = null
     let focused: Element | null = null
+    let leant: Element | null = null
     const light = (pointer?: { x: number; y: number }) => {
       const link = pointed ?? focused
-      scene?.point(link?.getBoundingClientRect() ?? null, pointed || !link ? pointer : undefined)
+      const at = link?.getBoundingClientRect() ?? null
+      scene?.point(at, pointed || !link ? pointer : undefined)
+      if (link !== leant) fabric.current.lean(at)
+      leant = link
     }
     const linkOf = (event: Event) => (event.target instanceof Element ? event.target.closest('a, button') : null)
     /* where the pointer last was, anywhere on the page: a tile that is finished under a resting one is lit too */
@@ -279,14 +306,15 @@ export function TilesStage({
   const stills = opening ? STILLS[opening.mark] : undefined
   return (
     <div className='pointer-events-none relative @container'>
-      {backdrop && <Backdrop stage={stage} />}
+      <Backdrop stage={stage} weighs={weighs} moves={fabric} />
       <div
         ref={stage}
         data-settled={settled ? '' : undefined}
         data-ready={ready.filter(Boolean).length}
-        className={`${ROOM} ${COMES_IN}`}
+        className={`${room} ${COMES_IN}`}
       >
-        <div role='img' aria-label={label} className={CANVAS}>
+        <div role='img' aria-label={label} className={over}>
+          {still}
           {stills && (
             <span aria-hidden style={FACE} className={STILL}>
               <span className='absolute inset-0 bg-muted not-dark:hidden' />
@@ -315,7 +343,7 @@ export function TilesStage({
           <canvas ref={canvas} aria-hidden className='absolute inset-0 block size-full' />
         </div>
         {rects.length > 0 && (
-          <div className={`${CANVAS} ${OVER}`}>
+          <div className={`${over} ${OVER}`}>
             {config.tiles.map(({ link }, i) => {
               const place = rects[i]
               if (!link || !place || !ready[i]) return null
@@ -325,7 +353,7 @@ export function TilesStage({
                   href={link.href}
                   variant='unstyled'
                   aria-label={link.name}
-                  className='pointer-events-auto absolute rounded-md focus-visible:outline-2 focus-visible:outline-ring'
+                  className='pointer-events-auto absolute rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
                   style={{ left: place.x, top: place.y, width: place.width, height: place.height }}
                 />
               )
@@ -337,8 +365,20 @@ export function TilesStage({
   )
 }
 
-/** The fabric, drawn once, and the particles over it, which come in together as soon as they are drawn. */
-function Backdrop({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
+type Moves = Pick<ReturnType<typeof mountBackdrop>, 'moveTo' | 'lean'>
+const STANDS_STILL: Moves = { moveTo: () => {}, lean: () => {} }
+
+/** The fabric and the particles over it (tiles-backdrop.js), which come in together as soon as they are drawn. */
+function Backdrop({
+  stage,
+  weighs,
+  moves
+}: {
+  stage: RefObject<HTMLDivElement | null>
+  weighs: Weighs
+  /** given what moves the fabric */
+  moves: RefObject<Moves>
+}) {
   const layer = useRef<HTMLDivElement>(null)
   const fabric = useRef<HTMLCanvasElement>(null)
   const dots = useRef<HTMLCanvasElement>(null)
@@ -349,11 +389,13 @@ function Backdrop({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
       fabric: fabric.current,
       dots: dots.current,
       stage: stage.current,
-      still: freezeFromAddress() !== null || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      still: freezeFromAddress() !== null || window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      weighs
     })
+    moves.current = drawn
     layer.current.setAttribute('data-drawn', '')
     return drawn.dispose
-  }, [stage])
+  }, [stage, weighs, moves])
   return (
     <div ref={layer} aria-hidden data-backdrop className={BACKDROP}>
       <canvas ref={fabric} className='absolute inset-0 block size-full' />

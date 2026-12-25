@@ -1,0 +1,240 @@
+/**
+ * What a command that starts a Planner for the Principal shares: the Planner's tool server and the client that calls
+ * its real operations, the Planner dispatch without the approval and publish tools, and the approving run's own
+ * guards, approval and publication. `vinaya vibe ship` and `vinaya build` are its two callers.
+ */
+
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { ghApiGet } from '@harness/kernel/adapters/code-host/github/gh.js'
+import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label.js'
+import { cliEntryFor, programFile } from '@harness/workflow/tools/programs.js'
+import type { dispatchRole, PlannerSeatRegistration } from '../dispatch/dispatch.js'
+
+/** The planner tools the dispatched Planner never holds: only the command's second invocation approves and publishes. */
+export const WITHHELD_PLANNER_TOOLS = ['plan_approve', 'plan_publish'] as const
+
+/** One answer of the Planner's tool server: the tool's result, or the refusal's message and every finding it carries. */
+export type PlannerCall =
+  | { ok: true; result: Record<string, unknown> }
+  | { ok: false; message: string; findings?: readonly string[] }
+
+/** A connection to the Planner's tool server, over which the command calls the real planner operations. */
+export type PlannerSeatClient = {
+  call: (tool: string, args: Record<string, unknown>) => Promise<PlannerCall>
+  close: () => void
+}
+
+export class Refusal extends Error {}
+export const refuse = (message: string): never => {
+  throw new Refusal(message)
+}
+
+export function git(cwd: string, args: readonly string[]): string {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim()
+}
+
+export function tryGit(cwd: string, args: readonly string[]): string | null {
+  try {
+    return git(cwd, args)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The Planner's tool server program and its seat argument. It runs with `bun`:
+ * the plan review it serves keeps its checkpoints in Bun's SQLite, which is
+ * also why this module never imports the planner operations itself.
+ */
+export function plannerSeatServer(): { command: string; args: string[] } {
+  return { command: 'bun', args: [programFile('task-tools-serve'), '--seat', 'planner'] }
+}
+
+/** The messages of the findings a refusal's `detail` lists as JSON, or none when it lists none. */
+function refusalFindings(detail: unknown): string[] {
+  try {
+    const listed = JSON.parse(String(detail)) as { message?: unknown }[]
+    return Array.isArray(listed) ? listed.map((f) => String(f?.message ?? '')).filter((m) => m !== '') : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Starts the Planner's tool server in `cwd`, under `env` and named `client`, and speaks its line-delimited JSON-RPC
+ * over standard input and output.
+ */
+export function startPlannerSeat(cwd: string, client: string, env: NodeJS.ProcessEnv = process.env): PlannerSeatClient {
+  const server = plannerSeatServer()
+  const child = spawn(server.command, server.args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] })
+  const pending = new Map<number, (message: Record<string, unknown>) => void>()
+  let stderr = ''
+  let ended: string | null = null
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk: string) => {
+    stderr = (stderr + chunk).slice(-4000)
+  })
+  const fail = (why: string) => {
+    ended = why
+    for (const resolve of pending.values()) resolve({ error: { message: why } })
+    pending.clear()
+  }
+  child.on('error', (error) => fail(`the Planner's tool server could not start: ${error.message}`))
+  child.on('exit', (code) => fail(`the Planner's tool server exited (${code}): ${stderr.trim()}`))
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    let message: Record<string, unknown>
+    try {
+      message = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      return
+    }
+    const resolve = typeof message.id === 'number' ? pending.get(message.id) : undefined
+    if (resolve) {
+      pending.delete(message.id as number)
+      resolve(message)
+    }
+  })
+  let nextId = 1
+  const request = (method: string, params: unknown): Promise<Record<string, unknown>> =>
+    new Promise((resolve) => {
+      if (ended !== null) return resolve({ error: { message: ended } })
+      const id = nextId++
+      pending.set(id, resolve)
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+    })
+  const ready = request('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: client, version: '1' }
+  }).then(() => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`))
+  return {
+    call: async (tool, args) => {
+      await ready
+      const answer = await request('tools/call', { name: tool, arguments: args })
+      const error = answer.error as { message?: string } | undefined
+      if (error) return { ok: false, message: error.message ?? 'the call failed' }
+      const result = answer.result as { isError?: boolean; structuredContent?: Record<string, unknown> } | undefined
+      const content = result?.structuredContent ?? {}
+      if (result?.isError) {
+        const refusal = content.error as { message?: string; detail?: unknown } | undefined
+        return {
+          ok: false,
+          message: refusal?.message ?? JSON.stringify(content),
+          findings: refusalFindings(refusal?.detail)
+        }
+      }
+      return { ok: true, result: content }
+    },
+    close: () => {
+      child.stdin.end()
+      child.kill()
+    }
+  }
+}
+
+/** Calls one planner tool and refuses with `what` and the tool's own refusal, every finding of it, when it refuses. */
+export async function callPlanner(
+  seat: PlannerSeatClient,
+  tool: string,
+  args: Record<string, unknown>,
+  what: string
+): Promise<Record<string, unknown>> {
+  const answer = await seat.call(tool, args)
+  if (answer.ok) return answer.result
+  const findings = answer.findings ?? []
+  return refuse(
+    findings.length > 1 ? `${what}:\n${findings.map((f) => `- ${f}`).join('\n')}` : `${what}: ${answer.message}`
+  )
+}
+
+/** The Planner's tool server as a dispatched Planner gets it: without the approval and publish tools. */
+export const dispatchedPlannerSeat = (): PlannerSeatRegistration => ({
+  ...plannerSeatServer(),
+  withheldTools: WITHHELD_PLANNER_TOOLS
+})
+
+/** The command line that prints the Planner's doctrine, for a dispatched Planner's prompt. */
+export const plannerDoctrineCommand = (): string =>
+  `${process.execPath} ${cliEntryFor()} doctrine --role planner --print`
+
+/** The login the forge credential of this machine belongs to, or `null` when it cannot be read. */
+export function readForgeLogin(): string | null {
+  try {
+    return ghApiGet<{ login: string }>('user').login
+  } catch {
+    return null
+  }
+}
+
+/** Dispatches one Planner on `agent` with `prompt` in `cwd`, and refuses when the dispatch fails. */
+export async function dispatchPlanner(
+  deps: { cwd: string; dispatch: typeof dispatchRole; plannerSeat: () => PlannerSeatRegistration },
+  agent: 'claude' | 'codex',
+  prompt: string
+): Promise<void> {
+  const scratch = mkdtempSync(join(tmpdir(), 'vinaya-planner-prompt-'))
+  let handle: Awaited<ReturnType<typeof dispatchRole>>
+  try {
+    const promptFile = join(scratch, 'planner-prompt.md')
+    writeFileSync(promptFile, prompt)
+    handle = await deps.dispatch('planner', agent, prompt, {
+      promptFile,
+      cwd: deps.cwd,
+      plannerSeat: deps.plannerSeat()
+    })
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+  if (handle.failureReason) refuse(`The Planner dispatch on ${agent} failed: ${handle.failureReason}.`)
+}
+
+/**
+ * The environment variables every agent session `dispatchRole` starts carries.
+ * The approving run refuses under any of them, so a dispatched agent — the
+ * Planner this command starts included — never runs the Principal's step.
+ */
+export const DISPATCHED_SESSION_MARKERS = ['VINAYA_ROLE', 'VINAYA_DRIVER_PID'] as const
+
+/** Refuses the approving run inside a dispatched agent session. */
+export function refuseDispatchedSession(env: NodeJS.ProcessEnv): void {
+  const marker = DISPATCHED_SESSION_MARKERS.find((name) => (env[name] ?? '') !== '')
+  if (marker !== undefined) {
+    refuse(
+      `The approving run is the Principal's own step and refuses inside a dispatched agent session (${marker} is set).`
+    )
+  }
+}
+
+/** Refuses unless the forge identity is on the Principal allowlist; `what` names what it would approve and publish. */
+export function refuseUnlessPrincipal(
+  deps: { readActor: () => string | null; principals: () => string[] },
+  what: string
+): void {
+  const actor = deps.readActor()
+  if (!isPrincipal(actor, deps.principals())) {
+    refuse(`Only a configured Principal can approve and publish ${what} (${actor ?? 'no forge identity'}).`)
+  }
+}
+
+/** Records the Principal's approval of `fingerprint` and publishes the draft; returns the Issue number of each task published. */
+export async function approveAndPublish(
+  seat: PlannerSeatClient,
+  tranche: string,
+  fingerprint: string,
+  what: string
+): Promise<{ task: number; issue: number }[]> {
+  await callPlanner(seat, 'plan_approve', { tranche, fingerprint }, 'The approval was refused')
+  const published = await callPlanner(seat, 'plan_publish', { tranche }, `Publishing ${what} was refused`)
+  return ((published.tasks ?? []) as { task?: number; issue?: number }[]).flatMap(({ task, issue }) =>
+    typeof task === 'number' && typeof issue === 'number' ? [{ task, issue }] : []
+  )
+}

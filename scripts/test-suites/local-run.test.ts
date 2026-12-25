@@ -40,6 +40,7 @@ import {
   LAST_PUSH_RESULT,
   type NativeSelection,
   readJsonUnderGit,
+  readLastPushResult,
   type SelectionNote,
   writeJsonUnderGit
 } from '../../harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
@@ -928,6 +929,88 @@ describe('what a native run records', () => {
     })
     const reused = await lookupGreenRun(note.native?.command as string, dir, cache)
     expect(reused?.output).toBe(' 1 pass')
+  })
+
+  it('the last-push result carries the failing cases, sanitized and bounded', async () => {
+    // What the scheduler hands on: a group outcome's failing cases reach the run's outcome as they are.
+    const reported = [{ test: 'apps/cli/tests/b.test.ts', cases: [{ name: 'b > breaks', error: 'Error: no' }] }]
+    const { outcome: ranOutcome } = await verdict(
+      ran({
+        failedRunners: ['cli@default'],
+        failedTests: { 'cli@default': ['apps/cli/tests/b.test.ts'] },
+        outcomes: [
+          {
+            group: 'cli@default',
+            executed: ['apps/cli/tests/a.test.ts', 'apps/cli/tests/b.test.ts'],
+            failed: ['apps/cli/tests/b.test.ts'],
+            unreported: [],
+            trusted: true,
+            confirmed: ['apps/cli/tests/a.test.ts'],
+            obligations: ['apps/cli/tests/b.test.ts'],
+            failures: reported
+          }
+        ]
+      })
+    )
+    expect(ranOutcome.failures).toEqual(reported)
+    expect((await verdict(ran())).outcome).not.toHaveProperty('failures')
+
+    const { dir, head } = repo()
+    const note = frozen(dir, head, ['a.test.ts@default'])
+    // A key the redaction knows only at its full length, written so that a cut at the error's limit would split it.
+    const key = ['sk', 'ant', 'a'.repeat(30)].join('-')
+    const long = `Error: ${'x'.repeat(1178)} ${key} and the rest`
+    expect(long.indexOf(key)).toBeLessThan(1200)
+    expect(long.indexOf(key) + key.length).toBeGreaterThan(1200)
+    const cases = [
+      { name: 'outer > leaks a key', error: long },
+      ...Array.from({ length: 10 }, (_, index) => ({ name: `outer > case ${index + 2}`, error: `Error: ${index + 2}` }))
+    ]
+    const refused: LocalRunOutcome = {
+      passed: false,
+      failed: ['a.test.ts'],
+      failures: [
+        { test: 'a.test.ts', cases, omitted: 2 },
+        { test: 'empty.test.ts', cases: [] }
+      ],
+      drift: null,
+      completion: {
+        version: 1,
+        completed: true,
+        executed: ['a.test.ts@default'],
+        failedRunners: ['cli@default'],
+        problems: []
+      }
+    }
+    await recordLocalRun({ repoRoot: dir, note, outcome: refused, log: ' 1 fail', elapsedSeconds: 1, mode: 'ready' })
+    const recorded = readLastPushResult(dir)
+    expect(recorded?.outcome).toBe('failed')
+    expect(recorded?.failures?.map((failure) => failure.file)).toEqual([join(dir, 'a.test.ts')])
+    const kept = recorded?.failures?.[0]
+    // Ten cases are kept and the eleventh is counted, on top of the two the scheduler had already left out.
+    expect(kept?.cases.map((entry) => entry.name)).toEqual(cases.slice(0, 10).map((entry) => entry.name))
+    expect(kept?.omitted).toBe(3)
+    // The error went through the sanitizer whole, then was cut: no part of the key is left.
+    const error = kept?.cases[0]?.error ?? ''
+    expect(error.startsWith('Error: xxxx')).toBe(true)
+    expect(error.length).toBeLessThanOrEqual(1201)
+    expect(error).not.toContain('sk-ant')
+    expect(error).toContain('<redacted')
+    expect(kept?.cases[1]).toEqual({ name: 'outer > case 2', error: 'Error: 2' })
+
+    // A run that passed carries none, whatever its outcome held.
+    await recordLocalRun({
+      repoRoot: dir,
+      note,
+      outcome: { ...green(['a.test.ts@default']), failures: refused.failures },
+      log: ' 1 pass',
+      elapsedSeconds: 1,
+      mode: 'ready',
+      cache: memoryCache()
+    })
+    const passed = readLastPushResult(dir)
+    expect(passed?.outcome).toBe('passed')
+    expect(passed).not.toHaveProperty('failures')
   })
 
   it('a refused run leaves its failed record under its context, and no receipt', async () => {

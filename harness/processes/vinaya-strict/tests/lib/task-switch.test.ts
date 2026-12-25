@@ -1,10 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseSwitchFlags } from '../../../../../apps/cli/src/commands/task-switch'
-import { readPauseState, writePauseState } from '../../loops/dev-review/driver/pause-resume'
+import {
+  pauseStatePath,
+  readPauseState,
+  writeDriverLock,
+  writePauseState
+} from '../../loops/dev-review/driver/pause-resume'
+import {
+  acquireOwnership,
+  consumeResolutionOnce,
+  defaultControlStoreDeps,
+  readResolution
+} from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import {
   CHECKPOINT_FILES,
@@ -351,6 +372,194 @@ describe('switchTask', () => {
     await switchTask({ task: 8, agent: 'claude' }, live)
     expect(readPauseState(root, 8)).toBeNull()
   })
+})
+
+const AGENTS = ['claude', 'codex'] as const
+const storeRoot = () => dirname(dirname(dirname(pauseStatePath(root, 7))))
+const store = () => defaultControlStoreDeps(storeRoot)
+
+/** A pause on the other agent than the one switched to, with a model and an effort recorded. */
+function holdPause(to: (typeof AGENTS)[number]): void {
+  writePauseState(root, {
+    task: 7,
+    round: 2,
+    head: 'abc',
+    branch: 'task/issue-7',
+    prNumber: 70,
+    reason: 'escalation',
+    pausedAt: '2026-10-27T00:00:00.000Z',
+    agent: to === 'claude' ? 'codex' : 'claude',
+    model: 'old-model',
+    effort: 'high',
+    escalationId: 'esc-7'
+  } as Parameters<typeof writePauseState>[1])
+}
+
+function answerPause(decision: 'resume' | 'cancel', escalationId = 'esc-7'): void {
+  const owned = acquireOwnership(store(), 7, 'answer')
+  if (!owned.acquired) throw new Error('no control-store epoch')
+  consumeResolutionOnce(store(), 7, owned.epoch, {
+    escalationId,
+    decision,
+    authenticatedBy: 'operator',
+    authenticatedFrom: decision,
+    consumedAt: '2026-10-27T01:00:00.000Z'
+  })
+}
+
+/** The real wiring over the temporary runtime directory; only the background start is recorded instead of run. */
+function wired(started: unknown[] = []): SwitchTaskDeps {
+  return {
+    ...liveSwitchDeps(root, () => false),
+    startBackground: async (...args) => {
+      started.push(args)
+      return 'acknowledged'
+    }
+  }
+}
+
+describe('a switch over an answered pause', () => {
+  let driver: ChildProcess
+
+  /** A real idle process holding the task's driver lock. */
+  function startDriver(): void {
+    driver = spawn('sleep', ['60'], { stdio: 'ignore' })
+    writeDriverLock(root, 7, { pid: driver.pid as number, token: 't', startedAt: new Date().toISOString() })
+  }
+  const alive = () => driver.exitCode === null && driver.signalCode === null
+  afterEach(() => void driver.kill('SIGKILL'))
+
+  /** A refusal leaves the driver, the checkpoint and the pause as they were. */
+  async function expectRefusal(agent: (typeof AGENTS)[number]): Promise<void> {
+    const before = readFileSync(pauseStatePath(root, 7), 'utf8')
+    const started: unknown[] = []
+    const result = await switchTask({ task: 7, agent }, wired(started))
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`pid ${driver.pid}`)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(alive()).toBe(true)
+    expect(readFileSync(pauseStatePath(root, 7), 'utf8')).toBe(before)
+    for (const name of CHECKPOINT_FILES) expect(existsSync(join(runDir(7), name))).toBe(true)
+    expect(started).toEqual([])
+  }
+
+  for (const agent of AGENTS) {
+    it(`refuses, the driver left alive, over an answered pause that was continued (${agent})`, async () => {
+      seedCheckpoint(7)
+      holdPause(agent)
+      answerPause('resume')
+      startDriver()
+      await expectRefusal(agent)
+    })
+
+    for (const answer of ['unanswered', 'cancelled'] as const) {
+      it(`stops a driver that waits in a pause left ${answer} (${agent})`, async () => {
+        seedCheckpoint(7)
+        holdPause(agent)
+        if (answer === 'cancelled') answerPause('cancel')
+        startDriver()
+        const result = await switchTask({ task: 7, agent }, wired())
+        expect(result.kind).toBe('switched')
+        expect(driver.signalCode).toBe('SIGTERM')
+      })
+    }
+
+    it(`refuses, the driver left alive, over an answered pause gone past with no record (${agent})`, async () => {
+      seedCheckpoint(7)
+      holdPause(agent)
+      const held = readPauseState(root, 7) as NonNullable<ReturnType<typeof readPauseState>>
+      writePauseState(root, { ...held, escalationId: undefined, continuedAt: '2026-10-27T02:00:00.000Z' })
+      startDriver()
+      await expectRefusal(agent)
+    })
+
+    it(`stops a driver whose answered pause belongs to an earlier pause at the same head (${agent})`, async () => {
+      seedCheckpoint(7)
+      holdPause(agent)
+      const held = readPauseState(root, 7) as NonNullable<ReturnType<typeof readPauseState>>
+      writePauseState(root, { ...held, escalationId: undefined, pausedAt: '2026-10-27T02:00:00.000Z' })
+      // Answered an hour before this pause was raised, under the id both share.
+      answerPause('resume', '7-2-abc')
+      startDriver()
+      const result = await switchTask({ task: 7, agent }, wired())
+      expect(result.kind).toBe('switched')
+      expect(driver.signalCode).toBe('SIGTERM')
+    })
+
+    it(`refuses, the driver left alive, over an answered pause whose record is damaged (${agent})`, async () => {
+      seedCheckpoint(7)
+      holdPause(agent)
+      answerPause('cancel')
+      const resolutions = join(storeRoot(), '7', 'control', 'resolution')
+      writeFileSync(join(resolutions, 'esc-7.json'), '{ torn')
+      expect(readResolution(store(), 7, 'esc-7').status).toBe('corrupt')
+      startDriver()
+      await expectRefusal(agent)
+    })
+  }
+})
+
+describe('a switch of a cancelled pause', () => {
+  for (const agent of AGENTS) {
+    for (const checkpoint of ['with', 'without'] as const) {
+      it(`sets the cancelled pause aside ${checkpoint} a checkpoint and passes its effort on (${agent})`, async () => {
+        if (checkpoint === 'with') seedCheckpoint(7)
+        holdPause(agent)
+        answerPause('cancel')
+        const record = readFileSync(pauseStatePath(root, 7), 'utf8')
+        const started: unknown[] = []
+        const result = await switchTask({ task: 7, agent }, wired(started))
+        expect(result.kind).toBe('switched')
+        if (result.kind !== 'switched') return
+        const folder = result.folder as string
+        expect(folder.startsWith(join(runDir(7), 'switched-'))).toBe(true)
+        expect(readFileSync(join(folder, 'pause-state.json'), 'utf8')).toBe(record)
+        expect(existsSync(pauseStatePath(root, 7))).toBe(false)
+        for (const name of CHECKPOINT_FILES) {
+          expect(existsSync(join(runDir(7), name))).toBe(false)
+          expect(existsSync(join(folder, name))).toBe(checkpoint === 'with')
+        }
+        expect(readResolution(store(), 7, 'esc-7').status).toBe('ok')
+        expect(started).toEqual([[{ issue: 7 }, agent, undefined, 'high']])
+      })
+    }
+
+    it(`completes, on a second switch, a cancelled pause move cut short before the database (${agent})`, async () => {
+      seedCheckpoint(7)
+      holdPause(agent)
+      answerPause('cancel')
+      const cut = {
+        ...wired(),
+        moveCheckpointFile: (from: string, to: string) => {
+          if (from.endsWith('checkpoints.sqlite')) throw new Error('cut short')
+          renameSync(from, to)
+        }
+      }
+      await expect(switchTask({ task: 7, agent }, cut)).rejects.toThrow('cut short')
+      // Still cancelled: the database and the pause that says so are both in place.
+      expect(existsSync(join(runDir(7), 'checkpoints.sqlite'))).toBe(true)
+      expect(cut.pauseCancelled?.(7)).toBe(true)
+      const result = await switchTask({ task: 7, agent }, wired())
+      expect(result.kind).toBe('switched')
+      if (result.kind !== 'switched') return
+      expect(existsSync(join(runDir(7), 'checkpoints.sqlite'))).toBe(false)
+      expect(existsSync(pauseStatePath(root, 7))).toBe(false)
+      expect(existsSync(join(result.folder as string, 'checkpoints.sqlite'))).toBe(true)
+      expect(existsSync(join(result.folder as string, 'pause-state.json'))).toBe(true)
+    })
+
+    it(`leaves a pause that is not a cancelled pause in place under the new agent (${agent})`, async () => {
+      seedCheckpoint(7)
+      holdPause(agent)
+      answerPause('resume')
+      const result = await switchTask({ task: 7, agent }, wired())
+      expect(result.kind).toBe('switched')
+      if (result.kind !== 'switched') return
+      expect(readPauseState(root, 7)?.agent).toBe(agent)
+      expect(readPauseState(root, 7)?.model).toBeUndefined()
+      expect(existsSync(join(result.folder as string, 'pause-state.json'))).toBe(false)
+    })
+  }
 })
 
 describe('the address a switch restarts a task in', () => {

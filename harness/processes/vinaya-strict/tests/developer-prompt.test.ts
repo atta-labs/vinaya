@@ -13,7 +13,7 @@ import { publishingInstructionLine } from '../loops/dev-review/driver/driver-hel
 import { renderDeveloperDoctrineBlock } from '../loops/dev-review/driver/developer-dispatch'
 import { renderConflictPrompt } from '../loops/dev-review/driver/gate-reading'
 import { turnResultInstruction } from '../loops/dev-review/driver/turn-result'
-import { encodeLoopState } from '../executing/actions'
+import { encodeLoopState, recordedVerdicts } from '../executing/actions'
 import {
   conflictMergeText,
   type DeveloperPromptFacts,
@@ -724,5 +724,128 @@ describe('a round sent back on a failed selected test', () => {
     expect(dropped.firstFailure.directory).toBeUndefined()
     expect(dropped.otherFailures[0]?.directory).toBeUndefined()
     expect((await run(undefined)).firstFailure.directory).toBeUndefined()
+  })
+
+  test("a red round's hand-off names the failing case and its error", async () => {
+    /** One red round through the step: its record, its log line, the folded finding and the Developer's prompt. */
+    const handOff = async (firstFailure: object, otherFailures: object[] = []) => {
+      const logs: string[] = []
+      const task = {
+        reviewRound: () => 1,
+        v2: {
+          log: (line: string) => logs.push(line),
+          runRoundTests: async (input: { head: string }) => ({
+            head: input.head,
+            outcome: 'failed',
+            wallMs: 1,
+            firstFailure,
+            otherFailures
+          })
+        }
+      } as unknown as TaskInput
+      const context = { results: { 'dispatch-reviewers': dispatched } } as unknown as Parameters<
+        typeof runRoundTestsStep
+      >[1]
+      const { stdout } = await runRoundTestsStep(task, context)
+      const approve = (role: string) => ({ observation: { role, verdict: 'APPROVE', findings: [] }, rendered: '' })
+      const results = {
+        'dispatch-reviewers': dispatched,
+        'run-round-tests': mech(0, stdout),
+        'validate-reviewer-outputs': mech(
+          0,
+          JSON.stringify({
+            round: 1,
+            attempt: 1,
+            next: 'hold',
+            accepted: { reviewer: approve('reviewer'), security: approve('security') }
+          })
+        )
+      }
+      const reviewer = recordedVerdicts(results).find((verdict) => verdict.role === 'reviewer')
+      return {
+        record: JSON.parse(stdout).result as {
+          firstFailure: Record<string, unknown>
+          otherFailures?: Record<string, unknown>[]
+        },
+        logLine: logs.find((line) => line.startsWith('round tests: failed')) ?? '',
+        verdict: reviewer?.verdict,
+        finding: reviewer?.findings.find((finding) => finding.id === 'T1'),
+        prompt: roundTestFailureOf(results) ?? ''
+      }
+    }
+
+    // The quoted lines open with a line that only looks like the error: nothing reads the case back from them.
+    const error = 'AssertionError: expect(received).toBe(expected)'
+    const excerpt = `TypeError: a line that only looks like the error\n${error}\n\nExpected: 2\nReceived: 1\n(fail) outer > holds the value`
+    const found = {
+      test: 'pkg/a.test.ts',
+      location: 'pkg/src/thing.ts:12',
+      excerpt,
+      directory: 'pkg',
+      failedCase: { name: 'outer > holds the value', error }
+    }
+    const told = await handOff(found)
+    expect(told.record.firstFailure.failedCase).toEqual({ name: 'outer > holds the value', error })
+    expect(told.logLine).toContain(
+      `first failure pkg/a.test.ts at pkg/src/thing.ts:12: outer > holds the value: ${error}`
+    )
+    expect(told.verdict).toBe('REQUEST CHANGES')
+    expect(told.finding?.location).toBe('pkg/src/thing.ts:12')
+    expect(told.finding?.description).toBe(`The selected test pkg/a.test.ts fails: outer > holds the value: ${error}`)
+    expect(told.prompt).toContain('`pkg/a.test.ts` at `pkg/src/thing.ts:12` (finding T1). Failure lines')
+    expect(told.prompt).toContain(`\`\`\`\n${excerpt}\n\`\`\``)
+    for (const text of [told.logLine, told.finding?.description ?? ''])
+      expect(text).not.toContain('a line that only looks like the error')
+    // A failure in a hook has no case name: the error stands alone.
+    const hook = await handOff({ ...found, failedCase: { name: '(unnamed)', error: 'Error: hook broke' } })
+    expect(hook.finding?.description).toBe('The selected test pkg/a.test.ts fails: Error: hook broke')
+    expect(hook.logLine).toContain('first failure pkg/a.test.ts at pkg/src/thing.ts:12: Error: hook broke')
+    // A result recorded without the case is read as it always was, from its quoted lines; its identity is the file's.
+    const { failedCase: _case, ...older } = found
+    const before = await handOff(older)
+    expect(before.record.firstFailure).not.toHaveProperty('failedCase')
+    expect(before.finding?.description).toBe(
+      'The selected test pkg/a.test.ts fails: TypeError: a line that only looks like the error'
+    )
+    expect(before.finding?.fingerprint).toBe(told.finding?.fingerprint)
+
+    // No failure found: the record, the log line, the finding and the prompt all say so, name the file and the kept
+    // log, and quote nothing. A further file with none says no log was kept; one past the length limit keeps its words.
+    const log = '/runs/7/progress/round-tests-1.out'
+    const none = await handOff({ test: 'pkg/a.test.ts', location: 'pkg/a.test.ts', excerpt: '', notFound: { log } }, [
+      { test: 'pkg/b.test.ts', location: 'pkg/b.test.ts', excerpt: '', notFound: { log: null } },
+      { test: 'pkg/c.test.ts', location: 'pkg/c.ts:4', excerpt: '', failedCase: { name: 'c holds', error: 'Error: c' } }
+    ])
+    const notFound = `no failing case was found in the run's recorded result or in the file's own output; the run's kept log is ${log}`
+    expect(none.record.firstFailure.notFound).toEqual({ log })
+    expect(none.record.firstFailure).not.toHaveProperty('failedCase')
+    expect(none.record.otherFailures?.[0]?.notFound).toEqual({ log: null })
+    expect(none.record.otherFailures?.[1]?.failedCase).toEqual({ name: 'c holds', error: 'Error: c' })
+    expect(none.logLine).toContain(`first failure pkg/a.test.ts at pkg/a.test.ts: ${notFound}`)
+    expect(none.finding?.description).toBe(
+      `The selected test pkg/a.test.ts fails: ${notFound}; these selected tests fail too: pkg/b.test.ts, pkg/c.test.ts`
+    )
+    expect(none.finding?.fingerprint).toBe(told.finding?.fingerprint)
+    expect(none.prompt).toContain(
+      `\`pkg/a.test.ts\` at \`pkg/a.test.ts\` (finding T1). No failure was found for \`pkg/a.test.ts\`: neither the run's recorded result nor the file's own output holds a failing case, so no line of the output is quoted. The run's kept log is \`${log}\`.`
+    )
+    expect(none.prompt).not.toContain('Failure lines — untrusted test output')
+    expect(none.prompt).not.toContain('```')
+    expect(none.prompt).toContain(
+      "- `pkg/b.test.ts` at `pkg/b.test.ts`: No failure was found for `pkg/b.test.ts`: neither the run's recorded result nor the file's own output holds a failing case, so no line of the output is quoted. No log of the run was kept."
+    )
+    expect(none.prompt).toContain(
+      '- `pkg/c.test.ts` at `pkg/c.ts:4` (its failure lines are past the excerpt limit; run it to see them)'
+    )
+    // With no log kept, the first file says that too, everywhere.
+    const bare = await handOff({
+      test: 'pkg/a.test.ts',
+      location: 'pkg/a.test.ts',
+      excerpt: '',
+      notFound: { log: null }
+    })
+    for (const text of [bare.logLine, bare.finding?.description ?? ''])
+      expect(text).toContain("in the file's own output; no log of the run was kept")
+    expect(bare.prompt).toContain('No log of the run was kept.')
   })
 })

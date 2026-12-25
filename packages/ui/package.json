@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./server": "./src/lib/next-web-shell.tsx",
+    "./format": "./src/lib/format.ts",
     "./styles/globals.css": "./src/styles/globals.css"
   },
   "scripts": {

@@ -284,6 +284,7 @@ import {
   isDriverPidAlive,
   readDriverLock,
   readResolutionRecord,
+  answersPause,
   PAUSE_REASON_PROFILE,
   pauseStatePath,
   readPauseState,
@@ -404,7 +405,7 @@ import {
   latestHeldCleanVerdict,
   persistManifestRecord
 } from '../loops/dev-review/driver/reviewer-dispatch'
-import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
+import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runPath, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
 import {
   defaultGitWorktreeUntrackedPaths,
@@ -414,6 +415,17 @@ import {
 import { parseReviewResult, type ReviewResult } from '../executing/code-reviewer/review-result'
 import type { ReviewerPromptFacts } from '../loops/dev-review/driver/reviewer-dispatch'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
+import {
+  bindTrialToRun,
+  frozenTrialIssue,
+  makeTrialFolder,
+  readTrialSetting,
+  startTrial,
+  TRIAL_SETTING_ENV,
+  type TrialIssue,
+  type TrialLaunch,
+  type TrialStart
+} from '@harness/kernel/isolation/trial'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { ghPullRequestView } from '../executing/pull-request-env'
 import {
@@ -463,6 +475,7 @@ import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baselin
 import { trustedlyGenerated } from '../tools/task-contract/generated-output'
 import { readTrustedReadyTestsPolicy, readTrustedRequiredCiPolicy } from '../tools/pre-push-ready-policy'
 import {
+  beginStoragePushes,
   endReadyDeferral,
   endStoragePushes,
   liveV2Functions,
@@ -1751,7 +1764,74 @@ export interface LogSinkLike {
   runId?: string
 }
 
+/** An evaluation trial's values, worked out before the run starts. */
+export interface EngineTrial {
+  start: TrialStart
+  /** `owner/repo` of the trial's Issue. */
+  repository: string
+  issue: TrialIssue
+}
+
+/** Makes the trial's folder under the run directory and the values each role's launch is narrowed with. */
+export function prepareTrialLaunch(trial: EngineTrial, runtimeDir: string, task: number): TrialLaunch {
+  const runDir = runDirectory(runtimeDir, task)
+  const scratch = join(runDir, 'scratch')
+  mkdirSync(scratch, { recursive: true })
+  const rounds = runPath(runtimeDir, task, { area: 'rounds' })
+  mkdirSync(rounds, { recursive: true })
+  return {
+    ...trial.start,
+    folder: makeTrialFolder({
+      folder: trialFolderOf(runDir),
+      repository: trial.repository,
+      issue: trial.issue,
+      programs: trial.start.programs,
+      scratch: realpathSync(scratch)
+    }),
+    scratchRoot: join(runDir, 'trial-scratch'),
+    reviewCopies: { root: rounds, names: { 'code-reviewer': 'reviewer', 'security-reviewer': 'security' } }
+  }
+}
+
+const trialFolderOf = (runDir: string): string => join(runDir, 'trial')
+
+/**
+ * Refuses a start whose trial setting differs from the one the task's run began with. `record` marks a new
+ * trial, and is passed only where the run records its flow: a start that fails earlier leaves nothing behind.
+ */
+export function bindTrialRun(runtimeDir: string, task: number, asked: boolean, record = false): void {
+  bindTrialToRun({
+    record,
+    marker: join(runDirectory(runtimeDir, task), 'trial-run'),
+    asked,
+    started: recordedRunFlow(runtimeDir, task) !== undefined
+  })
+}
+
+/** The Issue as the trial froze it at its first start; read from the forge only while no copy exists. */
+export function trialIssueOf(
+  runtimeDir: string,
+  task: number,
+  repository: string,
+  read: (task: number, repository: string) => TrialIssue = readTrialIssue
+): TrialIssue {
+  return frozenTrialIssue(trialFolderOf(runDirectory(runtimeDir, task)))?.issue ?? read(task, repository)
+}
+
+function readTrialIssue(task: number, repository: string): TrialIssue {
+  const fields = 'number,title,state,body,labels,milestone,comments,url'
+  return JSON.parse(
+    execFileSync('gh', ['issue', 'view', String(task), '--repo', repository, '--json', fields], {
+      encoding: 'utf8',
+      maxBuffer: REVIEW_DIFF_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  ) as TrialIssue
+}
+
 export interface EngineRunOptions {
+  /** Present only for an evaluation trial. */
+  trial?: EngineTrial
   args: EngineArgs
   process: LoadedProcess
   /** The repository the task runs in. */
@@ -1972,6 +2052,26 @@ export function pauseStillHeld(
   } catch {
     return true
   }
+}
+
+/**
+ * Marks a held pause the run is about to go past with no answer of its own on record, so `task switch` reads its
+ * driver as working a turn and not as waiting. An answer that cannot be read is left to the switch, which refuses on it.
+ */
+function markPauseContinued(
+  runtimeDir: string,
+  task: number,
+  readResolution: (task: number, escalationId: string) => { consumedAt?: string } | null = readResolutionRecord
+): void {
+  const held = readPauseState(runtimeDir, task)
+  if (held === null) return
+  try {
+    const answer = readResolution(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
+    if (answer !== null && answersPause(held, answer)) return
+  } catch {
+    return
+  }
+  writePauseState(runtimeDir, { ...held, continuedAt: new Date().toISOString() })
 }
 
 export async function runEngine(options: EngineRunOptions): Promise<EngineRunResult> {
@@ -2335,7 +2435,14 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         readObject: realSourceProviderDeps(options.taskInput.worktreePath).readObject
       })(readInput)
     })
-    const contexts = { developer: options.devToolsContext, 'code-reviewer': reviewerContext, security: reviewerContext }
+    // A trial reaches no web page, so the driver tool that fetches one refuses whoever asks.
+    const developerContext: DevToolContext = options.trial
+      ? {
+          ...options.devToolsContext,
+          fetchDocumentation: async () => refusal('fetch_documentation', 'an evaluation trial reaches no web page')
+        }
+      : options.devToolsContext
+    const contexts = { developer: developerContext, 'code-reviewer': reviewerContext, security: reviewerContext }
     const roleHosts = ROLE_HOST_BRIDGES.map((bridge) => ({ ...bridge, context: contexts[bridge.role] }))
     // Each agent step's role host, replaced at that step's dispatch boundary when its socket file is gone.
     const roleHostsByStep: Record<string, { role: string; host: ReplaceableDevToolsHost }> = {}
@@ -2411,8 +2518,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     } catch {
       devToolsTimeoutSec = undefined
     }
+    const trial = options.trial && prepareTrialLaunch(options.trial, options.runtimeDir, args.task)
     const generateRoleLaunchers = () =>
       createRoleLaunchers({
+        ...(trial === undefined ? {} : { trial }),
         vendor: vendorOf(args.agent),
         generatedRoot: join(runDir, 'generated'),
         variables: options.taskInput?.worktreePath
@@ -2778,6 +2887,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             return
           }
           if (held !== null) {
+            // A predecessor may have gone past this pause and crashed: this child waits in it again.
+            if (held.continuedAt !== undefined) writePauseState(options.runtimeDir, { ...held, continuedAt: undefined })
             narrate(
               `the task holds its ${held.reason} pause (escalation ${held.escalationId ?? escalationIdFor(held.task, held.round, held.head)}); the run returns to it before any step runs`
             )
@@ -2789,6 +2900,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           }
         }
       }
+      markPauseContinued(options.runtimeDir, args.task, lifecycle.watch?.deps.readResolution)
       let choice = await chooseStart(saver, identity)
       if (choice.kind === 'refused') {
         refuseCheckpoint(choice.refusal)
@@ -4888,6 +5000,9 @@ export function selfHostedSourceOrigin(
   return origin
 }
 
+/** The storage-push marker a version 2 publication sets, for a caller that binds its own publication transport. */
+export { beginStoragePushes, endStoragePushes }
+
 /** Bind repository identity across executions and rebuild the transport from the current controller. */
 export async function bindPublicationGit(
   repoRoot: string,
@@ -5060,6 +5175,7 @@ async function runLive(
     revision?: string
     source?: EngineLifecycleOptions['source']
     publicationOrigin?: string
+    trial?: TrialStart
   } = {}
 ): Promise<number> {
   if (loaded.flowKey === 'v2') {
@@ -5073,6 +5189,7 @@ async function runLive(
   // Developer turn consumes `rulings.owed`; a driver started to continue after a ruling owes the same re-run.
   const roundTestsRerun = { owed: opts.rulingsOwed === true }
   refuseRemovedRunnersTask(runtimeDir, args.task)
+  bindTrialRun(runtimeDir, args.task, opts.trial !== undefined, true)
   recordRunFlow(runtimeDir, args.task, loaded.flowKey)
   configureEngineLogEnvironment()
   setEngineLogIdentity(loaded, args.agent)
@@ -5362,6 +5479,14 @@ async function runLive(
       }
     },
     devToolsContext,
+    ...(opts.trial === undefined
+      ? {}
+      : {
+          trial: (() => {
+            if (!repository) throw new Error('an evaluation trial needs the repository its Issue lives in')
+            return { start: opts.trial, repository, issue: trialIssueOf(runtimeDir, args.task, repository) }
+          })()
+        }),
     onRulingResume: () => {
       rulings.owed = true
       roundTestsRerun.owed = true
@@ -5896,7 +6021,23 @@ export async function superviseLive(
   }
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+export interface EngineHost {
+  env: NodeJS.ProcessEnv
+  platform: string
+}
+
+export async function main(
+  argv: readonly string[],
+  host: EngineHost = { env: process.env, platform: process.platform }
+): Promise<number> {
+  // The trial setting is read once, here, and every refusal comes before any agent can start.
+  const trialAsked = readTrialSetting(host.env[TRIAL_SETTING_ENV])
+  const trialFor = (agent: Agent): { trial?: TrialStart } =>
+    trialAsked ? { trial: startTrial({ agent, platform: host.platform, path: host.env.PATH ?? '' }) } : {}
+  if (trialAsked) {
+    const named = argv.includes('--resume') ? parseResumeArgs(argv).agent : parseArgs(argv).agent
+    if (named !== undefined) trialFor(named)
+  }
   // This process hosts the CLI's code without being the CLI: commands it runs as the CLI start the install's entry.
   // The install's entry: this checkout's source entry, or the package's `dist/index.js` when this runner is built.
   process.env[CLI_ENTRY_ENV] = cliEntryFor()
@@ -5924,13 +6065,18 @@ export async function main(argv: readonly string[]): Promise<number> {
         outcome: null,
         exitCode: await (async () => {
           const continued = withLoadedFlow(resolved, processFolder)
+          const resumedTrial = trialFor(continued.args.agent)
+          bindTrialRun(runtimeDir, continued.args.task, trialAsked)
           if (continued.loaded.flowKey === 'v2' && process.env[ENGINE_CHILD_ENV] !== '1')
             return superviseLive(continued.args, runtimeDir, {
               rulingsOwed: by === 'principal',
               resumeBy: by,
               source: sourceFor(runtimeDir, continued.args.task)
             })
-          return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, { rulingsOwed: true })
+          return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, {
+            rulingsOwed: true,
+            ...resumedTrial
+          })
         })(),
         tracePath: ''
       })
@@ -5948,6 +6094,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   const flow = continuationFlow(runtimeDir, parsed.task, parsed.flow)
   const { args, loaded } = withLoadedFlow<EngineArgs>({ ...parsed, ...(flow ? { flow } : {}) }, processFolder)
   const runDir = runDirectory(runtimeDir, args.task)
+  const trial = trialFor(args.agent)
+  if (trialAsked && args.shadow !== undefined) throw new Error('an evaluation trial has no shadow run')
   if (args.dryRun) {
     const lines = await dryRunLines({
       process: loaded,
@@ -5958,6 +6106,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     for (const line of lines) process.stdout.write(`${line}\n`)
     return 0
   }
+  bindTrialRun(runtimeDir, args.task, trialAsked)
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
   if (loaded.flowKey === 'v2' && !isChild)
     return superviseLive(args, runtimeDir, { source: sourceFor(runtimeDir, args.task) })
@@ -5984,6 +6133,7 @@ export async function main(argv: readonly string[]): Promise<number> {
         revision,
         publicationOrigin: origin,
         rulingsOwed: by === 'principal',
+        ...trial,
         source: {
           token,
           supervisor,
@@ -5993,13 +6143,10 @@ export async function main(argv: readonly string[]): Promise<number> {
       })
     })
   }
-  return runLive(
-    args,
-    loaded,
-    repoRoot,
-    runtimeDir,
-    isChild && process.env[ENGINE_RULINGS_OWED_ENV] === '1' ? { rulingsOwed: true } : {}
-  )
+  return runLive(args, loaded, repoRoot, runtimeDir, {
+    ...(isChild && process.env[ENGINE_RULINGS_OWED_ENV] === '1' ? { rulingsOwed: true } : {}),
+    ...trial
+  })
 }
 
 export function engineRejectionExitCode(error: unknown, env: NodeJS.ProcessEnv): number {

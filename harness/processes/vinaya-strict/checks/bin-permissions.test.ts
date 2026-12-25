@@ -81,7 +81,7 @@ describe('every checks/bin executable carries mode 100755 in the git index', () 
 })
 
 describe('every built dist/checks/bin script loads under node and bun', () => {
-  it('carries no __require.main and raises no load-time ReferenceError', () => {
+  it('carries no __require.main and raises no uncaught error of any type', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'vinaya-built-checks-'))
     try {
       // Mirror the workspace layout so the built Surface check can link the
@@ -102,7 +102,7 @@ describe('every built dist/checks/bin script loads under node and bun', () => {
         const path = join(binDir, file)
         expect(readFileSync(path, 'utf8'), `${file} carries __require.main`).not.toContain('__require.main')
         for (const runtime of ['node', 'bun']) {
-          // A script started with no arguments runs its body against closed stdin; only a load-time
+          // A script started with no arguments runs its body against closed stdin; only an uncaught
           // error is under test, so the exit status is not asserted.
           // The verification tools bundled for the finding counts run a full repository sweep when
           // started as a script, so they are only imported: that still raises any load-time error.
@@ -117,7 +117,8 @@ describe('every built dist/checks/bin script loads under node and bun', () => {
             { cwd: REPO_ROOT, encoding: 'utf8', input: '', env: stripVinayaEnv() },
             30000
           )
-          expect(`${result.stderr}`, `${file} under ${runtime}`).not.toContain('ReferenceError')
+          // Each runtime ends the report of an uncaught error, of any type, with a line naming its version.
+          expect(`${result.stderr}`, `${file} under ${runtime}`).not.toMatch(/^(Node\.js v|Bun v)\d+\./m)
           expect(result.stderr, `${file} under ${runtime}`).not.toMatch(
             /ERR_MODULE_NOT_FOUND|Cannot find (module|package)|Module not found/
           )

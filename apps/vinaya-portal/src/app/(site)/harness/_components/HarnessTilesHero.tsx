@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { DEV_REVIEW_LOOP_HREF, HARNESS_HREF, PLAN_REVIEW_LOOP_HREF } from '@/app/(site)/_components/site-pages'
 import { TilesShell } from '@/app/(site)/_components/hero-tiles/TilesShell'
 import { TilesStage } from '@/app/(site)/_components/hero-tiles/TilesStage'
+import { weighsOf } from '@/app/(site)/_components/hero-tiles/tiles-place'
 import type { TilesConfig } from '@/app/(site)/_components/hero-tiles/tiles-scene'
 
 /* the four steps of the Harness, and one fire that comes in from the left and ends on Merge. Each leads to where it is told:
@@ -33,6 +34,8 @@ export const STEPS: TilesConfig = {
   enters: true
 }
 
+const weighs = weighsOf(STEPS)
+
 const STORY =
   'A metal tile with the Harness mark breaks into four tiles, and one fire runs through them in order: Plan, approved by you. Build. Review, approved in round 2. Merge, merged into main.'
 
@@ -44,7 +47,7 @@ const STORY =
 export function HarnessTilesHero({ head }: { head: ReactNode }) {
   return (
     <TilesShell id='hero' head={head}>
-      <TilesStage config={STEPS} label={STORY} />
+      <TilesStage config={STEPS} label={STORY} weighs={weighs} />
     </TilesShell>
   )
 }

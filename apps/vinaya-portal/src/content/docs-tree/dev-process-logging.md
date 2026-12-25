@@ -6,7 +6,9 @@ Badges: Common event families · Identities · Mapping table · Harness-written
 
 ## About logging
 
-The [Log](/docs/features/log) belongs to the harness. A process does not write it, configure its destination or change its event families. It supplies the facts the harness needs to write it.
+On the harness, the harness writes the [Log](/docs/features/log), through the [Log SDK](/docs/features/log/sdk). A process does not configure where it goes or change what a record means. It supplies the facts the harness needs to write it.
+
+A loop that does not run on the harness writes the Log itself, through the same Log SDK.
 
 A process cannot redefine what a common event means. The Log is an audit and telemetry record; it never authorizes or recovers a Run.
 
@@ -20,10 +22,10 @@ For every common event it says how its own objects map to the common identities,
 The harness function that owns each act builds, validates and correlates the common event. Gate results are written as `gate.evaluated`, for generic and process-specific gates alike.
 
 ### The Log delivers it
-The event goes to the destination the team set under `logs` in [Configuration](/docs/features/configuration): a folder or a server.
+The record is saved on the machine and sent to the address the team set under `logs` in [Configuration](/docs/features/configuration).
 
 ### The features read it
-[Telemetry](/docs/features/telemetry) counts the record and [Mission Control](/docs/features/studio/mission-control) shows it, without any process-specific hidden data.
+[Statistics](/docs/features/brain/statistics) counts the record and [Mission Control](/docs/features/brain/mission-control) shows it, without any process-specific hidden data.
 ```
 
 ## Who does what
@@ -32,12 +34,14 @@ The event goes to the destination the team set under `logs` in [Configuration](/
 | --- | --- |
 | Event families and their meaning | Harness, fixed |
 | Emitting, validating, delivering and correlating common events | Harness, from the function that owns each act |
-| Where events go (`logs`: a folder or a server) | The team, in Configuration |
+| Where records go (`logs`) | The team, in Configuration |
 | Identities and declared payload schemas for each event | Process |
 | Its own namespaced events | Process (optional) |
 | Gate results | Harness, as `gate.evaluated`, for generic and process-specific gates alike |
 
 ## Required event families
+
+These are the generic names of the contract. Each maps to records of the Log; for Vinaya's mapping, see [Logging](/docs/process/integration/logging#the-mapping).
 
 ```text
 run.started / paused / resumed / completed / failed / cancelled / exhausted
@@ -76,7 +80,7 @@ Usage records tokens, wall time and cost per Execution.
 
 ## Conformance
 
-The events the harness emits must hold enough contract data for Mission Control and for comparable statistics in Telemetry, without process-specific hidden data. [Conformance](/docs/dev-process/conformance) checks this.
+The events the harness emits must hold enough contract data for Mission Control and for comparable statistics, without process-specific hidden data. [Conformance](/docs/dev-process/conformance) checks this.
 
 ## Each process documents its side
 
@@ -90,7 +94,7 @@ None for the process. The team sets the destination under `logs`; see [Log](/doc
 
 ```cards
 - [Vinaya's logging](/docs/process/integration/logging) How the Vinaya process fulfils this contract
-- [Event contract](/docs/features/log/event-contract) The portable event contract the harness writes
+- [Event contract](/docs/features/log/event-contract) The shape every record follows
 - [Conformance](/docs/dev-process/conformance) Proving the events are enough
-- [Telemetry](/docs/features/telemetry) The record, counted
+- [Statistics](/docs/features/brain/statistics) The record, counted
 ```

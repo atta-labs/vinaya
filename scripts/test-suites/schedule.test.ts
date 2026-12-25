@@ -53,6 +53,7 @@ import {
   FILES_PER_RUNNER,
   GH_GUARD_SOURCE,
   bunJunitFailedCases,
+  bunJunitFailingCases,
   GROUP_TIME_LIMIT_MS,
   type GroupOutcome,
   groupOutcomeOf,
@@ -70,6 +71,7 @@ import {
   startRunner,
   TEST_CONCURRENCY_ENV,
   testConcurrency,
+  vitestJsonFailingCases,
   vitestJsonFiles
 } from './schedule.ts'
 
@@ -576,7 +578,24 @@ function runnerFixture(): { root: string; universe: TestIdentity[] } {
     'pkg/bun/tests/fail.test.ts':
       "import { expect, test } from 'bun:test'\ntest('breaks', () => expect(1).toBe(2))\ntest('holds', () => expect(1).toBe(1))\n",
     'pkg/vt/src/fail.test.ts':
-      "import { expect, test } from 'vitest'\ntest('breaks', () => expect(1).toBe(2))\ntest('holds', () => expect(1).toBe(1))\n"
+      "import { expect, test } from 'vitest'\ntest('breaks', () => expect(1).toBe(2))\ntest('holds', () => expect(1).toBe(1))\n",
+    // A passing case that prints an error line, beside a failing assertion, a case that times out and a thrown error
+    // whose message spans two lines and holds characters a report escapes. Not in the universe: its own test names it.
+    'pkg/bun/tests/cases.test.ts': [
+      "import { describe, expect, test } from 'bun:test'",
+      "describe('outer', () => {",
+      "  describe('inner', () => {",
+      "    test('prints and passes', () => { console.error('error: printed by a passing case'); expect(1).toBe(1) })",
+      "    test('breaks', () => { expect({ a: 1 }).toEqual({ a: 2 }) })",
+      "    test('never ends', async () => { await new Promise((resolve) => setTimeout(resolve, 2000)) }, 50)",
+      '  })',
+      '})',
+      "test('throws <tag> & more', () => { throw new Error('first line\\nsecond <line> & more') })",
+      ''
+    ].join('\n'),
+    // A hook that fails before any case runs: the failure belongs to no case.
+    'pkg/bun/tests/hook.test.ts':
+      "import { beforeAll, expect, test } from 'bun:test'\nbeforeAll(() => { throw new Error('hook broke') })\ntest('never runs', () => expect(1).toBe(1))\n"
   }
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
@@ -864,6 +883,111 @@ describe('real runners execute exactly their group', () => {
       `vinaya-test-group-end ${JSON.stringify({ group: 'vt@default', executed: groups[1]?.tests, failed: ['pkg/vt/src/fail.test.ts'] })}`
     ])
   }, 120_000)
+
+  test('a group outcome carries each failing case with its own error', async () => {
+    const own = ['pkg/bun/tests/cases.test.ts', 'pkg/bun/tests/hook.test.ts'].map((id) => ({
+      ...byId('pkg/bun/tests/a.test.ts'),
+      id
+    }))
+    const plan = groupNativeTests({
+      tests: [...own, byId('pkg/bun/tests/a.test.ts'), byId('pkg/vt/src/fail.test.ts')],
+      universe: [...universe, ...own],
+      maxFilesPerGroup: FILES_PER_RUNNER
+    }).groups
+    const lines: string[] = []
+    // Above one runner at a time each runner's output is captured, so what the passing case printed is in `lines`.
+    const result = await runGroups(root, plan, { log: (line) => lines.push(line), concurrency: 4 })
+    const outcomes = result.outcomes ?? []
+    const failures = new Map(
+      outcomes.flatMap((o) => (o.failures ?? []).map((failure) => [failure.test, failure] as const))
+    )
+    expect([...failures.keys()].sort()).toEqual([
+      'pkg/bun/tests/cases.test.ts',
+      'pkg/bun/tests/hook.test.ts',
+      'pkg/vt/src/fail.test.ts'
+    ])
+    // A file with no failing case carries no such field at all.
+    const passing = outcomes.find((o) => o.confirmed.includes('pkg/bun/tests/a.test.ts'))
+    expect(passing).toBeDefined()
+    expect(passing).not.toHaveProperty('failures')
+
+    // Bun: every failing case by its full name, each with its own error, and nothing a passing case printed.
+    const cases = new Map(
+      (failures.get('pkg/bun/tests/cases.test.ts')?.cases ?? []).map((c) => [c.name, c.error] as const)
+    )
+    expect([...cases.keys()].sort()).toEqual([
+      'outer > inner > breaks',
+      'outer > inner > never ends',
+      'throws <tag> & more'
+    ])
+    const broke = cases.get('outer > inner > breaks') ?? ''
+    expect(broke.startsWith('AssertionError: expect(received).toEqual(expected)')).toBe(true)
+    expect(broke).toMatch(/\n-\s+"a": 2,\n\+\s+"a": 1,\n/)
+    // The stack is relative to the folder the runner started in.
+    expect(broke).toMatch(/\n\s+at .*\(?tests\/cases\.test\.ts:\d+:\d+\)?/)
+    expect(broke).not.toContain(root)
+    // A case that timed out is an empty element in the report: its type and its message.
+    expect(cases.get('outer > inner > never ends')).toBe('TimeoutError: test timed out')
+    // Line breaks and escaped characters are read back as they were thrown.
+    expect((cases.get('throws <tag> & more') ?? '').startsWith('Error: first line\nsecond <line> & more\n')).toBe(true)
+    expect(lines.join('\n')).toContain('error: printed by a passing case')
+    for (const error of cases.values()) expect(error).not.toContain('printed by a passing case')
+    // A failing hook is the case with no name.
+    const hook = failures.get('pkg/bun/tests/hook.test.ts')
+    expect(hook?.cases.map((c) => c.name)).toEqual(['(unnamed)'])
+    expect(hook?.cases[0]?.error.startsWith('Error: hook broke')).toBe(true)
+    // Vitest: the failed assertion by its full name, with its failure messages.
+    const vitestFailure = failures.get('pkg/vt/src/fail.test.ts')
+    expect(vitestFailure?.cases.map((c) => c.name)).toEqual(['breaks'])
+    expect(vitestFailure?.cases[0]?.error).toContain('expected 1 to be 2')
+
+    // The two report readers on their own. A numeric reference is read back, and a nested block names its case.
+    expect(
+      bunJunitFailingCases(
+        [
+          '<testsuites name="bun test" failures="2">',
+          '<testsuite name="t/a.test.ts" file="t/a.test.ts" failures="2">',
+          '<testsuite name="a &gt; b" file="t/a.test.ts" failures="1">',
+          '<testcase name="holds" classname="a &gt; b" />',
+          '<testcase name="one &amp; two" classname="a &gt; b">',
+          '<failure type="Error" message="x">Error: x&#10;&#x9;second &quot;line&quot;&#10;      at t/a.test.ts:3:1&#10;</failure>',
+          '</testcase>',
+          '</testsuite>',
+          '<testcase name="slow" classname=""><failure type="TimeoutError" message="test timed out" /></testcase>',
+          '</testsuite>',
+          '</testsuites>'
+        ].join('\n')
+      )
+    ).toEqual([
+      { file: 't/a.test.ts', name: 'a > b > one & two', error: 'Error: x\n\tsecond "line"\n      at t/a.test.ts:3:1' },
+      { file: 't/a.test.ts', name: 'slow', error: 'TimeoutError: test timed out' }
+    ])
+    expect(bunJunitFailingCases('not a report')).toEqual([])
+    // A Vitest file that did not load has only a message of its own; one with neither a case nor a message has nothing.
+    expect(
+      vitestJsonFailingCases(
+        JSON.stringify({
+          testResults: [
+            {
+              name: '/r/a.test.ts',
+              status: 'failed',
+              assertionResults: [
+                { status: 'passed', fullName: 'a holds', failureMessages: [] },
+                { status: 'failed', fullName: 'a block breaks', failureMessages: ['AssertionError: no', 'again'] }
+              ]
+            },
+            { name: '/r/b.test.ts', status: 'failed', message: 'SyntaxError: could not load', assertionResults: [] },
+            { name: '/r/c.test.ts', status: 'failed', message: '', assertionResults: [] },
+            { name: '/r/d.test.ts', status: 'passed', assertionResults: [{ status: 'passed', fullName: 'd' }] }
+          ]
+        })
+      )
+    ).toEqual([
+      { file: '/r/a.test.ts', name: 'a block breaks', error: 'AssertionError: no\nagain' },
+      { file: '/r/b.test.ts', name: '(unnamed)', error: 'SyntaxError: could not load' }
+    ])
+    expect(vitestJsonFailingCases('not a report')).toEqual([])
+  }, 240_000)
 
   test('without announce the runner prints no group line', async () => {
     const lines: string[] = []

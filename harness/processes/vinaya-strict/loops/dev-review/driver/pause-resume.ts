@@ -712,6 +712,11 @@ export type PauseState = {
    */
   escalationId?: string
   /**
+   * When a run went on past this pause with no answer of its own on record, as a driver does with an automatic-recovery
+   * pause whose escalation record was never written; absent while a run waits in it.
+   */
+  continuedAt?: string
+  /**
    * The in-memory `infrastructureRetries` count at the moment of this pause
    * — a second, independent source for
    * `--resume`'s bound check, alongside `recoverLoopState`'s control-store
@@ -895,6 +900,14 @@ export function readPauseState(root: string, task: number): PauseState | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Whether a resolution read under a held pause's id is that pause's own answer. A pause written with no escalation id
+ * is read under its natural id, which an earlier pause at the same head may have been answered under.
+ */
+export function answersPause(held: PauseState, resolution: { consumedAt?: string }): boolean {
+  return held.escalationId !== undefined || !(Date.parse(resolution.consumedAt ?? '') < Date.parse(held.pausedAt))
 }
 
 // --- authoritative loop-state recovery --------------------------------------
@@ -1124,8 +1137,8 @@ export const PAUSE_REASON_PROFILE: Record<
   infrastructure: {
     requestedAuthority: 'operator',
     attemptedRecovery:
-      'none — a role or artifact the round needed was missing; this is an environment gap, not a content one.',
-    nextActions: ['Fix the missing role/artifact named in `detail`, then resume.']
+      'none that cleared the condition — a setup or provider condition stopped the round, such as a missing role or artifact, an unreadable code host, or a required check still red on an unchanged head; `detail` says which.',
+    nextActions: ['Resolve the condition named in `detail`, then resume.']
   },
   no_push: {
     requestedAuthority: 'operator',

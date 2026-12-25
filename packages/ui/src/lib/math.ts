@@ -21,8 +21,5 @@ export const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
-/** The point `t` of the way through `range`, `t` held to 0…1. */
-export const rangeAt = ([from, to]: readonly [number, number], t: number) => from + (to - from) * clamp01(t)
-
 /** How far `x` is through `a…b`, held to 0…1. */
 export const progressBetween = (x: number, a: number, b: number) => clamp01((x - a) / (b - a))

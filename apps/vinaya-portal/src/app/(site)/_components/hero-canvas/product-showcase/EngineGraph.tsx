@@ -2,8 +2,8 @@
 
 import { ChromeFrame, Text, cn } from '@vinaya/ui'
 import { Bot, Cog, Save } from 'lucide-react'
-import { useReducedMotion } from 'motion/react'
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useReducedMotion } from '../../landing/LandingInteractions'
 
 /* The graph Vinaya's own developer review flow (engine-files.ts) compiles to, its main steps drawn down the panel
    and running. An agent step is a Claude Code or Codex process with its own grant file; a mechanical step runs code,
@@ -105,19 +105,22 @@ function Node({ step, first, running, saved }: { step: Step; first: boolean; run
         </span>
       </span>
       <span className='flex min-w-0 flex-col'>
-        <span className='truncate font-mono text-sm text-foreground'>{step.id}</span>
+        <Text as='span' size='sm' family='mono' tone='foreground' className='truncate'>
+          {step.id}
+        </Text>
         {/* on a phone, whole, on as many lines as it takes */}
-        <span className='truncate font-mono text-xs text-muted-foreground max-md:whitespace-normal'>
+        <Text as='span' size='xs' family='mono' tone='muted' className='truncate max-md:whitespace-normal'>
           {step.kind} · {step.what}
-        </span>
+        </Text>
       </span>
     </span>
   )
 }
 
 export function EngineGraph() {
+  // known only after the first render, so the server's and the browser's are the same; `motion`'s own reads it at once
   const reduced = useReducedMotion()
-  const [tick, setTick] = useState(reduced ? RUN.length - 1 : 0)
+  const [tick, setTick] = useState(0)
   useEffect(() => {
     if (reduced) return
     const timer = setInterval(() => setTick((t) => (t + 1) % RUN.length), 1300)
@@ -125,26 +128,27 @@ export function EngineGraph() {
   }, [reduced])
   const graph = useRef<HTMLDivElement>(null)
   const phoneWays = usePhoneWaysBack(graph)
-  const frame = RUN[tick] ?? RUN[0]
+  const frame = RUN[reduced ? RUN.length - 1 : tick]
   if (!frame) return null
   return (
     <ChromeFrame variant='window' className='h-full overflow-y-auto'>
       {/* one line, whatever the run says: the run's note keeps its words and the label gives way, so the rows under it
           never move as the note changes */}
       {/* on a phone the two take a line each, both whole, so the bar keeps one height */}
-      <div className='flex items-center gap-2.5 border-b border-border px-4 py-3 font-mono text-xs max-md:flex-wrap max-md:gap-y-1'>
-        <Text as='span' size='xs' tone='muted' className='min-w-0 truncate max-md:basis-full'>
+      <div className='flex items-center gap-2.5 border-b border-border px-4 py-3 max-md:flex-wrap max-md:gap-y-1'>
+        <Text as='span' size='xs' family='mono' tone='muted' className='min-w-0 truncate max-md:basis-full'>
           Illustrative flow · selected steps
         </Text>
         <span className='grow' />
-        <span
-          className={cn(
-            'shrink-0 whitespace-nowrap transition-colors duration-500',
-            frame.back === undefined ? 'text-ring' : 'text-destructive'
-          )}
+        <Text
+          as='span'
+          size='xs'
+          family='mono'
+          tone={frame.back === undefined ? 'accent' : 'destructive'}
+          className='shrink-0 whitespace-nowrap transition-colors duration-500'
         >
           {frame.note}
-        </span>
+        </Text>
       </div>
       {/* on a phone the graph sits nearer the left edge, its ways back with it, so the steps' names fit whole */}
       <div ref={graph} className='relative py-5 pr-6 pl-24 max-md:pr-4 max-md:pl-16'>

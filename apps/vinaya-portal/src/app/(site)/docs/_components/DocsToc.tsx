@@ -65,7 +65,7 @@ export function DocsToc() {
               className={cn(
                 '-ml-px block border-l py-1 pl-3 font-sans text-sm transition-colors',
                 active === h.id
-                  ? 'border-ring text-ring'
+                  ? 'border-ring text-ring-ink'
                   : 'border-transparent text-muted-foreground hover:text-foreground'
               )}
             >

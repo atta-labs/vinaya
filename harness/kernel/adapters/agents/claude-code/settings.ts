@@ -13,6 +13,7 @@ import {
   type HookPolicy,
   scratchCacheEnv
 } from '@harness/kernel/isolation/policy'
+import { trialGrants, trialRole } from '@harness/kernel/isolation/trial'
 
 /**
  * The credential routes every role is denied, relative to the home directory: SSH keys, cloud and forge
@@ -76,7 +77,9 @@ export function credentialReadRules(denyRead: readonly string[]): string[] {
   return denyRead.flatMap((path) => [`Read(/${path})`, `Read(/${path}/**)`])
 }
 
-export function generateClaudeSettings(grants: RoleGrants, paths: GeneratorPaths): GeneratedAgentConfig {
+export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorPaths): GeneratedAgentConfig {
+  // An evaluation trial starts from less: the same generator then writes the narrower launch.
+  const grants = paths.trial === undefined ? roleGrants : trialGrants(roleGrants)
   const builtinAllow = Object.entries(grants.tools.claude)
     .filter(([name, decision]) => name !== 'Bash' && decision === 'allow')
     .map(([name]) => name)
@@ -92,7 +95,10 @@ export function generateClaudeSettings(grants: RoleGrants, paths: GeneratorPaths
     tools.map((tool) => mcpRule(server, tool))
   )
   const hookPath = join(paths.generatedDir, 'hooks', 'pre-tool-use.mjs')
-  const writableRoots = resolveGrantValues(grants.writable_roots, paths.variables)
+  const roleWritableRoots = resolveGrantValues(grants.writable_roots, paths.variables)
+  const trial =
+    paths.trial === undefined ? undefined : trialRole(grants, paths.trial, paths.variables, roleWritableRoots)
+  const writableRoots = trial?.writableRoots ?? roleWritableRoots
   const settingsPath = join(paths.generatedDir, 'role-settings.json')
   const mcpPath = join(paths.generatedDir, 'role-mcp.json')
   const denyRead = credentialDenyRead()
@@ -107,7 +113,8 @@ export function generateClaudeSettings(grants: RoleGrants, paths: GeneratorPaths
     shellDeny,
     shellDefaultAllow: shellDefaultAllow,
     writableRoots,
-    guards: grants.hooks
+    guards: grants.hooks,
+    ...(trial === undefined ? {} : { trial: trial.hook })
   }
   const settings = {
     ...(grants.vendor.claude.model === 'process-supplied' ? {} : { model: grants.vendor.claude.model }),
@@ -121,21 +128,38 @@ export function generateClaudeSettings(grants: RoleGrants, paths: GeneratorPaths
     },
     sandbox: {
       enabled: true,
+      // A host with no sandbox is a refused launch in a trial, never an open shell.
+      ...(trial === undefined ? {} : { failIfUnavailable: true }),
       autoAllowBashIfSandboxed: false,
       allowUnsandboxedCommands: false,
       network: {
         allowedDomains: grants.network_domains,
         strictAllowlist: true,
         // The host opt-in turns off only the sandbox's Unix-socket seccomp filter.
-        ...(paths.allowUnixSockets === true ? { allowAllUnixSockets: true } : {})
+        ...(trial === undefined && paths.allowUnixSockets === true ? { allowAllUnixSockets: true } : {})
       },
-      filesystem: { allowWrite: writableRoots, denyRead }
+      filesystem:
+        paths.trial === undefined || trial === undefined
+          ? { allowWrite: writableRoots, denyRead }
+          : {
+              allowWrite: writableRoots,
+              denyRead: [...paths.trial.deniedRoots.shell, ...denyRead],
+              allowRead: trial.readable
+            }
     },
     hooks: {
       PreToolUse: [
         {
-          matcher: 'Bash|Write|Edit|NotebookEdit|Agent|Task|Workflow',
-          hooks: [{ type: 'command', command: `node ${JSON.stringify(hookPath)}`, timeout: 30 }]
+          // A trial checks every tool, and only exit code 2 stops a call when the check itself fails.
+          ...(trial === undefined
+            ? {
+                matcher: 'Bash|Write|Edit|NotebookEdit|Agent|Task|Workflow',
+                hooks: [{ type: 'command', command: `node ${JSON.stringify(hookPath)}`, timeout: 30 }]
+              }
+            : {
+                matcher: '*',
+                hooks: [{ type: 'command', command: `node ${JSON.stringify(hookPath)} || exit 2`, timeout: 30 }]
+              })
         }
       ]
     }
@@ -164,8 +188,9 @@ export function generateClaudeSettings(grants: RoleGrants, paths: GeneratorPaths
     'stream-json',
     '--settings',
     settingsPath,
+    // No source: neither the person's settings, hooks and plugins nor the branch's are loaded. `--settings` is still read.
     '--setting-sources',
-    'user',
+    '',
     // The built-ins offered, by name; an empty list offers none, where leaving the flag out offers the default set.
     // MCP tools and the structured-output tool `--json-schema` adds are offered either way.
     '--tools',
@@ -191,7 +216,14 @@ export function generateClaudeSettings(grants: RoleGrants, paths: GeneratorPaths
       ...launch.slice(2)
     ],
     // The claude.ai account connectors are no tool of the role: its only MCP server is the loop's own.
-    env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false', ...scratchCacheEnv(writableRoots, paths.variables) },
+    env: {
+      ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
+      // Saved memory notes and instruction files load whatever the setting sources say.
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+      ...scratchCacheEnv(writableRoots, paths.variables),
+      ...trial?.env
+    },
     files: {
       'role-settings.json': JSON.stringify(settings, null, 2) + '\n',
       'role-mcp.json': JSON.stringify(mcp, null, 2) + '\n',

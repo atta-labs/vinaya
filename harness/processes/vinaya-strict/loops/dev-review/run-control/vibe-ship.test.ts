@@ -17,9 +17,9 @@ import {
   shipRunId,
   VIBE_WORKFLOW,
   type VibeShipDeps,
-  vibeDraftName,
-  WITHHELD_PLANNER_TOOLS
+  vibeDraftName
 } from './vibe-ship.js'
+import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
 import {
   parseDeferralMarker,
   READY_TESTS_CHECK,

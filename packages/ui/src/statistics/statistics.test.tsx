@@ -1,0 +1,109 @@
+import { describe, expect, test } from 'bun:test'
+import {
+  DEFAULT_STATISTICS_FILTERS,
+  type StatisticsGap,
+  type StatisticsPicture,
+  statisticsPageLinks
+} from '@vinaya/statistics'
+import { demoStatisticsDetail, demoStatisticsPicture } from '@vinaya/statistics/demo'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { StatisticsAnswerPage } from './answer-page'
+import { StatisticsBoard } from './board'
+
+const links = statisticsPageLinks('/statistics', null)
+
+describe('the opened answer', () => {
+  const detail = demoStatisticsDetail('q1')
+  if (!detail) throw new Error('the demo has no first answer')
+  const markup = renderToStaticMarkup(<StatisticsAnswerPage detail={detail} links={links} />)
+
+  test('lists its keys as buttons in a named group, one of them pressed, and never as table rows', () => {
+    expect(markup).not.toMatch(/role="(?:table|row|columnheader)"/)
+    expect(markup).toContain(`role="group" aria-label="${detail.tableLabel}"`)
+    expect(markup.match(/<button[^>]*aria-pressed="(?:true|false)"/g)).toHaveLength(detail.rows.length)
+    expect(markup.match(/<button[^>]*aria-pressed="true"/g)).toHaveLength(1)
+  })
+
+  test('is a heading on a page of its own, and none inside a picture', () => {
+    expect(markup).toContain('<h1')
+    const picture = renderToStaticMarkup(<StatisticsAnswerPage detail={detail} links={links} picture />)
+    expect(picture).not.toMatch(/<h\d/)
+  })
+})
+
+describe('the board', () => {
+  test('picks its period with a select that has a spoken name', () => {
+    const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+    const markup = renderToStaticMarkup(<StatisticsBoard picture={picture} links={links} />)
+    const trigger = /<button[^>]*data-statistics-control="period"[^>]*>/.exec(markup)?.[0] ?? ''
+    expect(trigger).toContain('role="combobox"')
+    expect(trigger).toContain('aria-label="Period"')
+  })
+})
+
+describe('a board with no answer to show', () => {
+  const gap = (...reached: boolean[]): StatisticsGap => ({
+    title: 'Log server not reached.',
+    text: 'Answers use the sources that were read.',
+    sources: reached.map((yes, n) => ({ name: `source ${n}`, reached: yes, detail: yes ? 'read' : 'answered 500' }))
+  })
+  const draw = (missed: StatisticsGap | null, picture: Partial<StatisticsPicture> = {}) =>
+    renderToStaticMarkup(
+      <StatisticsBoard
+        picture={
+          {
+            kind: 'empty',
+            filters: DEFAULT_STATISTICS_FILTERS,
+            processRuns: { 'vinaya-strict': 0, superpowers: 0, gsd: 0 },
+            gap: missed,
+            ...picture
+          } as StatisticsPicture
+        }
+        links={links}
+        onRetry={() => {}}
+      />
+    )
+
+  test('says there are no runs only when the whole Log was read', () => {
+    const empty = draw(null)
+    expect(empty).toContain('data-state="empty"')
+    expect(empty).toContain('No finished Vinaya strict runs in the last 30 days')
+    expect(empty).not.toContain('Try again')
+    expect(empty).not.toContain('role="alert"')
+  })
+
+  test('says it could not be read when nothing was reached: no word on runs, no count, and another try', () => {
+    const failed = draw(gap(false))
+    expect(failed).toContain('data-state="failed"')
+    expect(failed).toContain('role="alert"')
+    expect(failed).toContain('Statistics could not be read')
+    expect(failed).toContain('answered 500')
+    expect(failed).toContain('>Try again</button>')
+    expect(failed).not.toContain('No finished')
+    // the process chips print no run count
+    expect(failed).not.toMatch(/<span>0<\/span>/)
+    expect(draw(null)).toMatch(/<span>0<\/span>/)
+  })
+
+  test('says what it read held none when one source was missed', () => {
+    const partial = draw(gap(true, false))
+    expect(partial).toContain('data-state="partial"')
+    expect(partial).toContain('No finished run in what was read')
+    expect(partial).toContain('it may hold runs')
+    expect(partial).not.toContain('No finished Vinaya strict runs')
+    expect(partial).toContain('>Try again</button>')
+  })
+
+  test('keeps its answers and names the gap when some of the Log was read', () => {
+    const answers = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+    const markup = renderToStaticMarkup(
+      <StatisticsBoard picture={{ ...answers, gap: gap(true, false) } as StatisticsPicture} links={links} />
+    )
+    expect(markup).toContain('data-state="answers"')
+    expect(markup).toContain('Log server not reached.')
+    expect(markup).toMatch(
+      /data-emphasis="quiet"[^>]*data-slot="statistics-gap"|data-slot="statistics-gap"[^>]*data-emphasis="quiet"/
+    )
+    expect(markup).toContain('data-slot="statistics-answer-card"')
+  })
+})

@@ -17,8 +17,18 @@
  *    writes, and the run names no other path.
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { publishingInstructionLine } from '../../loops/dev-review/driver/driver-helpers'
@@ -26,8 +36,17 @@ import { renderDeveloperDoctrineBlock } from '../../loops/dev-review/driver/deve
 import { type GradingSpec, gradeTrial, isTestFile, measureChange, runHiddenTests, splitRecord } from '../harbor-grade'
 import {
   ARCHIVE_DIGEST_PATH,
+  AGENT_LAUNCHER_PATH,
   ARCHIVE_FILE,
+  agentLauncherScript,
+  BRIDGE_COPY_PATH,
+  bridgeBundleCommand,
   CHANGE_CASE_INSTALL,
+  CLOSE_VINAYA_HOME_STEP,
+  CLOSED_HOME_CHECK_SCRIPT,
+  CLOSED_HOME_CHECK_STEP,
+  CLOSED_HOME_GROUP,
+  GROUP_DROP_PATH,
   REPOSITORY_ROOT,
   TASK_USER_HOME,
   taskFiles,
@@ -563,6 +582,8 @@ describe('the Vinaya CLI installed at image build', () => {
     expect(lines[owned]).toContain(`chown -R tester:tester /app /case /logs ${VINAYA_HOME}`)
     expect(lines[owned]).toContain('mkdir -p /logs/agent /logs/verifier')
     expect(lines.slice(owned + 1)).toEqual([
+      `RUN ${CLOSE_VINAYA_HOME_STEP}`,
+      `RUN ${CLOSED_HOME_CHECK_STEP}`,
       `ENV HOME=${TASK_USER_HOME}`,
       'USER tester',
       'ENV GIT_NO_LAZY_FETCH=1',
@@ -601,11 +622,14 @@ describe('the Vinaya CLI installed at image build', () => {
     const [call] = calls as [{ command: string; env: Record<string, string> }]
     expect(call.env.HOME).toBe(TASK_USER_HOME)
     // Every absolute path the command names is one the user owns: the CLI, the case, the tree and the agent logs.
-    const owned = [VINAYA_HOME, '/case', '/app', '/logs/agent']
+    const owned = [VINAYA_HOME, '/case', '/app', '/logs/agent', BRIDGE_COPY_PATH]
     const paths = [...call.command.matchAll(/(?<![\w.])\/[\w./-]+/g)].map((m) => m[0])
     expect(paths.length).toBeGreaterThan(0)
     for (const path of paths) expect(owned.some((dir) => path === dir || path.startsWith(`${dir}/`))).toBe(true)
-    expect(call.command).toContain(`cd ${VINAYA_HOME} && bun harness/processes/vinaya-strict/evals/harbor-trial.ts`)
+    expect(call.command).toContain(
+      `cd ${VINAYA_HOME} && BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun harness/processes/vinaya-strict/evals/harbor-trial.ts`
+    )
+    expect(call.command).toContain(`--bridge ${BRIDGE_COPY_PATH} `)
     expect(call.command).toContain('--case /case/case.json --tree /app')
     expect(call.command).toContain('--record /logs/agent/vinaya-trial-record.json')
     expect(call.command).toContain('--usage /logs/agent/vinaya-usage.json')
@@ -824,4 +848,156 @@ describe("a change trial's publishing instruction and its pull request", () => {
     expect(grade.reason).toBeNull()
     expect(grade.verdicts['generic-change-bound']?.verdict).toBe('pass')
   }, 120_000)
+})
+
+describe('the installed Vinaya is closed to the agent', () => {
+  const citation = loadCitationCaseFile().cases.find((entry) => entry.id === 'dev-correct-citation')
+  const answer = developmentCases('sourceCitation').find((entry) => entry.id === 'dev-correct-citation')
+  const sources = { key: 'sourceCitation' as const, case: answer as NeutralCase, statement: 'Answer it.', citation }
+  const url = (repository: string) => `https://example.invalid/${repository}.git`
+
+  for (const adapter of ['claude-code', 'codex'] as const) {
+    it(`closes the folder after the ownership step and runs the build check after that, for ${adapter}`, () => {
+      const files = taskFiles(sources, '', url, new TextEncoder().encode('a'), adapter)
+      const lines = String(files.get('environment/Dockerfile')?.content).split('\n')
+      const group = lines.findIndex((line) => line.includes(`groupadd --system ${CLOSED_HOME_GROUP}`))
+      const owned = lines.findIndex((line) => line.includes('chown -R tester:tester'))
+      const closed = lines.indexOf(`RUN ${CLOSE_VINAYA_HOME_STEP}`)
+      const checked = lines.indexOf(`RUN ${CLOSED_HOME_CHECK_STEP}`)
+      expect(group).toBeGreaterThan(-1)
+      expect(lines[group]).toContain(`usermod --append --groups ${CLOSED_HOME_GROUP} tester`)
+      expect(owned).toBeGreaterThan(group)
+      expect(closed).toBeGreaterThan(owned)
+      expect(checked).toBeGreaterThan(closed)
+      expect(lines.indexOf('USER tester')).toBeGreaterThan(checked)
+      expect(CLOSE_VINAYA_HOME_STEP).toBe(`chown root:${CLOSED_HOME_GROUP} ${VINAYA_HOME} && chmod 0770 ${VINAYA_HOME}`)
+      expect(CLOSED_HOME_CHECK_STEP).toContain('--init-groups')
+
+      const tools = lines.find((line) => line.includes(GROUP_DROP_PATH)) as string
+      expect(tools).toContain(`install -o root -g ${CLOSED_HOME_GROUP} -m 4750 /usr/bin/setpriv ${GROUP_DROP_PATH}`)
+      expect(tools).toContain('chmod u-s /usr/bin/newgrp')
+      for (const cli of ['claude', 'codex'])
+        expect(tools).toContain(`exec ${AGENT_LAUNCHER_PATH} /opt/agent-tools/real/${cli} "$@"`)
+      expect(files.get('environment/agent-launcher.sh')?.content).toBe(agentLauncherScript())
+      expect(files.get('environment/check-closed-home.sh')?.content).toBe(CLOSED_HOME_CHECK_SCRIPT)
+      expect(CLOSED_HOME_CHECK_SCRIPT).toContain(`${AGENT_LAUNCHER_PATH} /bin/sh -c`)
+      for (const script of ['environment/agent-launcher.sh', 'environment/check-closed-home.sh']) {
+        const path = join(tempDir('harbor-closed-syntax-'), 'script.sh')
+        writeFileSync(path, String(files.get(script)?.content))
+        expect(run('sh', ['-n', path]).status).toBe(0)
+      }
+    })
+  }
+
+  it('names no group, launcher or bridge in a Dockerfile without the archive', () => {
+    const files = taskFiles(sources, '', url)
+    const dockerfile = String(files.get('environment/Dockerfile')?.content)
+    for (const absent of [CLOSED_HOME_GROUP, '/opt/agent-tools', 'dev-tools-bridge', 'setpriv', 'newgrp'])
+      expect(dockerfile).not.toContain(absent)
+    expect(files.has('environment/agent-launcher.sh')).toBe(false)
+    expect(files.has('environment/check-closed-home.sh')).toBe(false)
+  })
+})
+
+describe('the agent launcher', () => {
+  /** The generated script with a stand-in drop program and program, all at temporary paths. */
+  function launcher(dropBody: string, dropMode = 0o755) {
+    const dir = tempDir('harbor-launcher-')
+    const drop = join(dir, 'drop-group')
+    const program = join(dir, 'program')
+    const script = join(dir, 'launch')
+    const log = join(dir, 'drop.log')
+    writeFileSync(drop, `#!/bin/sh\n${dropBody.replaceAll('LOG', log)}\n`, { mode: dropMode })
+    writeFileSync(program, '#!/bin/sh\nprintf "arg=%s\\n" "$@"\necho "tmpdir=${TMPDIR-unset}"\n', { mode: 0o755 })
+    const closed = join(realpathSync(dir), 'closed')
+    mkdirSync(join(closed, 'inside'), { recursive: true })
+    writeFileSync(script, agentLauncherScript(drop, closed), { mode: 0o755 })
+    const start = (tmpdirValue: string) =>
+      run('sh', [script, program, 'two words', '--flag', ''], {
+        env: { PATH: process.env.PATH ?? '', TMPDIR: tmpdirValue }
+      })
+    /** The directory a program started from `cwd` finds itself in. */
+    const directoryFrom = (cwd: string) =>
+      run('sh', [script, '/bin/pwd'], { cwd, env: { PATH: process.env.PATH ?? '' } }).stdout.trim()
+    return { start, directoryFrom, log, dir: realpathSync(dir), closed }
+  }
+  // Records its own arguments, then drops TMPDIR as the C library does for a set-user-id program.
+  const RECORDING_DROP = 'printf "%s\\n" "$1" "$2" "$3" > LOG\nshift 3\nunset TMPDIR\nexec "$@"'
+  const printed = 'arg=two words\narg=--flag\narg=\ntmpdir=/tmp/a b\n'
+
+  it('calls the drop program with the user, its group and the cleared groups, keeping arguments and TMPDIR', () => {
+    const { start, log } = launcher(RECORDING_DROP)
+    const ran = start('/tmp/a b')
+    expect(ran.stderr).toBe('')
+    expect(ran.stdout).toBe(printed)
+    expect(readFileSync(log, 'utf8')).toBe('--reuid=tester\n--regid=tester\n--clear-groups\n')
+  })
+
+  it('starts the program directly when the drop program is not executable for it', () => {
+    const { start, log } = launcher(RECORDING_DROP, 0o644)
+    const ran = start('/tmp/a b')
+    expect(ran.status).toBe(0)
+    expect(ran.stdout).toBe(printed)
+    expect(existsSync(log)).toBe(false)
+  })
+
+  it('fails, and starts nothing, when the drop program fails', () => {
+    const { start } = launcher('exit 3')
+    const ran = start('/tmp/a b')
+    expect(ran.status).toBe(3)
+    expect(ran.stdout).toBe('')
+  })
+
+  it('leaves a working directory inside the closed folder before dropping the group, and keeps any other', () => {
+    const { directoryFrom, dir, closed } = launcher(RECORDING_DROP)
+    expect(directoryFrom(closed)).toBe('/')
+    expect(directoryFrom(join(closed, 'inside'))).toBe('/')
+    expect(directoryFrom(dir)).toBe(dir)
+  })
+})
+
+describe('the bridge copy', () => {
+  it("bundles with the image's own command into one file that, moved away, relays to a real socket", async () => {
+    const built = tempDir('harbor-bridge-built-')
+    const outfile = join(built, 'dev-tools-bridge.js')
+    const bundle = run('sh', ['-c', bridgeBundleCommand(outfile)])
+    expect(bundle.status).toBe(0)
+    const elsewhere = tempDir('harbor-bridge-moved-')
+    const copy = join(elsewhere, BRIDGE_COPY_PATH.split('/').at(-1) as string)
+    renameSync(outfile, copy)
+    expect(readFileSync(copy, 'utf8')).not.toMatch(/^import .* from ['"]\./m)
+
+    const socketPath = join(elsewhere, 's.sock')
+    const received: string[] = []
+    const server = createServer((socket) => {
+      socket.on('data', (chunk) => {
+        received.push(chunk.toString('utf8'))
+        socket.end('{"jsonrpc":"2.0","id":1,"result":{}}\n')
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve))
+    try {
+      const bridge = spawn(process.execPath, [copy, '--socket', socketPath], {
+        cwd: elsewhere,
+        env: stripVinayaEnv(process.env)
+      })
+      const budget = setTimeout(() => bridge.kill('SIGKILL'), 30_000)
+      let stdout = ''
+      bridge.stdout.on('data', (chunk) => {
+        stdout += chunk.toString('utf8')
+      })
+      // Ending stdin lets the bridge exit, as when the agent's CLI closes it.
+      bridge.stdin.end('{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+      const status = await new Promise<number | null>((resolve) => bridge.on('close', resolve))
+      clearTimeout(budget)
+      expect(status).toBe(0)
+      expect(received.join('')).toBe('{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+      expect(stdout).toBe('{"jsonrpc":"2.0","id":1,"result":{}}\n')
+    } finally {
+      server.close()
+    }
+    const refused = run(process.execPath, [copy], { cwd: elsewhere })
+    expect(refused.status).toBe(2)
+    expect(refused.stderr).toContain('--socket')
+  }, 60_000)
 })

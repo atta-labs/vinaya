@@ -215,6 +215,6 @@ describe("Studio's screens", () => {
     expect(html).toContain('data-board-part="list"')
     expect(html).toContain('data-board-status="connecting"')
     expect(html).toContain('Connecting; no tasks received yet.')
-    expect(html).not.toContain('No tasks in this Log')
+    expect(html).not.toContain('No task is on the board')
   })
 })

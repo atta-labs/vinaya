@@ -12,7 +12,6 @@ import {
   DialogTitle,
   Heading,
   NextLink,
-  type ShowcaseColor,
   ShowcaseHeading,
   ShowcasePanelTabs,
   ShowcaseTabs,
@@ -21,6 +20,7 @@ import {
   Text
 } from '@vinaya/ui'
 import { BRAIN_PARTS, DEV_REVIEW_LOOP_HREF, PLAN_REVIEW_LOOP_HREF, brainPartHref } from '../site-pages'
+import { INSTALL_COMMAND } from '../install-command'
 import { SECTION_STAGES, type SectionStage } from './SectionVisuals'
 
 /* What Vinaya is, told in five sections: each is one screen with a number, a big title and one line (the showcase's
@@ -28,7 +28,7 @@ import { SECTION_STAGES, type SectionStage } from './SectionVisuals'
    to the page that says more. The story reads on the sections' own faces; nothing waits behind a click. Each section
    leaves its right-hand side free, marked `data-section-visual`, for the animation that shows it.
 
-   The sections are rendered two ways: as a part of the landing (VinayaSections), and as a page of their own over the
+   The sections are rendered two ways: some of them as a part of the Harness page (VinayaSections), and as a page of their own over the
    hero's scene once its dive has crossed the tunnel (VinayaPresentation, HeroArrival.tsx), scrolled on its own over
    a quiet background in three depths (Backdrop). */
 
@@ -52,8 +52,6 @@ interface Section {
   more: Link
   command?: string
 }
-
-const INSTALL = 'npx @attalabs/vinaya quickstart'
 
 const SECTIONS: Section[] = [
   {
@@ -80,7 +78,7 @@ const SECTIONS: Section[] = [
     id: 'dispatch',
     product: 'Vinaya Harness',
     title: 'Run independent tasks in parallel',
-    line: 'Tasks run side by side, each in its own loop: build, check and review, round after round, until it is green and merges.',
+    line: 'A batch runs tasks side by side, up to the limit you set. Each has its own loop: build, check and review, round after round, until it is ready to merge.',
     points: [
       {
         title: 'Side by side',
@@ -91,9 +89,9 @@ const SECTIONS: Section[] = [
         line: 'One agent builds, the checks run, two others review. Then again, until it is clean.'
       },
       {
-        title: 'Merged when green',
-        tab: 'Merged',
-        line: 'Required checks and both reviews pass, then it merges and the next task starts.'
+        title: 'Ready when green',
+        tab: 'Ready',
+        line: 'Required checks and both reviews pass. Then you merge, or Vinaya does with the merge switch on.'
       }
     ],
     more: { label: 'How the loop works', href: DEV_REVIEW_LOOP_HREF }
@@ -114,7 +112,7 @@ const SECTIONS: Section[] = [
     id: 'learn',
     product: 'Vinaya Brain',
     title: 'Learn from every run',
-    line: 'Vinaya Brain reads every run, finds what keeps failing, and proposes the fix. Mission Control shows your work in progress, Statistics measure it across runs.',
+    line: 'Mission Control shows your work in progress, Statistics measure it across runs. Two commands find what keeps failing and propose a fix. Their screens are planned.',
     points: [
       { title: 'See and measure', line: 'Your agents live, and what each run cost: rounds, time, bottlenecks.' },
       { title: 'Learn', line: 'What keeps costing you, found across your runs.' },
@@ -133,7 +131,7 @@ const SECTIONS: Section[] = [
       { title: 'Make it yours', line: 'One committed file says how your repository is governed.' }
     ],
     more: { label: 'Install guide', href: '/docs/start/get-started' },
-    command: INSTALL
+    command: INSTALL_COMMAND
   }
 ]
 
@@ -219,6 +217,18 @@ function Backdrop({ screens }: { screens: MotionValue<number> }) {
   )
 }
 
+/** A section's way to the page that says more. */
+function MoreLink({ label, href }: Link) {
+  return (
+    <Text size='sm' className='m-0'>
+      <NextLink href={href} variant='link'>
+        {label}
+        <ArrowUpRight aria-hidden className='ml-1 inline size-3.5 align-text-bottom' />
+      </NextLink>
+    </Text>
+  )
+}
+
 /* one section, one screen: at the left its number, title and line (the showcase's section heading, its number muted as
    a step of the run), then its three points and its link; the right is left free for the section's animation (the
    points sit under the text until the screen is wide enough for both) */
@@ -254,12 +264,7 @@ function PresentationSection({ section, index }: { section: Section; index: numb
             <TerminalCommand command={section.command} />
           </div>
         ) : null}
-        <Text size='sm' className='m-0'>
-          <NextLink href={section.more.href} variant='link'>
-            {section.more.label}
-            <ArrowUpRight aria-hidden className='ml-1 inline size-3.5 align-text-bottom' />
-          </NextLink>
-        </Text>
+        <MoreLink {...section.more} />
       </ShowcaseHeading>
       <div aria-hidden data-section-visual={section.id} className='hidden h-full lg:block' />
     </section>
@@ -269,14 +274,15 @@ function PresentationSection({ section, index }: { section: Section; index: numb
 /** The sections whose picture is a drawn panel, not a screen recording. */
 const DRAWN_SECTIONS: ReadonlySet<string> = new Set(['learn'])
 
-/** Each landing section's frame colours: no two sections in a row washed alike. */
-const SECTION_COLORS: readonly [ShowcaseColor, ...ShowcaseColor[]][] = [
-  ['purple', 'orange'],
-  ['orange', 'purple'],
-  ['green', 'purple'],
-  ['amber', 'orange'],
-  ['purple', 'green']
-]
+/** One point's picture. Every picture on the page takes one shape, a terminal's (the tallest of them), so every panel is
+ * one height on every tab: a recorded window sets it itself; a drawn one stands on its foot in it. */
+function SectionPicture({ section, stage, step }: { section: Section; stage: SectionStage; step: number }) {
+  return (
+    <div className={DRAWN_SECTIONS.has(section.id) ? 'flex aspect-[25/18] min-w-0 flex-col justify-end' : 'min-w-0'}>
+      <stage.Window step={step} />
+    </div>
+  )
+}
 
 /** Each landing section's arrangement, in turn, so no two sections in a row are laid out alike. */
 const SECTION_LAYOUTS: readonly ShowcaseTabsLayout[] = ['words-right', 'words-left']
@@ -294,39 +300,18 @@ function useWide() {
   return wide
 }
 
-/* A landing section, told like every showcase section: its number, big title and line, centred, then its points as
+/* A section on a page, told like every showcase section: its big title and line, centred, then its points as
    showcase tabs on one panel: the points in a side bar, on the right or the left by turns, beside the section's window
    playing the picked point's part (SectionVisuals.tsx). One window at a time: the first point's to begin with. On a
    phone the points are tabs along the panel's top edge instead (ShowcasePanelTabs), the caption under the frame. */
-function ShowcaseStory({
-  section,
-  index,
-  stage,
-  numbered
-}: {
-  section: Section
-  index: number
-  stage: SectionStage
-  /** the sections are the page's own numbered run (the landing); a page that shows only some of them, among its own
-   * sections, shows them unnumbered */
-  numbered: boolean
-}) {
+function ShowcaseStory({ section, index, stage }: { section: Section; index: number; stage: SectionStage }) {
   const wide = useWide()
-  const colors = SECTION_COLORS[index % SECTION_COLORS.length] ?? ['orange']
-  const more = (
-    <Text size='sm' className='m-0'>
-      <NextLink href={section.more.href} variant='link'>
-        {section.more.label}
-        <ArrowUpRight aria-hidden className='ml-1 inline size-3.5 align-text-bottom' />
-      </NextLink>
-    </Text>
-  )
+  const more = <MoreLink {...section.more} />
   return (
     <div id={section.id} className='relative px-4 pt-20 lg:px-10 lg:pt-32'>
       <LandingAura index={index} />
       <ShowcaseHeading
         id={`${section.id}-title`}
-        eyebrow={numbered ? `0${index + 1} · ${section.product}` : undefined}
         title={section.title}
         line={section.line}
         className='relative mx-auto max-w-300'
@@ -335,23 +320,15 @@ function ShowcaseStory({
           <div className={wide === undefined ? 'hidden lg:block' : undefined}>
             <ShowcaseTabs
               className='mx-auto w-full max-w-5xl'
-              colors={colors}
+              label={section.title}
               layout={SECTION_LAYOUTS[index % SECTION_LAYOUTS.length]}
               tabs={section.points.map((point, at) => ({
                 label: point.title,
                 title: point.title,
                 line: point.line,
                 picture: (
-                  <div
-                    aria-hidden
-                    data-section-visual={section.id}
-                    // every picture on the page takes one shape, a terminal's (the tallest of them), so every panel is
-                    // one height on every tab: a recorded window sets it itself; a drawn one stands on its foot in it
-                    className={
-                      DRAWN_SECTIONS.has(section.id) ? 'flex aspect-[25/18] min-w-0 flex-col justify-end' : 'min-w-0'
-                    }
-                  >
-                    <stage.Window step={at} />
+                  <div aria-hidden data-section-visual={section.id} className='min-w-0'>
+                    <SectionPicture section={section} stage={stage} step={at} />
                   </div>
                 )
               }))}
@@ -363,7 +340,6 @@ function ShowcaseStory({
           // on a phone the points are tabs along the panel's top edge, the window under them
           <ShowcasePanelTabs
             className={cn('mx-auto w-full', wide === undefined && 'lg:hidden')}
-            colors={colors}
             label={section.title}
             height='h-80 sm:h-110'
             tabs={section.points.map((point, at) => ({
@@ -377,13 +353,7 @@ function ShowcaseStory({
                   data-section-visual={section.id}
                   className='absolute inset-x-4 top-4 bottom-0 overflow-hidden'
                 >
-                  <div
-                    className={
-                      DRAWN_SECTIONS.has(section.id) ? 'flex aspect-[25/18] min-w-0 flex-col justify-end' : 'min-w-0'
-                    }
-                  >
-                    <stage.Window step={at} />
-                  </div>
+                  <SectionPicture section={section} stage={stage} step={at} />
                 </div>
               )
             }))}
@@ -500,21 +470,16 @@ function LandingAura({ index }: { index: number }) {
    The backdrop stays pinned behind them while they pass, and `screens` comes from where the sections' box sits against
    the viewport, so it holds whatever element scrolls the page. */
 export function VinayaSections({
-  sky = false,
   only
 }: {
-  /* a sky is pinned behind the page already (SkyPage.tsx): the sections draw no backdrop and no background */ sky?: boolean
-  /* the sections to draw, by id, in their own order; every one when not given */
-  only?: readonly string[]
+  /** the sections to draw, by id, in their own order */ only: readonly string[]
 }) {
   const box = useRef<HTMLDivElement>(null)
   const screens = useMotionValue(0)
   useEffect(() => {
     const el = box.current
     if (!el) return
-    // only the backdrop pinned behind the sections reads `screens`: under a shared sky there is none, and off screen
-    // nothing shows it, so a scroll elsewhere on the page measures nothing here
-    if (sky) return
+    // off screen nothing shows the backdrop, so a scroll elsewhere on the page measures nothing here
     let near = true
     const on = () => {
       if (near) screens.set(-el.getBoundingClientRect().top / (window.innerHeight || 1))
@@ -533,23 +498,19 @@ export function VinayaSections({
       window.removeEventListener('scroll', on, { capture: true })
       window.removeEventListener('resize', on)
     }
-  }, [screens, sky])
+  }, [screens])
   return (
-    // under a shared sky the box clips only sideways: the last section's aura (AuraGlow.tsx) reaches past its bottom
-    // and fades into the portals below instead of ending on this box's edge
-    <div ref={box} className={sky ? 'relative overflow-x-clip' : 'relative overflow-clip bg-background'}>
-      {sky ? null : (
-        <div className='sticky top-0 -mb-[100dvh] h-dvh'>
+    <div ref={box} className='relative overflow-clip bg-background'>
+      {/* the pinned holder takes no height, so the sections start at the box's top and the backdrop stays pinned until
+          the box's very end */}
+      <div className='sticky top-0 h-0'>
+        <div className='absolute inset-x-0 top-0 h-dvh'>
           <Backdrop screens={screens} />
         </div>
-      )}
-      {PAGE_SECTIONS.filter((section) => !only || only.includes(section.id)).map((section, i) => {
+      </div>
+      {PAGE_SECTIONS.filter((section) => only.includes(section.id)).map((section, i) => {
         const stage = SECTION_STAGES[section.id]
-        return stage ? (
-          <ShowcaseStory key={section.id} section={section} index={i} stage={stage} numbered={!only} />
-        ) : (
-          <PresentationSection key={section.id} section={section} index={i} />
-        )
+        return stage && <ShowcaseStory key={section.id} section={section} index={i} stage={stage} />
       })}
     </div>
   )

@@ -3,12 +3,11 @@ import { readFileSync } from 'node:fs'
 import { ENTRANCE_MS, FIRST_STARS } from './first-stars'
 import {
   FACTORY_TIMELINE,
-  HARNESS_TIMELINE,
   heroOpening,
   NAMED_OPENINGS,
   opensAtOnce,
   LANDING_TIMELINE,
-  openingRealAt,
+  type HeroTimeline,
   openingStart,
   UNDEPLOY_HOLD_S,
   UNDEPLOY_S,
@@ -41,10 +40,13 @@ const BEATS: [string, number][] = [
   ]
 ]
 
+/** When a scene second at or after the opening's wave is on screen, seconds after the first frame. */
+const openingRealAt = (timeline: HeroTimeline, sceneSecond: number, waveAt: number) =>
+  sceneSecond - openingStart(timeline, waveAt)
+
 describe('the build-first opening', () => {
   it('and every other timeline but the retract one run on their own clock', () => {
-    for (const t of [SELF_PLAYING_TIMELINE, LANDING_TIMELINE, HARNESS_TIMELINE])
-      expect(openingStart(t, WAVE_AT)).toBe(0)
+    for (const t of [SELF_PLAYING_TIMELINE, LANDING_TIMELINE]) expect(openingStart(t, WAVE_AT)).toBe(0)
   })
 
   it('is what a page renders with outside a browser', () => {

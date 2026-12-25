@@ -32,7 +32,7 @@ export const STATIONS: readonly Station[] = [
     does: 'code and security',
     icons: [iconForName('Reviewer'), iconForName('Security reviewer')]
   },
-  { key: 'pr', name: 'Pull request', does: 'merged when green', icons: [] }
+  { key: 'pr', name: 'Pull request', does: 'ready to merge', icons: [] }
 ]
 
 /** Why each station is built the way it is, in the words the harness pages use. */
@@ -59,15 +59,10 @@ export const WHY: readonly { title: string; line: string }[] = [
     line: 'One for code, one for security. Each reads a clean, read-only copy and cannot change the code.'
   },
   {
-    title: 'Merged when green.',
-    line: 'Required checks and both reviews pass, then it merges and the next task starts.'
+    title: 'Ready when green.',
+    line: 'Required checks and both reviews pass. Then you merge, or Vinaya does with the merge switch on.'
   }
 ]
-
-export const BACK = 'text-destructive'
-export const OK = 'text-success'
-
-/** How long each frame shows, and how many frames the finished run holds before it starts again. */
 
 /** A station's tile and ink in each state: dim, full ink and pulsing, green, red and dashed. */
 const TILE: Record<At, string> = {
@@ -101,13 +96,13 @@ export function StationTile({
     <span
       aria-hidden
       className={cn(
-        'relative z-[1] inline-flex shrink-0 items-center justify-center border bg-card transition-colors duration-500',
+        'relative z-1 inline-flex shrink-0 items-center justify-center border bg-card transition-colors duration-500',
         lg
           ? tall
-            ? 'mt-[-3rem] h-28 w-16 rounded-xl'
+            ? '-mt-12 h-28 w-16 rounded-xl'
             : 'size-16 rounded-xl'
           : tall
-            ? 'mt-[-2.5rem] h-22 w-12 rounded-xl'
+            ? '-mt-10 h-22 w-12 rounded-xl'
             : 'size-12 rounded-xl',
         TILE[at],
         ONE_INK

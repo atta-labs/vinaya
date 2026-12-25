@@ -102,10 +102,11 @@ import {
   readAssessment,
   readForgeCi,
   type RecordedApprovalCarry,
-  firstFailureLine,
+  roundTestFailureLine,
   isPlainDirectory,
   isUnnamedTest,
   type RecordedRoundTests,
+  type RoundTestFailedCase,
   type RoundTestAttempt,
   type RoundTestBaseRun,
   type RoundTestHeadRuns,
@@ -210,6 +211,16 @@ export interface RoundTestFailure {
   changed?: boolean
   /** The file's isolated attempts at the exact head (up to five, stopping at the first failure). */
   atHead?: RoundTestHeadRuns
+  /**
+   * The file's first failing case and the line of its own error, read from the run's recorded result or, when that
+   * holds no case for the file, from the file's own failing lines. Absent when no failing case was found.
+   */
+  failedCase?: RoundTestFailedCase
+  /**
+   * Set when neither the run's recorded result nor the file's own output held a failure: nothing is quoted, and
+   * `log` is the path of the run's kept log, or `null` when none was kept.
+   */
+  notFound?: { log: string | null }
 }
 
 export interface RoundTestsResult {
@@ -461,6 +472,22 @@ function recordedRerunFacts(failure: RoundTestFailure): {
   }
 }
 
+/**
+ * What the round read of a failing file's failure, as recorded: its first failing case and that case's error line,
+ * both untrusted test output, sanitized and bounded; or that no failure was found, with the kept log's path.
+ */
+function recordedFailureRead(failure: RoundTestFailure): {
+  failedCase?: RoundTestFailedCase
+  notFound?: { log: string | null }
+} {
+  const found = failure.failedCase
+  if (found !== undefined && typeof found.name === 'string' && typeof found.error === 'string')
+    return { failedCase: { name: sanitizeForgeText(found.name, 200), error: sanitizeForgeText(found.error, 300) } }
+  if (failure.notFound === undefined) return {}
+  const log = failure.notFound.log
+  return { notFound: { log: typeof log === 'string' && log !== '' ? sanitizeForgeText(log, 400) : null } }
+}
+
 const nowOf = (fns: V2Functions): (() => number) => fns.now ?? (() => Date.now())
 
 /** The round's local checks: `check --all --local`, judging the staged pull-request body where CI will judge the real one. */
@@ -533,7 +560,8 @@ export async function runRoundTestsStep(
   }
   const record = (result: RecordedRoundTests['result'], head: string): { exitCode: number; stdout: string } => {
     const failed = result.outcome === 'failed' ? result.firstFailure : undefined
-    const errorLine = failed ? firstFailureLine(failed.excerpt) : ''
+    // The first failing case and its error are the record's own fields; a result recorded without them is read as before.
+    const errorLine = failed ? roundTestFailureLine(failed) : ''
     const named = failed
       ? `: first failure ${isUnnamedTest(failed.test) ? '' : `${failed.test} `}at ${failed.location}${errorLine ? `: ${errorLine}` : ''}`
       : ''
@@ -616,7 +644,8 @@ export async function runRoundTestsStep(
               excerpt: sanitizeForgeText(failure.excerpt, MAX_FAILURE_EXCERPT_CHARS),
               ...recordedDirectory(failure.directory),
               ...recordedBaseRun(failure.atBase),
-              ...recordedRerunFacts(failure)
+              ...recordedRerunFacts(failure),
+              ...recordedFailureRead(failure)
             }
           }
         : {}),
@@ -628,7 +657,8 @@ export async function runRoundTestsStep(
               excerpt: sanitizeForgeText(other.excerpt, MAX_FAILURE_EXCERPT_CHARS),
               ...recordedDirectory(other.directory),
               ...recordedBaseRun(other.atBase),
-              ...recordedRerunFacts(other)
+              ...recordedRerunFacts(other),
+              ...recordedFailureRead(other)
             })),
             ...(ran.otherFailures.length > MAX_OTHER_FAILURES || (ran.otherFailuresOmitted ?? 0) > 0
               ? {
@@ -1584,9 +1614,17 @@ async function readCiStep(
     task,
     results,
     'ci-red',
-    `CI is red on pull request #${open.number} at ${head}. Failing check-run(s): ${ci.failingChecks.length > 0 ? ci.failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${failureExcerptsOnHead(task, fns, head)}`,
+    `CI is red on pull request #${open.number} at ${head}. Failing check-run(s): ${ci.failingChecks.length > 0 ? ci.failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, head)}`,
     { ...ci, events }
   )
+}
+
+/**
+ * What every red-CI send-back says about a failure the change did not cause. "At most one": the recheck of an
+ * unchanged head asks no rerun when the head no longer reads red, or when the owed check is not the red one.
+ */
+export function uncausedRedCheckSentence(): string {
+  return ' If the failure is not caused by your change, change nothing and report the turn completed: the loop then asks the code host for at most one rerun of the failed jobs on this head, and a check that is still red afterwards stops the run for a person.'
 }
 
 /** The required CI the ready push's record binds to its head — deferred or locally tested — or null when none is owed. */
@@ -1951,7 +1989,7 @@ async function readRequiredCiStep(
         task,
         results,
         'ci-red',
-        `The required check ${owed.check} is red on pull request #${pr} at ${owed.head}. Failing job(s): ${failingChecks.join(', ')}. Fix them, commit, and publish the fix with publish_changes on this SAME branch.${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
+        `The required check ${owed.check} is red on pull request #${pr} at ${owed.head}. Failing job(s): ${failingChecks.join(', ')}. Fix them, commit, and publish the fix with publish_changes on this SAME branch.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
         {
           ...base,
           conclusion: 'red',
@@ -1986,7 +2024,7 @@ async function readRequiredCiStep(
         task,
         results,
         'ci-red',
-        `CI is red on pull request #${pr} at ${owed.head}. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch.${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
+        `CI is red on pull request #${pr} at ${owed.head}. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
         {
           ...base,
           conclusion: 'red',
@@ -2248,7 +2286,7 @@ function reconcileCiRed(
   const sendBack: SendBack = {
     kind: 'ci-red',
     headBefore: head,
-    detail: `CI turned red on pull request #${open.number} at ${head} after it was published. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${failureExcerptsOnHead(task, fns, head)}`
+    detail: `CI turned red on pull request #${open.number} at ${head} after it was published. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, head)}`
   }
   return {
     exitCode: EXIT_CI_RED_REENTRY,
