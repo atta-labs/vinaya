@@ -18,7 +18,16 @@
  */
 import { afterAll, describe, expect, it } from 'bun:test'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -875,7 +884,7 @@ describe('the installed Vinaya is closed to the agent', () => {
       for (const script of ['environment/agent-launcher.sh', 'environment/check-closed-home.sh']) {
         const path = join(tempDir('harbor-closed-syntax-'), 'script.sh')
         writeFileSync(path, String(files.get(script)?.content))
-        expect(spawnSync('sh', ['-n', path]).status).toBe(0)
+        expect(run('sh', ['-n', path]).status).toBe(0)
       }
     })
   }
@@ -900,39 +909,50 @@ describe('the agent launcher', () => {
     const log = join(dir, 'drop.log')
     writeFileSync(drop, `#!/bin/sh\n${dropBody.replaceAll('LOG', log)}\n`, { mode: dropMode })
     writeFileSync(program, '#!/bin/sh\nprintf "arg=%s\\n" "$@"\necho "tmpdir=${TMPDIR-unset}"\n', { mode: 0o755 })
-    writeFileSync(script, agentLauncherScript(drop, join(dir, 'closed')), { mode: 0o755 })
-    const run = (tmpdirValue: string) =>
-      spawnSync('sh', [script, program, 'two words', '--flag', ''], {
-        encoding: 'utf8',
+    const closed = join(realpathSync(dir), 'closed')
+    mkdirSync(join(closed, 'inside'), { recursive: true })
+    writeFileSync(script, agentLauncherScript(drop, closed), { mode: 0o755 })
+    const start = (tmpdirValue: string) =>
+      run('sh', [script, program, 'two words', '--flag', ''], {
         env: { PATH: process.env.PATH ?? '', TMPDIR: tmpdirValue }
       })
-    return { run, log }
+    /** The directory a program started from `cwd` finds itself in. */
+    const directoryFrom = (cwd: string) =>
+      run('sh', [script, '/bin/pwd'], { cwd, env: { PATH: process.env.PATH ?? '' } }).stdout.trim()
+    return { start, directoryFrom, log, dir: realpathSync(dir), closed }
   }
   // Records its own arguments, then drops TMPDIR as the C library does for a set-user-id program.
   const RECORDING_DROP = 'printf "%s\\n" "$1" "$2" "$3" > LOG\nshift 3\nunset TMPDIR\nexec "$@"'
   const printed = 'arg=two words\narg=--flag\narg=\ntmpdir=/tmp/a b\n'
 
   it('calls the drop program with the user, its group and the cleared groups, keeping arguments and TMPDIR', () => {
-    const { run, log } = launcher(RECORDING_DROP)
-    const ran = run('/tmp/a b')
+    const { start, log } = launcher(RECORDING_DROP)
+    const ran = start('/tmp/a b')
     expect(ran.stderr).toBe('')
     expect(ran.stdout).toBe(printed)
     expect(readFileSync(log, 'utf8')).toBe('--reuid=tester\n--regid=tester\n--clear-groups\n')
   })
 
   it('starts the program directly when the drop program is not executable for it', () => {
-    const { run, log } = launcher(RECORDING_DROP, 0o644)
-    const ran = run('/tmp/a b')
+    const { start, log } = launcher(RECORDING_DROP, 0o644)
+    const ran = start('/tmp/a b')
     expect(ran.status).toBe(0)
     expect(ran.stdout).toBe(printed)
     expect(existsSync(log)).toBe(false)
   })
 
   it('fails, and starts nothing, when the drop program fails', () => {
-    const { run } = launcher('exit 3')
-    const ran = run('/tmp/a b')
+    const { start } = launcher('exit 3')
+    const ran = start('/tmp/a b')
     expect(ran.status).toBe(3)
     expect(ran.stdout).toBe('')
+  })
+
+  it('leaves a working directory inside the closed folder before dropping the group, and keeps any other', () => {
+    const { directoryFrom, dir, closed } = launcher(RECORDING_DROP)
+    expect(directoryFrom(closed)).toBe('/')
+    expect(directoryFrom(join(closed, 'inside'))).toBe('/')
+    expect(directoryFrom(dir)).toBe(dir)
   })
 })
 
@@ -940,7 +960,7 @@ describe('the bridge copy', () => {
   it("bundles with the image's own command into one file that, moved away, relays to a real socket", async () => {
     const built = tempDir('harbor-bridge-built-')
     const outfile = join(built, 'dev-tools-bridge.js')
-    const bundle = spawnSync('sh', ['-c', bridgeBundleCommand(outfile)], { cwd: REPOSITORY_ROOT, encoding: 'utf8' })
+    const bundle = run('sh', ['-c', bridgeBundleCommand(outfile)])
     expect(bundle.status).toBe(0)
     const elsewhere = tempDir('harbor-bridge-moved-')
     const copy = join(elsewhere, BRIDGE_COPY_PATH.split('/').at(-1) as string)
@@ -957,20 +977,26 @@ describe('the bridge copy', () => {
     })
     await new Promise<void>((resolve) => server.listen(socketPath, resolve))
     try {
-      const bridge = spawn(process.execPath, [copy, '--socket', socketPath], { cwd: elsewhere })
+      const bridge = spawn(process.execPath, [copy, '--socket', socketPath], {
+        cwd: elsewhere,
+        env: stripVinayaEnv(process.env)
+      })
+      const budget = setTimeout(() => bridge.kill('SIGKILL'), 30_000)
       let stdout = ''
       bridge.stdout.on('data', (chunk) => {
         stdout += chunk.toString('utf8')
       })
-      bridge.stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
+      // Ending stdin lets the bridge exit, as when the agent's CLI closes it.
+      bridge.stdin.end('{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
       const status = await new Promise<number | null>((resolve) => bridge.on('close', resolve))
+      clearTimeout(budget)
       expect(status).toBe(0)
       expect(received.join('')).toBe('{"jsonrpc":"2.0","id":1,"method":"ping"}\n')
       expect(stdout).toBe('{"jsonrpc":"2.0","id":1,"result":{}}\n')
     } finally {
       server.close()
     }
-    const refused = spawnSync(process.execPath, [copy], { cwd: elsewhere, encoding: 'utf8' })
+    const refused = run(process.execPath, [copy], { cwd: elsewhere })
     expect(refused.status).toBe(2)
     expect(refused.stderr).toContain('--socket')
   }, 60_000)
