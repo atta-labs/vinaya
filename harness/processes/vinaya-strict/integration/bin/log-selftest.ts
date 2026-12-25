@@ -29,6 +29,7 @@ import { buildHeader } from '@harness/kernel/log/envelope'
 import { LogEventSchema } from '@harness/kernel/log/schema'
 import { redact } from '@harness/kernel/log/redact'
 import { loadConfig, resolveLogsHeaderValues, type VinayaConfig } from '../config/compose.js'
+import { resolveLogsReadHeadersFor } from '@harness/kernel/config/schema/config-schema.js'
 import { statsUrlFrom } from '@harness/kernel/log/client/log-sync-server-source.js'
 import {
   logsCredentialMissing,
@@ -67,8 +68,8 @@ export type LogSelftestDeps = {
   resolveDestination: () => Promise<ResolvedLogDestination>
   /** The RAW effective server setting (un-substituted headers) — `resolveUnattendedServerSetting`, for the credential-present check. */
   resolveServerSetting: () => Promise<{ url: string; headers?: Record<string, string> } | null>
-  /** The working tree's RAW `logs.readHeaders` (the read credential, `${VAR}` un-substituted), or `undefined` when none is configured. */
-  readReadHeaders: () => Record<string, string> | undefined
+  /** The working tree's RAW `logs.readHeaders` (the read credential, `${VAR}` un-substituted) for the server at `url`, or `undefined` when none applies to it. */
+  readReadHeaders: (url: string) => Record<string, string> | undefined
   /** Substitutes `${VAR}` references in a header map — `resolveLogsHeaderValues`. */
   resolveHeaders: (headers: Record<string, string> | undefined) => Record<string, string> | undefined
   /** The stats route before the send: the last stored `seq`, so the read-back pages forward from there, and the server's `schema_digest` (`null` when it reports none). */
@@ -157,7 +158,7 @@ export function realLogSelftestDeps(): LogSelftestDeps {
   return {
     resolveDestination: () => resolveUnattendedLogDestination(),
     resolveServerSetting: () => resolveUnattendedServerSetting(),
-    readReadHeaders: () => (config?.logs || undefined)?.readHeaders,
+    readReadHeaders: (url) => resolveLogsReadHeadersFor(url, config),
     resolveHeaders: (headers) => resolveLogsHeaderValues(headers, process.env),
     readLastSeq: async (url, headers) => {
       try {
@@ -303,12 +304,11 @@ export async function runLogSelftest(deps: LogSelftestDeps): Promise<SelftestRes
 
   // The read credential is separate from the ingest one (the server refuses an
   // ingest token on a read route), so a read-back needs `logs.readHeaders`.
-  const rawRead = deps.readReadHeaders()
+  const rawRead = deps.readReadHeaders(destination.url)
   if (rawRead === undefined) {
     return {
       pass: false,
-      reason:
-        "no read credential is configured — set `logs.readHeaders` in vinaya.config.json to the server's read token (referenced by variable name rather than written out), so the self-test can read its own event back."
+      reason: `no read credential is configured for ${destination.url} — set \`logs.readHeaders\` beside that same \`logs.url\` in vinaya.config.json to the server's read token (referenced by variable name rather than written out), so the self-test can read its own event back.`
     }
   }
   if (logsCredentialMissing(rawRead, deps.env)) {

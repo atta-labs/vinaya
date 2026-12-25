@@ -9,6 +9,7 @@ import {
   lintEnvDeclarations,
   resolveAgentVendors,
   resolveLogsHeaderValues,
+  resolveLogsReadHeadersFor,
   resolveLogsSetting,
   resolveRuntimeDirSetting,
   resolveTaskRunner,
@@ -37,6 +38,24 @@ test('accepts an OTLP address independent of the legacy destination and requires
     expect(schema.parse({ logs }).logs).toEqual(logs)
   }
   expect(issues({ logs: { url: 'https://legacy.example', otlp: { headers: otlp.headers } } })).not.toEqual([])
+})
+
+describe('logs.readHeaders requires an address to read from', () => {
+  const otlp = { url: 'https://collector.example' }
+  const readHeaders = { authorization: 'Bearer ${READ_TOKEN}' }
+  const refusal = ['logs: logs: readHeaders requires otlp or url']
+  const cases: [string, Record<string, unknown>, string[]][] = [
+    ['otlp and readHeaders are accepted', { otlp, readHeaders }, []],
+    ['url and readHeaders are accepted', { url: 'https://legacy.example', readHeaders }, []],
+    ['folder, otlp and readHeaders are accepted', { folder: '/logs', otlp, readHeaders }, []],
+    ['readHeaders alone is refused', { readHeaders }, refusal],
+    ['folder and readHeaders are refused', { folder: '/logs', readHeaders }, refusal]
+  ]
+  for (const [name, logs, expected] of cases) {
+    test(name, () => {
+      expect(issues({ logs })).toEqual(expected)
+    })
+  }
 })
 
 describe('the kernel configuration schema', () => {
@@ -126,6 +145,21 @@ describe('the kernel configuration resolvers', () => {
       })
     ).toEqual({ url: 'https://example.test', headers: { A: 'anchored' } })
     expect(resolveTrustAnchorLogsDestination({ folder: '/x' }, { logs: { folder: '/y' } })).toBeNull()
+  })
+
+  test('read headers apply only to the server address the same configuration names', () => {
+    const older = 'https://older.example.test/events'
+    const readHeaders = { authorization: 'read' }
+    expect(resolveLogsReadHeadersFor(older, { logs: { url: older, readHeaders } })).toEqual(readHeaders)
+    expect(
+      resolveLogsReadHeadersFor(older, { logs: { otlp: { url: 'https://collector.example.test' }, readHeaders } })
+    ).toBeUndefined()
+    expect(
+      resolveLogsReadHeadersFor(older, { logs: { url: 'https://other.example.test/events', readHeaders } })
+    ).toBeUndefined()
+    expect(resolveLogsReadHeadersFor(older, { logs: { url: older } })).toBeUndefined()
+    expect(resolveLogsReadHeadersFor(older, { logs: false })).toBeUndefined()
+    expect(resolveLogsReadHeadersFor(older, null)).toBeUndefined()
   })
 
   test('header references resolve from the environment, an unset one to the empty string', () => {
