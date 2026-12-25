@@ -1,0 +1,490 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { draftFingerprint, parsePlanDraft, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
+import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
+import { plannerAgentFromEnv } from '@harness/workflow/thinking/planner/tools/planner-operations.js'
+import { type BuildDeps, buildPlannerPrompt, buildTrancheName, plannerVendorEnv, runBuild } from './build.js'
+import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
+
+const DOCUMENT = '# Export\n\n- A reader exports a list as a file.\n- The export runs at night.\n'
+const TRANCHE = 'export-lists-v1'
+const FILE = 'docs/export-lists.md'
+
+let root = ''
+let work = ''
+const savedEnv: Record<string, string | undefined> = {}
+let gitConfigDir = ''
+beforeAll(() => {
+  // Every git call here, the library's included, reads a scratch identity and no machine-wide hook setting.
+  gitConfigDir = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-build-gitconfig-')))
+  const config = join(gitConfigDir, 'config')
+  writeFileSync(config, '[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n')
+  for (const [key, value] of Object.entries({ GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' })) {
+    savedEnv[key] = process.env[key]
+    process.env[key] = value
+  }
+})
+afterAll(() => {
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  rmSync(gitConfigDir, { recursive: true, force: true })
+})
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+
+/** A bare remote on `main` and a checkout at its tip, holding the document. */
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-build-')))
+  work = join(root, 'work')
+  git(root, 'init', '--bare', '-b', 'main', join(root, 'origin.git'))
+  git(root, 'clone', join(root, 'origin.git'), work)
+  mkdirSync(join(work, 'docs'))
+  writeFileSync(join(work, FILE), DOCUMENT)
+  writeFileSync(join(work, 'code.ts'), 'export const one = 1\n')
+  git(work, 'add', '.')
+  git(work, 'commit', '-m', 'base')
+  git(work, 'push', 'origin', 'main')
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+type World = {
+  deps: BuildDeps
+  /** The stored draft, as the Planner's tool server would hold it. */
+  plan: { draft: PlanDraft | null }
+  /** Every writing or judging step, in order. */
+  calls: string[]
+  /** The vendor each Planner tool server was started for. */
+  seats: string[]
+  prompts: string[]
+  /** What the fakes answer. */
+  answers: {
+    checkFindings: string[]
+    reviewFindings: { task: number | null; question: number; resolution: string }[]
+    batchError: string | null
+    publishError: string | null
+    plannerFails: boolean
+  }
+  /** The scope document each review round judged. */
+  judged: (string | undefined)[]
+}
+
+function world(over: Partial<BuildDeps> = {}): World {
+  const plan: World['plan'] = { draft: null }
+  const calls: string[] = []
+  const seats: string[] = []
+  const prompts: string[] = []
+  const judged: (string | undefined)[] = []
+  const answers: World['answers'] = {
+    checkFindings: [],
+    reviewFindings: [],
+    batchError: null,
+    publishError: null,
+    plannerFails: false
+  }
+  // One round's result, applying to the exact draft it judged.
+  let round: { fingerprint: string; approved: boolean } | null = null
+  let rounds = 0
+  const principal = new Set<string>()
+  const openFindings = () => answers.reviewFindings.map((f, i) => ({ id: `r1-f${i + 1}`, ...f }))
+  const deps: BuildDeps = {
+    cwd: work,
+    env: {},
+    runtimeDir: () => join(root, 'runtime'),
+    remoteDefault: (cwd) => resolveRemoteDefaultBranch(cwd),
+    planner: (_cwd, agent) => {
+      seats.push(agent)
+      return {
+        call: async (tool, args) => {
+          const draft = plan.draft
+          const refusal = (...messages: string[]) =>
+            ({ ok: false, message: messages[0] as string, findings: messages }) as const
+          if (tool === 'plan_draft_submit') {
+            const parsed = parsePlanDraft(args)
+            if (!parsed.ok) return refusal(...parsed.errors)
+            plan.draft = parsed.draft
+            return { ok: true, result: { fingerprint: draftFingerprint(parsed.draft) } }
+          }
+          if (draft === null || draft.tranche !== args.tranche) return refusal('no draft is stored')
+          const fingerprint = draftFingerprint(draft)
+          if (tool === 'plan_draft_read') return { ok: true, result: { draft, fingerprint } }
+          if (tool === 'plan_draft_check') {
+            return answers.checkFindings.length > 0
+              ? refusal(...answers.checkFindings)
+              : { ok: true, result: { fingerprint, warnings: [] } }
+          }
+          if (tool === 'plan_review_status') {
+            const applies = round?.fingerprint === fingerprint
+            const status = {
+              fingerprint,
+              roundsSpent: rounds,
+              approved: applies && round?.approved === true,
+              stale: round !== null && !applies,
+              principalApproved: principal.has(fingerprint),
+              openFindings: openFindings(),
+              decisions: []
+            }
+            return { ok: true, result: { status } }
+          }
+          calls.push(tool)
+          if (tool === 'plan_review_start') {
+            judged.push(draft.scopeDocument)
+            rounds++
+            round = { fingerprint, approved: answers.reviewFindings.length === 0 }
+            const verdict = round.approved ? 'approved' : 'not_approved'
+            return { ok: true, result: { fingerprint, verdict, openFindings: openFindings() } }
+          }
+          if (tool === 'plan_approve') {
+            principal.add(String(args.fingerprint))
+            return { ok: true, result: {} }
+          }
+          if (tool === 'plan_publish') {
+            if (answers.publishError !== null) return refusal(answers.publishError)
+            plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, issue: 100 + t.number })) }
+            return {
+              ok: true,
+              result: { tasks: plan.draft.tasks.map((t) => ({ task: t.number, issue: t.issue })) }
+            }
+          }
+          return refusal(`unknown tool ${tool}`)
+        },
+        close: () => {}
+      }
+    },
+    dispatch: async (role, agent, prompt, opts) => {
+      calls.push(`dispatch ${role} ${agent} withheld=${opts.plannerSeat?.withheldTools.join(',')}`)
+      prompts.push(prompt)
+      if (answers.plannerFails) return { failureReason: 'timeout' } as never
+      plan.draft = {
+        schemaVersion: 1,
+        tranche: TRANCHE,
+        revision: git(work, 'rev-parse', 'HEAD'),
+        reviewQuestionVersion: 'v1',
+        tasks: [
+          { number: 1, issue: null, title: 'Feat(app): Write the file', body: '`Depends-on: —`', labels: [] },
+          {
+            number: 2,
+            issue: null,
+            title: 'Feat(app): Offer the export',
+            body: '**Dependency rationale** — `Depends-on: 1` `Conflicts-with: —`',
+            labels: []
+          }
+        ],
+        scope: [
+          { item: 'A reader exports a list as a file.', disposition: { kind: 'delivered', task: 2 } },
+          { item: 'The export runs at night.', disposition: { kind: 'left-out', reason: 'no time is named' } }
+        ]
+      }
+      return { failureReason: undefined } as never
+    },
+    plannerSeat: () => ({ command: 'serve', args: [], withheldTools: WITHHELD_PLANNER_TOOLS }),
+    doctrineCommand: () => 'vinaya doctrine --role planner --print',
+    readActor: () => 'principal-login',
+    principals: () => ['principal-login'],
+    trancheHasIssues: () => false,
+    startBatch: async (tranche, agent) => {
+      calls.push(`batch ${tranche} ${agent}`)
+      if (answers.batchError !== null) throw new Error(answers.batchError)
+      return { pid: 4242, logFile: '/logs/batch.log', started: true }
+    },
+    processIdentity: () => ({ pid: 1, startTime: 'now' }),
+    isAlive: () => false,
+    out: () => {},
+    ...over
+  }
+  return { deps, plan, calls, seats, prompts, answers, judged }
+}
+
+const first = (w: World, agent: 'claude' | 'codex' = 'codex') => runBuild({ document: FILE, agent }, w.deps)
+const fingerprintOf = (message: string): string => /Fingerprint: (\S+)/.exec(message)?.[1] ?? 'none printed'
+const planners = (w: World) => w.calls.filter((call) => call.startsWith('dispatch')).length
+
+describe('the first run on a document', () => {
+  it('starts a Planner without the approval and publish tools, and stops with the plan and its fingerprint', async () => {
+    const w = world()
+    const result = await first(w)
+    expect(result.kind).toBe('stopped')
+    expect(w.calls).toEqual(['dispatch planner codex withheld=plan_approve,plan_publish', 'plan_review_start'])
+    expect(result.message).toContain(`\`${TRANCHE}\``)
+    expect(result.message).toContain('  1. Feat(app): Write the file\n  2. Feat(app): Offer the export (after 1)')
+    expect(result.message).toContain('The export runs at night. (no time is named)')
+    expect(fingerprintOf(result.message)).toBe(draftFingerprint(w.plan.draft as PlanDraft))
+    expect(result.message).toContain(`vinaya build --approve ${fingerprintOf(result.message)}`)
+    expect(w.prompts[0]).toContain(DOCUMENT)
+  })
+
+  it('gives the plan review the document itself as the agreed scope, whatever the Planner stored', async () => {
+    const w = world()
+    await first(w)
+    expect(w.judged).toEqual([DOCUMENT])
+    expect(w.plan.draft?.reviewQuestionVersion).toBe('1')
+  })
+
+  it('stops on a failing plan check with every finding, no review round and no fingerprint', async () => {
+    const w = world()
+    w.answers.checkFindings = ['task 1: no Surface', 'task 2: no Test plan']
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('- task 1: no Surface\n- task 2: no Test plan')
+    expect(result.message).not.toContain('--approve')
+    expect(w.calls).not.toContain('plan_review_start')
+  })
+
+  it('stops on a blocking review finding with no fingerprint, and approving that plan is refused', async () => {
+    const w = world()
+    w.answers.reviewFindings = [{ task: null, question: 6, resolution: 'assign the item about nights' }]
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('- the plan, question 6: assign the item about nights')
+    expect(result.message).not.toContain('--approve')
+    const approve = await runBuild({ approve: draftFingerprint(w.plan.draft as PlanDraft) }, w.deps)
+    expect(approve.kind).toBe('refused')
+    expect(w.calls).not.toContain('plan_approve')
+  })
+
+  it('refuses, starting no Planner, a missing, empty or binary document and a checkout that is not the default tip', async () => {
+    const w = world()
+    expect((await runBuild({ document: 'docs/none.md', agent: 'claude' }, w.deps)).message).toContain('no file')
+    writeFileSync(join(work, 'empty.md'), ' \n')
+    expect((await runBuild({ document: 'empty.md', agent: 'claude' }, w.deps)).message).toContain('is empty')
+    writeFileSync(join(work, 'image.md'), Buffer.from([0xff, 0xfe, 0x00]))
+    expect((await runBuild({ document: 'image.md', agent: 'claude' }, w.deps)).message).toContain('not a text file')
+    writeFileSync(join(work, 'code.ts'), 'export const one = 2\n')
+    expect((await first(w)).message).toContain('uncommitted changes')
+    git(work, 'commit', '-am', 'ahead')
+    expect((await first(w)).message).toContain('the remote default branch')
+    expect(w.calls).toEqual([])
+    expect(existsSync(join(root, 'runtime', 'build'))).toBe(false)
+  })
+
+  it("accepts the document's own uncommitted text, and a document outside the repository", async () => {
+    const w = world()
+    writeFileSync(join(work, FILE), `${DOCUMENT}- One more item.\n`)
+    expect((await first(w)).kind).toBe('stopped')
+    writeFileSync(join(work, FILE), DOCUMENT)
+    const outside = world({ runtimeDir: () => join(root, 'other-runtime') })
+    writeFileSync(join(root, 'export-lists.md'), DOCUMENT)
+    const result = await runBuild({ document: join(root, 'export-lists.md'), agent: 'claude' }, outside.deps)
+    expect(result.kind).toBe('stopped')
+  })
+
+  it('refuses a tranche name that already holds a plan, Issues or another document', async () => {
+    const issues = world({ trancheHasIssues: () => true })
+    expect((await first(issues)).message).toContain('already holds Issues')
+    const w = world()
+    await first(w)
+    writeFileSync(join(work, 'export-lists.txt'), 'Another idea.\n')
+    const other = await runBuild({ document: 'export-lists.txt', agent: 'codex' }, w.deps)
+    expect(other.message).toContain(`already built from ${FILE}`)
+    rmSync(join(root, 'runtime'), { recursive: true })
+    expect((await first(w)).message).toContain('not made from this document')
+    expect(planners(issues)).toBe(0)
+    expect(planners(w)).toBe(1)
+  })
+
+  it('never takes a tool server that cannot answer for a document with no plan', async () => {
+    const w = world({
+      planner: () => ({ call: async () => ({ ok: false, message: 'could not start' }), close: () => {} })
+    })
+    expect(await first(w)).toEqual({
+      kind: 'refused',
+      message: `The stored plan \`${TRANCHE}\` could not be read: could not start`
+    })
+    expect(w.calls).toEqual([])
+  })
+})
+
+describe('approving a plan', () => {
+  it('publishes the plan, then starts the batch with the vendor of the first run', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w, 'codex')).message)
+    w.calls.length = 0
+    const result = await runBuild({ approve: fingerprint }, w.deps)
+    expect(result.kind).toBe('started')
+    expect(w.calls).toEqual(['plan_approve', 'plan_publish', `batch ${TRANCHE} codex`])
+    expect(result.message).toContain('task 1 as #101, task 2 as #102')
+    expect(result.message).toContain(`vinaya batch status ${TRANCHE}`)
+  })
+
+  it('refuses a fingerprint no plan waits under and names the ones that wait', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    const result = await runBuild({ approve: 'sha256:other' }, w.deps)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`- ${TRANCHE}: ${fingerprint}`)
+    expect(w.calls).not.toContain('plan_approve')
+  })
+
+  it('refuses a plan that changed after its fingerprint was printed', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    const draft = w.plan.draft as PlanDraft
+    w.plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, title: `${t.title}, revised` })) }
+    const result = await runBuild({ approve: fingerprint }, w.deps)
+    expect(result.message).toContain('changed since the fingerprint')
+    expect(w.calls).not.toContain('plan_approve')
+  })
+
+  it('refuses anyone but a configured Principal, and any agent session Vinaya dispatched', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    const stranger = await runBuild({ approve: fingerprint }, { ...w.deps, readActor: () => 'someone' })
+    expect(stranger.message).toContain('Only a configured Principal')
+    const agent = await runBuild({ approve: fingerprint }, { ...w.deps, env: { VINAYA_ROLE: 'planner' } })
+    expect(agent.message).toContain('refuses inside a dispatched agent session')
+    expect(w.calls).not.toContain('plan_approve')
+  })
+
+  it('starts no batch when publishing is refused, and resumes on the same fingerprint', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    w.answers.publishError = 'the forge could not be reached'
+    expect((await runBuild({ approve: fingerprint }, w.deps)).message).toContain('the forge could not be reached')
+    expect(w.calls.some((call) => call.startsWith('batch'))).toBe(false)
+    const standing = await first(w)
+    expect(standing.message).toContain('not fully published')
+    expect(standing.message).toContain(`vinaya build --approve ${fingerprint}`)
+    w.answers.publishError = null
+    expect((await runBuild({ approve: fingerprint }, w.deps)).kind).toBe('started')
+  })
+
+  it('takes the fingerprint it prints for a plan reviewed and approved through the tools', async () => {
+    const w = world()
+    w.answers.reviewFindings = [{ task: 1, question: 2, resolution: 'name a check' }]
+    expect((await first(w)).kind).toBe('refused')
+    const draft = w.plan.draft as PlanDraft
+    const revised = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\nrevised` })) }
+    w.plan.draft = revised
+    w.answers.reviewFindings = []
+    const fingerprint = draftFingerprint(revised)
+    const seat = w.deps.planner(work, 'codex')
+    await seat.call('plan_review_start', { tranche: TRANCHE })
+    await seat.call('plan_approve', { tranche: TRANCHE, fingerprint })
+    expect((await first(w)).message).toContain(`vinaya build --approve ${fingerprint}`)
+    const result = await runBuild({ approve: fingerprint }, w.deps)
+    expect(result.message).not.toContain('No plan waits for approval')
+    expect(result.kind).toBe('started')
+    expect(w.calls.filter((call) => call === 'plan_publish')).toHaveLength(1)
+  })
+
+  it('publishes nothing twice when only the batch start failed', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    w.answers.batchError = 'Batch capacity 1 exceeds the configured maximum'
+    const failed = await runBuild({ approve: fingerprint }, w.deps)
+    expect(failed.kind).toBe('refused')
+    expect(failed.message).toContain('exceeds the configured maximum')
+    expect((await first(w)).message).toContain('Its batch has not started')
+    w.answers.batchError = null
+    expect((await runBuild({ approve: fingerprint }, w.deps)).kind).toBe('started')
+    expect(w.calls.filter((call) => call === 'plan_publish')).toHaveLength(1)
+  })
+})
+
+describe('a second run on the same document starts no second Planner', () => {
+  it('while the plan waits for approval: it prints the same fingerprint and spends no review round', async () => {
+    const w = world()
+    const printed = await first(w)
+    expect(await first(w, 'claude')).toEqual(printed)
+    expect(planners(w)).toBe(1)
+    expect(w.judged).toHaveLength(1)
+    // The tool server is always started for the vendor that drafted the plan, once a record names it.
+    expect(new Set(w.seats)).toEqual(new Set(['codex']))
+  })
+
+  it('after a blocking finding: an unrevised plan is not judged again, a revised one is, with the document', async () => {
+    const w = world()
+    w.answers.reviewFindings = [{ task: 1, question: 2, resolution: 'name a check' }]
+    await first(w)
+    expect((await first(w)).message).toContain('name a check')
+    expect(w.judged).toHaveLength(1)
+    const { scopeDocument: _dropped, ...draft } = w.plan.draft as PlanDraft
+    w.plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\nrevised` })) }
+    w.answers.reviewFindings = []
+    expect((await first(w)).kind).toBe('stopped')
+    expect(w.judged).toEqual([DOCUMENT, DOCUMENT])
+    expect(planners(w)).toBe(1)
+  })
+
+  it('once published and running: it points at the batch status', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    await runBuild({ approve: fingerprint }, w.deps)
+    const result = await first(w)
+    expect(result.kind).toBe('stopped')
+    expect(result.message).toContain('is published: #101, #102')
+    expect(result.message).toContain(`vinaya batch status ${TRANCHE}`)
+    expect(planners(w)).toBe(1)
+  })
+
+  it('while the Planner still runs, and when the document changed after it was planned', async () => {
+    const w = world()
+    await first(w)
+    const path = join(root, 'runtime', 'build', `${TRANCHE}.json`)
+    const record = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, JSON.stringify({ ...record, planning: { pid: 7, startTime: 'then' } }))
+    const running = await runBuild({ document: FILE, agent: 'codex' }, { ...w.deps, isAlive: () => true })
+    expect(running.message).toContain('process 7')
+    writeFileSync(join(work, FILE), `${DOCUMENT}- One more item.\n`)
+    expect((await first(w)).message).toContain('changed since the plan')
+    expect(planners(w)).toBe(1)
+  })
+
+  it('when the plan it printed a fingerprint for is missing or cannot be read: it refuses', async () => {
+    const w = world()
+    await first(w)
+    w.plan.draft = null
+    const result = await first(w)
+    expect(planners(w)).toBe(1)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`The stored plan \`${TRANCHE}\` is missing or cannot be read`)
+  })
+
+  it('when a plan whose publication began is missing or cannot be read: it refuses', async () => {
+    const w = world()
+    await first(w)
+    const path = join(root, 'runtime', 'build', `${TRANCHE}.json`)
+    const { fingerprint: _dropped, ...record } = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, JSON.stringify({ ...record, publishing: true }))
+    w.plan.draft = null
+    const result = await first(w)
+    expect(planners(w)).toBe(1)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`The stored plan \`${TRANCHE}\` is missing or cannot be read`)
+  })
+
+  it('but a Planner that ended with no plan stored is started again', async () => {
+    const w = world()
+    w.answers.plannerFails = true
+    expect((await first(w)).message).toContain('The Planner dispatch on codex failed: timeout')
+    w.answers.plannerFails = false
+    expect((await first(w, 'claude')).kind).toBe('stopped')
+    expect(w.calls[1]).toContain('dispatch planner claude')
+  })
+})
+
+describe('the names and the prompt', () => {
+  it('names the tranche after the file', () => {
+    expect(buildTrancheName('docs/Export lists.md')).toBe('export-lists-v1')
+    expect(buildTrancheName('/tmp/checkout-v3.txt')).toBe('checkout-v3')
+    expect(() => buildTrancheName('docs/???.md')).toThrow('rename it')
+  })
+
+  it('keeps a document that holds code fences inside its own fence', () => {
+    const text = 'Before\n```\ncode\n```\nafter'
+    const prompt = buildPlannerPrompt({ doctrineCommand: 'd', tranche: 't', revision: 'r', document: 'x.md', text })
+    expect(prompt).toContain(`\`\`\`\`text\n${text}\n\`\`\`\``)
+  })
+
+  it('starts the tool server so that it reads the vendor that drafted the plan, whatever shell runs the command', () => {
+    for (const shell of [{}, { CLAUDECODE: '1' }, { CODEX_THREAD_ID: 't' }]) {
+      expect(plannerAgentFromEnv(plannerVendorEnv('codex', shell))).toBe('codex')
+      expect(plannerAgentFromEnv(plannerVendorEnv('claude', shell))).toBe('claude-code')
+    }
+  })
+})

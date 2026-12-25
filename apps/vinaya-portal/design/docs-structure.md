@@ -26,10 +26,10 @@ Revision 2, 2026-10-17. Revision 1 reviewed against Linear; every review point i
 | | ↳ Custom events | `/log/custom-events` | 1.1.1.3 |
 | | ↳ Reading back | `/log/reading-back` | 1.1.1.4 |
 | | ↳ Redaction and trust | `/log/redaction-and-trust` | 1.1.1.5 |
-| Features | **Studio** | `/studio` | 1.1.2 |
-| | ↳ Mission Control | `/studio/mission-control` | 1.1.2.1 |
-| | ↳ Dashboard and statistics | `/studio/dashboard-and-statistics` | 1.1.2.2 |
-| | ↳ Many repositories | `/studio/many-repositories` | 1.1.2.3 |
+| Features | **Studio** | `/brain/run` | 1.1.2 |
+| | ↳ Mission Control | `/brain/mission-control` | 1.1.2.1 |
+| | ↳ Dashboard and statistics | `/brain/statistics` | 1.1.2.2 |
+| | ↳ Many repositories | `/brain/many-repositories` | 1.1.2.3 |
 | Features | **Dev Process** | `/dev-process` | 1.1.3 |
 | | ↳ Process contract (with a **Generic gates** section) | `/dev-process/process-contract` | 1.1.3.1 |
 | | ↳ Adapters | `/dev-process/adapters` | 1.1.3.2 |
@@ -49,8 +49,9 @@ Revision 2, 2026-10-17. Revision 1 reviewed against Linear; every review point i
 | Start | Overview | `/overview` | 1.2 |
 | Guides | Start from a Goal | `/guides/from-a-goal` | reader page (demo: Complex work) |
 | Guides | Start from a tranche | `/guides/from-a-tranche` | reader page (demo: Medium work) |
+| Guides | Start from a document | `/guides/from-a-document` | reader page |
 | Guides | Start from one Issue | `/guides/from-one-issue` | reader page (demo: Simple task) |
-| Guides | Fix something now (hot) | `/guides/hot-issue` | reader page (demo: Hot issue) |
+| Guides | Fix something now (hot) | `/guides/vibe-issue` | reader page (demo: Hot issue) |
 | Parts | **Thinking** | `/thinking` | 1.2.1 |
 | | ↳ Goals and milestones | `/thinking/goals-and-milestones` | 1.2.1.1 |
 | | ↳ Tranches and tasks | `/thinking/tranches-and-tasks` | 1.2.1.2 |
@@ -59,7 +60,7 @@ Revision 2, 2026-10-17. Revision 1 reviewed against Linear; every review point i
 | Parts | **Executing** | `/executing` | 1.2.2 |
 | | ↳ The loop | `/executing/the-loop` | 1.2.2.1 |
 | | ↳ Batches | `/executing/batches` | 1.2.2.2 |
-| | ↳ Hot mode | `/executing/hot-mode` | 1.2.2.3 |
+| | ↳ Hot mode | `/executing/vibe-issue` | 1.2.2.3 |
 | | ↳ The Operator | `/executing/the-operator` | 1.2.2.4 |
 | | ↳ Pauses and rulings | `/executing/pauses-and-rulings` | 1.2.2.5 |
 | | ↳ Parent and integration branches | `/executing/parent-and-integration-branches` | 1.2.2.6 |

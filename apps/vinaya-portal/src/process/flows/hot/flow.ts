@@ -7,30 +7,30 @@ const hotTranche: Tranche = {
   tasks: [T(1001, null, 'Fix flaky CLI test', 'apps/cli/test/tmp.test.ts', null, 'main')]
 }
 
-/** Hot issue: pair programming with one agent, the same gates. */
+/** Vibe issue: pair programming with one agent, the same gates. */
 export const hotFlow: Flow = foldArchive({
   key: 'hot',
-  label: 'Hot issue',
-  deploy: 'Deploy a hot issue',
-  scope: 'Hot chore, feature or fix',
+  label: 'Vibe issue',
+  deploy: 'Deploy a vibe issue',
+  scope: 'A chore, feature or fix, built live',
   tone: 'hot',
   points: ['Pair programming with one agent', 'Same gates', 'Quick and light'],
   tranches: [hotTranche],
   path: ['upstream', 'hot', 'hotmode', 'gates', 'merge', 'archive', 'observed', 'improve'],
   steps: [
     {
-      // Hot issue has no Thinking: pairing is executing, so the walk shows Executing and Improve only
+      // A vibe issue has no Thinking: pairing is executing, so the walk shows Executing and Improve only
       kind: 'chat',
       stage: 'loop',
-      eyebrow: 'Stage 1 · Pairing · hot',
+      eyebrow: 'Stage 1 · Pairing · vibe',
       title: 'Pairing',
       text: '',
       brief: {
         n: 1,
         title: 'Pairing',
-        command: 'vinaya hot start --issue 1001',
-        does: 'Write one hot Issue, freeze its brief, then fix it live with one agent on its branch',
-        output: 'A tested fix on task/issue-1001'
+        command: 'Your agent, on a branch of its own',
+        does: 'Fix it live with one agent. No Issue and no plan yet',
+        output: 'A tested fix, committed on your branch'
       },
       surface: 'claude',
       lines: hotChat('claude'),
@@ -39,14 +39,14 @@ export const hotFlow: Flow = foldArchive({
     {
       kind: 'chat',
       stage: 'loop',
-      eyebrow: 'Stage 2 · Executing · hot',
+      eyebrow: 'Stage 2 · Executing · vibe',
       title: 'Executing',
       text: '',
       brief: {
         n: 2,
         title: 'Executing',
-        command: 'vinaya hot review --issue 1001',
-        does: 'Every gate at commit and push, two reviewers once, the Principal merges',
+        command: 'vinaya vibe ship',
+        does: 'Writes the Issue from the finished change, opens the pull request, runs both reviewers; the Principal merges',
         output: 'One reviewed pull request, merged by the Principal, the Issue closed'
       },
       surface: 'terminal',
@@ -54,8 +54,8 @@ export const hotFlow: Flow = foldArchive({
     },
     // folded into Executing: its closing lines type on in the same terminal after the merge
     archiveStep(
-      'your hot Issue',
-      [{ kind: 'hl', text: '── the Issue closes ──' }, closeTask(hotTranche.tasks[0] as Task, ' · hot')],
+      'your vibe Issue',
+      [{ kind: 'hl', text: '── the Issue closes ──' }, closeTask(hotTranche.tasks[0] as Task, ' · vibe')],
       '',
       ''
     ),
@@ -71,21 +71,21 @@ export const hotFlow: Flow = foldArchive({
         title: 'Self-improvement',
         subtitle: 'The Log teaches the process',
         command: 'Automatic',
-        does: 'The Log keeps a hot run like any other. The Improver reads it beside the rest and proposes what to change',
-        output: 'A new {project} in {tracker}: hot work becomes planned work'
+        does: 'The Log keeps a vibe run like any other. The Improver reads it beside the rest and proposes what to change',
+        output: 'A new {project} in {tracker}: vibe work becomes planned work'
       },
       surface: 'claude',
       lines: improverReportChat
     },
     {
-      // back outside Vinaya, but staged as Self-improvement's end: Hot issue has no upstream of its own, so the top
+      // back outside Vinaya, but staged as Self-improvement's end: a vibe issue has no upstream of its own, so the top
       // bar shows no Upstream crumb that would lead back to Pairing
       kind: 'intro',
       stage: 'improve',
       outro: true,
       eyebrow: 'Upstream · outside Vinaya',
-      title: 'A new {project} in {tracker}, from a hot fix.',
-      text: 'Three hot fixes in one place are a pattern. The plan goes back to product, the report attached.'
+      title: 'A new {project} in {tracker}, from a vibe fix.',
+      text: 'Three vibe fixes in one place are a pattern. The plan goes back to product, the report attached.'
     }
   ]
 })
