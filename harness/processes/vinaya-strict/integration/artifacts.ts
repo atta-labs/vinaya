@@ -46,7 +46,7 @@ import { buildGeminiCommandOp } from './gemini-command-emitter.js'
 import { type HookDir, TRACKED_HOOK_DIR } from '@harness/kernel/gates/ring0-hooks/init-hook-paths.js'
 import type { CreateLabelOp, Op } from '@harness/kernel/gates/ops.js'
 import { ownVersion } from '../tools/own-version.js'
-import { REVIEW_GATE_WORKFLOW_NAME } from '../tools/review-gate-check-name.js'
+import { REVIEW_GATE_CHECK_RUN_NAME, REVIEW_GATE_WORKFLOW_NAME } from '../tools/review-gate-check-name.js'
 import {
   ADOPTER_TEST_RUNNER,
   NO_LOCAL_TESTS_MARKER,
@@ -57,6 +57,12 @@ import type { VendoredVinaya } from '../tools/self-host.js'
 import { type Program, PROGRAMS, programFile, programForWords } from '../tools/programs.js'
 
 export { type HookDir, TRACKED_HOOK_DIR } from '@harness/kernel/gates/ring0-hooks/init-hook-paths.js'
+
+/**
+ * The name of the job that runs the whole check set, which is the name the code host reports for its check run:
+ * the checks workflow is rendered from it and the printed branch protection command requires it.
+ */
+const CHECKS_JOB_NAME = 'vinaya check --all --diff-only'
 
 export type InitContext = {
   owner: string
@@ -652,7 +658,7 @@ concurrency:
 
 jobs:
   vinaya-checks:
-    name: vinaya check --all --diff-only
+    name: ${CHECKS_JOB_NAME}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -827,7 +833,7 @@ concurrency:
 
 jobs:
   vinaya-review:
-    name: vinaya review gate
+    name: ${REVIEW_GATE_CHECK_RUN_NAME}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -2280,13 +2286,29 @@ export function labelOps(): CreateLabelOp[] {
   })
 }
 
+// The settings go to `gh` as one JSON body on standard input: a dotted `-F` field is sent as a flat key, which
+// the code host ignores. A quoted here-string rather than a here-document, because `init` prints this text twice,
+// indented in the diff and as written after installing, and a here-document's closing line matches only one of them.
 const BRANCH_PROTECTION_NOTE = `Recommended (run yourself — vinaya never applies branch protection):
 
-  gh api -X PUT repos/{owner}/{repo}/branches/main/protection \\
-    -F required_pull_request_reviews.required_approving_review_count=1 \\
-    -F required_status_checks.strict=true \\
-    -F 'required_status_checks.contexts[]=vinaya-checks' \\
-    -F enforce_admins=true -F restrictions=`
+  gh api -X PUT repos/{owner}/{repo}/branches/main/protection --input - <<<'{
+    "required_status_checks": {
+      "strict": false,
+      "contexts": ${JSON.stringify([CHECKS_JOB_NAME, REVIEW_GATE_CHECK_RUN_NAME])}
+    },
+    "required_pull_request_reviews": {
+      "required_approving_review_count": 1
+    },
+    "enforce_admins": true,
+    "restrictions": null
+  }'
+
+Set required_approving_review_count to 0 when factoryMode is on, or when one
+account opens and merges the pull requests: the code host refuses an account's
+approval of its own pull request, and Vinaya's reviews are comments, so they
+never count as an approval. The required "${REVIEW_GATE_CHECK_RUN_NAME}" check still holds
+the merge. A pull request made without Vinaya's reviews passes it by the
+${WAIVER_LABEL_REVIEW} label.`
 
 // Workflow files run with elevated trust — vinaya-review.yml's
 // pull_request_target boundary loads them from THIS branch, not the PR's,
@@ -2304,9 +2326,14 @@ const CODEOWNERS_NOTE = `Recommended: require review on vinaya's own workflow fi
 
   echo '/.github/workflows/** @your-github-login' >> .github/CODEOWNERS
 
-Then add this flag to the branch-protection command above:
+Then add this key to the JSON in the branch-protection command above, inside
+"required_pull_request_reviews" (with a comma between it and the key already there):
 
-  -F required_pull_request_reviews.require_code_owner_reviews=true`
+  "require_code_owner_reviews": true
+
+Leave it out in the two cases that set the number of approvals to 0 (factoryMode
+on, or one account opening and merging the pull requests): a code owner's review
+is an approval, which the author of a pull request cannot give it.`
 
 // review-gate and the actor-verified doc/review waivers trust
 // `vinaya.config.json`'s `principals` array (`resolveTrustedPrincipals`,
