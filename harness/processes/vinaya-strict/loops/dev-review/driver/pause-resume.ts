@@ -1124,8 +1124,8 @@ export const PAUSE_REASON_PROFILE: Record<
   infrastructure: {
     requestedAuthority: 'operator',
     attemptedRecovery:
-      'none — a role or artifact the round needed was missing; this is an environment gap, not a content one.',
-    nextActions: ['Fix the missing role/artifact named in `detail`, then resume.']
+      'none that cleared the condition — a setup or provider condition stopped the round, such as a missing role or artifact, an unreadable code host, or a required check still red on an unchanged head; `detail` says which.',
+    nextActions: ['Resolve the condition named in `detail`, then resume.']
   },
   no_push: {
     requestedAuthority: 'operator',
