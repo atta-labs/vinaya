@@ -14,6 +14,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 
@@ -147,8 +148,12 @@ export async function repairDeveloperPlan(
 import { storagePushEvent } from '../flow-v2-events'
 import {
   FAILED_TESTS_RECORD,
+  type FailedCase,
+  type FailedFileCases,
   type FailedTestsRecord,
   gitPath,
+  MAX_RECORDED_CASE_ERROR_CHARS,
+  MAX_RECORDED_FAILED_CASES,
   parsePassingRecord,
   parseRecord,
   readJsonUnderGit,
@@ -252,7 +257,7 @@ import { CONTROL_FD, parseSupervisedCommandResult, RESULT_FD } from './supervise
 import { carriedPass, carryKey } from './test-plan-carry'
 import { acquireRoundTestLock, type RoundTestLockOptions } from './round-test-lock'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
-import { extractFailureExcerpt } from '../run-control/pr-facts'
+import { extractFailureExcerpt, sanitizeForgeText } from '../run-control/pr-facts'
 
 // The live wiring of review locally, push once (version 2 of the developer-review Flow) for the Engine runner: the
 // staged pull request the Developer's `open_pull_request` saves, the storage-push marker its worktree's pre-push hook
@@ -1292,21 +1297,214 @@ function testFileBlock(output: string, test: string): string {
 /** A source frame: `path.ts:12` or `path.ts:12:5`. */
 const SOURCE_FRAME = /([^\s():'"]+\.[cm]?[jt]sx?):(\d+)(?::\d+)?/g
 
-/** `file:line` of the first frame inside the repository after the failing test is named, else the file alone. */
-function failureLocation(output: string, worktreePath: string, test: string): string {
-  const block = testFileBlock(output, test)
-  let text = block
-  if (block === '') {
-    const named = output.indexOf(test)
-    text = output.slice(named >= 0 ? named : Math.max(0, output.indexOf(basename(test))))
-  }
+/**
+ * `file:line` of the first frame of `text` that lies inside the repository and outside `node_modules`, else the
+ * failing file alone. `text` is one failing file's own failure: its recorded errors, or its own failing lines. A
+ * relative frame is read from `directory`, the folder the file's runner started in, when one is given (a runner's
+ * report writes its stack relative to that folder), otherwise from the repository root; a frame the sanitizer
+ * shortened to `~/…` is read from the home directory.
+ */
+function frameLocation(text: string, worktreePath: string, test: string, directory?: string): string {
   for (const match of text.matchAll(SOURCE_FRAME)) {
     const raw = match[1] ?? ''
-    const absolute = isAbsolute(raw) ? raw : join(worktreePath, raw)
+    const absolute = isAbsolute(raw)
+      ? raw
+      : raw.startsWith('~/')
+        ? join(homedir(), raw.slice(2))
+        : join(worktreePath, directory ?? '.', raw)
     if (!absolute.startsWith(`${worktreePath}/`) || absolute.includes('/node_modules/')) continue
     return `${absolute.slice(worktreePath.length + 1)}:${match[2]}`
   }
   return test
+}
+
+/** The most an error line holds when it is carried apart from the failure lines. */
+const ROUND_TEST_ERROR_LINE_CHARS = 300
+
+/** The first line of an error that is not blank, bounded. */
+function errorLineOf(error: string): string {
+  const line =
+    error
+      .split('\n')
+      .map((candidate) => candidate.trim())
+      .find((candidate) => candidate !== '') ?? ''
+  return line.length > ROUND_TEST_ERROR_LINE_CHARS ? `${line.slice(0, ROUND_TEST_ERROR_LINE_CHARS)}…` : line
+}
+
+/**
+ * The failing cases a last-push result records for each failing file, by the file's path as the result names it.
+ * The result is read from the worktree, so each entry is checked and bounded again: a file with no well-formed case
+ * has none.
+ */
+function recordedFailedCases(failures: unknown): Map<string, FailedFileCases> {
+  const byFile = new Map<string, FailedFileCases>()
+  if (!Array.isArray(failures)) return byFile
+  for (const entry of failures as Partial<FailedFileCases>[]) {
+    if (entry === null || typeof entry !== 'object') continue
+    if (typeof entry.file !== 'string' || !Array.isArray(entry.cases)) continue
+    const cases: FailedCase[] = entry.cases
+      .filter(
+        (candidate): candidate is FailedCase =>
+          candidate !== null &&
+          typeof candidate === 'object' &&
+          typeof candidate.name === 'string' &&
+          typeof candidate.error === 'string'
+      )
+      .slice(0, MAX_RECORDED_FAILED_CASES)
+      .map((candidate) => ({
+        name: candidate.name.slice(0, 200),
+        error: candidate.error.slice(0, MAX_RECORDED_CASE_ERROR_CHARS + 1)
+      }))
+    if (cases.length === 0) continue
+    const omitted =
+      (typeof entry.omitted === 'number' && Number.isSafeInteger(entry.omitted) && entry.omitted > 0
+        ? entry.omitted
+        : 0) + Math.max(0, entry.cases.length - cases.length)
+    byFile.set(entry.file, { file: entry.file, cases, ...(omitted > 0 ? { omitted } : {}) })
+  }
+  return byFile
+}
+
+/**
+ * The failure lines of one failing file, built from its recorded cases: each case's own error, then a `(fail)` line
+ * with its name, case after case while they fit in `limit`; the first case's error is cut to fit, and the cases left
+ * out are counted on a last line when it fits too.
+ */
+function recordedExcerpt(recorded: FailedFileCases, limit: number): string {
+  const parts: string[] = []
+  let used = 0
+  for (const entry of recorded.cases) {
+    const fail = `(fail) ${entry.name}`
+    const room = limit - used - (parts.length > 0 ? 1 : 0)
+    let block = entry.error === '' ? fail : `${entry.error}\n${fail}`
+    if (block.length > room) {
+      if (parts.length > 0) break
+      const keep = room - fail.length - 2
+      block = keep > 0 ? `${entry.error.slice(0, keep)}…\n${fail}` : fail.slice(0, Math.max(0, room))
+    }
+    used += block.length + (parts.length > 0 ? 1 : 0)
+    parts.push(block)
+  }
+  const left = recorded.cases.length - parts.length + (recorded.omitted ?? 0)
+  const note = `… and ${left} more failing case(s) in this file`
+  if (left > 0 && used + 1 + note.length <= limit) parts.push(note)
+  return parts.join('\n')
+}
+
+/** A result line of a Bun run: `(fail) <name> [<time>]`, and the same for a pass, a skip and a todo. */
+const RESULT_LINE = /^\((fail|pass|skip|todo)\) (.+?)(?: \[[\d.]+m?s\])?\s*$/
+/** A line that starts with an error word: `error: ...`, `TypeError: ...`. */
+const ERROR_LINE = /^\s*(?:uncaught\s+)?(?:[A-Za-z]*error)\s*[:(]/i
+/** The line Bun prints under a `(fail)` line to say why the case failed, as for a case that timed out. */
+const MARKER_LINE = /^\s+\^ /
+
+/**
+ * The failures one test file's own output block holds, in order: for each `(fail)` line, the lines from the last
+ * error line printed since the previous result line up to that `(fail)` line, or, when no error line precedes it,
+ * the `(fail)` line with the marker line under it. Each carries its case name and its error line. A block with no
+ * `(fail)` line holds none.
+ */
+function ownFailures(block: string): { name: string; error: string; lines: string[] }[] {
+  const lines = block.split('\n')
+  const found: { name: string; error: string; lines: string[] }[] = []
+  let since = 0
+  for (let at = 0; at < lines.length; at += 1) {
+    const result = RESULT_LINE.exec(lines[at] ?? '')
+    if (result === null) continue
+    if (result[1] === 'fail') {
+      let error = -1
+      for (let back = at - 1; back >= since; back -= 1) {
+        if (ERROR_LINE.test(lines[back] ?? '')) {
+          error = back
+          break
+        }
+      }
+      const marker = MARKER_LINE.test(lines[at + 1] ?? '') ? [lines[at + 1] ?? ''] : []
+      found.push({
+        name: result[2] ?? '',
+        error: error >= 0 ? (lines[error] ?? '') : (marker[0] ?? '').trim().replace(/^\^\s*/, ''),
+        lines: error >= 0 ? lines.slice(error, at + 1) : [lines[at] ?? '', ...marker]
+      })
+    }
+    since = at + 1
+  }
+  return found
+}
+
+/** What a red round tells about one failing file: where it failed, its failure lines, and its first failing case. */
+type FailureRead = Pick<RoundTestFailure, 'location' | 'excerpt' | 'failedCase' | 'notFound'>
+
+/**
+ * Reads one failing file's failure for the hand-off. From `recorded`, the cases the run's result holds for the file,
+ * when it holds any: the lines are built from them and the location is the first usable frame of their errors, read
+ * from `directory`. Otherwise from `block`, the file's own part of the run's output, sanitized whole before any line
+ * is chosen: its own failing lines alone. When neither holds a failure, nothing is quoted, the location is the file
+ * alone, and the result says so with `keptLog`, the path of the run's kept log or `null`. `limit` bounds the lines; at
+ * zero none is quoted, and the case and location are still read.
+ */
+function readFailure(input: {
+  test: string
+  worktreePath: string
+  recorded: FailedFileCases | undefined
+  directory: string | undefined
+  block: string
+  limit: number
+  keptLog: string | null
+}): FailureRead {
+  const { test, worktreePath, recorded, limit } = input
+  const first = recorded?.cases[0]
+  if (recorded !== undefined && first !== undefined)
+    return {
+      location: frameLocation(
+        recorded.cases.map((entry) => entry.error).join('\n'),
+        worktreePath,
+        test,
+        input.directory
+      ),
+      excerpt: limit > 0 ? recordedExcerpt(recorded, limit) : '',
+      failedCase: { name: first.name, error: errorLineOf(first.error) }
+    }
+  const own = ownFailures(sanitizeForgeText(input.block, Number.POSITIVE_INFINITY))
+  const firstOwn = own[0]
+  if (firstOwn === undefined) return { location: test, excerpt: '', notFound: { log: input.keptLog } }
+  const text = own.map((failure) => failure.lines.join('\n')).join('\n')
+  return {
+    location: frameLocation(text, worktreePath, test),
+    excerpt: limit > 0 ? text.slice(0, limit) : '',
+    failedCase: { name: firstOwn.name, error: errorLineOf(firstOwn.error) }
+  }
+}
+
+/**
+ * What a red round tells about the failing file `file`, a path as the run's result names it. `failures` is the
+ * result's own list of failing cases, `groups` the runner groups its selection recorded, and `output` the part of the
+ * run's captured output that was read back. The cases the result records for the file come first, wherever in the
+ * output the file ran, their stack read from the folder the file's group started in; with none, the file's own
+ * block of `output`; with no failure in either, nothing but the file and `keptLog` ({@link readFailure}). Nothing
+ * is ever read from another file's part of the output.
+ */
+export function readRoundTestFailure(input: {
+  file: string
+  worktreePath: string
+  output: string
+  failures: unknown
+  groups: readonly { cwd: string; tests: readonly string[] }[]
+  limit: number
+  keptLog: string | null
+}): FailureRead {
+  const { file, worktreePath } = input
+  const test = file.startsWith(`${worktreePath}/`) ? file.slice(worktreePath.length + 1) : file
+  const recordedCases = recordedFailedCases(input.failures)
+  const cwd = input.groups.find((group) => group.tests.includes(test))?.cwd
+  return readFailure({
+    test,
+    worktreePath,
+    recorded: recordedCases.get(file) ?? recordedCases.get(test),
+    directory: cwd !== undefined && isPlainDirectory(cwd) ? cwd : undefined,
+    block: testFileBlock(input.output, test),
+    limit: input.limit,
+    keptLog: input.keptLog
+  })
 }
 
 /** A wait's length for the driver log: milliseconds under a second, whole seconds under a minute, then minutes. */
@@ -1580,6 +1778,8 @@ async function runRoundTestsLocked(
     // The adapter reads the capture file back to record the run, so its output goes to the file, as the hook does.
     // While it runs, the capture's tail is copied into the progress directory, as the pre-push hook's copier does,
     // and the progress observer narrates it into the driver log.
+    // The path of that copy once the last drain has ended and it exists: the run's kept log. `null` when none was kept.
+    let keptLog: string | null = null
     const run = await withProgress(input.progress, input.worktreePath, async (dir) => {
       const stream = `round-tests-${process.pid}`
       let timer: ReturnType<typeof setInterval> | null = null
@@ -1616,6 +1816,9 @@ async function runRoundTestsLocked(
         if (dir !== null) {
           copyCaptureTail({ capture, dir, stream, deadline: Date.now() + FINAL_DRAIN_BOUND_MS })
           appendProgressRecord(dir, `${stream}.ndjson`, { v: 1, kind: 'tests-end', stream })
+          // The capture's own folder goes when the round ends; this copy stays until the next push or round begins.
+          const copy = join(dir, `${stream}.out`)
+          keptLog = existsSync(copy) ? copy : null
         }
       }
     })
@@ -1655,19 +1858,28 @@ async function runRoundTestsLocked(
       file.startsWith(`${input.worktreePath}/`) ? file.slice(input.worktreePath.length + 1) : file
     const test = relative(first)
     const recordedGroups = record.selection?.native?.groups ?? []
+    // The failure the Developer is told comes from the cases the run's result records for the file, wherever in the
+    // output the file ran; a result with none (an older run adapter wrote it) leaves the file's own output block.
+    const read = (file: string, limit: number): FailureRead =>
+      readRoundTestFailure({
+        file,
+        worktreePath: input.worktreePath,
+        output,
+        failures: record.failures,
+        groups: recordedGroups,
+        limit,
+        keptLog
+      })
     let budget = ROUND_TEST_OTHER_EXCERPTS_TOTAL
-    const otherFailures = named.slice(1, 1 + MAX_OTHER_FAILURES).map((file) => {
+    const otherFailures = named.slice(1, 1 + MAX_OTHER_FAILURES).map((file): RoundTestFailure => {
       const other = relative(file)
-      const excerpt =
-        budget > 0
-          ? extractFailureExcerpt(testFileBlock(output, other), Math.min(ROUND_TEST_OTHER_EXCERPT_CHARS, budget))
-          : ''
-      budget -= excerpt.length
+      const failure = read(file, budget > 0 ? Math.min(ROUND_TEST_OTHER_EXCERPT_CHARS, budget) : 0)
+      budget -= failure.excerpt.length
       const directory = recordedDirectoryOf(recordedGroups, other) ?? groupDirectoryOf(output, other)
       return {
         test: other,
-        location: failureLocation(output, input.worktreePath, other),
-        excerpt,
+        ...failure,
+        // The case names the classifier compares with a rerun keep their source: the file's printed result lines.
         names: failedCaseNames(testFileBlock(output, other)),
         budgetKilled: budgetKilledCaseNames(testFileBlock(output, other)),
         ...(directory !== undefined ? { directory } : {})
@@ -1677,8 +1889,7 @@ async function runRoundTestsLocked(
     const firstDirectory = recordedDirectoryOf(recordedGroups, test) ?? groupDirectoryOf(output, test)
     const firstFailure: RoundTestFailure = {
       test,
-      location: failureLocation(output, input.worktreePath, test),
-      excerpt: extractFailureExcerpt(testFileBlock(output, test) || output, ROUND_TEST_EXCERPT_CHARS),
+      ...read(first, ROUND_TEST_EXCERPT_CHARS),
       names: failedCaseNames(testFileBlock(output, test)),
       budgetKilled: budgetKilledCaseNames(testFileBlock(output, test)),
       ...(firstDirectory !== undefined ? { directory: firstDirectory } : {})

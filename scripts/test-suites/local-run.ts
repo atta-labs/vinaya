@@ -41,6 +41,7 @@ import {
   currentBranch,
   currentHead,
   FAILED_TESTS_RECORD,
+  type FailedFileCases,
   type FailedTestsRecord,
   LAST_PUSH_RESULT,
   type LastPushResult,
@@ -100,9 +101,11 @@ import {
 
 export { LOCAL_RUN_EXECUTION, nativeContext }
 import {
+  boundedFailedCases,
   DEFAULT_TEST_CONCURRENCY,
   FILES_PER_RUNNER,
   GROUP_TIME_LIMIT_MS,
+  type GroupFailure,
   type GroupOutcome,
   largestFilesFirst,
   type RunResult,
@@ -326,6 +329,11 @@ export type LocalRunOutcome = {
    * absent when the runner result carried no group outcomes, so nothing beyond `failed` is known.
    */
   unconfirmed?: string[]
+  /**
+   * Each failing test's failing cases and their own errors, as the runner groups' reports held them
+   * (`schedule.ts`'s `GroupOutcome.failures`); absent when no report named a failing case.
+   */
+  failures?: GroupFailure[]
   /** Why the run proves nothing even though every runner passed, or `null`. */
   drift: string | null
   /** Each Bun runner group's JUnit report, as written, with the folder it ran in: the run's complete passes. */
@@ -607,10 +615,12 @@ export async function runFrozenPlan(
   const passed = result.failedRunners.length === 0 && failed !== 'all' && failed.length === 0 && completion.completed
   const outcomes = result.outcomes
   const confirmed = new Set((outcomes ?? []).flatMap((o) => o.confirmed))
+  const failures = (outcomes ?? []).flatMap((o) => o.failures ?? [])
   return {
     passed: passed && drift === null,
     completion,
     failed,
+    ...(failures.length > 0 ? { failures } : {}),
     unreported: [...new Set((outcomes ?? []).flatMap((o) => o.unreported))].sort(compare),
     ...(outcomes !== undefined ? { unconfirmed: plan.filter((id) => !confirmed.has(id)) } : {}),
     drift,
@@ -711,6 +721,14 @@ export async function recordLocalRun(input: {
     }
     writeJsonUnderGit(repoRoot, FAILED_TESTS_RECORD, record)
   }
+  // A refused run names each failing file's cases and their own errors; every one is sanitized whole and then cut.
+  const failures: FailedFileCases[] = outcome.passed
+    ? []
+    : (outcome.failures ?? []).flatMap((failure) =>
+        failure.cases.length === 0
+          ? []
+          : [{ file: join(repoRoot, failure.test), ...boundedFailedCases(failure.cases, failure.omitted) }]
+      )
   const result: LastPushResult = {
     version: 1,
     head,
@@ -723,7 +741,8 @@ export async function recordLocalRun(input: {
     elapsedSeconds: Number.isFinite(input.elapsedSeconds) ? input.elapsedSeconds : null,
     recordedAt: now.toISOString(),
     native: outcome.completion,
-    ...(!outcome.passed && outcome.unreported?.length ? { unreported: absolute(outcome.unreported) as string[] } : {})
+    ...(!outcome.passed && outcome.unreported?.length ? { unreported: absolute(outcome.unreported) as string[] } : {}),
+    ...(failures.length > 0 ? { failures } : {})
   }
   writeJsonUnderGit(repoRoot, LAST_PUSH_RESULT, result)
   if (!outcome.passed || native.command === null) return { receipt: false }
