@@ -8,9 +8,18 @@ import { buildForNode, nodePath } from '@harness/workflow/tests/built-copy'
 import { handoffHaltReason } from '../executing/log-events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { testForge } from './round-fakes'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 
@@ -3617,6 +3626,117 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
         expect(run.calls.filter((call) => call === 'spawn')).toHaveLength(1)
         expect(run.calls).not.toContain('record')
       }
+    })
+  })
+
+  describe('a source copy whose tip moves during the read', () => {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+    const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.test']
+
+    // A local remote one commit ahead of the loaded revision, and an environment whose `git` passes every call to the
+    // real one, then runs `move` in the remote after each of the first `moves` fetches.
+    const movingRemote = (moves: number, move?: (loaded: string) => string) => {
+      const remote = fixtureDir('engine-moving-remote-')
+      const control = fixtureDir('engine-moving-control-')
+      const bin = fixtureDir('engine-moving-git-')
+      const count = join(bin, 'fetches')
+      git(remote, 'init', '-b', 'stable')
+      const commit = (content: string) => {
+        writeFileSync(join(remote, 'README.md'), content)
+        git(remote, 'add', '.')
+        git(remote, ...identity, 'commit', '-m', content)
+        return git(remote, 'rev-parse', 'HEAD')
+      }
+      const loaded = commit('loaded')
+      commit('updated')
+      writeFileSync(count, '')
+      const realGit = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+      const onFetch = move?.(loaded) ?? `${identity.join(' ')} commit --allow-empty -m moved`
+      writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh
+"${realGit}" "$@" || exit $?
+for arg in "$@"; do
+  if [ "$arg" = fetch ]; then
+    echo >> "${count}"
+    if [ "$(wc -l < "${count}")" -le ${moves} ]; then "${realGit}" -C "${remote}" ${onFetch} >/dev/null || exit 1; fi
+  fi
+done
+`,
+        { mode: 0o755 }
+      )
+      return {
+        remote,
+        control,
+        loaded,
+        env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+        tip: () => git(remote, 'rev-parse', 'HEAD'),
+        fetches: () => readFileSync(count, 'utf8').split('\n').length - 1
+      }
+    }
+
+    test('one move gives a clean checkout of the new commit and leaves one folder', () => {
+      const moving = movingRemote(1)
+      const first = moving.tip()
+      const copy = prepareDetachedEngineSource(moving.control, moving.remote, moving.loaded, moving.env)
+      if (!copy) throw new Error('expected a detached source checkout')
+      try {
+        expect(moving.tip()).not.toBe(first)
+        expect(copy.revision).toBe(moving.tip())
+        expect(cleanEngineRevision(copy.root)).toBe(moving.tip())
+        expect(moving.fetches()).toBe(2)
+        expect(dirname(copy.root)).toBe(moving.control)
+      } finally {
+        copy.dispose()
+      }
+      // `rmdirSync` removes only an empty folder, so the disposed copy was the one folder left.
+      rmdirSync(moving.control)
+    })
+
+    test('a move on each of five reads throws the changed-branch error and leaves no folder', () => {
+      const moving = movingRemote(100)
+      expect(() => prepareDetachedEngineSource(moving.control, moving.remote, moving.loaded, moving.env)).toThrow(
+        'the trusted default branch changed during the source read'
+      )
+      expect(moving.fetches()).toBe(5)
+      rmdirSync(moving.control)
+    })
+
+    test('a move back to the loaded revision gives no copy and leaves no folder', () => {
+      const moving = movingRemote(1, (loaded) => `reset --hard ${loaded}`)
+      expect(prepareDetachedEngineSource(moving.control, moving.remote, moving.loaded, moving.env)).toBeNull()
+      expect(moving.fetches()).toBe(1)
+      rmdirSync(moving.control)
+    })
+
+    test('a supervisor that meets one move starts its next child on the new commit and spends no restart', async () => {
+      const moving = movingRemote(1)
+      const run = fake({
+        exits: [
+          { code: ENGINE_REPLACE_EXIT, signal: null },
+          { code: 0, signal: null }
+        ]
+      })
+      let revision = moving.loaded
+      const started: string[] = []
+      const spawnChild = run.deps.spawnChild
+      run.deps.spawnChild = (retryingStartup) => {
+        started.push(revision)
+        return spawnChild(retryingStartup)
+      }
+      run.deps.prepareChild = async (replace, waitForRemote) => {
+        if (!replace) return false
+        const copy = await waitForRemote(() =>
+          prepareDetachedEngineSource(moving.control, moving.remote, moving.loaded, moving.env)
+        )
+        revision = copy?.revision ?? moving.loaded
+        copy?.dispose()
+        return true
+      }
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 0 })
+      expect(started).toEqual([moving.loaded, moving.tip()])
+      expect(run.calls).not.toContain('record')
     })
   })
 })
