@@ -8,6 +8,7 @@
  */
 
 import type { VerdictObservation } from '@harness/workflow/tools/dev-review-policy/types'
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import {
@@ -670,6 +671,55 @@ export function discardHeldVerdicts(root: string, task: number, round: number): 
   }
 }
 
+// --- the round's recorded decision -------------------------------------------
+
+/** The decision that judged a round's held pair, in that round's own run folder beside the two reviews. */
+export function heldDecisionPath(root: string, task: number, round: number): string {
+  return runPath(root, task, { area: 'round', round, file: 'decision.json' })
+}
+
+const contentDigest = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
+
+/**
+ * Records what the round that held `bodies` was decided, bound to the content of both reviews: a later run numbers
+ * its rounds from one again and writes over the same files, so the round number alone binds nothing.
+ */
+export function writeHeldDecision(
+  root: string,
+  task: number,
+  round: number,
+  bodies: { reviewer: string; security: string },
+  decision: string
+): void {
+  ensureRunDir(runPath(root, task, { area: 'round', round }), root)
+  writeFileSync(
+    heldDecisionPath(root, task, round),
+    `${JSON.stringify({ decision, reviewer: contentDigest(bodies.reviewer), security: contentDigest(bodies.security) })}\n`,
+    'utf8'
+  )
+}
+
+/** Whether the round was judged approved on exactly these two reviews; no readable matching record is no approval. */
+function judgedApproved(
+  root: string,
+  task: number,
+  round: number,
+  bodies: { reviewer: string; security: string }
+): boolean {
+  const text = readIfExists(heldDecisionPath(root, task, round))
+  if (text === null) return false
+  try {
+    const record = JSON.parse(text) as { decision?: unknown; reviewer?: unknown; security?: unknown } | null
+    return (
+      record?.decision === 'publish' &&
+      record.reviewer === contentDigest(bodies.reviewer) &&
+      record.security === contentDigest(bodies.security)
+    )
+  } catch {
+    return false
+  }
+}
+
 export type HeldRequestChanges = { round: number; head: string; rendered: string }
 
 /**
@@ -728,8 +778,10 @@ export type HeldCleanVerdict = {
  * issue-711 O1 — the held-clean counterpart to `latestHeldRequestChanges`,
  * above: the HIGHEST round with any held verdict file at all, read only if
  * its own reviewer AND security pair are both still on disk, re-parse
- * clean, agree on every manifest field, and cast APPROVE/PASS (the
- * inverse of `latestHeldRequestChanges`'s own exclusion). A verdict judges
+ * clean, agree on every manifest field, cast APPROVE/PASS (the inverse of
+ * `latestHeldRequestChanges`'s own exclusion), and their round was recorded as
+ * judged approved (`writeHeldDecision`): a round also goes back for an unmet
+ * objective or a red test, which two clean texts do not show. A verdict judges
  * a patch, not a head — this is what lets the driver recognize a held
  * (or, since these files are never deleted after posting, already
  * published — `publishRound`'s own posting is idempotent per round)
@@ -779,6 +831,7 @@ export function latestHeldCleanVerdict(root: string, task: number): HeldCleanVer
   if ((reviewer.manifestVersion ?? null) !== (security.manifestVersion ?? null)) return null
   if (JSON.stringify(reviewer.pauseBoundRuling ?? null) !== JSON.stringify(security.pauseBoundRuling ?? null))
     return null
+  if (!judgedApproved(root, task, highest, { reviewer: reviewerBody, security: securityBody })) return null
   const versioned = reviewer.manifestVersion === 2
   return {
     round: highest,

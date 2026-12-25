@@ -29,6 +29,7 @@ import { cleanupAllReviewerIsolationArtifacts } from '../driver/reviewer-isolati
 import { parseMergeTreeConflictFiles } from '../driver/gate-reading'
 import {
   checkpointPath,
+  liveRecovery,
   liveTaskInput,
   runDirectory,
   runEngine,
@@ -140,6 +141,11 @@ export interface Scenario {
    * must end paused.
    */
   continueAfterPause?: { beforeResume: (pause: number) => void; resumes?: number }
+  /**
+   * Each driver reads what a live run reads before it dispatches (`liveRecovery`, with its real reader of the held
+   * reviews), so a driver that starts without a checkpoint can recover a held pair; default it recovers nothing.
+   */
+  recoverHeld?: boolean
   /** Runs once the world is built, before the driver starts: commits on the task branch, a moved default branch. */
   setUp?: (world: World) => void
   /**
@@ -964,6 +970,19 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     loopId: 'round-decisions',
     taskInput: task,
     handoffDeps,
+    ...(scenario.recoverHeld === true
+      ? {
+          lifecycle: {
+            recovery: liveRecovery({
+              args: { task: TASK, agent, dryRun: false, flow: 'v2' },
+              runtimeDir,
+              taskInput: task,
+              forge,
+              repo: { owner: 'attalabs', repo: 'round-decisions' }
+            })
+          }
+        }
+      : {}),
     actions: actions(),
     control,
     sink: {
