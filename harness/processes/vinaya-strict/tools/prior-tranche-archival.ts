@@ -25,7 +25,7 @@ export type PriorTrancheArchivalFact = {
   archived: boolean
 }
 
-/** One active tranche and every Issue carrying its `vinaya/tranche:<slug>` label. */
+/** One candidate active tranche and every Issue carrying its `vinaya/tranche:<slug>` label. */
 export type ActiveTrancheIssues = { slug: string; issues: GhIssue[] }
 
 /**
@@ -45,16 +45,20 @@ export const PRIOR_TRANCHE_CONFIRM_WAIT_MS = 15_000
 /**
  * The default read: the async Milestone index, which decides which tranches
  * are active from one query for every tranche label's Issue counts, lists the
- * Issues of the active tranches only, and hands those lists back so no
- * candidate's label is listed a second time. Each of its reads is made once
- * more when it fails.
+ * Issues of only the active tranches those counts show no open Issue for, and
+ * hands those lists back so no candidate's label is listed a second time. A
+ * tranche with an open Issue can never be the answer, so it is no candidate.
+ * Each of its reads is made once more when it fails.
  */
 export function defaultPriorTrancheArchivalDeps(): PriorTrancheArchivalDeps {
   return {
     activeTranches: async (excludeSlug, repo) => {
-      const index = await indexTrancheMilestonesAsync(repo.owner, repo.repo, { retryFailedReads: true })
+      const index = await indexTrancheMilestonesAsync(repo.owner, repo.repo, {
+        retryFailedReads: true,
+        onlyFinishedTranches: true
+      })
       return index.active
-        .filter((m) => m.slug !== excludeSlug)
+        .filter((m) => m.slug !== excludeSlug && !index.slugsWithOpenIssues?.has(m.slug))
         .map((m) => {
           const issues = index.issuesBySlug?.get(m.slug)
           if (!issues) throw new Error(`the Milestone index holds no Issue list for tranche \`${m.slug}\``)

@@ -424,10 +424,17 @@ export type TrancheMilestoneIndex = {
    * Active tranche slug → its `vinaya/tranche:<slug>`-labeled Issues, exactly
    * as `gh issue list` returned them. Only active tranches are listed: a
    * reader that needs an active tranche's tasks or open Issues takes them
-   * from here instead of listing the same label again. Absent from an index
-   * built without them.
+   * from here instead of listing the same label again. An index asked for
+   * only finished tranches lists only the active tranches with no open Issue.
+   * Absent from an index built without them.
    */
   issuesBySlug?: Map<string, GhIssue[]>
+  /**
+   * The active tranches whose label counts an open Issue, which therefore have
+   * no list in `issuesBySlug`. Present only on an index asked for only
+   * finished tranches.
+   */
+  slugsWithOpenIssues?: Set<string>
 }
 
 /**
@@ -529,6 +536,11 @@ export function listArchivedTrancheSlugs(owner: string, repo: string): ActiveTra
  * a time, so the index's cost follows the number of active tranches, not
  * the number of tranche labels the repository has ever carried.
  *
+ * `onlyFinishedTranches` narrows those lists further, to the active tranches
+ * whose counts show no open Issue (a finished tranche an open Milestone still
+ * keeps active), and names the others in `slugsWithOpenIssues`. Off by
+ * default, so a reader that does not ask gets every active tranche's list.
+ *
  * `retryFailedReads` makes each of those reads once more when it fails, so a
  * single transient failure among the many label reads does not fail the
  * whole index; a read that fails twice still rejects. Off by default, so a
@@ -537,7 +549,7 @@ export function listArchivedTrancheSlugs(owner: string, repo: string): ActiveTra
 export async function indexTrancheMilestonesAsync(
   owner: string,
   repo: string,
-  options: { retryFailedReads?: boolean } = {}
+  options: { retryFailedReads?: boolean; onlyFinishedTranches?: boolean } = {}
 ): Promise<TrancheMilestoneIndex> {
   const read = <T>(fetch: () => Promise<T>): Promise<T> => (options.retryFailedReads ? retryOnce(fetch) : fetch())
   // Paginated: Milestones and labels are both append-only in practice
@@ -598,12 +610,19 @@ export async function indexTrancheMilestonesAsync(
   }
 
   // Full Issue lists only for the tranches that came out active — the only
-  // ones a reader of `issuesBySlug` asks for — a few at a time, never one
-  // per tranche label all at once.
+  // ones a reader of `issuesBySlug` asks for, and of those only the ones with
+  // no open Issue when the caller asks for finished tranches — a few at a
+  // time, never one per tranche label all at once.
   const issuesBySlug = new Map<string, GhIssue[]>()
   const activeSlugs = active.map((r) => r.slug)
-  for (let i = 0; i < activeSlugs.length; i += ACTIVE_ISSUE_READ_CONCURRENCY) {
-    const batch = activeSlugs.slice(i, i + ACTIVE_ISSUE_READ_CONCURRENCY)
+  const slugsWithOpenIssues = new Set(
+    options.onlyFinishedTranches
+      ? activeSlugs.filter((slug) => (countsByLabel.get(trancheLabel(slug))?.open ?? 0) > 0)
+      : []
+  )
+  const listedSlugs = activeSlugs.filter((slug) => !slugsWithOpenIssues.has(slug))
+  for (let i = 0; i < listedSlugs.length; i += ACTIVE_ISSUE_READ_CONCURRENCY) {
+    const batch = listedSlugs.slice(i, i + ACTIVE_ISSUE_READ_CONCURRENCY)
     const lists = await Promise.all(
       batch.map((slug) => read(() => ghIssueListByLabelAsync(owner, repo, trancheLabel(slug))))
     )
@@ -612,7 +631,14 @@ export async function indexTrancheMilestonesAsync(
     })
   }
 
-  return { active, archived, facts, legacySlugs, issuesBySlug }
+  return {
+    active,
+    archived,
+    facts,
+    legacySlugs,
+    issuesBySlug,
+    ...(options.onlyFinishedTranches ? { slugsWithOpenIssues } : {})
+  }
 }
 
 /** `fetch`, made once more if it rejects; the second rejection is the one returned. */

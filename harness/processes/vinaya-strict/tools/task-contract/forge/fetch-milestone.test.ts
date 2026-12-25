@@ -705,6 +705,28 @@ describe('indexTrancheMilestonesAsync', () => {
     expect(listed).not.toContain('vinaya/tranche:done-v1')
   })
 
+  it('lists every active tranche without the choice, and only finished tranches with it', async () => {
+    mockPages(
+      [
+        { title: 'running-v1', description: 'Running.', state: 'open' },
+        { title: 'finished-v1', description: 'Finished.', state: 'open' }
+      ],
+      [{ name: 'vinaya/tranche:running-v1' }, { name: 'vinaya/tranche:finished-v1' }]
+    )
+    mocked(ghIssueListByLabelAsync).mockImplementation(async (_o, _r, label: string) =>
+      label === 'vinaya/tranche:running-v1' ? [issue('OPEN')] : [issue('CLOSED')]
+    )
+
+    const every = await indexTrancheMilestonesAsync(OWNER, REPO)
+    const finished = await indexTrancheMilestonesAsync(OWNER, REPO, { onlyFinishedTranches: true })
+
+    expect([...(every.issuesBySlug?.keys() ?? [])]).toEqual(['running-v1', 'finished-v1'])
+    expect(every.slugsWithOpenIssues).toBeUndefined()
+    expect([...(finished.issuesBySlug?.keys() ?? [])]).toEqual(['finished-v1'])
+    expect(finished.slugsWithOpenIssues).toEqual(new Set(['running-v1']))
+    expect(finished.active).toEqual(every.active)
+  })
+
   it('with retryFailedReads, an active tranche’s Issue read that fails once is made once more and the index still answers', async () => {
     mockPages(emptyMilestones, [{ name: 'vinaya/tranche:label-only-v1' }])
     mocked(ghLabelIssueCountsAsync).mockResolvedValueOnce([{ name: 'vinaya/tranche:label-only-v1', open: 1, total: 1 }])
