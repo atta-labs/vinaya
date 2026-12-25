@@ -34,7 +34,7 @@ import { type PauseState, readPauseState } from '../loops/dev-review/driver/paus
 import { getProcessSnapshot } from '../loops/dev-review/dispatch/dispatch'
 import { readProcessStart } from '../loops/dev-review/run-control/process-start'
 import { readStartClaims } from '../loops/dev-review/run-control/start'
-import { cleanEngineRevision, currentEngineSource, reapAbandonedGroups } from '../bin/run-lifecycle'
+import { cleanEngineRevision, currentEngineSource, liveStartTime, reapAbandonedGroups } from '../bin/run-lifecycle'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { git, runGit, safeRelativePath } from '@harness/kernel/evals/staging'
 import { vinayaProcessIntegration } from '../integration/process/process-integration'
@@ -393,7 +393,11 @@ function processTable(): ProcessRow[] {
 function isRecorded(recorded: RecordedProcess): boolean {
   if (recorded.held?.() === true) return true
   if (typeof recorded.startedAt === 'string') {
-    return getProcessSnapshot(recorded.pid)?.startedAt === recorded.startedAt
+    // A run records its Engine child by the kernel's start time, which on Linux is not what `ps` prints.
+    return (
+      liveStartTime(recorded.pid) === recorded.startedAt ||
+      getProcessSnapshot(recorded.pid)?.startedAt === recorded.startedAt
+    )
   }
   const written = Date.parse(recorded.recordedAt ?? '')
   const started = readProcessStart(recorded.pid)

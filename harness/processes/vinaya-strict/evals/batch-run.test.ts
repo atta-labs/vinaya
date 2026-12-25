@@ -16,7 +16,7 @@ import { judgePlanReviewRecord } from '../tools/plan-review/record'
 import { PLAN_REVIEW_QUESTION_VERSION } from '../tools/plan-review/result'
 import { checkedTrancheSnapshot } from '../tools/task-contract/forge/derive-from-forge'
 import { checkForgeTitle } from '../tools/task-contract/brief-validation'
-import { getProcessSnapshot } from '../loops/dev-review/dispatch/dispatch'
+import { liveStartTime } from '../bin/run-lifecycle'
 import { startBatch } from '../loops/dev-review/run-control/batch-start'
 import type { BatchRecord } from '../loops/dev-review/run-control/batch-record'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
@@ -647,15 +647,15 @@ describe('the batch run always ends', () => {
         mkdirSync(dirname(join(runtime, path)), { recursive: true })
         writeFileSync(join(runtime, path), JSON.stringify(value))
       }
-      const startOf = (pid: number) => getProcessSnapshot(pid)?.startedAt
+      // A run records its Engine child and its agent groups by `liveStartTime`, as here.
       put('tasks-execution/1/driver.pid.json', {
         pid: run.pid,
         startedAt: new Date().toISOString(),
         childPid: engine.pid,
-        childStart: startOf(engine.pid)
+        childStart: liveStartTime(engine.pid)
       })
       put('tasks-execution/2/driver.pid.json', { pid: 0, childPid: unrelated.pid, childStart: stale })
-      put('engine-runs/1/agent-groups.json', [{ pgid: agent.pid, startedAt: startOf(agent.pid) }])
+      put('engine-runs/1/agent-groups.json', [{ pgid: agent.pid, startedAt: liveStartTime(agent.pid) }])
       return { pid: batch.pid, exited: exit === 'by-itself' ? Promise.resolve(3) : batch.exited }
     }
     return { start, started, unrelated, runFolder: () => runFolder }
