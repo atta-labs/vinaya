@@ -149,7 +149,7 @@ const ANCHOR_PROBE = `
 await (await import(${JSON.stringify(join(import.meta.dir, '..', '..', '..', '..', '..', 'harness', 'processes', 'vinaya-strict', 'integration', 'config', 'compose.ts'))})).installVinayaConfigProvider()
 const { createVinayaLogSink } = await import(${JSON.stringify(LOG_SINK_FACTORY)})
 const eventEnv = process.env.PROBE_EVENT_ROLE ? { ...process.env, VINAYA_ROLE: process.env.PROBE_EVENT_ROLE } : process.env
-const { log } = createVinayaLogSink({ env: () => eventEnv })
+const { log, drain } = createVinayaLogSink({ env: () => eventEnv })
 log({
   kind: 'dispatch',
   event: 'dispatched',
@@ -159,7 +159,8 @@ log({
   effect_id: 'anchor-probe',
   prompt_hash: 'sha256:abc'
 })
-await new Promise((resolve) => setTimeout(resolve, Number(process.env.PROBE_WAIT_MS ?? 1500)))
+// Waits for the line to land, however long a loaded machine takes: a fixed sleep can end before \`gh\` has run.
+await drain()
 process.exit(0)
 `
 
@@ -250,11 +251,11 @@ describe('the default-branch logs read belongs to the process, and is silent', (
   it('a default-branch read that never answers holds log() back for a bounded time, then falls back to the local default', () => {
     const f = setUpAnchorFixture('never-answers')
     const started = Date.now()
-    // Wait past `LOG_DESTINATION_ANCHOR_DEADLINE_MS` (8s) so the fallback and
-    // its write land before the probe exits; the deadline sits below the inner
-    // `gh` timeout, so a never-answering read falls back at ~8s, not at the
-    // child's own 10s kill.
-    const { stdout } = runAnchorProbe(f.cwd, { ...f.env, VINAYA_ROLE: 'developer', PROBE_WAIT_MS: '10000' })
+    // The probe's drain returns once the fallback write lands.
+    // `LOG_DESTINATION_ANCHOR_DEADLINE_MS` (8s) sits below the inner `gh`
+    // timeout, so a never-answering read falls back at ~8s, not at the child's
+    // own 10s kill.
+    const { stdout } = runAnchorProbe(f.cwd, { ...f.env, VINAYA_ROLE: 'developer' })
     expect(Date.now() - started).toBeLessThan(15_000)
     expect(stdout).toBe('')
     expect(lineIn(join(f.cwd, '.vinaya'), 'anchor-probe')).toBe(true)

@@ -7,11 +7,17 @@ import {
   beyondSurfacePaths,
   globCoversPath,
   type IssueSurface,
+  surfaceNamesProtectedPath,
   withBeyondSurfaceBlock
 } from '@harness/workflow/tools/task-contract/issue-validation'
 import { carryLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
 import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { createBroker, type InvocationContext, scopeTarget } from '@harness/kernel/tools/host/broker.js'
+import {
+  createBroker,
+  type InvocationContext,
+  ProtectedPathError,
+  scopeTarget
+} from '@harness/kernel/tools/host/broker.js'
 import { normalizeTouchedPath } from '@harness/kernel/tools/host/touched-path.js'
 import { type AgentVendor, readLaunchRecord } from '../dispatch/dispatch.js'
 import {
@@ -96,7 +102,16 @@ export type PushBranch = (worktreePath: string, branch: string, lease?: string) 
 
 type PushTaskBranchWithLeaseInput = Parameters<EngineDeveloperOperations['pushTaskBranchWithLease']>[0]
 type PushOperation = 'branch-push' | 'branch-lease-push'
-type PushFailure = { ok: false; refusal: string; hook: boolean; lease: boolean; uncertain?: boolean; outage?: boolean }
+type PushFailure = {
+  ok: false
+  refusal: string
+  hook: boolean
+  lease: boolean
+  uncertain?: boolean
+  outage?: boolean
+  /** The Broker refused the push for a protected administrative path. */
+  protectedPath?: boolean
+}
 
 /** Engine-only transport and authority. Both callbacks name the controller's repository. */
 export type EnginePublication = {
@@ -526,7 +541,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     paths.filter(
       (path) =>
         vinayaProtectedPathPolicy().isProtected(normalizeTouchedPath(path)) &&
-        !(surface?.in.some((glob) => globCoversPath(glob, normalizeTouchedPath(path))) ?? false)
+        !surfaceNamesProtectedPath(surface?.in ?? [], normalizeTouchedPath(path))
     )
   // A main-drift rebase or lease push that could not land: nothing was
   // pushed, and the Developer is told to merge the default branch at that
@@ -554,8 +569,12 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   }
   // A refused push: the pre-push hook's own text goes back to the
   // Developer; any other refusal (a Broker refusal, a git failure) is
-  // raised, as it always was.
-  const pushRefused = (push: { refusal: string; hook: boolean; lease?: boolean; outage?: boolean }) => {
+  // raised, as it always was — except the Broker's protected-path refusal,
+  // which goes back to the Developer naming every such file and the way on.
+  const pushRefused = (
+    push: { refusal: string; hook: boolean; lease?: boolean; outage?: boolean; protectedPath?: boolean },
+    protectedFiles: readonly string[]
+  ) => {
     if (params.enginePublication && push.lease) {
       return {
         ok: false as const,
@@ -566,6 +585,24 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           'task-branch-push',
           push.refusal,
           'Resolve the remote branch divergence before publishing again.'
+        )
+      }
+    }
+    if (push.protectedPath) {
+      const text = [
+        push.refusal,
+        `Protected files this publication changes and the task's Surface does not name:\n${protectedFiles.map((path) => `- \`${path}\``).join('\n')}`,
+        'Nothing was pushed. Do one of these:\n1. Restore each file as the default branch has it (delete a file the default branch does not have), then call publish_changes again.\n2. If the task cannot be done without the change, end the turn with a `needs_ruling` result whose decisions include `widen_surface`, naming each file.'
+      ].join('\n\n')
+      return {
+        ok: false as const,
+        error: devToolError(
+          'policy_refusal',
+          'same_attempt',
+          'not_committed',
+          'protected-path',
+          text,
+          'Restore the named files and call publish_changes again, or end the turn with a request to widen the Surface that names them.'
         )
       }
     }
@@ -879,6 +916,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         if (generated.size > 0) changedPaths = changedPaths.filter((path) => !generated.has(path))
         const blocking = blockingPaths(changedPaths, surface)
         const mainDrift = new Set(classified?.mainDrift ?? [])
+        // The task's own protected changes: what only the default branch moved is not the Developer's to restore.
+        const ownBlocking = blocking.filter((path) => !mainDrift.has(path))
         const pushInput = {
           task,
           branch,
@@ -902,7 +941,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         }
         if (engine && pending) {
           const push = governedPush(pushInput, pending)
-          if (!push.ok) return pushRefused(push)
+          if (!push.ok) return pushRefused(push, ownBlocking)
         } else if (tip !== null && blocking.length > 0 && blocking.every((path) => mainDrift.has(path))) {
           if (engine && remoteHeadBefore !== null && !d.gitIsAncestor(remoteHeadBefore, localHead))
             return mainDriftConflict(
@@ -915,7 +954,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           const rebasedInput = {
             ...pushInput,
             sha: rebased.head,
-            touchedPaths: d.gitWorktreeChangedPaths(worktree, tip)
+            touchedPaths: d.gitWorktreeChangedPaths(worktree, tip).filter((path) => !generated.has(path))
           }
           const push = engine
             ? governedPush(
@@ -933,7 +972,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             if ('uncertain' in push && push.uncertain) {
               state.turnPreHead = rebased.head
               state.publicationExpectedBase = tip
-              return pushRefused(push)
+              return pushRefused(push, ownBlocking)
             }
             // Nothing landed: the branch goes back to the head the
             // Developer published from, so the recorded head and base
@@ -950,11 +989,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
               )
             }
             if (!restored && push.hook)
-              return pushRefused({
-                ...push,
-                refusal: `${push.refusal}${restoreNote}`
-              })
-            return pushRefused(push)
+              return pushRefused({ ...push, refusal: `${push.refusal}${restoreNote}` }, ownBlocking)
+            return pushRefused(push, ownBlocking)
           }
           // The rebased head landed on the tip: re-record the head and the
           // base there, as the fast-forward rule does, so the next
@@ -970,7 +1006,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           )
         } else {
           const push = engine ? governedPush(pushInput, 'branch-push') : d.pushTaskBranch(pushInput)
-          if (!push.ok) return pushRefused(push)
+          if (!push.ok) return pushRefused(push, ownBlocking)
         }
         state.lastPushRefusal = null
       }
@@ -1603,11 +1639,17 @@ export function pushTraceProof(path: string): 'passed' | 'refused' | 'rejected' 
 export function defaultPushTaskBranch(
   input: PushTaskBranchInput,
   pushBranch: PushBranch
-): { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean } {
+): { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean; protectedPath?: boolean } {
   const result = pushTaskBranchThroughBroker(input, pushBranch, 'branch-push')
   return result.ok
     ? { ok: true }
-    : { ok: false, refusal: result.refusal, hook: result.hook, ...(result.outage ? { outage: true } : {}) }
+    : {
+        ok: false,
+        refusal: result.refusal,
+        hook: result.hook,
+        ...(result.outage ? { outage: true } : {}),
+        ...(result.protectedPath ? { protectedPath: true } : {})
+      }
 }
 
 /**
@@ -1716,7 +1758,7 @@ function pushTaskBranchThroughBroker(
       target,
       inputVersion: input.round,
       touchedPaths: input.touchedPaths,
-      surfaceCoversPath: (path) => input.surface?.in.some((glob) => globCoversPath(glob, path)) ?? false,
+      surfaceCoversPath: (path) => surfaceNamesProtectedPath(input.surface?.in ?? [], path),
       key,
       payload: input.sha,
       poster: () => {
@@ -1785,6 +1827,7 @@ function pushTaskBranchThroughBroker(
       refusal: message.trim() || 'the push was refused with no captured output',
       hook: err instanceof PushHookRefusal,
       lease: err instanceof LeasePushRejected,
+      ...(err instanceof ProtectedPathError ? { protectedPath: true } : {}),
       ...(err instanceof PushHookRefusal && err.outage ? { outage: true } : {}),
       ...(engine && (transportUncertain || err instanceof EffectRetryRefusedError) ? { uncertain: true } : {})
     }

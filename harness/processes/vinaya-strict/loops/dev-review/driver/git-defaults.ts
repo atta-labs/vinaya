@@ -234,17 +234,18 @@ export function defaultReadWorktreeBranch(worktreePath: string): string | null {
   }
 }
 
-/** O7: every path the worktree changed since `base`, committed and uncommitted (`git diff --name-only <base>`). Best-effort: `[]` on any failure. */
+/**
+ * O7: every path the worktree changed since `base`, committed and uncommitted. A moved file lists its old name as
+ * well as its new one (`--no-renames`), and no name is quoted (`-z`): the protected-path check reads this list.
+ * Best-effort: `[]` on any failure.
+ */
 export function defaultGitWorktreeChangedPaths(worktreePath: string, base: string): string[] {
   try {
-    const raw = execFileSync('git', ['-C', worktreePath, 'diff', '--name-only', base], {
+    const raw = execFileSync('git', ['-C', worktreePath, 'diff', '--name-only', '--no-renames', '-z', base], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    return raw
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0)
+    return raw.split('\0').filter((path) => path.length > 0)
   } catch {
     return []
   }
@@ -252,14 +253,11 @@ export function defaultGitWorktreeChangedPaths(worktreePath: string, base: strin
 
 export function defaultGitWorktreeUntrackedPaths(worktreePath: string): string[] {
   try {
-    const raw = execFileSync('git', ['-C', worktreePath, 'ls-files', '--others', '--exclude-standard'], {
+    const raw = execFileSync('git', ['-C', worktreePath, 'ls-files', '--others', '--exclude-standard', '-z'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    return raw
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
+    return raw.split('\0').filter((path) => path.length > 0)
   } catch {
     return []
   }
@@ -314,12 +312,14 @@ export function defaultReadMergedDefaultCommit(
   const head = defaultReadDefaultBranchTip(remoteUrl)
   if (!remoteUrl || head === null) return null
   if (!ensureDefaultTipObject(worktreePath, head, remoteUrl)) return null
-  const lines = (args: string[]): string[] =>
-    (gitOk(worktreePath, args) ?? '').split('\n').filter((l) => l.trim().length > 0)
+  const changed = (...revisions: string[]): string[] =>
+    (gitOk(worktreePath, ['diff', '--name-only', '--no-renames', '-z', ...revisions]) ?? '')
+      .split('\0')
+      .filter((path) => path.length > 0)
   const vetted = (sha: string): MergedDefaultCommit | null => {
     if (gitOk(worktreePath, ['merge-base', '--is-ancestor', sha, head]) === null) return null
-    const advanced = new Set(lines(['diff', '--name-only', sha, head]))
-    return { commit: sha, regressedPaths: lines(['diff', '--name-only', head]).filter((path) => advanced.has(path)) }
+    const advanced = new Set(changed(sha, head))
+    return { commit: sha, regressedPaths: changed(head).filter((path) => advanced.has(path)) }
   }
   const incoming = gitOk(worktreePath, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])
   const fromMergeHead = incoming ? vetted(incoming) : null

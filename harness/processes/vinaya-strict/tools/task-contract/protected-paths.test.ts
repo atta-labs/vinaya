@@ -17,11 +17,15 @@ describe('normalizeTouchedPath', () => {
 })
 
 describe('isProtectedAdminPath', () => {
-  test('lists the four protected prefixes', () => {
+  test('lists the protected entries', () => {
     expect([...PROTECTED_ADMIN_PATHS]).toEqual([
       'vinaya.config.json',
       '.vinaya/doc-owners',
       '.github/',
+      '.claude/settings.json',
+      '.claude/hooks/',
+      '.codex/',
+      '.mcp.json',
       ...DOCTRINE_REPO_PATHS
     ])
   })
@@ -45,6 +49,42 @@ describe('isProtectedAdminPath', () => {
     'foo/harness/processes/vinaya-strict/doctrine/enforcement.md',
     'README.md'
   ])('%s is not protected', (path) => {
+    expect(isProtectedAdminPath(path)).toBe(false)
+  })
+})
+
+describe('agent settings', () => {
+  test.each([
+    '.claude/settings.json',
+    '.claude/hooks/guard.sh',
+    '.claude/hooks/nested/guard.sh',
+    '.claude/hooks',
+    '.codex/config.toml',
+    '.codex/hooks.json',
+    '.codex',
+    '.mcp.json',
+    './.mcp.json',
+    '.claude',
+    '.MCP.json',
+    '.Claude/settings.json',
+    '.Codex/config.toml',
+    '.claude/Hooks/guard.sh',
+    '.claude/\u017fettings.json'
+  ])('agent settings: %s is protected', (path) => {
+    expect(isProtectedAdminPath(path)).toBe(true)
+  })
+
+  test.each([
+    '.claude/settings.local.json',
+    '.claude/rules/style.md',
+    '.claude/skills/x/SKILL.md',
+    '.claude/commands/vinaya.md',
+    '.claude/agents/helper.md',
+    '.claude/hooks-notes.md',
+    '.codexrc',
+    '.mcp.json.example',
+    'apps/cli/.mcp.json'
+  ])('agent settings: %s is not protected', (path) => {
     expect(isProtectedAdminPath(path)).toBe(false)
   })
 })

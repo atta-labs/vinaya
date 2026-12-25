@@ -195,7 +195,8 @@ export function brokerPush(controlRoot: () => string): (input: PushInput) => Pus
       })
       return { ok: true }
     } catch (err) {
-      if (err instanceof ProtectedPathError) return { ok: false, refusal: err.message, hook: false }
+      if (err instanceof ProtectedPathError)
+        return { ok: false, refusal: err.message, hook: false, protectedPath: true }
       throw err
     }
   }

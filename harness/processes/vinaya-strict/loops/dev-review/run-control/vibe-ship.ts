@@ -454,7 +454,7 @@ function refuseUnlessAhead(cwd: string, fit: Fit): void {
 /** The paths `head` changes since its own merge base with the default branch. */
 function changedBy(cwd: string, remoteSha: string, head: string): string[] {
   const base = git(cwd, ['merge-base', remoteSha, head])
-  return git(cwd, ['diff', '--name-only', base, head, '--']).split('\n').filter(Boolean)
+  return git(cwd, ['diff', '--name-only', '--no-renames', '-z', base, head, '--']).split('\0').filter(Boolean)
 }
 
 /** The commit the branch holds on the code host, or `null` when it has no such branch; throws when unread. */
@@ -748,7 +748,9 @@ async function draftAndReview(deps: VibeShipDeps, agent: 'claude' | 'codex'): Pr
   // An earlier ship record goes before the Planner starts: while it runs, no
   // record exists that an approving run could act on.
   rmSync(recordPath(deps, draft), { force: true })
-  const changed = git(deps.cwd, ['diff', '--name-only', fit.base, fit.head, '--']).split('\n').filter(Boolean)
+  const changed = git(deps.cwd, ['diff', '--name-only', '--no-renames', '-z', fit.base, fit.head, '--'])
+    .split('\0')
+    .filter(Boolean)
   const diff = git(deps.cwd, ['diff', '--no-ext-diff', '--no-textconv', fit.base, fit.head, '--'])
   const prompt = plannerPrompt(deps, fit, draft, changed, diff)
   await dispatchPlanner(deps, agent, prompt)
@@ -900,7 +902,9 @@ async function approveAndShip(deps: VibeShipDeps, fingerprint: string): Promise<
   const shippedHead = settle()
   const shipFit: Fit = { ...fit, head: shippedHead }
   refuseUnlessPrincipal(deps, 'a vibe Issue')
-  const changed = git(deps.cwd, ['diff', '--name-only', fit.base, shippedHead, '--']).split('\n').filter(Boolean)
+  const changed = git(deps.cwd, ['diff', '--name-only', '--no-renames', '-z', fit.base, shippedHead, '--'])
+    .split('\0')
+    .filter(Boolean)
   const seat = deps.planner(deps.cwd)
   let task: DraftTask
   try {
@@ -1505,7 +1509,9 @@ async function updateShippedBranch(
 
   // The commit is judged alone: an uncommitted file beside it is neither checked nor shipped.
   await requireFastChecks(deps, fit.head)
-  const changed = git(deps.cwd, ['diff', '--name-only', fit.base, fit.head, '--']).split('\n').filter(Boolean)
+  const changed = git(deps.cwd, ['diff', '--name-only', '--no-renames', '-z', fit.base, fit.head, '--'])
+    .split('\0')
+    .filter(Boolean)
   const { published, body, newlyProtected } = await levelledIssue(deps, { n, changed, adds: input.adds })
 
   const command = [

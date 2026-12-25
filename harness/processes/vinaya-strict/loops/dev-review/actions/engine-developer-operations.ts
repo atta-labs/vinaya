@@ -116,11 +116,13 @@ export type EngineDeveloperOperations = {
   /** Pushes the task branch through the Broker's governed `branch-push` operation. */
   pushTaskBranch: (
     input: PushTaskBranchInput
-  ) => { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean }
+  ) => { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean; protectedPath?: boolean }
   /** Pushes the task branch with `--force-with-lease` against `expectedRemoteHead` through the Broker's `branch-lease-push` operation. */
   pushTaskBranchWithLease: (
     input: PushTaskBranchInput & { expectedRemoteHead: string }
-  ) => { ok: true } | { ok: false; refusal: string; hook: boolean; lease: boolean; outage?: boolean }
+  ) =>
+    | { ok: true }
+    | { ok: false; refusal: string; hook: boolean; lease: boolean; outage?: boolean; protectedPath?: boolean }
   /** Moves the worktree's branch back to `head`; `false` when the head is not back at `head` afterwards. */
   restoreWorktreeHead: (worktreePath: string, head: string) => boolean
   /** The body gates `vinaya pr create` runs. */

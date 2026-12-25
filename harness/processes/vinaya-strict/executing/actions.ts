@@ -15,7 +15,11 @@ import { readRateLimitReset, type RateLimitReader } from '@harness/kernel/adapte
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { globCoversPath, parseLiveTestPlanItems } from '../tools/task-contract/issue-validation'
+import {
+  surfaceNamesProtectedPath,
+  globCoversPath,
+  parseLiveTestPlanItems
+} from '../tools/task-contract/issue-validation'
 import { isProtectedAdminPath } from '../tools/task-contract/protected-paths'
 import { normalizeTouchedPath } from '@attalabs/harness/tools/host/touched-path'
 import { readLiveRecord, withLiveRecord } from '../tools/task-contract/live-record'
@@ -1067,7 +1071,7 @@ function namesUncoveredProtectedPath(task: TaskInput, question: string, summary:
   const bare = [...`${question}\n${summary}`.matchAll(/`([^`\s/]+)`/g)].map((m) => m[1] as string)
   return [...rulingRequestPaths(question, summary), ...bare].some((path) => {
     const normalized = normalizeTouchedPath(path)
-    return isProtectedAdminPath(normalized) && !surfaceIn.some((glob) => globCoversPath(glob, normalized))
+    return isProtectedAdminPath(normalized) && !surfaceNamesProtectedPath(surfaceIn, normalized)
   })
 }
 
@@ -2067,10 +2071,9 @@ function worktreeChangedPaths(worktreePath: string): readonly string[] {
   const git = (...args: string[]) =>
     runGit(worktreePath, args, () => execFileSync('git', args, { cwd: worktreePath, encoding: 'utf8' }).trim())
   const head = git('rev-parse', 'HEAD')
-  return git('diff', '--name-only', `${git('merge-base', 'origin/main', head)}...${head}`)
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
+  return git('diff', '--name-only', '--no-renames', '-z', `${git('merge-base', 'origin/main', head)}...${head}`)
+    .split('\0')
+    .filter((path) => path.length > 0)
 }
 
 // --- the decisions ------------------------------------------------------------
