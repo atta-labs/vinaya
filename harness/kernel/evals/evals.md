@@ -429,6 +429,37 @@ The tests run the local steps for real over a small local repository, with the r
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export const WHOLE_LOOP_BACKENDS = ['engine'] as const -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLoopPorts): Promise<WholeLoopOutcome> { -->
 
+## The batch case and the stand-in agent
+
+A batch runs several tasks, orders them, merges them and ends. `harness/processes/vinaya-strict/evals/batch-case/` holds one committed case whose right answer is known: four small tasks on one fixed base commit of this repository, all in the private statistics package. `case.json` names each task, its title, its one objective, its edges, the file holding its task Issue text, its known solution, its hidden test and the known content of every file two solutions both change. `batch-case.ts` reads it. Solutions and hidden tests are stored as `.txt` files, so no type check, linter or test runner of this repository reads them as source.
+
+| Task | What it adds | What it is for |
+|---|---|---|
+| 1 | the days of a period, directly after the process test of the filters module | the first of two changes to one place |
+| 2 | one line of words for the chosen filters, at that same place | the second to land meets a real merge conflict |
+| 3 | the period of a number of days | it pauses; it has no solution, no hidden test and never lands |
+| 4 | the start of the chosen window, in a new file; depends on task 1 | it cannot pass without task 1 |
+
+The first two tasks declare no conflict edge, on purpose: with one, a batch would run them one after the other and meet no conflict. Each task text names the exact place, states every name, value and output its hidden test checks, and passes the checks a published task Issue passes. Keeping both sides of the conflict line by line gives a broken file, because Git interleaves the two functions, so the case holds the whole resolved file.
+
+The hidden tests of tasks 1, 2 and 4 fail on the base and pass on the final state, where all three solutions are in; task 4's also fails with its own solution alone. The case measures no model and is compared with nothing, so no suite registry and no freeze record lists it.
+
+### The stand-in agent
+
+`batch-stand-in.ts` is a stand-in agent: a program a task run launches in place of the Claude command, with no model. `installStandInAgent` writes it into a folder as a program named `claude`, with a file beside it naming the case's folder, since a run passes the agent no variable of its own. A run that finds that folder first on `PATH` launches it.
+
+It reads the role from the settings path in its arguments, the prompt from its input, and the driver's tools from the tool-server file its arguments name, which it starts and speaks to over standard input and output. It accepts a resumed session.
+
+- **Developer.** It reads its task from the branch it is on, writes the known solution and publishes through `publish_changes`, which commits with the repository's hooks on; the loop refuses a turn whose head the agent moved itself. It saves a pull-request body the product's body checks accept. When its branch conflicts with the default branch it merges that branch, writes the known resolved file and commits the merge itself, the one commit the loop lets a Developer make. On task 3 it always answers that it needs a ruling and changes nothing.
+- **Reviewers.** Each approves only when the change under review is exactly the task's files, each holding a content the case knows, and otherwise reports one blocking finding.
+- **Anything else.** An argument, role, branch or prompt it does not recognise ends it with an error and no result.
+
+`batch-case.test.ts` proves the answer in both directions, the task texts against the Issue checks, and the program in a throwaway repository with a made-up tool server, reading each result with the product's own readers. It runs no batch.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-case.ts contains:export function loadBatchCase(dir: string = BATCH_CASE_DIR): BatchCase { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-case.ts contains:export function installStandInAgent(binDir: string, caseDir: string = BATCH_CASE_DIR): string { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/batch-stand-in.ts contains:export function readLaunch(args: readonly string[]): Launch { -->
+
 ## Trial staging
 
 The evaluation program's §11 "Repository isolation" requires every trial to start clean, proven mechanically before any model process starts. `staging.ts` stages a trial; `contamination.ts` tests it, admits or refuses it, and, after the trial, attributes what it created and builds the grading copy. Neither runs an agent, and neither touches the product's own linked-worktree mechanism, which adapter conformance proves separately.
