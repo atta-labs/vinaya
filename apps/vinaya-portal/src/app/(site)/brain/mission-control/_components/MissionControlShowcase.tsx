@@ -27,7 +27,6 @@ import {
 } from '@vinaya/ui'
 import { useInView } from 'motion/react'
 import { memo, type ReactNode, type RefObject, useEffect, useMemo, useRef } from 'react'
-import s from './mission-control.module.css'
 import { FlowLink } from '@/app/(site)/_components/hero-canvas/product-showcase/FlowLink'
 import { StatisticsPeek } from '../../statistics/_components/StatisticsShowcase'
 
@@ -154,7 +153,7 @@ function Board() {
   return (
     // tall enough for seven or eight of the mock's rows; the rest fade out at the panel's foot. The board stops where
     // the feed begins, so its last column, each task's last sign, counts in sight
-    <ShowcasePanel colors={['purple']} height='h-114 md:h-180' light='top-left' mark={MISSION_CONTROL_ENGRAVING}>
+    <ShowcasePanel height='h-114 md:h-180' light='top-left' mark={MISSION_CONTROL_ENGRAVING}>
       <Part live place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-24 md:w-[66%]' }}>
         <LiveList state={state} now={now} links={links} ages='seconds' />
       </Part>
@@ -178,7 +177,6 @@ function Feed() {
   const read = useMockTerminal(TERMINAL_TASK, now)
   return (
     <ShowcaseSplit
-      colors={['orange']}
       halves={[
         {
           label: 'All live feeds in one',
@@ -222,7 +220,7 @@ function Task() {
   const task = state.repositories.mock?.tasks[PAGE_TASK]
   const read = useMockTerminal(PAGE_TASK, now)
   return (
-    <ShowcasePanel colors={['green', 'purple']} height='h-114 md:h-175'>
+    <ShowcasePanel height='h-114 md:h-175'>
       {/* A piece of the task page, big: its head and its rounds, clear of the terminal so its running time counts in sight. */}
       <Part place={{ height: 'md:h-150', at: 'md:left-[2%] md:top-[12%] md:w-[63%]' }}>
         <div className='[&_[role=complementary]]:hidden [&_div:has(>[role=complementary])]:grid-cols-1'>
@@ -464,14 +462,14 @@ function PeekFeed() {
         </div>
         <div className='grid grid-cols-2 gap-3'>
           <div className='h-40 overflow-hidden'>
-            <div className={s.zoomPeek}>
+            <div className='lg:zoom-72 lg:w-300'>
               <Window>
                 <SteadyBoard state={thumbnail} now={small} links={links} ages='seconds' />
               </Window>
             </div>
           </div>
           <div className='h-40 overflow-hidden'>
-            <div className={s.zoomStat}>
+            <div className='lg:zoom-60 lg:w-75'>
               <StatisticsPeek answer='q4' />
             </div>
           </div>

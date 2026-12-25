@@ -1,7 +1,8 @@
-export type { HeadingProps, HeadingVariant } from './typography/heading'
+export type { HeadingLevel, HeadingProps, HeadingSize, HeadingVariant } from './typography/heading'
 export type {
   TextProps,
   TextSize,
+  TextSizeAt,
   TextVariant,
   TypeFamily,
   TypeLeading,

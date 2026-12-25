@@ -1,6 +1,6 @@
 # Vinaya docs
 
-Summary: Vinaya is a software factory. A document goes in, merged code comes out, then the factory learns from its own runs. These docs cover its two products, Vinaya Harness and Vinaya Brain.
+Summary: Vinaya is a software factory. Document in, merged code out, then the factory learns from its own runs. These docs cover its two products, Vinaya Harness and Vinaya Brain.
 
 ## The software factory
 
@@ -32,7 +32,7 @@ Vinaya Harness covers Define, Build and Merge. It runs your coding agents throug
 
 ## Vinaya Brain
 
-[Vinaya Brain](/docs/features/brain) covers Learn and Propose. It uses the Log to show work in flight in [Mission Control](/docs/features/brain/mission-control) and measure runs in [Statistics](/docs/features/brain/statistics). Finding recurring problems and proposing changes come next in the line: see [Findings](/docs/features/brain/findings) and [Proposals](/docs/features/proposals). The Brain overview lists [what is built today and what is planned](/docs/features/brain#built-today-and-planned).
+[Vinaya Brain](/docs/features/brain) covers Learn and Propose. It uses the Log to show work in flight in [Mission Control](/docs/features/brain/mission-control) and measure runs in [Statistics](/docs/features/brain/statistics). Commands find recurring problems and propose changes, and their screens are planned: see [Findings](/docs/features/brain/findings) and [Proposals](/docs/features/proposals). The Brain overview lists [what is built today and what is planned](/docs/features/brain#built-today-and-planned).
 
 ## The Log
 

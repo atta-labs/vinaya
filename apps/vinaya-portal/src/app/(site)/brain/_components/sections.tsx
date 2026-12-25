@@ -1,5 +1,5 @@
-import { ArrowUpRight } from 'lucide-react'
-import { NextLink, ShowcaseHeading, Text } from '@vinaya/ui'
+import { ShowcaseHeading, Text } from '@vinaya/ui'
+import { ArrowLink } from '../../_components/ArrowLink'
 import { BRAIN_HREF } from '../../_components/site-pages'
 
 /* The Brain page's own section: the showcase's section heading over what the Brain never does (where it runs is the
@@ -12,10 +12,7 @@ export const BRAIN_DOCS = `/docs/features${BRAIN_HREF}`
 function WithDocs({ children }: { children: string }) {
   return (
     <>
-      {children}{' '}
-      <NextLink href={BRAIN_DOCS} variant='nav' className='inline-flex min-h-11 items-center gap-1.5'>
-        Read the docs <ArrowUpRight aria-hidden className='size-3.5' />
-      </NextLink>
+      {children} <ArrowLink href={BRAIN_DOCS}>Read the docs</ArrowLink>
     </>
   )
 }
@@ -45,7 +42,7 @@ export function NeverSection() {
         <ol className='mx-auto flex w-full max-w-3xl flex-col border-t border-border/60'>
           {RULES.map(([title, line], i) => (
             <li key={title} className='grid grid-cols-[3rem_minmax(0,1fr)] gap-3 border-b border-border/60 py-4'>
-              <Text as='span' size='sm' family='mono' tone='accent' leading='relaxed'>
+              <Text as='span' size='sm' family='mono' tone='muted' leading='relaxed'>
                 0{i + 1}
               </Text>
               <Text as='span' size='md' leading='normal'>

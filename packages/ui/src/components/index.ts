@@ -34,7 +34,6 @@ export {
   GLYPH_DETAIL,
   Glyph,
   GLYPH_WEIGHT,
-  type GlyphDetail,
   GlyphStrokes,
   type GlyphWeight,
   HAIR,
@@ -45,10 +44,18 @@ export {
 } from './glyph'
 export { iconMotion, type IconProps, SIGNATURE, swapMotion, useIconStill } from './icon-motion'
 export { BrainMark, CENTRED, hexPath, VinayaBrainIcon } from './vinaya-brain-icon'
-export { Badge, type BadgeProps, type BadgeSize, type BadgeTone, type BadgeVariant } from './badge'
+export {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  type AlertProps,
+  AlertTitle,
+  type AlertTitleProps,
+  type AlertVariant
+} from './alert'
+export { Badge, type BadgeProps, type BadgeTone } from './badge'
 export {
   Breadcrumb,
-  BreadcrumbEllipsis,
   BreadcrumbItem,
   BreadcrumbLink,
   BreadcrumbList,
@@ -56,45 +63,39 @@ export {
   BreadcrumbSeparator
 } from './breadcrumb'
 export { Button, type ButtonProps, buttonVariants } from './button'
-export { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from './card'
-export { ChromeFrame, type ChromeFrameProps, type ChromeFrameVariant } from './chrome-frame'
+export { Card, CardContent, CardDescription, CardHeader, CardTitle } from './card'
+export { ChromeFrame, type ChromeFrameProps } from './chrome-frame'
 export { Code, CodeBlock } from './code'
+export { type CodeFile, CodeWindow, type CodeWindowProps } from './code-window'
 export {
   Collapsible,
   CollapsibleContent,
   type CollapsibleContentProps,
   type CollapsibleProps,
   CollapsibleTrigger,
-  type CollapsibleTriggerProps,
-  useCollapsible
+  type CollapsibleTriggerProps
 } from './collapsible'
+export { CopyButton, type CopyButtonProps } from './copy-button'
 export {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandSeparator,
-  CommandShortcut
-} from './command'
+  DescriptionItem,
+  type DescriptionItemProps,
+  DescriptionList,
+  type DescriptionListProps
+} from './description-list'
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogOverlay,
-  DialogPortal,
   DialogTitle,
   DialogTrigger
 } from './dialog'
 export {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
@@ -111,7 +112,7 @@ export {
 } from './engraved-mark'
 export { FadeSwap, type FadeSwapProps } from './fade-swap'
 export { Input, type InputProps } from './input'
-export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './popover'
+export { Popover, PopoverContent, PopoverTrigger } from './popover'
 export {
   Select,
   SelectContent,
@@ -125,8 +126,7 @@ export {
   SelectTrigger,
   type SelectTriggerProps,
   SelectValue,
-  type SelectValueProps,
-  selectTriggerVariants
+  type SelectValueProps
 } from './select'
 export { RadioGroup, type RadioGroupProps, RadioItem, type RadioItemProps } from './radio-group'
 export { Separator, type SeparatorProps } from './separator'
@@ -134,19 +134,14 @@ export {
   Sheet,
   SheetClose,
   SheetContent,
-  SheetDescription,
-  SheetFooter,
   SheetHeader,
   SheetTitle,
   SheetTrigger
 } from './sheet'
 export {
-  SHOWCASE_BACKDROP,
   SHOWCASE_TILE_HOVER,
   SHOWCASE_TILE_LIT,
-  ShowcaseBackdrop,
   ShowcaseClose,
-  type ShowcaseColor,
   ShowcaseElement,
   type ShowcaseFoot,
   ShowcaseGrid,
@@ -157,13 +152,12 @@ export {
   ShowcasePanel,
   ShowcasePiece,
   ShowcaseSplit,
-  type ShowcaseHalf,
   ShowcaseSection,
   ShowcaseTile,
   ShowcaseTilePicture
 } from './showcase'
-export { type ShowcasePanelTab, ShowcasePanelTabs } from './showcase-panel-tabs'
-export { type ShowcaseTab, ShowcaseTabs, type ShowcaseTabsLayout } from './showcase-tabs'
+export { ShowcasePanelTabs } from './showcase-panel-tabs'
+export { ShowcaseTabs, type ShowcaseTabsLayout } from './showcase-tabs'
 export {
   SidebarContent,
   SidebarGroup,
@@ -172,15 +166,29 @@ export {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarProvider,
-  useSidebar
+  SidebarProvider
 } from './sidebar'
+export { Stat, type StatProps, type StatTone } from './stat'
+export {
+  STATE_PANEL_STATES,
+  StatePanel,
+  type StatePanelProps,
+  type StatePanelState
+} from './state-panel'
+export { StatusMark, type StatusMarkProps } from './status-mark'
+export {
+  STATUS_INK,
+  STATUS_TABLE,
+  type StatusKind,
+  statusOf,
+  type StatusRole,
+  type StatusStates
+} from './status-table'
+export { Switch, type SwitchProps, type SwitchTone } from './switch'
 export {
   Table,
   TableBody,
-  TableCaption,
   TableCell,
-  TableFooter,
   TableHead,
   TableHeader,
   type TableProps,
@@ -192,15 +200,14 @@ export {
   TabsList,
   type TabsListProps,
   TabsTrigger,
-  type TabsTriggerProps,
-  type TabsVariant
+  type TabsTriggerProps
 } from './tabs'
 export { TerminalCommand } from './terminal-command'
-export { Toggle, type ToggleProps, toggleVariants } from './toggle'
+export { Toggle, type ToggleProps } from './toggle'
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip'
 export { Logo, type LogoProps } from './display/logo'
 export { Flex, type FlexProps } from './layout/flex'
-export { FRAME_BAND, Frame, FrameFoot, FrameSurface, type FrameSize, type FrameTint, type FrameTintFrom } from './frame'
+export { FRAME_BAND, Frame, FrameSurface, type FrameSize } from './frame'
 export { Heading } from './typography/heading'
 export {
   closeNavigationMenus,
@@ -214,6 +221,5 @@ export {
 } from './navigation-menu'
 export { Text } from './typography/text'
 export { toneClasses } from './typography/type-classes'
-export { ShowcaseTint } from './showcase-tint'
 export { CraftedHexagon, type CraftedHexagonProps } from './crafted-hexagon'
 export { ThemeSwitch, ThemeSwitchRow, type ThemeSwitchProps, type ThemeSwitchRowProps } from './theme-switch'

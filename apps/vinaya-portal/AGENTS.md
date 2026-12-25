@@ -1,11 +1,15 @@
 # Vinaya portal — agent instructions
 
+## Design: start here
+
+Any design or UI work for this site, in code, on a canvas or as a drawing made outside the repository, starts by reading [`design/DESIGN.md`](design/DESIGN.md). It says how the site looks, which page patterns exist and in which file, where 3D is used, and the steps to follow, the first of which is looking at the live site. An agent you hand design work to needs the same instruction in its task.
+
 ## UI rules
 
 Every UI change in this app follows three rule files at the repository root. Read all three before writing or editing any component, page, style or icon here:
 
-- [`.claude/rules/ui-components.md`](../../.claude/rules/ui-components.md) — components live in the shared library, `@vinaya/ui` under [`packages/ui`](../../packages/ui), built on Ariakit primitives under shadcn's names and props, animated with `motion`; app code never renders raw interactive HTML; a missing component is added to the library.
-- [`.claude/rules/ui-theme-tokens.md`](../../.claude/rules/ui-theme-tokens.md) — colours, radii and fonts only from the CSS variables the CMS theme renders; no palette classes or colour literals; inline styles only for runtime values; the four places icons come from.
+- [`.claude/rules/ui-components.md`](../../.claude/rules/ui-components.md) — components live in the shared library, `@vinaya/ui` under [`packages/ui`](../../packages/ui), built on Ariakit primitives under shadcn's names and props, animated with `motion`; app code never renders raw interactive HTML; a missing component is added to the library; the states, focus line, size and name every control has; what the check does not see.
+- [`.claude/rules/ui-theme-tokens.md`](../../.claude/rules/ui-theme-tokens.md) — colours, radii and fonts only from the CSS variables the CMS theme renders; which colour for what, the contrast each pair needs and how to measure it; no palette classes or colour literals; inline styles only for runtime values; the four places icons come from.
 - [`.claude/rules/ui-cms-theme.md`](../../.claude/rules/ui-cms-theme.md) — how the CMS theme reaches those variables, and why theme work never adds one.
 
 Before routine UI work — before a hand-written class, a new component or a design plugin's type choices — read the `ui-use-library` skill, [`.agents/skills/ui-use-library/SKILL.md`](../../.agents/skills/ui-use-library/SKILL.md): its table names the library component and the props that express each routine need.

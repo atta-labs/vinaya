@@ -1,7 +1,7 @@
 'use client'
 
 import { STATISTICS_PROCESS_LABELS, type StatisticsProcess } from '@vinaya/statistics'
-import { Heading, LiveList as SharedLiveList, type LiveListProps, Text } from '@vinaya/ui'
+import { Alert, AlertDescription, AlertTitle, LiveList as SharedLiveList, type LiveListProps } from '@vinaya/ui'
 import { useSearchParams } from 'next/navigation'
 import type { MissionControlState } from '@/lib/mission-control/connection'
 import { repositoryChosenIn, useChosenWorkflow } from '@/ui/header/chosen-repository'
@@ -51,15 +51,13 @@ export type MissionControlLiveViewProps = {
 export function MissionControlLiveView({ state, named, workflow, now, onRetry }: MissionControlLiveViewProps) {
   if (workflow !== 'vinaya-strict') {
     return (
-      <section className='flex flex-col gap-2 p-6' data-board-part='workflow-not-read'>
-        <Heading level={2} size='lg'>
-          Mission Control does not show {STATISTICS_PROCESS_LABELS[workflow]} tasks yet
-        </Heading>
-        <Text tone='muted'>
+      <Alert className='p-6' data-board-part='workflow-not-read'>
+        <AlertTitle level={2}>Mission Control does not show {STATISTICS_PROCESS_LABELS[workflow]} tasks yet</AlertTitle>
+        <AlertDescription>
           It reads tasks the way Vinaya strict runs them. Pick Vinaya strict in the header to see this repository's
           tasks; Statistics already answers for {STATISTICS_PROCESS_LABELS[workflow]}.
-        </Text>
-      </section>
+        </AlertDescription>
+      </Alert>
     )
   }
   return <LiveList state={state} repository={repositoryChosenIn(state, named)} now={now} onRetry={onRetry} />

@@ -20,7 +20,7 @@ export default function DevReviewLoopPage() {
         stats: [
           ['37', 'deterministic checks'],
           ['25/28', 'steps run by code'],
-          ['3', 'rounds max'],
+          ['8', 'rounds max'],
           ['15', 'loop tools']
         ],
         stack: [

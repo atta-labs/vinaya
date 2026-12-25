@@ -4,7 +4,10 @@ import { atNewest, LogLines } from './log-lines'
 import {
   Button,
   Code,
+  DescriptionItem,
+  DescriptionList,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogTitle,
   Flex,
@@ -15,15 +18,13 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
+  StatePanel,
+  type StatePanelState,
   Text,
   Toggle,
   toneClasses
 } from '../components'
+import { clockText, countText, UNKNOWN_WORD } from '../lib/format'
 import { cn } from '../lib/utils'
 import { ArrowUp, Check, ChevronRight, Diamond, type LucideIcon, TriangleAlert, X } from 'lucide-react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -52,32 +53,6 @@ const MARKS: Record<TerminalMarkName, { Icon: LucideIcon; name: string; ink: str
   round: { Icon: Diamond, name: 'round', ink: 'text-muted-foreground', words: 'text-muted-foreground' }
 }
 
-/** The zone a payload that names none is read in. */
-const FALLBACK_TIME_ZONE = 'UTC'
-
-/** The zone to read times in: the one the server served when the runtime knows it, else the fallback. */
-export function timeZoneOf(timeZone: string | null | undefined): string {
-  if (!timeZone) return FALLBACK_TIME_ZONE
-  try {
-    new Intl.DateTimeFormat('en-GB', { timeZone })
-    return timeZone
-  } catch {
-    return FALLBACK_TIME_ZONE
-  }
-}
-
-/** A recorded time as the clock to the second in the served zone, or "unknown". The one formatter of every clock text. */
-export function clockText(at: number | null | undefined, timeZone?: string | null): string {
-  if (at == null || !Number.isFinite(at) || at <= 0) return 'unknown'
-  return new Intl.DateTimeFormat('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-    timeZone: timeZoneOf(timeZone)
-  }).format(new Date(at))
-}
-
 export type TerminalReading = 'loading' | 'open' | 'not-found' | 'failed'
 type TerminalPlacement = 'page' | 'drawer'
 export type TerminalTurn = { seat: string; round: number; startedAt: number | null; endedAt: number | null }
@@ -102,11 +77,22 @@ export type TerminalViewProps = TerminalPresentation & {
   received?: number
 }
 
-function readingText(reading: TerminalReading, empty: boolean): string | null {
-  if (reading === 'not-found') return 'This task is not in the picture Studio holds.'
-  if (reading === 'failed') return 'The terminal could not be read; the lines shown are the last ones read.'
-  if (reading === 'loading') return 'Reading the terminal…'
-  return empty ? 'No line recorded yet.' : null
+/** What the terminal says about its own reading; nothing while it is read and holds lines. */
+function readingWords(
+  reading: TerminalReading,
+  empty: boolean
+): { state: StatePanelState; title: string; text?: string } | null {
+  if (reading === 'not-found') return { state: 'not-found', title: 'This task is not in the picture Studio holds.' }
+  if (reading === 'failed')
+    return {
+      state: 'failed',
+      title: 'The terminal could not be read.',
+      text: empty
+        ? 'It is tried again by itself.'
+        : 'The lines shown are the last ones read. It is tried again by itself.'
+    }
+  if (reading === 'loading') return { state: 'loading', title: 'Reading the terminal' }
+  return empty ? { state: 'empty', title: 'No line recorded yet.' } : null
 }
 
 /** Finished step records carry the formatted duration at the end of their narrated words. */
@@ -122,28 +108,21 @@ function recordedDuration(line: TerminalLineView): string | undefined {
 
 function RecordDetails({ line }: { line: TerminalLineView }) {
   const fields = [
-    ['Record name', line.recordName || 'unknown'],
+    ['Record name', line.recordName || UNKNOWN_WORD],
     ['Seat', line.seat],
-    ['Round', line.round === null ? 'unknown' : `R${line.round}`],
+    ['Round', line.round === null ? UNKNOWN_WORD : `R${line.round}`],
     ['Outcome', MARKS[line.mark].name],
-    ['Took', recordedDuration(line) ?? 'unknown'],
-    ['Position', line.position ?? 'unknown']
+    ['Took', recordedDuration(line) ?? UNKNOWN_WORD],
+    ['Position', line.position ?? UNKNOWN_WORD]
   ]
   return (
-    <Table aria-label='Record details'>
-      <TableBody>
-        {fields.map(([label, value]) => (
-          <TableRow key={label}>
-            <TableHead scope='row'>{label}</TableHead>
-            <TableCell>
-              <Text as='span' size='sm' family='mono' className='whitespace-normal wrap-anywhere'>
-                {value}
-              </Text>
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <DescriptionList>
+      {fields.map(([term, value]) => (
+        <DescriptionItem key={term} term={term}>
+          {value}
+        </DescriptionItem>
+      ))}
+    </DescriptionList>
   )
 }
 
@@ -231,7 +210,12 @@ export function TerminalView({
     apply()
   }
 
-  const note = readingText(reading, lines.length === 0)
+  const words = readingWords(reading, lines.length === 0)
+  const note = words && (
+    <StatePanel size='line' state={words.state} title={words.title} data-terminal-reading={reading}>
+      {words.text}
+    </StatePanel>
+  )
   return (
     <Flex
       direction='column'
@@ -287,7 +271,7 @@ export function TerminalView({
           onPressedChange={(pressed) => filter(() => setFailuresOnly(pressed))}
           data-terminal-filter='failures'
         >
-          Failures ({failures})
+          Failures ({countText(failures)})
         </Toggle>
         <Input
           type='search'
@@ -303,11 +287,16 @@ export function TerminalView({
       </div>
       {leftOut > 0 ? (
         <Text tone='muted' size='xs' family='mono' data-left-out>
-          {leftOut} older line{leftOut === 1 ? ' is' : 's are'} not shown.
+          {countText(leftOut)} older line{leftOut === 1 ? ' is' : 's are'} not shown.
         </Text>
       ) : null}
+      {/* Over the lines it is about; with no line, it takes their place. */}
+      {lines.length > 0 ? note : null}
       <div className={cn('relative flex min-h-0 flex-col', placement === 'drawer' && 'flex-1')}>
         <LogLines
+          empty={
+            lines.length === 0 ? note : <StatePanel size='line' state='empty' title='No lines match these filters.' />
+          }
           viewportRef={viewport}
           label='Terminal lines'
           oneRowFrom={720}
@@ -378,26 +367,16 @@ export function TerminalView({
                 <ArrowUp aria-hidden />
                 {newLines === 0
                   ? 'Back to live'
-                  : `${newLines} new ${newLines === 1 ? 'line' : 'lines'} · back to live`}
+                  : `${countText(newLines)} new ${newLines === 1 ? 'line' : 'lines'} · back to live`}
               </Button>
             </div>
           </div>
         )}
       </div>
-      {lines.length > 0 && visible.length === 0 && (
-        <Text size='sm' tone='muted'>
-          No lines match these filters.
-        </Text>
-      )}
-      {note === null ? null : (
-        <Text tone='muted' size='sm' data-terminal-reading={reading}>
-          {note}
-        </Text>
-      )}
       <Dialog open={recordOpen} onOpenChange={setRecordOpen}>
         <DialogContent>
           <DialogTitle>Terminal record</DialogTitle>
-          {record && <RecordDetails line={record} />}
+          <DialogBody>{record && <RecordDetails line={record} />}</DialogBody>
         </DialogContent>
       </Dialog>
     </Flex>

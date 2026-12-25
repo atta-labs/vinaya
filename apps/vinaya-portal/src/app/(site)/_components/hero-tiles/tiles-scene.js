@@ -1,9 +1,31 @@
-import { containerColor, ENGRAVING_FIRE, lerp, materialSheet, onSurfaceChange, pageMaterial } from '@vinaya/ui'
+import {
+  containerColor,
+  ENGRAVING_FIRE,
+  ENGRAVING_LIT,
+  ENGRAVING_STROKES,
+  lerp,
+  materialSheet,
+  onSurfaceChange,
+  pageMaterial
+} from '@vinaya/ui'
 import { hexagon, outside, TALL } from '../hero-spec/hexagon'
 import { COLORS, CORNER, FIRE, LIGHT_FROM, MACHINE, METAL, OWN } from '../hero-spec/metal'
-import { move as moveFinely } from '../hero-spec/motion'
 import { strokesOf } from './tiles-letters'
-import { OPENING_MARKS } from './tiles-marks'
+import {
+  breakAt,
+  clamp,
+  CUT_FROM,
+  halfTurn,
+  layOut,
+  move,
+  PIECE_MIDDLES,
+  PIECES,
+  raisedAt,
+  seg,
+  smooth
+} from './tiles-place'
+import { relight } from './tiles-carve'
+import { CREST_MARKS, OPENING_MARKS } from './tiles-marks'
 import { timesOf } from './tiles-timing'
 import { ALIGHT, CUTTING, ENGRAVING, HOVER, LIT, SHAPE, TIMING } from './tiles-tokens'
 
@@ -11,8 +33,9 @@ import { ALIGHT, CUTTING, ENGRAVING, HOVER, LIT, SHAPE, TIMING } from './tiles-t
    left side, splits, and runs round both ways while it cuts the tile's word into the metal; where the two flames meet,
    on the right side, the word is already a cold black engraving, and the fire leaves as a spark for the next tile. The
    groove burns as the word does: what the flames have passed cools after them into a cut, so nothing glows on a tile the
-   fire has left. Round the last tile it stays alight for a moment, and then goes black too. What the tiles say and how the fire behaves at either end is the caller's (`TilesConfig`); everything they
-   are made of is in tiles-tokens.js. It plays once, and then nothing is drawn any more.
+   fire has left. Round the last tile it stays alight for a moment, and then goes black too. What the tiles say and how the
+   fire behaves at either end is the caller's (`TilesConfig`); everything they are made of is in tiles-tokens.js. It plays
+   once, and after it only a tile that is pointed at or focused is drawn again: all that is cut into it glows.
 
    With an opening, the tiles start as one large hexagon with a mark cut into it, which breaks into them.
 
@@ -29,58 +52,32 @@ import { ALIGHT, CUTTING, ENGRAVING, HOVER, LIT, SHAPE, TIMING } from './tiles-t
  * @property {string} word cut into the metal by the fire
  * @property {string} [label] a small quiet line under the word, over the detail when there is one
  * @property {TileDetail} [detail]
+ * @property {import('./tiles-marks').CrestMark} [crest] a page's own mark, or the factory's, cut large over the word
+ * @property {number} [from] which way the fire comes to it, as an angle: from the left without one
  * @property {{ href: string, name: string }} [link] where it leads, and what that is called (TilesStage.tsx)
  * @property {boolean | string} [planned] not there yet. The fire runs through it and cuts its word like any other, but
  *   under its detail a small engraved mark says so ("Planned", or the words given)
  *
  * @typedef {{ x: number, y: number, width: number, height: number }} TileRect in CSS pixels, from the canvas's corner
  *
+ * @typedef {{ middles: [number, number][], scale: number, k: number }} TilesFrame each tile's middle in the picture, in its
+ *   own pixels, and how many of those, and of CSS's, a unit is
+ *
  * @typedef {object} TilesConfig
  * @property {Tile[]} tiles one row of them, at every width
  * @property {{ mark: import('./tiles-marks').OpeningMark }} [opening] start as one hexagon, with this mark cut into it, that
  *   breaks into the tiles. It breaks in four, so only with four tiles
  * @property {boolean} [enters] the fire comes in from the stage's left edge; otherwise it starts at the first tile
+ * @property {boolean} [together] the fire cuts every tile at once, and none of it is seen on its way to them
+ * @property {number} [apart] how far apart the tiles stand, in the stage's units, when not as the tokens have it
+ * @property {{ labels: string[], larger: number }} [beside] the labels of tiles that another scene draws beside these, and how many
+ *   times larger than theirs these are: all show their labels, or none does
  */
 
 const TAU = Math.PI * 2
-/** the least room left at each side of the tiles, in CSS pixels */
-const MARGIN = 8
-const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v)
-const seg = (t, a, b) => clamp((t - a) / (b - a))
 const out3 = (k) => 1 - (1 - k) ** 3
-const smooth = (k) => k * k * (3 - 2 * k)
-/** as finely as a tile, a few hundred pixels wide, needs it */
-const move = (k) => moveFinely(k, 16)
 
 /* ── shapes ── */
-/* The four pieces of the big hexagon, each with six corners in a hexagon's order, so a piece turns into a tile corner
-   by corner. The lower two are the upper two turned half round. */
-const R = SHAPE.big / 2
-const JOINT = R * 0.25
-const PEAK = (-SHAPE.big * TALL) / 2
-const SHOULDER = PEAK / 2
-const JOINT_TOP = PEAK + JOINT / Math.sqrt(3)
-const PIECE_A = [
-  [-R, SHOULDER],
-  [(-R - JOINT) / 2, (SHOULDER + JOINT_TOP) / 2],
-  [-JOINT, JOINT_TOP],
-  [-JOINT, 0],
-  [-R * 0.8, 0],
-  [-R, 0]
-]
-const PIECE_B = [
-  [-JOINT, JOINT_TOP],
-  [0, PEAK],
-  [R, SHOULDER],
-  [R, 0],
-  [JOINT, 0],
-  [-JOINT, 0]
-]
-const halfTurn = (list) => [...list.slice(3), ...list.slice(0, 3)]
-const opposite = (piece) => halfTurn(piece.map(([x, y]) => [-x, -y]))
-const PIECES = [PIECE_A, PIECE_B, opposite(PIECE_B), opposite(PIECE_A)]
-/** the piece each tile is cut from: the two on the left go left, the two on the right go right */
-const CUT_FROM = [0, 2, 1, 3]
 /** when each corner lets go: the rim first and the inner corners last, so the joint runs inwards */
 const LET_GO_A = [1, 0.6, 0, 1, 0.15, 0]
 const LET_GO_B = [0, 0.6, 1, 0, 1, 1]
@@ -96,14 +93,8 @@ const GIVE = [
   [-1.4, 1.6],
   [1.5, 1.5]
 ]
-const middleOf = (points) => {
-  const x = points.map((p) => p[0])
-  const y = points.map((p) => p[1])
-  return [(Math.min(...x) + Math.max(...x)) / 2, (Math.min(...y) + Math.max(...y)) / 2]
-}
 /** how many steps of a spot's cooling are told apart */
 const HEATS = 63
-const PIECE_MIDDLES = PIECES.map(middleOf)
 const average = (...points) => [
   points.reduce((sum, p) => sum + p[0], 0) / points.length,
   points.reduce((sum, p) => sum + p[1], 0) / points.length
@@ -260,7 +251,7 @@ const marks = () => {
 const same = (a, b) => a.look === b.look && a.material === b.material
 
 /* The palette, read where `host` stands. Each colour is a function of its opacity. */
-function readPalette(host) {
+export function readPalette(host) {
   const probe = document.createElement('span')
   probe.hidden = true
   host.append(probe)
@@ -378,23 +369,6 @@ const check = (c, x, y, k, color, width, q) => {
 }
 
 /* ── where the tiles stand, and when ── */
-/** The tiles on a stage `width` by `height` in CSS pixels, in their row. `k` is a unit in pixels: the stage's height sets
- * it, so whoever makes the stage says how large the tiles are. Lines keep a width the eye can see on small ones. */
-function layOut(count, width, height, opening) {
-  const { w, gap, tall, least } = SHAPE
-  const wide = Math.max(w * count + gap * (count - 1), opening ? SHAPE.big : 0)
-  const k = Math.min((width - 2 * MARGIN) / wide, height / tall)
-  return {
-    k,
-    w,
-    at: Array.from({ length: count }, (_, i) => [(i - (count - 1) / 2) * (w + gap), 0]),
-    /* a pixel of the machine in units, for the width of a line on a tile and on the opening, and for a spark */
-    fine: Math.max(w / MACHINE.w, least.line / k),
-    bigFine: Math.max(SHAPE.big / MACHINE.w, least.line / k),
-    spark: Math.max(SHAPE.spark, least.spark / k)
-  }
-}
-
 /** where each tile stands on a canvas `width` by `height` in CSS pixels, for a page to lay its links over them */
 export function tileRects(
   /** @type {TilesConfig} */ config,
@@ -402,7 +376,7 @@ export function tileRects(
   /** @type {number} */ height
 ) {
   const count = config.tiles.length
-  const place = layOut(count, width, height, Boolean(config.opening) && count === PIECES.length)
+  const place = layOut(count, width, height, Boolean(config.opening) && count === PIECES.length, config.apart)
   const { k } = place
   const [w, h] = [place.w * k, place.w * TALL * k]
   return place.at.map(([x, y]) => ({
@@ -419,8 +393,12 @@ export function tileRects(
  * the canvas changes size. `faceless` leaves the metal's own face out, for a still picture that is laid over
  * the page's. The fire waits `wait` milliseconds at least, while the first picture comes in. `onSettled` is called once, when the tiles have reached their places, and `onReady`
  * each time one more tile is finished, with a yes or no for every tile: all that is cut into it is there, and cold. `freezeAt`, in seconds, draws that moment and nothing else.
+ * A `driven` scene has no clock of its own: it stands at its start, or at `freezeAt`, until it is told where to be (`seek`),
+ * and `onWarm` is called when it is ready to run and its `wait` is over. `onFrame` is called with every picture drawn, and
+ * where in it the tiles are, for whoever shows the canvas somewhere else.
+ * `onMoment` is told the scene's time with each picture that shows a new one, for what moves with the tiles behind them.
  *
- * @param {{ canvas: HTMLCanvasElement, host: HTMLElement, config: TilesConfig, freezeAt?: number | null, wait?: number, faceless?: boolean, onShown?: () => void, onPlaced?: (rects: TileRect[]) => void, onSettled?: () => void, onReady?: (ready: boolean[]) => void }} options
+ * @param {{ canvas: HTMLCanvasElement, host: HTMLElement, config: TilesConfig, freezeAt?: number | null, wait?: number, faceless?: boolean, onShown?: () => void, onPlaced?: (rects: TileRect[]) => void, onSettled?: () => void, onReady?: (ready: boolean[]) => void, driven?: boolean, onWarm?: () => void, onFrame?: (frame: TilesFrame) => void, onMoment?: (T: number) => void }} options
  */
 export function mountTiles({
   canvas,
@@ -432,7 +410,11 @@ export function mountTiles({
   onShown,
   onPlaced,
   onSettled,
-  onReady
+  onReady,
+  driven = false,
+  onWarm,
+  onFrame,
+  onMoment
 }) {
   const screen = canvas.getContext('2d')
   const count = config.tiles.length
@@ -446,6 +428,7 @@ export function mountTiles({
   let stop = () => {}
   let point = () => {}
   let focus = () => {}
+  let seek = () => {}
 
   const start = async () => {
     const started = marks()
@@ -629,9 +612,29 @@ export function mountTiles({
      * head passes the point of its own strokes nearest to it, so what is cut and what burns are the same metal, however
      * wide the shape is. */
     const forge = (w, h, k, em, parts, draw, depth, floor = ENGRAVING.letterFloor) => {
-      const cut = engrave(w, h, k, Math.max(depth, SHAPE.least.depth / place.k), draw, floor)
+      const deep = Math.max(depth, SHAPE.least.depth / place.k)
+      const cut = engrave(w, h, k, deep, draw, floor)
       const track = parts.flatMap(({ line }) => line).sort((a, b) => a.at - b.at)
-      return { w, h, em, track, cut, spots: null, map: () => mapHeat({ w, h, em, parts, draw, cut }, k) }
+      const relit = () =>
+        relight({
+          spare: () => spareCanvas(w, h, k),
+          draw,
+          depth: Math.max(deep, em * ENGRAVING_LIT.mark),
+          k,
+          pixel: 1 / place.k,
+          ink
+        })
+      return {
+        w,
+        h,
+        em,
+        track,
+        cut,
+        spots: null,
+        map: () => mapHeat({ w, h, em, parts, draw, cut }, k),
+        lit: null,
+        relit
+      }
     }
     /** when the fire reaches each spot of a shape, and how fast that spot cools: the metal does not cool evenly */
     const mapHeat = ({ w, h, em, parts, draw, cut }, k) => {
@@ -757,7 +760,16 @@ export function mountTiles({
         }
       })
       const depth = ((icon.depth ?? icon.size * ENGRAVING.depth) / icon.size) * side
-      return forge(side * 1.4, side * 1.4, k, side * 0.7, parts, drawingOf(icon, side, least), depth, floor)
+      return forge(
+        side * 1.4,
+        side * 1.4,
+        k,
+        side * ENGRAVING_STROKES,
+        parts,
+        drawingOf(icon, side, least),
+        depth,
+        floor
+      )
     }
 
     /** the groove of a hexagon as a cut like any other, for when the fire has been through it */
@@ -871,7 +883,7 @@ export function mountTiles({
     }
 
     /* ── what the canvas's size settles ── */
-    let place = layOut(count, SHAPE.big * 4, SHAPE.tall, opening)
+    let place = layOut(count, SHAPE.big * 4, SHAPE.tall, opening, config.apart)
     /* whether there is room for the words of the details, or only for their marks */
     let worded = true
     let labelled = true
@@ -917,7 +929,7 @@ export function mountTiles({
       const box = canvas.getBoundingClientRect()
       /* a small canvas can afford a phone's every pixel, and its small letters need them */
       const dpr = Math.min(window.devicePixelRatio || 1, box.width < 600 ? 3 : 2)
-      place = layOut(count, box.width, box.height, opening)
+      place = layOut(count, box.width, box.height, opening, config.apart)
       times = timesOf(story)
       canvas.width = Math.max(1, Math.round(box.width * dpr))
       canvas.height = Math.max(1, Math.round(box.height * dpr))
@@ -943,8 +955,10 @@ export function mountTiles({
         return hasRoom(d.kind === 'code' ? `500 px ${ink.mono}` : `400 px ${ink.sans}`, d.text, 15 / 11)
       })
       const larger = SHAPE.label / SHAPE.detail
-      labelled = config.tiles.every(
-        ({ label }) => !label || span(sans, label) * detail * larger <= place.w * least.lineRoom
+      const beside = config.beside ?? { labels: [], larger: 1 }
+      const smallest = Math.max(SHAPE.detail, (least.text / place.k) * beside.larger) * larger
+      labelled = [...config.tiles.map(({ label }) => label), ...beside.labels].every(
+        (label) => !label || span(sans, label) * smallest <= place.w * least.lineRoom
       )
       const icon = Math.max(SHAPE.icon, least.icon / place.k)
       const drop = (word - SHAPE.word) * 0.45 + (detail - SHAPE.detail) * 0.5
@@ -958,6 +972,11 @@ export function mountTiles({
         three: [SHAPE.three[0] - up - drop, SHAPE.three[1], SHAPE.three[2] + drop],
         mark: SHAPE.mark
       })
+      if (config.tiles.some(({ crest }) => crest)) {
+        const under = labelled && config.tiles.some(({ label }) => label)
+        const [crestY, wordY, detailY] = under ? SHAPE.crest.three : SHAPE.crest.two
+        Object.assign(place, { crestY, wordY, detailY })
+      }
       outline = hexagon(place.w)
       if (opening) {
         const { big } = SHAPE
@@ -967,6 +986,7 @@ export function mountTiles({
       const fits = scale * (1 + SHAPE.raise)
       tiles = config.tiles.map((tile) => ({
         word: forgeWord(tile.word, place.word, fits),
+        crest: tile.crest && forgeIcon(CREST_MARKS[tile.crest].engraving, SHAPE.crest.size, fits, 0, ENGRAVING.floor),
         icon:
           tile.detail?.kind === 'engraving' && forgeIcon(tile.detail.engraving, icon, fits, least.iconLine / place.k),
         label: tile.label && forgeWord(tile.label, place.label, fits, true),
@@ -1064,7 +1084,7 @@ export function mountTiles({
         fine: place.fine,
         land: times.land[i],
         close: times.close[i],
-        stays: i === count - 1 ? TIMING.last : undefined
+        stays: i === count - 1 || story.together ? TIMING.last : undefined
       })
     /** the opening's: it breaks only once its edge is closed, and all of it lit */
     const bigFire = (c, t) =>
@@ -1126,19 +1146,26 @@ export function mountTiles({
       }
       c.restore()
     }
-    /** what a tile's fire cuts, `t` seconds into the scene, in its own part of the tile's run (TIMING.cuts) */
+    /** what a tile's fire cuts, `t` seconds into the scene, in its own part of the tile's run (TIMING.cuts); and the same cut
+     * lit (tiles-carve.js), as far as its tile is */
     const cutInto = (c, forged, i, t, kind) => {
       const run = times.close[i] - times.land[i]
       const [from, to] = TIMING.cuts[kind]
+      const on = smooth(lights[i].on)
+      c.save()
+      /* a glowing cut has no black one under it, which would show round it as an outline */
+      c.globalAlpha *= 1 - on ** 3
       burn(c, forged, t - times.land[i] - from * run, (to - from) * run, CUTTING.cools[kind])
+      c.restore()
+      if (on <= 0) return
+      forged.lit ??= forged.relit()
+      c.save()
+      c.globalAlpha *= on
+      stamp(c, forged.lit)
+      c.restore()
     }
 
-    /** how far a tile is raised, from 0 to 1: from just before the fire reaches it until the fire has reached the next */
-    const raised = (i, t) => {
-      const up = move(seg(t, times.land[i] - 0.08, times.land[i] + 0.22))
-      const leaves = i < count - 1 ? times.land[i + 1] : times.close[i] + TIMING.last
-      return up * (1 - move(seg(t, leaves, leaves + 0.28)))
-    }
+    const raised = (i, t) => raisedAt(times, i, t, story.together)
     const raise = (i, t) => 1 + SHAPE.raise * raised(i, t)
 
     /** a spark with a short tail running `points` from `sets` to `lands` */
@@ -1187,6 +1214,7 @@ export function mountTiles({
     }
     /** the fire between tiles, over everything: in from the stage's edge, from each tile to the next, and out again */
     const sparks = (c, t) => {
+      if (story.together) return
       const mid = (i, sign) => [place.at[i][0] + sign * grooveAt() * raise(i, t), place.at[i][1]]
       const far = canvas.width / scale / 2
       config.tiles.forEach((_, i) => {
@@ -1300,12 +1328,7 @@ export function mountTiles({
     }
 
     const drawBreak = (c, t) => {
-      /* the break is told on a clock of its own, 1.02 long */
-      const u = ((t - TIMING.hold) * 1.02) / TIMING.split
-      const shaped = move(seg(u, 0.08, 0.56))
-      const moved = move(seg(u, 0.12, 1.02))
-      const small = SHAPE.big * 0.46
-      const w = lerp(small, place.w, moved ** 1.7)
+      const { u, shaped, moved, w, ways } = breakAt(t, place.w)
       const ends = hexagon(w)
       const glow = out3(seg(u, 0, 0.16)) * (1 - smooth(seg(u, 0.5, 0.98)))
       const dim = 0.34 * smooth(seg(u, 0.12, 0.3)) * (1 - smooth(seg(u, 0.38, 0.66)))
@@ -1313,8 +1336,7 @@ export function mountTiles({
       const pieces = PIECES.map((points, i) => {
         const stage = CUT_FROM.indexOf(i)
         const to = place.at[stage]
-        /* the outer pair leads and the inner pair follows, so neighbours never touch on the way */
-        const m = move(i === 0 || i === 3 ? seg(u, 0.1, 0.97) : seg(u, 0.16, 1.02))
+        const m = ways[i]
         const from = PIECE_MIDDLES[i]
         const x = lerp(from[0], to[0], m)
         const y = lerp(from[1], to[1], m)
@@ -1439,8 +1461,8 @@ export function mountTiles({
     }
 
     /* ── the light on a tile pointed at ── */
-    /** for each tile: how lit it is and is to be, where on it the light falls and is to fall, and the fires round it: the
-     * one that burns, and those still cooling */
+    /** for each tile: how lit it is and is to be, where on it the light falls and is to fall, and the fires round it: the one
+     * that burns, and those still cooling */
     const lights = config.tiles.map(() => ({ on: 0, goal: 0, x: 0, y: 0, toX: 0, toY: 0, fires: [] }))
     /** under all that is cut into the tile, so a cut stands off from it the more */
     const lightTile = (c, i) => {
@@ -1572,18 +1594,28 @@ export function mountTiles({
         c.drawImage(tiles[i].metal.canvas, ...at)
         lightTile(c, i)
         const lit = t >= times.land[i]
-        if (lit) tileFire(c, i, t)
+        if (lit) {
+          c.save()
+          if (config.tiles[i].from !== undefined) c.rotate(config.tiles[i].from - Math.PI)
+          tileFire(c, i, t)
+          c.restore()
+        }
         pointFire(c, i)
         const [wordY, labelY, detailY] =
           stacked && labelled
             ? place.three
-            : [label || planned || detail.kind !== 'none' ? place.wordY : 0, place.detailY, place.detailY]
+            : [
+                label || planned || tiles[i].crest || detail.kind !== 'none' ? place.wordY : 0,
+                place.detailY,
+                place.detailY
+              ]
         const cutAt = (forged, y, kind) => {
           c.save()
           c.translate(0, y)
           cutInto(c, forged, i, t, kind)
           c.restore()
         }
+        if (lit && tiles[i].crest) cutAt(tiles[i].crest, place.crestY, 'crest')
         if (lit) cutAt(tiles[i].word, wordY, 'word')
         if (label && lit) cutAt(tiles[i].label, labelY, 'label')
         if (lit) {
@@ -1607,6 +1639,8 @@ export function mountTiles({
       sparks(c, t)
     }
 
+    /** the moment `onMoment` heard last */
+    const heard = { at: -1 }
     /** one picture for one moment */
     const render = (t, c = screen) => {
       c.setTransform(1, 0, 0, 1, 0, 0)
@@ -1620,13 +1654,21 @@ export function mountTiles({
         drawBreak(c, t)
         sparks(c, t)
       } else drawTiles(c, t)
+      if (c !== screen) return
+      if (t !== heard.at) onMoment?.(t)
+      heard.at = t
+      onFrame?.({
+        middles: place.at.map(([x, y]) => [canvas.width / 2 + x * scale, (SHAPE.room / 2 + y) * scale]),
+        scale,
+        k: place.k
+      })
     }
 
     /* ── one clock: it runs only while the scene is seen, and stops for good at the end ── */
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const playing = freezeAt === null && !reduced
+    const playing = freezeAt === null && !reduced && !driven
     measure()
-    let time = playing ? 0 : clamp(freezeAt ?? times.end, 0, times.end)
+    let time = playing ? 0 : clamp(freezeAt ?? (driven ? 0 : times.end), 0, times.end)
     let frame = 0
     let last = 0
     let stalls = 0
@@ -1644,7 +1686,10 @@ export function mountTiles({
       : (fn) => window.setTimeout(fn, 4)
     const warmUp = () => {
       const until = Math.max(performance.now() + WARM_MS, earliest)
-      const cuts = [mark, ...tiles.flatMap(({ word, label, icon, mark }) => [word, label, icon, mark])].filter(Boolean)
+      const cuts = [
+        mark,
+        ...tiles.flatMap(({ word, crest, label, icon, mark }) => [word, crest, label, icon, mark])
+      ].filter(Boolean)
       const spare = document.createElement('canvas')
       spare.width = canvas.width
       spare.height = canvas.height
@@ -1681,6 +1726,7 @@ export function mountTiles({
           begins = window.setTimeout(
             () => {
               ready = true
+              onWarm?.()
               run()
             },
             Math.max(0, earliest - performance.now())
@@ -1821,6 +1867,12 @@ export function mountTiles({
     render(time)
     onShown?.()
     tell()
+    seek = (t) => {
+      time = clamp(t, 0, times.end)
+      render(time)
+      tell()
+    }
+    if (driven && freezeAt === null) warmUp()
 
     const sight = new IntersectionObserver(
       (entries) => {
@@ -1895,6 +1947,11 @@ export function mountTiles({
      * @param {DOMRect | null} link
      */
     focus: (link) => focus(link),
+    /**
+     * Has a `driven` scene be at `t` seconds.
+     * @param {number} t
+     */
+    seek: (t) => seek(t),
     dispose: () => {
       disposed = true
       stop()

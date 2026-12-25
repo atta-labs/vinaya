@@ -1,10 +1,10 @@
 'use client'
 
-import { ChromeFrame, cn, useLive } from '@vinaya/ui'
+import { ChromeFrame, cn, Text, useLive } from '@vinaya/ui'
 import { useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import { StationTile } from './HarnessShot'
-import { AGENTS, ASK, SHIPPING_FRAMES as RUN } from './ShippingDetail'
+import { AGENTS, SHIPPING_FRAMES as RUN } from './ShippingDetail'
 
 /* The harness's tile on the landing: one task through the harness, in a window. The seven agents stand on one line, wider than the tile; the window shows as many of them whole as its width holds, evenly across it, the line following the agent working, and the run plays through them on its own (the same run as Shipping opened on the harness page): the plan
    sent back once, the code sent back once, then merged and archived. The bar names the agent working and what it is on. */
@@ -14,7 +14,7 @@ const FRAME_MS = 1400
 const HOLD_FRAMES = 3
 
 /** The run without its pause: the landing shows the outcome; the question on your phone is the harness page's. */
-const SHIPPING_FRAMES = RUN.filter((frame) => frame.tone !== ASK)
+const SHIPPING_FRAMES = RUN.filter((frame) => frame.tone !== 'warning')
 
 /** The room one agent's station and name need across. */
 const STATION_PX = 112
@@ -59,11 +59,15 @@ export function HarnessWorkflowTile() {
       <div className='border-b border-border px-4 py-3 font-mono text-xs'>
         <div className='flex h-4 flex-wrap items-center justify-between gap-x-2.5 overflow-hidden leading-4'>
           <span className='whitespace-nowrap text-foreground'>{working?.name}</span>
-          <span
-            className={cn('whitespace-nowrap transition-colors duration-500', frame.tone ?? 'text-muted-foreground')}
+          <Text
+            as='span'
+            size='xs'
+            family='mono'
+            tone={frame.tone ?? 'muted'}
+            className='whitespace-nowrap transition-colors duration-500'
           >
             {frame.note}
-          </span>
+          </Text>
         </div>
       </div>
       {/* the seven agents on one line, wider than the tile: the window shows a few of them whole, each an equal share of

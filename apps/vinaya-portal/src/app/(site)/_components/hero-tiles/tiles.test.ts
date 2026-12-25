@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'bun:test'
+import { ENGRAVING_LIT } from '@vinaya/ui'
 import { PARTS } from '@/app/(site)/brain/_components/BrainTilesHero'
 import { STEPS } from '@/app/(site)/harness/_components/HarnessTilesHero'
+import { dipsOf, sunkAt, viewOf } from './tiles-below'
+import { relight } from './tiles-carve'
 import { strokesOf } from './tiles-letters'
 import { OPENING_MARKS } from './tiles-marks'
+import { TILE_WEIGHS, weighsOf } from './tiles-place'
 import { tileRects, type TilesConfig } from './tiles-scene'
 import { timesOf } from './tiles-timing'
-import { TIMING } from './tiles-tokens'
+import { SHAPE, TIMING } from './tiles-tokens'
 
 const rowOf = (count: number, more: Partial<TilesConfig> = {}): TilesConfig => ({
   tiles: Array.from({ length: count }, (_, i) => ({ word: `Tile ${i}` })),
@@ -67,6 +71,53 @@ describe('where the tiles stand', () => {
   })
 })
 
+describe('what weighs on the fabric far below the tiles', () => {
+  const [width, height] = [1008, SHAPE.room]
+  const view = viewOf({ w: width, h: 480, lowest: 240, wide: SHAPE.w })
+  /** how deep the sheet is right under a place on the stage, and in the line across that all the dips lie on */
+  const under = (x: number, masses: Parameters<typeof dipsOf>[0]) =>
+    sunkAt(((x - width / 2) * view.far) / view.lens, view.far, dipsOf(masses, view), view.far)
+
+  it.each(Object.entries(PAGES))('is one hexagon, and then the four where they stand, on the %s page', (_, config) => {
+    const at = weighsOf(config)
+    const { settled, end } = timesOf(config)
+    expect(at(width, height, 0).filter(({ weight }) => weight > 0)).toEqual([
+      { x: width / 2, y: height / 2, w: SHAPE.big, weight: 1 }
+    ])
+    for (const [i, rect] of tileRects(config, width, SHAPE.tall).entries()) {
+      const mass = at(width, height, end)[i]
+      expect(mass?.x).toBeCloseTo(rect.x + rect.width / 2, 4)
+      expect(mass?.y).toBeCloseTo(rect.y + rect.height / 2, 4)
+      expect(mass?.w).toBeCloseTo(rect.width, 4)
+      expect(mass?.weight).toBe(TILE_WEIGHS)
+    }
+    // the sheet never jumps while the hexagon breaks
+    const line = (T: number) => Array.from({ length: 60 }, (_, n) => under(n * 17, at(width, height, T)))
+    let last = line(TIMING.hold - 0.02)
+    for (let T = TIMING.hold; T < settled + 0.1; T += 1 / 60) {
+      const now = line(T)
+      for (const [i, deep] of now.entries()) expect(Math.abs(deep - (last[i] ?? 0))).toBeLessThan(0.16)
+      last = now
+    }
+  })
+
+  it('has a dip of its own under each tile, none between them and none where nothing hangs', () => {
+    const masses = weighsOf(STEPS)(width, height, 99)
+    expect(masses).toHaveLength(4)
+    for (const [i, { x }] of masses.entries()) {
+      const next = masses[i + 1]
+      if (next) expect(under((x + next.x) / 2, masses)).toBeLessThan(under(x, masses) * 0.6)
+    }
+    expect(under(-400, masses)).toBeLessThan(0.001)
+    expect(under(width / 2, [])).toBe(0)
+  })
+
+  it('has its horizon under the lowest hexagon', () => {
+    expect(view.horizon).toBeGreaterThan(240)
+    expect(view.horizon + view.drop).toBe(480)
+  })
+})
+
 describe('what is cut into the tiles', () => {
   it('has a way through every letter the pages write', () => {
     const words = Object.values(PAGES).flatMap(({ tiles }) => tiles.flatMap(({ word, label = '' }) => [word, label]))
@@ -83,5 +134,23 @@ describe('what is cut into the tiles', () => {
         expect(duration).toBeGreaterThan(0)
       }
     for (const { opening } of Object.values(PAGES)) expect(opening && opening.mark in OPENING_MARKS).toBe(true)
+  })
+
+  it('glows from its floor while its tile is lit, in the colours of the fire that cut it', () => {
+    /* sheets that only note what is drawn on them */
+    const drawn: string[] = []
+    const spare = () => {
+      const c = { save() {}, restore() {}, drawImage() {}, shadowColor: '' } as unknown as CanvasRenderingContext2D
+      return { canvas: {} as HTMLCanvasElement, c, w: 10, h: 10 }
+    }
+    const draw = (c: CanvasRenderingContext2D, color: string) => {
+      drawn.push(color, c.shadowColor)
+    }
+    const cutting = { coal: ['ember'], flame: ['flame'], gold: ['bright'] }
+    const ink = { cut: () => 'black', cutting, scheme: ([dark]: number[]) => dark }
+    relight({ spare, draw, depth: 1, k: 1, pixel: 1, ink })
+    const { floor, heat, lip, spill } = ENGRAVING_LIT
+    for (const { color, strength } of [floor, ...heat, spill]) expect(drawn).toContain(`rgb(${color} / ${strength[0]})`)
+    expect(drawn).toContain(`rgb(${lip.color} / 1)`)
   })
 })

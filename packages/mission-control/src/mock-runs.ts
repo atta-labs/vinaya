@@ -319,12 +319,16 @@ const PUBLIC_API = {
 const BOARD = {
   milestone: 'Mission Control',
   group: 'studio-canvas-v1',
-  sources: ['apps/studio/specs/mission-control.md', 'apps/studio/specs/studio.md', 'docs/design/terminal.md']
+  sources: [
+    'apps/vinaya-studio/specs/mission-control.md',
+    'apps/vinaya-studio/specs/studio.md',
+    'docs/design/terminal.md'
+  ]
 }
 const STATISTICS = {
   milestone: 'Statistics',
   group: 'statistics-otel-v1',
-  sources: ['apps/studio/specs/statistics.md', 'docs/specs/run-summaries.md']
+  sources: ['apps/vinaya-studio/specs/statistics.md', 'docs/specs/run-summaries.md']
 }
 const PLATFORM = {
   milestone: 'Platform speed',

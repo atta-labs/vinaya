@@ -51,7 +51,7 @@ type Step = {
   caption: string
 }
 
-/** The three steps, in the Life cycle's order: the plan you approve, the build and its reviews to the merge, then
+/** The three steps, in the Life cycle's order: the plan you approve, the build and its reviews up to the merge, then
  * what the Log keeps and the Brain proposes from it. Words from the harness's own pages. */
 const STEPS: readonly Step[] = [
   {
@@ -75,7 +75,7 @@ const STEPS: readonly Step[] = [
       { name: 'Merged', lucide: GitMerge }
     ],
     loop: { from: 0, to: 2, words: 'Dev review loop' },
-    caption: 'Every task is built, checked and reviewed, then merged when green.'
+    caption: 'Built, checked, reviewed. You merge, or Vinaya does with the merge switch on.'
   },
   {
     value: '3',

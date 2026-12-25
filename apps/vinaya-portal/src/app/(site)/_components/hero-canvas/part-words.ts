@@ -1,7 +1,8 @@
 /* The five parts' names and words, written once for the landing: the summary tiles under the statement, the parts'
    own sections and the portals at the foot all read from here, so a reader learns one set of names and verbs. The
-   harness runs the work, the Log records it, the Brain reads the record (proposing changes is planned); the Engine and the
-   Log SDK are how a team brings its own workflow. The harness's words stop at the merge, which a person makes. */
+   harness runs the work, the Log records it, the Brain reads the record (findings and proposals are commands today, their screens are planned); the Engine runs
+   Vinaya's own workflow, and the Log SDK is how a team connects the workflow it already has. The harness's words stop
+   at the merge, which a person makes unless the merge switch is on. */
 
 export type PartKey = 'harness' | 'log' | 'brain' | 'engine' | 'sdk'
 
@@ -26,7 +27,7 @@ export const PART_WORDS: Record<
     tag: 'Harness',
     title: 'Vinaya Harness',
     icon: 'Vinaya Harness',
-    line: 'From the plan you approve to merged code. Agents build every task, Vinaya checks and reviews it, and merges it when it is green.',
+    line: 'From the plan you approve to merged code. Agents build every task, and Vinaya checks and reviews it. You merge it, or Vinaya does with the merge switch on.',
     short: 'Runs your coding agents from plan to merged code.'
   },
   log: {
@@ -42,16 +43,16 @@ export const PART_WORDS: Record<
     tag: 'Brain',
     title: 'Vinaya Brain',
     icon: 'Vinaya Brain',
-    line: 'Reads every run in the Log, finds what keeps failing, and proposes the fix. Mission Control shows work in progress and Statistics measure it across runs.',
-    short: 'Reads every run, finds what keeps failing, and proposes the fix.'
+    line: 'Reads every run in the Log. Mission Control shows work in progress and Statistics measure it across runs. Two commands find what keeps failing and propose a fix. Their screens are planned.',
+    short: 'Reads every run, finds what keeps failing, and proposes a fix for one finding at a time.'
   },
   engine: {
     id: 'part-engine',
     tag: 'Engine',
     title: 'Vinaya Engine',
     icon: 'Vinaya Engine',
-    line: 'Run your own workflow: written as YAML, each step a Claude Code or Codex process, with checkpoints, halt and resume.',
-    short: 'Run your own workflow, written as YAML, with checkpoints, halt and resume.'
+    line: "Runs Vinaya's workflow, each step a Claude Code or Codex process. Your own workflow connects through the Log and gets Vinaya Brain on its runs.",
+    short: "Runs Vinaya's workflow on Claude Code or Codex, with checkpoints, halt and resume."
   },
   sdk: {
     id: 'part-log-sdk',

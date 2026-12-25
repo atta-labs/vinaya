@@ -29,20 +29,44 @@ function readColors(canvas: HTMLCanvasElement) {
 }
 
 /**
+ * Switches the page to a colour scheme and keeps the pick in the scheme cookie. Everything that shows the scheme follows
+ * the `data-theme` attribute this writes, so every control that calls it stays in step.
+ */
+export function useSetColorScheme(): (next: ColorScheme) => void {
+  const cookieName = useCookieName()
+  const { theme, styleId } = useTheme()
+  return (next) => {
+    // Write both schemes into the product theme style tag, the dark one gated by the attribute set below and by the
+    // `.dark` class, so an element that always shows the dark scheme (a console window) keeps it in either scheme
+    if (theme && styleId) {
+      const styleEl = document.getElementById(styleId)
+      if (styleEl) styleEl.textContent = generateThemeCSS(theme)
+    }
+
+    document.documentElement.setAttribute(COLOR_SCHEME_ATTRIBUTE, next)
+    // biome-ignore lint/suspicious/noDocumentCookie: Cookie Store API lacks Safari/Firefox support; document.cookie is the cross-browser write path
+    document.cookie = `${cookieName}=${next}; Path=/; Max-Age=${COLOR_SCHEME_COOKIE_MAX_AGE}; SameSite=Lax`
+  }
+}
+
+/**
  * The light/dark switch. Its icon is a few hundred particles that stream in to form a sun (light) or a
  * moon (dark). Pointing at it previews the switch: the particles flow into the other shape. Pressing
  * it switches the scheme and lights the particles up in the theme's `--ring` accent before they cool
  * back to ink. With reduced motion it shows a still Lucide sun or moon instead.
  */
 export function ColorSchemeToggle() {
-  const cookieName = useCookieName()
+  const setColorScheme = useSetColorScheme()
   const [scheme, setScheme] = useState<ColorScheme>(DEFAULT_SCHEME)
   const [hovered, setHovered] = useState(false)
   // After a press the pointer is still over the button; the preview stays off until it leaves,
   // or the glyph would flow straight back to the shape the visitor just left.
   const [armed, setArmed] = useState(true)
-  const { theme, styleId } = useTheme()
-  const reduce = useReducedMotion() ?? false
+  const prefersReduce = useReducedMotion() ?? false
+  const [reduce, setReduce] = useState(false)
+  useEffect(() => {
+    setReduce(prefersReduce)
+  }, [prefersReduce])
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const glyph = useRef<ParticleGlyph | null>(null)
 
@@ -82,17 +106,7 @@ export function ColorSchemeToggle() {
 
   function flip() {
     const next: ColorScheme = scheme === 'dark' ? 'light' : 'dark'
-
-    // Write both schemes into the product theme style tag, the dark one gated by the attribute set below and by the
-    // `.dark` class, so an element that always shows the dark scheme (a console window) keeps it in either scheme
-    if (theme && styleId) {
-      const styleEl = document.getElementById(styleId)
-      if (styleEl) styleEl.textContent = generateThemeCSS(theme)
-    }
-
-    document.documentElement.setAttribute(COLOR_SCHEME_ATTRIBUTE, next)
-    // biome-ignore lint/suspicious/noDocumentCookie: Cookie Store API lacks Safari/Firefox support; document.cookie is the cross-browser write path
-    document.cookie = `${cookieName}=${next}; Path=/; Max-Age=${COLOR_SCHEME_COOKIE_MAX_AGE}; SameSite=Lax`
+    setColorScheme(next)
     setScheme(next)
     setArmed(false)
     glyph.current?.show(shapeOf(next))

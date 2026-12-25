@@ -12,8 +12,10 @@ import {
   TerminalCommand,
   Text
 } from '@vinaya/ui'
+import { IconTiles } from '@/app/(site)/_components/IconTiles'
 import { NamedIcon } from '@/app/(site)/_components/icons'
-import { docsFor } from '@/app/(site)/_components/site-pages'
+import { INSTALL_COMMAND } from '@/app/(site)/_components/install-command'
+import { WAY_DOCS } from '@/app/(site)/_components/site-pages'
 
 /* The Harness page's own sections after its workflow: every size of work on the same path, the gates nothing merges
    without, who does what with the decisions a person keeps, and the way in. Each is told the way every showcase page
@@ -35,9 +37,6 @@ const WAYS = [
   }
 ] as const
 
-/** Each way's colour on its tile's border, as the bento's tiles take theirs. */
-const WAY_COLORS = ['orange', 'green', 'purple', 'amber'] as const
-
 export function WaysOfWork() {
   return (
     <ShowcaseHeading
@@ -46,14 +45,13 @@ export function WaysOfWork() {
       line='Start with a feature, a batch of tasks, a single issue, or a change you pair on live. Each path has its own planning and review steps, and each leaves a record.'
     >
       {/* the four ways: the bento's own tiles on one frame's band, so they behave as its tiles do (no border at rest;
-          under the pointer the border lights in the tile's colour, the arrow shows) */}
+          under the pointer the tile lights, the arrow shows) */}
       {/* clickable tiles, so the band glows on the one under the pointer, as the landing's bento does */}
       <ShowcaseGrid alive className='md:grid-cols-2 lg:grid-cols-4'>
-        {WAYS.map((way, i) => (
+        {WAYS.map((way) => (
           <ShowcaseTile
             key={way.name}
-            colors={[WAY_COLORS[i % WAY_COLORS.length] ?? 'orange']}
-            href={docsFor(way.docs) ?? '/docs/process'}
+            href={WAY_DOCS[way.docs]}
             icon={<NamedIcon name={way.name} size='heading' />}
             title={way.name}
             className='md:col-span-1 xl:col-span-1'
@@ -81,7 +79,7 @@ const GATES = [
   {
     icon: ScanSearch,
     title: 'Audits after merge',
-    line: 'Scheduled audits check main and report anything that got in around the rules, whoever wrote it.'
+    line: 'Scheduled audits check the default branch and report anything that got in around the rules, whoever wrote it.'
   }
 ] as const
 
@@ -90,22 +88,10 @@ export function Gates() {
     <ShowcaseHeading
       id='what-you-get'
       title='Nothing merges unchecked'
-      line='Local checks run on commit and push. GitHub runs the same checks again, and with required checks in branch protection it blocks a red merge. Scheduled audits report drift on the main branch.'
+      line='Local checks run on commit and push. GitHub runs the same checks again, and with required checks in branch protection it blocks a red merge. Scheduled audits report drift on the default branch.'
     >
-      <ShowcaseGrid>
-        {GATES.map((gate, i) => (
-          <ShowcaseTile
-            key={gate.title}
-            colors={[(['orange', 'green', 'purple'] as const)[i] ?? 'orange']}
-            icon={<gate.icon aria-hidden className='size-7 text-foreground' strokeWidth={1.5} />}
-            title={gate.title}
-            // one under the other until the screen is wide enough for all three across: never two and one left over
-            className='md:col-span-6 lg:col-span-2'
-          >
-            {gate.line}
-          </ShowcaseTile>
-        ))}
-      </ShowcaseGrid>
+      {/* one under the other until the screen is wide enough for all three across: never two and one left over */}
+      <IconTiles tiles={GATES} tileClassName='md:col-span-6 lg:col-span-2' />
     </ShowcaseHeading>
   )
 }
@@ -143,9 +129,10 @@ const ICON_OF: Record<string, string> = { 'Plan reviewer': 'Reviewer', 'Code rev
 
 /** The decisions that stay with a person. */
 const DECISIONS = [
-  ['Approve the plan', 'The last thing you sign off before code.'],
-  ['Answer a real question', 'When no rule can decide, it asks you, on your phone.'],
-  ['Adopt an improvement', 'Vinaya Brain proposes from the run history. Nothing changes until you approve.']
+  ['Approve the plan', 'No code is written before you do.'],
+  ['Rule when a run stops', 'When no rule can decide, it asks you, on your phone.'],
+  ['Merge each pull request', 'Or Vinaya does, with the merge switch on.'],
+  ['Merge a release or a vibe issue', 'Always you, whatever the switch says.']
 ] as const
 
 export function Team() {
@@ -153,7 +140,7 @@ export function Team() {
     <ShowcaseHeading
       id='agents'
       title='Agents do the work. You decide'
-      line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: three decisions stay with you.'
+      line='Each agent has only the tools its role needs. The engineer responsible for the work is the Principal: these decisions stay with you.'
     >
       <ShowcaseSection colors={['green', 'orange']}>
         {/* the three stages and the decisions, each a titanium surface on one band, as far apart as its edge is thick */}
@@ -184,11 +171,11 @@ export function Team() {
           ))}
           <FrameSurface className='p-6 lg:col-span-3 lg:p-8'>
             <h3 className='m-0 mb-5'>
-              <Text as='span' size='sm' tone='accent'>
+              <Text as='span' size='sm' tone='muted'>
                 You decide
               </Text>
             </h3>
-            <ul className='m-0 grid list-none gap-x-8 gap-y-5 p-0 sm:grid-cols-2 lg:grid-cols-5'>
+            <ul className='m-0 grid list-none gap-x-8 gap-y-5 p-0 sm:grid-cols-2 lg:grid-cols-4'>
               {DECISIONS.map(([what, when]) => (
                 <li key={what} className='flex gap-3'>
                   <Check aria-hidden className='mt-0.5 size-4 shrink-0 text-ring' strokeWidth={2} />
@@ -210,8 +197,6 @@ export function Team() {
   )
 }
 
-const INSTALL = 'npx @attalabs/vinaya quickstart'
-
 export function Start() {
   return (
     <ShowcaseClose
@@ -220,7 +205,7 @@ export function Start() {
       line='One command sets Vinaya up in your repository. It shows you every file it will write before it writes it.'
       actions={
         <div className='flex flex-col items-center gap-4'>
-          <TerminalCommand command={INSTALL} />
+          <TerminalCommand command={INSTALL_COMMAND} />
           <Button asChild size='lg' variant='outline'>
             <NextLink variant='unstyled' href='/docs/start/get-started'>
               Read the install guide <ArrowUpRight aria-hidden className='size-4' />

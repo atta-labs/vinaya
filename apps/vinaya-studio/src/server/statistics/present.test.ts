@@ -8,7 +8,6 @@ import {
 } from '@harness/kernel/telemetry/statistics/summary.ts'
 import { STATISTICS_ANSWER_IDS, type StatisticsFilters } from '@vinaya/statistics'
 import {
-  durationWords,
   filterRuns,
   median,
   parseProjectRegistry,
@@ -16,8 +15,7 @@ import {
   projectsOfRun,
   presentRun,
   presentStatisticsPicture,
-  processOfRun,
-  tokenWords
+  processOfRun
 } from './present.ts'
 
 const U = <T = never>(reason = 'not recorded') => unknown<T>(reason)
@@ -101,14 +99,7 @@ function run(id: string, extra: Partial<RunSummary> = {}): RunSummary {
 }
 
 describe('words', () => {
-  test('durations, tokens and the median read as recorded figures', () => {
-    expect(durationWords(41_000)).toBe('41s')
-    expect(durationWords(980_000)).toBe('16m 20s')
-    expect(durationWords(7_500_000)).toBe('2h 05m')
-    expect(tokenWords(940)).toBe('940')
-    expect(tokenWords(12_400)).toBe('12K')
-    expect(tokenWords(1_900_000)).toBe('1.9M')
-    expect(tokenWords(1_569_000_000)).toBe('1.6B')
+  test('the median is a recorded figure', () => {
     expect(median([])).toBeNull()
     expect(median([3, 1, 2])).toBe(2)
     expect(median([4, 1, 3, 2])).toBe(2)

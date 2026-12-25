@@ -3,6 +3,8 @@
 import * as Ariakit from '@ariakit/react'
 import { XIcon } from 'lucide-react'
 import type * as React from 'react'
+import { LAYER } from '../lib/layers'
+import { ScrollBox, type ScrollBoxProps } from '../lib/scroll-box'
 import { resolveRender } from '../lib/slot'
 import { cn } from '../lib/utils'
 import { Button } from './button'
@@ -13,8 +15,10 @@ import { Button } from './button'
 // Enter eases out over 200ms, leave eases in over 150ms. The leave timing sits
 // on the base style: Ariakit drops `data-enter` a frame before it adds
 // `data-leave`, so a `data-leave:` timing would come too late.
-const overlayClasses =
-  'fixed inset-0 z-50 bg-background/40 opacity-0 transition-opacity duration-150 ease-in data-enter:opacity-100 data-enter:duration-200 data-enter:ease-out motion-reduce:transition-none supports-backdrop-filter:backdrop-blur-xs'
+const overlayClasses = cn(
+  LAYER.popup,
+  'fixed inset-0 bg-background/40 opacity-0 transition-opacity duration-150 ease-in data-enter:opacity-100 data-enter:duration-200 data-enter:ease-out motion-reduce:transition-none supports-backdrop-filter:backdrop-blur-xs'
+)
 
 type RootProps = {
   open?: boolean
@@ -59,15 +63,6 @@ function DialogClose({ asChild, render, children, ...props }: CloseProps) {
   )
 }
 
-/** Ariakit portals the dialog itself; kept so existing markup still composes. */
-function DialogPortal({ children }: { children?: React.ReactNode }) {
-  return <>{children}</>
-}
-
-function DialogOverlay({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div data-slot='dialog-overlay' className={cn(overlayClasses, className)} {...props} />
-}
-
 function CloseButton({ slot }: { slot: string }) {
   return (
     <Ariakit.DialogDismiss
@@ -84,17 +79,27 @@ type ContentProps = Omit<Ariakit.DialogProps, 'store'> & {
   showCloseButton?: boolean
 }
 
+/**
+ * No taller than the screen. Content that may be long goes in a `DialogBody`: it scrolls there, under a title and a close
+ * cross that stay. Without one the whole dialog scrolls, and both leave with the content.
+ * It keeps a margin on every side of a phone. A dialog told to fill the screen (`h-dvh`) lays itself out and has no limit.
+ */
+const LIMIT = 'max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain'
+
 function DialogContent({ className, children, showCloseButton = true, ...props }: ContentProps) {
+  const fillsScreen = className?.split(/\s+/).includes('h-dvh')
   return (
     <Ariakit.Dialog
       data-slot='dialog-content'
       unmountOnHide
       backdrop={<div data-slot='dialog-overlay' className={overlayClasses} />}
       className={cn(
-        'fixed top-1/2 left-1/2 z-50 flex w-full max-w-lg -translate-x-1/2 flex-col gap-4 rounded-lg border border-border bg-popover p-6 text-popover-foreground outline-none',
+        LAYER.popup,
+        'fixed top-1/2 left-1/2 flex w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 flex-col gap-4 rounded-lg border border-border bg-popover p-6 text-popover-foreground outline-none',
         'translate-y-[calc(-50%+0.5rem)] scale-[0.96] opacity-0 transition-[opacity,scale,translate] duration-150 ease-in',
         'data-enter:-translate-y-1/2 data-enter:scale-100 data-enter:opacity-100 data-enter:duration-200 data-enter:ease-out',
         'motion-reduce:translate-y-[-50%] motion-reduce:scale-100 motion-reduce:transition-opacity',
+        !fillsScreen && LIMIT,
         className
       )}
       {...props}
@@ -106,14 +111,26 @@ function DialogContent({ className, children, showCloseButton = true, ...props }
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div data-slot='dialog-header' className={cn('flex flex-col gap-1.5', className)} {...props} />
+  return <div data-slot='dialog-header' className={cn('flex shrink-0 flex-col gap-1.5', className)} {...props} />
+}
+
+/** What a dialog holds under its title: when it is longer than the screen it scrolls, and the title and cross stay. */
+function DialogBody({ className, ...props }: ScrollBoxProps) {
+  return (
+    <ScrollBox
+      data-slot='dialog-body'
+      // as wide as the dialog, so the scroll bar stands at its edge; the room above and below is a focus line's
+      className={cn('-mx-6 -my-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-1 -outline-offset-2', className)}
+      {...props}
+    />
+  )
 }
 
 function DialogFooter({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot='dialog-footer'
-      className={cn('mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
+      className={cn('mt-2 flex shrink-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
       {...props}
     />
   )
@@ -125,7 +142,7 @@ function DialogTitle({ className, ...props }: Ariakit.DialogHeadingProps) {
       data-slot='dialog-title'
       // biome-ignore lint/a11y/useHeadingContent: Ariakit renders the children into this element
       render={<h2 />}
-      className={cn('font-serif text-lg leading-none font-semibold tracking-tight', className)}
+      className={cn('shrink-0 font-serif text-lg leading-none font-semibold tracking-tight', className)}
       {...props}
     />
   )
@@ -144,13 +161,12 @@ function DialogDescription({ className, ...props }: Ariakit.DialogDescriptionPro
 export {
   CloseButton,
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogOverlay,
-  DialogPortal,
   DialogTitle,
   DialogTrigger,
   overlayClasses

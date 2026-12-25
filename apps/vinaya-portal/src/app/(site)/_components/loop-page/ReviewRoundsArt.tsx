@@ -76,7 +76,7 @@ export function ReviewRoundsArt() {
               <Meta
                 className={cn(
                   'transition-colors',
-                  proof && flagged ? 'text-warning' : proof && fixed ? 'text-success' : 'text-muted-foreground'
+                  proof && flagged ? 'text-warning-ink' : proof && fixed ? 'text-success' : 'text-muted-foreground'
                 )}
               >
                 {name}

@@ -1,7 +1,6 @@
 import { cn } from '../../lib/utils'
 
 export interface LogoProps {
-  light?: string
   dark?: string
   alt?: string
   /** Tailwind height class, e.g. "h-6", "h-8". Defaults to "h-6". */
@@ -12,14 +11,13 @@ export interface LogoProps {
   /**
    * Sanitized SVG markup of the logo, inlined instead of the `<img>` so its theme
    * variables (`var(--foreground)`, `var(--ring)`) follow the live theme. Takes
-   * precedence over `light`/`dark`; the caller must have sanitized it.
+   * precedence over `dark`; the caller must have sanitized it.
    */
   markup?: string | null
 }
 
-export function Logo({ light, dark, alt = '', size = 'h-6', className, text, markup }: LogoProps) {
-  const url = light ?? dark
-  if (!url && !markup) return null
+export function Logo({ dark, alt = '', size = 'h-6', className, text, markup }: LogoProps) {
+  if (!dark && !markup) return null
 
   const hasText = text && text.length > 0
 
@@ -32,7 +30,7 @@ export function Logo({ light, dark, alt = '', size = 'h-6', className, text, mar
     />
   ) : (
     // biome-ignore lint/performance/noImgElement: shared agnostic library can't use next/image
-    <img src={url} alt={alt} className={cn(size, 'w-auto dark:invert', className)} />
+    <img src={dark} alt={alt} className={cn(size, 'w-auto dark:invert', className)} />
   )
 
   if (!hasText) return logoPart

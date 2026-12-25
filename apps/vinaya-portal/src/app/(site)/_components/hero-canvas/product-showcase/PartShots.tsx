@@ -1,7 +1,7 @@
 'use client'
 
 import { ArrowRight, Check } from 'lucide-react'
-import { ChromeFrame, CodeBlock, FadeSwap, ShowcasePiece, cn } from '@vinaya/ui'
+import { ChromeFrame, CodeBlock, CodeWindow, FadeSwap, ShowcasePiece, Text, cn } from '@vinaya/ui'
 import { useInView, useReducedMotion } from 'motion/react'
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 import { StatisticsBoardPieces } from '@/app/(site)/brain/statistics/_components/StatisticsShowcase'
@@ -22,22 +22,6 @@ function Bar({ name, children }: { name: string; children?: ReactNode }) {
       <span className='grow' />
       {children}
     </div>
-  )
-}
-
-/** A file in a window, whole from the start: its name in the bar, every line of it under it, cut at the window's foot
- * (on a phone the window is as tall as the file, so it never holds the page's scroll). */
-function FileWindow({ name, note, children }: { name: string; note?: string; children: string }) {
-  return (
-    <ChromeFrame variant='window' className='flex h-full flex-col'>
-      <Bar name={name}>{note && <span className='text-muted-foreground'>{note}</span>}</Bar>
-      <div className='min-h-0 flex-1 overflow-hidden'>
-        {/* on a phone a size smaller, as the Log's event is, so most lines show whole across the window */}
-        <CodeBlock className='m-0 rounded-none border-0 bg-transparent px-5 py-4 text-sm leading-5 max-md:text-xs'>
-          {children.replace(/\n$/, '')}
-        </CodeBlock>
-      </div>
-    </ChromeFrame>
   )
 }
 
@@ -88,15 +72,21 @@ function MarkList({ rows }: { rows: readonly { mark: ReactNode; tone: string; te
         <li
           key={i}
           className={cn(
-            'flex items-center gap-3 border-b border-border px-4 py-3 text-sm last:border-b-0',
+            'flex items-center gap-3 border-b border-border px-4 py-3 last:border-b-0',
             lineState(i, written)
           )}
         >
           <span aria-hidden className={cn('inline-flex size-5 shrink-0 items-center justify-center', row.tone)}>
             {row.mark}
           </span>
-          <span className='min-w-0 grow text-foreground'>{row.text}</span>
-          {row.note && <span className='shrink-0 font-mono text-xs text-muted-foreground'>{row.note}</span>}
+          <Text as='span' size='sm' tone='foreground' className='min-w-0 grow'>
+            {row.text}
+          </Text>
+          {row.note && (
+            <Text as='span' size='xs' family='mono' tone='muted' className='shrink-0'>
+              {row.note}
+            </Text>
+          )}
         </li>
       ))}
     </ol>
@@ -299,11 +289,18 @@ export function LogShot() {
                       {detail}
                     </span>
                     {'story' in row ? (
-                      <span className='truncate font-sans text-xs font-medium text-foreground max-md:col-start-3 max-md:row-start-1 max-md:text-right'>
+                      <Text
+                        as='span'
+                        size='xs'
+                        family='sans'
+                        weight='medium'
+                        tone='foreground'
+                        className='truncate max-md:col-start-3 max-md:row-start-1 max-md:text-right'
+                      >
                         {row.story}
-                      </span>
+                      </Text>
                     ) : (
-                      <span className='truncate text-muted-foreground/70 max-md:col-start-3 max-md:row-start-2 max-md:text-right'>
+                      <span className='truncate text-muted-foreground max-md:col-start-3 max-md:row-start-2 max-md:text-right'>
                         {row.kind}
                       </span>
                     )}
@@ -371,9 +368,19 @@ export function SdkShot() {
     // on a phone the two stand one under the other: the whole file, then what the run records
     <>
       <ShowcasePiece stack height='h-auto' at='md:left-[8%] md:top-6 md:w-[82%]'>
-        <FileWindow name='deploy.ts' note='Node.js 22.13+'>
-          {CALLS}
-        </FileWindow>
+        <CodeWindow
+          name='deploy.ts'
+          code={CALLS}
+          status={
+            <Text as='span' size='xs' family='mono' tone='muted'>
+              Node.js 22.13+
+            </Text>
+          }
+          size='xs'
+          cut
+          copy={false}
+          className='h-full'
+        />
       </ShowcasePiece>
       <ShowcasePiece front stack height='h-auto' at='md:right-0 md:top-[48%] md:w-[42%]'>
         <ChromeFrame variant='window' className='flex flex-col'>

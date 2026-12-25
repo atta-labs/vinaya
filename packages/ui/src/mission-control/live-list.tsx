@@ -4,24 +4,28 @@ import { atNewest, type LogLineItem, LogLines } from './log-lines'
 import {
   ActivityGlyph,
   type ActivityGlyphMark,
-  Badge,
-  type BadgeTone,
   Button,
-  PullRequestIcon,
   Sheet,
   SheetContent,
   SheetTitle,
-  TaskStateIcon,
+  Stat,
+  STATUS_INK,
+  STATUS_TABLE,
+  StatePanel,
+  type StatePanelState,
+  StatusMark,
+  statusOf,
   Text,
   Toggle,
   toneClasses
 } from '../components'
-import type { TypeTone } from '../types'
+import { type AgeDetail, ageText, clockText, timeZoneOf, updateTimeText, waitText } from '../lib/format'
 import { cn } from '../lib/utils'
 import { ChevronLeft, ChevronRight, SquareTerminal, X } from 'lucide-react'
 import {
   createContext,
   memo,
+  type ReactNode,
   type UIEvent,
   useCallback,
   useContext,
@@ -41,18 +45,8 @@ import {
   type TaskView
 } from '@vinaya/mission-control'
 import { useMotion } from './motion'
-import { clockText, timeZoneOf } from './task-terminal'
-import {
-  type AgeDetail,
-  type FeedMarkName,
-  feedMarkOf,
-  StoryMark,
-  TaskDrawer,
-  updateTimeText,
-  waitText
-} from './task-drawer'
-
-export { type AgeDetail, type FeedMarkName, feedMarkOf, updateTimeText, waitText } from './task-drawer'
+import { type FeedMarkName, feedMarkOf, StoryMark, TaskDrawer } from './task-drawer'
+import { useReconnect } from './use-reconnect'
 
 /**
  * Mission Control's minimal live task list. It shows what the server projected and never works a task's state out
@@ -60,7 +54,7 @@ export { type AgeDetail, type FeedMarkName, feedMarkOf, updateTimeText, waitText
  * orders rows by the state's rank, shows ages against its own clock, and says honestly how much it knows.
  */
 
-export type BoardStatusKind =
+type BoardStatusKind =
   | 'connecting'
   | 'catching-up'
   | 'live'
@@ -72,10 +66,7 @@ export type BoardStatusKind =
 export type BoardStatus = { kind: BoardStatusKind; label: string; detail: string }
 
 /** A merged or closed task stays this long after the loop's record of the end, then leaves the board. */
-export const CHANGE_STAYS_MS = 60 * 60_000
-
-/** The widest a title column grows, in characters. A longer title ends in an ellipsis and shows in full on hover. */
-export const TITLE_MAX_CH = 40
+const CHANGE_STAYS_MS = 60 * 60_000
 
 /** The seat's agent icon by its recorded name. A seat with no icon of its own is the plain mark, never an invented icon. */
 export function seatMark(seat: string): ActivityGlyphMark {
@@ -165,7 +156,11 @@ function describe(kind: BoardStatusKind, repos: RepositoryState[]): BoardStatus 
     case 'credential-failure':
       return { kind, label: 'Credential refused', detail: `The Log refused the read credential.${why}` }
     case 'empty':
-      return { kind, label: 'Live, no tasks', detail: 'The Log was read in full and holds no tasks.' }
+      return {
+        kind,
+        label: 'Live, no task on the board',
+        detail: 'The Log was read in full, and no task is on the board.'
+      }
   }
 }
 
@@ -192,12 +187,6 @@ export function boardStatus(state: MissionControlState): BoardStatus {
   const standings = repos.map(standingOf)
   const worst = PRECEDENCE.find((kind) => standings.includes(kind)) ?? 'live'
   return describe(worst, repos)
-}
-
-/** How long ago, against the page's clock. A sign that was never recorded reads as unknown, not as zero. */
-export function ageText(now: number, lastSign: number, detail?: AgeDetail): string {
-  const age = waitText(now, lastSign, detail)
-  return age === 'unknown' ? age : `${age} ago`
 }
 
 /** `<word> <age>` for a state that counts from a known time; an unknown time reads `<word> unknown`, never zero. */
@@ -239,7 +228,7 @@ export function filterByRepository(state: MissionControlState, chosen: string | 
 }
 
 /** The state with only the tasks in one state; `null` keeps every task. The board's pressed count, passed to the feed. */
-export function filterByTaskState(state: MissionControlState, chosen: TaskStateName | null): MissionControlState {
+function filterByTaskState(state: MissionControlState, chosen: TaskStateName | null): MissionControlState {
   if (chosen === null) return state
   return {
     ...state,
@@ -325,27 +314,100 @@ function orderedRows(state: MissionControlState, now: number): Row[] {
   )
 }
 
-function emptyText(status: BoardStatus): string {
+/** The state a place with nothing to show is in, by the standing of the connection that would fill it. */
+const PANEL_STATES: Record<BoardStatusKind, StatePanelState> = {
+  connecting: 'loading',
+  'catching-up': 'loading',
+  live: 'empty',
+  empty: 'empty',
+  disconnected: 'disconnected',
+  'credential-failure': 'failed',
+  'source-limited': 'partial'
+}
+
+/**
+ * Why no row shows. `aged` says tasks were received and every one has left: that is not a Log with none. The server
+ * drops an aged task from what it sends too, so an empty picture says only that no task is on the board.
+ */
+function emptyWords(status: BoardStatus, aged: boolean): { title: string; text?: string } {
+  if (aged)
+    return {
+      title: 'Every task received has left the board.',
+      text: 'A merged or closed task leaves one hour after it ends. The next task appears as soon as its run records its first event.'
+    }
   switch (status.kind) {
-    case 'empty':
-      return 'No tasks in this Log.'
     case 'connecting':
-      return 'Connecting; no tasks received yet.'
+      return { title: 'Connecting; no tasks received yet.' }
     case 'catching-up':
-      return 'Catching up; no tasks received yet.'
+      return { title: 'Catching up; no tasks received yet.' }
     case 'disconnected':
-      return 'Disconnected; no tasks received.'
+      return { title: 'Disconnected; no tasks received.' }
     case 'credential-failure':
-      return 'The Log refused the read credential; no tasks received.'
+      return { title: 'The Log refused the read credential; no tasks received.' }
     case 'source-limited':
-      return 'No tasks received, and the Log source cannot vouch that there are none.'
+      return { title: 'No tasks received, and the Log source cannot vouch that there are none.' }
     case 'live':
-      return 'No tasks received.'
+    case 'empty':
+      return {
+        title: 'No task is on the board.',
+        text: 'A task appears here as soon as its run records its first event, and leaves one hour after it is merged or closed.'
+      }
   }
 }
 
+/** Why the feed shows no line: nothing recorded, or nothing received because the Log is not being read. */
+function emptyFeedText(status: BoardStatus): string {
+  switch (status.kind) {
+    case 'live':
+    case 'empty':
+      return 'No story lines yet.'
+    case 'connecting':
+      return 'Connecting; no lines received yet.'
+    case 'catching-up':
+      return 'Catching up; no lines received yet.'
+    case 'disconnected':
+      return 'Disconnected; no lines received.'
+    case 'credential-failure':
+      return 'The Log refused the read credential; no lines received.'
+    case 'source-limited':
+      return 'No lines received, and the Log source cannot vouch that there are none.'
+  }
+}
+
+/** The connection's standing over a picture, when there is something to say; nothing while it is live. */
+export function ConnectionNotice({
+  status,
+  detail,
+  onRetry,
+  className
+}: {
+  status: BoardStatus
+  detail?: ReactNode
+  /** Connects again; given only once the page has stopped trying by itself. */
+  onRetry?: () => void
+  className?: string
+}) {
+  const reconnect = useReconnect(status, onRetry)
+  if (QUIET_STATUSES.includes(status.kind)) return null
+  return (
+    <section aria-label='Connection' className={className} data-board-part='status'>
+      <StatePanel
+        size='line'
+        state={PANEL_STATES[status.kind]}
+        title={status.label}
+        detail={detail}
+        {...reconnect}
+        retryLabel='Reconnect'
+        data-board-badge={status.kind}
+      >
+        {status.detail}
+      </StatePanel>
+    </section>
+  )
+}
+
 /** The six counts the board leads with, in the product's order. Merged and closed have no count. */
-export const COUNT_STATES = [
+const COUNT_STATES = [
   'needs_you',
   'running',
   'stopped_itself',
@@ -354,13 +416,9 @@ export const COUNT_STATES = [
   'ready_to_merge'
 ] as const satisfies readonly TaskStateName[]
 
-const COUNT_LABELS: Record<(typeof COUNT_STATES)[number], string> = {
-  needs_you: 'needs you',
-  running: 'running',
-  stopped_itself: 'stopped itself',
-  presumed_dead: 'presumed dead',
-  needs_a_look: 'needs a look',
-  ready_to_merge: 'ready to merge'
+/** A count's words, in running text: the state's own word, in small letters. */
+function countLabel(name: (typeof COUNT_STATES)[number]): string {
+  return STATUS_TABLE.task[name].word.toLowerCase()
 }
 
 /** Counts of the server's states as they arrive; the page never works a state out. */
@@ -372,7 +430,7 @@ function stateCounts(rows: Row[]): Record<(typeof COUNT_STATES)[number], number>
   return counts
 }
 
-export type Pulse = { tone: 'live' | 'working' | 'down' | 'idle'; text: string }
+type Pulse = { tone: 'live' | 'working' | 'down' | 'idle'; text: string }
 
 /** The header's one line about the link. An open socket alone is never called live: the Log's own standing decides. */
 export function pulseOf(state: MissionControlState, status: BoardStatus): Pulse {
@@ -423,27 +481,18 @@ function lastSignClass(task: TaskView): string {
 
 /** The now line's colour, by the server's state and amber flag. */
 function nowClass(task: TaskView): string {
-  switch (task.state) {
-    case 'needs_you':
-    case 'needs_a_look':
-      return WARNING_TEXT
-    case 'presumed_dead':
-    case 'stopped_itself':
-      return 'text-destructive'
-    case 'ready_to_merge':
-    case 'merged':
-      return 'text-success'
-    default:
-      return task.amber ? WARNING_TEXT : 'text-muted-foreground'
-  }
+  // A running line is quiet until the server flags it; every other state's line takes the state's colour.
+  if (task.state === 'running' || task.state === 'closed')
+    return task.amber ? WARNING_TEXT : STATUS_INK['muted-foreground']
+  return statusOf('task', task.state).ink
 }
 
 /** A row's wash and fade: a person-needed row is tinted, a finished one fades back. */
 const ROW_CLASSES: Partial<Record<TaskStateName, string>> = {
   needs_you: 'bg-warning/6',
-  presumed_dead: 'bg-destructive/5 opacity-[0.78]',
-  merged: 'opacity-[0.55]',
-  closed: 'opacity-[0.55]'
+  presumed_dead: 'bg-destructive/5 opacity-78',
+  merged: 'opacity-55',
+  closed: 'opacity-55'
 }
 
 /** One round's seats: the Developer, a short rule, then the reviewers stacked one above the other. A round the task never reached is a dot. */
@@ -461,13 +510,18 @@ function RoundColumn({ round, n, animated }: { round: RoundView | undefined; n: 
       data-round-cell={developer ? round?.n : ''}
     >
       {/* A stacked row has no table head, so each round names itself. */}
-      <span
+      <Text
+        as='span'
+        size='xs'
+        family='mono'
+        tone='muted'
+        tracking='widest'
         aria-hidden
-        className='font-mono text-xs tracking-widest text-muted-foreground @min-[900px]/board:hidden'
+        className='@min-[900px]/board:hidden'
         data-round-label={n}
       >
         R{n}
-      </span>
+      </Text>
       {developer ? (
         <div className='flex min-h-8 flex-1 items-center justify-center gap-1'>
           <ActivityGlyph
@@ -501,9 +555,9 @@ function RoundColumn({ round, n, animated }: { round: RoundView | undefined; n: 
 }
 
 /** The feed's marks. A line shows exactly one; a person-needed line shows the raised hand whatever its kind. */
-export type FeedView = 'following' | 'attention'
+type FeedView = 'following' | 'attention'
 
-export type FeedLine = {
+type FeedLine = {
   /** The line's identity: repository, task and the story entry's opaque identity. Never its text. */
   key: string
   entry: StoryEntryView
@@ -513,7 +567,7 @@ export type FeedLine = {
 }
 
 /** A line the Attention view keeps: a warning or a person-needed line. */
-export function isAttentionLine(line: Pick<FeedLine, 'mark'>): boolean {
+function isAttentionLine(line: Pick<FeedLine, 'mark'>): boolean {
   return line.mark === 'warning' || line.mark === 'person'
 }
 
@@ -522,7 +576,7 @@ export function isAttentionLine(line: Pick<FeedLine, 'mark'>): boolean {
  * snapshot that carries it again adds nothing. A line with no recorded time keeps its place after the task's
  * previous line.
  */
-export function feedLines(state: MissionControlState): FeedLine[] {
+function feedLines(state: MissionControlState): FeedLine[] {
   const seen = new Set<string>()
   const lines: (FeedLine & { at: number; order: number })[] = []
   let order = 0
@@ -543,7 +597,7 @@ export function feedLines(state: MissionControlState): FeedLine[] {
 }
 
 /** The zone the board's times are read in: the one any task was served with; UTC when the payload named none. */
-export function boardTimeZone(state: MissionControlState): string {
+function boardTimeZone(state: MissionControlState): string {
   for (const repository of Object.values(state.repositories)) {
     if (repository.timeZone) return timeZoneOf(repository.timeZone)
     for (const task of Object.values(repository.tasks)) {
@@ -561,6 +615,9 @@ function feedIsPartial(state: MissionControlState): boolean {
       Object.values(repository.tasks).some((task) => task.story.length >= STORY_PER_TASK_MAX)
   )
 }
+
+/** The standings in which lines still arrive, so the feed may call itself live. */
+const LIVE_KINDS: ReadonlySet<BoardStatusKind> = new Set(['live', 'empty', 'source-limited'])
 
 const FEED_VIEW_LABELS: Record<FeedView, string> = { attention: 'Attention only', following: 'Following' }
 
@@ -593,6 +650,7 @@ export function LiveFeed({ state: full, repository = null, taskState = null, onC
   )
   // Newest first: a new line appears at the top, where the reader already looks.
   const lines = (view === 'attention' ? all.filter(isAttentionLine) : all).slice().reverse()
+  const status = boardStatus(state)
   // One repository in view: the head names it once and each line keeps only its task number.
   const repositories = Object.values(state.repositories)
   const onlyRepository = repositories.length === 1 && repositories[0] ? repositoryName(repositories[0]) : null
@@ -632,9 +690,12 @@ export function LiveFeed({ state: full, repository = null, taskState = null, onC
     <section aria-label='Live feed' data-board-part='feed' className='flex min-h-0 flex-1 flex-col'>
       <div className='flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 font-mono text-sm lg:px-6'>
         <Text as='span' size='sm' family='mono' weight='bold' tracking='widest' data-feed-part='head'>
-          LIVE · {onlyRepository ? `${onlyRepository} · ` : ''}
-          {taskCount} {taskCount === 1 ? 'task' : 'tasks'}
-          {taskState ? ` · ${COUNT_LABELS[taskState]}` : ''}
+          {LIVE_KINDS.has(status.kind) ? 'LIVE' : status.label.toUpperCase()}
+          {onlyRepository ? ` · ${onlyRepository}` : ''}
+          {taskCount > 0 || QUIET_STATUSES.includes(status.kind)
+            ? ` · ${taskCount} ${taskCount === 1 ? 'task' : 'tasks'}`
+            : ''}
+          {taskState ? ` · ${countLabel(taskState)}` : ''}
         </Text>
         <Text as='span' size='sm' family='mono' tone='muted' data-feed-part='zone'>
           {boardTimeZone(state)}
@@ -684,9 +745,16 @@ export function LiveFeed({ state: full, repository = null, taskState = null, onC
         label='Feed lines'
         attributes={{ 'data-feed-lines': '', 'data-feed-view-name': view }}
         empty={
-          <Text as='span' size='sm' tone='muted' family='mono' data-feed-empty=''>
-            {view === 'attention' ? 'Nothing needs attention.' : 'No story lines yet.'}
-          </Text>
+          all.length > 0 ? (
+            <StatePanel size='line' state='empty' title='Nothing needs attention.' data-feed-empty='' />
+          ) : (
+            <StatePanel
+              size='line'
+              state={PANEL_STATES[status.kind]}
+              title={emptyFeedText(status)}
+              data-feed-empty=''
+            />
+          )
         }
         end={
           feedIsPartial(state) ? (
@@ -720,36 +788,6 @@ export type LiveListProps = {
   links?: MissionControlLinks
   /** How each task's last sign reads: its largest unit unless a page asks for every second. */
   ages?: AgeDetail
-  /** Whether the live feed's side panel starts open; the terminal button in the counts bar opens and closes it. */
-  defaultFeedOpen?: boolean
-}
-
-/** A count's number colour, by the state it counts. */
-const COUNT_TONES: Record<(typeof COUNT_STATES)[number], TypeTone | undefined> = {
-  needs_you: undefined,
-  running: 'foreground',
-  stopped_itself: 'destructive',
-  presumed_dead: 'destructive',
-  needs_a_look: 'muted',
-  ready_to_merge: 'success'
-}
-
-/** A waiting chip's tone: amber for a ruling, red for a loop that died or stopped. */
-
-/** The connection badge's tone, by the board's standing. */
-function badgeTone(kind: BoardStatusKind): BadgeTone {
-  switch (kind) {
-    case 'live':
-    case 'empty':
-      return 'success'
-    case 'catching-up':
-    case 'connecting':
-    case 'source-limited':
-      return 'warning'
-    case 'disconnected':
-    case 'credential-failure':
-      return 'destructive'
-  }
 }
 
 /** Each round column is a fixed 96px, 16px apart; the sideways arrows step one column at a time. */
@@ -902,7 +940,7 @@ const TaskRow = memo(function TaskRow({
       data-state={task.state}
     >
       <div role='cell' className={cn('flex h-8 items-center justify-center', STACKED.state)} data-cell='state'>
-        <TaskStateIcon state={task.state} animated={animated} />
+        <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={animated} />
       </div>
       <div role='cell' className={cn('flex min-w-0 flex-col gap-1', STACKED.task)} data-cell='task'>
         <RecordedTask
@@ -927,15 +965,20 @@ const TaskRow = memo(function TaskRow({
       </div>
       <div role='cell' className={STACKED.pr} data-cell='pr' data-pr={task.pr ?? undefined}>
         {/* A stacked row has no table head, so the pull request names itself, as each round does. */}
-        <span
+        <Text
+          as='span'
+          size='xs'
+          family='mono'
+          tone='muted'
+          tracking='widest'
           aria-hidden
-          className='font-mono text-xs tracking-widest text-muted-foreground @min-[900px]/board:hidden'
+          className='@min-[900px]/board:hidden'
           data-pr-label
         >
           PR
-        </span>
+        </Text>
         <div className='flex min-h-8 flex-1 items-center justify-center'>
-          <PullRequestIcon state={task.prState} />
+          <StatusMark kind='pull-request' state={task.prState ?? 'none'} size='lg' iconOnly />
         </div>
       </div>
       <div
@@ -968,10 +1011,9 @@ export function LiveList({
   now,
   onRetry,
   links,
-  ages = 'unit',
-  defaultFeedOpen = false
+  ages = 'unit'
 }: LiveListProps) {
-  const [feedOpen, setFeedOpen] = useState(defaultFeedOpen)
+  const [feedOpen, setFeedOpen] = useState(false)
   const roundScroll = useRoundScroll()
   const status = boardStatus(full)
   const repos = Object.values(full.repositories)
@@ -985,6 +1027,13 @@ export function LiveList({
   useEffect(() => {
     if (pick !== null && shown === null) setShown(null)
   }, [pick, shown])
+  // Tasks were received and every one has outlived its hour.
+  const aged =
+    allRows.length === 0 && Object.values(state.repositories).some((repo) => Object.keys(repo.tasks).length > 0)
+  const own = boardStatus(state)
+  const empty = emptyWords(own, aged)
+  // With nothing received and the Log not read, a count of zero would be a figure nobody counted.
+  const counted = allRows.length > 0 || aged || QUIET_STATUSES.includes(own.kind)
   const rows = shown === null ? allRows : allRows.filter(({ task }) => task.state === shown)
   const lastRound = Math.max(0, ...rows.flatMap(({ task }) => task.rounds.map((r) => r.n)))
   const roundColumns = Math.max(3, lastRound)
@@ -1025,37 +1074,24 @@ export function LiveList({
                   disabled={count === 0}
                   onPressedChange={(on) => setShown(on ? name : null)}
                   aria-label={
-                    count === 0
-                      ? `0 ${COUNT_LABELS[name]}`
-                      : `${count} ${COUNT_LABELS[name]}: ${pressed ? 'show every task' : 'show only these'}`
+                    !counted
+                      ? `${countLabel(name)}: not known`
+                      : count === 0
+                        ? `0 ${countLabel(name)}`
+                        : `${count} ${countLabel(name)}: ${pressed ? 'show every task' : 'show only these'}`
                   }
                   data-count={name}
                   data-bright={bright ? '' : undefined}
-                  className={cn(
-                    'shrink-0',
-                    name === 'needs_you' ? 'gap-3 px-4 py-2 lg:px-6 lg:py-2.5' : 'gap-2.5 px-4 py-2 lg:px-5.5 lg:py-2.5'
-                  )}
+                  className={cn('shrink-0 px-4 py-2 lg:py-2.5', name === 'needs_you' ? 'lg:px-6' : 'lg:px-5.5')}
                 >
-                  <Text
-                    as='span'
-                    size={name === 'needs_you' ? '2xl' : 'xl'}
-                    weight={name === 'needs_you' ? 'bold' : 'medium'}
-                    leading='none'
-                    tone={bright ? undefined : COUNT_TONES[name]}
-                    data-count-value=''
-                  >
-                    {count}
-                  </Text>
-                  <Text
-                    as='span'
-                    size={name === 'needs_you' ? 'sm' : 'xs'}
-                    weight={name === 'needs_you' ? 'bold' : undefined}
-                    tone={name === 'needs_you' ? undefined : 'muted'}
-                    tracking='widest'
-                    caps
-                  >
-                    {COUNT_LABELS[name]}
-                  </Text>
+                  {/* needs you calls through its fill, so its words take the fill's ink; at zero they read in plain ink */}
+                  <Stat
+                    layout='row'
+                    value={counted ? count : null}
+                    label={countLabel(name)}
+                    tone={statusOf('task', name).role}
+                    emphasis={name === 'needs_you'}
+                  />
                 </Toggle>
               )
             })}
@@ -1074,62 +1110,42 @@ export function LiveList({
             </Toggle>
           </div>
         </div>
-        {QUIET_STATUSES.includes(status.kind) ? null : (
-          <section
-            aria-label='Connection'
-            data-board-part='status'
-            className='flex flex-col gap-2 border-b border-border px-4 py-3.5 font-mono lg:px-6'
-          >
-            <div className='flex flex-wrap items-center gap-3'>
-              <Badge
-                role='status'
-                variant='status'
-                size='sm'
-                tone={badgeTone(status.kind)}
-                data-board-badge={status.kind}
-              >
-                {status.label}
-              </Badge>
-              <Text as='span' tone='muted' family='sans' size='sm' data-board-detail>
-                {status.detail}
-              </Text>
-              {state.phase === 'failed' && onRetry ? (
-                <Button size='sm' variant='outline' onClick={onRetry}>
-                  Reconnect
-                </Button>
-              ) : null}
-            </div>
-            <div className='flex flex-wrap gap-x-7 gap-y-1.5 text-sm text-muted-foreground'>
-              {repos.map((repo) => {
-                const standing = standingOf(repo)
-                return (
-                  <span
-                    key={repo.id}
-                    data-repository-status={repo.id}
-                    data-standing={standing}
-                    title={repo.coverage.limits.map((l) => l.detail).join('; ') || undefined}
-                  >
-                    {repositoryName(repo)}: {describe(standing, [repo]).label.toLowerCase()}
-                  </span>
-                )
-              })}
-            </div>
-          </section>
-        )}
+        <ConnectionNotice
+          status={status}
+          className='border-b border-border px-4 py-3.5 lg:px-6'
+          onRetry={state.phase === 'failed' ? onRetry : undefined}
+          detail={
+            repos.length === 0 ? undefined : (
+              <span className='flex flex-wrap gap-x-7 gap-y-1.5'>
+                {repos.map((repo) => {
+                  const standing = standingOf(repo)
+                  return (
+                    <span
+                      key={repo.id}
+                      data-repository-status={repo.id}
+                      data-standing={standing}
+                      title={repo.coverage.limits.map((l) => l.detail).join('; ') || undefined}
+                    >
+                      {repositoryName(repo)}: {describe(standing, [repo]).label.toLowerCase()}
+                    </span>
+                  )
+                })}
+              </span>
+            )
+          }
+        />
         {rows.length === 0 ? (
           // No task to list: the message takes the room between the counts and the footer, centred, with no table head.
-          <div
-            className='flex flex-1 flex-col items-center justify-center gap-2 px-4 py-24 text-center'
-            data-board-part='list'
-          >
-            <Text size='lg' family='mono' data-board-empty={status.kind}>
-              {emptyText(status)}
-            </Text>
-            {status.kind === 'empty' ? (
-              <Text size='sm' tone='muted' family='mono'>
-                A task appears here as soon as its run records its first event.
-              </Text>
-            ) : null}
+          <div className='flex flex-1 flex-col' data-board-part='list'>
+            <StatePanel
+              state={aged ? 'empty' : PANEL_STATES[own.kind]}
+              title={empty.title}
+              // the connection notice above speaks a failure; this panel only says what it leaves here
+              role='status'
+              data-board-empty={aged ? 'aged-off' : own.kind}
+            >
+              {empty.text}
+            </StatePanel>
           </div>
         ) : (
           <ClockContext.Provider value={clock}>
