@@ -45,6 +45,8 @@ import {
   type RoundTestsResult
 } from './v2-actions'
 import { observeGitReads, setGitReadMemoEnabled, type GitReadEvent } from './git-read-memo'
+import { evaluateTestPlanGate } from '@harness/workflow/checks/test-plan-gate'
+import { withLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
 import {
   ALL_TESTS,
   AGENTS,
@@ -4707,3 +4709,164 @@ describe('pause cause', () => {
     expect(pausedEvents(observed).at(-1)).toMatchObject({ reason_code: 'infrastructure', cause: 'ci-not-finished' })
   })
 })
+
+const LIVE_LINE = 'bun test live.test.ts'
+/** Names a vendor, so a host with no sign-in for it cannot run it. */
+const VENDOR_LINE = 'bun test claude-live.test.ts'
+const LIVE_BODY = `Closes #${TASK}\n\n## Test plan\n\n\`\`\`\nbun test a.test.ts → 0 fail\n\`\`\`\n`
+
+/** The merge check's own grading of a body at the head the pull request holds. */
+const graded = (body: string, command: string, head: string) =>
+  evaluateTestPlanGate(body, `task/issue-${TASK}`, { liveCommands: [command], head }).verdict
+
+const liveRun = (agent: (typeof AGENTS)[number], scenario: Scenario = {}) =>
+  runV2(agent, { live: [LIVE_LINE], stagedBody: LIVE_BODY, ...scenario })
+
+for (const agent of AGENTS) {
+  describe(`live record of a first publication (${agent})`, () => {
+    test('the passed line is on the body at the opened head before CI is read, and the line ran once', async () => {
+      let openAtLiveRun: boolean | undefined
+      const observed = await liveRun(agent, {
+        after: {
+          'run-live-checks': (world) => {
+            openAtLiveRun = world.prOpen
+          }
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(openAtLiveRun).toBe(false)
+      expect(observed.world.liveRuns).toEqual([LIVE_LINE])
+      const head = observed.world.remote
+      const atCiRead = observed.world.bodyAtCiRead[0] as string
+      expect(atCiRead).toContain(`- [x] **[live]** \`${LIVE_LINE}\` — passed at \`${head}\`, \`3\` passing`)
+      expect(graded(atCiRead, LIVE_LINE, head)).toBe('pass')
+    })
+
+    test('a refused ready push with an unchanged head records the earlier pass, with one run of the line', async () => {
+      const observed = await liveRun(agent, {
+        failingTests: (attempt) => (attempt === 1 ? ['/repo/b.test.ts'] : []),
+        developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined)
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.readyHeads).toHaveLength(2)
+      expect(observed.world.readyHeads[1]).toBe(observed.world.readyHeads[0] as string)
+      expect(observed.world.liveRuns).toEqual([LIVE_LINE])
+      expect(graded(observed.world.bodyAtCiRead[0] as string, LIVE_LINE, observed.world.remote)).toBe('pass')
+    })
+
+    test('a line the host cannot run is recorded unverified with its reason, and the merge stays held', async () => {
+      const observed = await liveRun(agent, { live: [VENDOR_LINE], signedIn: false })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.liveRuns).toEqual([])
+      const head = observed.world.remote
+      expect(observed.world.body).toContain(
+        `- [ ] **[live]** \`${VENDOR_LINE}\` — unverified at \`${head}\`: no claude subscription sign-in`
+      )
+      expect(graded(observed.world.body, VENDOR_LINE, head)).toBe('fail')
+    })
+
+    test('outcomes of another head cause no body write, and the merge stays held', async () => {
+      // The refused head takes a merge of a moved default branch: the approvals carry, and no live check runs on it.
+      const observed = await liveRun(agent, {
+        failingTests: (attempt) => (attempt === 1 ? ['/repo/b.test.ts'] : []),
+        developer: (attempt, world) =>
+          attempt === 2
+            ? {
+                output: confident(90),
+                act: () => {
+                  world.moveMainWith({ 'other.ts': 'export const other = 1\n' })
+                  world.mergeMainWith({}, true)
+                }
+              }
+            : undefined
+      })
+      expect(observed.outcome).toBe('completed')
+      const head = observed.world.remote
+      expect(head).not.toBe(observed.world.readyHeads[0] as string)
+      expect(observed.world.liveRuns).toEqual([LIVE_LINE])
+      expect(observed.world.bodyWrites).toEqual([])
+      expect(observed.world.body).not.toContain('VINAYA:LIVE')
+      expect(graded(observed.world.body, LIVE_LINE, head)).toBe('fail')
+    })
+
+    test('a body that already holds the same record is not written again', async () => {
+      let healed = false
+      const observed = await liveRun(agent, {
+        evidenceResult: () => (healed ? { ok: true } : { ok: false, reason: 'policy_refusal', retryable: false }),
+        continueAfterPause: {
+          beforeResume: () => {
+            healed = true
+          }
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.evidenceWrites).toHaveLength(2)
+      expect(observed.world.bodyWrites).toHaveLength(1)
+    })
+
+    test('a tick the Principal set on an unverified line at the same head stays', async () => {
+      const observed = await liveRun(agent, {
+        live: [VENDOR_LINE],
+        signedIn: false,
+        after: {
+          'open-pull-request': (world) => {
+            world.body = withLiveRecord(world.body, [
+              { command: VENDOR_LINE, head: world.remote, outcome: 'unverified', reason: 'earlier', ticked: true }
+            ])
+          }
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.bodyWrites).toHaveLength(1)
+      expect(observed.world.body).toContain(`- [x] **[live]** \`${VENDOR_LINE}\` — unverified`)
+      expect(graded(observed.world.body, VENDOR_LINE, observed.world.remote)).toBe('pass')
+    })
+
+    test('a brief with no live line reaches the CI read with no body write and no live record', async () => {
+      const observed = await runV2(agent, { stagedBody: LIVE_BODY })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.bodyAtCiRead).toHaveLength(1)
+      expect(observed.world.bodyWriteAttempts).toBe(0)
+      expect(observed.world.body).not.toContain('VINAYA:LIVE')
+    })
+  })
+
+  describe(`live record that cannot be written (${agent})`, () => {
+    test('one failed write is tried exactly once more, and the run goes on', async () => {
+      const observed = await liveRun(agent, { bodyWriteFails: (attempt) => attempt === 1 })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.bodyWriteAttempts).toBe(2)
+      expect(graded(observed.world.body, LIVE_LINE, observed.world.remote)).toBe('pass')
+    })
+
+    test('two failed writes pause as infrastructure before any CI read, naming the pull request and head', async () => {
+      const observed = await liveRun(agent, { bodyWriteFails: () => true })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(observed.world.bodyWriteAttempts).toBe(2)
+      expect(observed.world.ciReads).toBe(0)
+      expect(observed.world.evidenceWrites).toEqual([])
+      const refused = observed.steps.find((step) => step.node === 'read-ci-once')?.stdout
+      expect(refused).toContain(`pull request #${PR}`)
+      expect(refused).toContain(observed.world.remote)
+      expect(observed.rawEvents.filter((event) => event.event === 'paused')).toMatchObject([
+        { reason_code: 'infrastructure', cause: 'evidence-not-written' }
+      ])
+    })
+
+    test('the resume writes the record, and the line ran once in all', async () => {
+      let healed = false
+      const observed = await liveRun(agent, {
+        bodyWriteFails: () => !healed,
+        continueAfterPause: {
+          beforeResume: () => {
+            healed = true
+          }
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.driverLegs).toBe(2)
+      expect(observed.world.liveRuns).toEqual([LIVE_LINE])
+      expect(graded(observed.world.bodyAtCiRead[0] as string, LIVE_LINE, observed.world.remote)).toBe('pass')
+    })
+  })
+}

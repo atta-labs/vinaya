@@ -22,7 +22,7 @@ import {
 } from '../tools/task-contract/issue-validation'
 import { isProtectedAdminPath } from '../tools/task-contract/protected-paths'
 import { normalizeTouchedPath } from '@attalabs/harness/tools/host/touched-path'
-import { readLiveRecord, withLiveRecord } from '../tools/task-contract/live-record'
+import { type LiveRecordEntry, readLiveRecord, withLiveRecord } from '../tools/task-contract/live-record'
 import type { ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import type { PostedVerdictBodies } from '../tools/review-gate'
 import type { RoleBinaryConfig, StepNodeResult } from '@attalabs/vinaya-engine'
@@ -3812,7 +3812,8 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
           `the live check could not read the frozen brief's [live] lines at ${head}: ${error instanceof Error ? error.message : String(error)}`
         )
       }
-      const failures = commands.length === 0 ? [] : await runLiveGate(task, head, commands)
+      const { failures, entries } =
+        commands.length === 0 ? { failures: [], entries: [] } : await runLiveGate(task, head, commands)
       if (failures.length === 0) {
         // The approval stands: the journal's close waits for the publish step, everything else is logged now.
         const routed = routeCompletionEvents(assessment.events, 'publish')
@@ -3820,6 +3821,8 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
           JSON.stringify({
             outcome: 'publish',
             head,
+            // The outcomes at `head`, kept with the step: a pull request opened afterwards is recorded from them.
+            live: entries,
             events: routed.toLogNow,
             deferred: routed.toDeferUntilPublish
           })
@@ -3962,10 +3965,15 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
 
 /**
  * Runs every `[live]` line the host can run on the approved `head`, in a fresh checkout of it, and writes
- * the outcomes to the pull request's live record. Returns the lines that failed. A line already recorded
- * passed at this head does not run again; a record that cannot be written is left for the next run.
+ * the outcomes to the live record of an open pull request. Returns the lines that failed and every line's
+ * outcome. A line already recorded passed at this head does not run again and returns no outcome. A record
+ * that cannot be written here is left: the outcomes stay with the step's result.
  */
-async function runLiveGate(task: TaskInput, head: string, commands: readonly string[]): Promise<LiveFailure[]> {
+async function runLiveGate(
+  task: TaskInput,
+  head: string,
+  commands: readonly string[]
+): Promise<{ failures: LiveFailure[]; entries: LiveRecordEntry[] }> {
   const bound = task.bound
   const pr = (bound?.findOpenPrForBranch ?? findOpenPrForBranch)(task.branch)
   const readBody = bound?.fetchPrBody ?? fetchPrBody
@@ -3976,7 +3984,7 @@ async function runLiveGate(task: TaskInput, head: string, commands: readonly str
     body = null
   }
   const previous = body === null ? [] : readLiveRecord(body)
-  if (livePassedAtHead(commands, head, previous)) return []
+  if (livePassedAtHead(commands, head, previous)) return { failures: [], entries: [] }
   const signedIn = bound?.liveVendorSignedIn ?? ((vendor) => vendorSignedIn(vendor))
   // A checkout is prepared only when some line can run here.
   const anyRunnable = commands.some((command) => liveVendorsNamed(command).every(signedIn))
@@ -4002,15 +4010,40 @@ async function runLiveGate(task: TaskInput, head: string, commands: readonly str
   }
   if (pr !== null) {
     try {
-      const current = readBody(pr.number)
-      const next = withLiveRecord(current, result.entries)
-      if (next !== current)
-        await (bound?.updatePrBody ?? defaultUpdatePrBody)({ prNumber: pr.number, body: next, repo: null })
+      await writeLiveRecord(task, pr.number, result.entries)
     } catch {
-      // The record is the driver's alone and the next run writes it.
+      // The record is the driver's alone; a later write makes it from the step's own result.
     }
   }
-  return result.failures
+  return { failures: result.failures, entries: result.entries }
+}
+
+/**
+ * Writes `entries` into the live record of pull request `prNumber`, from the body read now, changing only the
+ * record's region. An unverified line keeps the tick the body holds for the same command at the same head.
+ * Writes nothing for no entries, or when the body already holds the same record; throws when it cannot write.
+ */
+export async function writeLiveRecord(
+  task: TaskInput,
+  prNumber: number,
+  entries: readonly LiveRecordEntry[]
+): Promise<void> {
+  if (entries.length === 0) return
+  const current = (task.bound?.fetchPrBody ?? fetchPrBody)(prNumber)
+  const recorded = readLiveRecord(current)
+  const next = withLiveRecord(
+    current,
+    entries.map((entry) => {
+      if (entry.outcome !== 'unverified') return entry
+      const held = recorded.find(
+        (line) => line.command === entry.command && line.head === entry.head && line.outcome === 'unverified'
+      )
+      return held === undefined ? entry : { ...entry, ticked: held.ticked }
+    })
+  )
+  // The forge may answer with CRLF line endings; an edit that changes only those would rerun the body checks.
+  if (next.replace(/\r\n/g, '\n') === current.replace(/\r\n/g, '\n')) return
+  await (task.bound?.updatePrBody ?? defaultUpdatePrBody)({ prNumber, body: next, repo: null })
 }
 
 /**

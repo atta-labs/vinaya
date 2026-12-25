@@ -134,11 +134,7 @@ import {
   type ClaudeSandboxSettings
 } from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
 import { resolveCodexConfinement } from '@harness/kernel/adapters/agents/codex/sandbox.js'
-import {
-  agentConfigProtectedSubpaths,
-  type OpenedAgentConfigEntry,
-  resolveOpenedAgentConfigPaths
-} from '@harness/kernel/adapters/agents/own-config-paths.js'
+import { agentConfigProtectedSubpaths } from '@harness/kernel/adapters/agents/own-config-paths.js'
 import { probeAgentSandbox, type SandboxProbePlan } from '@harness/kernel/adapters/agents/sandbox-probe.js'
 import { controllerStoreReachableBy } from '@harness/kernel/isolation/worker-boundary.js'
 import { CLAUDE_KEYCHAIN_SERVICE, containerClaudeLogin } from '@harness/kernel/adapters/agents/claude-code/auth.js'
@@ -465,21 +461,6 @@ export type DispatchOpts = {
     policyDigest?: string | null
     pauseBoundRuling?: { rulingId: string; pauseId: string; contentDigest: string } | null
   }
-  /**
-   * The configuration directories the task's own Surface opens for this
-   * agent, relative to the worktree (`surfaceOpenedAgentConfigPaths`,
-   * the driver) — resolved once per round from the same
-   * `resolveTaskSurface` read, and passed only for the `developer` role.
-   * Honoured only for a `developer` dispatch with a `cwd`: the driver
-   * resolves them against that worktree (`resolveOpenedAgentConfigPaths`),
-   * creating a missing `/**` directory, and grants the result to Claude as
-   * the write-access scope's `openedSubpaths` and to Codex as extra
-   * writable roots. Omitted or empty (every other caller, and a task whose
-   * Surface names none) keeps every configuration path denied. Never
-   * resolved inside this module itself: Surface is an Issue-level fact this
-   * generic launcher has no business fetching on its own.
-   */
-  agentConfigOpened?: readonly OpenedAgentConfigEntry[]
   /**
    * O2: the driver-run dev-tools MCP server's bridge invocation for THIS
    * dispatch — the bridge program run with `--socket <path>`, which the agent's own MCP client
@@ -1930,7 +1911,6 @@ export type WriteAccessScope =
       allowedDir: string
       extraFiles: string[]
       protectedSubpaths: string[]
-      openedSubpaths: string[]
     }
   | { kind: 'exact-files'; paths: string[] }
 
@@ -1983,21 +1963,12 @@ export type WriteAccessScope =
  * DENIED for Write/Edit even though they sit inside the developer's own
  * otherwise-granted worktree. Empty (every pre-O3 caller) grants
  * `allowedDir` fully, unmodified.
- *
- * `openedSubpaths`: absolute, real directories inside `protectedSubpaths`
- * that the task's own Surface opened (`resolveOpenedAgentConfigPaths`,
- * `worker-boundary.ts`, already resolved and symlink-checked by the
- * caller). The write hook allows a protected path that lies inside one of
- * them; every other protected path stays denied. The caller resolves the
- * Surface; this function stays a generic scope builder with no opinion of
- * its own about which paths are agent configuration.
  */
 export function buildWriteAccessScope(
   role: Role,
   allowedDir: string,
   developerFiles: readonly string[] = [],
-  protectedSubpaths: readonly string[] = [],
-  openedSubpaths: readonly string[] = []
+  protectedSubpaths: readonly string[] = []
 ): WriteAccessScope | null {
   const real = (p: string): string => {
     try {
@@ -2023,8 +1994,7 @@ export function buildWriteAccessScope(
       kind: 'directory',
       allowedDir: real(allowedDir),
       extraFiles: developerFiles.map(realFile),
-      protectedSubpaths: protectedSubpaths.map(realExistingOrParent),
-      openedSubpaths: openedSubpaths.map(real)
+      protectedSubpaths: protectedSubpaths.map(realExistingOrParent)
     }
   }
   if (role === 'code-reviewer' || role === 'security') return { kind: 'exact-files', paths: [] }
@@ -2044,9 +2014,8 @@ export const WRITE_OUTSIDE_HANDOFF_FILES_DENY_REASON =
 /**
  * O3: the `directory` scope's own deny reason for
  * a path inside the worktree that is ALSO inside `scope.protectedSubpaths`
- * — the agent's own configuration paths, kept denied unless the task's
- * Surface names them as this task's own work (`buildWriteAccessScope`'s own
- * doc comment).
+ * — the agent's own configuration paths, kept denied (`buildWriteAccessScope`'s
+ * own doc comment).
  */
 export const WRITE_PROTECTED_AGENT_CONFIG_DENY_REASON =
   "Dispatched sessions cannot write or edit this agent's own configuration path — this task's Surface does not name it, so it stays protected even though it sits inside the developer's own worktree."
@@ -2093,15 +2062,8 @@ export const WRITE_PROTECTED_AGENT_CONFIG_DENY_REASON =
  * `scope.protectedSubpaths` (the agent's own configuration paths) denies
  * with its own reason (`WRITE_PROTECTED_AGENT_CONFIG_DENY_REASON`), checked
  * BEFORE the general in-worktree allow — so a `.claude/**`/`.mcp.json` path
- * this task's Surface does not name stays denied even though the rest of
- * the worktree is granted. Never affects `extraFiles` — those files are named
+ * stays denied even though the rest of the worktree is granted. Never affects `extraFiles` — those files are named
  * by the driver, never by this protection.
- *
- * **`directory` scope's own `openedSubpaths`.** Checked inside the protected
- * match, by membership: a protected path that also lies inside one of
- * `scope.openedSubpaths` (a configuration directory the task's Surface
- * opened) is not a protected match, so the in-worktree allow applies to it.
- * A path outside every opened directory keeps its protected deny.
  */
 export function writeAccessHookScript(dir: string): string {
   return [
@@ -2132,8 +2094,7 @@ export function writeAccessHookScript(dir: string): string {
     '      const inDir = underPath(real, scope.allowedDir);',
     '      const isExtraFile = Array.isArray(scope.extraFiles) && scope.extraFiles.includes(real);',
     '      protectedMatch =',
-    '        Array.isArray(scope.protectedSubpaths) && scope.protectedSubpaths.some((p) => underPath(real, p)) &&',
-    '        !(Array.isArray(scope.openedSubpaths) && scope.openedSubpaths.some((p) => underPath(real, p)));',
+    '        Array.isArray(scope.protectedSubpaths) && scope.protectedSubpaths.some((p) => underPath(real, p));',
     '      allowed = (inDir && !protectedMatch) || isExtraFile;',
     "    } else if (scope.kind === 'exact-files' && Array.isArray(scope.paths)) {",
     '      allowed = scope.paths.includes(real);',
@@ -2248,12 +2209,7 @@ export function writeDispatchSettings(
    * grants the worktree fully, unmodified — see `buildWriteAccessScope`'s
    * own doc comment.
    */
-  agentConfigProtectedSubpaths: readonly string[] = [],
-  /**
-   * ABSOLUTE configuration directories the task's own Surface opened
-   * (`resolveOpenedAgentConfigPaths`), allowed inside the protected ones.
-   */
-  agentConfigOpenedSubpaths: readonly string[] = []
+  agentConfigProtectedSubpaths: readonly string[] = []
 ): string | null {
   try {
     const dir = join(runPath(runtimeDirForThisRepo(), scope, { area: 'hooks' }), role)
@@ -2265,8 +2221,7 @@ export function writeDispatchSettings(
       allowedDir,
       developerFiles,
       confinement,
-      agentConfigProtectedSubpaths,
-      agentConfigOpenedSubpaths
+      agentConfigProtectedSubpaths
     )
   } catch {
     return null
@@ -2287,8 +2242,7 @@ export function writeDispatchSettingsAt(
   allowedDir = '.',
   developerFiles: readonly string[] = [],
   confinement: ClaudeSandboxSettings | null = null,
-  agentConfigProtectedSubpaths: readonly string[] = [],
-  agentConfigOpenedSubpaths: readonly string[] = []
+  agentConfigProtectedSubpaths: readonly string[] = []
 ): string | null {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -2303,13 +2257,7 @@ export function writeDispatchSettingsAt(
       const sourcesPath = join(dir, `documentation-sources-${runId}.json`)
       writeFileSync(sourcesPath, JSON.stringify(documentation), { mode: 0o600 })
     }
-    const writeAccessScope = buildWriteAccessScope(
-      role,
-      allowedDir,
-      developerFiles,
-      agentConfigProtectedSubpaths,
-      agentConfigOpenedSubpaths
-    )
+    const writeAccessScope = buildWriteAccessScope(role, allowedDir, developerFiles, agentConfigProtectedSubpaths)
     const writeAccessScriptPath = join(dir, 'write-access.mjs')
     const preToolUseHooks = [
       {
@@ -4763,16 +4711,6 @@ export async function dispatchRole(
   // own metadata, now closed for bun's cache too, only when this dispatch
   // actually enforces Codex's own sandbox.
   const codexBunCacheDir = codexRequireIsolation ? resolveBunInstallCacheDir() : null
-  // The configuration directories this task's Surface opened, resolved
-  // against the worktree once, here in the driver, before either agent is
-  // launched: symlink-checked, a missing `/**` directory created. The same
-  // list reaches both agents — Codex as extra writable roots below, Claude as
-  // its write-access scope's `openedSubpaths` — so one Surface gives one
-  // answer whichever agent runs.
-  const agentConfigOpenedPaths =
-    role === 'developer' && opts.cwd !== undefined
-      ? resolveOpenedAgentConfigPaths(opts.cwd, opts.agentConfigOpened ?? [])
-      : []
   // A dispatch resumes a vendor session exactly when it builds the vendor's resume arguments.
   const dispatchLaunch = { agent, resumed: Boolean(opts.resumeId) }
   const vendorArgs = opts.resumeId
@@ -4787,8 +4725,7 @@ export async function dispatchRole(
             ...(codexScratchDir !== null ? [codexScratchDir] : []),
             ...(codexGitCommonDir !== null ? [codexGitCommonDir] : []),
             ...(codexGitDir !== null ? [codexGitDir] : []),
-            ...(codexBunCacheDir !== null ? [codexBunCacheDir] : []),
-            ...agentConfigOpenedPaths
+            ...(codexBunCacheDir !== null ? [codexBunCacheDir] : [])
           ],
           opts.resumeId !== undefined,
           opts.developerFiles ?? []
@@ -4917,8 +4854,7 @@ export async function dispatchRole(
           permissionAllowedDir,
           opts.developerFiles ?? [],
           claudeConfinement?.confined === true ? claudeConfinement.settings : null,
-          agentConfigProtectedSubpaths(permissionAllowedDir, agent),
-          agentConfigOpenedPaths
+          agentConfigProtectedSubpaths(permissionAllowedDir, agent)
         )
       : null
   const codexHooksPath =

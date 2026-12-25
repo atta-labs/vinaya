@@ -76,6 +76,12 @@ interface Launch {
 export const ALL_TESTS = ['/repo/a.test.ts', '/repo/b.test.ts', '/repo/c.test.ts']
 
 export interface Scenario {
+  /** The `[live]` Test Plan lines of the frozen brief; default none. */
+  live?: readonly string[]
+  /** Whether the host holds the agent sign-ins a `[live]` line may name; default it does. */
+  signedIn?: boolean
+  /** Whether this pull request body write (1-based attempt) fails; default none does. */
+  bodyWriteFails?: (attempt: number) => boolean
   evidenceResult?: (attempt: number) => Awaited<ReturnType<NonNullable<V2Functions['writeEvidence']>>>
   /** Wall clock used by the version 2 actions. */
   now?: () => number
@@ -191,6 +197,15 @@ export interface Scenario {
 export interface World {
   /** The pull request the Developer staged, or null. */
   staged: StagedPullRequest | null
+  /** The pull request's body: the staged one as opened, then each write. */
+  body: string
+  /** The `[live]` lines the loop ran, in turn. */
+  liveRuns: string[]
+  /** Each body the loop wrote to the pull request, and how many writes it tried. */
+  bodyWrites: string[]
+  bodyWriteAttempts: number
+  /** The pull request body as it stood at each ordinary CI read. */
+  bodyAtCiRead: string[]
   /** What each ready push selected, in turn. */
   readyRuns: string[][]
   /** The head each ready push was made for, in turn. */
@@ -465,6 +480,11 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     objectives: [{ id: 'O1', text: 'Do the thing.' }],
     prOpen: false,
     staged: null,
+    body: `Closes #${TASK}`,
+    liveRuns: [],
+    bodyWrites: [],
+    bodyWriteAttempts: 0,
+    bodyAtCiRead: [],
     readyRuns: [],
     readyHeads: [],
     roundTestRuns: [],
@@ -609,7 +629,10 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     `const all = await Bun.file(${JSON.stringify(gates)}).json(); const [next] = all; if (all.length > 1) await Bun.write(${JSON.stringify(gates)}, JSON.stringify(all.slice(1))); await Bun.write(${JSON.stringify(join(root, 'gate-runs'))}, String(Number(await Bun.file(${JSON.stringify(join(root, 'gate-runs'))}).text().catch(() => '0')) + 1)); console.log(next.output); process.exit(next.code)\n`
   )
   const policy: ReviewPolicy = { ...DEFAULT_REVIEW_POLICY, ...scenario.policy }
-  const brief = `# Frozen brief\n\n## Objectives\n\nO1. Do the thing.\n\n**Revision:** ${world.remote}\n`
+  const testPlan = scenario.live
+    ? `\n## 9. Test Plan\n\n\`\`\`\nbun test a.test.ts → 0 fail\n\`\`\`\n\n${scenario.live.map((line) => `- **[live]** ${line}`).join('\n')}\n`
+    : ''
+  const brief = `# Frozen brief\n\n## Objectives\n\nO1. Do the thing.\n\n**Revision:** ${world.remote}\n${testPlan}`
   const published: Array<Record<string, unknown>> = []
   const markers: string[] = []
   const forge: EngineForge = testForge({
@@ -631,6 +654,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       const all = scenario.ci ?? ['green']
       const conclusion = all[Math.min(world.ciReads, all.length - 1)] ?? 'green'
       world.ciReads += 1
+      world.bodyAtCiRead.push(world.body)
       return conclusion
     },
     ...QUIET_FORGE_GATES,
@@ -690,6 +714,20 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       probeAgentSandbox: async () => ({ ok: true }),
       // The security-scan command is the default branch's trust-anchor config: none is declared here, so no read of the real GitHub.
       resolveSecurityScanCommand: () => null,
+      // The pull request body the loop reads and writes, and the live check's host.
+      fetchPrBody: () => world.body,
+      updatePrBody: async (input) => {
+        world.bodyWriteAttempts += 1
+        if (scenario.bodyWriteFails?.(world.bodyWriteAttempts)) throw new Error('the forge refused the body write')
+        world.body = input.body
+        world.bodyWrites.push(input.body)
+      },
+      liveVendorSignedIn: () => scenario.signedIn ?? true,
+      runLiveCommand: async (command) => {
+        world.liveRuns.push(command)
+        return { exitCode: 0, timedOut: false, output: '3 pass\n0 fail\n' }
+      },
+      prepareLiveCheckout: async () => ({ cwd: worktree, dispose: () => {} }),
       // Posts a carried verdict once per head and seat, then reads it back through the gate's own extractor.
       publishCarriedVerdicts: (_runtime, input) => {
         for (const { seat, body } of input.verdicts) {
@@ -866,6 +904,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       },
       openPullRequest: (staged) => {
         world.openedBodies.push(staged.body)
+        world.body = staged.body
         world.prOpen = true
         world.prsOpened += 1
         return { ok: true, pr: PR }
