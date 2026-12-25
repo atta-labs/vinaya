@@ -1464,6 +1464,64 @@ describe('vibe ship again on a branch whose pull request is open', () => {
     expect((await runVibeShip({ agent: 'claude' }, w.deps)).kind).toBe('updated')
   })
 
+  it('asks no update for a protected path without a file ending that the first ship approved', async () => {
+    const w = world()
+    commitOnBranch(w, '.github/CODEOWNERS', '* @someone\n')
+    await shipFirst(w, 'claude')
+    const head = commitOnBranch(w, '.github/CODEOWNERS', '* @someone-else\n')
+    const result = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(result.kind, result.message).toBe('updated')
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(head)
+  })
+
+  it('asks once for a protected path without a file ending that an update approved', async () => {
+    const w = world()
+    await shipFirst(w, 'claude')
+    commitOnBranch(w, '.vinaya/doc-owners', 'src/** docs/guide.md\n')
+    const stopped = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(stopped.kind, stopped.message).toBe('stopped')
+    const fingerprint = /Fingerprint: (\S+)/.exec(stopped.message)?.[1] as string
+    expect((await runVibeShip({ approve: fingerprint }, w.deps)).kind).toBe('updated')
+    const head = commitOnBranch(w, 'src/more.ts', 'export const more = 1\n')
+    const next = await runVibeShip({ agent: 'claude' }, w.deps)
+    expect(next.kind, next.message).toBe('updated')
+    expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(head)
+  })
+
+  const owners = '.github/CODEOWNERS'
+  const unlisted: [string, (body: string) => string][] = [
+    ['the Issue does not list', (body) => body.replace('Pinned files:', `Pinned files: \`${owners}.md\`,`)],
+    [
+      'the Issue names only in its account',
+      (body) =>
+        body.replace(
+          '**Boundary** — ',
+          `**Boundary** — Reads from \`Pinned files:\` to \`Out:\`, as in Pinned files: \`${owners}\`. `
+        )
+    ],
+    ['the Issue names only after `Out:`', (body) => body.replace(/(\*\*Boundary\*\*.*)/, `$1 Out: \`${owners}\`.`)]
+  ]
+  for (const [name, edit] of unlisted) {
+    it(`stops on a protected path without a file ending that ${name}, writing nothing`, async () => {
+      const w = world()
+      await shipFirst(w, 'claude')
+      const issue = w.issues.get(ISSUE) as { title: string; body: string }
+      const body = edit(issue.body)
+      expect(body).not.toBe(issue.body)
+      w.issues.set(ISSUE, { ...issue, body })
+      const before = git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)
+      commitOnBranch(w, owners, '* @someone\n')
+      const calls = w.calls.length
+      const result = await runVibeShip({ agent: 'claude' }, w.deps)
+      expect(result.kind, result.message).toBe('stopped')
+      expect(result.message).toContain(`- ${owners}\n`)
+      expect(result.message).toMatch(/Fingerprint: \S+/)
+      expect(w.calls.slice(calls)).toEqual([])
+      expect(w.issues.get(ISSUE)?.body).toBe(body)
+      expect(git(w.remote, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).toBe(before)
+    })
+  }
+
   it('a ship again fingerprint is invalid once the branch changes', async () => {
     const w = world()
     await shipFirst(w, 'claude')
