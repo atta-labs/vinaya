@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateClaudeSettings } from './claude-code/settings'
@@ -424,9 +425,16 @@ const LAUNCHED_SHAPES: readonly RoleContract[] = [
   { ...READER, role: 'plan-reviewer', capabilities: { ...READER.capabilities, network: [] }, mcp_tools: {} }
 ]
 
+const STORED_NORMAL_LAUNCHES: string[][] = [
+  ['developer', '6e7be0d4031716e2', '47e785a44d04ecd8'],
+  ['code-reviewer', '310756b5e32da760', 'ae191842d9cdb7f8'],
+  ['security-reviewer', '310756b5e32da760', 'ae191842d9cdb7f8'],
+  ['plan-reviewer', '68de70d114d1b440', '1bd7e6b01b5f7a13']
+]
+
 /** A trial on a throwaway tree: `base` stands for the folders that hold people's files. */
 function trialTree() {
-  const base = realpathSync(mkdtempSync(join(tmpdir(), 'trial-')))
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'trials-')))
   const at = (...parts: string[]) => join(base, ...parts)
   const variables = {
     WORKTREE: at('worktree'),
@@ -469,25 +477,41 @@ const settingsOf = (config: GeneratedAgentConfig) => JSON.parse(generatedFile(co
 
 describe('an evaluation trial', () => {
   test('a normal launch is unchanged by the trial option', () => {
-    const { paths } = trialTree()
-    for (const contract of LAUNCHED_SHAPES)
-      for (const generate of [generateClaudeSettings, generateCodexConfig]) {
-        const grants = resolveRoleGrants(contract)
-        expect(generate(grants, { ...paths, trial: undefined })).toEqual(generate(grants, paths))
+    // Every byte of each launch: arguments, environment and each generated file, on fixed paths and a fixed home.
+    const digest = (config: GeneratedAgentConfig) =>
+      createHash('sha256').update(JSON.stringify(config)).digest('hex').slice(0, 16)
+    const fixed = {
+      generatedDir: '/generated',
+      outputSchemaPath: '/output.schema.json',
+      outputSchema: {},
+      variables: {
+        WORKTREE: '/repo/worktree',
+        SCRATCH: '/run/scratch',
+        BUN_INSTALL_CACHE: '/cache',
+        GIT_COMMON_DIR: '/repo/.git'
       }
-    for (const contract of LAUNCHED_SHAPES) {
-      const config = generateClaudeSettings(resolveRoleGrants(contract), paths)
-      const settings = settingsOf(config)
-      expect(settings.sandbox).not.toHaveProperty('failIfUnavailable')
-      expect(settings.sandbox.filesystem).not.toHaveProperty('allowRead')
-      expect(settings.sandbox.network.allowedDomains).toEqual(contract.capabilities.network)
-      expect(settings.hooks.PreToolUse[0].matcher).toBe('Bash|Write|Edit|NotebookEdit|Agent|Task|Workflow')
-      expect(settings.hooks.PreToolUse[0].hooks[0].command).toBe(
-        `node ${JSON.stringify(join(paths.generatedDir, 'hooks', 'pre-tool-use.mjs'))}`
-      )
-      expect(generatedFile(config, 'hooks/pre-tool-use.mjs')).not.toContain('evaluation trial')
-      for (const name of Object.keys(config.env))
-        expect(['ENABLE_CLAUDEAI_MCP_SERVERS', 'npm_config_cache']).toContain(name)
+    }
+    const names = ['HOME', 'SSH_AUTH_SOCK', 'XDG_RUNTIME_DIR'] as const
+    const saved = names.map((name) => process.env[name])
+    process.env.HOME = '/no-such-home'
+    delete process.env.SSH_AUTH_SOCK
+    delete process.env.XDG_RUNTIME_DIR
+    try {
+      const found = LAUNCHED_SHAPES.map((contract) => {
+        const grants = resolveRoleGrants(contract)
+        const claude = generateClaudeSettings(grants, fixed)
+        const codex = generateCodexConfig(grants, fixed)
+        expect(generateClaudeSettings(grants, { ...fixed, trial: undefined })).toEqual(claude)
+        expect(generateCodexConfig(grants, { ...fixed, trial: undefined })).toEqual(codex)
+        return [contract.role, digest(claude), digest(codex)]
+      })
+      // Stored from the generators as they were before the trial option. A meant change of a normal launch updates it.
+      expect(found).toEqual(STORED_NORMAL_LAUNCHES)
+    } finally {
+      names.forEach((name, i) => {
+        if (saved[i] === undefined) delete process.env[name]
+        else process.env[name] = saved[i]
+      })
     }
   })
 
@@ -549,6 +573,8 @@ describe('an evaluation trial', () => {
       ['Read', { file_path: '~/secret.txt' }],
       ['Read', { file_path: ` ${join(outside, 'secret.txt')}` }],
       ['Read', { file_path: join(source, 'a.ts') }],
+      ['Read', { file_path: `/.nofollow${join(outside, 'secret.txt')}` }],
+      ['Read', { file_path: `/${'./'.repeat(100_000)}${outside}/secret.txt` }],
       ['Grep', { pattern: 'x', path: outside }],
       ['Grep', { pattern: 'x', path: 'link' }],
       ['Grep', { pattern: 'x', path: '/' }],
@@ -566,6 +592,12 @@ describe('an evaluation trial', () => {
     ]
     for (const [tool, input] of attempts)
       expect(refused(developer(tool, input)), `${tool} ${JSON.stringify(input)}`).toBe(true)
+    // Another spelling of a refused folder, where the file system opens one.
+    const respelled = outside.replace('trials-', 'trial\u017f-')
+    if (existsSync(respelled)) {
+      expect(refused(developer('Read', { file_path: join(respelled, 'secret.txt') }))).toBe(true)
+      expect(refused(developer('Grep', { pattern: 'x', path: respelled }))).toBe(true)
+    }
     const allowed: Array<[string, unknown]> = [
       ['Read', { file_path: join(variables.WORKTREE, 'in.txt') }],
       ['Grep', { pattern: 'x' }],

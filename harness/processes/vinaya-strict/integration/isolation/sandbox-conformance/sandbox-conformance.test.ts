@@ -1896,11 +1896,27 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent setting
       const cache = join(homedir(), '.bun', 'install', 'cache')
       const github = 'curl -sS -m 60 -o /dev/null https://github.com'
       expect(existsSync(cache)).toBe(true)
+      // The clone gets what a task worktree has: its dependencies and the repository's own tracked hooks.
+      for (const command of [
+        `${JSON.stringify(process.execPath)} install --frozen-lockfile --silent`,
+        'git config core.hooksPath .vinaya/hooks',
+        // As a task worktree stands: on a task branch, with the default branch known.
+        'git update-ref refs/remotes/origin/main HEAD',
+        'git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main',
+        'git checkout -q -B task/trial-probe/1'
+      ]) {
+        const result = await trial.runOutside(command, {})
+        expect(result.exitCode, `the clone could not be prepared: ${command}\n${result.output}`).toBe(0)
+      }
       // Allowed first: a sandbox that failed to start would make every refusal below pass for nothing.
       for (const command of [
         'git status --porcelain',
         'echo probe > trial-probe.txt',
-        'git add trial-probe.txt && git commit -q -m probe',
+        // A staged source file makes the pre-commit hook lint it, type-check its package and run the checks.
+        'echo "// trial probe" >> harness/kernel/adapters/agents/launch-env.ts',
+        'git add trial-probe.txt harness/kernel/adapters/agents/launch-env.ts',
+        'git commit -q -m "Chore(probe): Commit through the repository hooks"',
+        'bun test ./harness/kernel/isolation/worker-boundary-policy.test.ts',
         'gh issue view 1 --json body --jq .body'
       ]) {
         const result = await trial.run(command, {})

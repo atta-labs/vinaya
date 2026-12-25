@@ -653,6 +653,15 @@ export function openTrialSandboxSession(options: { platform: string; trial: bool
     })
   )
   const plan = sandboxProbePlanFor('claude-code', launchers.developer!, roleDir, worktreeDir, stripVinayaEnv())
+  // Claude sources `CLAUDE_ENV_FILE` before each shell command; the raw runtime does not.
+  const asAgentShell = (command: string): string => {
+    const { BUN_INSTALL_CACHE_DIR: cache, CLAUDE_ENV_FILE: envFile } = plan.env
+    return [
+      ...(cache === undefined ? [] : [`export BUN_INSTALL_CACHE_DIR=${JSON.stringify(cache)}`]),
+      ...(envFile === undefined ? [] : [`. ${JSON.stringify(envFile)}`]),
+      command
+    ].join('\n')
+  }
   return {
     agent: 'claude',
     worktreeDir,
@@ -661,9 +670,10 @@ export function openTrialSandboxSession(options: { platform: string; trial: bool
     runOutside: (command, env) => runOutsideSandbox(worktreeDir, command, env),
     run: (command, env) =>
       runIn(
-        [process.execPath, 'x', SANDBOX_RUNTIME_PACKAGE, '--settings', settingsPath, '-c', command],
+        [process.execPath, 'x', SANDBOX_RUNTIME_PACKAGE, '--settings', settingsPath, '-c', asAgentShell(command)],
         worktreeDir,
-        // The runtime is fetched by this same process tree, from the host's own package cache and never the trial's.
+        // The runtime is fetched by this same process tree, from the host's own package cache; `asAgentShell`
+        // gives the command inside its own again.
         { TMPDIR: scratch, ...plan.env, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR, ...env },
         `${options.trial ? 'trial' : 'normal'}: ${command}`
       ),

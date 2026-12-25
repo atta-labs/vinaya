@@ -91,6 +91,27 @@ export function startTrial(input: { agent: string; platform: string; path: strin
   }
 }
 
+/**
+ * A run stays what it started as. A trial continued without the setting would launch its agents open, so it is
+ * refused, and so is a normal run continued as a trial. `started` says the run has already begun; `marker` is the
+ * file that records a trial.
+ */
+export function bindTrialToRun(input: { marker: string; asked: boolean; started: boolean }): void {
+  const recorded = existsSync(input.marker)
+  if (recorded && !input.asked)
+    throw new Error(
+      `this run started as an evaluation trial: set ${TRIAL_SETTING_ENV}=${TRIAL_SETTING_VALUE} to continue it; no agent is started`
+    )
+  if (!recorded && input.asked) {
+    if (input.started)
+      throw new Error(
+        'this run started as a normal run and cannot continue as an evaluation trial; no agent is started'
+      )
+    mkdirSync(dirname(input.marker), { recursive: true })
+    writeFileSync(input.marker, TRIAL_SETTING_VALUE + '\n')
+  }
+}
+
 /** The task Issue as `gh issue view --json` answers it, frozen when the trial starts. */
 export interface TrialIssue {
   number: number
@@ -333,7 +354,10 @@ export function trialRole(
       TURBO_TELEMETRY_DISABLED: '1',
       XDG_CONFIG_HOME: join(folder, 'xdg'),
       GIT_CONFIG_GLOBAL: join(folder, 'git', 'config'),
-      BUN_INSTALL_CACHE_DIR: join(scratch, 'bun-cache')
+      BUN_INSTALL_CACHE_DIR: join(scratch, 'bun-cache'),
+      // Claude reads its memory files itself, past every tool check: none of them load in a trial.
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1'
     },
     hook: {
       tools,
@@ -351,14 +375,18 @@ export function trialRole(
  * own rules, so it can refuse more and never allow more.
  */
 export const TRIAL_HOOK_SCRIPT = String.raw`
-import { lstatSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
 
 const trial = policy.trial
-if (!trial.tools.includes(tool)) deny(tool + ' is not a tool of an evaluation trial')
+// A refusal quotes little of what the agent sent: a long one could be cut off and read as no refusal.
+const quoted = (value) => String(value).slice(0, 200)
+if (!trial.tools.includes(tool)) deny(quoted(tool) + ' is not a tool of an evaluation trial')
 
 // The real path behind a name, links followed; null when it cannot be told.
 const real = (raw, base) => {
   if (typeof raw !== 'string' || raw === '' || raw !== raw.trim() || raw.includes('\0')) return null
+  // A longer name is no real one, and judging it could outlast the hook's time limit.
+  if (raw.length > 4096) return null
   if (raw.startsWith('~') || raw.split('/').includes('..')) return null
   let cursor = resolve(base, raw)
   const tail = []
@@ -390,17 +418,40 @@ const reviewCopy = () => {
 const own = reviewCopy()
 const readable = own === null ? trial.readable : [...trial.readable, own]
 
-// Allowed: on the list, or neither inside a refused folder nor holding one. The refused folders are matched
-// without regard to case, as the file system finds them; the list is matched exactly.
+// Which file a name leads to: the file system opens one file under many spellings, so names are never compared.
+const identity = (path) => {
+  try {
+    const found = statSync(path, { bigint: true })
+    return found.dev + ':' + found.ino
+  } catch (error) {
+    // Anything else is a failed check: it ends the hook, which refuses the call.
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+    throw error
+  }
+}
+// A path and every folder above it.
+const chain = (path) => {
+  const found = [path]
+  while (dirname(found[found.length - 1]) !== found[found.length - 1]) found.push(dirname(found[found.length - 1]))
+  return found
+}
+// Allowed: on the list, or neither inside a refused folder nor holding one.
 const mayRead = (path) => {
   if (path === null) return false
-  if (readable.some((root) => under(path, root))) return true
-  const lower = path.toLowerCase()
-  return !trial.deniedRoots.some((root) => under(lower, root.toLowerCase()) || under(root.toLowerCase(), lower))
+  const mine = chain(path).map(identity)
+  const listed = readable.map(identity)
+  if (mine.some((id) => id !== null && listed.includes(id))) return true
+  // A dot folder at the root names files by another route.
+  if (path.startsWith('/.')) return false
+  return !trial.deniedRoots.some((root) => {
+    const refused = identity(root)
+    if (refused !== null && mine.includes(refused)) return true
+    return mine[0] !== null && chain(root).map(identity).includes(mine[0])
+  })
 }
 const check = (raw, base) => {
   const path = real(raw, base)
-  if (!mayRead(path)) deny(tool + ' may not read ' + String(raw) + ' in an evaluation trial')
+  if (!mayRead(path)) deny(tool + ' may not read ' + quoted(raw) + ' in an evaluation trial')
   return path
 }
 
@@ -423,7 +474,9 @@ if (tool === 'Grep' || tool === 'Glob') {
   const base = check(args.path === undefined || args.path === '' ? cwd : args.path, cwd)
   if (tool === 'Glob') {
     const pattern = args.pattern
-    if (typeof pattern !== 'string' || pattern.includes('\\')) deny('this Glob pattern cannot be checked')
+    if (typeof pattern !== 'string' || pattern.length > 4096 || pattern.includes('\\')) {
+      deny('this Glob pattern cannot be checked')
+    }
     const patterns = expand(pattern)
     if (patterns === null) deny('this Glob pattern cannot be checked')
     for (const one of patterns) {

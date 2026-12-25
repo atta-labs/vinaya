@@ -168,7 +168,9 @@ import {
   withPolicyCeilings,
   main,
   parseArgs,
+  bindTrialRun,
   prepareTrialLaunch,
+  recordRunFlow,
   trialIssueOf,
   parseResumeArgs,
   recordedCheckpointEffort,
@@ -4431,6 +4433,18 @@ describe('an evaluation trial', () => {
       /no bun program/
     )
     expect(await main(start, { env: { PATH: path }, platform: 'linux' })).toBe(0)
+  })
+
+  test('a run stays what it started as, whatever the environment of a later start says', () => {
+    const runtimeDir = realpathSync(fixtureDir('trial-bound-'))
+    bindTrialRun(runtimeDir, 7, true)
+    recordRunFlow(runtimeDir, 7, 'v2')
+    bindTrialRun(runtimeDir, 7, true)
+    expect(() => bindTrialRun(runtimeDir, 7, false)).toThrow(/started as an evaluation trial/)
+    bindTrialRun(runtimeDir, 8, false)
+    recordRunFlow(runtimeDir, 8, 'v2')
+    bindTrialRun(runtimeDir, 8, false)
+    expect(() => bindTrialRun(runtimeDir, 8, true)).toThrow(/started as a normal run/)
   })
 
   test("the trial's gh answers one Issue alone", () => {

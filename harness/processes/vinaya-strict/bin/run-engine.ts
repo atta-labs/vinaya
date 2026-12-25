@@ -415,6 +415,7 @@ import { parseReviewResult, type ReviewResult } from '../executing/code-reviewer
 import type { ReviewerPromptFacts } from '../loops/dev-review/driver/reviewer-dispatch'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
 import {
+  bindTrialToRun,
   frozenTrialIssue,
   makeTrialFolder,
   readTrialSetting,
@@ -1792,6 +1793,15 @@ export function prepareTrialLaunch(trial: EngineTrial, runtimeDir: string, task:
 }
 
 const trialFolderOf = (runDir: string): string => join(runDir, 'trial')
+
+/** Refuses a start whose trial setting differs from the one the task's run began with, and records a new trial. */
+export function bindTrialRun(runtimeDir: string, task: number, asked: boolean): void {
+  bindTrialToRun({
+    marker: join(runDirectory(runtimeDir, task), 'trial-run'),
+    asked,
+    started: recordedRunFlow(runtimeDir, task) !== undefined
+  })
+}
 
 /** The Issue as the trial froze it at its first start; read from the forge only while no copy exists. */
 export function trialIssueOf(
@@ -6027,6 +6037,7 @@ export async function main(
         exitCode: await (async () => {
           const continued = withLoadedFlow(resolved, processFolder)
           const resumedTrial = trialFor(continued.args.agent)
+          bindTrialRun(runtimeDir, continued.args.task, trialAsked)
           if (continued.loaded.flowKey === 'v2' && process.env[ENGINE_CHILD_ENV] !== '1')
             return superviseLive(continued.args, runtimeDir, {
               rulingsOwed: by === 'principal',
@@ -6066,6 +6077,7 @@ export async function main(
     for (const line of lines) process.stdout.write(`${line}\n`)
     return 0
   }
+  bindTrialRun(runtimeDir, args.task, trialAsked)
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
   if (loaded.flowKey === 'v2' && !isChild)
     return superviseLive(args, runtimeDir, { source: sourceFor(runtimeDir, args.task) })
