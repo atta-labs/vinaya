@@ -272,8 +272,8 @@ export function logsSchema<Events extends z.ZodTypeAny>(events: Events) {
     .refine((v) => v.headers === undefined || v.url !== undefined, {
       message: 'logs: headers requires url'
     })
-    .refine((v) => v.readHeaders === undefined || v.url !== undefined, {
-      message: 'logs: readHeaders requires url'
+    .refine((v) => v.readHeaders === undefined || v.url !== undefined || v.otlp !== undefined, {
+      message: 'logs: readHeaders requires otlp or url'
     })
     .or(z.literal(false))
     .optional()

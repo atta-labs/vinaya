@@ -227,8 +227,11 @@ The package declares eleven public entries: the root entry, the contract entry, 
 - `logs.folder` — the base folder of § 3.
 - `logs.keepDays` — whole days the local copy is kept after each file's last write; at least 1, default 90, any other value refused when the settings load, naming the key. A caller may pass `keepDays` to `connect()`, which replaces the file's value, as a passed destination replaces the file's `logs`.
 - `logs.otlp.url` and `logs.otlp.headers` — the collector, for the caller to give `sendLocalCopy`.
+- `logs.readHeaders` — the headers a reader of the collector sends; accepted when `logs.otlp` or `logs.url` is set, refused otherwise when the settings load.
 - `logs.events` — the declared custom events and their fields.
 - `logs: false`, or `destination: false` — the handle records nothing and keeps every function.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/settings.ts contains:message: 'logs: readHeaders requires otlp or url' -->
 
 A passed destination still replaces a file's `logs: false`, so a caller that passes one reads the off switch itself. The Vinaya harness does: with `logs: false` it opens no handle and passes no destination, also for a process handed its runtime directory and for an unattended process, which is also turned off by the default branch's settings.
 

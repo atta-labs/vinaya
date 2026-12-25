@@ -39,6 +39,24 @@ test('accepts an OTLP address independent of the legacy destination and requires
   expect(issues({ logs: { url: 'https://legacy.example', otlp: { headers: otlp.headers } } })).not.toEqual([])
 })
 
+describe('logs.readHeaders requires an address to read from', () => {
+  const otlp = { url: 'https://collector.example' }
+  const readHeaders = { authorization: 'Bearer ${READ_TOKEN}' }
+  const refusal = ['logs: logs: readHeaders requires otlp or url']
+  const cases: [string, Record<string, unknown>, string[]][] = [
+    ['otlp and readHeaders are accepted', { otlp, readHeaders }, []],
+    ['url and readHeaders are accepted', { url: 'https://legacy.example', readHeaders }, []],
+    ['folder, otlp and readHeaders are accepted', { folder: '/logs', otlp, readHeaders }, []],
+    ['readHeaders alone is refused', { readHeaders }, refusal],
+    ['folder and readHeaders are refused', { folder: '/logs', readHeaders }, refusal]
+  ]
+  for (const [name, logs, expected] of cases) {
+    test(name, () => {
+      expect(issues({ logs })).toEqual(expected)
+    })
+  }
+})
+
 describe('the kernel configuration schema', () => {
   test('declares exactly the kernel keys', () => {
     expect(Object.keys(fragment)).toEqual([...KERNEL_CONFIG_KEYS])

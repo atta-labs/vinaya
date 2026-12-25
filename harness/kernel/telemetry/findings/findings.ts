@@ -529,18 +529,15 @@ function overThreshold(kept: readonly RunSummary[], t: FindingsThresholds): Find
 function severeRuns(kept: readonly RunSummary[]): Finding[] {
   const out: Finding[] = []
   for (const run of kept) {
-    const blocking = run.roundSummaries.reduce((n, r) => {
-      const f = figureValue(r.findings)
-      return n + (f?.blocking ?? 0)
-    }, 0)
-    const security = (figureValue(run.findingCategories) ?? []).filter((c) => c.toLowerCase() === 'security').length
+    // A finding that stays open is counted once in each round, so this is not a number of different findings.
+    const blockingSecurity = run.roundSummaries.reduce(
+      (n, r) => n + (figureValue(r.findings)?.bySeat.security?.blocking ?? 0),
+      0
+    )
     const parts = [
       run.reverts > 0 ? `${run.reverts} revert(s)` : null,
       run.incidents > 0 ? `${run.incidents} incident(s)` : null,
-      // The summary lists categories and blocking counts apart: both are observed in the run, their link is not.
-      security > 0 && blocking > 0
-        ? `${security} security-category finding(s) listed and ${blocking} blocking finding(s) in its rounds`
-        : null
+      blockingSecurity > 0 ? `${blockingSecurity} blocking security finding(s) in its rounds` : null
     ].filter((v): v is string => v !== null)
     if (parts.length === 0) continue
     out.push(
@@ -548,7 +545,7 @@ function severeRuns(kept: readonly RunSummary[]): Finding[] {
         {
           kind: 'severe-run',
           key: `severe-run:${runIdOf(run)}`,
-          count: run.reverts + run.incidents + (security > 0 && blocking > 0 ? security : 0),
+          count: run.reverts + run.incidents + blockingSecurity,
           detail: `run ${runIdOf(run)}: ${parts.join(', ')}`,
           threshold: null
         },
@@ -573,7 +570,7 @@ const KIND_ORDER: readonly FindingKind[] = [
 function byOrder(a: Finding, b: Finding): number {
   const kind = KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
   if (kind !== 0) return kind
-  // A severe run's count mixes units (reverts, incidents, a security condition), so severe runs order by key alone.
+  // A severe run's count mixes units (reverts, incidents, blocking security findings), so severe runs order by key alone.
   if (a.kind !== 'severe-run' && a.count !== b.count) return b.count - a.count
   return a.key < b.key ? -1 : a.key > b.key ? 1 : 0
 }
