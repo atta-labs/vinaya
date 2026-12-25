@@ -128,15 +128,21 @@ export function defaultControlStoreDeps(root: () => string): ControlStoreDeps {
   }
 }
 
-/** Thrown by every write function when the epoch the caller presents is no longer current — the caller lost ownership (or never had it) and must not have its write honored. */
+/**
+ * Thrown by every write function when the epoch the caller presents is no longer current — the caller lost ownership
+ * (or never had it) and must not have its write honored. `currentEpoch` is the number of the newest ownership slot,
+ * whether or not that slot's record can be read (`currentUnreadable`).
+ */
 export class StaleEpochWriteError extends Error {
   constructor(
     readonly task: number,
     readonly attemptedEpoch: number,
-    readonly currentEpoch: number
+    readonly currentEpoch: number,
+    readonly currentUnreadable = false
   ) {
     super(
-      `control-store: refusing a write for task ${task} at epoch ${attemptedEpoch} — the current epoch is ${currentEpoch}`
+      `control-store: refusing a write for task ${task} at epoch ${attemptedEpoch} — the current epoch is ${currentEpoch}` +
+        (currentUnreadable ? ', whose ownership slot cannot be read' : '')
     )
     this.name = 'StaleEpochWriteError'
   }
@@ -1112,15 +1118,21 @@ function claimEpoch(deps: ControlStoreDeps, task: number, epoch: number, ownerId
  * already validly held reports the real winner truthfully rather than
  * retrying past it (see `attemptEpochClaim`'s own doc for how that race
  * resolves); a corrupt, crash-orphaned claim is reclaimed and the same
- * epoch retried, bounded by `MAX_ACQUIRE_ATTEMPTS`. The whole claim runs
+ * epoch retried, bounded by `MAX_ACQUIRE_ATTEMPTS`. The claim never ends
+ * below an unreadable slot: the ownership check counts that slot, so a lower
+ * claim would be refused at its first write. The whole claim runs
  * under the task's lock, so it never lands between another process's
  * ownership check and the write that check guards.
  */
 export function acquireOwnership(deps: ControlStoreDeps, task: number, ownerId: string): AcquireResult {
   return withTaskLock(deps, task, () => {
+    // Kept across attempts: reclaiming the highest unreadable slot removes it from the next read, and the retry
+    // must still claim that number.
+    let highestUnreadable = 0
     for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt++) {
       const current = readCurrentOwnership(deps, task)
-      const nextEpoch = current.epoch + 1
+      highestUnreadable = Math.max(highestUnreadable, ...current.corruptEpochs)
+      const nextEpoch = Math.max(current.epoch + 1, highestUnreadable)
       const claim = claimEpoch(deps, task, nextEpoch, ownerId)
       if (claim.outcome === 'won') return { acquired: true, epoch: nextEpoch, record: claim.record }
       if (claim.outcome === 'lost') {
@@ -1135,8 +1147,10 @@ export function acquireOwnership(deps: ControlStoreDeps, task: number, ownerId: 
 /** The ownership check every fenced write makes first. Its caller holds the task's lock from this check through its write, so no newer claim lands between the two. */
 function assertCurrentEpoch(deps: ControlStoreDeps, task: number, epoch: number): void {
   const current = readCurrentOwnership(deps, task)
-  if (current.record === null || current.epoch !== epoch) {
-    throw new StaleEpochWriteError(task, epoch, current.epoch)
+  // A slot that cannot be read was still claimed: its owner supersedes every lower number.
+  const newest = Math.max(current.epoch, ...current.corruptEpochs)
+  if (current.record === null || current.epoch !== epoch || newest > epoch) {
+    throw new StaleEpochWriteError(task, epoch, newest, current.corruptEpochs.includes(newest))
   }
 }
 
