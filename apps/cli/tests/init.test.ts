@@ -54,6 +54,7 @@ import { GEMINI_COMMAND_PATH } from '@harness/workflow/integration/gemini-comman
 import { resolveDoctrineRoot } from '@harness/workflow/tools/doctrine/resolve-doctrine.js'
 import type { VendoredVinaya } from '@harness/workflow/tools/self-host.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
+import { readRepoCiSetup } from '@harness/workflow/integration/config/compose.js'
 import type { InitDeps } from '../src/commands/init.js'
 import { parseAgentsFlag, runInit, runInitProduct } from '../src/commands/init.js'
 import { runEject } from '../src/commands/eject.js'
@@ -2882,6 +2883,89 @@ describe('onboarding notes: correct groups and per-vendor wording (PR #279 revie
     const codeownersNote = prints.find((p) => p.message.includes('CODEOWNERS'))
     expect(branchNote?.group).toBe('Branch protection (printed, never applied)')
     expect(codeownersNote?.group).toBe('Branch protection (printed, never applied)')
+  })
+
+  const note = (word: string): string => printMessages([]).find((p) => p.message.includes(word))?.message ?? ''
+
+  const bodyOf = (text: string): unknown => JSON.parse(text.match(/<<<'(\{[\s\S]*?\})'/)?.[1] ?? 'null')
+
+  const jobName = (path: string, job: string): string | undefined => {
+    const op = opsFor([]).find((o) => o.kind === 'create-file' && o.path === path)
+    if (op?.kind !== 'create-file') throw new Error(`no generated ${path}`)
+    return (parse(op.content) as { jobs: Record<string, { name: string }> }).jobs[job]?.name
+  }
+
+  it('the branch protection command sends one nested JSON body requiring the two installed jobs', () => {
+    const text = note('branches/main/protection')
+    expect(text).toContain('--input -')
+    expect(text).not.toMatch(/ -[Ff] /)
+    expect(bodyOf(text)).toEqual({
+      required_status_checks: {
+        strict: false,
+        contexts: [jobName(CHECKS_WORKFLOW_PATH, 'vinaya-checks'), jobName(REVIEW_WORKFLOW_PATH, 'vinaya-review')]
+      },
+      required_pull_request_reviews: { required_approving_review_count: 1 },
+      enforce_admins: true,
+      restrictions: null
+    })
+  })
+
+  it('the command reaches gh whole, both from the install diff and as printed after installing', async () => {
+    // A stand-in `gh` that writes its standard input back out: what a paste of the printed text would send.
+    const bin = join(root, 'stub-bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\ncat\n', { mode: 0o755 })
+    const out = await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const pastes = [...out.matchAll(/^ *gh api -X PUT [\s\S]*?\}'$/gm)].map((m) => m[0])
+    expect(pastes.length).toBe(2)
+    for (const paste of pastes) {
+      const sent = execFileSync('bash', ['-c', paste], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        encoding: 'utf-8'
+      })
+      expect(JSON.parse(sent)).toEqual(bodyOf(note('branches/main/protection')))
+    }
+  })
+
+  it('the text beside the command says when to require no approval, and why', () => {
+    const text = note('branches/main/protection').replace(/\s+/g, ' ')
+    for (const phrase of [
+      'Set required_approving_review_count to 0 when factoryMode is on, or when one account opens and merges',
+      "refuses an account's approval of its own pull request",
+      "Vinaya's reviews are comments",
+      'check still holds the merge',
+      WAIVER_LABEL_REVIEW
+    ]) {
+      expect(text).toContain(phrase)
+    }
+  })
+
+  it('the code owners advice names the key to add to the JSON and when to leave it out', () => {
+    const text = note('CODEOWNERS').replace(/\s+/g, ' ')
+    for (const phrase of [
+      'add this key to the JSON',
+      'inside "required_pull_request_reviews"',
+      '"require_code_owner_reviews": true',
+      'Leave it out in the two cases that set the number of approvals to 0 (factoryMode on, or one account'
+    ]) {
+      expect(text).toContain(phrase)
+    }
+  })
+
+  it("this repository's checks and review workflows render to the committed files", () => {
+    const repoRoot = join(import.meta.dir, '../../..')
+    const ops = buildInitOps({
+      owner: 'atta-labs',
+      repo: 'vinaya',
+      hookDir: '.husky',
+      selfHost: detectVendoredVinaya(repoRoot),
+      ciSetup: readRepoCiSetup(repoRoot),
+      agents: new Set<AgentVendor>()
+    })
+    for (const path of [CHECKS_WORKFLOW_PATH, REVIEW_WORKFLOW_PATH]) {
+      const op = ops.find((o) => o.kind === 'create-file' && o.path === path)
+      expect(op?.kind === 'create-file' ? op.content : '').toBe(readFileSync(join(repoRoot, path), 'utf-8'))
+    }
   })
 
   it('no vendor selected: no PATH note is printed at all', () => {
