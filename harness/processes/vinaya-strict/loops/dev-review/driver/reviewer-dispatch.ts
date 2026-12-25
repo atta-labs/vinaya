@@ -107,6 +107,12 @@ export type ReviewerPromptFacts = {
    */
   configScan?: SecurityScanOutcome
   /**
+   * The secret scan's own result on the judged head, when the caller has read it. It decides the security
+   * prompt's secrets rule (`secretsRule`); the code-reviewer's prompt never reads it. Absent, the security
+   * reviewer judges the scan from the CI line.
+   */
+  secretScanResult?: 'pass' | 'fail' | 'absent' | 'pending'
+  /**
    * The round's required sources and the Developer's citations of them,
    * rendered into both reviewers' prompts (`requiredSourcePieces`).
    * `undefined`, or a manifest with no sources, adds nothing — the prompt of
@@ -1334,6 +1340,25 @@ export function hasObjectivesFacts(facts: ReviewerPromptFacts): boolean {
   return facts.objectives.trim().length > 0
 }
 
+/**
+ * The security prompt's one rule for the secrets line. With the scan's own result the rule is decided by that
+ * result alone, never by the CI line; without one, the CI line is what the reviewer has to judge the scan from.
+ */
+export function secretsRule(result: ReviewerPromptFacts['secretScanResult']): string {
+  const opening = "Your summary opens with your secrets judgement and is rendered as the comment's SECRETS line."
+  const cleanClaim = `\`none found — ${SECRET_SCAN_CHECK} passed\``
+  const ownRead = "Your own read of the diff for a credential the scanner's rules cannot see still applies"
+  if (result === undefined) {
+    return `${opening} The secret scan is the required \`${SECRET_SCAN_CHECK}\` CI check, running inside the \`vinaya-check --all --diff-only\` CI job — you hold no GitHub credential and must never call \`gh\` to inspect it; judge it from the CI line above instead (\`CI: green\` means that job, and so this scan, passed) plus your own read of the diff. Open with ${cleanClaim} only when CI above is green; if CI is red or pending, say so instead. ${ownRead}.`
+  }
+  const fact = `${opening} The secret scan is the required \`${SECRET_SCAN_CHECK}\` CI check, and its own result on the judged head is \`${result}\` — you hold no GitHub credential and must never call \`gh\` to inspect it. The CI line above covers every check of the pull request and does not decide the secrets line.`
+  const verdict =
+    result === 'pass'
+      ? `Open with ${cleanClaim} unless your own read of the diff finds a credential.`
+      : `The scan has not passed: open by naming its result, \`${result}\`, and never with the clean claim ${cleanClaim}.`
+  return `${fact} ${verdict} ${ownRead} and can end in a finding.`
+}
+
 export function renderReviewerDispatchPrompt(
   role: 'reviewer' | 'security',
   facts: ReviewerPromptFacts,
@@ -1404,7 +1429,7 @@ export function renderReviewerDispatchPrompt(
     ...(role === 'reviewer'
       ? ['Your summary states, in a few sentences, brief conformance, spec conformance, scope, tests and docs.']
       : [
-          `Your summary opens with your secrets judgement and is rendered as the comment's SECRETS line. The secret scan is the required \`${SECRET_SCAN_CHECK}\` CI check, running inside the \`vinaya-check --all --diff-only\` CI job — you hold no GitHub credential and must never call \`gh\` to inspect it; judge it from the CI line above instead (\`CI: green\` means that job, and so this scan, passed) plus your own read of the diff. Open with \`none found — ${SECRET_SCAN_CHECK} passed\` only when CI above is green; if CI is red or pending, say so instead. Your own read of the diff for a credential the scanner's rules cannot see still applies.`,
+          secretsRule(facts.secretScanResult),
           'The summary then states your agent-config judgement — when an AGENT-CONFIG SCAN block appears above, base it on that block plus your own read of the agent-config diff; the driver already ran the scanner outside its own trust, so never run `npx`, install a package, or run a scanner yourself. When that block says the scan was not applicable, not configured, or could not run, say exactly that and judge the config on your own read.'
         ]),
     'If you cannot review — an input missing or unreadable, the diff unavailable, tooling unavailable, or a scope only the Principal can settle — return status blocked with that blocker kind instead of a verdict. A blocked result is no review, never approval.'
