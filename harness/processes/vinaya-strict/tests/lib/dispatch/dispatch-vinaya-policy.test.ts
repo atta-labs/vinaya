@@ -29,7 +29,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { readdirSync, statSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import {
   identifyVendorFromModelShape,
   resolveClassModel,
@@ -45,11 +45,7 @@ import {
   confinedTurboEnv,
   getProcessSnapshot
 } from '@harness/workflow/loops/dev-review/dispatch/dispatch.js'
-import {
-  agentConfigProtectedSubpaths,
-  resolveOpenedAgentConfigPaths
-} from '@harness/kernel/adapters/agents/own-config-paths.js'
-import { surfaceOpenedAgentConfigPaths } from '@harness/workflow/loops/dev-review/driver/driver-helpers.js'
+import { agentConfigProtectedSubpaths } from '@harness/kernel/adapters/agents/own-config-paths.js'
 import { PROGRAMS, programCommandLine, programForBin } from '@harness/workflow/tools/programs.js'
 import { parse as parseYaml } from 'yaml'
 import { devToolsSocketRoot } from '@harness/kernel/tools/dev-tools-registration.js'
@@ -1367,8 +1363,7 @@ describe('buildWriteAccessScope — Issue #663, O1 round 2 fix: the real Write/E
       kind: 'directory',
       allowedDir: realpathSync(dir),
       extraFiles: [],
-      protectedSubpaths: [],
-      openedSubpaths: []
+      protectedSubpaths: []
     })
   })
 
@@ -1388,8 +1383,7 @@ describe('buildWriteAccessScope — Issue #663, O1 round 2 fix: the real Write/E
       kind: 'directory',
       allowedDir: realpathSync(dir),
       extraFiles: [join(realDevDir, 'granted-one.txt'), join(realDevDir, 'granted-two.txt')],
-      protectedSubpaths: [],
-      openedSubpaths: []
+      protectedSubpaths: []
     })
   })
 
@@ -1443,8 +1437,7 @@ describe('buildWriteAccessScope — Issue #663, O1 round 2 fix: the real Write/E
       kind: 'directory',
       allowedDir: '/tmp/does-not-exist-vinaya-663',
       extraFiles: [],
-      protectedSubpaths: [],
-      openedSubpaths: []
+      protectedSubpaths: []
     })
   })
 
@@ -1456,21 +1449,7 @@ describe('buildWriteAccessScope — Issue #663, O1 round 2 fix: the real Write/E
       kind: 'directory',
       allowedDir: realpathSync(dir),
       extraFiles: [],
-      protectedSubpaths: [join(realpathSync(dir), '.claude')],
-      openedSubpaths: []
-    })
-  })
-
-  it('developer: openedSubpaths carries the realpath-resolved configuration directories the Surface opened', () => {
-    const dir = tempDir('vinaya-write-scope-opened-')
-    mkdirSync(join(dir, '.claude', 'rules'), { recursive: true })
-    const scope = buildWriteAccessScope('developer', dir, [], [join(dir, '.claude')], [join(dir, '.claude', 'rules')])
-    expect(scope).toEqual({
-      kind: 'directory',
-      allowedDir: realpathSync(dir),
-      extraFiles: [],
-      protectedSubpaths: [join(realpathSync(dir), '.claude')],
-      openedSubpaths: [join(realpathSync(dir), '.claude', 'rules')]
+      protectedSubpaths: [join(realpathSync(dir), '.claude')]
     })
   })
 })
@@ -1517,60 +1496,27 @@ describe('writeAccessHookScript — O3 agent-configuration protectedSubpaths', (
     expect(ordinary.permissionDecision).toBe('allow')
   })
 
-  it('allows a write inside an opened .claude/rules while .claude/settings.json, .claude/hooks and .mcp.json stay denied', () => {
-    const scriptDir = tempDir('vinaya-write-access-opened-')
-    const worktree = tempDir('vinaya-write-access-opened-wt-')
+  it("a Developer's own configuration stays closed to the file tools: .claude/rules, .claude/settings.json, .claude/hooks and .mcp.json are refused, an ordinary file is allowed", () => {
+    const scriptDir = tempDir('vinaya-write-access-closed-')
+    const worktree = tempDir('vinaya-write-access-closed-wt-')
     const realWt = realpathSync(worktree)
     mkdirSync(join(worktree, '.claude', 'rules'), { recursive: true })
     mkdirSync(join(worktree, '.claude', 'hooks'), { recursive: true })
     const runId = randomUUID()
-    const opened = resolveOpenedAgentConfigPaths(
-      worktree,
-      surfaceOpenedAgentConfigPaths({ in: ['.claude/rules'], out: [] }, 'claude')
-    )
-    const scope = buildWriteAccessScope(
-      'developer',
-      worktree,
-      [],
-      agentConfigProtectedSubpaths(worktree, 'claude'),
-      opened
-    )
+    const scope = buildWriteAccessScope('developer', worktree, [], agentConfigProtectedSubpaths(worktree, 'claude'))
     writeFileSync(join(scriptDir, `write-access-${runId}.json`), JSON.stringify(scope))
 
-    expect(runHook(scriptDir, runId, join(realWt, '.claude', 'rules', 'style.md')).permissionDecision).toBe('allow')
     for (const denied of [
+      join(realWt, '.claude', 'rules', 'style.md'),
       join(realWt, '.claude', 'settings.json'),
       join(realWt, '.claude', 'hooks', 'pre.sh'),
-      join(realWt, '.claude', 'rules-other.md'),
       join(realWt, '.mcp.json')
     ]) {
       const decision = runHook(scriptDir, runId, denied)
       expect(decision.permissionDecision).toBe('deny')
       expect(decision.permissionDecisionReason).toMatch(/configuration/)
     }
-  })
-
-  it('a Surface naming .claude opens all of .claude for the hook but never .mcp.json', () => {
-    const scriptDir = tempDir('vinaya-write-access-whole-')
-    const worktree = tempDir('vinaya-write-access-whole-wt-')
-    const realWt = realpathSync(worktree)
-    mkdirSync(join(worktree, '.claude'), { recursive: true })
-    const runId = randomUUID()
-    const opened = resolveOpenedAgentConfigPaths(
-      worktree,
-      surfaceOpenedAgentConfigPaths({ in: ['.claude'], out: [] }, 'claude')
-    )
-    const scope = buildWriteAccessScope(
-      'developer',
-      worktree,
-      [],
-      agentConfigProtectedSubpaths(worktree, 'claude'),
-      opened
-    )
-    writeFileSync(join(scriptDir, `write-access-${runId}.json`), JSON.stringify(scope))
-
-    expect(runHook(scriptDir, runId, join(realWt, '.claude', 'settings.json')).permissionDecision).toBe('allow')
-    expect(runHook(scriptDir, runId, join(realWt, '.mcp.json')).permissionDecision).toBe('deny')
+    expect(runHook(scriptDir, runId, join(realWt, 'src', 'index.ts')).permissionDecision).toBe('allow')
   })
 
   it('also denies a write to the bare .mcp.json file (Claude)', () => {
@@ -1971,7 +1917,7 @@ describe('writeDispatchSettings — Issue #663, O1/O3: the permission policy is 
     expect(deniedOut.hookSpecificOutput.permissionDecision).toBe('deny')
   })
 
-  it('a developer dispatch grants the configuration directories its Surface opened to both agents: Claude through openedSubpaths, Codex as an extra writable root', () => {
+  it("a Developer's own configuration stays closed on a launch of each agent: Claude's scope protects .claude and .mcp.json, Codex gets no writable folder inside .codex or .agents", () => {
     const home = tempDir('vinaya-dispatch-home-')
     const cwd = tempDir('vinaya-dispatch-cwd-')
     const binDir = tempDir('vinaya-dispatch-bin-')
@@ -2001,14 +1947,14 @@ describe('writeDispatchSettings — Issue #663, O1/O3: the permission policy is 
       'dispatch',
       'dispatch.ts'
     )
-    const script = join(home, 'opened-config-dispatch.ts')
+    const script = join(home, 'own-config-dispatch.ts')
     writeFileSync(
       script,
       [
         `import { dispatchRole } from ${JSON.stringify(dispatchLib)}`,
         `const base = { promptFile: ${JSON.stringify(promptFile)}, cwd: ${JSON.stringify(cwd)} }`,
-        `await dispatchRole('developer', 'claude', 'p', { ...base, agentConfigOpened: [{ path: '.claude/rules', createIfMissing: true }] })`,
-        `await dispatchRole('developer', 'codex', 'p', { ...base, agentConfigOpened: [{ path: '.agents/skills', createIfMissing: true }] })`
+        `await dispatchRole('developer', 'claude', 'p', base)`,
+        `await dispatchRole('developer', 'codex', 'p', base)`
       ].join('\n')
     )
     runScriptWithBudget(
@@ -2017,10 +1963,6 @@ describe('writeDispatchSettings — Issue #663, O1/O3: the permission policy is 
       stripVinayaEnv({ ...process.env, HOME: home, PATH: `${binDir}:${pathWithoutRealVendors()}` })
     )
     const realCwd = realpathSync(cwd)
-
-    // Both missing `/**` directories were created by the driver before launch.
-    expect(statSync(join(cwd, '.claude', 'rules')).isDirectory()).toBe(true)
-    expect(statSync(join(cwd, '.agents', 'skills')).isDirectory()).toBe(true)
 
     const argv = readFileSync(claudeArgv, 'utf8').trim().split('\n')
     const settingsPath = argv[argv.indexOf('--settings') + 1] as string
@@ -2032,16 +1974,15 @@ describe('writeDispatchSettings — Issue #663, O1/O3: the permission policy is 
     const scopeFile = readdirSync(hookDir).find((f) => f.startsWith('write-access-')) as string
     const scope = JSON.parse(readFileSync(join(hookDir, scopeFile), 'utf8')) as {
       protectedSubpaths: string[]
-      openedSubpaths: string[]
     }
-    expect(scope.openedSubpaths).toEqual([join(realCwd, '.claude', 'rules')])
+    expect(Object.keys(scope).sort()).toEqual(['allowedDir', 'extraFiles', 'kind', 'protectedSubpaths'])
     expect(scope.protectedSubpaths).toEqual([join(realCwd, '.claude'), join(realCwd, '.mcp.json')])
 
     const codexArgs = readArgv(codexArgv)
-    const addDirs = codexArgs.flatMap((a, i) => (a === '--add-dir' ? [codexArgs[i + 1]] : []))
-    expect(addDirs).toContain(join(realCwd, '.agents', 'skills'))
-    expect(addDirs).not.toContain(join(realCwd, '.agents'))
-    expect(addDirs).not.toContain(join(realCwd, '.codex'))
+    const addDirs = codexArgs.flatMap((a, i) => (a === '--add-dir' ? [codexArgs[i + 1] as string] : []))
+    for (const own of [join(realCwd, '.codex'), join(realCwd, '.agents')]) {
+      expect(addDirs.filter((added) => added === own || added.startsWith(`${own}/`))).toEqual([])
+    }
   })
 
   it('developerFiles behind a symlinked ancestor still ALLOWS end to end — the grant and the live hook check agree (round 2 review, MAJOR)', () => {

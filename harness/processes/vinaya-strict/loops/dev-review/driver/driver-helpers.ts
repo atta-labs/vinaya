@@ -1,9 +1,5 @@
 import type { VerdictObservation } from '@harness/workflow/tools/dev-review-policy/types'
 import type { DeferredFindingEntry } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
-import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
-import type { OpenedAgentConfigEntry } from '@harness/kernel/adapters/agents/own-config-paths.js'
-import { agentOwnConfigDirs } from '@harness/kernel/adapters/agents/own-config-paths.js'
-import { globCoversPath } from '@harness/workflow/tools/task-contract/issue-validation'
 import { packageRoot } from '../../../../../../apps/cli/src/lib/package-root.js'
 import { resolve } from 'node:path'
 import { join } from 'node:path'
@@ -40,39 +36,6 @@ export function deferredEntriesForRound(round: number, verdicts: VerdictObservat
     }
   }
   return entries
-}
-
-/**
- * The configuration directories of `agent` that `surface` opens for this
- * task, relative to the worktree. An `in:` entry opens a path only when it is
- * a literal path, or a literal path followed only by `/**`, and that path
- * equals or lies inside one of `agent`'s own configuration directories
- * (`agentOwnConfigDirs`): naming `.claude/rules` opens that folder, never the
- * rest of `.claude`. An entry with any other glob in it opens nothing, an
- * entry for another agent's configuration opens nothing for this one, and
- * `.mcp.json` never opens, because Surface entries are directories. An
- * opened path opens nothing when any `out:` entry equals it, lies inside it
- * or contains it — `globCoversPath`, the containment test the Issue's own
- * Surface checks use, where an exclusion wins over an inclusion. Empty when
- * `surface` is `null`: a task with no resolvable Surface names nothing.
- * Pure: the driver resolves the result against the worktree
- * (`resolveOpenedAgentConfigPaths`) before any grant.
- */
-export function surfaceOpenedAgentConfigPaths(surface: IssueSurface | null, agent: string): OpenedAgentConfigEntry[] {
-  if (!surface) return []
-  const configDirs = agentOwnConfigDirs(agent)
-  const opened = new Map<string, OpenedAgentConfigEntry>()
-  for (const raw of surface.in) {
-    const createIfMissing = raw.endsWith('/**')
-    const path = createIfMissing ? raw.slice(0, -'/**'.length) : raw
-    if (path.length === 0 || /[*?[\]{}!\\]/.test(path) || path.startsWith('/') || path.endsWith('/')) continue
-    if (path.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) continue
-    if (!configDirs.some((dir) => path === dir || path.startsWith(`${dir}/`))) continue
-    if (surface.out.some((glob) => globCoversPath(glob, path))) continue
-    const prior = opened.get(path)
-    opened.set(path, { path, createIfMissing: createIfMissing || prior?.createIfMissing === true })
-  }
-  return [...opened.values()]
 }
 
 /**
