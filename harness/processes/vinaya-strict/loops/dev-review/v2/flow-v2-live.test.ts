@@ -570,6 +570,61 @@ describe('withV2DevTools', () => {
     expect(seen).toEqual([{ BRANCH: 'task/issue-1', PR_BODY: 'Closes #1' }])
   })
 
+  for (const agent of ['claude', 'codex'] as const) {
+    for (const named of [false, true]) {
+      test(`${agent}: run_checks judges a protected change before anything of the branch runs, folder ${named ? 'named' : 'unnamed'}`, async () => {
+        const dir = repo()
+        const world = makeWorld({
+          changed: ['.vinaya/hooks/pre-commit'],
+          ...(named ? { surface: { in: ['.vinaya/hooks/**'], out: [] } } : {})
+        })
+        const context = createLiveDeveloperContext({
+          d: fakeDeps(world),
+          task: 8,
+          branch: BRANCH,
+          repo: null,
+          worktree: '/worktree',
+          runtimeRoot: join(dir, 'run'),
+          loopLogPath: join(dir, 'driver.log'),
+          state: createLivePublicationState(BASE),
+          agent,
+          round: () => 1,
+          helpers: {
+            ownChangesRangeBase: (_worktree, base) => base,
+            defaultGitWorktreeUntrackedPaths: () => [],
+            worktreeCheckEnv: () => ({})
+          }
+        })
+        const started: string[] = []
+        const tools = withV2DevTools(context, {
+          worktreePath: dir,
+          runId: 'run-1',
+          branch: BRANCH,
+          store: stagedPullRequestStore(join(dir, 'run')),
+          findOpenPullRequest: () => null,
+          onStoragePush: () => {},
+          runLocalChecks: () => {
+            started.push('local checks')
+            return { passed: true, output: 'local' }
+          }
+        })
+        const result = await tools.runChecks()
+        if (named) {
+          expect(result).toEqual({ ok: true, result: { passed: true, output: 'local' } })
+          expect(started).toEqual(['local checks'])
+          return
+        }
+        expect(result).toMatchObject({ ok: false, error: { check: 'protected-path' } })
+        if (!result.ok) {
+          expect(result.error.output).toContain('- `.vinaya/hooks/pre-commit`')
+          expect(result.error.output).toContain('Restore each file as the default branch has it')
+          expect(result.error.output).toContain('widen_surface')
+        }
+        expect(started).toEqual([])
+      })
+    }
+  }
+
   test('a staged body the opening checks refuse is refused at once, and nothing is saved', async () => {
     const dir = repo()
     const store = stagedPullRequestStore(join(dir, 'run'))
