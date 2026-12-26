@@ -314,7 +314,7 @@ const silentReentry = (extra: Scenario = {}) => {
       world.commit(true)
       world.staged = { title: 'Feat(sample): Do the thing', body: `Closes #${TASK}` }
     },
-    failingRuns: [{ name: 'vinaya checks', id: 601 }],
+    failingRuns: [{ name: 'vinaya checks', id: 601, workflowRunId: 42 }],
     failedWorkflowRunIds: () => [42],
     silentJob: () => true,
     ci: () => (host.asked > 0 ? 'green' : 'red'),

@@ -1955,9 +1955,10 @@ type SilentRed = { jobs: { id: number; name: string }[]; runIds: number[] }
 
 /**
  * Whether everything that failed on `head` is red only because the code host gave no answer; null makes it an ordinary
- * red. Every failed job's own log must show it (`readJobSilentHost`). A failed workflow run has no log: it is covered
- * only when it is one of the failed jobs' runs and had a failing job. `seen` keeps each job's answer, since a completed
- * job's log never changes.
+ * red. Every failed job's own log must show it (`readJobSilentHost`), and only those jobs' own workflow runs are asked
+ * to run again, so an advisory run, which the failing list leaves out, is never touched. A failed workflow run has no
+ * log: it is covered only when it is one of those runs and had a failing job. `seen` keeps each job's answer, since a
+ * completed job's log never changes.
  */
 function silentRedOn(task: TaskInput, fns: V2Functions, head: string, seen: Map<number, boolean>): SilentRed | null {
   const failing = requiredRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head)) ?? []
@@ -1972,12 +1973,13 @@ function silentRedOn(task: TaskInput, fns: V2Functions, head: string, seen: Map<
     }
     if (!silent) return null
   }
-  const runIds =
-    requiredRead(() => (task.bound?.fetchFailedCheckWorkflowRunIds ?? fetchFailedCheckWorkflowRunIds)(head)) ?? []
+  // A job with no known workflow run cannot be asked to run again.
+  if (jobs.some((job) => job.workflowRunId === undefined)) return null
+  const runIds = [...new Set(jobs.map((job) => job.workflowRunId as number))]
   const uncovered = failing.some(
     (run) => run.detail !== undefined && (!runIds.includes(run.id) || run.detail.includes('with no failing job'))
   )
-  if (uncovered || runIds.length === 0) return null
+  if (uncovered) return null
   return { jobs: jobs.map((job) => ({ id: job.id, name: job.name })), runIds }
 }
 

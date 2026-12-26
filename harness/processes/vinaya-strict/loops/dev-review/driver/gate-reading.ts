@@ -655,6 +655,8 @@ export type FailingCheckRun = {
   detail?: string
   /** The workflow file of the workflow run that owns this check run's check suite, when the runs list names one. */
   workflowPath?: string
+  /** That owning workflow run's id, under the same condition. */
+  workflowRunId?: number
 }
 
 /** Pure: true only when the list is not empty and every entry is a check run owned by the body-checks workflow; a failed workflow run entry or a check run with no owning workflow is not a body check. */
@@ -715,7 +717,10 @@ export function fetchFailingCheckRuns(headSha: string, opts: ForgeReadOpts = {})
         typeof r.check_suite_id === 'number' && workflowRuns !== null
           ? workflowRuns.find((w) => w.check_suite_id === r.check_suite_id && w.path != null)
           : undefined
-      if (owner?.path != null) entry.workflowPath = owner.path
+      if (owner?.path != null) {
+        entry.workflowPath = owner.path
+        entry.workflowRunId = owner.id
+      }
       return entry
     })
   if (workflowRuns === null) return failingChecks

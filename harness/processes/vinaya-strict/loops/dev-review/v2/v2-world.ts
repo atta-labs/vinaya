@@ -75,7 +75,7 @@ interface Launch {
 /** The test files the fake ready push knows; a full selection runs all three. */
 export const ALL_TESTS = ['/repo/a.test.ts', '/repo/b.test.ts', '/repo/c.test.ts']
 
-type FailingRun = { name: string; id: number; detail?: string }
+type FailingRun = { name: string; id: number; detail?: string; workflowRunId?: number }
 
 export interface Scenario {
   /** Adds to the default branch's first commit, before the task's worktree is made; `git` commits as the world. */

@@ -955,7 +955,7 @@ function silentHost(options: { greenAfter?: number; visibleAfter?: number; extra
     readyTests: READY_CI,
     ciPolls: 60,
     ci: () => (host.visible >= greenAfter ? 'green' : 'red'),
-    failingRuns: () => [{ name: SILENT_JOB, id: 600 + host.visible }],
+    failingRuns: () => [{ name: SILENT_JOB, id: 600 + host.visible, workflowRunId: SILENT_RUN }],
     failedWorkflowRunIds: () => [SILENT_RUN],
     silentJob: () => true,
     rerun: () => {
@@ -1051,6 +1051,23 @@ for (const agent of AGENTS) {
       expect(observed.world.reruns).toHaveLength(3)
     })
 
+    test('a failed advisory run beside the silent job is never asked, so its refusal pauses nothing', async () => {
+      // The reader of every failed run names the advisory one too; the failing list leaves it out.
+      const advisoryRun = 99
+      const { scenario } = silentHost({ greenAfter: 1 })
+      const rerun = scenario.rerun
+      const observed = await runV2(agent, {
+        ...scenario,
+        failedWorkflowRunIds: () => [advisoryRun, SILENT_RUN],
+        rerun: (runId, request) => {
+          if (runId === advisoryRun) throw new Error('the run is still in progress')
+          rerun?.(runId, request)
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.world.reruns).toEqual([SILENT_RUN])
+    })
+
     test('the ledger of the required test check gains no entry', async () => {
       const { scenario } = silentHost({ greenAfter: 1 })
       const observed = await runV2(agent, scenario)
@@ -1116,8 +1133,8 @@ for (const agent of AGENTS) {
     test('one silent job and one job with a finding go back to the Developer at once', async () => {
       const { scenario } = silentHost()
       const failingRuns = [
-        { name: SILENT_JOB, id: 600 },
-        { name: 'body checks', id: 700 }
+        { name: SILENT_JOB, id: 600, workflowRunId: SILENT_RUN },
+        { name: 'body checks', id: 700, workflowRunId: 43 }
       ]
       expectSentBackAtOnce(
         await runV2(agent, { ...scenario, ci: ['red', 'green'], failingRuns, silentJob: (id) => id === 600 })
@@ -1128,7 +1145,7 @@ for (const agent of AGENTS) {
       const { scenario } = silentHost()
       const detail = `workflow CI run ${SILENT_RUN} ended startup_failure with no failing job — its jobs were not all created`
       const failingRuns = [
-        { name: SILENT_JOB, id: 600 },
+        { name: SILENT_JOB, id: 600, workflowRunId: SILENT_RUN },
         { name: 'CI', id: SILENT_RUN, detail }
       ]
       expectSentBackAtOnce(await runV2(agent, { ...scenario, ci: ['red', 'green'], failingRuns }))

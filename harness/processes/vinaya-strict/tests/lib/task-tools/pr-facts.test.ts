@@ -359,6 +359,18 @@ describe('a job red only because the code host was silent', () => {
     expect(calls[0]?.[1]).toContain('actions/jobs/77/logs')
   })
 
+  test('yes for each leading label the checks print', () => {
+    for (const label of ['', 'coherence ', 'A2: ', 'dispatch-gate prior-tranche-archival ']) {
+      const error = errorLine('dispatch-readiness', `${label}severity:infra — no answer.`)
+      expect(answer(error, failed('dispatch-readiness'))).toBe(true)
+    }
+  })
+
+  test('no for a finding that only quotes the words', () => {
+    const quoting = errorLine('doc-claims', 'loop.md claims `severity:infra`, which the file does not hold')
+    expect(answer(quoting, failed('doc-claims'))).toBe(false)
+  })
+
   test('yes with a red advisory check beside it', () => {
     expect(answer(silent(), finding('prose'), failed('prose', ' — advisory'), failed('dispatch-readiness'))).toBe(true)
   })

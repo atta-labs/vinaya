@@ -425,7 +425,11 @@ function readJobLog(jobId: number, read: GhRead): string | null {
 const FAILED_CHECK_RESULT_LINE = /^✗ ([^\s:]+): /
 /** What the runner puts before each line of a job's log. */
 const RUNNER_LINE_PREFIX = /^\uFEFF?(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?/
-const HOST_SILENT_MARK = 'severity:infra'
+/**
+ * An error that reports the code host's silence: `severity:infra` as its leading label, after at most the names of the
+ * check and its rule. The words quoted further into a message report nothing.
+ */
+const HOST_SILENT_REPORT = /^(?:[\w-]+:? ){0,2}severity:infra\b/
 
 type LoggedCheckError = { check: string; severity: string; message: string; pending?: unknown }
 
@@ -447,7 +451,7 @@ function loggedCheckError(line: string): LoggedCheckError | null {
 
 /**
  * Whether a failed job's log shows it is red only because the code host gave no answer: at least one blocking check
- * printed `✗`, and every one of them has at least one error line, all saying `severity:infra`. An advisory check, and
+ * printed `✗`, and every one of them has at least one error line, all labelled `severity:infra`. An advisory check, and
  * one whose errors are all pending on a person, block nothing and are left out. The log is text the change under test
  * can write, so a yes may only ever lead to a rerun or a pause, never to a pass.
  */
@@ -466,7 +470,7 @@ export function logShowsSilentHost(log: string): boolean {
     if (advisory) continue
     const own = errors.filter((error) => error.check === check)
     if (own.length > 0 && own.every((error) => error.pending === true)) continue
-    if (own.length === 0 || !own.every((error) => error.message.includes(HOST_SILENT_MARK))) return false
+    if (own.length === 0 || !own.every((error) => HOST_SILENT_REPORT.test(error.message))) return false
     blocking++
   }
   return blocking > 0
