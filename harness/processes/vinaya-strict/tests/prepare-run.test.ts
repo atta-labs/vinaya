@@ -350,7 +350,8 @@ describe('prepare-run proves the agent sandbox', () => {
       expect(probed[0]?.agent).toBe(vendor === 'claude-code' ? 'claude' : 'codex')
       if (probed[0]?.agent === 'claude')
         expect(probed[0].settingsPath).toBe(join(generatedRoot, 'developer', 'role-settings.json'))
-      else if (probed[0]?.agent === 'codex') expect(probed[0].configToml).toContain('sandbox_mode')
+      // The Developer's own settings: the permission profile it launches with.
+      else if (probed[0]?.agent === 'codex') expect(probed[0].configToml).toContain('default_permissions =')
       // The probe ran after the worktree and before any agent step.
       expect(setupped.calls).toEqual(['readiness', 'worktree', 'probe'])
       const held = paused(setupped.runtimeDir)

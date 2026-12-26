@@ -51,6 +51,24 @@ export function claudeEffective(config: GeneratedAgentConfig): Record<string, De
   }
 }
 
+/**
+ * The paths a generated Codex configuration lets a role write: the `write` entries of the permission profile it
+ * names, or the roots of its `workspace-write` sandbox. A read-only sandbox gives none.
+ */
+export function codexWritablePaths(config: GeneratedAgentConfig): string[] {
+  const toml = Bun.TOML.parse(generatedFile(config, 'config.toml')) as {
+    default_permissions?: string
+    sandbox_mode?: string
+    permissions?: Record<string, { filesystem?: Record<string, string> }>
+    sandbox_workspace_write?: { writable_roots?: string[] }
+  }
+  if (toml.default_permissions !== undefined && toml.sandbox_mode === undefined) {
+    const entries = Object.entries(toml.permissions?.[toml.default_permissions]?.filesystem ?? {})
+    return entries.filter(([, access]) => access === 'write').map(([path]) => path)
+  }
+  return toml.sandbox_mode === 'workspace-write' ? (toml.sandbox_workspace_write?.writable_roots ?? []) : []
+}
+
 export function codexEffective(config: GeneratedAgentConfig): Record<string, Decision> {
   const toml = generatedFile(config, 'config.toml')
   const tools = embeddedHookPolicy(config).tools
@@ -62,7 +80,6 @@ export function codexEffective(config: GeneratedAgentConfig): Record<string, Dec
   const shellTool = /shell_tool = true/.test(toml)
   const policy = embeddedHookPolicy(config) as unknown as { shellAllow: string[]; shellDefaultAllow?: boolean }
   const readingOnly = new Set<string>(CODEX_READ_ONLY_COMMANDS.map(claudeShellRule))
-  const roots = JSON.parse(/writable_roots = (\[[^\n]*\])/.exec(toml)?.[1] ?? '[]') as string[]
   return {
     // Codex reads files only through its shell, under any sandbox.
     read_files: shellTool ? 'allow' : 'deny',
@@ -71,10 +88,7 @@ export function codexEffective(config: GeneratedAgentConfig): Record<string, Dec
       shellTool && (policy.shellDefaultAllow === true || policy.shellAllow.some((rule) => !readingOnly.has(rule)))
         ? 'allow'
         : 'deny',
-    write_files:
-      decision('apply_patch') === 'allow' && /sandbox_mode = "workspace-write"/.test(toml) && roots.length > 0
-        ? 'allow'
-        : 'deny',
+    write_files: decision('apply_patch') === 'allow' && codexWritablePaths(config).length > 0 ? 'allow' : 'deny',
     plan: decision('update_plan'),
     view_image: /view_image = true/.test(toml) ? 'allow' : 'deny',
     web_fetch: decision('web_fetch'),

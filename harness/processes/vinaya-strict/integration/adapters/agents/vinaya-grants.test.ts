@@ -20,13 +20,18 @@ import {
   credentialReadRules,
   generateClaudeSettings
 } from '@harness/kernel/adapters/agents/claude-code/settings'
-import { CREDENTIAL_ENV_EXCLUDES, generateCodexConfig } from '@harness/kernel/adapters/agents/codex/config'
+import {
+  CODEX_PERMISSION_PROFILE,
+  CREDENTIAL_ENV_EXCLUDES,
+  generateCodexConfig
+} from '@harness/kernel/adapters/agents/codex/config'
 import {
   claudeBuiltins,
   claudeEffective,
   claudeOffered,
   codexBuiltins,
   codexEffective,
+  codexWritablePaths,
   generatedFile,
   offeredBeyondGrants
 } from '@harness/kernel/adapters/agents/fixtures/generated-capabilities'
@@ -255,7 +260,11 @@ describe('role-grant vendor parity', () => {
       expect(generatedFile(codex, 'config.toml')).toContain(
         'matcher = "^(Bash|apply_patch|update_plan|view_image|web_fetch|spawn_agent|send_input|resume_agent|wait_agent|close_agent)$"'
       )
-      expect(generatedFile(codex, 'config.toml')).toContain(`sandbox_mode = "${grants.sandbox.codex}"`)
+      // A role with a writable folder names its permission profile; any other names its sandbox mode.
+      const writes = grants.writable_roots.length > 0
+      expect(generatedFile(codex, 'config.toml')).toContain(
+        writes ? `default_permissions = "${CODEX_PERMISSION_PROFILE}"` : `sandbox_mode = "${grants.sandbox.codex}"`
+      )
       // Claude gets the shell's allow rules only when it has the shell.
       expect(claudeSettings.permissions.allow.filter((rule: string) => rule.startsWith('Bash('))).toEqual(
         grants.tools.claude.Bash === 'allow' ? grants.shell.allow : []
@@ -269,8 +278,10 @@ describe('role-grant vendor parity', () => {
         .filter((line) => line.startsWith('prefix_rule('))
       // A flag-anywhere rule (\`...\`) is not a prefix, so only the hook enforces it.
       const prefixDenies = grants.shell.deny.filter((rule) => !rule.includes(' ... '))
-      expect(policyLines).toHaveLength(grants.shell.allow.length + prefixDenies.length)
-      for (const rule of grants.shell.allow)
+      // A role held by a permission profile gets no allow rule: such a rule takes a command out of the sandbox.
+      const allowRules = writes ? [] : grants.shell.allow
+      expect(policyLines).toHaveLength(allowRules.length + prefixDenies.length)
+      for (const rule of allowRules)
         expect(generatedFile(codex, 'rules/role.rules')).toContain(
           `pattern = ${JSON.stringify(
             rule
@@ -302,8 +313,8 @@ describe('role-grant vendor parity', () => {
       expect(domains).toEqual(grants.network_domains)
       const expectedRoots = resolveGrantValues(grants.writable_roots, paths.variables)
       expect(claudeSettings.sandbox.filesystem.allowWrite).toEqual(expectedRoots)
-      const roots = /writable_roots = (\[[^\n]+\])/.exec(generatedFile(codex, 'config.toml'))
-      expect(JSON.parse(roots?.[1] ?? '[]')).toEqual(expectedRoots)
+      // The profile also writes the folders between a writable root and a refused place.
+      expect(codexWritablePaths(codex)).toEqual([...expectedRoots, ...(writes ? ['/repo/.vinaya', '/git/info'] : [])])
       expect(JSON.parse(generatedFile(claude, 'effective-capabilities.json'))).toEqual(claudeEffective(claude))
       expect(JSON.parse(generatedFile(codex, 'effective-capabilities.json'))).toEqual(codexEffective(codex))
     })
@@ -814,8 +825,7 @@ test('developer configs resolve the exact linked git dir only after worktree cre
     execFileSync('git', ['-C', worktree, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8' }).trim()
   )
   expect(paths.variables.GIT_DIR).toBe(gitDir)
-  const config = generateCodexConfig(grants, paths).files['config.toml']!
-  expect(JSON.parse(/writable_roots = (\[[^\n]*\])/.exec(config)![1]!)).toContain(gitDir)
+  expect(codexWritablePaths(generateCodexConfig(grants, paths))).toContain(gitDir)
   const claude = JSON.parse(generateClaudeSettings(grants, paths).files['role-settings.json']!)
   expect(claude.sandbox.filesystem.allowWrite).toContain(gitDir)
 })
@@ -988,6 +998,164 @@ describe('places that make git start a program', () => {
       expect(JSON.parse(generatedFile(config, 'role-settings.json')).sandbox.filesystem).not.toHaveProperty('denyWrite')
     }
   })
+})
+
+// ── The same places, for a Codex Developer ──────────────────────────────────
+
+type CodexSettings = {
+  default_permissions?: string
+  sandbox_mode?: string
+  sandbox_workspace_write?: unknown
+  permissions: Record<string, { filesystem: Record<string, string>; network: { enabled: boolean } }>
+  features: { network_proxy: { enabled: boolean; domains: Record<string, string> } }
+}
+
+/** The Codex Developer's launch as the Engine generates it for a task whose frozen brief names `surface`. */
+function codexDeveloperLaunch(at: HookedRepository, frozenBrief: () => string) {
+  const generatedRoot = join(at.runDir, 'generated-codex')
+  createRoleLaunchers({
+    vendor: 'codex',
+    generatedRoot,
+    variables: at.variables,
+    surfaceIn: surfaceInOf({ frozenBrief } as Parameters<typeof surfaceInOf>[0])
+  })
+  const dir = join(generatedRoot, 'developer')
+  const settings = Bun.TOML.parse(readFileSync(join(dir, 'config.toml'), 'utf8')) as CodexSettings
+  const filesystem = settings.permissions[settings.default_permissions as string]!.filesystem
+  const named = (access: string) =>
+    Object.entries(filesystem)
+      .filter(([path, value]) => value === access && path !== ':root')
+      .map(([path]) => path)
+  const applies = (...lines: string[]): boolean => {
+    const command = ['*** Begin Patch', ...lines, '*** End Patch'].join('\n')
+    const out = Bun.spawnSync(['node', join(dir, 'hooks', 'pre-tool-use.mjs')], {
+      cwd: at.worktree,
+      stdin: Buffer.from(JSON.stringify({ tool_name: 'apply_patch', tool_input: { command } }))
+    }).stdout.toString()
+    return !out.includes('"permissionDecision":"deny"')
+  }
+  const patches = (path: string): boolean => applies(`*** Add File: ${path}`, '+probe')
+  return { settings, filesystem, refused: named('read'), written: named('write'), applies, patches }
+}
+
+describe("Codex Developer's refused git places", () => {
+  const developer = () => loadRoleGrants(grantsPath('developer'))
+
+  test('the parsed settings refuse every place the Claude settings refuse', () => {
+    const at = hookedRepository()
+    const codex = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    expect(codex.refused.sort()).toEqual(developerLaunch(at, briefNaming('packages/**')).refused.sort())
+    expect(codex.refused.sort()).toEqual(expectedPlaces(at).sort())
+    expect(codex.filesystem[':root']).toBe('read')
+  })
+
+  test('a Surface naming the hook folder opens that folder alone', () => {
+    const at = hookedRepository()
+    const codex = codexDeveloperLaunch(at, briefNaming('.vinaya/hooks'))
+    const hooks = join(at.worktree, '.vinaya', 'hooks')
+    expect(codex.refused.sort()).toEqual(
+      expectedPlaces(at)
+        .filter((place) => place !== hooks)
+        .sort()
+    )
+    expect(codex.patches(join(hooks, 'pre-push'))).toBe(true)
+  })
+
+  test('the write entries are the writable roots and the folders above a refused place, and no other', () => {
+    const at = hookedRepository()
+    const codex = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    const common = at.variables.GIT_COMMON_DIR as string
+    const roots = resolveGrantValues(developer().writable_roots, at.variables)
+    expect(roots).toContain(at.worktree)
+    const above = [join(at.worktree, '.vinaya'), join(common, 'info'), join(common, 'worktrees')]
+    expect(codex.written.sort()).toEqual([...new Set([...roots, ...above])].sort())
+    // So no temporary folder is open.
+    expect(codex.written).not.toContain('/tmp')
+    expect(codex.written).not.toContain(tmpdir())
+  })
+
+  test('the network and the domains are those of the grants, and neither older key is present', () => {
+    const at = hookedRepository()
+    const { settings } = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    expect(settings.permissions[CODEX_PERMISSION_PROFILE]!.network).toEqual({ enabled: true })
+    expect(settings.features.network_proxy.enabled).toBe(true)
+    expect(Object.keys(settings.features.network_proxy.domains)).toEqual(developer().network_domains)
+    expect(settings).not.toHaveProperty('sandbox_mode')
+    expect(settings).not.toHaveProperty('sandbox_workspace_write')
+  })
+
+  test('the launch and the resumed launch name the profile', () => {
+    const at = hookedRepository()
+    const { launch, resumeLaunch } = generateCodexConfig(developer(), {
+      generatedDir: join(at.runDir, 'gen'),
+      outputSchemaPath: 'x.json',
+      outputSchema: {},
+      variables: at.variables
+    })
+    for (const argv of [launch, resumeLaunch as string[]]) {
+      expect(argv[argv.indexOf(`default_permissions="${CODEX_PERMISSION_PROFILE}"`) - 1]).toBe('--config')
+      expect(argv.join(' ')).not.toContain('sandbox_mode')
+    }
+  })
+
+  test('no rule lets a command leave the sandbox, and each denied command stays forbidden', () => {
+    const at = hookedRepository()
+    const rules = generatedFile(
+      generateCodexConfig(developer(), {
+        generatedDir: join(at.runDir, 'gen'),
+        outputSchemaPath: 'x.json',
+        outputSchema: {},
+        variables: at.variables
+      }),
+      'rules/role.rules'
+    )
+      .split('\n')
+      .filter((line) => line !== '')
+    expect(developer().shell.allow.length).toBeGreaterThan(0)
+    expect(rules).toHaveLength(developer().shell.deny.filter((rule) => !rule.includes(' ... ')).length)
+    for (const rule of rules) expect(rule).toContain('decision = "forbidden"')
+  })
+
+  test('the generated hook refuses the file tool a write to a refused place, by its path and through a link', () => {
+    const at = hookedRepository()
+    const codex = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    for (const place of expectedPlaces(at)) expect(codex.patches(place), place).toBe(false)
+    expect(codex.patches('.vinaya/hooks/pre-push')).toBe(false)
+    symlinkSync(join(at.variables.GIT_COMMON_DIR as string, 'config'), join(at.worktree, 'link'))
+    expect(codex.patches(join(at.worktree, 'link'))).toBe(false)
+    expect(codex.patches(join(at.worktree, 'ordinary.ts'))).toBe(true)
+  })
+
+  test('the generated hook reads a padded patch header as Codex does', () => {
+    const at = hookedRepository()
+    const codex = codexDeveloperLaunch(at, briefNaming('packages/**'))
+    const common = at.variables.GIT_COMMON_DIR as string
+    const config = join(common, 'config')
+    const ordinary = join(at.worktree, 'ordinary.ts')
+    // Trailing white space, a carriage return and the next-line character among it.
+    for (const space of [' ', '\t', ' \r', '\u0085', '\u00a0']) {
+      expect(codex.applies(`*** Add File: ${config}${space}`, '+probe'), JSON.stringify(space)).toBe(false)
+      expect(codex.applies(`*** Delete File: ${config}${space}`), JSON.stringify(space)).toBe(false)
+    }
+    // A later header with leading white space, after one for an allowed file.
+    const hook = join(common, 'hooks', 'pre-commit')
+    expect(codex.applies(`*** Add File: ${ordinary}`, '+probe', ` *** Add File: ${hook}`, '+probe')).toBe(false)
+    expect(codex.applies(`*** Update File: ${ordinary}`, `*** Move to: ${config} `, '@@', '+probe')).toBe(false)
+    expect(codex.applies(`  *** Add File: ${ordinary}  `, '+probe')).toBe(true)
+  })
+})
+
+test('a role without a writable folder keeps the read-only settings', () => {
+  const at = hookedRepository()
+  const generatedRoot = join(at.runDir, 'generated-reviewers')
+  createRoleLaunchers({ vendor: 'codex', generatedRoot, variables: at.variables })
+  for (const role of ['code-reviewer', 'security-reviewer', 'plan-reviewer']) {
+    const toml = readFileSync(join(generatedRoot, role, 'config.toml'), 'utf8')
+    const settings = Bun.TOML.parse(toml) as CodexSettings
+    expect(settings.sandbox_mode, role).toBe('read-only')
+    expect(settings, role).not.toHaveProperty('default_permissions')
+    expect(settings, role).not.toHaveProperty('permissions')
+  }
 })
 
 test('git writes none of the refused places in a linked worktree', () => {

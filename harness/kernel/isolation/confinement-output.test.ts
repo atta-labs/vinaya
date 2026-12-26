@@ -240,6 +240,11 @@ describe('confinement builders — pinned output', () => {
   it('both sandbox probe argument builders', () => {
     expect(claudeSandboxProbeArgs('<SETTINGS_PATH>')).toEqual(EXPECTED_CLAUDE_PROBE_ARGS)
     expect(codexSandboxProbeArgs('sandbox_mode = "workspace-write"\n')).toEqual(EXPECTED_CODEX_PROBE_ARGS)
+    expect(codexSandboxProbeArgs('default_permissions = "vinaya_writer"\nweb_search = "live"\n')).toEqual([
+      'sandbox',
+      '--config',
+      'default_permissions="vinaya_writer"'
+    ])
     expect(codexSandboxProbeArgs('web_search = "live"\n')).toBeNull()
   })
 
