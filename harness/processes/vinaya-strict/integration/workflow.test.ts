@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { parse } from 'yaml'
 import type { AgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
 import { BODY_CHECKS_WORKFLOW_PATH, buildInitOps, CHECKS_WORKFLOW_PATH } from './artifacts.js'
 import type { VendoredVinaya } from '../tools/self-host.js'
@@ -132,5 +133,32 @@ describe('vinaya-body-checks.yml: principal-test-plan-wait has its own job', () 
     expect(job).toContain('contents: read')
     expect(job).toContain('pull-requests: read')
     expect(job).not.toContain('write')
+  })
+})
+
+describe('checks workflow on a loop draft', () => {
+  const ops = buildInitOps({
+    owner: 'acme',
+    repo: 'widget',
+    hookDir: '.husky',
+    selfHost: null,
+    ciSetup: null,
+    agents: new Set<AgentVendor>()
+  })
+  const op = ops.find((o) => o.kind === 'create-file' && o.path === CHECKS_WORKFLOW_PATH)
+  if (op?.kind !== 'create-file') throw new Error(`expected create-file op for ${CHECKS_WORKFLOW_PATH}`)
+  const generated = parse(op.content) as {
+    on: { pull_request: { types: string[] } }
+    jobs: Record<string, { if?: string }>
+  }
+
+  it('starts when a draft is marked ready, beside the three events it already had', () => {
+    expect(generated.on.pull_request.types).toEqual(['opened', 'reopened', 'edited', 'ready_for_review'])
+  })
+
+  it('skips its one job for a draft on a task branch, and for no other pull request', () => {
+    expect(Object.values(generated.jobs).map((job) => job.if)).toEqual([
+      "${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'task/')) }}"
+    ])
   })
 })

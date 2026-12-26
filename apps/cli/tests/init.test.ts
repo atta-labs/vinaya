@@ -3092,7 +3092,7 @@ describe('generated workflows — verified PR-body fetch, bounded backoff (O3)',
     }
   })
 
-  it('vinaya-checks.yml and vinaya-body-checks.yml trigger on opened, reopened, and edited only — never synchronize (O1, task-run-v1 20)', () => {
+  it('vinaya-checks.yml and vinaya-body-checks.yml never trigger on synchronize; only vinaya-checks.yml adds ready_for_review (O1, task-run-v1 20)', () => {
     const ops = buildInitOps({
       owner: 'acme',
       repo: 'widget',
@@ -3103,15 +3103,18 @@ describe('generated workflows — verified PR-body fetch, bounded backoff (O3)',
     })
     const checks = ops.find((op) => op.kind === 'create-file' && op.path === CHECKS_WORKFLOW_PATH)
     const bodyChecks = ops.find((op) => op.kind === 'create-file' && op.path === BODY_CHECKS_WORKFLOW_PATH)
-    for (const op of [checks, bodyChecks]) {
-      if (op?.kind !== 'create-file') continue
-      expect(op.content).toContain('types: [opened, reopened, edited]')
+    for (const [op, types] of [
+      [checks, 'types: [opened, reopened, edited, ready_for_review]'],
+      [bodyChecks, 'types: [opened, reopened, edited]']
+    ] as const) {
+      if (op?.kind !== 'create-file') throw new Error('expected a create-file op')
+      expect(op.content).toContain(types)
       // No OTHER trigger type list survives in either workflow's own `on:`
       // block — this is the sole `types:` line each file declares, so a
       // future edit re-adding `synchronize` there cannot hide behind a
       // second, differently-worded trigger list.
       const typesLines = op.content.match(/^\s*types: \[.*\]$/gm) ?? []
-      expect(typesLines).toEqual(['    types: [opened, reopened, edited]'])
+      expect(typesLines).toEqual([`    ${types}`])
     }
   })
 

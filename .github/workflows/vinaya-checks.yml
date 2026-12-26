@@ -6,12 +6,16 @@ name: Vinaya Checks
 
 on:
   pull_request:
-    types: [opened, reopened, edited]
+    types: [opened, reopened, edited, ready_for_review]
 
+# A draft pull request on a `task/` branch does not run the job below: no one has
+# reviewed its code yet, and this job builds and runs it with the log server's
+# key. Marking the draft ready fires `ready_for_review`, which runs it.
+#
 # No `synchronize` above: a push's own `vinaya pr
 # report --push` always follows it with a body edit (`gh pr edit`) carrying
-# that push's real head, which fires `edited` — the only trigger left this
-# workflow needs, against a body that already names the new head. A push
+# that push's real head, which fires `edited` — the only trigger this workflow
+# needs for a push, against a body that already names the new head. A push
 # with no following edit produces no run of this workflow, by design;
 # `evidence-fresh` still runs on every push, as its own job in
 # `vinaya-review.yml`, which triggers on `synchronize` and `edited`.
@@ -45,6 +49,7 @@ concurrency:
 jobs:
   vinaya-checks:
     name: vinaya check --all --diff-only
+    if: ${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'task/')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -611,6 +611,13 @@ function diffBaseStep(): string {
 `
 }
 
+/**
+ * The job condition that keeps a workflow off a draft on a task's branch. Such a
+ * draft runs code no reviewer has read, so `draftRunRisks` counts a job as
+ * skipped only when its `if:` is exactly this text.
+ */
+export const DRAFT_SKIP_CONDITION = "${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'task/')) }}"
+
 function checksWorkflow(selfHost: VendoredVinaya | null, ciSetup: string | null): string {
   return `# ${MANAGED_NOTE}
 #
@@ -620,12 +627,16 @@ name: Vinaya Checks
 
 on:
   pull_request:
-    types: [opened, reopened, edited]
+    types: [opened, reopened, edited, ready_for_review]
 
+# A draft pull request on a \`task/\` branch does not run the job below: no one has
+# reviewed its code yet, and this job builds and runs it with the log server's
+# key. Marking the draft ready fires \`ready_for_review\`, which runs it.
+#
 # No \`synchronize\` above: a push's own \`vinaya pr
 # report --push\` always follows it with a body edit (\`gh pr edit\`) carrying
-# that push's real head, which fires \`edited\` — the only trigger left this
-# workflow needs, against a body that already names the new head. A push
+# that push's real head, which fires \`edited\` — the only trigger this workflow
+# needs for a push, against a body that already names the new head. A push
 # with no following edit produces no run of this workflow, by design;
 # \`evidence-fresh\` still runs on every push, as its own job in
 # \`vinaya-review.yml\`, which triggers on \`synchronize\` and \`edited\`.
@@ -659,6 +670,7 @@ concurrency:
 jobs:
   vinaya-checks:
     name: ${CHECKS_JOB_NAME}
+    if: ${DRAFT_SKIP_CONDITION}
     runs-on: ubuntu-latest
     permissions:
       contents: read
