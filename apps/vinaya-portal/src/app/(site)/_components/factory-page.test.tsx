@@ -14,7 +14,7 @@ import { Limits, Line } from '../factory/_components/FactorySections'
 import { FactorySwitches } from '../factory/_components/FactorySwitches'
 import { FACTORY, PRODUCTS } from '../factory/_components/FactoryTilesHero'
 import FactoryPage, { metadata } from '../factory/page'
-import { SITE_LINKS, SITE_MENUS } from './site-nav'
+import { SITE_ACTIONS, SITE_LINKS, SITE_MENUS } from './site-nav'
 
 const dom = (element: ReactElement) => new JSDOM(renderToStaticMarkup(element)).window.document
 
@@ -224,7 +224,7 @@ describe('the factory in the site’s menus', () => {
   const bar = (at: string) =>
     dom(
       <PathnameContext.Provider value={at}>
-        <TopBar links={SITE_LINKS} />
+        <TopBar links={SITE_LINKS} actions={SITE_ACTIONS} />
       </PathnameContext.Provider>
     )
 
@@ -239,6 +239,17 @@ describe('the factory in the site’s menus', () => {
 
   it('is marked as the page being read on its own page', () => {
     expect(bar('/factory').querySelector('a[href="/factory"]')?.getAttribute('aria-current')).toBe('page')
+  })
+
+  it('has the evals apart from the bar’s links, in no menu, and marks them alone on their page', () => {
+    expect(SITE_ACTIONS).toEqual([{ label: 'Evals', href: '/evals' }])
+    const rows = SITE_MENUS.flatMap(({ sections }) => sections.flatMap(({ items }) => items.map(({ href }) => href)))
+    expect(rows).not.toContain('/evals')
+    const page = bar('/evals')
+    expect(page.querySelectorAll('a[href="/evals"]')).toHaveLength(1)
+    expect([...page.querySelectorAll('[aria-current]')].map(({ textContent }) => textContent)).toEqual(['Evals'])
+    const lit = [...page.querySelectorAll('button')].filter(({ classList }) => classList.contains('text-primary'))
+    expect(lit).toHaveLength(0)
   })
 
   it('opens the line from its own footer column, and from no other', () => {

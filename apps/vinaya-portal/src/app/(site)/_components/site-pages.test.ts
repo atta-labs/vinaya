@@ -9,7 +9,7 @@ import { DESIGN_SYSTEM_HREF } from '../../design-system/_data/nav'
 import { findDocsPage, sectionId } from '../docs/_lib/portal-docs'
 import { SITE_MENUS } from './site-nav'
 import { SiteMap } from './SiteMap'
-import { BRAIN_HREF, BRAIN_PARTS, WAY_DOCS, brainPartHref } from './site-pages'
+import { BRAIN_HREF, BRAIN_PARTS, EVALS_HREF, WAY_DOCS, brainPartHref } from './site-pages'
 
 const brainMenu = SITE_MENUS.find((menu) => menu.name === 'Vinaya Brain')
 const brainRows = brainMenu?.sections.flatMap((section) => section.items) ?? []
@@ -55,7 +55,7 @@ describe('the footer', () => {
     expect(map[0]?.blocks.map(({ title, rows }) => [title, rows.map(([label]) => label)])).toEqual([
       ['Ways of work', ['Complex work', 'Medium work', 'Simple task', 'Vibe issue']],
       ['Stages', ['Define', 'Build', 'Merge']],
-      ['How it runs', ['Plan review loop', 'Dev review loop', 'Vinaya Engine', 'Evals']],
+      ['How it runs', ['Plan review loop', 'Dev review loop', 'Vinaya Engine']],
       ['Agents', ['Roles', 'Plan reviewer', 'Developer', 'Reviewers', 'Operator', 'Archivist']],
       ['Works with', ['Your tracker', 'Your forge', 'Sandboxed agents']],
       ['Gates', ['Pull request checks', 'Task scope', 'Evidence freshness', 'All checks']],
@@ -114,7 +114,7 @@ describe('the footer', () => {
     expect(bare.map(({ label }) => label)).toEqual([])
   })
 
-  it('leads to the design system from its bar, before npm, and not from its map', () => {
+  it('leads to the evals and the design system from its bar, before npm, and not from its map', () => {
     const { document } = new JSDOM(renderToStaticMarkup(createElement(VinayaFooter, { brainHref: BRAIN_HREF }))).window
     const links = [...document.querySelectorAll('footer nav a')].map((a) => [a.textContent, a.getAttribute('href')])
     expect(links.map(([label]) => label)).toEqual([
@@ -122,12 +122,14 @@ describe('the footer', () => {
       'Vinaya Brain',
       'Vinaya Factory',
       'Docs',
+      'Evals',
       'Design system',
       'npm'
     ])
-    expect(links[4]?.[1]).toBe(DESIGN_SYSTEM_HREF)
+    expect([links[4]?.[1], links[5]?.[1]]).toEqual([EVALS_HREF, DESIGN_SYSTEM_HREF])
     const rows = SITE_MENUS.flatMap((menu) => (menu.footer ?? menu.sections).flatMap((section) => section.items))
-    expect(rows.map(({ href }) => href)).not.toContain(DESIGN_SYSTEM_HREF)
+    const mapped = rows.map(({ href }) => href)
+    expect(mapped.filter((href) => href === EVALS_HREF || href === DESIGN_SYSTEM_HREF)).toEqual([])
   })
 })
 

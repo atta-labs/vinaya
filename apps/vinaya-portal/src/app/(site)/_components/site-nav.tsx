@@ -1,13 +1,13 @@
 import { Hexagon } from 'lucide-react'
 import type { ReactNode } from 'react'
-import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
+import type { TopBarGroupItem, TopBarGroupSection, TopBarLink, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
 import { DOCS_NAV, DOCS_PAGES } from '../docs/_lib/portal-docs'
 
 import { NamedIcon } from './icons'
 import { Badge } from '@vinaya/ui'
 import { EngineScene, HarnessScene } from './harness-previews'
 import { LoopPreview } from './LoopPanel'
-import { BrainLearnsScene, EvalsScene, FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
+import { BrainLearnsScene, FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
 import {
   BRAIN_HREF,
   BRAIN_PARTS,
@@ -28,7 +28,7 @@ const DOCS_GET_STARTED = '/docs/start/get-started'
  * The site's one navigation, shared by every top bar: the site's own, the docs
  * shell's and the Vinaya process app's. Two menus come first, the two products (the Vinaya Harness, which runs the agents, and
  * Vinaya Brain, which learns from every run over the Log). The factory follows, a plain link to the page of what they
- * make together, then the docs; Studio, the app, is a link of its own. The bar
+ * make together, then the docs. The evals stand apart, at the bar's right end; Studio, the app, is a link of its own. The bar
  * marks the active one.
  *
  * Every row carries a drawn icon of the site's own family, found by the row's name, and a line short enough to sit
@@ -107,8 +107,7 @@ const HARNESS_MAP: TopBarGroupSection[] = [
   mapBlock('How it runs', [
     mapRow('Plan review loop', PLAN_REVIEW_LOOP_HREF, 'planner-and-reviewer'),
     mapRow('Dev review loop', DEV_REVIEW_LOOP_HREF, 'developer-and-reviewers'),
-    mapRow('Vinaya Engine', ENGINE_HREF),
-    mapRow('Evals', EVALS_HREF, 'evidence')
+    mapRow('Vinaya Engine', ENGINE_HREF)
   ]),
   // the agents the docs give a page or a section of their own, after the page that names them all; a reviewer of any
   // kind is drawn as the Harness page's team draws it
@@ -169,15 +168,6 @@ const HARNESS_STEPS: TopBarGroupItem[] = [
       title: 'The power behind every loop',
       line: 'One Engine starts the loops and keeps them running.',
       art: <EngineScene />
-    }
-  },
-  {
-    ...row('Evals', EVALS_HREF, 'Models, side by side', 'evidence'),
-    eyebrow: 'Test',
-    preview: {
-      title: 'The same tasks, model by model',
-      line: 'Open a case to see how each model did.',
-      art: <EvalsScene />
     }
   }
 ]
@@ -342,3 +332,6 @@ export const SITE_LINKS: TopBarNavItem[] = [
   { label: 'Factory', href: FACTORY_HREF },
   menuLink(DOCS, DOCS_WIDTH)
 ]
+
+/** The links at the bar's right end, before the color scheme switch. The footer's bar has the evals too, not its map. */
+export const SITE_ACTIONS: TopBarLink[] = [{ label: 'Evals', href: EVALS_HREF }]
