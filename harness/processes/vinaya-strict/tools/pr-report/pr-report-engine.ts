@@ -858,7 +858,7 @@ function hashField(hash: ReturnType<typeof createHash>, value: string | Buffer):
 async function collectStateFields(cwd?: string): Promise<(string | Buffer)[] | null> {
   const head = await gitOrNull(['rev-parse', 'HEAD'], cwd)
   if (!head) return null
-  const status = await gitOrNull(['status', '--porcelain=v1', '-uall', '-z'], cwd)
+  const status = await gitOrNull(['status', '--porcelain=v1', '-uall', '-z', '--ignore-submodules=dirty'], cwd)
   if (status === null) return null
   const ignored = await gitOrNull(
     ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
@@ -866,7 +866,7 @@ async function collectStateFields(cwd?: string): Promise<(string | Buffer)[] | n
     false
   )
   if (ignored === null) return null
-  const diff = await gitOrNull(['diff', 'HEAD'], cwd)
+  const diff = await gitOrNull(['diff', '--ignore-submodules=dirty', 'HEAD'], cwd)
   if (diff === null) return null
   const fields: (string | Buffer)[] = [hostname(), head, status, ignored, diff]
   const untracked = status
