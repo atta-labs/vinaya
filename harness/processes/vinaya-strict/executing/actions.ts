@@ -4219,6 +4219,8 @@ export function createRoleLaunchers(options: {
   effort?: string
   /** Claude's sandbox may use Unix sockets (the Linux host opt-in); the Codex adapter has no such filter. */
   allowUnixSockets?: boolean
+  /** The repository's `agentLocalPorts` opt-in: each role that runs commands may use this machine's ports. */
+  allowLocalPorts?: boolean
   /** Seconds each role's dev-tools calls may run; the generators never go below the shared default, which an absent value keeps. */
   devToolsTimeoutSec?: number
   /** Copy the operator's Codex subscription login into each Codex role's generated CODEX_HOME (a live run). */
@@ -4255,6 +4257,7 @@ export function createRoleLaunchers(options: {
       mcpCommand: options.mcpCommands?.[role] ?? options.mcpCommand,
       variables: options.variables,
       allowUnixSockets: options.allowUnixSockets,
+      allowLocalPorts: options.allowLocalPorts,
       openHookFolders,
       ...(options.trial === undefined ? {} : { trial: options.trial }),
       ...(options.devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec: options.devToolsTimeoutSec })

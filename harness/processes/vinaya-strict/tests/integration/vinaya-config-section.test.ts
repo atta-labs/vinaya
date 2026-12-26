@@ -29,6 +29,7 @@ const VINAYA_KEYS = [
   'batch',
   'factoryMode',
   'scopeBoundary',
+  'agentLocalPorts',
   'reviewPolicy',
   'securityScan',
   'gateCutovers',

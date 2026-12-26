@@ -1044,6 +1044,18 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{ "scopeBoundary": "record" }`
   },
   {
+    key: 'agentLocalPorts',
+    type: 'boolean (optional)',
+    semantics: [
+      "Lets a role with a shell of its own, on Claude Code and on Codex, listen on this machine's ports and connect to them, so a test that starts a server or talks to a local database can run. A role that runs no commands never gets it. Absent means off. Read from the default branch's configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read leaves it off.",
+      "On macOS it opens every port of the machine, not only the test's own: a local proxy, a debugger, a database or a development server that has internet can then be used by the agent, and through it the agent may reach what its own list refuses. A server that listens on all addresses may be called from other machines. Turn it on only for a machine where nothing of that kind runs, or where the owner accepts it.",
+      "Hosts outside the role's list stay refused on Claude Code. On Codex on macOS the option also lets the agent connect to port 53 of any host, on the internet or on the local network, past the role's list, so what the agent can read can be sent out that way.",
+      "On Linux, Claude Code's documentation says that its key has no effect, because each sandboxed command has its own localhost. Codex's documentation says that its key allows wider local and private network access and names no difference between systems; it was not tried on Linux.",
+      'It applies to a task run and to an evaluation trial. The older role dispatch, single-role evaluations, plan reviews and the Council do not read it and keep the refusal.'
+    ],
+    example: `{ "agentLocalPorts": true }`
+  },
+  {
     key: 'runtimeDir',
     type: 'string (optional)',
     semantics: [
