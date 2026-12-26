@@ -97,12 +97,13 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict,
@@ -387,8 +388,8 @@ export interface WholeLoopPorts {
   runHiddenTests(request: HiddenTestRequest): Promise<TestResult[]>
   /** Runs the start-only steps in one child process and returns what each reported. */
   runStartSteps(request: StartRequest): Promise<StartStepReport[]>
-  /** The Vinaya checkout that runs the trial, as it is now. */
-  checkout(): CheckoutState
+  /** The Vinaya checkout that runs the trial, as it is now, the trial's own result file aside. */
+  checkout(resultPath: string): CheckoutState
   /** The directory each trial's own folder is made under. */
   workRoot(): string
   now(): number
@@ -1099,8 +1100,21 @@ function trialEnding(end: RunEnd, testsNotRun: boolean, logFolder: string): Tria
   return end.kind === 'timed-out' ? 'outOfTime' : 'finished'
 }
 
-/** The checkout at `root`: its commit and whether it holds uncommitted files. It refuses nothing. */
-export function readCheckout(root: string): CheckoutState {
+/** Whether `file` is the result file, or a version of it staged beside it. */
+function isResultFile(file: string, resultPath: string): boolean {
+  const name = basename(resultPath)
+  const staged = basename(file).startsWith(`${name}.`) && /^\d+\.tmp$/.test(basename(file).slice(name.length + 1))
+  if (basename(file) !== name && !staged) return false
+  const folder = dirname(resolve(resultPath))
+  return existsSync(folder) && realpathSync(dirname(file)) === realpathSync(folder)
+}
+
+/**
+ * The checkout at `root`: its commit and whether it holds uncommitted files.
+ * An untracked result file of the trial is the runner's own write, not one of
+ * them. It refuses nothing.
+ */
+export function readCheckout(root: string, resultPath: string): CheckoutState {
   const read = (args: readonly string[]): string | null => {
     try {
       const ran = runGit(root, args)
@@ -1109,10 +1123,15 @@ export function readCheckout(root: string): CheckoutState {
       return null
     }
   }
-  const status = read(['status', '--porcelain', '--untracked-files=normal'])
+  // Every untracked file by name: a folder listed whole could hold the result file and others.
+  const status = read(['status', '--porcelain', '-z', '--untracked-files=all'])
+  const uncommitted = status
+    ?.split('\0')
+    .filter(Boolean)
+    .some((entry) => !entry.startsWith('?? ') || !isResultFile(join(root, entry.slice(3)), resultPath))
   return {
     commit: read(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']),
-    uncommitted: status === null ? null : status !== ''
+    uncommitted: uncommitted ?? null
   }
 }
 
@@ -1898,7 +1917,7 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
   const pollMs = options.pollMs ?? 30_000
   deps.log(`whole-loop: ${c.id} (${options.split}) on ${backend} ${flow} ${adapter}, attempt ${options.attempt}`)
   const startedAt = new Date(deps.now()).toISOString()
-  const checkout = deps.checkout()
+  const checkout = deps.checkout(resultPath)
   const facts = (trial: OpenTrial, pullRequest: number | null, changed: boolean | null): WholeLoopTrialFacts => ({
     schemaVersion: 2,
     suite: WHOLE_LOOP_SUITE,
@@ -1982,7 +2001,7 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
     // The record leaves the hidden tests `undefined` only when they could not run; with no change there was nothing to run.
     const testsNotRun = (record.measuredChange?.changedPaths.length ?? 0) > 0 && record.hiddenTests === undefined
     const result: WholeLoopResult = {
-      ...facts(trial, pullRequest?.number ?? null, checkoutChanged(checkout, deps.checkout())),
+      ...facts(trial, pullRequest?.number ?? null, checkoutChanged(checkout, deps.checkout(resultPath))),
       ending: trialEnding(end, testsNotRun, logFolder),
       end,
       readyGate: readyGateOf(pullRequest, published),
@@ -2846,7 +2865,7 @@ export function productionWholeLoopPorts(): WholeLoopPorts {
     runHiddenTests: runHiddenTestsInGradingCopy,
     runStartSteps: (request) =>
       spawnStartSteps(request, (file) => [resolve(import.meta.dir, 'whole-loop.ts'), '--start-child', file]),
-    checkout: () => readCheckout(REPOSITORY_ROOT),
+    checkout: (resultPath) => readCheckout(REPOSITORY_ROOT, resultPath),
     workRoot: () => stepOneWorkRoot(),
     now: () => Date.now(),
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),

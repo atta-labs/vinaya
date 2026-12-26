@@ -2800,18 +2800,38 @@ describe('a trial says what ran it', () => {
     expect((await gradedTrial()).model).toBeNull()
   })
 
-  it('reads a real checkout: clean, changed, and no commit where there is none', () => {
+  it('does not count its own result file inside the checkout as a change', async () => {
     const root = fixtureDir('whole-loop-checkout')
     sh(root, ['init', '-q', '-b', 'main'])
-    expect(readCheckout(root).commit).toBeNull()
+    sh(root, ['commit', '-q', '--allow-empty', '-m', 'one'])
+    const resultPath = join(root, 'results', 'result.json')
+    const read = (deps: WholeLoopPorts) => {
+      deps.checkout = (path) => readCheckout(root, path)
+    }
+    // The second trial starts with the first one's result file in place.
+    for (const attempt of [1, 2]) {
+      const result = await gradedTrial(read, { resultPath, attempt })
+      expect(result.checkout.changed).toBe(false)
+    }
+    writeFileSync(`${resultPath}.123.tmp`, '{}\n')
+    expect(readCheckout(root, resultPath).uncommitted).toBe(false)
+    writeFileSync(join(root, 'results', 'other.json'), '{}\n')
+    expect(readCheckout(root, resultPath).uncommitted).toBe(true)
+  })
+
+  it('reads a real checkout: clean, changed, and no commit where there is none', () => {
+    const root = fixtureDir('whole-loop-checkout')
+    const resultPath = join(fixtureDir('whole-loop-result'), 'result.json')
+    sh(root, ['init', '-q', '-b', 'main'])
+    expect(readCheckout(root, resultPath).commit).toBeNull()
     writeFileSync(join(root, 'file.txt'), 'one\n')
     sh(root, ['add', '-A'])
     sh(root, ['commit', '-q', '-m', 'one'])
     const commit = sh(root, ['rev-parse', 'HEAD'])
-    expect(readCheckout(root)).toEqual({ commit, uncommitted: false })
+    expect(readCheckout(root, resultPath)).toEqual({ commit, uncommitted: false })
     writeFileSync(join(root, 'new.txt'), 'new\n')
-    expect(readCheckout(root)).toEqual({ commit, uncommitted: true })
-    expect(readCheckout(join(root, 'absent'))).toEqual({ commit: null, uncommitted: null })
+    expect(readCheckout(root, resultPath)).toEqual({ commit, uncommitted: true })
+    expect(readCheckout(join(root, 'absent'), resultPath)).toEqual({ commit: null, uncommitted: null })
   })
 })
 
