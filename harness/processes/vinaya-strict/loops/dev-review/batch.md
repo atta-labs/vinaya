@@ -553,7 +553,8 @@ completed. A check that is missing, queued, running, skipped, neutral,
 cancelled or failed keeps the pull request waiting, and the reason names the
 check and its state. A missing check is not by itself work for the task's run.
 Factory mode and the named check come from one read of the configuration; when
-it cannot be read, or names two different checks, nothing merges. With no check
+it cannot be read, is not readable as JSON, does not satisfy the schema, or
+names two different checks, nothing merges and nothing reads ready to merge. With no check
 named, nothing extra is asked. The batch's status view and a run started alone
 apply the same rule, and with factory mode off no pull request reads ready to
 merge while the check does not count. The Principal's test plan wait check is judged like any

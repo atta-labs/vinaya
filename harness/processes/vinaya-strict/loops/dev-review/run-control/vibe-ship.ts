@@ -60,7 +60,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ghApiGet, ghApiGetAllPagesAsync } from '@harness/kernel/adapters/code-host/github/gh.js'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
-import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
+import { loadTrustAnchorConfigStrict, resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { label } from '@harness/workflow/tools/task-contract/forge/labels.js'
 import { parseRegistry } from '@harness/workflow/tools/task-contract/parse-registry.js'
@@ -321,7 +321,7 @@ export async function readRequiredChecks(
   const { fetchMergeChecks, fetchWorkflowRuns, namedCheckState } = await import('./batch-merge.js')
   let required: RequiredCiPolicy | null
   try {
-    required = (reads.requiredCheck ?? readTrustedRequiredCiPolicy)()
+    required = (reads.requiredCheck ?? (() => readTrustedRequiredCiPolicy(() => loadTrustAnchorConfigStrict())))()
   } catch (error) {
     return { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
   }

@@ -5,7 +5,7 @@ import type { TrustAnchorFetcher } from '@harness/kernel/config/loader/config-lo
 import {
   loadTrustAnchorConfig,
   resolveFactoryMode,
-  loadTrustAnchorConfigOrThrow,
+  loadTrustAnchorConfigStrict,
   resolveReleaseActor,
   resolveTrustedPrincipals,
   type VinayaConfig
@@ -716,7 +716,7 @@ export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: Tru
   type ConfigRead = { config: VinayaConfig | null } | { error: unknown }
   const readConfig = (): ConfigRead => {
     try {
-      return { config: loadTrustAnchorConfigOrThrow(trustAnchor) }
+      return { config: loadTrustAnchorConfigStrict(trustAnchor) }
     } catch (error) {
       return { error }
     }

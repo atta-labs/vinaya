@@ -1186,4 +1186,30 @@ describe('default merge step asks for the check', () => {
     const { deps } = step({ prePush: { requiredCi: NAMED } }, running)
     expect(inspectMerge(deps, 'plan', { id: '5' }, 77, false).kind).toBe('waiting')
   })
+
+  const unusable: [string, string][] = [
+    ['does not satisfy the schema', JSON.stringify({ prePush: { requiredCi: { ...NAMED, check: 'Other CI' } } })],
+    ['is not JSON', '{ not json']
+  ]
+  for (const [name, content] of unusable) {
+    test(`a configuration that ${name} never reads ready to merge`, async () => {
+      const { deps } = step({}, running)
+      const real = defaultMergeStepDeps(repo, () => Buffer.from(content, 'utf-8').toString('base64'))
+      const outcome = await stepMerge(
+        { ...deps, readFactoryMode: real.readFactoryMode, readRequiredCheck: real.readRequiredCheck },
+        'plan',
+        { id: '5' },
+        77
+      )
+      expect(outcome.kind).toBe('waiting')
+      expect(describeMergeOutcome(outcome)).toContain('cannot be used')
+    })
+  }
+
+  test('a default branch with no configuration file names no check', () => {
+    const absent = defaultMergeStepDeps(repo, () => {
+      throw new Error('HTTP 404: Not Found')
+    })
+    expect(absent.readRequiredCheck()).toBeNull()
+  })
 })
