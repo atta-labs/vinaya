@@ -9,6 +9,9 @@
   "batch": {
     "maxCapacity": 3
   },
+  "planning": {
+    "reviewRoundLimit": 4
+  },
   "prePush": {
     "alwaysRun": [
       "apps/cli/tests/ci-shards.test.ts",
