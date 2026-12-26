@@ -4,7 +4,6 @@ import { isGitHubOutageText } from './round-assess.js'
 import type { VerdictObservation } from '@harness/workflow/tools/dev-review-policy/types'
 import type { recoverLoopState } from './pause-resume.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
-import { LOG_FOLDER_ONLY_ENV } from '@harness/kernel/log/log-sink.js'
 import { RUNTIME_DIR_ENV_KEY, UNATTENDED_ENV_KEY } from '@harness/kernel/run-paths.js'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
@@ -145,11 +144,19 @@ const COMMIT_ENV_EXTRA_KEYS = [
   'VINAYA_PARENT_EVENT',
   'VINAYA_WORK_REF',
   'VINAYA_FLOW',
+  'VINAYA_FLOW_VERSION',
+  'VINAYA_RUNTIME',
+  'VINAYA_PROCESS_ID',
+  'VINAYA_PROCESS_VERSION',
+  'VINAYA_PROCESS_DIGEST',
+  'VINAYA_RUNNER_ID',
+  'VINAYA_RUNNER_VERSION',
   'VINAYA_PR',
   'VINAYA_REPO',
   RUNTIME_DIR_ENV_KEY,
   UNATTENDED_ENV_KEY,
-  LOG_FOLDER_ONLY_ENV
+  // The mark that keeps an evaluation's records out of the live Log.
+  'VINAYA_LOG_FOLDER_ONLY'
 ] as const
 
 /**

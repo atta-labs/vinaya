@@ -62,7 +62,9 @@ describe('the tracked hook folder', () => {
     './.vinaya/hooks/pre-push',
     '.vinaya/Hooks/pre-commit',
     '.VINAYA/hooks/new-hook',
-    '.Vinaya/HOOKS'
+    '.Vinaya/HOOKS',
+    '.vinaya',
+    '.Vinaya'
   ])('hook folder: %s is protected', (path) => {
     expect(isProtectedAdminPath(path)).toBe(true)
   })

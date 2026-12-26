@@ -38,7 +38,13 @@ import {
 } from '../driver/developer-dispatch.js'
 import { fastForwardedOntoDefaultTip, mergedMovedParent } from '../driver/developer-publication.js'
 import { resolveHead } from '../driver/gate-reading.js'
-import { ensureDefaultTipObject, gitOk, uncommittedPaths, worktreePathsAsAt } from '../driver/git-defaults.js'
+import {
+  ensureDefaultTipObject,
+  gitOk,
+  uncommittedPaths,
+  withBranchProgramsOff,
+  worktreePathsAsAt
+} from '../driver/git-defaults.js'
 import { isHookFolderPath } from '@harness/workflow/tools/task-contract/protected-paths'
 import type { EngineDeveloperOperations, PushTaskBranchInput } from './engine-developer-operations.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
@@ -403,13 +409,15 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     ...new Set([...(range.base ? d.gitWorktreeChangedPaths(worktree, range.base) : []), ...range.extraPaths])
   ]
   const committedPaths = (remoteHead: string | null): string[] => publicationChangedPaths(publicationRange(remoteHead))
-  const worktreeChangedPaths = (remoteHead: string | null): string[] => {
-    const unpushed = d.readUnpushedWorkDetail(worktree)
-    const range = publicationRange(remoteHead)
-    const diffPaths = publicationChangedPaths(range)
-    const extraDirtyPaths = range.base ? helpers.defaultGitWorktreeUntrackedPaths(worktree) : unpushed.dirtyFiles
-    return [...new Set([...diffPaths, ...extraDirtyPaths])]
-  }
+  // Read before the protected changes are judged, so no hook or monitor of the worktree may start.
+  const worktreeChangedPaths = (remoteHead: string | null): string[] =>
+    withBranchProgramsOff(() => {
+      const unpushed = d.readUnpushedWorkDetail(worktree)
+      const range = publicationRange(remoteHead)
+      const diffPaths = publicationChangedPaths(range)
+      const extraDirtyPaths = range.base ? helpers.defaultGitWorktreeUntrackedPaths(worktree) : unpushed.dirtyFiles
+      return [...new Set([...diffPaths, ...extraDirtyPaths])]
+    })
   const prChangedPaths = async (): Promise<string[] | null> => {
     const head = d.readWorktreeHead(worktree)
     if (head === null) return null
@@ -639,8 +647,20 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   }
   // Asked before a call builds, commits or runs a check: a protected change of this worktree that the task's Surface
   // does not name is refused while nothing of the branch has run. The refusal at the push stays behind it.
-  const protectedChangeRefusal = (rangeHead: string | null) => {
-    if (publicationRange(rangeHead).base === null) return unresolvedBase()
+  const protectedChangeRefusal = (rangeHead: string | null) => withBranchProgramsOff(() => judgeProtected(rangeHead))
+  const judgeProtected = (rangeHead: string | null) => {
+    if (publicationRange(rangeHead).base === null)
+      return {
+        ok: false as const,
+        error: devToolError(
+          'dependency_unavailable',
+          'same_attempt',
+          'not_started',
+          'branch-base',
+          'the branch base could not be resolved, so the protected changes could not be judged',
+          'Restore the branch base and make the same call again.'
+        )
+      }
     const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
     // A declared generated output is the loop's own: a Developer edit there is put back, not refused.
     const declared = params.generatedOutputs?.outputPaths?.() ?? new Set<string>()
@@ -822,7 +842,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       const remoteHeadBefore = safeRemoteHead()
       const engine = params.enginePublication
       const headBefore = d.readWorktreeHead(worktree)
-      const unpushed = d.readUnpushedWorkDetail(worktree)
+      const unpushed = withBranchProgramsOff(() => d.readUnpushedWorkDetail(worktree))
       let pending = engine && headBefore !== null ? pendingPushOperation(root, task, branch, headBefore) : null
       if (
         pending &&
@@ -854,7 +874,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       // outside the frozen task Surface. Checked before the commit, over every path the push would carry — dirty
       // files and commits already made locally alike.
       if (pending === null && params.readContinuation !== undefined) {
-        const refusal = scopeBoundaryRefusal(params.readContinuation, rangeHead)
+        const read = params.readContinuation
+        const refusal = withBranchProgramsOff(() => scopeBoundaryRefusal(read, rangeHead))
         if (refusal !== null) return refusal
       }
       // A push already sent is settled; anything else is judged before the build and the commit.
@@ -862,7 +883,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         const refusal = protectedChangeRefusal(rangeHead)
         if (refusal !== null) return refusal
       }
-      if (unpushed.dirtyFiles.length > 0) d.buildVendoredCliIfMissing(worktree)
+      // A call that only settles a sent push commits nothing, so it builds nothing either.
+      if (pending === null && unpushed.dirtyFiles.length > 0) d.buildVendoredCliIfMissing(worktree)
       const scanBase = publicationRange(rangeHead).base
       if (scanBase === null) return unresolvedBase()
       const diff = d.gitWorktreeDiffText(worktree, scanBase)
@@ -900,7 +922,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       let putBack: string[] = []
       // A hand edit of a generated hook is put back before the commit, which would otherwise run it.
       if (committing && headBefore !== null) {
-        const restored = params.generatedOutputs?.restoreHooksBeforeCommit?.(headBefore)
+        const restored = withBranchProgramsOff(() => params.generatedOutputs?.restoreHooksBeforeCommit?.(headBefore))
         if (restored && !restored.ok) return generatedOutputStop(restored.reason)
         if (restored?.ok && restored.restored.length > 0) {
           putBack = restored.restored

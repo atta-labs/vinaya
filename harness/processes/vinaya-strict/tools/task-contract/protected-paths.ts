@@ -14,7 +14,7 @@ const HOOK_PATHS: readonly string[] = ['.vinaya/hooks/']
  * The folders that hold agent settings or git hooks. A link or a file put in one's place replaces what is under it, so
  * the folder's own name is protected too.
  */
-const PROTECTED_FOLDERS: readonly string[] = ['.claude', '.claude/hooks', '.codex', '.vinaya/hooks']
+const PROTECTED_FOLDERS: readonly string[] = ['.claude', '.claude/hooks', '.codex', '.vinaya', '.vinaya/hooks']
 
 /** A case-insensitive file system (the macOS default) opens `.MCP.json` for `.mcp.json`. */
 const foldCase = (path: string): string => path.toUpperCase().toLowerCase()

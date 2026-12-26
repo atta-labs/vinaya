@@ -248,7 +248,8 @@ worktree carries a protected change, committed or not, that the task's Surface
 does not name, `publish_changes` and `run_checks`, on either agent and with or
 without an open pull request, return a `policy_refusal` of the check
 `protected-path` before the controller builds, commits or runs a check for the
-call, so nothing of the branch has run for it: the text names every such file
+call, so nothing of the branch has run for it (its own reads until then run with git hooks and `core.fsmonitor`
+off, and a path reached through a linked folder never counts as unchanged): the text names every such file
 and gives the two next steps — restore each file as the default branch has it
 and publish again, or end the turn with a request to widen the Surface that
 names it. A file only the default branch moved, one a merge left open brings in
@@ -261,7 +262,9 @@ with the work committed and nothing pushed. Any other push failure outside the
 pre-push hook is still raised.
 Those agent settings are matched in any letter case, and the names of the
 folders that hold them (`.claude`, `.claude/hooks`, `.codex`) are protected
-too, covered only by a Surface entry for that folder or one above it. The
+too, covered only by a Surface entry for that folder or one above it; so are
+the names `.vinaya` and `.vinaya/hooks`, since a link put in one's place would
+replace the hooks. The
 changed paths are read with rename detection off, so a protected file moved
 away is listed under its old name.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:...(err instanceof ProtectedPathError ? { protectedPath: true } : {}), -->

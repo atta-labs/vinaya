@@ -5,7 +5,19 @@ import {
   makeGeneratedOutputRepo
 } from '@harness/workflow/tools/task-contract/generated-output-fixture'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
@@ -1925,6 +1937,35 @@ describe('a protected change is refused before anything of the branch runs', () 
         }
       })
     }
+
+    test(`${agent}: the refusal runs no hook of the worktree, not even while reading it`, async () => {
+      const repo = taskRepo()
+      try {
+        const marker = join(runtimeRoot, 'hook-ran')
+        repo.git('config', 'core.hooksPath', '.vinaya/hooks')
+        repo.write('.vinaya/hooks/post-index-change', `#!/bin/sh\ntouch '${marker}'\n`)
+        chmodSync(join(repo.root, '.vinaya/hooks/post-index-change'), 0o755)
+        // Stale stat data makes a plain `git status` rewrite the index, which runs that hook.
+        utimesSync(join(repo.root, WORKFLOW_FILE), new Date(0), new Date(0))
+        await expectRefused(session(repo, agent), ['.vinaya/hooks/post-index-change'])
+        expect(existsSync(marker)).toBe(false)
+      } finally {
+        repo.cleanup()
+      }
+    })
+
+    test(`${agent}: a hook folder reached through a link is refused, though every file in it reads the same`, async () => {
+      const repo = taskRepo()
+      try {
+        cpSync(join(repo.root, '.vinaya'), join(repo.root, 'x'), { recursive: true })
+        repo.write('x/hooks/post-commit', '#!/bin/sh\n')
+        rmSync(join(repo.root, '.vinaya'), { recursive: true })
+        symlinkSync('x', join(repo.root, '.vinaya'))
+        await expectRefused(session(repo, agent), ['.vinaya', HOOK])
+      } finally {
+        repo.cleanup()
+      }
+    })
 
     test(`${agent}: a protected file only the default branch moved is accepted`, async () => {
       const repo = taskRepo()

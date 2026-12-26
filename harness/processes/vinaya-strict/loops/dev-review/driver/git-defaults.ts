@@ -396,6 +396,34 @@ export function treeEntriesAt(
 }
 
 /**
+ * Runs `run` with git hooks and `core.fsmonitor` off for every git command it starts: a read that refreshes the index
+ * would otherwise run the worktree's `post-index-change` hook with this process's whole environment. `run` must be
+ * synchronous, since the settings stand in `process.env` only until it returns.
+ */
+export function withBranchProgramsOff<T>(run: () => T): T {
+  const count = process.env.GIT_CONFIG_COUNT
+  const first = Number(count ?? 0)
+  const settings = [
+    ['core.hooksPath', '/dev/null'],
+    ['core.fsmonitor', 'false']
+  ] as const
+  const added: string[] = []
+  for (const [offset, [key, value]] of settings.entries()) {
+    process.env[`GIT_CONFIG_KEY_${first + offset}`] = key
+    process.env[`GIT_CONFIG_VALUE_${first + offset}`] = value
+    added.push(`GIT_CONFIG_KEY_${first + offset}`, `GIT_CONFIG_VALUE_${first + offset}`)
+  }
+  process.env.GIT_CONFIG_COUNT = String(first + settings.length)
+  try {
+    return run()
+  } finally {
+    for (const name of added) delete process.env[name]
+    if (count === undefined) delete process.env.GIT_CONFIG_COUNT
+    else process.env.GIT_CONFIG_COUNT = count
+  }
+}
+
+/**
  * The paths the worktree holds otherwise than the last commit: changed, staged or not, and untracked. `null` when git
  * cannot answer.
  */
@@ -415,8 +443,24 @@ export function uncommittedPaths(worktreePath: string): string[] | null {
   }
 }
 
-/** The `<mode> <object>` git would record for the worktree's `path`: `null` when absent, `undefined` when unreadable. */
+/** Whether a folder above `path` in the worktree is a link or no folder, so that reading `path` reads something else. */
+function hasForeignParent(worktreePath: string, path: string): boolean {
+  const parts = path.split('/').slice(0, -1)
+  return parts.some((_, depth) => {
+    try {
+      return !lstatSync(join(worktreePath, ...parts.slice(0, depth + 1))).isDirectory()
+    } catch (err) {
+      return (err as { code?: string }).code !== 'ENOENT'
+    }
+  })
+}
+
+/**
+ * The `<mode> <object>` git would record for the worktree's `path`: `null` when absent, `undefined` when unreadable or
+ * reached through a folder that is a link.
+ */
 function worktreeEntry(worktreePath: string, path: string): string | null | undefined {
+  if (hasForeignParent(worktreePath, path)) return undefined
   const file = join(worktreePath, path)
   const hash = (args: string[], input?: string): string =>
     execFileSync('git', ['-C', worktreePath, 'hash-object', ...args], {
