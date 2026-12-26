@@ -95,6 +95,7 @@ import {
   isApprovalCarried,
   isSentBack,
   latestRecord,
+  liveWithdrawalStands,
   NO_COUNTERS,
   ok,
   owedConflictRepair,
@@ -2861,6 +2862,7 @@ export function newestApprovedPair(task: TaskInput, results: Results): PostedVer
   // The newest judgment sent the Developer back: no older clean pair, kept, held or posted, stands behind it.
   if (sendBack?.kind === 'review' || sendBack?.kind === 'live-red' || sendBack?.kind === 'principal-send-back')
     return null
+  if (liveWithdrawalStands(results)) return null
   // A kept baseline or held pair is the newest judgment of this run, read before any posted comment: the run posts a
   // verdict only at publication, after the pair it posts, so no posted verdict is newer than a pair the run still
   // holds or kept. A pair read from the open pull request (below) is the newest authenticated verdict of each seat.
