@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { briefHash, policyDigest } from '../tools/task-contract/review-input-manifest'
 import type { ReviewPolicy } from '../tools/task-contract/review-policy'
 import type { StepNodeResult } from '@attalabs/vinaya-engine'
@@ -64,8 +65,14 @@ export interface DeveloperPromptFacts {
    * when none is left; absent or null when no merge is open.
    */
   openMergeFiles?: readonly string[] | null
-  /** True for the first Developer turn after the run resumed from a Principal ruling. */
-  rulingsOwed?: boolean
+  /**
+   * The keys (`rulingEntries`) of the rulings a Developer turn has already been given: a continued session's prompt
+   * holds every other ruling in its own words. Absent or null when the caller keeps no record, and then a continued
+   * session's prompt holds none.
+   */
+  givenRulings?: readonly string[] | null
+  /** False while no pull request is open, when `rulings` is the Issue's own list; absent means the pull request's. */
+  rulingsOfPullRequest?: boolean
   /** What a resumed session is told about where it is. */
   resume: { task: number; branch: string; worktree: string; remoteHead: string | null }
   /** The previous round's held review verdicts, rendered (reviewer, then security). */
@@ -174,6 +181,19 @@ export function issueRulingsBlock(rulings: readonly string[]): string | null {
   return rulings.length === 0
     ? null
     : `Principal ruling on this pause:\n\n${rulings.map((r, i) => `${i + 1}. ${r}`).join('\n')}\n`
+}
+
+/**
+ * Each ruling of one list with the key it is recorded under: its list, which of the identical texts it is there, and
+ * the hash of its words. Never its number: an Issue and a pull request number their rulings separately.
+ */
+export function rulingEntries(rulings: readonly string[], list: 'issue' | 'pr'): { key: string; ruling: string }[] {
+  const seen = new Map<string, number>()
+  return rulings.map((ruling) => {
+    const occurrence = (seen.get(ruling) ?? 0) + 1
+    seen.set(ruling, occurrence)
+    return { key: `${list}:${occurrence}:${createHash('sha256').update(ruling).digest('hex')}`, ruling }
+  })
 }
 
 /** The loop's `keptWorkNote`: the worktree's unpublished work is the Developer's own, to continue and publish. */
@@ -471,7 +491,8 @@ export function developerTurnKind(
 function answerPromptText(
   kind: DeveloperTurnKind,
   facts: DeveloperPromptFacts,
-  results: Readonly<Record<string, StepNodeResult>>
+  results: Readonly<Record<string, StepNodeResult>>,
+  issueRulings: readonly string[] = facts.issueRulings
 ): string | null {
   const sendBack = latestSendBack(results)
   const doctrineLine = `Per your role doctrine (\`bun apps/cli/src/index.ts doctrine --role developer --print\`): ${publishingInstructionLine()}`
@@ -488,7 +509,7 @@ function answerPromptText(
         facts.flow === 'v2'
           ? 'Your previous turn left no staged pull-request body: call `open_pull_request` with the full PR-report body.'
           : 'Your previous turn left no commit on this branch yet, and no open pull request.',
-        issueRulingsBlock(facts.issueRulings),
+        issueRulingsBlock(issueRulings),
         doctrineLine,
         facts.flow === 'v2' ? FLOW_V2_NOTE : null
       ])
@@ -568,14 +589,27 @@ function revisionPromptText(
  *   rulings, the kept-work note, the turn-result instruction), the full context packet, the frozen brief;
  * - later turns: required sources, the delta context packet (naming the continued session), the resume
  *   context, the revision text, the turn-result instruction.
- * The Flow's own rendered line is not sent: the loop's Developer receives none.
+ * The Flow's own rendered line is not sent: the loop's Developer receives none. A continued session's prompt also
+ * holds, in their own words, the rulings not yet given to it.
  */
 export function developerPrompt(
-  _rendered: string,
+  rendered: string,
   facts: DeveloperPromptFacts,
   results: Readonly<Record<string, StepNodeResult>>,
   context: { resumeSessionId?: string } = {}
 ): string {
+  return developerPromptWithRulings(rendered, facts, results, context).prompt
+}
+
+/** `developerPrompt`, with the keys of the rulings whose words the prompt holds. */
+export function developerPromptWithRulings(
+  _rendered: string,
+  facts: DeveloperPromptFacts,
+  results: Readonly<Record<string, StepNodeResult>>,
+  context: { resumeSessionId?: string } = {}
+): { prompt: string; heldRulings: string[] } {
+  const issueEntries = rulingEntries(facts.issueRulings, 'issue')
+  const listEntries = rulingEntries(facts.rulings, facts.rulingsOfPullRequest === false ? 'issue' : 'pr')
   const retained = buildDeveloperFullPacket({
     brief: facts.brief,
     briefDigest: briefHash(facts.brief),
@@ -598,8 +632,10 @@ export function developerPrompt(
   // published pull request, or a run continued on another agent. It gets the whole first-turn prompt, led by the
   // conflict, failing checks, findings or answer it carries, since the delta prompt leans on a session it lacks.
   const sessionless = kind !== 'first' && context.resumeSessionId === undefined
-  if (kind === 'first' || sessionless)
-    return join([
+  if (kind === 'first' || sessionless) {
+    // The whole prompt holds both lists: the Issue's rulings in their block, the other list in the context packet.
+    const heldRulings = [...new Set([...issueEntries, ...listEntries].map((entry) => entry.key))]
+    const prompt = join([
       facts.sources.block,
       openMergePromptText(facts.openMergeFiles),
       !sessionless
@@ -623,6 +659,8 @@ export function developerPrompt(
       renderContextPacket(retained),
       facts.brief
     ])
+    return { prompt, heldRulings }
+  }
   // The brief the session was last handed differs from the one read now: the brief was superseded, so this packet
   // carries the new text once. No record of a delivered brief (none was kept) means nothing to compare.
   const superseded = facts.deliveredBriefHash != null && facts.deliveredBriefHash !== briefHash(facts.brief)
@@ -642,23 +680,30 @@ export function developerPrompt(
       publishingInstructionLine()
     ]
   })
-  return join([
+  const given = facts.givenRulings == null ? null : new Set(facts.givenRulings)
+  const owedIssue = given === null ? [] : issueEntries.filter((entry) => !given.has(entry.key))
+  // Before a pull request both lists are the Issue's, so a ruling already in the first block is not repeated.
+  const owedList =
+    given === null
+      ? []
+      : listEntries.filter((entry) => !given.has(entry.key) && !owedIssue.some((issue) => issue.key === entry.key))
+  const owedIssueRulings = owedIssue.map((entry) => entry.ruling)
+  const answer = answerPromptText(kind, facts, results, owedIssueRulings)
+  const prompt = join([
     facts.sources.block,
     renderContextPacket(packet),
     resumeContextBlock(facts.resume),
     openMergePromptText(facts.openMergeFiles),
-    // The turn after a resume from a ruling carries the rulings' own words, not only their ordinal in the
-    // packet: a ruling the Developer cannot read answers nothing.
-    // Only the first turn after a resume from a ruling, as the loop's own dispatch carries it once.
-    facts.rulingsOwed === true && kind !== 'open-pull-request' ? issueRulingsBlock(facts.issueRulings) : null,
-    facts.rulingsOwed === true ? pullRequestRulingsBlock(facts.rulings) : null,
-    ...(answerPromptText(kind, facts, results) === null
-      ? [pushRefusalPrompt(facts), revisionPromptText(kind, facts, results)]
-      : [answerPromptText(kind, facts, results)]),
+    // A ruling not yet given rides in its own words, not only as its ordinal in the packet: a ruling the
+    // Developer cannot read answers nothing. The open-pull-request answer holds the Issue's ones itself.
+    kind !== 'open-pull-request' ? issueRulingsBlock(owedIssueRulings) : null,
+    pullRequestRulingsBlock(owedList.map((entry) => entry.ruling)),
+    ...(answer === null ? [pushRefusalPrompt(facts), revisionPromptText(kind, facts, results)] : [answer]),
     turnResultInstruction(facts.round),
     facts.flow === 'v2' ? ASSUMPTIONS_NOTE_V2 : null,
     facts.flow === 'v2' ? CONTESTS_NOTE_V2 : null
   ])
+  return { prompt, heldRulings: [...owedIssue, ...owedList].map((entry) => entry.key) }
 }
 
 /** A turn's prompt led by the files the driver's pre-turn merge of the default branch conflicted in (it aborted that merge); the prompt itself when there are none. */

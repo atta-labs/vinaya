@@ -18,6 +18,8 @@ import {
   conflictMergeText,
   type DeveloperPromptFacts,
   developerPrompt,
+  developerPromptWithRulings,
+  rulingEntries,
   ASSUMPTIONS_NOTE_V2,
   FLOW_V2_NOTE,
   TEST_RUN_RULE_V2,
@@ -178,21 +180,6 @@ describe("the Engine Developer's prompt is today's loop prompt", () => {
     expect(developerPrompt('Develop the task Task 7.', ROUND2, reviewResults, { resumeSessionId: SESSION })).toBe(
       loopReviewRound(ROUND2)
     )
-  })
-
-  test('the first turn after a resume from a ruling carries the rulings in their own words, once', () => {
-    const ruled = {
-      ...ROUND2,
-      issueRulings: ['Choose option A: set the probe line to golf.'],
-      rulings: ['Accept the narrower scope.'],
-      rulingsOwed: true
-    }
-    const owed = developerPrompt('x', ruled, reviewResults, { resumeSessionId: SESSION })
-    expect(owed).toContain('Choose option A: set the probe line to golf.')
-    expect(owed).toContain('Accept the narrower scope.')
-    const later = developerPrompt('x', { ...ruled, rulingsOwed: false }, reviewResults, { resumeSessionId: SESSION })
-    expect(later).not.toContain('Choose option A: set the probe line to golf.')
-    expect(later).toBe(loopReviewRound({ ...ruled, rulingsOwed: false }))
   })
 
   test('round 1 carries each block, in the loop order', () => {
@@ -917,5 +904,65 @@ describe('merge left open: the prompt of such a turn', () => {
     const prompt = developerPrompt('', { ...FACTS, openMergeFiles: [] }, {})
     expect(prompt).toContain('No file is left in conflict: publish only through the driver-run tools')
     expect(prompt).not.toMatch(/git merge/)
+  })
+})
+
+describe('a ruling not yet given', () => {
+  const ISSUE = 'Choose option A: set the probe line to golf.'
+  const PR = 'Accept the narrower scope.'
+  const ruled = { ...ROUND2, issueRulings: [ISSUE], rulings: [PR], givenRulings: [] as string[] }
+  const times = (text: string, part: string) => text.split(part).length - 1
+  const resumed = { resumeSessionId: SESSION }
+  const keys = (issue: readonly string[], pr: readonly string[] = []) =>
+    [...rulingEntries(issue, 'issue'), ...rulingEntries(pr, 'pr')].map((entry) => entry.key)
+
+  test('rides in its own words in a continued session, from the Issue and from the pull request', () => {
+    const built = developerPromptWithRulings('x', ruled, reviewResults, resumed)
+    expect(times(built.prompt, ISSUE)).toBe(1)
+    expect(times(built.prompt, PR)).toBe(1)
+    expect(built.heldRulings).toEqual(keys([ISSUE], [PR]))
+    const later = developerPromptWithRulings('x', { ...ruled, givenRulings: built.heldRulings }, reviewResults, resumed)
+    expect(later.heldRulings).toEqual([])
+    expect(later.prompt).toBe(loopReviewRound(ruled))
+  })
+
+  test('is told apart from one with the same words by its list and its place in it', () => {
+    const again = { ...ruled, issueRulings: [ISSUE, ISSUE], rulings: [ISSUE], givenRulings: keys([ISSUE]) }
+    const built = developerPromptWithRulings('x', again, reviewResults, resumed)
+    expect(built.heldRulings).toEqual([keys([ISSUE, ISSUE])[1]!, keys([], [ISSUE])[0]!])
+  })
+
+  test('stands once before a pull request, where both lists are the Issue’s', () => {
+    const before = { ...ruled, rulings: [ISSUE], rulingsOfPullRequest: false }
+    const built = developerPromptWithRulings('x', before, reviewResults, resumed)
+    expect(times(built.prompt, ISSUE)).toBe(1)
+    expect(built.prompt).not.toContain('Principal rulings on this pull request:')
+    expect(built.heldRulings).toEqual(keys([ISSUE]))
+  })
+
+  test('rides once in a turn that only opens the pull request, and a given one not at all', () => {
+    const answer = { develop: mech(0), 'check-mergeability': sentBack({ kind: 'open-pull-request' }) }
+    const before = { ...ruled, rulings: [ISSUE], rulingsOfPullRequest: false }
+    const owed = developerPromptWithRulings('x', before, answer, resumed)
+    expect(times(owed.prompt, ISSUE)).toBe(1)
+    expect(owed.heldRulings).toEqual(keys([ISSUE]))
+    const given = developerPromptWithRulings('x', { ...before, givenRulings: keys([ISSUE]) }, answer, resumed)
+    expect(given.prompt).not.toContain(ISSUE)
+    expect(given.heldRulings).toEqual([])
+  })
+
+  test('is held by a fresh session’s whole prompt whether or not it was given before', () => {
+    for (const results of [{}, reviewResults]) {
+      const built = developerPromptWithRulings('x', { ...ruled, givenRulings: keys([ISSUE], [PR]) }, results)
+      expect(built.prompt).toContain(ISSUE)
+      expect(built.prompt).toContain(PR)
+      expect(built.heldRulings).toEqual(keys([ISSUE], [PR]))
+    }
+  })
+
+  test('is left out of a continued session when the caller keeps no record', () => {
+    const prompt = developerPrompt('x', { ...ruled, givenRulings: null }, reviewResults, resumed)
+    expect(prompt).not.toContain(ISSUE)
+    expect(prompt).not.toContain(PR)
   })
 })
