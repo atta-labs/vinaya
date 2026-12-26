@@ -117,6 +117,7 @@ import {
   readCodexTurnOutput
 } from '../driver/turn-result.js'
 import { loadConfig } from '@harness/workflow/integration/config/compose.js'
+import { DISPATCHED_SESSION_MARKERS } from '../run-control/planner-seat.js'
 import {
   RUN_AREA_DIRNAMES,
   runPath,
@@ -252,7 +253,9 @@ export function claudePlannerSeatArgs(mcpConfigPath: string, seat: PlannerSeatRe
 /**
  * The Codex `[mcp_servers.vinaya-planner-tools]` table: the server, its tools
  * approved under a non-interactive run, the withheld ones in `disabled_tools`,
- * and a start requirement so Codex refuses to run without the server.
+ * and a start requirement so Codex refuses to run without the server. Codex
+ * passes a server only the variables named in `env_vars`, so the dispatched
+ * session's markers are named: the server's own refusals read them.
  */
 export function codexPlannerSeatMcpTable(seat: PlannerSeatRegistration): string {
   const list = (values: readonly string[]) => `[${values.map((v) => JSON.stringify(v)).join(', ')}]`
@@ -260,6 +263,7 @@ export function codexPlannerSeatMcpTable(seat: PlannerSeatRegistration): string 
     `[mcp_servers.${PLANNER_SEAT_SERVER_NAME}]`,
     `command = ${JSON.stringify(seat.command)}`,
     `args = ${list(seat.args)}`,
+    `env_vars = ${list(DISPATCHED_SESSION_MARKERS)}`,
     'default_tools_approval_mode = "approve"',
     `disabled_tools = ${list(seat.withheldTools)}`,
     'required = true',

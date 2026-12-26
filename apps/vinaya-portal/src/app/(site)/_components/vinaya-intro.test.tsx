@@ -105,7 +105,10 @@ describe('the landing’s six cards', () => {
       const rest = drawn()
       await act(async () => { for (const card of cards) card.dispatchEvent(new window.Event('pointerenter')) })
       await wait()
-      const after = drawn()
+      // a picture moved when any look found it changed: one look can fall between two beats of a motion
+      const moved = rest.map(() => false)
+      const look = () => drawn().forEach((now, i) => { moved[i] ||= now !== rest[i] })
+      look()
       const shown = (picture, of, prop = 'opacity') =>
         [...picture.querySelectorAll(of)].map((part) => Number(part.style[prop] || 1))
       const least = (of) => Math.min(...of)
@@ -115,6 +118,7 @@ describe('the landing’s six cards', () => {
       const seen = { shipped: 0, shortest: 1 }
       for (let n = 0; n < 60; n++) {
         await act(() => wait(50))
+        look()
         seen.shipped = Math.max(seen.shipped, ...shown(factory, '.border-success'))
         seen.shortest = Math.min(seen.shortest, ...bars())
       }
@@ -129,7 +133,7 @@ describe('the landing’s six cards', () => {
         passing: least(shown(brain, '[class*="border-success"]')) === 1 && Math.max(...shown(brain, '[class*="border-destructive"]')) === 0,
         written: seen.shortest < 0.2 && least(bars()) === 1
       }
-      console.log(JSON.stringify({ atRest: before.map((was, i) => was !== rest[i]), pointed: rest.map((was, i) => was !== after[i]), ends }))
+      console.log(JSON.stringify({ atRest: before.map((was, i) => was !== rest[i]), pointed: moved, ends }))
     `
     )
   const none = Array(6).fill(false)
