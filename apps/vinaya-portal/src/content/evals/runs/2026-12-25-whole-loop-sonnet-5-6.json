@@ -1,0 +1,48 @@
+{
+  "id": "2026-12-25-whole-loop-sonnet-5-6",
+  "set": "whole-loop",
+  "counted": true,
+  "startedAt": "2026-12-25T18:58:00+07:00",
+  "model": "Claude Sonnet 5.6",
+  "commit": "0d1c4dd5842ce2eb4fd312a9520066bef3596eb9",
+  "commitNote": "plus two additions, one merged since",
+  "raw": "partly",
+  "outputTokens": 614336,
+  "cases": {
+    "pr-1093": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1094": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1003": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1088": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1249": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1100": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-990": {
+      "tries": 0,
+      "passed": 0,
+      "unfinished": 1
+    }
+  }
+}

@@ -27,4 +27,24 @@ describe('Stat', () => {
     expect(markup).toContain('font-bold')
     expect(markup).not.toMatch(/text-(warning|muted|foreground)/)
   })
+
+  test('sets its words in body text at `md`, with its quiet lines one under the other', () => {
+    const lines = ['34 of 46 tries', '34 of 43 without the 3 that ran out of time', '2 cut off']
+    const markup = renderToStaticMarkup(<Stat size='md' value='74%' label='Bugs named' notes={lines} />)
+    expect(markup).toMatch(/class="[^"]*text-base[^"]*" data-slot="stat-label"/)
+    const notes = [...markup.matchAll(/class="([^"]*)" data-slot="stat-note">([^<]*)</g)]
+    expect(notes.map(([, , words]) => words)).toEqual(lines)
+    for (const [, classes] of notes) expect(classes).toContain('text-base')
+    expect(markup).not.toMatch(/text-(xs|sm)/)
+  })
+
+  test('keeps the small words of the other sizes, for one note or several', () => {
+    const markup = renderToStaticMarkup(<Stat size='lg' value='8' label='runs' note='First' notes={['Second']} />)
+    const notes = [...markup.matchAll(/class="([^"]*)" data-slot="stat-note">([^<]*)</g)]
+    expect(notes.map(([, classes, words]) => [words, classes?.includes('text-xs')])).toEqual([
+      ['First', true],
+      ['Second', true]
+    ])
+    expect(markup).toMatch(/class="[^"]*text-sm[^"]*" data-slot="stat-label"/)
+  })
 })

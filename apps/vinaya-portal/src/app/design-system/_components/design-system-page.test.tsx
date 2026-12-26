@@ -468,8 +468,8 @@ describe('the Product page', () => {
     )
   })
 
-  it('has three groups, the layout first and the bento first in it, and still answers their old addresses', () => {
-    expect(PRODUCT_GROUPS.map(({ name }) => name)).toEqual(['Layout', 'Harness', 'Brain'])
+  it('has four groups, the layout first and the bento first in it, and still answers their old addresses', () => {
+    expect(PRODUCT_GROUPS.map(({ name }) => name)).toEqual(['Layout', 'Harness', 'Brain', 'Data'])
     expect(PIECES_SHOWN.slice(0, 2).map(({ name }) => name)).toEqual(['Bento', 'Showcase panel'])
     expect(page.querySelector('#layout > #page')).not.toBeNull()
     expect(page.querySelector('#bento-grid + #bento h3')?.textContent).toBe('Bento')
@@ -538,6 +538,36 @@ describe('the Product page', () => {
     )
   })
 
+  it('shows a score in each of its tones, and the states that stand in its place', () => {
+    for (const variant of ['plain', 'pill']) {
+      const marks = [...page.querySelectorAll(`#score-badge [data-slot=score-badge][data-variant=${variant}]`)]
+      expect(marks.map((mark) => (mark.querySelector('.sr-only') ?? mark).textContent)).toEqual([
+        '5 of 5 right',
+        '3 of 5 right',
+        '0 of 5 right',
+        'Stopped',
+        'Ran out of time',
+        'Not run'
+      ])
+    }
+  })
+
+  it('compares three models on six cases in two groups, one row open', () => {
+    const table = page.querySelector('#comparison-table table')
+    expect(table?.querySelectorAll('th[scope=col]')).toHaveLength(4)
+    expect(table?.querySelectorAll('td[rowspan] ul[aria-label] > li')).toHaveLength(4)
+    expect(table?.querySelector('[data-slot=score-badge]:not([data-variant=plain])')).toBeNull()
+    expect(table?.querySelectorAll('th[scope=rowgroup]')).toHaveLength(2)
+    expect(table?.querySelectorAll('th[scope=row]')).toHaveLength(6)
+    // under it, one of ten columns, whose names are whole
+    const many = page.querySelectorAll('#comparison-table table')[1]
+    expect(many?.querySelectorAll('th[scope=col]')).toHaveLength(11)
+    for (const id of ['comparison-table', 'row-that-opens']) {
+      const open = page.querySelector(`#${id} th[scope=row] > button[aria-expanded=true]`)
+      expect(page.getElementById(open?.getAttribute('aria-controls') ?? '')?.textContent).toBeTruthy()
+    }
+  })
+
   it('shows one screen of the app and the six states it can be put in', () => {
     const states = page.getElementById('screen-states')
     const options = [...(states?.querySelectorAll('[role=group][aria-label="State of the screen"] button') ?? [])]
@@ -573,6 +603,12 @@ describe('Look, Carved', () => {
 describe('the Controls page', () => {
   const page = pageOf('/design-system/controls')
 
+  it('shows each look of the tabs', () => {
+    const lists = [...page.querySelectorAll('#tabs [role=tablist]')]
+    expect(lists.map((list) => list.getAttribute('data-variant'))).toEqual(['underline', 'text', 'text', 'steps'])
+    expect(lists[2]?.querySelectorAll('[role=tab]')).toHaveLength(9)
+  })
+
   it('shows every control in its list, in order, each with its specimen', () => {
     expect(blocksOf(page)).toEqual(CONTROLS.map(({ name }) => ({ id: anchorOf(name), name, drawn: true })))
     expect(Object.keys(SPECIMENS).sort()).toEqual(CONTROLS.map(({ name }) => name as string).sort())
@@ -588,6 +624,12 @@ describe('the Controls page', () => {
     expect(listed(page)).toEqual([...controls, { href: '/design-system/controls#keyboard', name: 'By keyboard' }])
     for (const other of ['/design-system', '/design-system/look', '/design-system/product'])
       expect(listed(pageOf(other))).toEqual([])
+  })
+
+  it('shows the toggle group with one item on in each', () => {
+    const groups = [...page.querySelectorAll('#togglegroup [role=radiogroup]')]
+    expect(groups).toHaveLength(5)
+    for (const group of groups) expect(group.querySelectorAll('[role=radio][aria-checked=true]')).toHaveLength(1)
   })
 
   it('fills the control in view in the side navigation, not the page’s own row', () => {
