@@ -19,6 +19,8 @@ import { PLAN_REVIEW_QUESTION_VERSION } from '../tools/plan-review/result'
 import { checkedTrancheSnapshot } from '../tools/task-contract/forge/derive-from-forge'
 import { checkForgeTitle } from '../tools/task-contract/brief-validation'
 import { liveStartTime } from '../bin/run-lifecycle'
+import { buildIssueEntries, checkA2, provenanceKey } from '../checks/coherence-checks'
+import { PROVENANCE_HEADING } from '../tools/legacy-markers'
 import { startBatch } from '../loops/dev-review/run-control/batch-start'
 import type { BatchRecord } from '../loops/dev-review/run-control/batch-record'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
@@ -147,6 +149,8 @@ class FakeForge implements BatchForge {
   actions = true
   disabled = new Set<string>([GATE_OFF])
   private next = 1
+  /** The comments on pull requests, by their numbers. */
+  pullComments = new Map<number, ForgeComment[]>()
   constructor(readonly bare: string) {}
   private write(op: string, repo: string) {
     this.writes.push({ op, repo })
@@ -190,10 +194,13 @@ class FakeForge implements BatchForge {
   }
   createIssueComment(repo: string, issue: number, body: string) {
     this.write('comment', repo)
-    this.issue(issue).comments.push({ body, url: 'https://forge.example/c', author: { login: LOGIN } })
+    const comment = { body, url: 'https://forge.example/c', author: { login: LOGIN } }
+    const held = this.issues.get(issue)?.comments
+    if (held) held.push(comment)
+    else this.pullComments.set(issue, [...(this.pullComments.get(issue) ?? []), comment])
   }
   issueComments(_repo: string, issue: number) {
-    return this.issue(issue).comments
+    return this.issues.get(issue)?.comments ?? this.pullComments.get(issue) ?? []
   }
   ensureLabel(repo: string, label: string) {
     this.write('label', repo)
@@ -997,5 +1004,144 @@ describe('the batch run stops a batch that can no longer pass', () => {
     for (const [index, read] of watched.slice(1).entries()) {
       expect(read.at - (watched[index]?.at as number)).toBeGreaterThanOrEqual(60_000)
     }
+  }, 60_000)
+})
+
+/**
+ * The product's reader of close-out comments, over `body` on a made-up code host.
+ * It runs in a process of its own, so no other test's stand-in for the client
+ * reaches it. `closer` answers that the pull request closed the Issue, and
+ * `cross-reference` that it only mentions it.
+ */
+function readerFinds(body: string, issue: number, answer: 'closer' | 'cross-reference'): boolean {
+  const reader = resolve(import.meta.dir, '../checks/forge/fetch-provenance.ts')
+  const script = `
+    const { body, issue, answer } = JSON.parse(process.env.READER_INPUT)
+    const pr = { number: 100, body: '', comments: { nodes: [{ body }] } }
+    globalThis.fetch = async (_url, request) => {
+      const closed = JSON.parse(request.body).query.includes('[CLOSED_EVENT]')
+      const node = closed ? { closer: answer === 'closer' ? pr : null } : { source: pr }
+      return Response.json({ data: { repository: { ['i_' + issue]: { timelineItems: { nodes: [node] } } } } })
+    }
+    const { fetchProvenance } = await import(${JSON.stringify(reader)})
+    const found = await fetchProvenance([issue], 'example-owner', 'sandbox', 'no-token')
+    process.stdout.write(String(found.get(issue)))
+  `
+  const ran = spawnSync(process.execPath, ['-e', script], {
+    env: { PATH: process.env.PATH ?? '', READER_INPUT: JSON.stringify({ body, issue, answer }) },
+    encoding: 'utf8'
+  })
+  if (ran.stdout !== 'true' && ran.stdout !== 'false') throw new Error(`the reader failed: ${ran.stderr}`)
+  return ran.stdout === 'true'
+}
+
+/** What the coherence rule A2 says of one merged task, with or without its close-out. */
+function ruleA2(issue: number, found: boolean): string {
+  const task = { id: '1', title: 'a task', issue, projects: [], dependsOn: [], conflictsWith: [] }
+  const facts = {
+    issueState: 'closed' as const,
+    assigned: false,
+    blockedLabel: false,
+    branchExists: false,
+    prState: 'merged' as const,
+    reviewDecision: 'none' as const,
+    stateReason: 'completed' as const,
+    closedAt: null,
+    mergedAt: '2026-08-01T00:00:00Z',
+    closedByActor: null
+  }
+  const entries = buildIssueEntries('t', false, [{ ...task, rationaleMarkdown: '' }], new Map([[issue, facts]]))
+  return checkA2(entries, new Map([[provenanceKey(issue), found]])).status
+}
+
+/** A batch whose tasks in `merged` are merged from the start, on a made-up clock, with no pause recorded yet. */
+function mergingBatch(merged: number[]) {
+  let runtime = ''
+  const h = harness({
+    startBatch: (request) => {
+      runtime = request.env.VINAYA_RUNTIME_DIR as string
+      return { pid: longProcess().pid, exited: new Promise<number>(() => {}) }
+    }
+  })
+  h.forge.pullRequestOfBranch = (_repo?: string, branch?: string) => {
+    const task = Number(branch?.split('/').at(-1))
+    if (!merged.includes(task)) return null
+    const mergedAt = '2026-09-01T00:00:00.000Z'
+    return { number: 100 + task, state: 'MERGED', headRefOid: 'f'.repeat(40), mergedAt, mergeCommit: 'e'.repeat(40) }
+  }
+  h.deps.hiddenTest = () => true
+  const pause = () =>
+    writePauseState(runtime, { task: 3, prNumber: null, pausedAt: new Date().toISOString() } as PauseState)
+  const run = async (tick: (elapsed: number) => void) => {
+    const clock = madeUpClock(h.deps, tick)
+    const options = { ...h.options, pollMs: 5_000, timeLimitMs: 30 * 60_000 }
+    const outcome = await runBatchCase(options, h.deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    return { result: outcome.result, clock }
+  }
+  return { ...h, pause, run }
+}
+
+describe('the batch run writes the close-out comment after a merge', () => {
+  it('close-out comment: posted on a merge before the pause, and accepted by the product’s reader and rule', async () => {
+    const h = mergingBatch([1])
+    let beforePause: ForgeComment[] = []
+    await h.run((elapsed) => {
+      if (elapsed !== 5 * 60_000) return
+      beforePause = [...(h.forge.pullComments.get(101) ?? [])]
+      h.pause()
+    })
+
+    expect(beforePause).toHaveLength(1)
+    expect([...h.forge.pullComments.keys()]).toEqual([101])
+    const body = beforePause[0]?.body as string
+    expect(body.startsWith(`${PROVENANCE_HEADING.current}\n`)).toBe(true)
+    expect(body).toContain('Written by the batch eval runner')
+    expect(body.toLowerCase()).not.toContain('review')
+
+    const issue = [...h.forge.issues.keys()][0] as number
+    expect(readerFinds(body, issue, 'closer')).toBe(true)
+    expect(readerFinds(body, issue, 'cross-reference')).toBe(true)
+    expect(readerFinds(body, issue + 1, 'cross-reference')).toBe(false)
+    expect(ruleA2(issue, readerFinds('', issue, 'closer'))).toBe('fail')
+    expect(ruleA2(issue, readerFinds(body, issue, 'closer'))).toBe('pass')
+  }, 60_000)
+
+  it('close-out comment once: a failed read and a failed post are tried again, once a minute at most', async () => {
+    const h = mergingBatch([1, 2, 4])
+    let elapsed = 0
+    const reads: number[] = []
+    const read = h.forge.pullRequestOfBranch as (repo?: string, branch?: string) => BatchPullRequest | null
+    h.forge.pullRequestOfBranch = (repo?: string, branch?: string) => {
+      if (branch?.endsWith('/1')) {
+        reads.push(elapsed)
+        if (reads.length === 1) throw new Error('the read failed')
+      }
+      return read(repo, branch)
+    }
+    const post = h.forge.createIssueComment.bind(h.forge)
+    const posts: number[] = []
+    h.forge.createIssueComment = (repo, number, body) => {
+      if (number < 100) return post(repo, number, body)
+      posts.push(number)
+      // Task 2's first post never arrives; task 4's arrives, and the command still fails.
+      if (number === 102 && posts.filter((sent) => sent === 102).length === 1) throw new Error('the post failed')
+      post(repo, number, body)
+      if (number === 104) throw new Error('the answer was lost')
+    }
+
+    const { result } = await h.run((time) => {
+      elapsed = time
+      if (time === 5_000) h.pause()
+    })
+
+    expect(result.end).toEqual({ kind: 'paused-task-only' })
+    expect(posts).toEqual([102, 104, 101, 102])
+    for (const number of [101, 102, 104]) expect(h.forge.pullComments.get(number)).toHaveLength(1)
+    // The last read gathers the facts after the batch is stopped.
+    const watched = reads.slice(0, -1)
+    expect(watched).toHaveLength(2)
+    expect((watched[1] as number) - (watched[0] as number)).toBeGreaterThanOrEqual(60_000)
+    expect(h.logged.filter((line) => line.includes('on the code host failed'))).toHaveLength(3)
   }, 60_000)
 })
