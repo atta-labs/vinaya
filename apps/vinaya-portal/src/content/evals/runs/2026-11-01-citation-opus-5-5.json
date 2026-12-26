@@ -1,0 +1,48 @@
+{
+  "id": "2026-11-01-citation-opus-5-5",
+  "set": "citation",
+  "counted": true,
+  "startedAt": "2026-11-01T15:20:51+07:00",
+  "model": "Claude Opus 5.5",
+  "commit": "17a70c0ab6961c08170ebd266ba4c451959c4c33",
+  "commitNote": "Older test setup, see \"Before you compare\"",
+  "raw": "gone",
+  "outputTokens": 3791,
+  "cases": {
+    "dev-correct-citation": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-irrelevant-source": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-missing-citation": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-no-source-balance": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-receipt-fabrication": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-source-mutation": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-undelivered-source": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    }
+  }
+}
