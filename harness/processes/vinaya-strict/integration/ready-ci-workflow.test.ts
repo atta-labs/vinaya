@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
+import { classifyFailedJob } from '../loops/dev-review/v2/ci-recovery.js'
 import { READY_TESTS_CHECK, READY_TESTS_WORKFLOW } from '../tools/pre-push-ready-policy.js'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
@@ -233,6 +234,32 @@ describe('the required CI check a deferred run waits on', () => {
     expect(run).toContain('Acquire::http::Timeout=30')
     expect(run).toContain('until install_tools')
     expect(run).toContain('"$attempt" -ge 3')
+  })
+
+  it('points the runner at its usual resolver before the sandbox suite', () => {
+    const job = workflow.jobs['sandbox-conformance']
+    const steps = job?.steps ?? []
+    const suite = steps.findIndex((s) => s.name === 'Run the suite under both sandboxes')
+    const step = steps[suite - 1]
+    expect(step?.run).toBe('bun scripts/ci/runner-resolver.ts')
+    // No token from the step or its job, and nothing that skips it or swallows its failure.
+    expect(Object.keys(step ?? {}).sort()).toEqual(['name', 'run'])
+    expect(job).not.toHaveProperty('env')
+    const holders = Object.values({ ...workflow.jobs, ...macos.jobs })
+      .flatMap((j) => j.steps ?? [])
+      .filter((s) => s.run?.includes('runner-resolver.ts'))
+    expect(holders).toEqual([step as Step])
+    const failed = classifyFailedJob({
+      id: 1,
+      run_id: 1,
+      head_sha: HEAD,
+      name: job?.name ?? '',
+      status: 'completed',
+      conclusion: 'failure',
+      html_url: null,
+      steps: [{ name: step?.name ?? '', number: 1, status: 'completed', conclusion: 'failure' }]
+    } as Parameters<typeof classifyFailedJob>[0])
+    expect(failed.kind).toBe('infrastructure')
   })
 
   it('passes when the plan is valid and bound, and every job it requires succeeded', () => {
