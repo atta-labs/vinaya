@@ -19,6 +19,9 @@ export interface EvalFiles {
 
 type Fields = Record<string, unknown>
 
+/** A run names a set or a case that is not here: wrong in the repository, but only newer than the site in the public file. */
+class UnknownHere extends Error {}
+
 /** Words that only a private file or a machine's own path would hold. */
 const PRIVATE = /held[- ]?out|\/Users\/|\/home\/|\/private\/|\/tmp\//i
 const ID = /^[a-z0-9][a-z0-9-]*$/
@@ -224,12 +227,16 @@ function tallyFrom(data: unknown, at: string, set: EvalSet, item: EvalCase): Eva
   })
 }
 
+function unknown(at: string, reason: string): never {
+  throw new UnknownHere(`Eval data: ${at} ${reason}`)
+}
+
 function runFrom({ name, data }: EvalFile, sets: readonly EvalSet[]): EvalRun {
   return read(name, data, (from) => {
     if (from.raw('counted') !== true) from.fail('is not marked "counted": true')
     const setId = from.id('set')
     const set =
-      sets.find((candidate) => candidate.id === setId) ?? from.fail(`names a set that does not exist: ${setId}`)
+      sets.find((candidate) => candidate.id === setId) ?? unknown(name, `names a set that does not exist: ${setId}`)
     const commit = from.raw('commit')
     if (commit !== null && !(typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit)))
       from.fail('needs a full commit, or null, in "commit"')
@@ -248,7 +255,8 @@ function runFrom({ name, data }: EvalFile, sets: readonly EvalSet[]): EvalRun {
       cases: Object.fromEntries(
         Object.entries(cases as Fields).map(([id, tally]) => {
           const item =
-            set.cases.find((candidate) => candidate.id === id) ?? from.fail(`has a case that is not in ${setId}: ${id}`)
+            set.cases.find((candidate) => candidate.id === id) ??
+            unknown(name, `has a case that is not in ${setId}: ${id}`)
           return [id, tallyFrom(tally, `${name}, case ${id},`, set, item)]
         })
       )
@@ -360,11 +368,29 @@ export function parseLiveRun(data: unknown, at: string, sets: readonly EvalSet[]
   return run
 }
 
-/** The public file, whole or not at all. */
-export function parseLive(data: unknown, name: string, sets: readonly EvalSet[]): LiveResults {
+/**
+ * The public file, whole or not at all. With `leaveOut`, a run of a set or a case that is not here is given to it and
+ * left out, and the others stay: the site may be older than the run. Without it, that run refuses the file too, so a
+ * script that writes the file back never loses one.
+ */
+export function parseLive(
+  data: unknown,
+  name: string,
+  sets: readonly EvalSet[],
+  leaveOut?: (reason: string) => void
+): LiveResults {
+  const known = (run: unknown, at: string): EvalRun[] => {
+    try {
+      return [parseLiveRun(run, at, sets)]
+    } catch (error) {
+      if (!leaveOut || !(error instanceof UnknownHere)) throw error
+      leaveOut(error.message)
+      return []
+    }
+  }
   const live = read(name, data, (from) => ({
     changedAt: from.date('changedAt'),
-    runs: from.list('runs', (run, at) => parseLiveRun(run, at, sets)),
+    runs: from.list('runs', known).flat(),
     removed: from.list('removed', (item, at) =>
       read(at, item, (gone) => ({ id: gone.id('id'), at: gone.date('at'), reason: gone.text('reason') }))
     )

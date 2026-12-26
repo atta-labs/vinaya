@@ -541,8 +541,12 @@ export async function stopRunProcesses(runtimeDirectory: string, batch: Recorded
 
 // ── The published tranche ───────────────────────────────────────────────────
 
-/** The members of `prePush` that make the loop wait for a CI workflow, which stays off in the sandbox. */
-const CI_WAIT_KEYS = new Set(['readyTests', 'requiredCi'])
+/**
+ * The `prePush` settings a batch trial drops: `readyTests` and `requiredCi` wait
+ * for a CI workflow that stays off in the sandbox, and the product refuses
+ * `roundTests` without `readyTests`.
+ */
+const CI_WAIT_KEYS = new Set(['readyTests', 'requiredCi', 'roundTests'])
 
 /** The trial's configuration, with no wait for a CI workflow, so the tests run on this machine. */
 export function batchConfiguration(text: string, login: string): string {
