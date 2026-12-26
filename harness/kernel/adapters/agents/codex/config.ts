@@ -180,7 +180,9 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
     ''
   ].join('\n')
   const execpolicy = [
-    ...grants.shell.allow.map(
+    // Codex runs a command outside its sandbox when an `allow` rule matches every part of it, where no profile
+    // holds. So a role held by a profile gets none: its commands stay inside, and an unmatched one runs there.
+    ...(profiled ? [] : grants.shell.allow).map(
       (rule) =>
         `prefix_rule(pattern = ${JSON.stringify(shellTokens(rule))}, decision = "allow", justification = "role grants allow")`
     ),

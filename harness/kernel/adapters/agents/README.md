@@ -29,7 +29,7 @@ Command rules are vendor-neutral command prefixes:
 - A trailing `*` also matches a longer first word: `"sudo*"` refuses `sudoedit`.
 - `"find ... -exec"` matches the flag anywhere after the prefix, including `--flag=value` and a short flag with its value attached.
 
-The Claude adapter renders a rule as `Bash(<prefix>:*)`, or `Bash(<prefix>*)` for the trailing-`*` form. The Codex adapter renders a prefix rule as an execpolicy `prefix_rule`. The flag-anywhere form is not a prefix, so on Codex the generated hook enforces it alone.
+The Claude adapter renders a rule as `Bash(<prefix>:*)`, or `Bash(<prefix>*)` for the trailing-`*` form. The Codex adapter renders a prefix rule as an execpolicy `prefix_rule`, except an allow rule of a role with a writable root: Codex runs a command such a rule matches outside its sandbox. The flag-anywhere form is not a prefix, so on Codex the generated hook enforces it alone.
 
 `resolveRoleGrants` turns a contract into the per-vendor tables the generators read (`RoleGrants`). Those tables are derived and never written by hand. **Any built-in that no allowed capability names is denied.**
 

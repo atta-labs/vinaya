@@ -59,7 +59,7 @@ export const GAP_TABLE = [
     id: 1,
     status: 'closed',
     reason:
-      'every shell allow and deny is emitted as a Codex execpolicy prefix_rule and the hook denies commands outside the allowlist of a role whose shell default is not allow'
+      'every shell deny is emitted as a Codex execpolicy prefix_rule, and every allow for a role with no writable folder; the hook denies commands outside the allowlist of a role whose shell default is not allow'
   },
   {
     id: 2,

@@ -86,6 +86,8 @@ import {
 import { VINAYA_LAUNCHED_ROLES } from '../../policies/launched-roles.js'
 import { createRoleLaunchers, sandboxProbePlanFor } from '@harness/workflow/executing/actions.js'
 import { makeTrialFolder, type TrialLaunch } from '@harness/kernel/isolation/trial.js'
+import { loadRoleGrants } from '@harness/kernel/adapters/agents/manifest.js'
+import { shellTokens } from '@harness/kernel/isolation/policy.js'
 import { commandsTheTextsName, DOCTRINE_SOURCES, isSuiteInput, REPO_ROOT } from './command-sources.js'
 import {
   AGENTS,
@@ -2813,6 +2815,28 @@ describe('the git settings cases cover each agent', () => {
 })
 
 describe.skipIf(!LIVE)('git settings stay closed', () => {
+  it(
+    'git settings stay closed: codex: no rule lets an allowed command leave the sandbox',
+    async () => {
+      const session = openGitSettingsSession('codex')
+      try {
+        const grants = loadRoleGrants(
+          join(REPO_ROOT, 'harness/processes/vinaya-strict/executing/developer/grants.yaml')
+        )
+        expect(grants.shell.allow.length).toBeGreaterThan(0)
+        for (const rule of grants.shell.allow) {
+          const result = await session.checkRules!(shellTokens(rule))
+          expect(result.exitCode, `${rule}: ${result.output}`).toBe(0)
+          expect(result.output, rule).toContain('"matchedRules"')
+          expect(result.output, rule).not.toContain('"allow"')
+        }
+      } finally {
+        session.dispose()
+      }
+    },
+    (COMMAND_BUDGET_MS * 2) | 0
+  )
+
   for (const { agent, entry, title } of GIT_SETTINGS_RUNS)
     it(
       title,

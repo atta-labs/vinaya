@@ -278,8 +278,10 @@ describe('role-grant vendor parity', () => {
         .filter((line) => line.startsWith('prefix_rule('))
       // A flag-anywhere rule (\`...\`) is not a prefix, so only the hook enforces it.
       const prefixDenies = grants.shell.deny.filter((rule) => !rule.includes(' ... '))
-      expect(policyLines).toHaveLength(grants.shell.allow.length + prefixDenies.length)
-      for (const rule of grants.shell.allow)
+      // A role held by a permission profile gets no allow rule: such a rule takes a command out of the sandbox.
+      const allowRules = writes ? [] : grants.shell.allow
+      expect(policyLines).toHaveLength(allowRules.length + prefixDenies.length)
+      for (const rule of allowRules)
         expect(generatedFile(codex, 'rules/role.rules')).toContain(
           `pattern = ${JSON.stringify(
             rule
@@ -1094,6 +1096,24 @@ describe("Codex Developer's refused git places", () => {
       expect(argv[argv.indexOf(`default_permissions="${CODEX_PERMISSION_PROFILE}"`) - 1]).toBe('--config')
       expect(argv.join(' ')).not.toContain('sandbox_mode')
     }
+  })
+
+  test('no rule lets a command leave the sandbox, and each denied command stays forbidden', () => {
+    const at = hookedRepository()
+    const rules = generatedFile(
+      generateCodexConfig(developer(), {
+        generatedDir: join(at.runDir, 'gen'),
+        outputSchemaPath: 'x.json',
+        outputSchema: {},
+        variables: at.variables
+      }),
+      'rules/role.rules'
+    )
+      .split('\n')
+      .filter((line) => line !== '')
+    expect(developer().shell.allow.length).toBeGreaterThan(0)
+    expect(rules).toHaveLength(developer().shell.deny.filter((rule) => !rule.includes(' ... ')).length)
+    for (const rule of rules) expect(rule).toContain('decision = "forbidden"')
   })
 
   test('the generated hook refuses the file tool a write to a refused place, by its path and through a link', () => {

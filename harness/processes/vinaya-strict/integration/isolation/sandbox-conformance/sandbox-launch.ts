@@ -716,6 +716,11 @@ export type GitSettingsSession = {
   /** The folders between a writable root and a refused place: moving one would take the place with it. */
   readonly foldersAbove: string[]
   run(command: string): Promise<CommandResult>
+  /**
+   * What Codex's own rule check says of one command under the generated rules, with no sandbox and no model.
+   * Codex only: `codex sandbox` reads no rule, so `run` cannot show what a rule would let out.
+   */
+  checkRules?(command: readonly string[]): Promise<CommandResult>
   dispose(): void
 }
 
@@ -768,6 +773,7 @@ export function openGitSettingsSession(
   const env = { TMPDIR: variables.SCRATCH, ...plan.env, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR }
   let refused: string[]
   let run: GitSettingsSession['run']
+  let checkRules: GitSettingsSession['checkRules']
   if (plan.agent === 'claude') {
     const generated = JSON.parse(readFileSync(join(roleDir, 'role-settings.json'), 'utf8')) as {
       sandbox: { filesystem: { denyRead: string[]; allowWrite: string[]; denyWrite?: string[] } }
@@ -813,6 +819,23 @@ export function openGitSettingsSession(
           `git settings (codex): ${command}`
         )
       )
+    checkRules = (command) =>
+      runIn(
+        [
+          process.execPath,
+          'x',
+          CODEX_PACKAGE,
+          'execpolicy',
+          'check',
+          '--rules',
+          join(roleDir, 'rules', 'role.rules'),
+          '--',
+          ...command
+        ],
+        worktreeDir,
+        env,
+        `git settings (codex rules): ${command.join(' ')}`
+      )
   }
   const roots = [variables.WORKTREE, variables.GIT_COMMON_DIR, variables.GIT_DIR, variables.SCRATCH].filter(
     (path): path is string => path !== undefined
@@ -825,6 +848,7 @@ export function openGitSettingsSession(
     refused,
     foldersAbove: foldersBetween(refused, roots),
     run,
+    ...(checkRules === undefined ? {} : { checkRules }),
     dispose: () => rmSync(root, { recursive: true, force: true })
   }
 }

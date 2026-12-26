@@ -207,7 +207,13 @@ describe('the developer before and after the capability contract', () => {
         .replace(profile, olderSandbox)
         .replace(skillsOff, '')
     ).toBe((before.codex.files['config.toml'] as string).replace('"run_checks",', '"run_checks","repair_plan",'))
-    expect(codex.files['rules/role.rules']).toBe(before.codex.files['rules/role.rules'] as string)
+    // Intended: no allow rule, which would run its command outside the permission profile.
+    expect(codex.files['rules/role.rules']).toBe(
+      (before.codex.files['rules/role.rules'] as string)
+        .split('\n')
+        .filter((line) => !line.includes('decision = "allow"'))
+        .join('\n')
+    )
     // The hook's code learned flag-anywhere rules; the policy it embeds gained the refused places alone.
     const { refusedPlaces: embeddedRefused, ...rest } = JSON.parse(embeddedPolicy(codex))
     expect(embeddedRefused).toEqual(refusedPlaces)
