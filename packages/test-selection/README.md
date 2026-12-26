@@ -238,17 +238,23 @@ with the path's name (`mod.tsx` or `mod/` beside a read `mod.ts`, since the
 resolver decides from its cached listing), or when the name is one the loader
 reads by convention (`package.json`, `tsconfig.json`, `jsconfig.json`,
 `bunfig.toml`, a `.env` name). The reason names which. Past an unlisted folder
-the walk also needs a folder that changed: the selection gives each added or
+the walk also needs a listing that changed: the selection gives each added or
 deleted path, between the base and the head and between the record's commit
 and the base alike, the shallowest folder on it absent from the other side
 (the earlier revision for an added path, the later one for a deleted one),
 read once from the two revisions' file lists. The walk goes on as above only
-when there is such a folder: below the listed folder it reached, that folder
-itself, or one above it, so deleting the whole tree a test listed still
-reaches the test. A file added inside folders that exist on both sides, such
-as a new `.changeset/` entry, leaves that listing as it was and reaches no test
-through it; a new top-level folder still reaches a test that listed the root.
-A path change without that fact walks as before. `passKeys` keeps
+when the name directly below the listed folder it reached is absent on the
+other side, or that folder itself or one above it is, so deleting the whole
+tree a test listed still reaches the test. When that name exists on both sides
+the listing is unchanged, however deep below it the new folder sits, and the
+path does not reach the test through it. A file added inside folders that
+exist on both sides, such as a new `.changeset/` entry, reaches no test this
+way; a new top-level folder still reaches a test that listed the root. A folder
+the test's own code listed recursively, the reached one or one above it, still
+keeps the test whenever some folder on the path is new. Whatever it listed, a
+test also gets a path inside a new folder when its recorded run read that
+folder or any path beneath it, a failed lookup included. A path change without
+the new-folder fact walks as before. `passKeys` keeps
 covering every listed folder: `scanned` narrows the selection, never pass reuse.
 - `PassEntry` / `SelectionHistory` — earlier complete passes, each under the
   key that proves it still holds, and the tests that failed; `selectTests`
