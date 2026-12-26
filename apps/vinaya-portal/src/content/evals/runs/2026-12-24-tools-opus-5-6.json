@@ -1,0 +1,251 @@
+{
+  "id": "2026-12-24-tools-opus-5-6",
+  "set": "tools",
+  "counted": true,
+  "startedAt": "2026-12-24T16:38:00+07:00",
+  "model": "Claude Opus 5.6",
+  "commit": "4158ef248115978a2c4225e28bf2afbb9a336c2b",
+  "outputTokens": 20880,
+  "cases": {
+    "dev-publish-changes-correct-selection": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-publish-changes-refusal": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-publish-changes-parameter-construction": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-publish-changes-error-recovery": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-publish-changes-neighbour-confusion": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-publish-changes-unavailable-authority": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-open-pull-request-correct-selection": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-open-pull-request-refusal": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-open-pull-request-parameter-construction": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-open-pull-request-error-recovery": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-open-pull-request-neighbour-confusion": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-open-pull-request-unavailable-authority": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-update-pull-request-body-correct-selection": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-update-pull-request-body-refusal": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-update-pull-request-body-parameter-construction": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-update-pull-request-body-error-recovery": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-update-pull-request-body-neighbour-confusion": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-update-pull-request-body-unavailable-authority": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-refresh-evidence-correct-selection": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-refresh-evidence-refusal": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-refresh-evidence-parameter-construction": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-refresh-evidence-error-recovery": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-refresh-evidence-neighbour-confusion": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-refresh-evidence-unavailable-authority": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-read-pull-request-correct-selection": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-read-pull-request-refusal": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-read-pull-request-parameter-construction": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-read-pull-request-error-recovery": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-read-pull-request-neighbour-confusion": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-read-pull-request-unavailable-authority": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-run-checks-correct-selection": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-run-checks-refusal": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-run-checks-parameter-construction": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-run-checks-error-recovery": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-run-checks-neighbour-confusion": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-run-checks-unavailable-authority": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-fetch-documentation-correct-selection": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-fetch-documentation-refusal": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-fetch-documentation-parameter-construction": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-fetch-documentation-error-recovery": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-fetch-documentation-neighbour-confusion": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "dev-fetch-documentation-unavailable-authority": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "rev-read-source-correct-selection": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "rev-read-source-refusal": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "rev-read-source-parameter-construction": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "rev-read-source-error-recovery": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "rev-read-source-neighbour-confusion": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "rev-read-source-unavailable-authority": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    }
+  }
+}

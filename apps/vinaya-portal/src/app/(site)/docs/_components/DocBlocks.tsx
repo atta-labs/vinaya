@@ -16,7 +16,7 @@ import {
 export function DocTabs({ panels }: { panels: { label: string; body: ReactNode }[] }) {
   const first = panels[0]?.label
   return (
-    <Tabs defaultValue={first} className='my-2'>
+    <Tabs defaultValue={first} change='swap' className='my-2'>
       <TabsList aria-label={panels.map((p) => p.label).join(' or ')}>
         {panels.map((p) => (
           <TabsTrigger key={p.label} value={p.label}>

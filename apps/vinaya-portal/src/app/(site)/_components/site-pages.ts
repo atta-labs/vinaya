@@ -52,5 +52,7 @@ export const DEV_REVIEW_LOOP_HREF = '/harness/dev-review-loop'
 
 /** Vinaya Engine's own page: the runner the harness's loops run on. */
 export const ENGINE_HREF = '/harness/engine'
+/** The evals: the same tasks, run on each model, with every result. */
+export const EVALS_HREF = '/evals'
 /** The Vinaya Harness's overview page, which leads to its loops and its Engine. */
 export const HARNESS_HREF = '/harness'

@@ -76,6 +76,15 @@ export {
   type CollapsibleTriggerProps
 } from './collapsible'
 export { type BandCommand, CommandBand, type CommandBandProps } from './command-band'
+export {
+  type ComparisonColumn,
+  type ComparisonFigure,
+  type ComparisonGroup,
+  type ComparisonLegend,
+  type ComparisonRow,
+  ComparisonTable,
+  type ComparisonTableProps
+} from './comparison-table'
 export { CopyButton, type CopyButtonProps } from './copy-button'
 export {
   DescriptionItem,
@@ -130,6 +139,7 @@ export {
   type SelectValueProps
 } from './select'
 export { RadioGroup, type RadioGroupProps, RadioItem, type RadioItemProps } from './radio-group'
+export { ScoreBadge, type ScoreBadgeProps, type ScoreBadgeVariant } from './score-badge'
 export { Separator, type SeparatorProps } from './separator'
 export {
   Sheet,
@@ -211,7 +221,15 @@ export {
   TableRow
 } from './table'
 export {
+  TableDisclosureRow,
+  type TableDisclosureRowProps,
+  TableRowTitle,
+  type TableRowTitleProps,
+  useOpenRow
+} from './table-disclosure-row'
+export {
   Tabs,
+  type TabsChange,
   TabsContent,
   TabsList,
   type TabsListProps,
@@ -220,6 +238,7 @@ export {
 } from './tabs'
 export { TerminalCommand } from './terminal-command'
 export { Toggle, type ToggleProps } from './toggle'
+export { ToggleGroup, ToggleGroupItem, type ToggleGroupItemProps, type ToggleGroupProps } from './toggle-group'
 export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './tooltip'
 export { Logo, type LogoProps } from './display/logo'
 export { Flex, type FlexProps } from './layout/flex'
