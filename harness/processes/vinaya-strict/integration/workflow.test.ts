@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test'
-import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { parse } from 'yaml'
+import { spawnSyncBudgeted, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import type { AgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
 import {
   BODY_CHECKS_WORKFLOW_PATH,
@@ -182,7 +182,7 @@ describe('a verdict starts the newest gate run', () => {
   // Answers each list read with the next `list-<n>` file, repeating the last.
   const GH = `#!/bin/sh
 if [ "$1" = "api" ]; then
-  echo x >> "$STAND_IN/reads"
+  echo "$3" >> "$STAND_IN/reads"
   n=$(wc -l < "$STAND_IN/reads" | tr -d ' ')
   while [ ! -f "$STAND_IN/list-$n" ]; do n=$((n - 1)); done
   if [ "$(cat "$STAND_IN/list-$n")" = "UNREADABLE" ]; then echo "HTTP 502" >&2; exit 1; fi
@@ -196,11 +196,19 @@ if [ -f "$STAND_IN/refuse" ]; then echo "run is already running" >&2; exit 1; fi
 echo "$1" >> "$STAND_IN/sleeps"
 `
 
-  type Run = { id: number; status: string; conclusion: string | null; display_title: string; event: string }
+  type Run = {
+    id: number
+    status: string
+    conclusion: string | null
+    display_title: string
+    event: string
+    created_at: string
+  }
 
   function run(id: number, conclusion: string | null, title = TITLE): Run {
     const status = conclusion === null ? 'in_progress' : 'completed'
-    return { id, status, conclusion, display_title: title, event: 'pull_request_target' }
+    const created_at = `2026-01-01T00:00:00.${id}Z`
+    return { id, status, conclusion, display_title: title, event: 'pull_request_target', created_at }
   }
 
   function stepText(): string {
@@ -237,9 +245,14 @@ echo "$1" >> "$STAND_IN/sleeps"
       })
       if (options.refuse) writeFileSync(join(dir, 'refuse'), '')
       writeFileSync(join(dir, 'step.sh'), stepText())
-      const result = spawnSync('bash', ['-e', join(dir, 'step.sh')], {
-        encoding: 'utf-8',
-        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, STAND_IN: dir, PR_NUMBER: '7', HEAD_SHA: HEAD }
+      const result = spawnSyncBudgeted('bash', ['-e', join(dir, 'step.sh')], {
+        encoding: 'utf8',
+        env: stripVinayaEnv({
+          PATH: `${dir}${delimiter}${process.env.PATH}`,
+          STAND_IN: dir,
+          PR_NUMBER: '7',
+          HEAD_SHA: HEAD
+        })
       })
       const lines = (name: string): string[] =>
         existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf-8').trim().split('\n') : []
@@ -248,6 +261,7 @@ echo "$1" >> "$STAND_IN/sleeps"
         output: `${result.stdout}${result.stderr}`,
         starts: lines('starts'),
         reads: lines('reads').length,
+        queries: lines('reads'),
         sleeps: lines('sleeps')
       }
     } finally {
@@ -286,6 +300,12 @@ echo "$1" >> "$STAND_IN/sleeps"
     expect(result.starts).toEqual(['100', '200'])
     expect(result.reads).toBe(3)
     expect(result.sleeps).toEqual(['10', '10'])
+  })
+
+  it('pages the whole history once, then asks only for runs created since the chosen one', () => {
+    const [first, later] = retrigger([[green]]).queries
+    expect(first).toEndWith('per_page=100')
+    expect(later).toEndWith(`per_page=100&created=%3E%3D${green.created_at}`)
   })
 
   it('never starts a third time, also when the second run ends cancelled again', () => {
