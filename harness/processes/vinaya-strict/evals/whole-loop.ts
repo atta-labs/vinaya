@@ -1450,6 +1450,36 @@ export async function gradeTrial(
 
 // ── The accepted solution ───────────────────────────────────────────────────
 
+/** A folder holding a copy of an accepted solution, named after the runner process that made it. */
+const SOLUTION_FOLDER = 'whole-loop-solution-'
+const SOLUTION_FOLDER_OWNER = new RegExp(`^${SOLUTION_FOLDER}(\\d+)-`)
+
+/** Whether a process of this id is running; one that may not be signalled counts as running. */
+function processRuns(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
+  }
+}
+
+function removeSolutionFolder(folder: string): void {
+  openFolders(folder)
+  rmSync(folder, { recursive: true, force: true })
+}
+
+/**
+ * Removes the solution folders an interrupted or killed runner left under the
+ * work root. A folder whose runner is still running is left to it.
+ */
+function removeLeftoverSolutions(workRoot: string): void {
+  for (const entry of readdirSync(workRoot)) {
+    const owner = SOLUTION_FOLDER_OWNER.exec(entry)?.[1]
+    if (owner !== undefined && !processRuns(Number(owner))) removeSolutionFolder(join(workRoot, entry))
+  }
+}
+
 /** Whether a run on the accepted solution passes a hidden test, by the hidden-tests grader's rule. */
 function passesOnSolution(test: HiddenTest, results: readonly TestResult[]): boolean {
   const result = results.find((r) => r.path === test.path && r.name === test.name)?.result
@@ -1461,7 +1491,8 @@ function passesOnSolution(test: HiddenTest, results: readonly TestResult[]): boo
  * passes in neither of two runs, the second run made only when the first leaves
  * one not passing. Refuses when a run cannot be made, when the folder holding
  * the solution cannot be removed, or when no test that shows the change is
- * left. The folder is made beside the trial folders, never inside one.
+ * left. The folder is made beside the trial folders, never inside one, and
+ * those an earlier runner left behind are removed first.
  */
 async function testsThisMachineCannotPass(
   options: WholeLoopOptions,
@@ -1472,7 +1503,8 @@ async function testsThisMachineCannotPass(
   for (let run = 0; run < 2 && failing.length > 0; run++) {
     let results: TestResult[]
     try {
-      const workDirectory = mkdtempSync(join(deps.workRoot(), 'whole-loop-solution-'))
+      removeLeftoverSolutions(deps.workRoot())
+      const workDirectory = mkdtempSync(join(deps.workRoot(), `${SOLUTION_FOLDER}${process.pid}-`))
       try {
         results = await deps.runAcceptedSolutionTests({
           neutralCase: c,
@@ -1481,8 +1513,7 @@ async function testsThisMachineCannotPass(
           timeoutMs: options.hiddenTestTimeoutMs ?? 1_800_000
         })
       } finally {
-        openFolders(workDirectory)
-        rmSync(workDirectory, { recursive: true, force: true })
+        removeSolutionFolder(workDirectory)
       }
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
@@ -2011,6 +2042,8 @@ export async function runWholeLoopTrial(options: WholeLoopOptions, deps: WholeLo
   let leftOut: HiddenTest[]
   try {
     leftOut = await testsThisMachineCannotPass(options, deps, c)
+    // The check takes long enough for another trial to have opened in the sandbox, so it is read again.
+    requireIdleSandbox(deps, sandbox)
   } catch (error) {
     if (error instanceof Refused) return { ok: false, refusal: error.refusal }
     throw error

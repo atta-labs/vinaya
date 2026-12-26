@@ -3106,6 +3106,29 @@ describe('the accepted solution is run first', () => {
     expect(seen).toEqual([{ left: [false, false], inside: [false, false] }])
   })
 
+  it('the accepted solution is run first: a sandbox another trial opened in meanwhile is refused', async () => {
+    const { deps, forge, started } = solutionHarness()
+    deps.runAcceptedSolutionTests = async (request) => {
+      forge.open = { issues: [7], pullRequests: [] }
+      return resultsOf(request.neutralCase)
+    }
+    expect(await runWholeLoopTrial(options(), deps)).toMatchObject({ ok: false, refusal: { code: 'open_trial' } })
+    expect(forge.writes).toEqual([])
+    expect(started).toEqual([])
+  })
+
+  it('the accepted solution is run first: a copy a dead runner left is removed, a running one is kept', async () => {
+    const { deps } = solutionHarness()
+    const workRoot = fixtureDir('whole-loop-trial')
+    deps.workRoot = () => workRoot
+    const dead = spawnSync('true').pid
+    const left = join(workRoot, `whole-loop-solution-${dead}-left`)
+    const kept = join(workRoot, `whole-loop-solution-${process.pid}-kept`)
+    for (const folder of [left, kept]) mkdirSync(join(folder, 'repository'), { recursive: true })
+    await graded(deps)
+    expect(readdirSync(workRoot)).toEqual([`whole-loop-solution-${process.pid}-kept`])
+  })
+
   it('the accepted solution is run first: not by a start-only run', async () => {
     const { deps } = fakeStartRun(null)
     let checked = 0
@@ -3240,7 +3263,10 @@ describe('a case this machine cannot prove', () => {
 })
 
 describe('the copy of the accepted solution', () => {
-  async function copied() {
+  // One clone of this repository serves both reads of the copy: each clone is slow and loads the machine.
+  let made: ReturnType<typeof makeCopy> | undefined
+  const copied = () => (made ??= makeCopy())
+  async function makeCopy() {
     const [c] = await loadSandboxCases('development', undefined, SANDBOX)
     if (c === undefined) throw new Error('no development case')
     const item = developerReferenceCases('development').find((p) => p.id === c.id)
