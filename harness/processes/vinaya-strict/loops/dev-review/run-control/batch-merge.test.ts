@@ -1069,6 +1069,70 @@ describe('the work a run has left on a pull request that waits', () => {
   })
 })
 
+describe('a blocked pull request names what blocks it, as far as the checks show', () => {
+  const MERGE_STATE = 'the code host reports MERGEABLE and BLOCKED, not MERGEABLE and CLEAN or UNSTABLE'
+  const NOTHING = "no check explains the block; a person has to look at the repository's rules"
+  const restarted = checkRun('unit', { checkSuiteId: 100, startedAt: '2026-01-03T00:00:00Z' })
+  const cancelled = checkRun('unit', {
+    conclusion: 'CANCELLED',
+    checkSuiteId: 200,
+    startedAt: '2026-01-02T00:00:00Z'
+  })
+  const workflowRuns = [workflowRun({ id: 4242, check_suite_id: 200, conclusion: 'success' })]
+  const blocked = (runs: MergeCheckRun[], over: Partial<MergeReading> = {}) =>
+    withChecks(runs, [], { mergeState: 'BLOCKED', workflowRuns, ...over })
+  const decide = (over: Partial<MergeReading>) => {
+    const decision = decideMerge(input({}, over))
+    if (decision.kind !== 'waiting') throw new Error(`expected waiting, got ${decision.kind}`)
+    return decision
+  }
+  const named = (state: string, where = ', workflow run 4242') =>
+    `required check unit also has a run in another check suite that is ${state}${where}`
+  const waiting = (...reasons: string[]) => ({ kind: 'waiting' as const, reasons, work: { kind: 'none' as const } })
+
+  test('a cancelled run beside a run that was started again and passed is named with its workflow run', () => {
+    expect(decide(blocked([restarted, cancelled]))).toEqual(waiting(MERGE_STATE, named('cancelled')))
+  })
+
+  test('a run still going is named as well', () => {
+    const going = { ...cancelled, status: 'IN_PROGRESS', conclusion: null }
+    expect(decide(blocked([restarted, going]))).toEqual(waiting(MERGE_STATE, named('in_progress')))
+  })
+
+  test('a suite with no workflow run in the list names the check and its state alone', () => {
+    expect(decide(blocked([restarted, cancelled], { workflowRuns: [] }))).toEqual(
+      waiting(MERGE_STATE, named('cancelled', ''))
+    )
+  })
+
+  test('a check that is not required is not named', () => {
+    const runs = [
+      { ...restarted, required: false },
+      { ...cancelled, required: false }
+    ]
+    expect(decide(blocked(runs))).toEqual(waiting(MERGE_STATE, NOTHING))
+  })
+
+  test('blocked with nothing to name says that no check explains it', () => {
+    const passedElsewhere = { ...cancelled, conclusion: 'SUCCESS' }
+    expect(decide(blocked([restarted, passedElsewhere]))).toEqual(waiting(MERGE_STATE, NOTHING))
+  })
+
+  test('with another blocker the words are not there', () => {
+    const sentBack = decide(blocked([restarted, cancelled], { unconsumedSendBack: true }))
+    expect(sentBack.reasons).toEqual([MERGE_STATE, 'a send-back ruling is not consumed yet'])
+    expect(sentBack.work).toEqual({ kind: 'left', reason: 'a send-back ruling has no answer' })
+    expect(decide(blocked([restarted, cancelled], { mergeable: 'CONFLICTING' })).reasons).toEqual([
+      'the code host reports CONFLICTING and BLOCKED, not MERGEABLE and CLEAN or UNSTABLE'
+    ])
+  })
+
+  test('a clean pull request carries no words and merges', () => {
+    const over = blocked([restarted, cancelled], { mergeState: 'CLEAN' })
+    expect(decideMerge(input({}, over))).toEqual({ kind: 'merge', head: HEAD })
+  })
+})
+
 // The one pair the configuration schema accepts.
 const NAMED = { workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
 const namedRun = (over: Partial<RestWorkflowRun> = {}) =>

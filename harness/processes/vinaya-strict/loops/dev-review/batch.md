@@ -605,6 +605,20 @@ carry the same own patch against the pull request's base branch, as when the hea
 only merges the default branch into the task. A verdict on any other head counts
 for nothing, and so does one whose own patch cannot be read for either head. No send-back is waiting to be consumed, and no Principal ruling was posted after the newest approval, except a ruling of kind `rerun`, `continue` or `answer`, which only resumes or answers the run and never holds a merge; every other kind, and an untyped or malformed ruling marker, does.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:function blockedReasons( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:reading.mergeState === 'BLOCKED' && blockers.length === 1 -->
+The code host can report a pull request blocked while every condition above
+holds: only the newest run of each check name, by start time, is judged. When
+the pull request reads mergeable and blocked and there is no other reason, the
+reason also names each required check that has, on the published head, a run in
+another check suite that did not pass, a run still going included: the check,
+that run's state, and the check suite's workflow run when the run list of the
+head holds it. These are the runs that were seen; the code host does not tell
+which run it counts. When there is no such run, the reason says that no check
+explains the block, so that a person looks at the rules of the repository. The
+words change nothing else: the pull request still waits, the work left for the
+run is judged as before, and no run is started again.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:const OPERATIONAL_RULING_KINDS: readonly string[] = ['rerun', 'continue', 'answer'] -->
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:'--squash', '--match-head-commit', head], -->

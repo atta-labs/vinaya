@@ -331,6 +331,26 @@ function namingOpenItems(blockers: string[], reading: MergeReading, head: string
   return blockers.map((blocker, at) => (at === wait ? `${blocker} (open: ${items.join(', ')})` : blocker))
 }
 
+/**
+ * What can be seen behind a block no other condition explains: each run of a required check, in another check suite than
+ * the run of that name the judgement took, that did not pass. It says that no check explains the block when there is none.
+ */
+function blockedReasons(checks: MergeChecks, workflowRuns: readonly RestWorkflowRun[] | null): string[] {
+  const judged = new Map(newestRunPerName(checks.runs).map((run) => [run.name, run.checkSuiteId]))
+  const seen = checks.runs
+    .filter((run) => run.required && run.checkSuiteId !== judged.get(run.name) && !passed(run))
+    .map((run) => {
+      const state = run.status === 'COMPLETED' ? (run.conclusion ?? 'completed without a conclusion') : run.status
+      const owner =
+        run.checkSuiteId === null ? undefined : workflowRuns?.find((w) => w.check_suite_id === run.checkSuiteId)
+      const where = owner === undefined ? '' : `, workflow run ${owner.id}`
+      return `required check ${run.name} also has a run in another check suite that is ${state.toLowerCase()}${where}`
+    })
+  if (seen.length === 0) return ["no check explains the block; a person has to look at the repository's rules"]
+  // Sorted, so the order the code host lists the runs in never changes the reason.
+  return [...new Set(seen)].sort()
+}
+
 /** Why a pull request is not mergeable yet, in the order the conditions are listed; empty when every condition holds. */
 export function mergeBlockers(input: MergeInput): string[] {
   const { reading, publishedHead, expectedBranch } = input
@@ -361,6 +381,10 @@ export function mergeBlockers(input: MergeInput): string[] {
     blockers.push(`no security review pass on the head (${reading.facts.security ?? 'none'})`)
   if (reading.unconsumedSendBack) blockers.push('a send-back ruling is not consumed yet')
   if (reading.rulingAfterPublication) blockers.push('a Principal ruling is newer than the publication')
+  // With the merge state's sentence as the only blocker, the reason is not known yet.
+  if (reading.mergeable === 'MERGEABLE' && reading.mergeState === 'BLOCKED' && blockers.length === 1) {
+    blockers.push(...blockedReasons(reading.checks, reading.workflowRuns))
+  }
   return namingOpenItems(blockers, reading, publishedHead)
 }
 
