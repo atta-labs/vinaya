@@ -87,3 +87,39 @@ describe('the developer reference checklist sections', () => {
     for (const heading of DEVELOPER_CHECKLIST_HEADINGS) expect(assembled).toContain(`## ${heading}\n\n`)
   })
 })
+
+describe('a bug fix shows its failing test', () => {
+  const assembled = assembleDeveloperDoctrine(extractShortVersion(roleFile), reference) ?? ''
+  const rule = assembled.split('\n').find((line) => line.startsWith('**A bug fix shows its failing test.**')) ?? ''
+
+  it('puts the rule in the injected block, for a Goal line that starts with Fix and for no other brief', () => {
+    expect(rule).toContain('for one kind of brief only: its `**Goal:**` line starts with `Fix`')
+    expect(rule).toContain('For any other brief it asks nothing.')
+  })
+
+  it('names the run without the fix and the run with it, at the cost of one filtered test', () => {
+    expect(rule).toContain('fails without the fix and passes with it')
+    expect(rule).toContain('Write the test first, run that one case with `-t`')
+    expect(rule).toContain('then write the fix and run the case again')
+    expect(rule).toContain('put their old content in place')
+    expect(rule).toContain("Do not use git's stash")
+    expect(rule).toContain('publish nothing while the old content is in place')
+    expect(rule).toContain('one extra run of one filtered test, never of a suite')
+    expect(rule).toContain('allowed in every flow')
+  })
+
+  it('names the place in the body and the one line for a fix without such a test', () => {
+    expect(rule).toContain("under `## Decisions` in the pull request's body")
+    expect(rule).toContain('the test file and case, the failing line without the fix as inline code')
+    expect(rule).toContain('A fix that cannot have such a test says why there in one line.')
+  })
+
+  it("names the proof as the exception under Decisions in the reference's canonical form and table", () => {
+    const start = reference.indexOf('```markdown\n## Decisions')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const form = reference.slice(start, reference.indexOf('## Test plan', start))
+    expect(form.replace(/\s+/g, ' ')).toContain('The one exception is the proof of a bug fix')
+    const row = reference.split('\n').find((line) => line.startsWith('| Decisions ')) ?? ''
+    expect(row).toContain('with one exception: the proof that a bug fix')
+  })
+})

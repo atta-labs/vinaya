@@ -1455,6 +1455,16 @@ describe('the render and both templates carry no retired instruction', () => {
     expect(PR_REPORT_TEMPLATE.split('\n')).toContain(EVIDENCE_PLACEHOLDER_TEXT)
   })
 
+  it('a bug fix shows its failing test: the template holds the proof line and the absence line under Decisions', () => {
+    const start = PR_REPORT_TEMPLATE.indexOf('\n## Decisions\n')
+    const decisions = PR_REPORT_TEMPLATE.slice(start, PR_REPORT_TEMPLATE.indexOf('\n## Test plan\n', start))
+    expect(decisions).toContain("when the brief's Goal line starts with `Fix`")
+    expect(decisions).toContain(
+      '- Bug fix proof: `[test file]`, case `[case name]`, fails without the fix with `[the failing line]` and passes with it.'
+    )
+    expect(decisions).toContain('- Bug fix proof, when no such test is possible: [why, in one line]')
+  })
+
   // Each entry, and the tool or gate that makes it wrong.
   const RETIRED: readonly string[] = [
     // The brief never rides in the PR body — it stays frozen on the Issue.
