@@ -392,6 +392,73 @@ try {
       expect(third.pid).not.toBe(pid)
     }, 60_000)
 
+    test('published Issue numbers reach the batch start of the launched process, and no environment keeps them', () => {
+      // The checkout both processes resolve their repository and configuration from.
+      const checkout = join(scratch, 'checkout')
+      git(scratch, 'init', checkout)
+      git(checkout, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git')
+      const from = (module: string) => JSON.stringify(join(moduleDir, module))
+      const launched = write(
+        'launched.ts',
+        `import { writeFileSync } from 'node:fs'
+import { BATCH_PUBLISHED_ISSUES_ENV, claimBatchProcess, inheritedBatchLogFile } from ${from('batch-background')}
+import { runBatch } from ${from('batch-run')}
+const snapshot = () => ({ ppid: 0, startedAt: null, command: null })
+await runBatch({ tranche: 'published-plan', agent: 'codex' }, {
+  startBatch: async (_input, deps) => {
+    const seen = { issues: deps.publishedIssues ?? null, kept: BATCH_PUBLISHED_ISSUES_ENV in process.env }
+    writeFileSync(process.argv[2], JSON.stringify(seen))
+    claimBatchProcess(deps.runtimeDir, { batch: 'published-plan', repo: deps.repo }, '${batchId}', inheritedBatchLogFile(), { pid: process.pid, ppid: process.ppid, snapshot })
+    setInterval(() => {}, 1000)
+    return new Promise(() => {})
+  }
+})
+`
+      )
+      const starting = write(
+        'starting.ts',
+        `import { BATCH_PUBLISHED_ISSUES_ENV, startBatchInBackground } from ${from('batch-background')}
+import { launchDetached } from ${from('detached-launch')}
+import { runBatch } from ${from('batch-run')}
+const [received, numbers] = process.argv.slice(2)
+let handle
+await runBatch(
+  { tranche: 'published-plan', agent: 'codex', background: true, publishedIssues: JSON.parse(numbers) ?? undefined },
+  {
+    onBackground: (started) => { handle = started },
+    startBatchInBackground: (runtimeDir, scope, argv, _overrides, publishedIssues) =>
+      startBatchInBackground(runtimeDir, scope, argv, {
+        launch: (_argv, stdio) => launchDetached(process.execPath, [${JSON.stringify(launched)}, received], stdio),
+        timeoutMs: 20000,
+        process: { pid: process.pid, ppid: process.ppid, snapshot: () => ({ ppid: 0, startedAt: null, command: null }) }
+      }, publishedIssues)
+  }
+)
+console.log(JSON.stringify({ ...handle, kept: BATCH_PUBLISHED_ISSUES_ENV in process.env }))
+`
+      )
+      const roundTrip = (name: string, numbers: number[] | null) => {
+        const received = join(scratch, `${name}.json`)
+        const env: NodeJS.ProcessEnv = { ...process.env, VINAYA_RUNTIME_DIR: join(scratch, name) }
+        delete env.VINAYA_REPO
+        const out = execFileSync(process.execPath, [starting, received, JSON.stringify(numbers)], {
+          cwd: checkout,
+          env,
+          encoding: 'utf8',
+          timeout: 30_000
+        })
+        const handle = JSON.parse(out.trim().split('\n').pop() as string)
+        started.push(handle.pid)
+        return { starterKept: handle.kept, launched: JSON.parse(readFileSync(received, 'utf8')) }
+      }
+
+      expect(roundTrip('given', [101, 102])).toEqual({
+        starterKept: false,
+        launched: { issues: [101, 102], kept: false }
+      })
+      expect(roundTrip('none', null)).toEqual({ starterKept: false, launched: { issues: null, kept: false } })
+    }, 60_000)
+
     test('a start that ends early gives its error text', () => {
       const program = standIn('failing.ts', `console.error('plan does not validate: boom')\nprocess.exit(1)`)
       const result = run(starter('starter-failing.ts', program))

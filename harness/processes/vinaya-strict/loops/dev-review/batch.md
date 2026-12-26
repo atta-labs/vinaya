@@ -52,6 +52,19 @@ another tranche's slug, is refused; the refusal says to write that Issue's
 number as `#<n>`. An open labeled Issue must have a task title. Qualify bare task-number edges with a tranche slug when its
 Milestone contains multiple tranches.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const PUBLISHED_ISSUE_PAUSE_MS = 5_000 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-start.ts contains:export const PUBLISHED_ISSUE_FURTHER_READS = 12 -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-background.ts contains:export const BATCH_PUBLISHED_ISSUES_ENV -->
+The code host's list may not yet hold an Issue that `vinaya build` has just
+published. The build hands the published Issue numbers to the batch start, and
+the background process receives them through its environment. While the list
+misses one of them, open or closed, the start pauses 5 seconds and reads again,
+at most 12 further reads (about one minute). It validates the plan only once
+the list holds them all. After the last read it refuses, naming each published
+Issue not found together with the other findings. A start by hand is given no
+Issue numbers: it reads once and does not wait, so a plan with no open tasks is
+refused at once.
+
 ## Record and identity
 
 <!-- VINAYA:CLAIM: harness/kernel/run-paths.ts contains:scope.repo.owner.toLowerCase() -->

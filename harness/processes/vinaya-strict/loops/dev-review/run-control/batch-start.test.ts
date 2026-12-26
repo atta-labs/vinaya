@@ -286,3 +286,55 @@ test('escapes control characters quoted by rationale diagnostics', async () => {
   const source = sourceFor([issue(1, body), issue(2, rationale())])
   await expect(startBatch(input, { source, runtimeDir, repo })).rejects.toThrow('Depends-on: 2, \\u{1b}[2J')
 })
+
+/** A source that answers each read with the next list, and the last one from then on, with the pauses counted. */
+function lateSource(...lists: GhIssue[][]) {
+  const seen = { reads: 0, pauses: [] as number[] }
+  const source = {
+    async getTrancheSnapshot(slug: string) {
+      const issues = lists[Math.min(seen.reads++, lists.length - 1)] as GhIssue[]
+      return sourceFor(issues).getTrancheSnapshot(slug)
+    }
+  }
+  const pause = async (ms: number) => {
+    seen.pauses.push(ms)
+  }
+  return { seen, source, pause }
+}
+
+test('an empty list and then a full one starts the batch of the published Issues', async () => {
+  const { seen, source, pause } = lateSource([], [issue(1, rationale())])
+  const record = await startBatch(input, { source, pause, runtimeDir, repo, publishedIssues: [101] })
+  expect(record.tasks.map((task) => task.issue)).toEqual([101])
+  expect(seen).toEqual({ reads: 2, pauses: [5_000] })
+})
+
+test('a list holding one of two published Issues waits for the second, even with an edge to it', async () => {
+  const one = issue(1, rationale('2'))
+  const { seen, source, pause } = lateSource([one], [one, issue(2, rationale())])
+  const record = await startBatch(input, { source, pause, runtimeDir, repo, publishedIssues: [101, 102] })
+  expect(record.tasks.map((task) => task.issue)).toEqual([101, 102])
+  expect(seen.reads).toBe(2)
+})
+
+test('a published Issue closed since publication is listed and causes no wait', async () => {
+  const { seen, source, pause } = lateSource([issue(1, 'Done', 'CLOSED'), issue(2, rationale())])
+  const record = await startBatch(input, { source, pause, runtimeDir, repo, publishedIssues: [101, 102] })
+  expect(record.tasks.map((task) => task.issue)).toEqual([102])
+  expect(seen).toEqual({ reads: 1, pauses: [] })
+})
+
+test('a list that never fills stops at the limit and names the missing Issues with the other findings', async () => {
+  const { seen, source, pause } = lateSource([issue(1, rationale('2'))])
+  const result = startBatch(input, { source, pause, runtimeDir, repo, publishedIssues: [101, 102, 103] })
+  await expect(result).rejects.toThrow(/Issue #102: published, but not found[\s\S]*Issue #103[\s\S]*Depends-on names 2/)
+  expect(seen.reads).toBe(13)
+  expect(seen.pauses).toEqual(Array(12).fill(5_000))
+  expect(() => readFileSync(batchRecordPath(runtimeDir, scope))).toThrow(/ENOENT/)
+})
+
+test('a start by hand with no open tasks refuses after one read and no pause', async () => {
+  const { seen, source, pause } = lateSource([])
+  await expect(startBatch(input, { source, pause, runtimeDir, repo })).rejects.toThrow('has no open task Issues')
+  expect(seen).toEqual({ reads: 1, pauses: [] })
+})

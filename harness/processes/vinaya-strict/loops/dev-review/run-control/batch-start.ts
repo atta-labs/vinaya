@@ -28,12 +28,19 @@ import {
 
 export type BatchStartInput = Omit<BatchIdentity, 'capacity'> & { capacity?: number }
 export const DEFAULT_BATCH_CAPACITY = 1
+/** How long a start waits between two reads of a list that misses a just-published Issue. */
+export const PUBLISHED_ISSUE_PAUSE_MS = 5_000
+/** How many further reads follow the first one: with the pause, about one minute. */
+export const PUBLISHED_ISSUE_FURTHER_READS = 12
 
 type BatchStartDeps = {
   source: Pick<ForgeTrancheSource, 'getTrancheSnapshot'>
   runtimeDir: string
   repo: BatchScope['repo']
   maxCapacity?: number | undefined
+  /** The Issues `vinaya build` has just published: the start waits until the list holds every one of them. */
+  publishedIssues?: readonly number[] | undefined
+  pause?: (ms: number) => Promise<void>
   onCreated?: (record: BatchRecord) => void
   /** Called once when a start set a completed batch aside and recorded a fresh one. */
   onCompletedBatchSetAside?: (set: {
@@ -45,12 +52,13 @@ type BatchStartDeps = {
 }
 
 type OpenTask = Task & { issue: number }
+type TrancheSnapshot = Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
 
 function escapeDiagnostic(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`)
 }
 
-function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>) {
+function validatePlan(tranche: string, snapshot: TrancheSnapshot) {
   const { openIssues } = snapshot
   const open = (task: Task): task is OpenTask => task.issue !== null && openIssues.has(task.issue)
   const { tasks, conflicts } = resolveDuplicateTasks(snapshot.tranche.tasks, (issue) => openIssues.has(issue))
@@ -147,6 +155,29 @@ function validatePlan(tranche: string, snapshot: Awaited<ReturnType<ForgeTranche
   return { findings, planned, noOpenTask: openTasks.length === 0 }
 }
 
+/** The published Issues the snapshot does not hold, open or closed. */
+function unlisted(snapshot: TrancheSnapshot, published: readonly number[]): number[] {
+  const listed = new Set([...snapshot.openIssues.keys(), ...snapshot.tranche.tasks.map((task) => task.issue)])
+  return published.filter((issue) => !listed.has(issue))
+}
+
+/** Read the plan, again after a pause while the list misses a published Issue, up to the limit of further reads. */
+async function readPlan(tranche: string, deps: BatchStartDeps) {
+  const published = deps.publishedIssues ?? []
+  const pause = deps.pause ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  for (let furtherReads = 0; ; furtherReads++) {
+    let snapshot: TrancheSnapshot
+    try {
+      snapshot = await deps.source.getTrancheSnapshot(tranche)
+    } catch (error) {
+      throw new Error(escapeDiagnostic(error instanceof Error ? error.message : String(error)))
+    }
+    const missing = unlisted(snapshot, published)
+    if (missing.length === 0 || furtherReads === PUBLISHED_ISSUE_FURTHER_READS) return { snapshot, missing }
+    await pause(PUBLISHED_ISSUE_PAUSE_MS)
+  }
+}
+
 /** Validate a published plan and reserve its host-local batch before any task runs. */
 export async function startBatch(input: BatchStartInput, deps: BatchStartDeps): Promise<BatchRecord> {
   const capacity = input.capacity ?? DEFAULT_BATCH_CAPACITY
@@ -169,13 +200,9 @@ export async function startBatch(input: BatchStartInput, deps: BatchStartDeps): 
   }
   if (capacityError) throw new Error(capacityError)
 
-  let snapshot: Awaited<ReturnType<ForgeTrancheSource['getTrancheSnapshot']>>
-  try {
-    snapshot = await deps.source.getTrancheSnapshot(input.tranche)
-  } catch (error) {
-    throw new Error(escapeDiagnostic(error instanceof Error ? error.message : String(error)))
-  }
+  const { snapshot, missing } = await readPlan(input.tranche, deps)
   const { findings, planned, noOpenTask } = validatePlan(input.tranche, snapshot)
+  findings.unshift(...missing.map((issue) => `Issue #${issue}: published, but not found in the code host's list`))
   // A completed batch with no open task is not a failure: the controller ends it as completed.
   if (noOpenTask && completed && findings.length === 0) return completed
   if (noOpenTask) findings.push(`tranche ${input.tranche} has no open task Issues`)
