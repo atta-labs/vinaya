@@ -29,7 +29,9 @@ import { readLiveRecord } from '@harness/workflow/tools/task-contract/live-recor
 import type { BatchTask } from './batch-record'
 import {
   FAILED_WORKFLOW_CONCLUSIONS,
+  isSkippedForDraft,
   latestMechanicalWorkflowRuns,
+  startsOnChangeToReady,
   type RestWorkflowRun
 } from '../driver/gate-reading.js'
 import { type PrComment, readTaskPrFacts, type TaskPrFacts } from './pr-facts'
@@ -57,6 +59,8 @@ export type MergeCheckRun = {
   /** The check suite the run belongs to, matched to a workflow run's own suite. */
   checkSuiteId: number | null
   startedAt: string | null
+  /** Set on a skipped check whose workflow the change to ready does not start: it gets no new run. */
+  noNewRun?: true
 }
 
 /** One commit status on the head, as the merge judgement reads it. */
@@ -73,11 +77,15 @@ export type MergeChecks = {
   head: string | null
   runs: MergeCheckRun[]
   statuses: MergeCommitStatus[]
+  /** The newest change to ready of the pull request; absent when it never was a draft made ready. */
+  readyForReview?: { at: string } | 'unreadable'
 }
 
 /** What one read of a task's pull request says. */
 export type MergeReading = {
   number: number
+  /** Whether the pull request is a draft, which this step never merges. */
+  isDraft?: boolean
   /** The pull request's head branch. */
   branch: string
   author: string | null
@@ -164,11 +172,18 @@ function toleratedWhileNotPassing(run: MergeCheckRun): boolean {
   return run.conclusion === 'CANCELLED' && run.stepCount === 0
 }
 
+/** Whether a check was skipped while the pull request was a draft, so that its new run is still to come. */
+function awaitsNewRun(checks: MergeChecks, run: MergeCheckRun): boolean {
+  if (run.conclusion !== 'SKIPPED' || run.noNewRun || checks.readyForReview === undefined) return false
+  return checks.readyForReview === 'unreadable' || isSkippedForDraft(run, checks.readyForReview.at)
+}
+
 /**
  * Why the head's checks do not allow a merge; empty when they do. Every check and commit status the code host requires
  * must have completed passing. A check it does not require may be not passing only while queued or running, or when
  * cancelled without a step run; a commit status it does not require never blocks. A failed workflow run blocks,
- * unless it has a check on the head and every non-passing check of it is tolerated, matched by check suite.
+ * unless it has a check on the head and every non-passing check of it is tolerated, matched by check suite. A check
+ * skipped while the pull request was a draft has not passed, required or not: its new run must pass.
  */
 export function mergeChecksBlockers(
   checks: MergeChecks,
@@ -181,8 +196,18 @@ export function mergeChecksBlockers(
   }
   const runs = newestRunPerName(checks.runs)
   if (runs.length === 0) blockers.push('no check run is reported on the head')
+  const skippedForDraft = new Set(checks.runs.filter((run) => awaitsNewRun(checks, run)).map((run) => run.name))
   for (const run of runs) {
-    if (passed(run) || toleratedWhileNotPassing(run)) continue
+    if (awaitsNewRun(checks, run)) {
+      blockers.push(
+        checks.readyForReview === 'unreadable'
+          ? `check ${run.name} is skipped and the moment of the change to ready could not be read; read again next tick`
+          : `check ${run.name} was skipped while the pull request was a draft; waiting for its new run`
+      )
+      continue
+    }
+    // The new run of such a check is never tolerated while it has not passed.
+    if (passed(run) || (!skippedForDraft.has(run.name) && toleratedWhileNotPassing(run))) continue
     const state = run.status === 'COMPLETED' ? `completed ${run.conclusion ?? 'without a conclusion'}` : run.status
     blockers.push(`${run.required ? 'required ' : ''}check ${run.name} is ${state.toLowerCase()}`)
   }
@@ -310,6 +335,7 @@ export function mergeBlockers(input: MergeInput): string[] {
   const blockers: string[] = []
   if (reading.branch !== expectedBranch)
     blockers.push(`the pull request head branch is ${reading.branch}, not ${expectedBranch}`)
+  if (reading.isDraft === true) blockers.push('the pull request is a draft, which is never merged')
   if (reading.head !== publishedHead) {
     blockers.push(`the pull request reports head ${reading.head ?? 'none'}, not the published head ${publishedHead}`)
   }
@@ -348,7 +374,10 @@ function redChecksReason(reading: MergeReading, publishedHead: string): string |
       .filter((run) => run.path === BODY_CHECKS_WORKFLOW_PATH && typeof run.check_suite_id === 'number')
       .map((run) => run.check_suite_id)
   )
-  const runs = reading.checks.runs.filter((run) => run.checkSuiteId === null || !bodySuites.has(run.checkSuiteId))
+  // A check still awaiting its new run after a draft is a wait, never red: the finished run is not started again.
+  const runs = reading.checks.runs.filter(
+    (run) => !awaitsNewRun(reading.checks, run) && (run.checkSuiteId === null || !bodySuites.has(run.checkSuiteId))
+  )
   if (runs.length === 0) return null
   const running =
     runs.some((run) => run.status !== 'COMPLETED') ||
@@ -440,10 +469,11 @@ type PrView = {
   mergeStateStatus?: string
   author?: { login?: string } | null
   body?: string | null
+  isDraft?: boolean
 }
 
 const PR_FIELDS =
-  'number,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,author,statusCheckRollup,comments,body'
+  'number,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,author,statusCheckRollup,comments,body,isDraft'
 const READ_TIMEOUT_MS = 20_000
 const READ_MAX_BUFFER = 64 * 1024 * 1024
 
@@ -461,7 +491,8 @@ export function readMergeReading(
     }).trim(),
   fetchRuns: (head: string) => RestWorkflowRun[] | null = (head) => fetchWorkflowRuns(repo, head),
   fetchChecks: (pr: number) => MergeChecks | null = (number) => fetchMergeChecks(repo, number),
-  ownPatchId: (baseRef: string, sha: string) => string | null = ownPatchIdAgainstOrigin
+  ownPatchId: (baseRef: string, sha: string) => string | null = ownPatchIdAgainstOrigin,
+  fetchWorkflowText: (head: string, path: string) => string | null = (head, path) => readWorkflowText(repo, head, path)
 ): MergeReading | null {
   let raw = ''
   let workflowRuns: RestWorkflowRun[] | null = null
@@ -512,8 +543,9 @@ export function readMergeReading(
     head: view.headRefOid ?? null,
     mergeable: view.mergeable ?? 'UNKNOWN',
     mergeState: view.mergeStateStatus ?? 'UNKNOWN',
+    ...(view.isDraft === true ? { isDraft: true } : {}),
     facts: read.facts,
-    checks,
+    checks: markChecksWithNoNewRun(checks, workflowRuns, fetchWorkflowText),
     workflowRuns: workflowRuns as RestWorkflowRun[] | null,
     unconsumedSendBack: unconsumedSendBackOf(comments, principals, pr, posted) !== null,
     rulingAfterPublication: rulingFollowsPublication(comments, principals),
@@ -521,9 +553,54 @@ export function readMergeReading(
   }
 }
 
+/**
+ * Marks each skipped check, of a pull request once a draft, whose workflow the change to ready does not start. A
+ * workflow file that cannot be read marks nothing, so its check is waited for.
+ */
+function markChecksWithNoNewRun(
+  checks: MergeChecks,
+  workflowRuns: readonly RestWorkflowRun[] | null,
+  fetchWorkflowText: (head: string, path: string) => string | null
+): MergeChecks {
+  const head = checks.head
+  if (checks.readyForReview === undefined || head === null) return checks
+  const starts = new Map<string, boolean>()
+  const startsOnReady = (path: string): boolean => {
+    let known = starts.get(path)
+    if (known === undefined) {
+      const text = fetchWorkflowText(head, path)
+      known = text === null || startsOnChangeToReady(text)
+      starts.set(path, known)
+    }
+    return known
+  }
+  return {
+    ...checks,
+    runs: checks.runs.map((run) => {
+      if (run.conclusion !== 'SKIPPED' || run.checkSuiteId === null) return run
+      const path = workflowRuns?.find((w) => w.check_suite_id === run.checkSuiteId)?.path
+      return path && !startsOnReady(path) ? { ...run, noNewRun: true as const } : run
+    })
+  }
+}
+
+function readWorkflowText(repo: BatchScope['repo'], head: string, path: string): string | null {
+  try {
+    const content = execFileSync(
+      'gh',
+      ['api', `repos/${repo.owner}/${repo.repo}/contents/${path}?ref=${head}`, '--jq', '.content'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: READ_MAX_BUFFER, timeout: READ_TIMEOUT_MS }
+    )
+    return content.trim() === '' ? null : Buffer.from(content, 'base64').toString('utf8')
+  } catch {
+    return null
+  }
+}
+
 const CHECKS_QUERY = `query($owner: String!, $repo: String!, $pr: Int!, $after: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $pr) {
+      timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) { nodes { ... on ReadyForReviewEvent { createdAt } } }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
@@ -543,6 +620,7 @@ type RollupPage = {
   data?: {
     repository?: {
       pullRequest?: {
+        timelineItems?: { nodes?: { createdAt?: unknown }[] }
         commits?: {
           nodes?: {
             commit?: {
@@ -559,6 +637,16 @@ type RollupPage = {
       } | null
     } | null
   }
+}
+
+/** The change to ready the query's timeline holds; `unreadable` when the answer carries none that can be read. */
+function readyForReviewOf(timeline: { nodes?: { createdAt?: unknown }[] } | undefined): {
+  readyForReview?: MergeChecks['readyForReview']
+} {
+  if (!Array.isArray(timeline?.nodes)) return { readyForReview: 'unreadable' }
+  const newest = timeline.nodes.at(-1)
+  if (newest === undefined) return {}
+  return { readyForReview: typeof newest.createdAt === 'string' ? { at: newest.createdAt } : 'unreadable' }
 }
 
 /** One check node of the rollup as a check run, or `null` when a field the judgement needs is missing or of the wrong kind. */
@@ -613,8 +701,11 @@ export function fetchMergeChecks(
       const parsed = JSON.parse(readPage(args)) as RollupPage
       const commit = parsed.data?.repository?.pullRequest?.commits?.nodes?.[0]?.commit
       if (!commit || typeof commit.oid !== 'string') return null
+      const oid = commit.oid
+      const ready = readyForReviewOf(parsed.data?.repository?.pullRequest?.timelineItems)
+      const read = (): MergeChecks => ({ head: oid, runs, statuses, ...ready })
       const contexts = commit.statusCheckRollup?.contexts
-      if (!contexts) return { head: commit.oid, runs, statuses }
+      if (!contexts) return read()
       for (const raw of contexts.nodes ?? []) {
         if (raw === null || typeof raw !== 'object') return null
         const node = raw as Record<string, unknown>
@@ -630,7 +721,7 @@ export function fetchMergeChecks(
           return null
         }
       }
-      if (contexts.pageInfo?.hasNextPage !== true) return { head: commit.oid, runs, statuses }
+      if (contexts.pageInfo?.hasNextPage !== true) return read()
       if (!contexts.pageInfo.endCursor) return null
       after = contexts.pageInfo.endCursor
     }

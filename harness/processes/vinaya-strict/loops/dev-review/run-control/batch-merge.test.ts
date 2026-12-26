@@ -15,6 +15,7 @@ import {
   inspectMerge,
   fetchMergeChecks,
   type MergeCheckRun,
+  type MergeChecks,
   type MergeCommitStatus,
   type MergeInput,
   type MergeReading,
@@ -1211,5 +1212,80 @@ describe('default merge step asks for the check', () => {
       throw new Error('HTTP 404: Not Found')
     })
     expect(absent.readRequiredCheck()).toBeNull()
+  })
+})
+
+describe('merge after a draft', () => {
+  const READY_AT = '2026-01-02T00:00:00Z'
+  const skipped = (over: Partial<MergeCheckRun> = {}) =>
+    checkRun('conformance', { required: false, conclusion: 'SKIPPED', stepCount: 0, checkSuiteId: 300, ...over })
+  const afterDraft = (
+    runs: MergeCheckRun[],
+    readyForReview: MergeChecks['readyForReview'] = { at: READY_AT }
+  ): Partial<MergeReading> => ({
+    checks: { head: HEAD, runs: [checkRun('unit'), ...runs], statuses: [], readyForReview }
+  })
+  const reasons = (over: Partial<MergeReading>) => waitingReasons(decideMerge(input({}, over))).join(' ')
+  const newRun = (conclusion: string) =>
+    skipped({ conclusion, stepCount: 3, checkSuiteId: 301, startedAt: '2026-01-02T00:01:00Z' })
+
+  test('merge after a draft: a check skipped before ready makes the step wait and name it, required or not', () => {
+    for (const required of [false, true]) {
+      const said = reasons(afterDraft([skipped({ required })]))
+      expect(said).toContain('check conformance was skipped while the pull request was a draft')
+    }
+  })
+
+  test('merge after a draft: waiting for the new run is not work that needs the run to go on', () => {
+    const decision = decideMerge(input({}, afterDraft([skipped()])))
+    expect(decision).toMatchObject({ kind: 'waiting', work: { kind: 'none' } })
+  })
+
+  test('merge after a draft: a green new run merges and a red one does not', () => {
+    expect(decideMerge(input({}, afterDraft([skipped(), newRun('SUCCESS')])))).toMatchObject({ kind: 'merge' })
+    expect(reasons(afterDraft([skipped(), newRun('FAILURE')]))).toContain('check conformance is completed failure')
+  })
+
+  test('merge after a draft: a moment that cannot be read waits', () => {
+    expect(reasons(afterDraft([skipped()], 'unreadable'))).toContain('could not be read; read again next tick')
+  })
+
+  test('merge after a draft: with no change to ready, a skipped check reads as before', () => {
+    const never = input({}, { checks: { head: HEAD, runs: [checkRun('unit'), skipped()], statuses: [] } })
+    expect(decideMerge(never).kind).toBe('merge')
+    expect(mergeBlockers(never)).toEqual([])
+  })
+
+  test('merge after a draft: the one checks query asks for the change to ready and keeps its moment', () => {
+    const seen: string[][] = []
+    const answer = (timeline: unknown) =>
+      JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              ...(timeline === undefined ? {} : { timelineItems: timeline }),
+              commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: null } }] }
+            }
+          }
+        }
+      })
+    const read = (timeline: unknown) =>
+      fetchMergeChecks(repo, 77, (args) => {
+        seen.push(args)
+        return answer(timeline)
+      })?.readyForReview
+    expect(read({ nodes: [{ createdAt: READY_AT }] })).toEqual({ at: READY_AT })
+    expect(read({ nodes: [] })).toBeUndefined()
+    expect(read(undefined)).toBe('unreadable')
+    expect(seen).toHaveLength(3)
+    expect(seen[0]?.join(' ')).toContain('READY_FOR_REVIEW_EVENT')
+  })
+
+  test('merge after a draft: a draft with every check green is not merged', () => {
+    expect(reasons({ isDraft: true })).toContain('is a draft, which is never merged')
+  })
+
+  test('merge after a draft: a check of a workflow that does not start on ready has no new run to wait for', () => {
+    expect(decideMerge(input({}, afterDraft([skipped({ noNewRun: true })])))).toMatchObject({ kind: 'merge' })
   })
 })

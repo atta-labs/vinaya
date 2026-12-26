@@ -37,7 +37,7 @@ import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/c
 import { controlStoreRoot } from '@harness/kernel/effects/effects.js'
 import { scopeTarget } from '@harness/kernel/tools/host/broker.js'
 import { writeFileSync } from 'node:fs'
-import { findOpenPrForBranch } from './developer-dispatch.js'
+import { findOpenDraftPrForBranch, findOpenPrForBranch } from './developer-dispatch.js'
 import type { DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
 import type { GrantedRole } from '@harness/workflow/integration/policies/roles.js'
 import type { BridgeInvocation } from '@harness/kernel/tools/dev-tools-registration.js'
@@ -602,27 +602,59 @@ export function pullRequestAddressOfOutcome(outcome: PullRequestOpenOutcome): st
   return outcome.kind === 'posted' ? pullRequestAddressFromCreateOutput(outcome.output) : undefined
 }
 
+/** What the opener reads and writes; the live ones by default, a test's fakes. */
+export type PullRequestOpenIo = {
+  runId: (agent: AgentVendor, repo: { owner: string; repo: string } | null, task: number) => string | null
+  /** Runs `gh` with these arguments and returns what it printed. */
+  gh: (args: string[]) => string
+  findOpen: (branch: string) => { number: number } | null
+  findDraft: (branch: string) => { number: number } | null
+  store: () => ReturnType<typeof defaultControlStoreDeps>
+  broker: () => ReturnType<typeof createBroker>
+}
+
+const livePullRequestOpenIo: PullRequestOpenIo = {
+  runId: (agent, repo, task) => developerRunIdFor(agent, repo, task),
+  gh: (args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(),
+  findOpen: (branch) => findOpenPrForBranch(branch),
+  findDraft: (branch) => {
+    try {
+      return findOpenDraftPrForBranch(branch)
+    } catch {
+      return null
+    }
+  },
+  store: () => defaultControlStoreDeps(controlStoreRoot),
+  broker: () => createBroker(vinayaBrokerPolicies())
+}
+
 /**
  * O3: opens the pull request through the Broker's governed `pr-open`
  * operation, authenticated the same way as `defaultPushTaskBranch`, with
  * `body` the Developer's body file and `title` the task Issue's title.
  * Returns the opened pull request's number (read back off the branch) with
  * the web address `gh pr create` printed when this call posted it, or
- * `null` when the open could not be confirmed.
+ * `null` when the open could not be confirmed. With `draft` it opens a draft,
+ * confirmed by the search for a draft and recorded under its own effect key,
+ * so a later opening of the same task is never taken as already done.
  */
-export function defaultOpenTaskPullRequest(input: {
-  task: number
-  branch: string
-  title: string
-  body: string
-  round: number
-  agent: AgentVendor
-  repo: { owner: string; repo: string } | null
-}): { number: number; url?: string } | null {
-  const runId = developerRunIdFor(input.agent, input.repo, input.task)
+export function defaultOpenTaskPullRequest(
+  input: {
+    task: number
+    branch: string
+    title: string
+    body: string
+    round: number
+    agent: AgentVendor
+    repo: { owner: string; repo: string } | null
+    draft?: boolean
+  },
+  io: PullRequestOpenIo = livePullRequestOpenIo
+): { number: number; url?: string } | null {
+  const runId = io.runId(input.agent, input.repo, input.task)
   if (runId === null) return null
   let outcome: PullRequestOpenOutcome = { kind: 'confirmed' }
-  const broker = createBroker(vinayaBrokerPolicies())
+  const broker = io.broker()
   let context: InvocationContext
   try {
     context = broker.authenticateWorkerInvocation({
@@ -633,23 +665,32 @@ export function defaultOpenTaskPullRequest(input: {
   } catch {
     return null
   }
+  const find = input.draft ? io.findDraft : io.findOpen
   try {
-    broker.requestEffect(defaultControlStoreDeps(controlStoreRoot), context, {
+    broker.requestEffect(io.store(), context, {
       operation: 'pr-open',
       target: scopeTarget(input.task, input.branch),
       inputVersion: input.round,
-      key: 'pr-open',
+      key: input.draft ? 'pr-open-draft' : 'pr-open',
       payload: `${input.title}\n${input.body}`,
       poster: () => {
         const dir = mkdtempSync(join(tmpdir(), 'vinaya-dev-review-loop-pr-'))
         const bodyFile = join(dir, 'body.md')
         writeFileSync(bodyFile, input.body, 'utf8')
         try {
-          const printed = execFileSync(
-            'gh',
-            ['pr', 'create', '--head', input.branch, '--base', 'main', '--title', input.title, '--body-file', bodyFile],
-            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-          ).trim()
+          const printed = io.gh([
+            'pr',
+            'create',
+            ...(input.draft ? ['--draft'] : []),
+            '--head',
+            input.branch,
+            '--base',
+            'main',
+            '--title',
+            input.title,
+            '--body-file',
+            bodyFile
+          ])
           outcome = { kind: 'posted', output: printed }
           return printed
         } finally {
@@ -657,17 +698,34 @@ export function defaultOpenTaskPullRequest(input: {
         }
       },
       reconcile: () => {
-        const pr = findOpenPrForBranch(input.branch)
+        const pr = find(input.branch)
         return pr ? { outcome: 'confirmed', url: String(pr.number) } : { outcome: 'absent' }
       }
     })
   } catch {
     return null
   }
-  const pr = findOpenPrForBranch(input.branch)
+  const pr = find(input.branch)
   if (!pr) return null
   const url = pullRequestAddressOfOutcome(outcome)
   return url ? { number: pr.number, url } : { number: pr.number }
+}
+
+/** Marks the draft ready for review. On a pull request that is already ready the code host changes nothing. */
+export function defaultMarkPullRequestReady(input: {
+  prNumber: number
+  repo: { owner: string; repo: string } | null
+}): void {
+  execFileSync(
+    'gh',
+    [
+      'pr',
+      'ready',
+      String(input.prNumber),
+      ...(input.repo ? ['--repo', `${input.repo.owner}/${input.repo.repo}`] : [])
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  )
 }
 
 /**

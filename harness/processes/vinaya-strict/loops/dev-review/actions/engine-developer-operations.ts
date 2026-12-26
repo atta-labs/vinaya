@@ -36,6 +36,7 @@ import {
   defaultCommitWorktree,
   defaultInstallWorktreeDependencies,
   defaultOpenTaskPullRequest,
+  defaultMarkPullRequestReady,
   defaultPushTaskBranch,
   defaultPushTaskBranchWithLease,
   defaultReadPrView,
@@ -136,7 +137,11 @@ export type EngineDeveloperOperations = {
     round: number
     agent: AgentVendor
     repo: { owner: string; repo: string } | null
+    /** Opens a draft, found and recorded apart from the final opening. */
+    draft?: boolean
   }) => { number: number; url?: string } | null
+  /** Marks a draft pull request ready for review. */
+  markPullRequestReady: (input: { prNumber: number; repo: { owner: string; repo: string } | null }) => void
   /** The pull request's body. */
   fetchPrBody: typeof fetchPrBody
   /** Replaces the open pull request's body. */
@@ -190,6 +195,7 @@ export function engineDeveloperOperations(): EngineDeveloperOperations {
     restoreWorktreeHead: defaultRestoreWorktreeHead,
     validatePrBodyForCreate,
     openTaskPullRequest: defaultOpenTaskPullRequest,
+    markPullRequestReady: defaultMarkPullRequestReady,
     fetchPrBody,
     updatePrBody: defaultUpdatePrBody,
     refreshPrEvidence: defaultRefreshPrEvidence,

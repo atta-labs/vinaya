@@ -1459,6 +1459,54 @@ function recordRulingMarks(runtimeRoot: string, task: number, paths: readonly st
   writeFileSync(rulingMarksPath(runtimeRoot, task), `${JSON.stringify(marks, null, 2)}\n`)
 }
 
+/**
+ * The driver's own opening of the task's pull request as a draft, from the saved title and body, with the same title
+ * scan and body records as the opening after approval.
+ */
+export async function openDraftPullRequest(
+  scope: LivePublicationScope,
+  input: { title: string; body: string; round: number; agent: AgentVendor }
+): Promise<{ ok: true; pr: number } | { ok: false; reason: string }> {
+  const { d, task, branch, repo, runtimeRoot } = scope
+  const credentials = findCredentialPatterns(input.title, 'the proposed PR title')
+  if (credentials.length > 0)
+    return {
+      ok: false,
+      reason: `recognized credential pattern(s) in PR title: ${credentials.map((finding) => finding.pattern).join(', ')}`
+    }
+  const recorded = withDeveloperModelsLine(input.body, readDeveloperModelRuns(runtimeRoot, task))
+  const opened = d.openTaskPullRequest({
+    task,
+    branch,
+    title: input.title,
+    body: carryLiveRecord(await withBeyondSurfaceRecord(scope, recorded), null),
+    round: input.round,
+    agent: input.agent,
+    repo,
+    draft: true
+  })
+  return opened === null
+    ? { ok: false, reason: 'the draft pull-request open could not be confirmed' }
+    : { ok: true, pr: opened.number }
+}
+
+/** Puts the final body on the draft, carrying the live record the body already holds. */
+export async function writeDraftPullRequestBody(scope: LivePublicationScope, pr: number, body: string): Promise<void> {
+  const { d, task, repo, runtimeRoot } = scope
+  let currentBody: string | null
+  try {
+    currentBody = d.fetchPrBody(pr)
+  } catch {
+    currentBody = null
+  }
+  const recorded = withDeveloperModelsLine(body, readDeveloperModelRuns(runtimeRoot, task))
+  await d.updatePrBody({
+    prNumber: pr,
+    body: carryLiveRecord(await withBeyondSurfaceRecord(scope, recorded), currentBody),
+    repo
+  })
+}
+
 /** `body` with its `VINAYA:BEYOND-SURFACE` block rewritten to list every path the task branch changed (from its merge base, the same three-dot diff the `surface-scope` check reads) that the task's Surface does not cover — the driver's own marked region, replaced on every body write the way the `**For:**` line is, so an agent edit to it never survives. The block is written empty when the Surface, the head or the merge base cannot be read, so a list the agent wrote never survives a read failure. */
 export async function withBeyondSurfaceRecord(scope: LivePublicationScope, body: string): Promise<string> {
   const { d, task, worktree } = scope

@@ -1447,6 +1447,29 @@ export function findOpenPrForBranchStrict(branch: string, baseBranch?: string): 
 }
 
 /**
+ * The task's own open draft among `list`: the one search that returns a draft, and only a draft of this repository.
+ */
+export function ownRepoDraftForBranch(list: readonly OpenPrListing[], branch: string): PrRef | null {
+  const found = list.find((p) => p.headRefName === branch && p.isCrossRepository !== true && p.isDraft === true)
+  return found ? { number: found.number, branch } : null
+}
+
+/** The open draft of `branch` as the forge lists it; `null` when it lists none. A failed forge call throws. */
+export function findOpenDraftPrForBranch(branch: string): PrRef | null {
+  const out = sh('gh', [
+    'pr',
+    'list',
+    '--head',
+    branch,
+    '--state',
+    'open',
+    '--json',
+    'number,headRefName,isCrossRepository,isDraft'
+  ])
+  return ownRepoDraftForBranch(JSON.parse(out) as OpenPrListing[], branch)
+}
+
+/**
  * The open pull request on `branch` that a cancel may bind a pause to: from this repository and based on the default
  * branch, as the remote reports it. A failed read — of the default branch or of the listing — throws instead of
  * reading as "none open".

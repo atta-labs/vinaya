@@ -202,6 +202,8 @@ export interface Scenario {
   ciPolls?: number
   /** The read-only loop-baseline guard; default it holds. */
   baseline?: (attempt: number) => { ok: true } | { ok: false; reason: string }
+  /** Further version 2 functions for this scenario, over the ones above. */
+  v2?: (world: World) => Partial<V2Functions>
 }
 
 export interface World {
@@ -936,7 +938,8 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       writeEvidence: ({ pr, head }) => {
         world.evidenceWrites.push({ pr, head })
         return scenario.evidenceResult?.(world.evidenceWrites.length) ?? { ok: true }
-      }
+      },
+      ...scenario.v2?.(world)
     }
     return fresh
   }

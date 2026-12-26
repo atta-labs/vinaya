@@ -1,0 +1,489 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
+import { recordedRoundTests, type TaskInput } from '@harness/workflow/executing/actions'
+import type { RequiredCiRead, RequiredCiView } from './ci-recovery'
+import { draftRerunsOf, promoteDraft, readHeadWorkflows } from './early-draft'
+import { runRoundTestsStep, type V2Functions } from './v2-actions'
+import { records, runV2, type Scenario, setUpWorld, tearDownWorld, type World } from './v2-world'
+
+// The draft pull request beside the reviewers, and the required check the round's test step waits for on it. The
+// steps run over a small repository with stand-ins for the forge; the end-to-end cases run the real Flow.
+
+beforeAll(setUpWorld)
+afterAll(tearDownWorld)
+
+const git = (cwd: string, ...args: string[]) => {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
+  return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+    cwd,
+    env,
+    encoding: 'utf8'
+  }).trim()
+}
+
+const commit = (dir: string, files: Record<string, string>) => {
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(join(dir, dirname(file)), { recursive: true })
+    writeFileSync(join(dir, file), content)
+  }
+  git(dir, 'add', '-A')
+  git(dir, 'commit', '-q', '-m', 'files')
+  return git(dir, 'rev-parse', 'HEAD')
+}
+
+const REQUIRED = { workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
+const SAFE_WORKFLOW = [
+  'on:',
+  '  pull_request:',
+  'permissions:',
+  '  contents: read',
+  'jobs:',
+  '  test:',
+  '    runs-on: ubuntu-latest',
+  '    steps:',
+  '      - run: echo ok',
+  ''
+].join('\n')
+
+const green = (head: string): RequiredCiRead => ({
+  state: 'green',
+  identity: { head, ...REQUIRED, runId: 1, runAttempt: 1, checkRunId: 2, url: null }
+})
+const job = (id: number, name: string) => ({
+  job: name,
+  jobId: id,
+  url: `https://github.com/o/r/actions/runs/9/job/${id}`,
+  step: 'Run',
+  kind: 'code' as const
+})
+const red = (attempt: number, ...names: string[]): RequiredCiRead => ({
+  state: 'red',
+  runId: 9,
+  runAttempt: attempt,
+  runUrl: 'https://github.com/o/r/actions/runs/9',
+  failures: (names.length > 0 ? names : ['test-cli']).map((name, index) => job(11 + index, name))
+})
+const noRun: RequiredCiRead = { state: 'pending', detail: 'no .github/workflows/ci.yml run exists for the head yet' }
+
+type Options = {
+  reads?: Array<RequiredCiRead | ((head: string) => RequiredCiRead)>
+  /** What each read lets the wait observe; default nothing. */
+  view?: RequiredCiView
+  staged?: { title: string; body: string } | null
+  setting?: 'change' | 'selection'
+  workflows?: ReturnType<NonNullable<V2Functions['readHeadWorkflows']>>
+  remote?: string
+  open?: Awaited<ReturnType<NonNullable<V2Functions['openDraftPullRequest']>>>
+  functions?: Partial<V2Functions>
+}
+
+/** A task in the order that runs tests first, over a fresh repository, with stand-ins for the forge. */
+function world(options: Options = {}) {
+  const dir = fixtureDir('early-draft-')
+  git(dir, 'init', '-q')
+  commit(dir, { 'a.ts': 'export const a = 1\n' })
+  git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const head = commit(dir, { 'src/b.ts': 'export const b = 1\n' })
+  const runtimeDir = fixtureDir('early-draft-runtime-')
+  const logs: string[] = []
+  const events: string[] = []
+  const opened: Array<{ title: string; body: string }> = []
+  const asked: Array<{ head: string; workflow: string; check: string }> = []
+  const reruns: number[] = []
+  const bodyRuns: string[] = []
+  let draft: { number: number } | null = null
+  let reads = 0
+  let clock = 0
+  const fns = {
+    roundTestsSetting: () => options.setting ?? ('change' as const),
+    requiredCiPolicy: () => REQUIRED,
+    stagedPullRequest: () =>
+      options.staged === undefined ? { title: 'The title', body: 'The saved body' } : options.staged,
+    readHeadWorkflows: () =>
+      options.workflows === undefined
+        ? { differing: [], files: [{ path: REQUIRED.workflow, text: SAFE_WORKFLOW }] }
+        : options.workflows,
+    findDraftPullRequest: () => draft,
+    openDraftPullRequest: async (staged: { title: string; body: string }) => {
+      events.push('open')
+      opened.push(staged)
+      const result = options.open ?? { ok: true as const, pr: 70 }
+      if (result.ok) draft = { number: result.pr }
+      return result
+    },
+    readRequiredCi: (request, observe) => {
+      asked.push({ head: request.head, workflow: request.workflow, check: request.check })
+      if (options.view) observe?.(options.view)
+      const all = options.reads ?? [green]
+      const entry = all[Math.min(reads++, all.length - 1)] as (typeof all)[number]
+      return typeof entry === 'function' ? entry(request.head) : entry
+    },
+    readCheckExcerpt: (jobId: number) => `(fail) case of job ${jobId}\nerror: expected 1 to be 2`,
+    wallNow: () => clock,
+    log: (line: string) => logs.push(line),
+    takeRulingResume: () => false,
+    runRoundTests: ({ head: at }: { head: string }) => {
+      bodyRuns.push(at)
+      return { head: at, outcome: 'passed' as const, wallMs: 1 }
+    },
+    ...options.functions
+  } satisfies Partial<V2Functions>
+  const makeTask = () =>
+    ({
+      worktreePath: dir,
+      runtimeDir,
+      issueNumber: 3,
+      branch: 'task/x/3',
+      reviewRound: () => 1,
+      frozenBrief: () => '**Surface in:** `src`\n',
+      remoteHead: () => options.remote ?? head,
+      gatePoll: {
+        gatePollMaxAttempts: 4,
+        gatePollIntervalMs: 0,
+        sleep: async () => {
+          clock += 4 * 60_000
+        }
+      },
+      bound: { rerunFailedWorkflowJobs: (runId: number) => void reruns.push(runId) },
+      v2: fns
+    }) as unknown as TaskInput
+  let task = makeTask()
+  const results = (at: string, round: number) => ({
+    'dispatch-reviewers': {
+      stdout: JSON.stringify({ round, attempt: 1, inputs: { manifest: { headSha: at } } })
+    }
+  })
+  return {
+    head,
+    logs,
+    events,
+    opened,
+    asked,
+    reruns,
+    bodyRuns,
+    restart: () => {
+      task = makeTask()
+    },
+    task: () => task,
+    run: async (round = 1) => {
+      const out = await runRoundTestsStep(task, { results: results(head, round) } as never)
+      return recordedRoundTests({ 'run-round-tests': { stdout: out.stdout } } as never)!.result
+    }
+  }
+}
+
+describe('a draft beside the reviewers', () => {
+  test('draft beside the reviewers: the reviewers start without waiting for the draft', async () => {
+    const w = world()
+    const running = w.run()
+    w.events.push('reviewers launched')
+    await running
+    expect(w.events).toEqual(['reviewers launched', 'open'])
+  })
+
+  test('draft beside the reviewers: one draft is opened with the saved title and body', async () => {
+    const w = world()
+    expect((await w.run()).outcome).toBe('passed')
+    expect(w.opened).toEqual([{ title: 'The title', body: 'The saved body' }])
+    expect(w.bodyRuns).toEqual([])
+  })
+
+  test('draft beside the reviewers: a second round and a restarted run keep the open draft', async () => {
+    const w = world()
+    await w.run(1)
+    await w.run(2)
+    w.restart()
+    await w.run(3)
+    expect(w.opened).toHaveLength(1)
+    expect(w.logs.join('\n')).toContain('#70 is already open and is kept')
+  })
+
+  test('draft beside the reviewers: with another commit on the branch nothing is opened', async () => {
+    const w = world({ remote: 'a'.repeat(40) })
+    const result = await w.run()
+    expect(result.outcome).toBe('unavailable')
+    expect(w.opened).toEqual([])
+    expect(w.asked).toEqual([])
+  })
+
+  test('draft beside the reviewers: the wait names the head under review and ignores a run of another head', async () => {
+    const w = world({ reads: [green('b'.repeat(40))] })
+    const result = await w.run()
+    expect(result.outcome).toBe('timed_out')
+    expect(w.asked.length).toBeGreaterThan(1)
+    for (const request of w.asked) expect(request).toEqual({ head: w.head, ...REQUIRED })
+  })
+})
+
+/** The end-to-end world with a draft wired: the task takes the new order and the forge holds one draft. */
+function endToEnd(reads: Scenario['requiredCi'], extra: Scenario = {}) {
+  const marks: string[] = []
+  let draft = false
+  let at = 0
+  const scenario: Scenario = {
+    setUp: (w) => {
+      w.briefNote = '\n**Surface in:** `sample.ts`\n'
+    },
+    roundTestsSetting: () => 'change',
+    roundTests: (_call, head) => ({ head, outcome: 'passed', wallMs: 1 }),
+    v2: (w: World) => ({
+      requiredCiPolicy: () => REQUIRED,
+      readHeadWorkflows: () => ({ differing: [], files: [] }),
+      findDraftPullRequest: () => (draft ? { number: 70 } : null),
+      openDraftPullRequest: async () => {
+        draft = true
+        marks.push('open')
+        return { ok: true, pr: 70 }
+      },
+      writeDraftBody: async (_pr, body) => {
+        marks.push('body')
+        w.body = body
+      },
+      markPullRequestReady: () => {
+        marks.push(`ready after ${w.verdictHeads.length} publications`)
+        draft = false
+        w.prOpen = true
+      },
+      readRequiredCi: ({ head }) => {
+        const all = reads ?? [green]
+        const entry = all[Math.min(at++, all.length - 1)] as NonNullable<Scenario['requiredCi']>[number]
+        return typeof entry === 'function' ? entry(head) : entry
+      },
+      readCheckExcerpt: (jobId) => `(fail) case of job ${jobId}`
+    }),
+    ...extra
+  }
+  return { scenario, marks }
+}
+
+describe('one repair for findings and tests', () => {
+  test('one repair for findings and tests: a red check and a reviewer finding reach one Developer text', async () => {
+    const e = endToEnd([red(2), green], {
+      reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+    })
+    const observed = await runV2('claude', e.scenario)
+    expect(observed.outcome).toBe('completed')
+    expect(observed.spawns.developer).toBe(2)
+    const prompt = observed.prompts.developer[1] ?? ''
+    expect(prompt).toContain('T1')
+    expect(prompt).toContain('(fail) case of job 11')
+    const handoff = observed.steps.find((step) => step.node === 'build-revision-handoff')
+    const ids = (JSON.parse(handoff?.stdout ?? '[]') as Array<{ id: string }>).map((finding) => finding.id)
+    expect(ids).toContain('R1-CR-T1')
+    expect(ids).toContain('R1-CR-1')
+  })
+
+  test('one repair for findings and tests: two approvals and a red check ask the Developer for a repair', async () => {
+    const observed = await runV2('claude', endToEnd([red(2), green]).scenario)
+    expect(observed.outcome).toBe('completed')
+    expect(observed.spawns.developer).toBe(2)
+    expect(observed.prompts.developer[1] ?? '').toContain('(fail) case of job 11')
+  })
+
+  test('one repair for findings and tests: a green check is recorded as the round’s passed tests', async () => {
+    const observed = await runV2('claude', endToEnd([green]).scenario)
+    expect(observed.spawns.developer).toBe(1)
+    const [recorded] = records(observed, 'run-round-tests')
+    expect(recorded?.result.outcome).toBe('passed')
+    expect(recorded?.result.detail).toContain('passed on the draft #70')
+  })
+})
+
+describe('one rerun before the Developer', () => {
+  for (const name of ['Sandbox conformance (Linux)', 'test-cli (1)']) {
+    test(`one rerun before the Developer: a failed ${name} is run again once, and a green second run counts`, async () => {
+      const w = world({ reads: [red(1, name), red(1, name), green] })
+      expect((await w.run()).outcome).toBe('passed')
+      expect(w.reruns).toEqual([9])
+    })
+  }
+
+  test('one rerun before the Developer: a failure that comes back goes to the Developer', async () => {
+    const w = world({ reads: [red(1, 'test-cli'), red(2, 'test-cli')] })
+    const result = await w.run()
+    expect(result.outcome).toBe('failed')
+    expect(result.firstFailure?.test).toBe('test-cli')
+    expect(result.firstFailure?.excerpt).toContain('(fail) case of job 11')
+    expect(w.reruns).toEqual([9])
+  })
+
+  test('one rerun before the Developer: a restarted run asks no second rerun on that head', async () => {
+    const w = world({ reads: [red(1), red(2)] })
+    await w.run(1)
+    w.restart()
+    expect((await w.run(2)).outcome).toBe('failed')
+    expect(w.reruns).toEqual([9])
+    // The record the end step reads holds the request.
+    expect(draftRerunsOf(w.task()).map((intent) => intent.head)).toEqual([w.head])
+  })
+
+  test('one rerun before the Developer: the end step asks no second rerun on a head the draft wait reran', async () => {
+    // The wait sees red, then green after its one rerun; the end step then finds the same head red again.
+    const e = endToEnd([red(1), green, red(2), green], { ciPolls: 3 })
+    const observed = await runV2('claude', {
+      ...e.scenario,
+      readyTests: { mode: 'ci', ...REQUIRED }
+    })
+    // The one rerun is the draft wait's; the end step's red sends the Developer to work instead.
+    expect(observed.world.reruns).toEqual([9])
+    expect(observed.spawns.developer).toBe(2)
+  })
+})
+
+describe('rounds without a draft', () => {
+  const without = async (options: Options, reason: string) => {
+    const w = world(options)
+    expect((await w.run()).outcome).toBe('passed')
+    expect(w.opened).toEqual([])
+    expect(w.asked).toEqual([])
+    expect(w.bodyRuns).toEqual([w.head])
+    expect(w.logs.join('\n')).toContain(reason)
+  }
+
+  test('rounds without a draft: a task on today’s order', () =>
+    without({ setting: 'selection' }, "the task keeps today's order"))
+
+  test('rounds without a draft: no title and body saved', () =>
+    without({ staged: null }, 'no title and body are saved'))
+
+  test('rounds without a draft: a workflow file that differs from the default branch’s', () =>
+    without(
+      { workflows: { differing: ['.github/workflows/ci.yml'], files: [] } },
+      "differ from the default branch's: .github/workflows/ci.yml"
+    ))
+
+  test('rounds without a draft: a job the workflow judgement names', () =>
+    without(
+      {
+        workflows: {
+          differing: [],
+          files: [{ path: '.github/workflows/x.yml', text: SAFE_WORKFLOW.replace('contents: read', 'contents: write') }]
+        }
+      },
+      '.github/workflows/x.yml'
+    ))
+
+  test('rounds without a draft: equal and safe workflow files open one', async () => {
+    const w = world()
+    await w.run()
+    expect(w.opened).toHaveLength(1)
+  })
+
+  test('rounds without a draft: the workflow files are compared by what git holds at each revision', () => {
+    const dir = fixtureDir('early-draft-workflows-')
+    git(dir, 'init', '-q')
+    const base = commit(dir, { '.github/workflows/ci.yml': SAFE_WORKFLOW })
+    const same = commit(dir, { 'a.ts': 'x\n' })
+    expect(readHeadWorkflows(dir, same, base)).toEqual({
+      differing: [],
+      files: [{ path: '.github/workflows/ci.yml', text: SAFE_WORKFLOW }]
+    })
+    rmSync(join(dir, '.github/workflows/ci.yml'))
+    const changed = commit(dir, { '.github/workflows/other.yml': SAFE_WORKFLOW })
+    expect(readHeadWorkflows(dir, changed, base)?.differing).toEqual([
+      '.github/workflows/ci.yml',
+      '.github/workflows/other.yml'
+    ])
+    expect(readHeadWorkflows(dir, 'f'.repeat(40), base)).toBeNull()
+  })
+})
+
+describe('draft trouble never counts as green', () => {
+  const stillBuilding: RequiredCiView = {
+    run: { id: 9, status: 'in_progress', conclusion: null, run_attempt: 1 } as never,
+    jobs: []
+  }
+  const trouble = async (options: Options, outcome: 'unavailable' | 'timed_out') => {
+    const w = world(options)
+    const result = await w.run()
+    expect(result.outcome).toBe(outcome)
+    expect(w.bodyRuns).toEqual([])
+    return result
+  }
+
+  test('draft trouble never counts as green: the draft cannot be opened', () =>
+    trouble({ open: { ok: false, reason: 'refused' } }, 'unavailable'))
+
+  test('draft trouble never counts as green: the check cannot be read', () =>
+    trouble({ reads: [{ state: 'unreadable', detail: 'HTTP 502' }] }, 'unavailable'))
+
+  test('draft trouble never counts as green: the check never starts', async () => {
+    const result = await trouble({ reads: [noRun] }, 'timed_out')
+    expect(result.detail).toContain('did not start')
+  })
+
+  test('draft trouble never counts as green: the check never ends', async () => {
+    const result = await trouble(
+      { reads: [{ state: 'pending', detail: 'run 9 is in_progress' }], view: stillBuilding },
+      'timed_out'
+    )
+    expect(result.detail).toContain('did not finish')
+  })
+
+  test('draft trouble never counts as green: the round is decided by its reviews and the required check still decides', async () => {
+    const e = endToEnd([{ state: 'unreadable', detail: 'HTTP 502' }, green], {
+      readyTests: { mode: 'ci', ...REQUIRED }
+    })
+    const observed = await runV2('claude', e.scenario)
+    expect(observed.spawns.developer).toBe(1)
+    expect(records(observed, 'run-round-tests')[0]?.result.outcome).toBe('unavailable')
+    expect(observed.outcome).toBe('completed')
+    expect(observed.world.verdictHeads).toHaveLength(1)
+  })
+})
+
+describe('a draft made ready', () => {
+  test('a draft made ready: nothing is marked ready after one approval', async () => {
+    const e = endToEnd([green], {
+      reviewer: (role) => (role === 'code-reviewer' ? 'request-changes' : 'approve'),
+      policy: { maxRounds: 1 }
+    })
+    await runV2('claude', e.scenario)
+    expect(e.marks).toEqual(['open'])
+  })
+
+  test('a draft made ready: after both approvals the body is written and then the draft marked ready', async () => {
+    const e = endToEnd([green])
+    const observed = await runV2('claude', e.scenario)
+    expect(observed.outcome).toBe('completed')
+    expect(e.marks.slice(0, 2)).toEqual(['open', 'body'])
+    expect(e.marks[2]).toStartWith('ready')
+    expect(e.marks).toHaveLength(3)
+    expect(observed.world.prsOpened).toBe(0)
+  })
+
+  test('a draft made ready: the end takes the green run already there', async () => {
+    const reruns: string[] = []
+    const e = endToEnd([green], { readyTests: { mode: 'ci', ...REQUIRED }, rerun: () => void reruns.push('rerun') })
+    const observed = await runV2('claude', e.scenario)
+    expect(observed.outcome).toBe('completed')
+    expect(reruns).toEqual([])
+    expect(observed.world.verdictHeads).toHaveLength(1)
+  })
+
+  test('a draft made ready: a changed head waits for that head’s run', async () => {
+    const w = world({ reads: [noRun, green] })
+    expect((await w.run()).outcome).toBe('passed')
+    expect(w.asked.map((request) => request.head)).toEqual([w.head, w.head])
+  })
+
+  test('a draft made ready: a draft that cannot be made ready is refused, never published', async () => {
+    const marked: number[] = []
+    const result = await promoteDraft(
+      {
+        writeDraftBody: async () => {
+          throw new Error('the forge refused the body write')
+        },
+        markPullRequestReady: (pr: number) => void marked.push(pr)
+      } as unknown as V2Functions,
+      70,
+      { title: 't', body: 'b' }
+    )
+    expect(result).toMatchObject({ ok: false })
+    expect(marked).toEqual([])
+  })
+})
