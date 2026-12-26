@@ -170,6 +170,11 @@ type SelectionNoteBase = {
   context?: string
   /** The frozen native plan, when a repository's native local-run adapter made the selection. */
   native?: NativeSelection
+  /**
+   * Present when the plan is a review round's smaller one, with how many planned tests it left out; absent for a
+   * whole plan. A run of it proves nothing about those tests, so it leaves no passing or failed record.
+   */
+  reviewRound?: { leftOut: number }
 }
 
 /** How the selector chose this push's tests. */
