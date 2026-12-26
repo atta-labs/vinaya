@@ -854,7 +854,8 @@
           "agentBoxesRefusedSincePr": 396
         },
         "planning": {
-          "reviewRoundLimit": 4
+          "reviewRoundLimit": 4,
+          "autoApprove": true
         },
         "prePush": {
           "alwaysRun": [
@@ -1837,7 +1838,8 @@
                 "agentBoxesRefusedSincePr": 396
               },
               "planning": {
-                "reviewRoundLimit": 4
+                "reviewRoundLimit": 4,
+                "autoApprove": true
               },
               "prePush": {
                 "alwaysRun": [

@@ -10,7 +10,8 @@
     "maxCapacity": 3
   },
   "planning": {
-    "reviewRoundLimit": 4
+    "reviewRoundLimit": 4,
+    "autoApprove": true
   },
   "prePush": {
     "alwaysRun": [
