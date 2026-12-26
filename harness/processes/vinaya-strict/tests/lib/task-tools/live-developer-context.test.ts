@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -2331,6 +2332,28 @@ for (const agent of ['claude', 'codex'] as const) {
         })
       }
     }
+  })
+
+  describe(`a repository inside the worktree whose name is not UTF-8 (${agent})`, () => {
+    // Only Linux holds such a name; macOS refuses to create it.
+    test.skipIf(process.platform !== 'linux')('a staged one is refused at the first check call', async () => {
+      const prepare = (root: string, hold: string) => {
+        fixtureGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+        const inner = innerRepository(join(root, 'dep'), join(hold, 'held'))
+        const sha = fixtureGit(inner.dir, 'rev-parse', 'HEAD')
+        const name = Buffer.from([0x64, 0x65, 0x70, 0xff])
+        renameSync(inner.dir, Buffer.concat([Buffer.from(`${root}/`), name]))
+        const staged = spawnSync('git', ['update-index', '--add', '-z', '--index-info'], {
+          cwd: root,
+          input: Buffer.concat([Buffer.from(`160000 ${sha}\t`), name, Buffer.from([0])])
+        })
+        expect(staged.status).toBe(0)
+      }
+      await overRealWorktree(agent, prepare, async ({ context, ran }) => {
+        expect(await context.runChecks()).toMatchObject({ ok: false, error: { check: 'inner-repository' } })
+        expect(ran).toEqual([])
+      })
+    })
   })
 
   describe(`an inner repository of the default branch (${agent})`, () => {

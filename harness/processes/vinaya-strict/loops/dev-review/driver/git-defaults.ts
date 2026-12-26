@@ -502,6 +502,11 @@ export type InnerRepositories = {
   indexed: string[]
   /** Those not yet added, which git lists as one untracked folder. */
   untracked: string[]
+  /**
+   * Those of either kind whose folder name is not valid UTF-8. No argument of a git command can carry such a name, so
+   * the name here is only for a message.
+   */
+  unnameable: string[]
 }
 
 /**
@@ -513,10 +518,11 @@ export function innerRepositories(
   worktreePath: string,
   options: { git?: readonly string[]; env?: NodeJS.ProcessEnv } = {}
 ): InnerRepositories {
-  if (!existsSync(worktreePath)) return { indexed: [], untracked: [] }
+  if (!existsSync(worktreePath)) return { indexed: [], untracked: [], unnameable: [] }
+  // Read as latin1, one character a byte: decoding as UTF-8 would alter a name that is not, and lose its folder.
   const listing = (args: string[]): string[] =>
     execFileSync('git', [...(options.git ?? []), '-C', worktreePath, ...args], {
-      encoding: 'utf8',
+      encoding: 'latin1',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 256 * 1024 * 1024,
       ...(options.env ? { env: options.env } : {})
@@ -526,20 +532,33 @@ export function innerRepositories(
   const gitlinks = listing(['ls-files', '-s', '-z'])
     .filter((entry) => entry.startsWith('160000 '))
     .map((entry) => entry.slice(entry.indexOf('\t') + 1))
-  return {
-    indexed: [...new Set(gitlinks)].filter((path) => holdsRepository(worktreePath, path)),
-    untracked: listing(['ls-files', '--others', '--exclude-standard', '-z'])
-      .filter((path) => path.endsWith('/'))
-      .map((path) => path.slice(0, -1))
+  const found: InnerRepositories = { indexed: [], untracked: [], unnameable: [] }
+  const sort = (listed: string, kind: 'indexed' | 'untracked'): void => {
+    const bytes = Buffer.from(listed, 'latin1')
+    const path = bytes.toString('utf8')
+    const nameable = Buffer.from(path, 'utf8').equals(bytes)
+    if (kind === 'indexed' && !holdsRepository(worktreePath, nameable ? path : bytes)) return
+    found[nameable ? kind : 'unnameable'].push(path)
   }
+  for (const listed of new Set(gitlinks)) sort(listed, 'indexed')
+  for (const listed of listing(['ls-files', '--others', '--exclude-standard', '-z']))
+    if (listed.endsWith('/')) sort(listed.slice(0, -1), 'untracked')
+  return found
 }
 
-/** Whether the worktree's `path` is a folder of its own, reached through no link, that holds a `.git`. */
-function holdsRepository(worktreePath: string, path: string): boolean {
-  if (hasForeignParent(worktreePath, path)) return false
+/**
+ * Whether the worktree's `path` is a folder of its own that holds a `.git`, reached through no link. A name given as
+ * bytes is not checked for a linked folder above it, so it counts wherever a `.git` answers under it.
+ */
+function holdsRepository(worktreePath: string, path: string | Buffer): boolean {
+  if (typeof path === 'string' && hasForeignParent(worktreePath, path)) return false
+  const under = (rest: string): string | Buffer =>
+    typeof path === 'string'
+      ? join(worktreePath, path, rest)
+      : Buffer.concat([Buffer.from(`${worktreePath}/`), path, Buffer.from(`/${rest}`)])
   try {
-    if (!lstatSync(join(worktreePath, path)).isDirectory()) return false
-    lstatSync(join(worktreePath, path, '.git'))
+    if (!lstatSync(under('')).isDirectory()) return false
+    lstatSync(under('.git'))
     return true
   } catch (err) {
     const code = (err as { code?: string }).code

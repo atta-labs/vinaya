@@ -691,14 +691,15 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       try {
         const found = innerRepositories(worktree)
         const paths = [...new Set([...found.indexed, ...found.untracked])]
-        if (paths.length === 0) return null
+        if (paths.length === 0 && found.unnameable.length === 0) return null
         const tip = defaultRemoteUrl === null ? 'origin/main' : d.readDefaultBranchTip(defaultRemoteUrl)
         const recorded =
           tip !== null && (defaultRemoteUrl === null || ensureDefaultTipObject(worktree, tip, defaultRemoteUrl))
             ? treeEntriesAt(worktree, tip, paths)
             : null
         if (recorded === null) throw new Error('the default branch could not be read')
-        const own = paths.filter((path) => !recorded.get(path)?.startsWith('160000 '))
+        // A name no git command can carry is one the loop cannot stage or look up, so it is refused as it stands.
+        const own = [...paths.filter((path) => !recorded.get(path)?.startsWith('160000 ')), ...found.unnameable]
         if (own.length === 0) return null
         const named = own.map((path) => `\`${path}\``).join(', ')
         return {

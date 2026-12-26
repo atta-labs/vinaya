@@ -28,7 +28,7 @@ import {
   setUpWorld,
   tearDownWorld
 } from './v2-world'
-import { askToLookInside, fixtureGit, innerRepository } from '../../../tests/inner-repository-fixture'
+import { askToLookInside, fixtureGit, innerRepository } from '@harness/workflow/tests/inner-repository-fixture'
 
 // Version 2 of the developer-review Flow (review locally, push once), end to end on the real runner, Flow and
 // actions with fakes for the forge, the ready push and the agents. This file holds approval in round 1, the

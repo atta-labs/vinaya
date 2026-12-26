@@ -312,6 +312,9 @@ function stageWorktree(worktreePath: string, git: readonly string[], env: NodeJS
   const options: ExecFileSyncOptionsWithStringEncoding = { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
   try {
     const inner = innerRepositories(worktreePath, { git: ['-c', 'core.fsmonitor=false'], env })
+    // No pathspec can leave such a folder out, so nothing is staged beside it.
+    if (inner.unnameable.length > 0)
+      throw new Error(`a repository inside the worktree has a name that is not UTF-8: ${inner.unnameable.join(', ')}`)
     const excluded = [...inner.indexed, ...inner.untracked].map((path) => `:(exclude,literal)${path}`)
     execFileSync('git', [...git, 'add', '-A', ...(excluded.length > 0 ? ['--', '.', ...excluded] : [])], options)
     for (const path of inner.indexed) {
