@@ -42,7 +42,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-dispatch.ts",
-        "sha256": "6a1a473500fe7865773bb82e45d5f5d8928bedd11f39008f1692905938a7fa62"
+        "sha256": "9fc087a3b85da2a75cd545287638da9c8a3e0eee2a57f09732b604e3ed36b15a"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-isolation.ts",
