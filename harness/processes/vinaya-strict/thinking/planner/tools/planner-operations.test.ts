@@ -22,6 +22,7 @@ import {
   applyRound,
   approvePlanReview,
   draftJudgedHash,
+  draftJudgedHashOutsideConflicts,
   emptyReviewState,
   laterRoundScope,
   planReviewStatus,
@@ -29,6 +30,7 @@ import {
   recordDraftCheck,
   taskHash,
   taskJudgedHash,
+  taskJudgedHashOutsideConflicts,
   writeReviewState
 } from '@harness/workflow/tools/plan-review/coordinator'
 import {
@@ -1281,6 +1283,40 @@ describe('publishApprovedTasks', () => {
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
     expect(out.ok).toBe(true)
     expect(written.map((w) => w.title)).toEqual(['[demo] 1 — First', '[demo] 2 — Second, revised', '[demo] 3 — Third'])
+    cleanup()
+  })
+
+  it('publishes a draft in which only conflict edges changed once the Principal approved its new fingerprint, with no further round', async () => {
+    const deps = setup()
+    // The round as the coordinator now stores it, with the hashes that leave conflict edges out.
+    const state = readReviewState(dir, TRANCHE)
+    const judged = plan()
+    writeReviewState(dir, {
+      ...state,
+      rounds: state.rounds.map((r) => ({
+        ...r,
+        judgedHashOutsideConflicts: draftJudgedHashOutsideConflicts(judged),
+        judgedTaskHashesOutsideConflicts: Object.fromEntries(
+          judged.tasks.map((t) => [String(t.number), taskJudgedHashOutsideConflicts(t)])
+        )
+      }))
+    })
+    const edited = plan()
+    edited.tasks[1]!.body = rationale('`Depends-on: 1` `Conflicts-with: 3`')
+    writePlanDraft(dir, edited)
+
+    const { forge, written } = recordingForge()
+    const before = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(before.ok).toBe(false)
+    expect(!before.ok && before.findings[0]?.message).toContain('the Principal has not approved')
+    expect(written).toEqual([])
+
+    expect(approvePlanReview(deps, { tranche: TRANCHE, fingerprint: draftFingerprint(edited) }).ok).toBe(true)
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    expect(written).toHaveLength(3)
+    expect(written[1]?.body).toContain('Conflicts-with: 3')
+    expect(readReviewState(dir, TRANCHE).rounds).toHaveLength(1)
     cleanup()
   })
 

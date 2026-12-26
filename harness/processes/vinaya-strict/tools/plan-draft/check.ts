@@ -18,12 +18,15 @@
  *
  * Open published tasks of the tranche and open pull requests are still read
  * from the forge, as at publication, so a plan colliding with work in flight is
- * found before it is published.
+ * found before it is published. From that same read the check proposes the
+ * `Conflicts-with` list of a task whose list is out of date; it changes no
+ * draft.
  */
 
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import { listTrackedFiles, readFileAtRevision } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import {
+  type CollisionPeers,
   captureRefusal,
   collectTaskIssueErrors,
   type FetchCollisionPeersResult,
@@ -35,7 +38,14 @@ import {
   type TaskIssueValidationDeps,
   validateRenderedBriefForIssue
 } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
-import { classifyEdge, parseRationaleDeps } from '@harness/workflow/tools/task-contract/forge/parse-rationale-deps'
+import {
+  classifyEdge,
+  extractSection,
+  parseRationaleDeps,
+  readOpeningDeclaration,
+  SECTION_HEADER,
+  splitSlugQualifiedEdge
+} from '@harness/workflow/tools/task-contract/forge/parse-rationale-deps'
 import {
   checkFileCollisions,
   checkPremisesHold,
@@ -60,6 +70,7 @@ export const CHECK_DRAFT_CYCLE = 'plan-draft-cycle'
 export const CHECK_DRAFT_DEFERRED = 'plan-draft-deferred-fact'
 export const CHECK_DRAFT_SCOPE = 'plan-draft-scope'
 export const CHECK_DRAFT_DATA_SOURCES = 'plan-draft-data-sources'
+export const CHECK_DRAFT_CONFLICT_LIST = 'plan-draft-conflict-list'
 
 const RETRY = 'plan_draft_check'
 
@@ -69,7 +80,7 @@ export type DraftCheckReport = {
   fingerprint: string
   /** The write gate's findings for each task, as publication would give them. */
   tasks: TaskFindings[]
-  /** Findings only the whole plan has: collisions, edges, cycles, deferred facts. */
+  /** Findings only the whole plan has: collisions, edges, cycles, deferred facts, proposed conflict lists. */
   cross: CheckError[]
   /** Findings about how the agreed scope is assigned. */
   coverage: CheckError[]
@@ -336,6 +347,87 @@ function collisionFindings(draft: PlanDraft, edges: readonly DraftEdges[], track
   return out
 }
 
+// --- the conflict list proposed --------------------------------------------------
+
+/** The line of `body` that declares the task's edges, rewritten to declare `list` as its `Conflicts-with`. */
+function lineDeclaring(body: string, list: readonly string[]): string {
+  const span = `\`Conflicts-with: ${list.length === 0 ? '—' : list.join(', ')}\``
+  const text = body.replace(/\r\n?/g, '\n')
+  const header = SECTION_HEADER.exec(text)
+  if (header === null) return `**Dependency rationale** — ${span}`
+  const section = extractSection(text)
+  const { spans, end, contentStart } = readOpeningDeclaration(section)
+  const declared = spans.find((s) => s.field === 'conflictsWith')
+  const [from, to, before, after] =
+    declared !== undefined
+      ? [declared.start, declared.end, '', '']
+      : spans.length > 0
+        ? [end, end, '; ', '']
+        : [contentStart, contentStart, '', '. ']
+  const offset = header.index + header[0].length
+  const next = text.slice(0, offset + from) + before + span + after + text.slice(offset + to)
+  const at = offset + from + before.length
+  const lineEnd = next.indexOf('\n', at)
+  return next.slice(next.lastIndexOf('\n', at) + 1, lineEnd === -1 ? next.length : lineEnd)
+}
+
+/**
+ * The `Conflicts-with` list `task` should declare, as a finding that never
+ * blocks, or `null` when its list is right. `seen` is what the write gate's own
+ * peer read gave for this task. An open Issue or pull request the collision
+ * rule refuses is added by its Issue number. A declared `#<n>` is dropped only
+ * when both listings were read whole and neither shows it open; a task number
+ * and an edge naming a tranche stay.
+ */
+function conflictListFinding(
+  draft: PlanDraft,
+  task: DraftTask,
+  seen: CollisionPeers,
+  tracked: string[]
+): CheckError | null {
+  const declared = parseRationaleDeps(task.body).conflictsWith
+  const refused = seen.peers.filter(
+    (peer) =>
+      checkFileCollisions(
+        {
+          ref: task.issue === null ? '' : String(task.issue),
+          files: pinnedFilesOf(task.body, tracked),
+          conflictsWith: declared,
+          ...(draft.singleIssue === true ? {} : { tranche: draft.tranche, taskId: String(task.number) })
+        },
+        [peer],
+        resolveCollisionThreshold(loadConfig())
+      ).refusals.length > 0
+  )
+  // A pull request that closes no Issue has no number this field can name.
+  const added = [...new Set(refused.flatMap((p) => /^(?:issue:)?(\d+)$/.exec(p.ref)?.[1] ?? []))]
+    .map(Number)
+    .sort((a, b) => a - b)
+    .map((n) => `#${n}`)
+
+  const open = seen.capHit === false && seen.issueCapHit === false ? seen.open : undefined
+  const closed = declared.filter((edge) => {
+    const ref = classifyEdge(edge)
+    return open !== undefined && ref?.kind === 'issue' && !open.includes(ref.number)
+  })
+  if (added.length === 0 && closed.length === 0) return null
+
+  // A bare id written after a slug-qualified one inherits its slug, so the qualified ones go last.
+  const kept = declared.filter((edge) => !closed.includes(edge))
+  const qualified = kept.filter((edge) => splitSlugQualifiedEdge(edge) !== null)
+  const list = [...kept.filter((edge) => !qualified.includes(edge)), ...added, ...qualified]
+  const reasons = [
+    ...(added.length === 0 ? [] : [`adds ${added.join(', ')}, open and at or above the collision threshold`]),
+    ...(closed.length === 0 ? [] : [`drops ${closed.join(', ')}, no longer open`])
+  ]
+  return makeCheckError(
+    CHECK_DRAFT_CONFLICT_LIST,
+    `${label(task.number)}'s \`Conflicts-with\` list is out of date: the proposed list ${reasons.join(' and ')}. The line to write is:\n${lineDeclaring(task.body, list)}`,
+    `Replace that line in ${label(task.number)}'s Dependency rationale, then submit the draft again.`,
+    'warning'
+  )
+}
+
 // --- agreed scope --------------------------------------------------------------------
 
 /** One item of the agreed scope as it is written: what it is, and where it goes — which may be nowhere, or in two places. */
@@ -407,7 +499,13 @@ function publishedRefFor(task: DraftTask, ownSlug: string): (ref: string) => str
   }
 }
 
-function gateDepsFor(draft: PlanDraft, task: DraftTask, deps: DraftCheckDeps): TaskIssueValidationDeps {
+function gateDepsFor(
+  draft: PlanDraft,
+  task: DraftTask,
+  deps: DraftCheckDeps,
+  /** Told what the peer read gave the gate, so nothing has to read it again. */
+  onPeers: (seen: CollisionPeers, tracked: string[]) => void
+): TaskIssueValidationDeps {
   const rename = publishedRefFor(task, draft.tranche)
   const ownIssue = task.issue === null ? null : String(task.issue)
   const tasks = renderTaskList(draft)
@@ -421,13 +519,12 @@ function gateDepsFor(draft: PlanDraft, task: DraftTask, deps: DraftCheckDeps): T
     fetchPeers: (scope, _subject, tracked, retry) => {
       const read = (deps.readPeers ?? ((t, r) => fetchCollisionPeers(scope, null, t, r)))(tracked, retry)
       if (!read.ok) return read
-      return {
-        ok: true,
-        value: {
-          capHit: read.value.capHit,
-          peers: read.value.peers.filter((p) => p.ref !== ownIssue).map((p) => ({ ...p, ref: rename(p.ref) }))
-        }
+      const value = {
+        ...read.value,
+        peers: read.value.peers.filter((p) => p.ref !== ownIssue).map((p) => ({ ...p, ref: rename(p.ref) }))
       }
+      onPeers(value, tracked)
+      return { ok: true, value }
     },
     ...deps.gate
   }
@@ -461,6 +558,7 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
     draft.revision,
     async () => {
       const tasks: TaskFindings[] = []
+      const proposals: CheckError[] = []
       for (const task of ordered) {
         const issue = publishedIssueOf(draft, task)
         const collected = await captureRefusal(() =>
@@ -471,7 +569,10 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
             RETRY,
             null,
             milestoneSource,
-            gateDepsFor(draft, task, deps)
+            gateDepsFor(draft, task, deps, (seen, tracked) => {
+              const proposal = conflictListFinding(draft, task, seen, tracked)
+              if (proposal !== null) proposals.push(proposal)
+            })
           )
         )
         const found = collected.ok ? collected.value.errors : collected.errors
@@ -484,7 +585,8 @@ export async function checkDraft(draft: PlanDraft, deps: DraftCheckDeps = {}): P
         ...edgeFindings(edges),
         ...cycleFindings(edges),
         ...deferredFindings(draft, edges),
-        ...collisionFindings(draft, edges, listTrackedFiles())
+        ...collisionFindings(draft, edges, listTrackedFiles()),
+        ...proposals
       ]
       return { tasks, cross }
     },
