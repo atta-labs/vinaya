@@ -4584,8 +4584,8 @@ export async function liveTaskInput(
       ...(role === 'security' ? { configScan: recordedScanOutcome(results) } : {})
     }
     const judgedRepair = repair !== null && repair.head === judgedHead() ? repair : null
-    // A repair review's baseline stands in for the prior findings, so a small run made before it is added here.
-    const beforeRepairReview = judgedRepair === null ? null : readPreReviewTests(runtimeDir, args.task)
+    // This round's own small run, when it went before the reviewers: they are told its result, for its head only.
+    const beforeReview = readPreReviewTests(runtimeDir, args.task)
     const prompt = renderVinayaReviewerPrompt(
       role,
       facts,
@@ -4599,8 +4599,8 @@ export async function liveTaskInput(
         ? acceptedContestsFor(results, round, reviewedManifest.headSha).filter((contest) => contest.role === role)
         : []
     )
-    return beforeRepairReview !== null && beforeRepairReview.head === reviewedManifest.headSha
-      ? `${prompt}\n\n${beforeRepairReview.section}`
+    return beforeReview !== null && beforeReview.head === reviewedManifest.headSha
+      ? `${prompt}\n\n${beforeReview.section}`
       : prompt
   }
   return {

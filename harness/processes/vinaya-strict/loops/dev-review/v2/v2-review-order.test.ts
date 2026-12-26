@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { publicationReadyPolicies } from '@harness/workflow/bin/run-engine'
 import { recordedRoundTests, type TaskInput } from '@harness/workflow/executing/actions'
-import { buildPriorRoundFindingsText, readPreReviewTests } from '../driver/reviewer-dispatch'
+import { readPreReviewTests } from '../driver/reviewer-dispatch'
 import { liveV2Functions, stagedPullRequestStore } from './flow-v2-live'
 import { isRoundTestsTrial, reviewOrderOf, ROUND_TESTS_TRIAL_ENV } from './review-order'
 import { type RoundTestsResult, runLocalChecks, runRoundTestsStep, type V2Functions } from './v2-actions'
@@ -109,6 +109,11 @@ function world(
   }
 }
 
+/** The end-to-end world's brief names no Surface; a task that may take the new order names one. */
+const inSurface: Scenario['setUp'] = (world) => {
+  world.briefNote = '\n**Surface in:** `sample.ts`\n'
+}
+
 describe('small tests before the reviewers', () => {
   test('a blocking red test makes the local checks red, with the test’s name and output', async () => {
     const w = world({ ran: (head) => failed(head) })
@@ -140,6 +145,7 @@ describe('small tests before the reviewers', () => {
     const red: string[] = []
     const observed = await runV2('claude', {
       roundTestsSetting: () => 'change',
+      setUp: inSurface,
       roundTests: (call, head) => {
         if (call > 1) return passed(head)
         red.push(head)
@@ -161,11 +167,40 @@ describe('small tests before the reviewers', () => {
   test('a passing run lets the reviewers start, and the head is run once', async () => {
     const observed = await runV2('claude', {
       roundTestsSetting: () => 'change',
+      setUp: inSurface,
       roundTests: (_call, head) => passed(head)
     })
     expect(observed.outcome).toBe('completed')
     expect(observed.spawns['code-reviewer']).toBe(1)
     expect(observed.world.roundTestRuns).toHaveLength(1)
+    for (const role of ['code-reviewer', 'security-reviewer'] as const)
+      expect(observed.prompts[role][0]).toContain('## Round tests')
+  })
+
+  test('long failing case names leave the opening and the first failure in the text', async () => {
+    const names = Array.from({ length: 20 }, (_, n) => `case ${n} ${'x'.repeat(190)}`)
+    const file = (test: string) => ({
+      test,
+      location: `${test}:1`,
+      excerpt: 'error: it broke',
+      names,
+      atHead: { attempts: [{ outcome: 'failed' as const, failedNames: names }] },
+      atBase: { outcome: 'passed' as const }
+    })
+    const w = world({
+      ran: (head) => ({
+        head,
+        outcome: 'failed',
+        firstFailure: file('first.test.ts'),
+        otherFailures: [file('second.test.ts')],
+        wallMs: 1
+      })
+    })
+    const out = await w.checks()
+    expect(out.stdout.length).toBeLessThanOrEqual(4000)
+    expect(out.stdout.startsWith("The round's small selection")).toBe(true)
+    expect(out.stdout).toContain('first.test.ts:1')
+    expect(out.stdout).toContain('error: it broke')
   })
 })
 
@@ -213,7 +248,9 @@ describe('a small test that does not block', () => {
     test(`a selection that ${what} lets the round go on and the reviewers are told`, async () => {
       const w = world({ ran })
       expect((await w.checks()).exitCode).toBe(0)
-      const told = buildPriorRoundFindingsText(w.task.runtimeDir, 3, 1)
+      const kept = readPreReviewTests(w.task.runtimeDir, 3)
+      expect(kept?.head).toBe(w.head)
+      const told = kept?.section
       expect(told).toContain('## Round tests')
       expect(told).toContain(named)
     })
@@ -265,8 +302,15 @@ describe('tasks that keep the old order', () => {
   }
 
   test('a Surface that covers a path in .github', async () => {
-    for (const surface of ['.github', '.github/**', './.github/workflows/new.yml'])
+    for (const surface of ['.github', '.github/**', './.github/workflows/new.yml', '**', '.'])
       await kept({ surface }, 'Surface covers a path in .github')
+  })
+
+  test('a brief with no Surface line', async () => {
+    const w = world()
+    w.task.frozenBrief = () => '## Objectives'
+    expect(reviewOrderOf(w.task, w.head)).toMatchObject({ order: 'beside' })
+    expect(reviewOrderOf(w.task, w.head).reason).toContain('Surface could not be read')
   })
 
   test('a branch that changes a path in .github', async () => {

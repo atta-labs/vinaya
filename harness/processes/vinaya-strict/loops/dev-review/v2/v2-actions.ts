@@ -559,11 +559,12 @@ export async function runLocalChecks(
 const GATE_OUTPUT_QUOTED_CHARS = 4000
 
 /**
- * The text of a red small run, in the words a red test beside the reviewers is told in, shortened until the whole of
- * it is quoted to the Developer: first the failure lines, then the list of further failing files.
+ * The text of a red small run, in the words a red test beside the reviewers is told in. It never exceeds what the
+ * Developer's prompt quotes, so its opening and first failure are not cut away: the failure lines are shortened, then
+ * each long line, then the list of further failing files (the blocking ones kept longest).
  */
 function redBeforeReviewersText(recorded: RecordedRoundTests): string {
-  const text = (result: RecordedRoundTests['result']): string => {
+  const text = (result: RecordedRoundTests['result'], lineLimit: number = GATE_OUTPUT_QUOTED_CHARS): string => {
     const told = roundTestFailureOf({
       'dispatch-reviewers': {
         stdout: JSON.stringify({ round: recorded.round, attempt: 1, inputs: { manifest: { headSha: recorded.head } } })
@@ -576,16 +577,20 @@ function redBeforeReviewersText(recorded: RecordedRoundTests): string {
         .replace('on the head both reviewers judged', 'on this head')
         .replace(` (finding ${ROUND_TEST_FINDING_ID})`, '')
         .replaceAll(`not part of finding ${ROUND_TEST_FINDING_ID}`, 'not part of what this turn fixes')
-    ].join('\n')
+    ]
+      .join('\n')
+      .split('\n')
+      .map((line) => (line.length > lineLimit ? `${line.slice(0, lineLimit)}…` : line))
+      .join('\n')
   }
-  const fits = (result: RecordedRoundTests['result']): boolean => text(result).length <= GATE_OUTPUT_QUOTED_CHARS
+  const fits = (told: string): boolean => told.length <= GATE_OUTPUT_QUOTED_CHARS
   const shortened = (failure: RecordedRoundTestFailure, max: number): RecordedRoundTestFailure => ({
     ...failure,
     excerpt: failure.excerpt.slice(0, max)
   })
   let result = recorded.result
   for (const max of [1500, 700, 300]) {
-    if (fits(result)) return text(result)
+    if (fits(text(result))) return text(result)
     result = {
       ...recorded.result,
       ...(recorded.result.firstFailure ? { firstFailure: shortened(recorded.result.firstFailure, max) } : {}),
@@ -594,13 +599,19 @@ function redBeforeReviewersText(recorded: RecordedRoundTests): string {
         : {})
     }
   }
-  while (!fits(result) && (result.otherFailures?.length ?? 0) > 0)
-    result = {
-      ...result,
-      otherFailures: result.otherFailures?.slice(0, -1),
-      otherFailuresOmitted: (result.otherFailuresOmitted ?? 0) + 1
-    }
-  return text(result)
+  const lineLimit = 300
+  const blocking = new Set(blockingRoundTests(result))
+  const others = [...(result.otherFailures ?? [])].sort(
+    (a, b) => Number(blocking.has(b.test)) - Number(blocking.has(a.test))
+  )
+  let omitted = result.otherFailuresOmitted ?? 0
+  result = { ...result, otherFailures: others }
+  while (!fits(text(result, lineLimit)) && others.length > 0) {
+    others.pop()
+    omitted += 1
+    result = { ...result, otherFailures: others, otherFailuresOmitted: omitted }
+  }
+  return text(result, lineLimit).slice(0, GATE_OUTPUT_QUOTED_CHARS)
 }
 
 /**

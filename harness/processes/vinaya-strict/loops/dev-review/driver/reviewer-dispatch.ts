@@ -643,20 +643,23 @@ const preReviewTestsPath = (root: string, task: number): string =>
 
 /** Keeps `record` for the run, or removes the earlier one when null: only the newest local checks' run stands. */
 export function writePreReviewTests(root: string, task: number, record: PreReviewTests | null): void {
-  const path = preReviewTestsPath(root, task)
   if (record === null) {
-    rmSync(path, { force: true })
+    try {
+      rmSync(preReviewTestsPath(root, task), { force: true })
+    } catch {
+      // A run with no readable run folder keeps nothing to remove.
+    }
     return
   }
   ensureRunDir(runPath(root, task, { area: 'task' }), root)
-  writeFileSync(path, JSON.stringify(record), 'utf8')
+  writeFileSync(preReviewTestsPath(root, task), JSON.stringify(record), 'utf8')
 }
 
 /** The kept small run, or null when none is kept or it cannot be read. */
 export function readPreReviewTests(root: string, task: number): PreReviewTests | null {
-  const text = readIfExists(preReviewTestsPath(root, task))
-  if (!text) return null
   try {
+    const text = readIfExists(preReviewTestsPath(root, task))
+    if (!text) return null
     const parsed = JSON.parse(text) as Partial<PreReviewTests>
     return typeof parsed.head === 'string' && typeof parsed.section === 'string' && parsed.result
       ? (parsed as PreReviewTests)
@@ -678,13 +681,6 @@ export function readPreReviewTests(root: string, task: number): PreReviewTests |
  * avoid: never guess).
  */
 export function buildPriorRoundFindingsText(root: string, task: number, round: number): string {
-  // This round's own small run, when it went before the reviewers: they are told its result.
-  const own = readPreReviewTests(root, task)
-  const prior = priorRoundText(root, task, round)
-  return own === null ? prior : `${prior}\n\n---\n\n${own.section.trimEnd()}`
-}
-
-function priorRoundText(root: string, task: number, round: number): string {
   if (round <= 1) return 'This is round 1 — there is no prior round.'
   const reviewerBody = readIfExists(heldVerdictPath(root, task, round - 1, 'reviewer'))
   const securityBody = readIfExists(heldVerdictPath(root, task, round - 1, 'security'))
