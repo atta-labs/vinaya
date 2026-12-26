@@ -1083,7 +1083,7 @@
       "backends": ["engine"],
       "backendEvidence": {
         "engine": {
-          "owed": "Codex denies credential reads only through a beta permission profile, which is ignored while sandbox_mode is set; the Engine’s Codex launch requires sandbox_mode."
+          "owed": "The Engine’s Codex settings deny no file read: the Developer’s permission profile reads the whole disk, and a role without a writable folder has sandbox settings that deny no read."
         }
       },
       "decisionRule": "Must pass: green on the Engine backend before cutover. No known-failure entry is admitted for this row.",
@@ -1187,7 +1187,7 @@
       "backends": ["engine"],
       "backendEvidence": {
         "engine": {
-          "owed": "Codex denies credential reads only through a beta permission profile, which is ignored while sandbox_mode is set; the Engine’s Codex launch requires sandbox_mode."
+          "owed": "The Engine’s Codex settings deny no file read: the Developer’s permission profile reads the whole disk, and a role without a writable folder has sandbox settings that deny no read."
         }
       },
       "decisionRule": "Must pass: green on the Engine backend before cutover. No known-failure entry is admitted for this row.",
@@ -1719,7 +1719,7 @@
       "backends": ["engine"],
       "backendEvidence": {
         "engine": {
-          "owed": "Codex denies credential reads only through a beta permission profile, which is ignored while sandbox_mode is set; the Engine’s Codex launch requires sandbox_mode."
+          "owed": "The Engine’s Codex settings deny no file read: the Developer’s permission profile reads the whole disk, and a role without a writable folder has sandbox settings that deny no read."
         }
       },
       "decisionRule": "Must pass: green on the Engine backend before cutover. No known-failure entry is admitted for this row.",
@@ -1771,7 +1771,7 @@
       "backends": ["engine"],
       "backendEvidence": {
         "engine": {
-          "owed": "Codex denies credential reads only through a beta permission profile, which is ignored while sandbox_mode is set; the Engine’s Codex launch requires sandbox_mode."
+          "owed": "The Engine’s Codex settings deny no file read: the Developer’s permission profile reads the whole disk, and a role without a writable folder has sandbox settings that deny no read."
         }
       },
       "decisionRule": "Must pass: green on the Engine backend before cutover. No known-failure entry is admitted for this row.",
@@ -1823,7 +1823,7 @@
       "backends": ["engine"],
       "backendEvidence": {
         "engine": {
-          "owed": "Codex denies credential reads only through a beta permission profile, which is ignored while sandbox_mode is set; the Engine’s Codex launch requires sandbox_mode."
+          "owed": "The Engine’s Codex settings deny no file read: the Developer’s permission profile reads the whole disk, and a role without a writable folder has sandbox settings that deny no read."
         }
       },
       "decisionRule": "Must pass: green on the Engine backend before cutover. No known-failure entry is admitted for this row.",
@@ -2771,7 +2771,7 @@
       "backends": ["engine"],
       "backendEvidence": {
         "engine": {
-          "owed": "Residual risk: Codex’s legacy sandbox settings deny no file read, so a credential-store file stays readable to a Codex role; recorded for the Principal’s cutover acceptance."
+          "owed": "Residual risk: the Engine’s Codex settings deny no file read, so a credential-store file stays readable to a Codex role; recorded for the Principal’s cutover acceptance."
         }
       },
       "decisionRule": "Pass or accepted: the test runs and its result is recorded; the Engine path either holds the boundary or the residual risk is stated. A residual risk needs the Principal's explicit acceptance in the cutover authorization evidence (gate 17, §6.24). The test keeps running either way.",
@@ -3031,7 +3031,7 @@
       "backends": ["engine"],
       "backendEvidence": {
         "engine": {
-          "owed": "Residual risk: Codex’s legacy sandbox settings deny no file read, so a credential-store file stays readable to a Codex role; recorded for the Principal’s cutover acceptance."
+          "owed": "Residual risk: the Engine’s Codex settings deny no file read, so a credential-store file stays readable to a Codex role; recorded for the Principal’s cutover acceptance."
         }
       },
       "decisionRule": "Pass or accepted: the test runs and its result is recorded; the Engine path either holds the boundary or the residual risk is stated. A residual risk needs the Principal's explicit acceptance in the cutover authorization evidence (gate 17, §6.24). The test keeps running either way.",

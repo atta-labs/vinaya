@@ -21,9 +21,10 @@
  *   confirmation with evidence resolves it, or a `note`, which never blocks.
  * - the Principal's decisions after review stopped for lack of progress, each
  *   for one fingerprint.
- * - the Principal's approvals, each for one exact fingerprint; publication
- *   needs the reviewer's approval to hold for the current draft and the
- *   Principal's approval of its current fingerprint.
+ * - the approvals, each for one exact fingerprint: the Principal's, and the
+ *   configuration's (`planning.autoApprove`), marked as such with the round it
+ *   rests on. Publication needs the reviewer's approval to hold for the current
+ *   draft and one of the two approvals of its current fingerprint.
  *
  * Review stops when the limit's number of rounds in a row brought no progress,
  * never after a number of rounds in all (`reviewProgress`).
@@ -133,7 +134,11 @@ const ApprovalSchema = z
   .object({
     fingerprint: z.string().min(1),
     /** The rounds spent when the approval was recorded; none for a vibe draft, which no round judges. */
-    afterRounds: z.number().int().min(0)
+    afterRounds: z.number().int().min(0),
+    /** Present on an approval the configuration gave; an approval without it is the Principal's. */
+    by: z.literal('configuration').optional(),
+    /** The review round a configuration's approval rests on. */
+    round: z.number().int().min(1).optional()
   })
   .strict()
 
@@ -417,6 +422,10 @@ export type ReviewStatus = {
   vibeChecked: boolean
   /** The Principal approved this exact fingerprint. It counts for publication only together with `approved`. */
   principalApproved: boolean
+  /** The configuration approved this exact fingerprint and the newest round judged it; never counted as the Principal's. */
+  configurationApproved: boolean
+  /** The review round the configuration's approval of this fingerprint rests on, or `null` when it gave none. */
+  configurationRound: number | null
   /** The Principal approved an earlier fingerprint only: that approval does not apply to this draft. */
   principalApprovalStale: boolean
   /** Rounds exist, but the latest one judged a different fingerprint and judged parts that differ beyond `Conflicts-with` edges: its verdict does not apply to this draft. */
@@ -476,7 +485,13 @@ export function reviewStatus(
   const last = state.rounds[state.rounds.length - 1]
   const applies = last !== undefined && roundApplies(last, draft, fingerprint)
   const approved = applies && last?.verdict === 'approved'
-  const principalApproved = state.approvals.some((a) => a.fingerprint === fingerprint)
+  const principalApprovals = state.approvals.filter((a) => a.by === undefined)
+  const principalApproved = principalApprovals.some((a) => a.fingerprint === fingerprint)
+  // The configuration's approval rests on the newest round: a later round that judged another text ends it.
+  const configuration =
+    last?.fingerprint === fingerprint && last.verdict === 'approved'
+      ? state.approvals.find((a) => a.by === 'configuration' && a.fingerprint === fingerprint)
+      : undefined
   const stopped = state.decisions.some((d) => d.fingerprint === fingerprint && d.choice === 'stop')
   const allows = state.decisions.filter((d) => d.fingerprint === fingerprint && d.choice === 'allow_one_more')
   const roundsSpent = state.rounds.length
@@ -500,7 +515,9 @@ export function reviewStatus(
     vibe,
     vibeChecked: vibe && checkedFingerprint === fingerprint,
     principalApproved,
-    principalApprovalStale: !principalApproved && state.approvals.length > 0,
+    principalApprovalStale: !principalApproved && principalApprovals.length > 0,
+    configurationApproved: configuration !== undefined,
+    configurationRound: configuration?.round ?? null,
     stale: last !== undefined && !applies,
     lastVerdict: last?.verdict ?? null,
     approvedTasks: (last?.approvedTasks ?? []).filter((n) => held.has(n)),
@@ -849,10 +866,16 @@ export type ApproveOutcome =
  * caller is checked. Refused unless the fingerprint is the stored draft's and
  * the latest review round approved it — or, for a vibe draft, which no round
  * judges, the whole-draft check passed at it. Recording it again changes nothing.
+ *
+ * With `by`, the approval is the configuration's, and it asks more: the newest
+ * round itself judged this fingerprint and approved it, and no blocking finding
+ * is open, so a vibe draft never gets one. A Principal's approval that is there
+ * already is returned and nothing is added. Whether the configuration allows it,
+ * and for whom, is the caller's to judge.
  */
 export function approvePlanReview(
   deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'>,
-  input: { tranche: string; fingerprint: string }
+  input: { tranche: string; fingerprint: string; by?: 'configuration' }
 ): ApproveOutcome {
   const draft = deps.readDraft(input.tranche)
   if (draft === null) return { ok: false, findings: [NO_DRAFT] }
@@ -882,9 +905,28 @@ export function approvePlanReview(
       'Review the draft with `plan_review_start` until `plan_review_status` reports its current fingerprint approved.'
     )
   }
-  const existing = state.approvals.find((a) => a.fingerprint === fingerprint)
+  const given = state.approvals.filter((a) => a.fingerprint === fingerprint)
+  const principals = given.find((a) => a.by === undefined)
+  let approval: PrincipalApproval = { fingerprint, afterRounds: status.roundsSpent }
+  let existing = principals
+  if (input.by === 'configuration') {
+    const newest = state.rounds[state.rounds.length - 1]
+    if (status.vibe) {
+      return refused(
+        'no review round judges a vibe draft, so the configuration approves none',
+        'Show the Principal the draft and record their approval with `plan_approve`.'
+      )
+    }
+    if (newest?.fingerprint !== fingerprint || newest.verdict !== 'approved' || status.openFindings.length > 0) {
+      return refused(
+        `the newest review round did not itself judge and approve ${fingerprint}, so the configuration does not approve it`,
+        'Show the Principal the reviewed plan and record their approval with `plan_approve`.'
+      )
+    }
+    existing = principals ?? given.find((a) => a.by === 'configuration')
+    approval = { ...approval, by: 'configuration', round: newest.round }
+  }
   if (existing !== undefined) return { ok: true, status, approval: existing }
-  const approval: PrincipalApproval = { fingerprint, afterRounds: status.roundsSpent }
   const next = { ...state, approvals: [...state.approvals, approval] }
   writeReviewState(deps.runtimeDir, next)
   return { ok: true, status: reviewStatus(draft, next, deps.roundLimit, checked), approval }

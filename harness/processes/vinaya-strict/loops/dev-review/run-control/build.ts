@@ -10,6 +10,10 @@
  *    the plan through the real planner operations, then starts the tranche's batch in the background with the vendor
  *    the first invocation named. How the batch runs and whether it merges is the batch's own.
  *
+ * With `planning.autoApprove` on in the default branch's configuration the first invocation does not stop after the
+ * review: it records the configuration's approval, publishes and starts the batch, and the same command continues a
+ * run that stopped. The login and the session are judged as for `--approve`, before the first step it takes itself.
+ *
  * A document is planned once. What a second first invocation does is decided from the build record and the stored
  * draft: it continues the step that stopped, or prints where the plan stands. No Planner starts while a draft exists.
  */
@@ -24,7 +28,12 @@ import {
   type ProcessIdentity
 } from '@harness/kernel/conformance/unit/process-registry.js'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
-import { resolveTrustedPrincipals } from '@harness/workflow/integration/config/compose.js'
+import {
+  loadTrustAnchorConfigStrict,
+  readPlanAutoApprove,
+  resolveTrustedPrincipals,
+  type VinayaConfig
+} from '@harness/workflow/integration/config/compose.js'
 import { fencedDocument, type PlanDraft, resolveDraftEdges } from '@harness/workflow/tools/plan-draft/draft.js'
 import type { ReviewStatus, StoredFinding } from '@harness/workflow/tools/plan-review/coordinator.js'
 import { PLAN_REVIEW_QUESTION_VERSION } from '@harness/workflow/tools/plan-review/result.js'
@@ -68,6 +77,8 @@ export type BuildDeps = {
   doctrineCommand: () => string
   readActor: () => string | null
   principals: () => string[]
+  /** The default branch's configuration, where `planning.autoApprove` is read; throws when it cannot be read. */
+  loadTrustAnchor: () => VinayaConfig | null
   /** Whether the code host holds any Issue, open or closed, of `tranche`; throws when it cannot be read. */
   trancheHasIssues: (tranche: string) => boolean
   /** Starts the tranche's batch in the background, as `vinaya batch run <tranche> --agent <agent> --background` does. */
@@ -106,6 +117,11 @@ export function plannerVendorEnv(agent: Agent, env: NodeJS.ProcessEnv = process.
   return agent === 'codex' ? { ...env, CLAUDECODE: '', CODEX_CI: '1' } : { ...env, CLAUDECODE: '1' }
 }
 
+/** The command's own read of the default branch's configuration; `fetch` reads the file, the code host's by default. */
+export function liveTrustAnchor(fetch?: () => string): BuildDeps['loadTrustAnchor'] {
+  return () => loadTrustAnchorConfigStrict(fetch)
+}
+
 const LIVE: BuildDeps = {
   cwd: process.cwd(),
   env: process.env,
@@ -117,6 +133,7 @@ const LIVE: BuildDeps = {
   doctrineCommand: plannerDoctrineCommand,
   readActor: readForgeLogin,
   principals: () => resolveTrustedPrincipals(),
+  loadTrustAnchor: liveTrustAnchor(),
   trancheHasIssues: (tranche) =>
     ghApiGet<unknown[]>(
       `repos/{owner}/{repo}/issues?state=all&per_page=1&labels=${encodeURIComponent(trancheLabel(tranche))}`
@@ -359,8 +376,16 @@ function planSummary(record: BuildRecord, draft: PlanDraft, fingerprint: string)
 const againCommand = ({ document, agent }: BuildRecord): string =>
   `vinaya build ${/\s/.test(document) ? JSON.stringify(document) : document} --agent ${agent}`
 
-/** Checks the plan as a whole and has it reviewed when no review judged it yet; stops with every finding, or with its fingerprint. */
-async function checkAndReview(deps: BuildDeps, seat: PlannerSeatClient, record: BuildRecord, text: string) {
+/** A reviewed plan: the text the command stops with, and the approval the draft already carries. */
+type Reviewed = { waiting: string; fingerprint: string; principal: boolean; configurationRound: number | null }
+
+/** Checks the plan as a whole and has it reviewed when no review judged it yet; refuses with every finding. */
+async function checkAndReview(
+  deps: BuildDeps,
+  seat: PlannerSeatClient,
+  record: BuildRecord,
+  text: string
+): Promise<Reviewed> {
   const { tranche } = record
   const again = `run \`${againCommand(record)}\` again; no second Planner starts.`
   const revise = `Revise the stored plan with the Planner's tools, then ${again}`
@@ -372,14 +397,20 @@ async function checkAndReview(deps: BuildDeps, seat: PlannerSeatClient, record: 
     `The review of \`${tranche}\` could not be read`
   )
   const status = reading.status as ReviewStatus
-  if (status.approved && status.principalApproved) {
+  if (status.approved && (status.principalApproved || status.configurationApproved)) {
     // The review and the approval may both have been given through the tools: `--approve` finds a plan by its record.
     record.fingerprint = status.fingerprint
     writeRecord(deps, record)
-    return [
+    const waiting = [
       `The plan \`${tranche}\` is approved and not fully published yet. To finish, run:`,
       `  vinaya build --approve ${status.fingerprint}`
     ].join('\n')
+    return {
+      waiting,
+      fingerprint: status.fingerprint,
+      principal: status.principalApproved,
+      configurationRound: status.configurationRound ?? null
+    }
   }
   const checked = await callPlanner(
     seat,
@@ -412,7 +443,8 @@ async function checkAndReview(deps: BuildDeps, seat: PlannerSeatClient, record: 
   }
   record.fingerprint = fingerprint
   writeRecord(deps, record)
-  return planSummary(record, draft, fingerprint)
+  // Nothing is carried for a plan reviewed just now: `plan_approve` answers with an approval that is there already.
+  return { waiting: planSummary(record, draft, fingerprint), fingerprint, principal: false, configurationRound: null }
 }
 
 /** Where a published plan stands. */
@@ -473,14 +505,81 @@ async function buildDocument(deps: BuildDeps, path: string, agent: Agent): Promi
   const own = record
   if (own.agent !== agent)
     deps.out(`The plan \`${tranche}\` was made with ${own.agent}, and its batch runs on ${own.agent}.`)
-  if (own.issues !== undefined) return { kind: 'stopped', message: publishedStanding(own) }
-  return {
-    kind: 'stopped',
-    message: await withSeat(deps, own.agent, (seat) => checkAndReview(deps, seat, own, doc.text))
+  if (own.issues !== undefined) {
+    // A batch recorded as started is only reported: no step is left, so the configuration is not read.
+    if (own.batch !== undefined) return { kind: 'stopped', message: publishedStanding(own) }
+    return stopUnlessAllowed(deps, publishedStanding(own)) ?? startPublished(deps, own, againCommand(own))
   }
+  const reviewed = await withSeat(deps, own.agent, (seat) => checkAndReview(deps, seat, own, doc.text))
+  return stopUnlessAllowed(deps, reviewed.waiting) ?? goOn(deps, own, reviewed)
 }
 
-async function publishPlan(deps: BuildDeps, record: BuildRecord, fingerprint: string): Promise<void> {
+const heldBack = (waiting: string, why: string): BuildResult => ({
+  kind: 'stopped',
+  message: `${waiting}\n\nIt did not go on by itself: ${why}`
+})
+
+/**
+ * Stops with `waiting`, the text of a run that takes no step itself, unless `planning.autoApprove` is on and both
+ * guards of the approving run pass; `null` lets the run go on. With the key off the text is returned as it is.
+ */
+function stopUnlessAllowed(deps: BuildDeps, waiting: string): BuildResult | null {
+  const key = readPlanAutoApprove(deps.loadTrustAnchor)
+  if (key.unread !== null) {
+    return {
+      kind: 'stopped',
+      message: `${waiting}\n\nThe default branch's configuration could not be read, so \`planning.autoApprove\` counts as off: ${key.unread}`
+    }
+  }
+  if (!key.on) return { kind: 'stopped', message: waiting }
+  try {
+    refuseDispatchedSession(deps.env)
+    refuseUnlessPrincipal(deps, 'a plan')
+  } catch (error) {
+    return heldBack(waiting, error instanceof Error ? error.message : String(error))
+  }
+  return null
+}
+
+/** Records the configuration's approval when the draft carries none, publishes the plan and starts its batch. */
+async function goOn(deps: BuildDeps, record: BuildRecord, reviewed: Reviewed): Promise<BuildResult> {
+  const { tranche } = record
+  const { fingerprint } = reviewed
+  let { principal, configurationRound: round } = reviewed
+  if (!principal && round === null) {
+    const answer = await withSeat(deps, record.agent, (seat) =>
+      seat.call('plan_approve', { tranche, fingerprint, by: 'configuration' })
+    )
+    if (!answer.ok) {
+      // A tool that ran and refused lists its finding; anything else is a failed step.
+      if ((answer.findings ?? []).length === 0) return refuse(`The approval was refused: ${answer.message}`)
+      return heldBack(reviewed.waiting, answer.message)
+    }
+    // An earlier approval of the Principal's applies again after a new round: the tool returns that one.
+    const given = answer.result.approval as { by?: string; round?: number }
+    if (given.by === 'configuration') round = given.round ?? null
+    else principal = true
+  }
+  const approval = principal
+    ? `The Principal approved the plan \`${tranche}\`.`
+    : `The configuration approved the plan \`${tranche}\` (planning.autoApprove), on plan review round ${round}.`
+  const again = againCommand(record)
+  try {
+    await publishPlan(deps, record, fingerprint, { again, approve: false })
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error)
+    return refuse(`${approval}\n${why}\nWhen that is fixed, run \`${again}\` again: no Issue is written twice.`)
+  }
+  const started = await startPublished(deps, record, again)
+  return { ...started, message: `${approval}\n${started.message}` }
+}
+
+async function publishPlan(
+  deps: BuildDeps,
+  record: BuildRecord,
+  fingerprint: string,
+  { again, approve }: { again: string; approve: boolean }
+): Promise<void> {
   const { tranche } = record
   requireDefaultTip(deps, record.document)
   await withSeat(deps, record.agent, async (seat) => {
@@ -500,7 +599,8 @@ async function publishPlan(deps: BuildDeps, record: BuildRecord, fingerprint: st
     writeRecord(deps, record)
     const issues = await approveAndPublish(seat, tranche, fingerprint, `the plan \`${tranche}\``, {
       out: deps.out,
-      again: `vinaya build --approve ${fingerprint}`
+      again,
+      approve
     })
     const missing = (stored?.draft.tasks ?? []).filter((task) => !issues.some((i) => i.task === task.number))
     if (missing.length > 0) {
@@ -527,7 +627,13 @@ async function approveBuild(deps: BuildDeps, fingerprint: string): Promise<Build
     )
   }
   refuseUnlessPrincipal(deps, 'a plan')
-  if (record.issues === undefined) await publishPlan(deps, record, fingerprint)
+  const again = `vinaya build --approve ${fingerprint}`
+  if (record.issues === undefined) await publishPlan(deps, record, fingerprint, { again, approve: true })
+  return startPublished(deps, record, again)
+}
+
+/** Starts the batch of a published plan and records it; `again` is the command that continues a failed start. */
+async function startPublished(deps: BuildDeps, record: BuildRecord, again: string): Promise<BuildResult> {
   const { tranche, agent } = record
   const published = `Published \`${tranche}\`: ${(record.issues ?? []).map((i) => `task ${i.task} as #${i.issue}`).join(', ')}.`
   let handle: BatchHandle
@@ -535,7 +641,7 @@ async function approveBuild(deps: BuildDeps, fingerprint: string): Promise<Build
     handle = await deps.startBatch(tranche, agent)
   } catch (error) {
     return refuse(
-      `${published} Its batch did not start: ${error instanceof Error ? error.message : String(error)}\nWhen that is fixed, run \`vinaya build --approve ${fingerprint}\` again: nothing is published twice.`
+      `${published} Its batch did not start: ${error instanceof Error ? error.message : String(error)}\nWhen that is fixed, run \`${again}\` again: nothing is published twice.`
     )
   }
   record.batch = { pid: handle.pid, logFile: handle.logFile }

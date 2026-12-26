@@ -6,7 +6,14 @@ import { join } from 'node:path'
 import { draftFingerprint, parsePlanDraft, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { plannerAgentFromEnv } from '@harness/workflow/thinking/planner/tools/planner-operations.js'
-import { type BuildDeps, buildPlannerPrompt, buildTrancheName, plannerVendorEnv, runBuild } from './build.js'
+import {
+  type BuildDeps,
+  buildPlannerPrompt,
+  buildTrancheName,
+  liveTrustAnchor,
+  plannerVendorEnv,
+  runBuild
+} from './build.js'
 import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
 
 const DOCUMENT = '# Export\n\n- A reader exports a list as a file.\n- The export runs at night.\n'
@@ -69,7 +76,10 @@ type World = {
     batchError: string | null
     publishError: string | null
     plannerFails: boolean
+    approveRefusal: string | null
   }
+  /** The number of each task whose Issue was written, one entry per write. */
+  writes: number[]
   /** The scope document each review round judged. */
   judged: (string | undefined)[]
 }
@@ -85,8 +95,11 @@ function world(over: Partial<BuildDeps> = {}): World {
     reviewFindings: [],
     batchError: null,
     publishError: null,
-    plannerFails: false
+    plannerFails: false,
+    approveRefusal: null
   }
+  const writes: number[] = []
+  const configuration = new Map<string, number>()
   // One round's result, applying to the exact draft it judged.
   let round: { fingerprint: string; approved: boolean } | null = null
   let rounds = 0
@@ -126,12 +139,14 @@ function world(over: Partial<BuildDeps> = {}): World {
               approved: applies && round?.approved === true,
               stale: round !== null && !applies,
               principalApproved: principal.has(fingerprint),
+              configurationApproved: configuration.has(fingerprint),
+              configurationRound: configuration.get(fingerprint) ?? null,
               openFindings: openFindings(),
               decisions: []
             }
             return { ok: true, result: { status } }
           }
-          calls.push(tool)
+          calls.push(args.by === undefined ? tool : `${tool} by=${args.by}`)
           if (tool === 'plan_review_start') {
             judged.push(draft.scopeDocument)
             rounds++
@@ -140,11 +155,34 @@ function world(over: Partial<BuildDeps> = {}): World {
             return { ok: true, result: { fingerprint, verdict, openFindings: openFindings() } }
           }
           if (tool === 'plan_approve') {
-            principal.add(String(args.fingerprint))
-            return { ok: true, result: {} }
+            // The Principal's approval that is there already is the answer, whoever asks.
+            if (args.by !== undefined && principal.has(fingerprint)) {
+              return { ok: true, result: { approval: { fingerprint, afterRounds: rounds } } }
+            }
+            if (args.by === undefined) {
+              principal.add(fingerprint)
+              return { ok: true, result: {} }
+            }
+            if (answers.approveRefusal !== null) return refusal(answers.approveRefusal)
+            configuration.set(fingerprint, rounds)
+            return { ok: true, result: { approval: { fingerprint, by: args.by, round: rounds } } }
           }
           if (tool === 'plan_publish') {
-            if (answers.publishError !== null) return refusal(answers.publishError)
+            if (!principal.has(fingerprint) && !configuration.has(fingerprint)) return refusal('not approved')
+            const pending = draft.tasks.filter((t) => t.issue === null)
+            // A refused publication has written its first task and stopped.
+            if (answers.publishError !== null) {
+              const written = pending[0]
+              if (written !== undefined) {
+                writes.push(written.number)
+                plan.draft = {
+                  ...draft,
+                  tasks: draft.tasks.map((t) => (t === written ? { ...t, issue: 100 + t.number } : t))
+                }
+              }
+              return refusal(answers.publishError)
+            }
+            writes.push(...pending.map((t) => t.number))
             plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, issue: 100 + t.number })) }
             return {
               ok: true,
@@ -186,6 +224,7 @@ function world(over: Partial<BuildDeps> = {}): World {
     doctrineCommand: () => 'vinaya doctrine --role planner --print',
     readActor: () => 'principal-login',
     principals: () => ['principal-login'],
+    loadTrustAnchor: () => null,
     trancheHasIssues: () => false,
     startBatch: async (tranche, agent) => {
       calls.push(`batch ${tranche} ${agent}`)
@@ -197,7 +236,7 @@ function world(over: Partial<BuildDeps> = {}): World {
     out: () => {},
     ...over
   }
-  return { deps, plan, calls, seats, prompts, answers, judged }
+  return { deps, plan, calls, seats, prompts, answers, judged, writes }
 }
 
 const first = (w: World, agent: 'claude' | 'codex' = 'codex') => runBuild({ document: FILE, agent }, w.deps)
@@ -551,5 +590,246 @@ describe('the names and the prompt', () => {
       expect(plannerAgentFromEnv(plannerVendorEnv('codex', shell))).toBe('codex')
       expect(plannerAgentFromEnv(plannerVendorEnv('claude', shell))).toBe('claude-code')
     }
+  })
+})
+
+describe('build without a stop', () => {
+  const on = () => ({ planning: { autoApprove: true } }) as never
+  const turnedOn = (over: Partial<BuildDeps> = {}) => world({ loadTrustAnchor: on, ...over })
+  const batches = (w: World) => w.calls.filter((call) => call.startsWith('batch')).length
+  const approvals = (w: World) => w.calls.filter((call) => call.startsWith('plan_approve'))
+  const again = `vinaya build ${FILE} --agent codex`
+  const APPROVED = `The configuration approved the plan \`${TRANCHE}\` (planning.autoApprove), on plan review round 1.`
+  const stranger = { readActor: () => 'someone' }
+  const dispatched = { env: { VINAYA_ROLE: 'developer' } }
+
+  it('approves by the configuration, publishes and starts one batch in one run, naming the round', async () => {
+    const w = turnedOn()
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('started')
+    expect(w.calls.slice(1)).toEqual([
+      'plan_review_start',
+      'plan_approve by=configuration',
+      'plan_publish',
+      `batch ${TRANCHE} codex`
+    ])
+    expect(result.message).toContain(APPROVED)
+    expect(result.message).toContain('task 1 as #101, task 2 as #102')
+    expect(result.message).not.toContain('--approve')
+  })
+
+  it('with the key off gives the output and the calls of a run with no configuration', async () => {
+    const plain = world()
+    const today = await first(plain)
+    rmSync(join(root, 'runtime'), { recursive: true })
+    const off = world({ loadTrustAnchor: () => ({ planning: { autoApprove: false } }) as never })
+    expect(await first(off)).toEqual(today)
+    expect(off.calls).toEqual(plain.calls)
+  })
+
+  it('with a configuration that cannot be read gives today’s output and calls, and names the failed read', async () => {
+    const plain = world()
+    const today = await first(plain)
+    rmSync(join(root, 'runtime'), { recursive: true })
+    const unread = world({
+      loadTrustAnchor: () => {
+        throw new Error('the forge answered 500')
+      }
+    })
+    const result = await first(unread)
+    expect(result.kind).toBe(today.kind)
+    expect(result.message).toStartWith(today.message)
+    expect(result.message).toContain('could not be read')
+    expect(result.message).toContain('the forge answered 500')
+    expect(unread.calls).toEqual(plain.calls)
+  })
+
+  it('reads the key from the default branch’s file, never from the checkout’s own', async () => {
+    writeFileSync(join(work, 'vinaya.config.json'), '{"planning":{"autoApprove":true}}')
+    const w = world({ loadTrustAnchor: liveTrustAnchor(() => Buffer.from('{}').toString('base64')) })
+    const before = process.cwd()
+    try {
+      process.chdir(work)
+      expect((await first(w)).kind).toBe('stopped')
+    } finally {
+      process.chdir(before)
+    }
+    expect(approvals(w)).toEqual([])
+    expect(w.writes).toEqual([])
+  })
+
+  it('publishes nothing after a blocking finding of the review', async () => {
+    const w = turnedOn()
+    w.answers.reviewFindings = [{ task: 1, question: 2, resolution: 'name a check' }]
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('name a check')
+    expect(approvals(w)).toEqual([])
+    expect(w.writes).toEqual([])
+  })
+
+  it('publishes nothing after a blocking finding of the whole-plan check', async () => {
+    const w = turnedOn()
+    w.answers.checkFindings = ['task 1: no Surface']
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('task 1: no Surface')
+    expect(approvals(w)).toEqual([])
+    expect(w.writes).toEqual([])
+  })
+
+  it('stops with the reason when the tool refuses the configuration’s approval', async () => {
+    const w = turnedOn()
+    w.answers.approveRefusal = 'the newest review round did not itself judge this plan'
+    const result = await first(w)
+    expect(result.kind).toBe('stopped')
+    expect(result.message).toContain('vinaya build --approve ')
+    expect(result.message).toContain('It did not go on by itself: the newest review round')
+    expect(w.writes).toEqual([])
+    expect(batches(w)).toBe(0)
+  })
+
+  for (const [who, over, reason] of [
+    ['a login that is not on the Principal list', stranger, 'Only a configured Principal'],
+    ['a dispatched session', dispatched, 'dispatched agent session']
+  ] as const) {
+    it(`stops ${who} with the plan’s summary and the reason`, async () => {
+      const w = turnedOn(over)
+      const result = await first(w)
+      expect(result.kind).toBe('stopped')
+      expect(result.message).toContain('Nothing is published yet.')
+      expect(result.message).toContain(`vinaya build --approve ${fingerprintOf(result.message)}`)
+      expect(result.message).toContain(reason)
+      expect(approvals(w)).toEqual([])
+      expect(w.writes).toEqual([])
+    })
+
+    it(`stops ${who} on a published plan with no batch, starting none`, async () => {
+      const w = world()
+      const fingerprint = fingerprintOf((await first(w)).message)
+      w.answers.batchError = 'no capacity'
+      await runBuild({ approve: fingerprint }, w.deps)
+      w.calls.length = 0
+      const result = await runBuild({ document: FILE, agent: 'codex' }, { ...w.deps, loadTrustAnchor: on, ...over })
+      expect(result.kind).toBe('stopped')
+      expect(result.message).toContain('Its batch has not started')
+      expect(result.message).toContain(reason)
+      expect(batches(w)).toBe(0)
+    })
+  }
+
+  it('continues a failed publication with the same command, writing each Issue once', async () => {
+    const w = turnedOn()
+    w.answers.publishError = 'the forge could not be reached'
+    const failed = await first(w)
+    expect(failed.kind).toBe('refused')
+    expect(failed.message).toContain(APPROVED)
+    expect(failed.message).toContain(`run \`${again}\` again`)
+    expect(batches(w)).toBe(0)
+    w.answers.publishError = null
+    const resumed = await first(w)
+    expect(resumed.kind, resumed.message).toBe('started')
+    expect(resumed.message).toContain(APPROVED)
+    expect(w.writes).toEqual([1, 2])
+    expect(batches(w)).toBe(1)
+    expect(approvals(w)).toHaveLength(1)
+  })
+
+  it('continues a failed batch start with the same command', async () => {
+    const w = turnedOn()
+    w.answers.batchError = 'no capacity'
+    const failed = await first(w)
+    expect(failed.kind).toBe('refused')
+    expect(failed.message).toContain(`run \`${again}\` again`)
+    expect(failed.message).not.toContain('--approve')
+    w.answers.batchError = null
+    expect((await first(w)).kind).toBe('started')
+    expect(w.writes).toEqual([1, 2])
+    expect(w.calls.filter((call) => call === 'plan_publish')).toHaveLength(1)
+  })
+
+  it('continues a run that stopped after the approval was stored', async () => {
+    const w = turnedOn()
+    const planner = w.deps.planner
+    let stops = 1
+    w.deps.planner = (cwd, agent) => {
+      const seat = planner(cwd, agent)
+      return {
+        ...seat,
+        call: async (tool, args) => {
+          if (tool === 'plan_publish' && stops-- > 0) throw new Error('interrupted')
+          return seat.call(tool, args)
+        }
+      }
+    }
+    expect((await first(w)).kind).toBe('refused')
+    expect((await first(w)).kind).toBe('started')
+    expect(approvals(w)).toHaveLength(1)
+    expect(w.judged).toHaveLength(1)
+    expect(w.writes).toEqual([1, 2])
+    expect(batches(w)).toBe(1)
+  })
+
+  it('finds a batch that started before the command could record it, and does not start another', async () => {
+    const w = turnedOn()
+    await first(w)
+    const path = join(root, 'runtime', 'build', `${TRANCHE}.json`)
+    const { batch: _lost, ...record } = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, JSON.stringify(record))
+    const result = await runBuild(
+      { document: FILE, agent: 'codex' },
+      { ...w.deps, startBatch: async () => ({ pid: 4242, logFile: null, started: false }) }
+    )
+    expect(result.message).toContain('Its batch was already running')
+    expect(batches(w)).toBe(1)
+    expect(w.writes).toEqual([1, 2])
+  })
+
+  it('publishes a plan the Principal approved through the tools as the Principal’s', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    await w.deps.planner(work, 'codex').call('plan_approve', { tranche: TRANCHE, fingerprint })
+    w.calls.length = 0
+    const result = await runBuild({ document: FILE, agent: 'codex' }, { ...w.deps, loadTrustAnchor: on })
+    expect(result.kind, result.message).toBe('started')
+    expect(result.message).toContain('The Principal approved the plan')
+    expect(result.message).not.toContain('configuration approved')
+    expect(w.calls).toEqual(['plan_publish', `batch ${TRANCHE} codex`])
+  })
+
+  it('reports as the Principal’s an earlier approval that applies again after a new review', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    const original = w.plan.draft as PlanDraft
+    const seat = w.deps.planner(work, 'codex')
+    await seat.call('plan_approve', { tranche: TRANCHE, fingerprint })
+    w.plan.draft = { ...original, tasks: original.tasks.map((t) => ({ ...t, body: `${t.body}\nrevised` })) }
+    await seat.call('plan_review_start', { tranche: TRANCHE })
+    w.plan.draft = original
+    const result = await runBuild({ document: FILE, agent: 'codex' }, { ...w.deps, loadTrustAnchor: on })
+    expect(result.kind, result.message).toBe('started')
+    expect(result.message).toContain('The Principal approved the plan')
+    expect(result.message).not.toContain('configuration approved')
+    expect(result.message).not.toContain('undefined')
+  })
+
+  it('goes on for a plan that waited when the key is turned on, with no second review round', async () => {
+    const w = world()
+    await first(w)
+    const result = await runBuild({ document: FILE, agent: 'codex' }, { ...w.deps, loadTrustAnchor: on })
+    expect(result.kind, result.message).toBe('started')
+    expect(w.judged).toHaveLength(1)
+  })
+
+  it('starts nothing on a further run once the batch started', async () => {
+    const w = turnedOn()
+    await first(w)
+    const second = await first(w)
+    const third = await first(w)
+    expect(third).toEqual(second)
+    expect(third.kind).toBe('stopped')
+    expect(third.message).toContain(`vinaya batch status ${TRANCHE}`)
+    expect(batches(w)).toBe(1)
+    expect(w.writes).toEqual([1, 2])
   })
 })
