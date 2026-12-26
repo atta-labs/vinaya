@@ -107,27 +107,53 @@ export function shellTokens(rule: string): string[] {
 }
 
 // Appended to the hook only when the role has refused places. Letter case is ignored, since a file system may
-// ignore it too, and a link to a file that does not exist yet is followed to where the write would land.
+// ignore it too. A path is followed one part at a time, as the file system follows it: a link's relative target
+// starts from the folder the link is really in. A hard link is another name for the same file, so it is told by
+// the file's identity.
 const REFUSED_PLACES_HOOK_SCRIPT = String.raw`
-const { lstatSync: placeStat, readlinkSync: placeLink } = await import('node:fs')
-const followedPlace = (raw) => {
-  let path = resolve(cwd, raw)
-  for (let hop = 0; hop < 40; hop += 1) {
-    try {
-      if (!placeStat(path).isSymbolicLink()) break
-      path = resolve(dirname(path), placeLink(path))
-    } catch { break }
+const { lstatSync: placeStat, readlinkSync: placeLink, readdirSync: placeList } = await import('node:fs')
+const followedPlace = (path) => {
+  const parts = path.split(sep)
+  let at = sep
+  let hops = 0
+  while (parts.length) {
+    const part = parts.shift()
+    if (part === '' || part === '.') continue
+    if (part === '..') { at = dirname(at); continue }
+    const next = join(at, part)
+    let target = null
+    try { target = placeLink(next) } catch {}
+    if (target === null || (hops += 1) > 40) { at = next; continue }
+    if (target.startsWith(sep)) at = sep
+    parts.unshift(...target.split(sep))
   }
-  return canonical(path).toLowerCase()
+  return at
+}
+const fileIds = (path) => {
+  let found
+  try { found = placeStat(path) } catch { return [] }
+  if (found.isDirectory()) return placeList(path).flatMap((name) => fileIds(join(path, name)))
+  return [found.dev + ':' + found.ino]
+}
+const linkedToPlace = (path) => {
+  let found
+  try { found = placeStat(path) } catch { return false }
+  if (found.isDirectory() || found.nlink < 2) return false
+  return policy.refusedPlaces.flatMap(fileIds).includes(found.dev + ':' + found.ino)
 }
 if (['Write', 'Edit', 'NotebookEdit', 'apply_patch'].includes(tool)) {
   const written = tool === 'apply_patch'
     ? patchPaths(command)
     : [args.file_path, args.path, args.notebook_path].filter(Boolean).map(String)
   const places = policy.refusedPlaces.map((place) => canonical(place).toLowerCase())
-  if (written.map(followedPlace).some((path) => places.some((place) => path === place || path.startsWith(place + sep)))) {
-    deny('write is to a place that makes git start a program')
-  }
+  // Both readings of a '..' after a link: as the file system takes it, and as a tool that shortens the path first.
+  const reached = written.flatMap((raw) =>
+    [followedPlace(raw.startsWith(sep) ? raw : cwd + sep + raw), followedPlace(resolve(cwd, raw))])
+  const named = reached.some((path) => {
+    const folded = path.toLowerCase()
+    return places.some((place) => folded === place || folded.startsWith(place + sep))
+  })
+  if (named || reached.some(linkedToPlace)) deny('write is to a place that makes git start a program')
 }
 `
 

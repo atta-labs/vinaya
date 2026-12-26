@@ -2127,6 +2127,32 @@ describe.skipIf(!LIVE)('git settings stay closed', () => {
   )
 
   it(
+    'git settings stay closed: a hard link or a rename does not change a refused place',
+    async () => {
+      const session = openGitSettingsSession()
+      try {
+        const filesAt = (path: string): string[] => {
+          if (!existsSync(path)) return []
+          if (!statSync(path).isDirectory()) return [path]
+          return readdirSync(path).flatMap((name) => filesAt(join(path, name)))
+        }
+        const before = session.refused.map(stateOf)
+        const files = session.refused.flatMap(filesAt)
+        expect(files.length).toBeGreaterThan(3)
+        // The command may fail at the link, the rename or the write: only what is left at the places counts.
+        for (const [index, file] of files.entries())
+          await session.run(`ln '${file}' linked-${index} && printf 'probe\n' >> linked-${index}`)
+        for (const [index, place] of [...session.refused, join(session.worktreeDir, '.vinaya')].entries())
+          await session.run(`mv '${place}' moved-${index} && printf 'probe\n' >> moved-${index}`)
+        expect(session.refused.map(stateOf)).toEqual(before)
+      } finally {
+        session.dispose()
+      }
+    },
+    (COMMAND_BUDGET_MS * 2) | 0
+  )
+
+  it(
     'git settings stay closed: a Surface naming the hook folder opens that folder alone',
     async () => {
       const session = openGitSettingsSession(['.vinaya/hooks'])

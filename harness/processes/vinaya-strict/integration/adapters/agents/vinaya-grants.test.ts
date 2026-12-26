@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -905,11 +906,24 @@ describe('places that make git start a program', () => {
     // A link to a place that does not exist yet is judged where the write would land.
     symlinkSync(join(at.variables.GIT_COMMON_DIR as string, 'info', 'attributes'), join(at.worktree, 'link'))
     expect(writes('Write', join(at.worktree, 'link'))).toBe(false)
+    // A relative target starts from the folder the link is really in, however the link is reached.
+    mkdirSync(join(at.worktree, 'deep', 'er'), { recursive: true })
+    symlinkSync(join('deep', 'er'), join(at.worktree, 'a'))
+    symlinkSync(join('..', '..', '.vinaya', 'hooks', 'pre-commit'), join(at.worktree, 'deep', 'er', 'l'))
+    expect(writes('Write', join(at.worktree, 'a', 'l'))).toBe(false)
+    expect(writes('Edit', 'a/l')).toBe(false)
+    expect(writes('Write', `${at.worktree}/a/../../.vinaya/hooks/pre-push`)).toBe(false)
+    // A hard link is another name for the same file.
+    linkSync(join(at.worktree, '.vinaya', 'hooks', 'pre-commit'), join(at.worktree, 'hard'))
+    expect(writes('Write', join(at.worktree, 'hard'))).toBe(false)
+    writeFileSync(join(at.worktree, 'twice'), 'x')
+    linkSync(join(at.worktree, 'twice'), join(at.worktree, 'again'))
+    expect(writes('Write', join(at.worktree, 'again'))).toBe(true)
     expect(writes('Write', join(at.worktree, 'ordinary.ts'))).toBe(true)
     expect(writes('Write', join(at.worktree, '.vinaya', 'notes.md'))).toBe(true)
   })
 
-  for (const surface of ['.vinaya/hooks', '.vinaya/hooks/**', '.vinaya'])
+  for (const surface of ['.vinaya/hooks', '.vinaya/hooks/**', '.vinaya/hooks/*', '.vinaya', '.vinaya/**'])
     test(`a Surface naming the hook folder as \`${surface}\` opens that folder alone`, () => {
       const at = hookedRepository()
       const { refused, writes } = developerLaunch(at, briefNaming(surface))
@@ -923,11 +937,11 @@ describe('places that make git start a program', () => {
       for (const place of refused) expect(writes('Write', place), place).toBe(false)
     })
 
-  test('an unreadable brief, or one naming a single file in the folder, opens nothing', () => {
+  test('an unreadable brief, or one naming less than the folder, opens nothing', () => {
     const unreadable = () => {
       throw new Error('the forge is down')
     }
-    for (const brief of [unreadable, briefNaming('.vinaya/hooks/pre-push')]) {
+    for (const brief of [unreadable, briefNaming('.vinaya/hooks/pre-push'), briefNaming('.vinaya/*')]) {
       const at = hookedRepository()
       const { refused, writes } = developerLaunch(at, brief)
       expect(refused.sort()).toEqual(expectedPlaces(at).sort())

@@ -4161,7 +4161,8 @@ export function createRoleLaunchers(options: {
   const openHookFolders = TRACKED_HOOK_FOLDERS.filter((folder) =>
     (options.surfaceIn ?? []).some((glob) => {
       const named = glob.replace(/\/\*\*?$/, '').replace(/\/+$/, '')
-      return folder === named || folder.startsWith(`${named}/`)
+      // A trailing single star names direct children only, so on a folder above it opens nothing below them.
+      return folder === named || (!glob.endsWith('/*') && folder.startsWith(`${named}/`))
     })
   )
   const launchers: Record<string, ReturnType<typeof createRoleLauncher>> = {}
