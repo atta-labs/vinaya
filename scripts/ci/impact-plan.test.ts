@@ -503,7 +503,7 @@ describe('the workflow the plan drives', () => {
     expect(saved.path).toBe(restored.path as string)
     const onRunner = restored.path?.replace('${{ runner.temp }}', '$RUNNER_TEMP') as string
     expect(merge.steps[merged]?.run).toContain(`--earlier "${onRunner}"`)
-    expect(merge.steps.slice(merged + 1, save).some((s) => s.run?.includes(`"${onRunner}"`))).toBe(true)
+    expect(merge.steps[merged]?.run).toContain(`cp "$RUNNER_TEMP/read-record/read-record.json" "${onRunner}"`)
   })
 
   it('the merge job’s permissions are only contents: read', () => {
