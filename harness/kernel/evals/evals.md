@@ -10,7 +10,7 @@ Nothing here runs an agent or decides acceptance. Those come later; this layer g
 
 The harness is internal tooling. No CLI entry, command or other library module imports it — only the harness itself and tests do. `harness/processes/vinaya-strict/evals/suites/not-shipped.test.ts` walks every tracked source file in the repository, reads its imports with the TypeScript compiler's pre-processor (static imports, re-exports, `import()` and `require`) — a relative specifier and an aliased one (`@harness/kernel/…`, `@harness/workflow/…`, resolved through the kernel's one reading of the shared alias table in `harness/kernel/imports/alias-table.ts`) both name a path of the repository — and fails on any importer outside `harness/kernel/evals/`, `harness/processes/vinaya-strict/evals/` and the tests. Because the published CLI bundles only what its entry reaches, nothing of the harness ships. The evals import kernel and workflow files through those two aliases, never through a relative path that climbs three or more folders.
 
-Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `batch-run.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
+Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `batch-run.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`, `eval-run.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
 
 A program of the harness that runs `bun test` and reads its JUnit report back (the structure proof's `run-proof.ts`) names that report through `VINAYA_JUNIT_REPORT`: each `bunfig.toml` writes JUnit to one fixed path that the test preload links to the file this variable names, so a `--reporter-outfile` alone is never written and every case would read back as missing.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/structure-proof/run-proof.ts contains:[JUNIT_REPORT_ENV]: report -->
@@ -441,6 +441,109 @@ The tests run the local steps for real over a small local repository, with the r
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:export async function makeAcceptedSolutionCopy( -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:for (let run = 0; run < 2 && failing.length > 0; run++) { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/whole-loop.ts contains:if (end.kind !== 'ready-for-merge' && endedWaiting(logFolder)) return 'cutOff' -->
+
+## Recording and finishing a run
+
+A run is one model, on one commit of Vinaya, over the cases of one set or some of them. `harness/processes/vinaya-strict/evals/eval-run.ts` records its plan before the first try and decides by fixed rules at the end whether it counts. It covers sets of review, developer and whole-loop cases. It starts no agent and spends nothing: a session starts the tries with the Harbor and whole-loop programs above, each paid run approved as before. It publishes nothing and judges no set that counts named bugs.
+
+```sh
+bun harness/processes/vinaya-strict/evals/eval-run.ts start --folder <dir> --set <set.json> --id <run id> --model <exact id> --tries <n> [--case <id>]... [--repeats]
+bun harness/processes/vinaya-strict/evals/eval-run.ts finish --folder <dir> --set <set.json> --hand-over <dir>
+```
+
+It exits `0` when done, `2` on a refusal or a wrong command and `3` when a finished run stays local.
+
+### The run's folder
+
+Keep the folder outside the Vinaya checkout: a file of the run inside it is an uncommitted file, which refuses `start` and marks a whole-loop result's checkout as changed.
+
+| Path | What it holds |
+|---|---|
+| `run` | The record `start` writes |
+| `harbor/` | Harbor's jobs, one folder each (`--jobs-dir <dir>/harbor`) |
+| `whole-loop/` | Whole-loop results, one file for each trial (`--result <dir>/whole-loop/<name>.json`) |
+| an archive of Vinaya | The `--archive` the tasks were converted with and `--ak archive=` names, by its absolute path |
+| `log` | One line for each `finish` |
+
+Both `harbor/` and `whole-loop/` are read whole, and nobody names the tries that count.
+
+### The set file
+
+A set file is JSON with `id`, `public`, `scoring` (`passed`, `blocked` or `named`) and `cases`, each with `id` and `kind` (`planted`, `real`, `clean` or `task`). Every other field is ignored. An example:
+
+```json
+{"id":"basics","public":true,"scoring":"blocked","cases":[{"id":"code-logic","kind":"planted"},{"id":"code-clean","kind":"clean"}]}
+```
+
+### Recording
+
+`start` writes the record before the first try: the run id, the set and the SHA-256 of its file, the exact model, the commit of the Vinaya checkout, the time, whether the run repeats cases, and the planned tries of each case (every case of the set, or those `--case` names). It refuses, writing nothing, a set that is not public, that is scored by named bugs or that has no `cases` of its own; a model that is not an exact Claude model id (`claude-<family>-<major>[-<minor>][-<date>]`); a checkout with uncommitted files; a case the set does not have; an id that is not made of `a-z`, `0-9` and `-`; and a folder that already holds a record. The record is created only where there is none and is never changed.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:export function startRun(options: StartOptions, deps: EvalRunDeps = PRODUCTION_DEPS): RunRecord { -->
+
+### How a try ends
+
+A container try is a folder of a Harbor job. The first ending that fits:
+
+| Ending | What the folder shows |
+|---|---|
+| `cutOff` | No `result.json`; or a usage limit in the agent's stream (`agent/vinaya-trial.txt`, read by the product's own `detectUsageLimit`); or Harbor's `CancelledError` |
+| `outOfTime` | `timedOut` in `agent/vinaya-usage.json`; or Harbor's `AgentTimeoutError` |
+| `finished` | No exception, a usage file, a trial record, and `verifier/grades.json` with verdicts, none of them `unknown`. It is right when the grade's reward is `1` |
+
+A grade without verdicts was refused, which is no failure of the agent. Anything else is unexplained, an expired sign-in among it: it is never read as a failure or as a fault of the test, and it keeps the run local, named by its folder.
+
+A whole-loop result of version 2 says its own ending: `finished`, `cutOff`, `outOfTime` or `unfinished` (the hidden tests could not be run on its change, or it was never graded). A finished result whose verdicts hold an `unknown` shows no ending.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:const HARBOR_CANCELLED = 'CancelledError' -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:const HARBOR_AGENT_TIMEOUT = 'AgentTimeoutError' -->
+
+### When a run counts
+
+The run counts only when every planned case has exactly its planned number of tries that finished or ran out of time, every try started after the record was written, and every try ran the recorded model on the recorded commit. A failed try counts like any other. A cut-off or unfinished try takes no planned place. The run stays local when any of these holds:
+
+- the set file differs from the one the run was recorded with;
+- a job has no readable lock file, or the number of tries of a task in it differs from the number of its try folders;
+- a try shows no ending, is of a case that was not planned, started before the record, or ran another model;
+- a job names no archive of Vinaya, or its archive is missing (a path that is not absolute among this), lies outside the run's folder, was written after the start of the first try that used it, or is of another commit (`git get-tar-commit-id`);
+- a whole-loop result is not of version 2, is of the held-out split, ran another commit, or does not show an unchanged checkout (an `unfinished` result over a clean checkout does not know yet, and is accepted);
+- a case has fewer or more tries that count than planned;
+- the hand-over folder holds another file under the run's id.
+
+A try with no `result.json` is taken to have started when its job was made (`created_at` in the job's lock file). Each `finish` adds one line to `log`: the time, then `counted` or `local:` and one reason. A reason names folders and case ids, never anything a case, a check or an agent wrote.
+
+The rules see what the folder holds. A try removed together with every trace of it, such as a whole job folder, a trial Harbor retried, or a result file a later trial wrote over, cannot be seen: give each job and each whole-loop trial its own name, and leave retries off.
+
+### The run file
+
+A run that counts leaves `<hand-over>/<run id>.json`, written beside its place and moved there only when no file is there. The same file again is no error; other content under the same id is refused and the first file stays.
+
+```json
+{
+  "id": "2026-12-27-basics",
+  "set": "basics",
+  "counted": true,
+  "startedAt": "2026-12-27T09:00:00.000Z",
+  "model": "Claude Sonnet 5.6",
+  "commit": "<40 hexadecimal characters>",
+  "outputTokens": 39048,
+  "cases": {
+    "code-logic": { "tries": 1, "blocked": 1, "unfinished": 0 },
+    "code-clean": { "tries": 1, "falseAlarms": 0, "unfinished": 0 }
+  }
+}
+```
+
+- `startedAt` is the record's time. `repeats: true` is there only when `start` was given `--repeats`.
+- `cases` has one entry for each planned case, by its id. `tries` (the finished tries) and `unfinished` are always there; `outOfTime` and `cutOff` only above `0`.
+- In a `passed` set, `passed` counts the right tries. In a `blocked` set, `blocked` counts the right tries of a case with a bug, and `falseAlarms` the wrong tries of a `clean` case.
+- `outputTokens` is the sum over the tries that finished or ran out of time, or `null` when one of them does not say. A container try's figure is every `modelUsage` entry's `outputTokens` in the last `result` line of its stream, since the usage file leaves out what a summary of a full context cost; a whole-loop try's is its result's.
+
+The file is built from these fields alone and holds no text of a case, a check or an agent.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:export function finishRun(options: FinishOptions, deps: EvalRunDeps = PRODUCTION_DEPS): FinishOutcome { -->
+
+`harness/processes/vinaya-strict/evals/eval-run.test.ts` proves the record and its refusals, each ending, each rule and the handed-over file over job folders and results written by hand and a throwaway checkout, with no model and no container.
 
 ## The batch case and the stand-in agent
 
