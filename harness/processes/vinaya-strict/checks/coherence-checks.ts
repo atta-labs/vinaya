@@ -63,6 +63,28 @@ export function isGrandfathered(isoDate: string | null | undefined): boolean {
  */
 export const R1_GRANDFATHERED_ISSUES: ReadonlySet<number> = new Set([279, 280, 281, 282])
 
+// ---------- close-out grace ---------------------------------------------------
+
+/**
+ * How long after a merge A2 waits for the close-out comment before it fails.
+ * The comment is written after the merge, so for a short time it is missing
+ * although nothing is wrong. The same span bounds a merge time read as lying
+ * in the future by a computer whose clock is behind.
+ */
+export const CLOSE_OUT_GRACE_MS = 30 * 60 * 1000
+
+/**
+ * The instant from which the close-out comment of a merge is required, as an
+ * ISO string, while that merge is still fresh at `now`; `null` once it is not,
+ * and when the merge time is not known or lies further ahead than the grace.
+ */
+function closeOutAwaitedUntil(mergedAt: string | null | undefined, now: number): string | null {
+  const merged = mergedAt ? Date.parse(mergedAt) : Number.NaN
+  const age = now - merged
+  if (!(age < CLOSE_OUT_GRACE_MS && age >= -CLOSE_OUT_GRACE_MS)) return null
+  return new Date(merged + CLOSE_OUT_GRACE_MS).toISOString()
+}
+
 // ---------- types -------------------------------------------------------------
 
 /**
@@ -115,6 +137,16 @@ export type CheckResult = {
   status: 'pass' | 'fail' | 'info'
   failures: CheckFailure[]
   note?: string
+  /** A2 only: merges too fresh to owe their close-out comment yet. Never a failure. */
+  pendingCloseOuts?: PendingCloseOut[]
+}
+
+export type PendingCloseOut = {
+  issue: number
+  tranche: string
+  task: string
+  /** ISO instant from which A2 fails if the comment is still missing. */
+  requiredFrom: string
 }
 
 export type TaskEntry = {
@@ -237,9 +269,19 @@ export function checkA1(entries: TaskEntry[], principalAllowlist: string[]): Che
  *
  * `hasProvenanceByKey`: Map keyed by `provenanceKey(issue)` (the Issue number) → true
  * when the closing PR has a comment containing `### Vinaya provenance`.
+ *
+ * A missing comment is not a failure while the merge is younger than
+ * `CLOSE_OUT_GRACE_MS` at `now` (or reads as at most that far in the future):
+ * it is listed in `pendingCloseOuts` instead. From that age on, and when the
+ * merge time is not known, it fails.
  */
-export function checkA2(entries: TaskEntry[], hasProvenanceByKey: Map<string, boolean>): CheckResult {
+export function checkA2(
+  entries: TaskEntry[],
+  hasProvenanceByKey: Map<string, boolean>,
+  now: number = Date.now()
+): CheckResult {
   const failures: CheckFailure[] = []
+  const pendingCloseOuts: PendingCloseOut[] = []
   for (const e of entries) {
     if (!e.facts) continue
     if (e.task.issue === null) continue
@@ -250,13 +292,19 @@ export function checkA2(entries: TaskEntry[], hasProvenanceByKey: Map<string, bo
     // If key is absent from the map we were unable to fetch (forge error); skip.
     if (hasProvenance === undefined) continue
     if (!hasProvenance) {
+      const grandfathered = isGrandfathered(e.facts.mergedAt)
+      const requiredFrom = grandfathered ? null : closeOutAwaitedUntil(e.facts.mergedAt, now)
+      if (requiredFrom !== null) {
+        pendingCloseOuts.push({ issue: e.task.issue, tranche: e.trancheSlug, task: e.task.id, requiredFrom })
+        continue
+      }
       failures.push({
         code: 'archived-without-provenance',
         issue: e.task.issue,
         tranche: e.trancheSlug,
         task: e.task.id,
         reason: `Closing PR has no \`${PROVENANCE_HEADING.current}\` comment (Archivist close-out missing)`,
-        grandfathered: isGrandfathered(e.facts.mergedAt)
+        grandfathered
       })
     }
   }
@@ -266,7 +314,8 @@ export function checkA2(entries: TaskEntry[], hasProvenanceByKey: Map<string, bo
     check: 'A2',
     status,
     failures,
-    note: status === 'info' ? `${failures.length} grandfathered (pre-${COHERENCE_ENFORCED_FROM})` : undefined
+    note: status === 'info' ? `${failures.length} grandfathered (pre-${COHERENCE_ENFORCED_FROM})` : undefined,
+    ...(pendingCloseOuts.length > 0 ? { pendingCloseOuts } : {})
   }
 }
 
