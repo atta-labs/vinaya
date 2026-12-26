@@ -993,7 +993,7 @@ export function resolveCollisionThreshold(config: VinayaSectionConfig | null): n
   return config?.planning?.collisionThreshold ?? DEFAULT_COLLISION_THRESHOLD
 }
 
-/** How many independent review rounds a plan may spend, across every revision of it, before the Principal decides. */
+/** How many independent plan review rounds in a row may bring no progress before review stops and the Principal decides. */
 export const DEFAULT_REVIEW_ROUND_LIMIT = 2
 
 /** Which agent reviews a plan: the one the Planner runs on, or the other one. */

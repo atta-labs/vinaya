@@ -19,10 +19,14 @@
  *   makes it stale. Neither resets the count.
  * - every finding the reviewer made, `open` until a later round's valid
  *   confirmation with evidence resolves it, or a `note`, which never blocks.
- * - the Principal's decisions at the round limit, each for one fingerprint.
+ * - the Principal's decisions after review stopped for lack of progress, each
+ *   for one fingerprint.
  * - the Principal's approvals, each for one exact fingerprint; publication
  *   needs the reviewer's approval to hold for the current draft and the
  *   Principal's approval of its current fingerprint.
+ *
+ * Review stops when the limit's number of rounds in a row brought no progress,
+ * never after a number of rounds in all (`reviewProgress`).
  *
  * A later round judges only what is left to judge: each finding still open, the
  * tasks whose text changed since the last round, and the tasks related to those
@@ -398,8 +402,12 @@ export type ReviewStatus = {
   /** The fingerprint of the stored draft the status is for. */
   fingerprint: string
   roundsSpent: number
-  /** The rounds allowed for this fingerprint: the limit, plus one for each allowance the Principal gave it. */
+  /**
+   * The number of all rounds at which review stops for this fingerprint if none of the next ones makes progress;
+   * never under the rounds spent.
+   */
   roundsAllowed: number
+  /** The rounds in a row without progress at which review stops. */
   roundLimit: number
   /** `true` only when the latest round approved this exact fingerprint, or a draft whose judged parts, `Conflicts-with` edges aside, this draft still has. */
   approved: boolean
@@ -420,11 +428,40 @@ export type ReviewStatus = {
   notes: StoredFinding[]
   resolvedFindings: StoredFinding[]
   stopped: boolean
-  /** Rounds spent reached the allowance without approval: only the Principal's decision lets review go on. */
+  /** Review stopped for lack of progress, the draft not approved: only the Principal's decision lets review go on. */
   limitReached: boolean
   /** The next round's scope: absent before the first round, which judges the whole draft. */
   nextScope: (PlanReviewScope & { changed: number[] }) | null
   decisions: ReviewDecision[]
+}
+
+/**
+ * The progress of the stored rounds since the last approving one, read from the
+ * findings as stored. A round's count is the blocking findings open after it; a
+ * count lower than every one before it is progress, and so is the first round
+ * of all and the first one after an approval. `lowestOpen` is `null` when the
+ * next round is such a first one.
+ */
+export function reviewProgress(state: ReviewState): { lowestOpen: number | null; roundsWithoutProgress: number } {
+  let lowestOpen: number | null = null
+  let roundsWithoutProgress = 0
+  for (const { round, verdict } of state.rounds) {
+    if (verdict === 'approved') {
+      lowestOpen = null
+      roundsWithoutProgress = 0
+      continue
+    }
+    const open = state.findings.filter(
+      (f) => f.state !== 'note' && f.round <= round && (f.resolvedInRound === null || f.resolvedInRound > round)
+    ).length
+    if (lowestOpen === null || open < lowestOpen) {
+      lowestOpen = open
+      roundsWithoutProgress = 0
+    } else {
+      roundsWithoutProgress++
+    }
+  }
+  return { lowestOpen, roundsWithoutProgress }
 }
 
 export function reviewStatus(
@@ -442,11 +479,16 @@ export function reviewStatus(
   const principalApproved = state.approvals.some((a) => a.fingerprint === fingerprint)
   const stopped = state.decisions.some((d) => d.fingerprint === fingerprint && d.choice === 'stop')
   const allows = state.decisions.filter((d) => d.fingerprint === fingerprint && d.choice === 'allow_one_more')
-  // One decision allows exactly one round after the rounds spent when it was given; the
-  // newest decision for this fingerprint sets the allowance, which never falls below the limit.
-  const newestAllow = allows[allows.length - 1]
-  const roundsAllowed = newestAllow === undefined ? roundLimit : Math.max(roundLimit, newestAllow.afterRounds + 1)
   const roundsSpent = state.rounds.length
+  const { lowestOpen, roundsWithoutProgress } = reviewProgress(state)
+  // Before the first round and right after an approval the next round counts as progress, so it is one more.
+  const allowedByProgress =
+    roundsSpent + Math.max(0, roundLimit - roundsWithoutProgress) + (lowestOpen === null ? 1 : 0)
+  // One decision allows exactly one round after the rounds spent when it was given; the
+  // newest decision for this fingerprint can only raise the allowance to that.
+  const newestAllow = allows[allows.length - 1]
+  const roundsAllowed =
+    newestAllow === undefined ? allowedByProgress : Math.max(allowedByProgress, newestAllow.afterRounds + 1)
   const held = heldApprovals(last, draft)
   return {
     tranche: draft.tranche,
@@ -632,12 +674,13 @@ export async function startPlanReview(deps: CoordinatorDeps, tranche: string): P
     )
   }
   if (status.roundsSpent >= status.roundsAllowed) {
+    const { lowestOpen, roundsWithoutProgress } = reviewProgress(state)
     return refuse(
       'limit',
       [
         {
           check: 'plan-review',
-          message: `${status.roundsSpent} review rounds are spent (allowed: ${status.roundsAllowed}); review has stopped`,
+          message: `review has stopped for lack of progress: rounds in a row without progress: ${roundsWithoutProgress} (limit: ${status.roundLimit}); lowest count of open blocking findings reached: ${lowestOpen}; rounds spent: ${status.roundsSpent}`,
           recovery:
             'Show the Principal the open findings from `plan_review_status`; only the Principal can allow one more round or stop the plan, recorded with `plan_review_decide`.'
         },
@@ -758,7 +801,7 @@ export type DecideOutcome =
 
 /**
  * Records that a decision was given and for which plan — not who gave it; no
- * caller is checked. Refused unless the round limit is reached for the
+ * caller is checked. Refused unless review stopped for lack of progress for the
  * fingerprint it names, and that fingerprint is the stored draft's.
  */
 export function decidePlanReview(
@@ -785,7 +828,7 @@ export function decidePlanReview(
   }
   if (!status.limitReached) {
     return refused(
-      `the round limit is not reached for this fingerprint (${status.roundsSpent} of ${status.roundsAllowed} rounds spent${status.approved ? ', and the plan is approved' : ''})`,
+      `the limit of rounds without progress is not reached for this fingerprint, so review has not stopped (rounds spent: ${status.roundsSpent}${status.approved ? ', and the plan is approved' : ''})`,
       status.approved ? 'No decision is needed.' : 'Start the next round with `plan_review_start`.'
     )
   }

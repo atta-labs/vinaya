@@ -429,6 +429,9 @@ The `findings` key of `vinaya.config.json` sets the thresholds `vinaya findings`
 The `council` key of `vinaya.config.json` sets how many runs `vinaya council investigate` reads; the loop itself never reads it either.
 <!-- VINAYA:CLAIM: harness/kernel/config/schema/config-schema.ts contains:council: councilSchema() -->
 
+The `planning.reviewRoundLimit` key of `vinaya.config.json` sets how many plan review rounds in a row may bring no progress before plan review stops; the loop itself never reads it.
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/config/vinaya-config-section.ts contains:export function resolveReviewRoundLimit -->
+
 `runtimeDir` is a **repo-local** `vinaya.config.json` setting; absent, it
 defaults to `~/.vinaya/runtime/<owner>-<repo>`. Four rules keep a configured
 value from becoming a way into this driver's own files:
