@@ -346,7 +346,8 @@ export async function createIssue(
 /**
  * The create path. `publishing` is set only by `publishApprovedTasks`: a hand
  * create of a tranche-labelled Issue is refused after the gates and the
- * validate-only return, so those still grade such a draft.
+ * validate-only return, so those still grade such a draft. `gateRefused` marks
+ * a refusal the Issue write gate gave, apart from a failed forge step.
  */
 async function writeIssue(
   input: {
@@ -357,7 +358,7 @@ async function writeIssue(
   io: PlannerIo,
   forge: PlannerForge,
   publishing: boolean
-): Promise<IssueWriteOutcome> {
+): Promise<IssueWriteOutcome & { gateRefused?: true }> {
   const { ghArgs } = input
   const located = locateBodyOutcome(ghArgs, RETRY_CREATE)
   if (!located.ok) return refusedWith(located.findings, [])
@@ -378,7 +379,7 @@ async function writeIssue(
         ? [body, title, labels, RETRY_CREATE, null, createSource]
         : [body, title, labels, RETRY_CREATE, null, createSource, input.draftTasks]
     )
-    if (!g.ok) return g
+    if (!g.ok) return { ...g, gateRefused: true }
     renderSkipped = g.renderSkipped
     warnings = g.warnings
   }
@@ -2026,6 +2027,84 @@ function postPlanReviewRecords(
 }
 
 /**
+ * Runs the create path on one task of a publication, with the text the preview
+ * shows and, for a tranche, the draft's tasks as siblings. `validateOnly` runs
+ * the gate alone, so judging a task and writing it take the same inputs.
+ */
+async function writeTaskIssue(
+  draft: PlanDraft,
+  issue: ReturnType<typeof publishedIssueOf>,
+  validateOnly: boolean,
+  io: PlannerIo,
+  forge: PlannerForge
+): ReturnType<typeof writeIssue> {
+  const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
+  try {
+    const bodyFile = join(dir, 'body.md')
+    writeFileSync(bodyFile, issue.body, 'utf8')
+    return await writeIssue(
+      {
+        ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
+        validateOnly,
+        // A single Issue has no sibling tasks to resolve an edge against.
+        ...(draft.singleIssue === true
+          ? {}
+          : { draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })) })
+      },
+      io,
+      forge,
+      true
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** The gate's findings on one task of a publication. */
+type RefusedTask = { task: number; findings: CheckError[] }
+
+/** Each finding of each refused task, named by its task, under its own check name and recovery text. */
+const namedFindings = (tranche: string, refused: readonly RefusedTask[]): CheckError[] =>
+  refused.flatMap(({ task, findings }) =>
+    findings.map((f) => ({ ...f, message: `task ${task} of "${tranche}": ${f.message}` }))
+  )
+
+/** The refusal of a publication that wrote no Issue: that nothing was written, then each refused task's findings. */
+function nothingWrittenFindings(tranche: string, refused: readonly RefusedTask[]): CheckError[] {
+  const tasks = refused.map((r) => r.task).join(', ')
+  return [
+    makeCheckError(
+      CHECK_PUBLISH,
+      `the Issue write gate refused task ${tasks} of "${tranche}", so nothing was written`,
+      'Fix what each finding names; a changed draft needs its review and approval again. Then call `plan_publish` again.'
+    ),
+    ...namedFindings(tranche, refused)
+  ]
+}
+
+/**
+ * Runs the Issue write gate on every task about to be written, before any of
+ * them is. `null` when the gate accepts them all; its warnings are then left to
+ * the write, which reports each once. One task alone is not judged here: the
+ * gate inside its write refuses it before anything is written.
+ */
+async function judgeTasks(
+  draft: PlanDraft,
+  tasks: ReadonlyArray<PlanDraft['tasks'][number]>,
+  forge: PlannerForge
+): Promise<{ findings: CheckError[]; warnings: CheckError[] } | null> {
+  if (tasks.length < 2) return null
+  const refused: RefusedTask[] = []
+  const warnings: CheckError[] = []
+  for (const task of tasks) {
+    const judged = await writeTaskIssue(draft, publishedIssueOf(draft, task), true, {}, forge)
+    warnings.push(...judged.warnings)
+    if (!judged.ok) refused.push({ task: task.number, findings: judged.findings })
+  }
+  return refused.length === 0 ? null : { findings: nothingWrittenFindings(draft.tranche, refused), warnings }
+}
+
+/**
  * Writes the approved tasks of a tranche's stored draft as Issues, in task
  * order: exactly the title, body and labels the preview shows, through the same
  * write gate `task_issue_create` runs, with the draft's tasks given to the brief
@@ -2038,11 +2117,13 @@ function postPlanReviewRecords(
  * an Issue number is reported, never written again. Before a write, the open
  * Issues carrying the tranche's label are searched for one whose title names
  * the task: an equal one is recorded as the task's Issue, a differing one stops
- * the publication. After each write the new Issue is read back and compared
+ * the publication. When two or more tasks are left to write, the write gate
+ * first runs on each of them, and one refusal writes nothing and names every
+ * refused task. After each write the new Issue is read back and compared
  * with the preview; once equal, its number is recorded on that task in the
- * stored draft. A refusal or a difference stops the publication at its task,
- * writes no later task and keeps the numbers already recorded, so the next
- * call completes it. Recording a number leaves the approval in force.
+ * stored draft. A refusal or a difference at a write stops the publication at
+ * its task, writes no later task and keeps the numbers already recorded, so the
+ * next call completes it. Recording a number leaves the approval in force.
  *
  * A draft marked as a single Issue is written as one Issue with its title as
  * written and no tranche label. Its title is no identity, so the time its
@@ -2182,6 +2263,17 @@ export async function publishApprovedTasks(
             )
           ])
         }
+        // Nothing is written yet: the list is read at the first task with no Issue number.
+        const listed = openIssues
+        const unwritten = draft.tasks
+          .filter((t) => t.issue === null && named.includes(t.number))
+          .filter((t) => !listed.some((i) => taskNumberOfTitle(i.title) === t.number))
+          .sort((a, b) => a.number - b.number)
+        const refused = await judgeTasks(draft, unwritten, forge)
+        if (refused !== null) {
+          warnings.push(...refused.warnings)
+          return stopAt(refused.findings)
+        }
       }
       found = openIssues.filter((i) => taskNumberOfTitle(i.title) === number)
     }
@@ -2212,29 +2304,16 @@ export async function publishApprovedTasks(
       continue
     }
 
-    const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
-    let written: IssueWriteOutcome
-    try {
-      const bodyFile = join(dir, 'body.md')
-      writeFileSync(bodyFile, issue.body, 'utf8')
-      written = await writeIssue(
-        {
-          ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
-          // A single Issue has no sibling tasks to resolve an edge against.
-          ...(draft.singleIssue === true
-            ? {}
-            : { draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })) })
-        },
-        io,
-        forge,
-        true
-      )
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    const written = await writeTaskIssue(draft, issue, false, io, forge)
     if (!written.ok) {
       warnings.push(...written.warnings)
-      return stopAt(written.findings)
+      if (!written.gateRefused) return stopAt(written.findings)
+      const refused = [{ task: number, findings: written.findings }]
+      return stopAt(
+        published.every((p) => p.alreadyPublished)
+          ? nothingWrittenFindings(draft.tranche, refused)
+          : namedFindings(draft.tranche, refused)
+      )
     }
     warnings.push(...written.warnings)
     const issueNumber = issueNumberOfLink(written.url)
