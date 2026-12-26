@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { readCheckoutFile } from '@harness/workflow/tools/task-contract/forge/forge-write.js'
+import { checkIssuePremises } from '@harness/workflow/tools/task-contract/issue-validation.js'
 import { draftFingerprint, parsePlanDraft, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { plannerAgentFromEnv } from '@harness/workflow/thinking/planner/tools/planner-operations.js'
@@ -231,6 +233,7 @@ function world(over: Partial<BuildDeps> = {}): World {
       if (answers.batchError !== null) throw new Error(answers.batchError)
       return { pid: 4242, logFile: '/logs/batch.log', started: true }
     },
+    loadBatch: async () => {},
     processIdentity: () => ({ pid: 1, startTime: 'now' }),
     isAlive: () => false,
     out: () => {},
@@ -831,5 +834,228 @@ describe('build without a stop', () => {
     expect(third.message).toContain(`vinaya batch status ${TRANCHE}`)
     expect(batches(w)).toBe(1)
     expect(w.writes).toEqual([1, 2])
+  })
+})
+
+/** Pushes one commit to the remote's `main` from a second clone, writing `files`. */
+function advanceRemote(files: Record<string, string>): string {
+  const other = join(root, 'other')
+  if (!existsSync(other)) git(root, 'clone', join(root, 'origin.git'), other)
+  for (const [path, text] of Object.entries(files)) writeFileSync(join(other, path), text)
+  git(other, 'add', '.')
+  git(other, 'commit', '-m', 'merged meanwhile')
+  git(other, 'push', 'origin', 'main')
+  return git(other, 'rev-parse', 'HEAD')
+}
+
+/** Runs `during` while the stand-in plan review runs. */
+function whileReviewing(w: World, during: () => void): void {
+  const planner = w.deps.planner
+  w.deps.planner = (cwd, agent) => {
+    const seat = planner(cwd, agent)
+    return {
+      ...seat,
+      call: async (tool, args) => {
+        const answer = await seat.call(tool, args)
+        if (tool === 'plan_review_start') during()
+        return answer
+      }
+    }
+  }
+}
+
+const autoApproveOn = () => ({ planning: { autoApprove: true } }) as never
+const headOf = () => git(work, 'rev-parse', 'HEAD')
+const NEW_FILE = { 'new.ts': 'export const two = 2\n' }
+
+describe('the default branch moved during the review', () => {
+  it('with the key on: moves to the new tip, writes each Issue once, starts one batch and names both commits', async () => {
+    const printed: string[] = []
+    const loadedAt: string[] = []
+    const w = world({
+      loadTrustAnchor: autoApproveOn,
+      out: (line) => printed.push(line),
+      loadBatch: async () => loadedAt.push(headOf())
+    })
+    const old = headOf()
+    let tip = ''
+    whileReviewing(w, () => {
+      tip = advanceRemote(NEW_FILE)
+    })
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('started')
+    expect(headOf()).toBe(tip)
+    expect(loadedAt).toEqual([old])
+    expect(w.writes).toEqual([1, 2])
+    expect(w.calls.filter((call) => call.startsWith('batch'))).toHaveLength(1)
+    expect(printed.filter((line) => line.includes(old) && line.includes(tip))).toHaveLength(1)
+    const draft = w.plan.draft as PlanDraft
+    expect(draft.revision).toBe(old)
+    const record = JSON.parse(readFileSync(join(root, 'runtime', 'build', `${TRANCHE}.json`), 'utf8'))
+    const unpublished = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, issue: null })) }
+    expect(record.fingerprint).toBe(draftFingerprint(unpublished))
+    expect(w.calls.filter((call) => call === 'plan_review_start')).toHaveLength(1)
+  })
+
+  it('with the key on: keeps the document’s own uncommitted text across the move', async () => {
+    const w = world({ loadTrustAnchor: autoApproveOn })
+    const text = `${DOCUMENT}- One more item.\n`
+    writeFileSync(join(work, FILE), text)
+    let tip = ''
+    whileReviewing(w, () => {
+      tip = advanceRemote(NEW_FILE)
+    })
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('started')
+    expect(headOf()).toBe(tip)
+    expect(readFileSync(join(work, FILE), 'utf8')).toBe(text)
+  })
+
+  const mine = (path: string) => () => writeFileSync(join(work, path), 'mine\n')
+  const unmovable: [string, () => void, Record<string, string>, string][] = [
+    ['a checkout on another branch', () => git(work, 'checkout', '-b', 'side'), NEW_FILE, 'on the branch `side`'],
+    ['a detached checkout', () => git(work, 'checkout', '--detach'), NEW_FILE, 'detached HEAD'],
+    ['an uncommitted change to a tracked file', mine('code.ts'), NEW_FILE, 'uncommitted changes to tracked files'],
+    [
+      'a commit of its own',
+      () => {
+        mine('code.ts')()
+        git(work, 'commit', '-am', 'own')
+      },
+      NEW_FILE,
+      'holds a commit that `main` does not'
+    ],
+    ['an untracked file in the way', mine('new.ts'), NEW_FILE, 'untracked working tree files would be overwritten'],
+    [
+      'an ignored file in the way',
+      () => {
+        writeFileSync(join(work, '.git', 'info', 'exclude'), 'new.ts\n')
+        mine('new.ts')()
+      },
+      NEW_FILE,
+      'git refused the fast-forward'
+    ],
+    [
+      'new commits that touch the document',
+      () => {},
+      { [FILE]: `${DOCUMENT}- Merged item.\n` },
+      `the new commits touch the document ${FILE}`
+    ]
+  ]
+  const contents = () =>
+    ['code.ts', 'new.ts', FILE].map((path) =>
+      existsSync(join(work, path)) ? readFileSync(join(work, path), 'utf8') : null
+    )
+
+  for (const [what, prepare, files, reason] of unmovable) {
+    it(`leaves ${what} as it was, publishes nothing and names the reason`, async () => {
+      const w = world({ loadTrustAnchor: autoApproveOn })
+      const state = () => JSON.stringify({ head: headOf(), files: contents() })
+      let before = ''
+      whileReviewing(w, () => {
+        advanceRemote(files)
+        prepare()
+        before = state()
+      })
+      const result = await first(w)
+      expect(result.kind).toBe('refused')
+      expect(result.message).toContain(reason)
+      expect(state()).toBe(before)
+      expect(w.writes).toEqual([])
+      expect(w.calls.some((call) => call === 'plan_publish' || call.startsWith('batch'))).toBe(false)
+    })
+  }
+
+  it('leaves the checkout unmoved for a login that is not on the Principal list', async () => {
+    const w = world({ loadTrustAnchor: autoApproveOn, readActor: () => 'someone' })
+    const old = headOf()
+    whileReviewing(w, () => advanceRemote(NEW_FILE))
+    const result = await first(w)
+    expect(result.message).toContain('Only a configured Principal')
+    expect(headOf()).toBe(old)
+    expect(w.writes).toEqual([])
+  })
+
+  for (const [how, approveKey] of [
+    ['with the key off', () => null],
+    ['with --approve and the key on', autoApproveOn]
+  ] as const) {
+    it(`refuses as today ${how}, and never moves the checkout`, async () => {
+      const w = world()
+      const old = headOf()
+      let tip = ''
+      whileReviewing(w, () => {
+        tip = advanceRemote(NEW_FILE)
+      })
+      const fingerprint = fingerprintOf((await first(w)).message)
+      const result = await runBuild({ approve: fingerprint }, { ...w.deps, loadTrustAnchor: approveKey })
+      expect(result).toEqual({
+        kind: 'refused',
+        message: `This checkout is at ${old}, and the remote default branch \`main\` is at ${tip}: the plan is read from the code here, so bring the checkout to that commit, then run the command again.`
+      })
+      expect(headOf()).toBe(old)
+      expect(w.writes).toEqual([])
+    })
+  }
+})
+
+describe('the plan held against the new tip', () => {
+  it('starts the tool server that publishes after the move, with the new tip in the working tree', async () => {
+    const w = world({ loadTrustAnchor: autoApproveOn })
+    const published: { head: string; file: boolean }[] = []
+    const planner = w.deps.planner
+    w.deps.planner = (cwd, agent) => {
+      const started = { head: headOf(), file: existsSync(join(work, 'new.ts')) }
+      const seat = planner(cwd, agent)
+      return {
+        ...seat,
+        call: (tool, args) => {
+          if (tool === 'plan_publish') published.push(started)
+          return seat.call(tool, args)
+        }
+      }
+    }
+    let tip = ''
+    whileReviewing(w, () => {
+      tip = advanceRemote(NEW_FILE)
+    })
+    expect((await first(w)).kind).toBe('started')
+    expect(published).toEqual([{ head: tip, file: true }])
+  })
+
+  it('names the premise the new commits took away, writes no Issue and starts no batch', async () => {
+    const w = world({ loadTrustAnchor: autoApproveOn })
+    const premise = '`code.ts` contains `export const one = 1`'
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = async (...args) => {
+      const handle = await dispatch(...args)
+      const draft = w.plan.draft as PlanDraft
+      w.plan.draft = {
+        ...draft,
+        tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\n\n## Premises\n\n- ${premise}\n` }))
+      }
+      return handle
+    }
+    const planner = w.deps.planner
+    w.deps.planner = (cwd, agent) => {
+      const seat = planner(cwd, agent)
+      return {
+        ...seat,
+        call: async (tool, args) => {
+          if (tool !== 'plan_publish') return seat.call(tool, args)
+          const findings = (w.plan.draft as PlanDraft).tasks.flatMap(
+            (t) => checkIssuePremises(t.body, (path) => readCheckoutFile(path, work)).errors
+          )
+          return findings.length > 0 ? { ok: false, message: findings[0] as string, findings } : seat.call(tool, args)
+        }
+      }
+    }
+    whileReviewing(w, () => advanceRemote({ 'code.ts': 'export const three = 3\n' }))
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('export const one = 1')
+    expect(result.message).toContain('issue-validation Premises')
+    expect(w.writes).toEqual([])
+    expect(w.calls.some((call) => call.startsWith('batch'))).toBe(false)
   })
 })
