@@ -255,6 +255,9 @@ and publish again, or end the turn with a request to widen the Surface that
 names it. A file only the default branch moved, one a merge left open brings in
 as the merged commit has it, and a declared generated output are not refused;
 an ignored file in the hook folder is no change git reports, so it is not seen.
+An index mark that hides a tracked file is dropped before the changes are read,
+and the declared outputs are read from the default branch as the remote reports
+it.
 A call that only settles a push already sent is not refused here. A hand edit
 of a generated output under the hook folder is put back before the commit, from
 the default branch or from a generated commit the controller itself recorded; a

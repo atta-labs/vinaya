@@ -19,7 +19,7 @@ import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { firstErrorLine, openMergeFilesInConflict } from '../actions/live-developer-context.js'
 import { agentOwnConfigSubpaths } from '@harness/kernel/adapters/agents/own-config-paths.js'
-import { lstatSync, readFileSync, readlinkSync } from 'node:fs'
+import { lstatSync, readFileSync, readlinkSync, renameSync } from 'node:fs'
 
 export function defaultGitIsAncestor(ancestor: string, descendant: string): boolean {
   try {
@@ -408,6 +408,9 @@ export function withBranchProgramsOff<T>(run: () => T): T {
     ['core.fsmonitor', 'false']
   ] as const
   const added: string[] = []
+  // A replacement ref of the branch's making would answer for a commit read under the default branch's own hash.
+  const replace = process.env.GIT_NO_REPLACE_OBJECTS
+  process.env.GIT_NO_REPLACE_OBJECTS = '1'
   for (const [offset, [key, value]] of settings.entries()) {
     process.env[`GIT_CONFIG_KEY_${first + offset}`] = key
     process.env[`GIT_CONFIG_VALUE_${first + offset}`] = value
@@ -418,9 +421,50 @@ export function withBranchProgramsOff<T>(run: () => T): T {
     return run()
   } finally {
     for (const name of added) delete process.env[name]
+    if (replace === undefined) delete process.env.GIT_NO_REPLACE_OBJECTS
+    else process.env.GIT_NO_REPLACE_OBJECTS = replace
     if (count === undefined) delete process.env.GIT_CONFIG_COUNT
     else process.env.GIT_CONFIG_COUNT = count
   }
+}
+
+/**
+ * Writes the worktree's index again from the entries it lists, so nothing it remembers about the files is believed.
+ * A mark that tells git to skip a file, or file times written to match an edit, would otherwise hide that edit from
+ * every listing and leave it out of the commit. Entries keep their content and merge stages. A file a sparse checkout
+ * left out stays marked. Does nothing where there is no index; throws when one is there and cannot be rewritten.
+ */
+export function rebuildWorktreeIndex(worktreePath: string): void {
+  const named = gitOk(worktreePath, ['rev-parse', '--git-path', 'index'])
+  if (named === null) return
+  const index = resolve(worktreePath, named)
+  if (!existsSync(index)) return
+  const git = (args: string[], options: { input?: string; index?: string } = {}): string =>
+    execFileSync('git', ['-C', worktreePath, ...args], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      ...(options.input === undefined ? {} : { input: options.input }),
+      ...(options.index ? { env: { ...process.env, GIT_INDEX_FILE: options.index } } : {})
+    })
+  const entries = git(['ls-files', '-s', '-z'])
+  if (entries === '') return
+  const sparse = gitOk(worktreePath, ['config', '--bool', 'core.sparseCheckout']) === 'true'
+  const leftOut = sparse
+    ? git(['ls-files', '-t', '-z'])
+        .split('\0')
+        .filter((entry) => entry.startsWith('S '))
+        .map((entry) => entry.slice(2))
+        .filter((path) => !existsSync(join(worktreePath, path)))
+    : []
+  const rebuilt = `${index}.vinaya-rebuild`
+  rmSync(rebuilt, { force: true })
+  git(['update-index', '-z', '--index-info'], { input: entries, index: rebuilt })
+  if (leftOut.length > 0)
+    git(['update-index', '--skip-worktree', '-z', '--stdin'], { input: `${leftOut.join('\0')}\0`, index: rebuilt })
+  git(['update-index', '-q', '--unmerged', '--refresh'], { index: rebuilt })
+  renameSync(rebuilt, index)
+  clearGitReadMemo('index rebuild')
 }
 
 /**

@@ -57,6 +57,7 @@ import {
   attributeDriverToolCalls,
   commitAndPushPrompt,
   createGeneratedOutputControl,
+  remoteDefaultRefs,
   createLiveDeveloperContext,
   type GeneratedOutputControl,
   createLivePublicationState,
@@ -2071,6 +2072,43 @@ describe('a protected change is refused before anything of the branch runs', () 
         }
       })
     }
+
+    for (const mark of ['--assume-unchanged', '--skip-worktree']) {
+      test(`${agent}: an edit hidden by ${mark}, of a hook and of the configuration, is refused`, async () => {
+        const repo = taskRepo({})
+        try {
+          repo.git('update-index', mark, HOOK, 'vinaya.config.json')
+          repo.write(HOOK, 'edited\n')
+          repo.write('vinaya.config.json', '{ "edited": true }\n')
+          await expectRefused(session(repo, agent), [HOOK, 'vinaya.config.json'])
+        } finally {
+          repo.cleanup()
+        }
+      })
+    }
+
+    test(`${agent}: a moved local origin/main declares no output and supplies no put-back base`, async () => {
+      const repo = taskRepo({})
+      try {
+        repo.write('vinaya.config.json', JSON.stringify({ generatedOutputs: { 'managed-files': [HOOK] } }))
+        repo.write(HOOK, 'edited\n')
+        repo.commit('Feat(engine): declare the hook and edit it')
+        repo.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        const control = createGeneratedOutputControl({
+          worktree: repo.root,
+          runtimeRoot,
+          task: 8,
+          trustedRefs: () =>
+            remoteDefaultRefs(repo.root, repo.root, {
+              readDefaultBranchTip: () => repo.git('rev-parse', 'main').trim()
+            })
+        })
+        expect([...(control.outputPaths?.() ?? [])]).toEqual([])
+        await expectRefused(session(repo, agent, { generatedOutputs: control }), [HOOK, 'vinaya.config.json'])
+      } finally {
+        repo.cleanup()
+      }
+    })
   }
 
   /** A commit on top of `main` that changes the hook again, made without touching the worktree of the open merge. */

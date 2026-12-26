@@ -361,6 +361,7 @@ import {
   createLivePublicationState,
   createLiveDeveloperContext,
   createGeneratedOutputControl,
+  remoteDefaultRefs,
   type GeneratedOutputControl,
   type EnginePublication,
   type NonScopeContinuation,
@@ -3805,7 +3806,13 @@ export function engineLiveDevToolsContext(input: {
           worktree: input.worktreePath,
           runtimeRoot: input.runtimeDir,
           task: input.task,
-          trustedRefs: () => ['origin/main']
+          trustedRefs: () =>
+            remoteDefaultRefs(
+              input.worktreePath,
+              input.enginePublication?.remoteUrl ??
+                (input.repo ? `https://github.com/${input.repo.owner}/${input.repo.repo}.git` : null),
+              deps
+            )
         })
       : undefined)
   const helpers = { ownChangesRangeBase, defaultGitWorktreeUntrackedPaths, worktreeCheckEnv }

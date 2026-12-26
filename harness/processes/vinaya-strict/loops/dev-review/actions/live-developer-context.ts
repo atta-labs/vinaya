@@ -43,6 +43,7 @@ import {
   gitOk,
   uncommittedPaths,
   withBranchProgramsOff,
+  rebuildWorktreeIndex,
   worktreePathsAsAt
 } from '../driver/git-defaults.js'
 import { isHookFolderPath } from '@harness/workflow/tools/task-contract/protected-paths'
@@ -205,6 +206,20 @@ export function driverLogListener(loopLogPath: string): GeneratedOutputListener 
       // The log is a view: a write that fails changes no commit, exemption, refusal or push.
     }
   }
+}
+
+/**
+ * The default branch's tip as the remote at `remoteUrl` reports it, present in the worktree: what the declared
+ * generated outputs and the put-back's base are read from. A local ref such as `origin/main` is the Developer's to
+ * move. Empty when the tip cannot be read, so nothing is exempted.
+ */
+export function remoteDefaultRefs(
+  worktree: string,
+  remoteUrl: string | null,
+  d: { readDefaultBranchTip: (remoteUrl: string | null) => string | null }
+): string[] {
+  const tip = d.readDefaultBranchTip(remoteUrl)
+  return tip !== null && ensureDefaultTipObject(worktree, tip, remoteUrl) ? [tip] : []
 }
 
 /** The control for one task's worktree: trusted config from the default branch, evidence under the runtime root. */
@@ -411,6 +426,10 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   // to an older default-branch state, which the merged commit cannot show.
   const defaultRemoteUrl =
     params.enginePublication?.remoteUrl ?? (repo ? `https://github.com/${repo.owner}/${repo.repo}.git` : null)
+  // A conflict retry is measured from the default branch: its tip as the remote reports it, never the local ref the
+  // Developer can move. Only a repository with no remote address has nothing but that ref.
+  const conflictBase = (): string | null =>
+    defaultRemoteUrl === null ? 'origin/main' : (remoteDefaultRefs(worktree, defaultRemoteUrl, d)[0] ?? null)
   const publicationRange = (remoteHead: string | null): { base: string | null; extraPaths: string[] } => {
     const pushedBase =
       state.publicationFastForwardBase ??
@@ -418,7 +437,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     const merged = d.readMergedDefaultCommit(worktree, pushedBase, defaultRemoteUrl)
     if (merged) return { base: merged.commit, extraPaths: merged.regressedPaths }
     return {
-      base: state.pendingConflictFiles !== null ? 'origin/main' : pushedBase,
+      base: state.pendingConflictFiles !== null ? conflictBase() : pushedBase,
       extraPaths: []
     }
   }
@@ -666,7 +685,11 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   }
   // Asked before a call builds, commits or runs a check: a protected change of this worktree that the task's Surface
   // does not name is refused while nothing of the branch has run. The refusal at the push stays behind it.
-  const protectedChangeRefusal = (rangeHead: string | null) => withBranchProgramsOff(() => judgeProtected(rangeHead))
+  const protectedChangeRefusal = (rangeHead: string | null) =>
+    withBranchProgramsOff(() => {
+      rebuildWorktreeIndex(worktree)
+      return judgeProtected(rangeHead)
+    })
   const judgeProtected = (rangeHead: string | null) => {
     if (publicationRange(rangeHead).base === null)
       return {
@@ -861,7 +884,10 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       const remoteHeadBefore = safeRemoteHead()
       const engine = params.enginePublication
       const headBefore = d.readWorktreeHead(worktree)
-      const unpushed = withBranchProgramsOff(() => d.readUnpushedWorkDetail(worktree))
+      const unpushed = withBranchProgramsOff(() => {
+        rebuildWorktreeIndex(worktree)
+        return d.readUnpushedWorkDetail(worktree)
+      })
       let pending = engine && headBefore !== null ? pendingPushOperation(root, task, branch, headBefore) : null
       if (
         pending &&
@@ -1012,7 +1038,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         }
         const localHead: string = intendedHead ?? developerHead
         const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
-        let changedPaths = publicationChangedPaths(publicationRange(rangeHead))
+        let changedPaths = withBranchProgramsOff(() => publicationChangedPaths(publicationRange(rangeHead)))
         // Measured against the default branch's tip as the remote reports
         // it: a path equal to that tip is no task change, and a blocking
         // protected path only the default branch moved is drift the driver
