@@ -1,11 +1,12 @@
 /**
  * Records an eval run before its first try and, at the end, lets fixed rules
  * decide whether it counts. It starts no agent and spends nothing: a session
- * starts the tries with the Harbor and whole-loop programs.
+ * starts the tries with the Harbor, whole-loop, tool-selection and
+ * source-citation programs.
  *
  * `start` writes the run's record, one file named `run` in the run's folder.
- * `finish` reads every try under `harbor/` and `whole-loop/` there, gives each
- * the ending its own files show, and either leaves one file in the hand-over
+ * `finish` reads every try under `harbor/`, `whole-loop/`, `tools/` and
+ * `citation/` there, gives each the ending its own files show, and either leaves one file in the hand-over
  * folder or keeps the run local, with one reason in the folder's `log`. No
  * reason and no handed-over file holds text of a case, a check or an agent.
  */
@@ -29,6 +30,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { isAbsolute, join, resolve, sep } from 'node:path'
+import type { SavedTry, TriesFile, TriesSuite } from '../executing/evals/tool-selection-suite'
 import { detectUsageLimit } from '../loops/dev-review/dispatch/dispatch'
 import { AGENT_RECORD_FILE, AGENT_USAGE_FILE } from './harbor-grade'
 import { STREAM_FILE } from './harbor-trial'
@@ -42,6 +44,8 @@ export const LOG_FILE = 'log'
 export const HARBOR_FOLDER = 'harbor'
 /** Where whole-loop results lie, in the run's folder. */
 export const WHOLE_LOOP_FOLDER = 'whole-loop'
+/** Where the tries files of the tool-selection and source-citation programs lie, in the run's folder. */
+export const TRIES_FOLDERS = ['tools', 'citation'] as const satisfies readonly TriesSuite[]
 
 /** Harbor's exception for a job that was cancelled. */
 const HARBOR_CANCELLED = 'CancelledError'
@@ -278,7 +282,7 @@ const exceptionOf = (result: Json | undefined): string | null => {
 }
 
 /** The output tokens of every model in the last `result` line of the agent's stream; `null` when it does not say. */
-function streamOutputTokens(stream: string): number | null {
+export function streamOutputTokens(stream: string): number | null {
   let usage: Json | null = null
   for (const line of stream.split('\n')) {
     if (!line.includes('"result"')) continue
@@ -442,6 +446,39 @@ function wholeLoopTry(planned: Planned, folder: string, file: string): Try {
   }
 }
 
+/** The tries of one file of the tool-selection or the source-citation program. */
+function savedTries(planned: Planned, folder: string, suite: TriesSuite, file: string): Try[] {
+  const name = `${suite}/${file}`
+  const path = join(folder, suite, file)
+  const read = statSync(path).isFile() ? readObject(path) : null
+  if (!read) return local(`the tries file ${name} cannot be read`)
+  if (read.schemaVersion !== (1 satisfies TriesFile['schemaVersion']) || read.suite !== suite)
+    return local(`the tries file ${name} is not of version 1 of the ${suite} program`)
+  if (read.split !== 'development') return local(`the tries file ${name} is not of the development split`)
+  const checkout = object(read.checkout)
+  if (checkout?.changed !== false) return local(`the tries file ${name} does not show an unchanged checkout`)
+  if (checkout.commit !== planned.record.commit) return local(`the tries file ${name} ran another commit`)
+  if (!Array.isArray(read.tries)) return local(`the tries file ${name} cannot be read`)
+  return read.tries.map((entry, index) => {
+    const tryName = `${name} number ${index + 1}`
+    const saved = (object(entry) ?? {}) as Partial<SavedTry>
+    const caseId = checkTry(planned, tryName, {
+      caseId: saved.caseId,
+      model: read.model,
+      start: Date.parse(String(saved.startedAt))
+    })
+    const { ending, right, outputTokens } = saved
+    if ((ending !== 'finished' && ending !== 'cutOff' && ending !== 'outOfTime') || typeof right !== 'boolean')
+      return local(`the try ${tryName} shows no ending`)
+    return {
+      caseId,
+      ending,
+      right: ending === 'finished' && right,
+      outputTokens: Number.isSafeInteger(outputTokens) ? (outputTokens as number) : null
+    }
+  })
+}
+
 /** Every try of the run's folder, checked against the record. */
 function readTries(planned: Planned, folder: string, now: number): Try[] {
   const jobs = entries(join(folder, HARBOR_FOLDER), 'folders').map((job) => jobTries(planned, folder, job, now))
@@ -451,7 +488,13 @@ function readTries(planned: Planned, folder: string, now: number): Try[] {
     jobs.flatMap((job) => job.used)
   )
   const wholeLoop = entries(join(folder, WHOLE_LOOP_FOLDER), 'all').map((file) => wholeLoopTry(planned, folder, file))
-  return [...jobs.flatMap((job) => job.tries), ...wholeLoop]
+  // A `.tmp` file is what a killed program left beside its tries file, which holds the same tries but the last.
+  const saved = TRIES_FOLDERS.flatMap((suite) =>
+    entries(join(folder, suite), 'all')
+      .filter((file) => !file.endsWith('.tmp'))
+      .flatMap((file) => savedTries(planned, folder, suite, file))
+  )
+  return [...jobs.flatMap((job) => job.tries), ...wholeLoop, ...saved]
 }
 
 // ── finish ──────────────────────────────────────────────────────────────────

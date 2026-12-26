@@ -46,7 +46,22 @@ import {
 import { generatedRoleConfig, withStandaloneToolNames } from '../../evals/engine-role-step'
 import { type GeneratedAgentConfig, RESUME_SESSION_PLACEHOLDER } from '@harness/kernel/isolation/policy'
 import { programFile } from '../../tools/programs'
-import { createWorld, usageOf, type ToolSelectionCase, type Usage, type World } from './tool-selection-suite'
+import {
+  type AgentExit,
+  agentStop,
+  createWorld,
+  errorKind,
+  openTries,
+  SUITE_DEPS,
+  type SuiteDeps,
+  type ToolSelectionCase,
+  type TriesRecorder,
+  triesPath,
+  type TryStop,
+  type Usage,
+  usageOf,
+  type World
+} from './tool-selection-suite'
 import { stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { vinayaToolGrantPolicy } from '../../integration/policies/vinaya-policies'
 
@@ -493,6 +508,18 @@ export interface AnswerTurnOptions {
   claudeEnv?: NodeJS.ProcessEnv
   /** The capabilities the case grants, which narrow the developer role's own. */
   grantedCapabilities: readonly string[]
+  /** Told how each turn's program ended, unless its time limit stopped it. */
+  onExit?: (exit: AgentExit) => void
+}
+
+/** A turn its time limit stopped, with what the program had written by then. */
+export class AnswerTurnTimedOut extends Error {
+  constructor(
+    message: string,
+    readonly exit: AgentExit
+  ) {
+    super(message)
+  }
 }
 
 /**
@@ -560,7 +587,7 @@ async function runProcess(
   env: NodeJS.ProcessEnv,
   timeoutSec: number,
   input: string
-): Promise<string> {
+): Promise<AgentExit> {
   const proc = Bun.spawn([...argv], { cwd, env, stdin: new Blob([input]), stdout: 'pipe', stderr: 'pipe' })
   let timedOut = false
   const timer = setTimeout(() => {
@@ -568,13 +595,14 @@ async function runProcess(
     proc.kill('SIGKILL')
   }, timeoutSec * 1000)
   const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
-  await proc.exited
+  const code = await proc.exited
   clearTimeout(timer)
   if (timedOut)
-    throw new Error(
-      `${argv[0]} subprocess killed by SIGKILL after exceeding its ${timeoutSec * 1000}ms budget\n--- stdout ---\n${stdout}\n--- stderr ---\n${stderr}`
+    throw new AnswerTurnTimedOut(
+      `${argv[0]} subprocess killed by SIGKILL after exceeding its ${timeoutSec * 1000}ms budget\n--- stdout ---\n${stdout}\n--- stderr ---\n${stderr}`,
+      { stdout, code }
     )
-  return stdout
+  return { stdout, code }
 }
 
 /**
@@ -606,7 +634,9 @@ export function readOnlyDeveloperTurn(
       adapter === 'claude-code'
         ? { ...(options.claudeEnv ?? stripVinayaEnv()), ...CLAUDE_DEV_TOOLS_ENV }
         : stripVinayaEnv()
-    return standaloneStream(await runProcess(argv, workspace, { ...parent, ...config.env }, options.timeoutSec, prompt))
+    const exit = await runProcess(argv, workspace, { ...parent, ...config.env }, options.timeoutSec, prompt)
+    options.onExit?.(exit)
+    return standaloneStream(exit.stdout)
   }
 }
 
@@ -615,7 +645,7 @@ export async function liveTrial(
   testCase: SourceCitationCase,
   adapter: Adapter,
   trial: number,
-  options: { claudeModel?: string; codexModel?: string; timeoutSec: number }
+  options: { claudeModel?: string; codexModel?: string; timeoutSec: number; onExit?: (exit: AgentExit) => void }
 ): Promise<TrialObservation> {
   const initial = evidenceFor(testCase)
   const original = (source: SourceSpec) => source.content
@@ -713,14 +743,51 @@ function required(args: readonly string[], name: string): string {
   return value
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+/**
+ * One live trial saved in the tries file as it ends. A try that throws is saved
+ * too and gives no observation, so the run goes on.
+ */
+async function savedTrial(
+  testCase: SourceCitationCase,
+  adapter: Adapter,
+  trial: number,
+  options: Parameters<typeof liveTrial>[3],
+  tries: TriesRecorder,
+  deps: SuiteDeps
+): Promise<TrialObservation | null> {
+  const startedAt = deps.now()
+  const turns: AgentExit[] = []
+  const save = (stop: TryStop | null, right: boolean) =>
+    tries.save(
+      { caseId: testCase.id, attempt: trial + 1, startedAt, stdouts: turns.map((turn) => turn.stdout) },
+      stop,
+      right
+    )
+  let row: TrialObservation
+  try {
+    row = await liveTrial(testCase, adapter, trial, { ...options, onExit: (exit) => turns.push(exit) })
+  } catch (error) {
+    const timedOut = error instanceof AnswerTurnTimedOut
+    if (timedOut) turns.push(error.exit)
+    save(agentStop(adapter, turns, timedOut, deps.now()) ?? { error: errorKind(error) }, false)
+    return null
+  }
+  save(agentStop(adapter, turns, false, deps.now()), trialPasses(testCase, row))
+  return row
+}
+
+export async function main(argv: readonly string[], deps: SuiteDeps = SUITE_DEPS): Promise<number> {
   if (argv[0] !== 'run')
     throw new Error(
-      'usage: source-citation-suite.ts run --split <development|held-out> --adapter <claude-code|codex|both> --trials <n>'
+      'usage: source-citation-suite.ts run --split <development|held-out> --adapter <claude-code|codex|both> --trials <n> [--tries-out <file>]'
     )
-  const file = loadCaseFile()
+  const file = loadCaseFile(deps.read)
   const split = required(argv, 'split')
   if (split !== 'development' && split !== 'held-out') throw new Error('--split must be development or held-out')
+  if (split === 'held-out' && argv.includes('--tries-out')) {
+    process.stderr.write('--tries-out takes the development split only\n')
+    return 2
+  }
   const cases = split === 'development' ? file.cases : loadHeldOutCases(file, flag(argv, 'approve-held-out'))
   const adapterFlag = required(argv, 'adapter')
   const adapters = adapterFlag === 'both' ? ADAPTERS : [adapterFlag as Adapter]
@@ -733,11 +800,30 @@ export async function main(argv: readonly string[]): Promise<number> {
     codexModel: flag(argv, 'codex-model'),
     timeoutSec: Number(flag(argv, 'timeout-sec') ?? '600')
   }
+  let path: string | undefined
+  let tries: TriesRecorder | undefined
+  try {
+    path = triesPath(argv)
+    if (path !== undefined) tries = openTries(path, { suite: 'citation', split, adapters, ...options }, deps)
+  } catch (error) {
+    process.stderr.write(`${(error as Error).message}\n`)
+    return 2
+  }
   const observations: TrialObservation[] = []
   for (const adapter of adapters) {
     for (const testCase of cases) {
-      for (let trial = 0; trial < trials; trial++) observations.push(await liveTrial(testCase, adapter, trial, options))
+      for (let trial = 0; trial < trials; trial++) {
+        if (tries === undefined) observations.push(await liveTrial(testCase, adapter, trial, options))
+        else {
+          const row = await savedTrial(testCase, adapter, trial, options, tries, deps)
+          if (row !== null) observations.push(row)
+        }
+      }
     }
+  }
+  if (tries !== undefined && tries.unfinished > 0) {
+    process.stderr.write(`${tries.unfinished} tries did not finish, so no rate is read; see ${path}\n`)
+    return 2
   }
   const report = reportSourceCitation(split, cases, observations, trials)
   process.stdout.write(`${formatReport(report)}\n`)

@@ -446,6 +446,84 @@ describe('a run counts by fixed rules', () => {
     })
   }
 
+  const TOOLS_SET = {
+    id: 'tools-dev',
+    public: true,
+    scoring: 'passed',
+    cases: [
+      { id: 'pick-one', kind: 'task' },
+      { id: 'pick-two', kind: 'task' }
+    ]
+  }
+  const savedTry = (w: World, caseId: string, over: object = {}) => ({
+    caseId,
+    attempt: 1,
+    startedAt: later(w),
+    ending: 'finished',
+    right: true,
+    outputTokens: 7,
+    ...over
+  })
+  /** A run of a set whose tries one of the two live programs saved. */
+  function savedRun(
+    suite: 'tools' | 'citation',
+    tries: (w: World) => object[],
+    checkout: (w: World) => object = (w) => ({ commit: w.commit, changed: false })
+  ): World {
+    const w = world(TOOLS_SET)
+    start(w)
+    write(join(w.folder, suite, 'run.json'), {
+      schemaVersion: 1,
+      suite,
+      split: 'development',
+      model: MODEL,
+      checkout: checkout(w),
+      tries: tries(w)
+    })
+    return w
+  }
+  const both = (w: World) => [savedTry(w, 'pick-one'), savedTry(w, 'pick-two', { right: false })]
+
+  for (const suite of ['tools', 'citation'] as const) {
+    it(`counts a ${suite} run and hands over its file`, () => {
+      const w = savedRun(suite, (w) => [
+        ...both(w),
+        savedTry(w, 'pick-one', { ending: 'cutOff', right: false, outputTokens: null })
+      ])
+      // What a killed program left beside its file is not read.
+      write(join(w.folder, suite, 'run.json.1.tmp'), 'half a file')
+      expect(finish(w)).toBe(0)
+      expect(handed(w)).toEqual({
+        id: 'run-1',
+        set: 'tools-dev',
+        counted: true,
+        startedAt: new Date(w.recordedAt).toISOString(),
+        model: 'Claude Sonnet 5.6',
+        commit: w.commit,
+        outputTokens: 14,
+        cases: {
+          'pick-one': { tries: 1, passed: 1, unfinished: 0, cutOff: 1 },
+          'pick-two': { tries: 1, passed: 0, unfinished: 0 }
+        }
+      })
+    })
+  }
+
+  it('keeps a saved try with no ending local', () => {
+    const w = savedRun('tools', (w) => [...both(w), savedTry(w, 'pick-one', { ending: undefined, error: 'EPERM' })])
+    expectLocal(w, 'the try tools/run.json number 3 shows no ending')
+  })
+
+  for (const [what, checkout, reason] of [
+    ['of another commit', { commit: '0'.repeat(40), changed: false }, 'ran another commit'],
+    ['whose checkout changed', { changed: true }, 'does not show an unchanged checkout']
+  ] as const) {
+    it(`keeps a tries file ${what} local`, () => {
+      const w = savedRun('citation', both, (w) => Object.assign({ commit: w.commit }, checkout))
+      expectLocal(w, `the tries file citation/run.json ${reason}`)
+    })
+  }
+
   it('keeps a changed set file local, and writes one log line for each finish', () => {
     const w = started()
     write(w.set, { ...BLOCKED_SET, order: 2 })
