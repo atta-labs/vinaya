@@ -903,6 +903,13 @@ describe('places that make git start a program', () => {
       for (const tool of ['Write', 'Edit', 'NotebookEdit']) expect(writes(tool, place), `${tool} ${place}`).toBe(false)
     expect(writes('Write', join(at.worktree, '.vinaya', 'hooks', 'pre-push'))).toBe(false)
     expect(writes('Write', join(at.worktree, '.Vinaya', 'HOOKS', 'pre-push'))).toBe(false)
+    // Spellings a file system may take for the same name: a long s, and the ligature of f and i.
+    const common = at.variables.GIT_COMMON_DIR as string
+    expect(writes('Write', join(at.worktree, '.vinaya', 'hook\u017F', 'pre-commit'))).toBe(false)
+    expect(writes('Write', join(common, 'con\uFB01g'))).toBe(false)
+    expect(writes('Edit', join(common, 'con\uFB01g.worktree'))).toBe(false)
+    expect(writes('Write', join(common, 'info', 'attribute\u017F'))).toBe(false)
+    expect(writes('Write', join(common, 'hook\u017F', 'x'))).toBe(false)
     // A link to a place that does not exist yet is judged where the write would land.
     symlinkSync(join(at.variables.GIT_COMMON_DIR as string, 'info', 'attributes'), join(at.worktree, 'link'))
     expect(writes('Write', join(at.worktree, 'link'))).toBe(false)

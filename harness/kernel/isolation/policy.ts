@@ -106,10 +106,10 @@ export function shellTokens(rule: string): string[] {
     .filter(Boolean)
 }
 
-// Appended to the hook only when the role has refused places. Letter case is ignored, since a file system may
-// ignore it too. A path is followed one part at a time, as the file system follows it: a link's relative target
-// starts from the folder the link is really in. A hard link is another name for the same file, so it is told by
-// the file's identity.
+// Appended to the hook only when the role has refused places. A file system may take two spellings for one name,
+// in letter case and beyond it (a long s for an s, a ligature for its letters), so names are fully folded and a
+// place that exists is also told by the file's identity, which a hard link shares. A path is followed one part
+// at a time, as the file system follows it: a link's relative target starts from the folder the link is really in.
 const REFUSED_PLACES_HOOK_SCRIPT = String.raw`
 const { lstatSync: placeStat, readlinkSync: placeLink, readdirSync: placeList } = await import('node:fs')
 const followedPlace = (path) => {
@@ -129,6 +129,17 @@ const followedPlace = (path) => {
   }
   return at
 }
+const foldName = (path) => path.normalize('NFKC').toUpperCase().toLowerCase()
+const placeIdentity = (path) => {
+  try { const found = placeStat(path); return found.dev + ':' + found.ino } catch { return null }
+}
+const isExistingPlace = (path) => {
+  const ids = new Set(policy.refusedPlaces.map((place) => placeIdentity(canonical(place))).filter(Boolean))
+  for (let at = path; ; at = dirname(at)) {
+    if (ids.has(placeIdentity(at))) return true
+    if (dirname(at) === at) return false
+  }
+}
 const fileIds = (path) => {
   let found
   try { found = placeStat(path) } catch { return [] }
@@ -145,15 +156,15 @@ if (['Write', 'Edit', 'NotebookEdit', 'apply_patch'].includes(tool)) {
   const written = tool === 'apply_patch'
     ? patchPaths(command)
     : [args.file_path, args.path, args.notebook_path].filter(Boolean).map(String)
-  const places = policy.refusedPlaces.map((place) => canonical(place).toLowerCase())
+  const places = policy.refusedPlaces.map((place) => foldName(canonical(place)))
   // Both readings of a '..' after a link: as the file system takes it, and as a tool that shortens the path first.
   const reached = written.flatMap((raw) =>
     [followedPlace(raw.startsWith(sep) ? raw : cwd + sep + raw), followedPlace(resolve(cwd, raw))])
   const named = reached.some((path) => {
-    const folded = path.toLowerCase()
+    const folded = foldName(path)
     return places.some((place) => folded === place || folded.startsWith(place + sep))
   })
-  if (named || reached.some(linkedToPlace)) deny('write is to a place that makes git start a program')
+  if (named || reached.some(isExistingPlace) || reached.some(linkedToPlace)) deny('write is to a place that makes git start a program')
 }
 `
 

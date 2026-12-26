@@ -103,7 +103,7 @@ No launch of Claude Code loads the branch's settings. Writing a file is not publ
 
 14. **A Claude Code Developer the Engine launches may not write the places that make git start a program.** The controller runs git in a task's worktree outside any sandbox and with its own environment, and git starts programs named in places inside that worktree and in the shared Git folder.
 
-**What Vinaya refuses.** The generated settings name each place in `sandbox.filesystem.denyWrite`, for the shell, and the generated write hook refuses the same places to the file tools, ignoring letter case, following each link from the folder it is really in to where the write would land, and refusing a hard link to a file in one of them:
+**What Vinaya refuses.** The generated settings name each place in `sandbox.filesystem.denyWrite`, for the shell, and the generated write hook refuses the same places to the file tools, matching names with full Unicode case folding and an existing place by the file's identity too, following each link from the folder it is really in to where the write would land, and refusing a hard link to a file in one of them:
 
 - the tracked hook folder, `.vinaya/hooks`, and `.husky` where the worktree has one;
 - in the shared Git folder, `config`, `config.worktree`, `hooks` and `info/attributes`;
