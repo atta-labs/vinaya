@@ -22,7 +22,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/gate-reading.ts",
-        "sha256": "8e92ede2a68bb878ddd5a9d901f6d802c9874affa337292e43145bb8093cdbf8"
+        "sha256": "3a9b641c30732bbe7575c0e5e203d0c162f76dbb456479cb35d3a26bac9d52b8"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts",
