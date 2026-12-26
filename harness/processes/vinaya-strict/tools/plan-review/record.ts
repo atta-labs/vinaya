@@ -206,7 +206,7 @@ export type RecordedRelated = {
 
 /** What a record states. */
 export type PlanReviewRecord = {
-  /** The plan fingerprint the review and the Principal approved. */
+  /** The plan fingerprint approved by the review and by the Principal or the configuration. */
   fingerprint: string
   /** The review question version the plan was reviewed under. */
   questionVersion: string

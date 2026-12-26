@@ -278,7 +278,7 @@ const REVIEW_STATUS_JSON_SCHEMA = {
     principalApproved: {
       type: 'boolean',
       description:
-        'True when the Principal approved this exact fingerprint; publication needs it and `approved` together.'
+        'True when the Principal approved this exact fingerprint; publication needs `approved` and either this or `configurationApproved`.'
     },
     configurationApproved: {
       type: 'boolean',
@@ -602,7 +602,10 @@ export const PLANNER_TOOL_INPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<str
     type: 'object',
     properties: {
       tranche: { ...str, description: 'The tranche slug of the stored draft.' },
-      fingerprint: { ...str, description: "The draft's current fingerprint, which the Principal approved." },
+      fingerprint: {
+        ...str,
+        description: "The draft's current fingerprint: the one the Principal approved, or with `by` the newest round's."
+      },
       by: {
         enum: ['configuration'],
         description:

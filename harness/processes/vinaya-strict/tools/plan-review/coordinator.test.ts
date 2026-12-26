@@ -1184,6 +1184,18 @@ describe('the approval the configuration gives', () => {
     expect(stored()).toEqual([])
   })
 
+  test('stops counting once a later round judged another text, although the draft is set back', async () => {
+    const { h, fingerprint } = await reviewed()
+    approve(h, fingerprint, 'configuration')
+    writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
+    // The later round judges the edited task and the one that depends on it.
+    h.answer({ tasks: [1, 2] })
+    expect((await h.start()).ok).toBe(true)
+    writePlanDraft(runtimeDir, makeDraft())
+    expect(statusOf(h)).toMatchObject({ approved: true, configurationApproved: false, configurationRound: null })
+    expect(approve(h, fingerprint, 'configuration').ok).toBe(false)
+  })
+
   test('is refused after a round that did not approve', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness()

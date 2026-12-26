@@ -43,6 +43,7 @@ import {
 } from '@harness/workflow/tools/task-contract/forge/forge-write'
 import {
   approveStoredPlanReview,
+  configurationGate,
   type ConfigurationGate,
   type ObjectivesDeps,
   type PlannerForge,
@@ -1897,7 +1898,12 @@ describe('publishApprovedTasks', () => {
       const before = process.cwd()
       try {
         process.chdir(checkout)
-        expect(approve(deps, gate({})).ok).toBe(false)
+        // The tools' own gate, with only the code host's answer and who asks replaced.
+        const real = configurationGate(() => Buffer.from('{}').toString('base64'))
+        const { readActor, principals, env } = gate()
+        const out = approve(deps, { ...real, readActor, principals, env })
+        expect(out.ok).toBe(false)
+        if (!out.ok) expect(out.findings[0]?.message).toContain('is not on in')
       } finally {
         process.chdir(before)
         rmSync(checkout, { recursive: true, force: true })

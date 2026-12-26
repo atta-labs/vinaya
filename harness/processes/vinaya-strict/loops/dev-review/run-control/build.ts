@@ -117,6 +117,11 @@ export function plannerVendorEnv(agent: Agent, env: NodeJS.ProcessEnv = process.
   return agent === 'codex' ? { ...env, CLAUDECODE: '', CODEX_CI: '1' } : { ...env, CLAUDECODE: '1' }
 }
 
+/** The command's own read of the default branch's configuration; `fetch` reads the file, the code host's by default. */
+export function liveTrustAnchor(fetch?: () => string): BuildDeps['loadTrustAnchor'] {
+  return () => loadTrustAnchorConfigStrict(fetch)
+}
+
 const LIVE: BuildDeps = {
   cwd: process.cwd(),
   env: process.env,
@@ -128,7 +133,7 @@ const LIVE: BuildDeps = {
   doctrineCommand: plannerDoctrineCommand,
   readActor: readForgeLogin,
   principals: () => resolveTrustedPrincipals(),
-  loadTrustAnchor: () => loadTrustAnchorConfigStrict(),
+  loadTrustAnchor: liveTrustAnchor(),
   trancheHasIssues: (tranche) =>
     ghApiGet<unknown[]>(
       `repos/{owner}/{repo}/issues?state=all&per_page=1&labels=${encodeURIComponent(trancheLabel(tranche))}`

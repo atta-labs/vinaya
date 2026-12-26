@@ -6,7 +6,14 @@ import { join } from 'node:path'
 import { draftFingerprint, parsePlanDraft, type PlanDraft } from '@harness/workflow/tools/plan-draft/draft.js'
 import { resolveRemoteDefaultBranch } from '@harness/workflow/tools/task-contract/brief-assembly.js'
 import { plannerAgentFromEnv } from '@harness/workflow/thinking/planner/tools/planner-operations.js'
-import { type BuildDeps, buildPlannerPrompt, buildTrancheName, plannerVendorEnv, runBuild } from './build.js'
+import {
+  type BuildDeps,
+  buildPlannerPrompt,
+  buildTrancheName,
+  liveTrustAnchor,
+  plannerVendorEnv,
+  runBuild
+} from './build.js'
 import { WITHHELD_PLANNER_TOOLS } from './planner-seat.js'
 
 const DOCUMENT = '# Export\n\n- A reader exports a list as a file.\n- The export runs at night.\n'
@@ -635,6 +642,20 @@ describe('build without a stop', () => {
     expect(result.message).toContain('could not be read')
     expect(result.message).toContain('the forge answered 500')
     expect(unread.calls).toEqual(plain.calls)
+  })
+
+  it('reads the key from the default branch’s file, never from the checkout’s own', async () => {
+    writeFileSync(join(work, 'vinaya.config.json'), '{"planning":{"autoApprove":true}}')
+    const w = world({ loadTrustAnchor: liveTrustAnchor(() => Buffer.from('{}').toString('base64')) })
+    const before = process.cwd()
+    try {
+      process.chdir(work)
+      expect((await first(w)).kind).toBe('stopped')
+    } finally {
+      process.chdir(before)
+    }
+    expect(approvals(w)).toEqual([])
+    expect(w.writes).toEqual([])
   })
 
   it('publishes nothing after a blocking finding of the review', async () => {

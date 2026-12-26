@@ -422,7 +422,7 @@ export type ReviewStatus = {
   vibeChecked: boolean
   /** The Principal approved this exact fingerprint. It counts for publication only together with `approved`. */
   principalApproved: boolean
-  /** The configuration approved this exact fingerprint; never counted as the Principal's. */
+  /** The configuration approved this exact fingerprint and the newest round judged it; never counted as the Principal's. */
   configurationApproved: boolean
   /** The review round the configuration's approval of this fingerprint rests on, or `null` when it gave none. */
   configurationRound: number | null
@@ -487,7 +487,11 @@ export function reviewStatus(
   const approved = applies && last?.verdict === 'approved'
   const principalApprovals = state.approvals.filter((a) => a.by === undefined)
   const principalApproved = principalApprovals.some((a) => a.fingerprint === fingerprint)
-  const configuration = state.approvals.find((a) => a.by === 'configuration' && a.fingerprint === fingerprint)
+  // The configuration's approval rests on the newest round: a later round that judged another text ends it.
+  const configuration =
+    last?.fingerprint === fingerprint && last.verdict === 'approved'
+      ? state.approvals.find((a) => a.by === 'configuration' && a.fingerprint === fingerprint)
+      : undefined
   const stopped = state.decisions.some((d) => d.fingerprint === fingerprint && d.choice === 'stop')
   const allows = state.decisions.filter((d) => d.fingerprint === fingerprint && d.choice === 'allow_one_more')
   const roundsSpent = state.rounds.length

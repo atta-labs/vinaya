@@ -2671,12 +2671,15 @@ export type ConfigurationGate = {
   env: NodeJS.ProcessEnv
 }
 
-const realConfigurationGate: ConfigurationGate = {
-  loadTrustAnchor: () => loadTrustAnchorConfigStrict(),
+/** The gate as the tools use it; `fetch` reads the default branch's configuration file, the code host's by default. */
+export const configurationGate = (fetch?: () => string): ConfigurationGate => ({
+  loadTrustAnchor: () => loadTrustAnchorConfigStrict(fetch),
   readActor: () => readForgeLogin(),
   principals: () => resolveTrustedPrincipals(),
   env: process.env
-}
+})
+
+const realConfigurationGate = configurationGate()
 
 /** Why the configuration's approval does not count here, or `null` when the key, the login and the session allow it. */
 function configurationHeldBack(gate: ConfigurationGate): string | null {
