@@ -100,7 +100,8 @@ export type BuildDeps = {
   /** Whether the code host holds any Issue, open or closed, of `tranche`; throws when it cannot be read. */
   trancheHasIssues: (tranche: string) => boolean
   /** Starts the tranche's batch in the background, as `vinaya batch run <tranche> --agent <agent> --background` does. */
-  startBatch: (tranche: string, agent: Agent) => Promise<BatchHandle>
+  /** `publishedIssues` are the Issues just published, which the batch start waits for. */
+  startBatch: (tranche: string, agent: Agent, publishedIssues?: number[]) => Promise<BatchHandle>
   /** Loads the code `startBatch` runs, so a run that moves its checkout never loads part of itself from the new commit. */
   loadBatch: () => Promise<unknown>
   /** This process's identity, recorded while its Planner runs. */
@@ -172,11 +173,11 @@ const LIVE: BuildDeps = {
       `repos/{owner}/{repo}/issues?state=all&per_page=1&labels=${encodeURIComponent(trancheLabel(tranche))}`
     ).length > 0,
   loadBatch: () => import('./batch-run.js'),
-  startBatch: async (tranche, agent) => {
+  startBatch: async (tranche, agent, publishedIssues) => {
     let handle: BatchHandle | undefined
     const { runBatch } = await import('./batch-run.js')
     await runBatch(
-      { tranche, agent, background: true },
+      { tranche, agent, background: true, publishedIssues },
       {
         onBackground: (started) => {
           handle = started
@@ -883,7 +884,9 @@ async function startPublished(deps: BuildDeps, record: BuildRecord, again: strin
   const published = `Published \`${tranche}\`: ${(record.issues ?? []).map((i) => `task ${i.task} as #${i.issue}`).join(', ')}.`
   let handle: BatchHandle
   try {
-    handle = await deps.startBatch(tranche, agent)
+    // Only until a batch is recorded: the code host's list may not hold a new Issue yet.
+    const justPublished = record.batch === undefined ? record.issues?.map((i) => i.issue) : undefined
+    handle = await deps.startBatch(tranche, agent, justPublished)
   } catch (error) {
     return refuse(
       `${published} Its batch did not start: ${error instanceof Error ? error.message : String(error)}\nWhen that is fixed, run \`${again}\` again: nothing is published twice.`

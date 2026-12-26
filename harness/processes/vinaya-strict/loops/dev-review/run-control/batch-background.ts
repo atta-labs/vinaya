@@ -17,6 +17,9 @@ import { launchSelfDetached } from './detached-launch'
 /** The environment key that tells a detached batch process which file its output goes to. Read once and removed. */
 export const BATCH_LOG_FILE_ENV = 'VINAYA_BATCH_LOG_FILE'
 
+/** The environment key that tells a detached batch process which Issues were just published. Read once and removed. */
+export const BATCH_PUBLISHED_ISSUES_ENV = 'VINAYA_BATCH_PUBLISHED_ISSUES'
+
 const processSchema = z.object({
   pid: z.number().int().positive(),
   startedAt: z.string().nullable(),
@@ -221,6 +224,13 @@ export function inheritedBatchLogFile(env: NodeJS.ProcessEnv = process.env): str
   }
 }
 
+/** The just-published Issues a detached batch process was started with, or undefined when it was given none. */
+export function inheritedPublishedIssues(env: NodeJS.ProcessEnv = process.env): number[] | undefined {
+  const value = env[BATCH_PUBLISHED_ISSUES_ENV]
+  delete env[BATCH_PUBLISHED_ISSUES_ENV]
+  return value ? value.split(',').map(Number) : undefined
+}
+
 /** Opens the log for appending: private mode, a symbolic link refused. */
 function openLogAppend(path: string, runtimeDir: string): number {
   ensureRunDir(dirname(path), runtimeDir, true)
@@ -264,13 +274,14 @@ const defaultBackgroundDeps: BackgroundStartDeps = {
 /**
  * Start the same command without the flag in a process with no parent in this terminal, its output appended to the
  * batch's private log. Returns once that process recorded itself, or the process of an earlier start that is live.
- * A start that ends first throws what it wrote.
+ * A start that ends first throws what it wrote. `publishedIssues` reaches the launched process through its environment.
  */
 export async function startBatchInBackground(
   runtimeDir: string,
   scope: BatchScope,
   argv: string[],
-  overrides: Partial<BackgroundStartDeps> = {}
+  overrides: Partial<BackgroundStartDeps> = {},
+  publishedIssues: readonly number[] = []
 ): Promise<BatchHandle> {
   const deps = { ...defaultBackgroundDeps, ...overrides }
   const capability = deps.checkHost()
@@ -288,12 +299,15 @@ export async function startBatchInBackground(
   }
   const previous = process.env[BATCH_LOG_FILE_ENV]
   process.env[BATCH_LOG_FILE_ENV] = logFile
+  if (publishedIssues.length > 0) process.env[BATCH_PUBLISHED_ISSUES_ENV] = publishedIssues.join(',')
+  else delete process.env[BATCH_PUBLISHED_ISSUES_ENV]
   let child: ChildProcess
   try {
     child = deps.launch(argv, ['ignore', fd, fd])
   } finally {
     if (previous === undefined) delete process.env[BATCH_LOG_FILE_ENV]
     else process.env[BATCH_LOG_FILE_ENV] = previous
+    delete process.env[BATCH_PUBLISHED_ISSUES_ENV]
     closeSync(fd)
   }
   let spawnError: Error | null = null
