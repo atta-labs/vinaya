@@ -698,10 +698,24 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             ? treeEntriesAt(worktree, tip, paths)
             : null
         if (recorded === null) throw new Error('the default branch could not be read')
-        // A name no git command can carry is one the loop cannot stage or look up, so it is refused as it stands.
-        const own = [...paths.filter((path) => !recorded.get(path)?.startsWith('160000 ')), ...found.unnameable]
-        if (own.length === 0) return null
-        const named = own.map((path) => `\`${path}\``).join(', ')
+        const own = paths.filter((path) => !recorded.get(path)?.startsWith('160000 '))
+        if (own.length === 0 && found.unnameable.length === 0) return null
+        const named = (folders: readonly string[]) => folders.map((path) => `\`${path}\``).join(', ')
+        const held: string[] = []
+        const ways: string[] = []
+        if (own.length > 0) {
+          held.push(`the worktree holds a repository of its own that the default branch does not record: ${named(own)}`)
+          ways.push(
+            'Remove each named folder, or its `.git` (folder or file), then make the same call again. For one already staged or committed whose files you keep, also run `git rm -r --cached <folder>`.'
+          )
+        }
+        // A name no git command can carry is one the loop cannot stage or look up, recorded or not.
+        if (found.unnameable.length > 0) {
+          held.push(
+            `the worktree holds a repository under a folder name that is not valid UTF-8, which no git command of the loop can name: ${named(found.unnameable)}`
+          )
+          ways.push('Give each such folder a UTF-8 name, or remove its `.git`, then make the same call again.')
+        }
         return {
           ok: false as const,
           error: devToolError(
@@ -709,8 +723,8 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
             'same_attempt',
             'not_started',
             'inner-repository',
-            `the worktree holds a repository of its own that the default branch does not record: ${named}; nothing was staged, committed, built or checked`,
-            'Remove each named folder, or its `.git` (folder or file), then make the same call again. For one already staged or committed whose files you keep, also run `git rm -r --cached <folder>`.'
+            `${held.join('; ')}; nothing was staged, committed, built or checked`,
+            ways.join(' ')
           )
         }
       } catch (err) {

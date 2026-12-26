@@ -124,6 +124,19 @@ function paramsFor(
 
 const PR_BODY = '## Report\n\nbody'
 
+/** Whether the temporary folder's file system creates a name that is not valid UTF-8. */
+function holdsNonUtf8Names(): boolean {
+  const dir = mkdtempSync(join(tmpdir(), 'non-utf8-name-'))
+  try {
+    mkdirSync(Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0xff])]))
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 describe('Engine publication transport reconciliation', () => {
   test('binds the complete repository name and captured authentication across restarts', async () => {
     expect(publicationRepository('git@github.com:owner/service.api.git')).toEqual({
@@ -2335,8 +2348,8 @@ for (const agent of ['claude', 'codex'] as const) {
   })
 
   describe(`a repository inside the worktree whose name is not UTF-8 (${agent})`, () => {
-    // Only Linux holds such a name; macOS refuses to create it.
-    test.skipIf(process.platform !== 'linux')('a staged one is refused at the first check call', async () => {
+    // Some file systems refuse to create such a name, so whether this one can is tried rather than assumed.
+    test.skipIf(!holdsNonUtf8Names())('a staged one is refused at the first check call', async () => {
       const prepare = (root: string, hold: string) => {
         fixtureGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
         const inner = innerRepository(join(root, 'dep'), join(hold, 'held'))
@@ -2350,7 +2363,9 @@ for (const agent of ['claude', 'codex'] as const) {
         expect(staged.status).toBe(0)
       }
       await overRealWorktree(agent, prepare, async ({ context, ran }) => {
-        expect(await context.runChecks()).toMatchObject({ ok: false, error: { check: 'inner-repository' } })
+        const result = await context.runChecks()
+        expect(result).toMatchObject({ ok: false, error: { check: 'inner-repository' } })
+        if (!result.ok) expect(result.error.output).toContain('not valid UTF-8')
         expect(ran).toEqual([])
       })
     })

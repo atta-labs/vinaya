@@ -282,6 +282,21 @@ describe.each(INNER_FORMS)('a read of a hostile worktree (inner .git %s)', (form
     expect(defaultRebaseOntoDefaultTip(root, tip, null)).toMatchObject({ ok: false, conflictFiles: ['main.txt'] })
   })
 
+  quiet('a merge and a rebase under a submodule name that is not UTF-8, both refused', ({ root, inner, tip }) => {
+    writeFileSync(
+      join(root, '.gitmodules'),
+      Buffer.from('[submodule "\xff"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n', 'latin1')
+    )
+    fixtureGit(root, 'add', '.gitmodules')
+    fixtureGit(root, 'commit', '-q', '-m', 'renamed')
+    const head = fixtureGit(root, 'rev-parse', 'HEAD')
+    inner.forget()
+    const refused = { ok: false, reason: expect.stringContaining('not valid UTF-8') }
+    expect(defaultMergeDefaultTip(root, tip, null)).toMatchObject(refused)
+    expect(defaultRebaseOntoDefaultTip(root, tip, null)).toMatchObject(refused)
+    expect(fixtureGit(root, 'rev-parse', 'HEAD')).toBe(head)
+  })
+
   quiet('the diff text', ({ root, base }) => {
     expect(defaultGitWorktreeDiffText(root, base)).toContain('+task')
   })
