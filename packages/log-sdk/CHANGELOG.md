@@ -1,5 +1,18 @@
 # @attalabs/vinaya-log-sdk
 
+## 0.51.0
+
+### Patch Changes
+
+- ec62dcb: Every pause and every ruling of a run is counted. Each pause of a round now has its own id, so a second one keeps its own start, end and ruling. Runs already recorded count each pause start, with a lost end read as not recorded. A pause the run raised again is counted once in the findings, and a missing pause cause reads `unrecorded`, apart from `unknown`. Stored summaries are read again.
+- fca01af: A run refused for GitHub's hourly GraphQL limit now takes the reset time from the headers of a GraphQL answer that has no request left, and its pause line says that GitHub's request limit is used up and that the run goes on by itself. Mission Control shows such a task as running.
+- 8e56193: A Log writer whose local-copy file has been deleted saves the record in a new file and carries on. A link, a replaced file or a resized file at its path is still refused for that one record, and the next record goes to a new file. A home directory made only of slashes no longer makes redaction shorten paths or change web addresses.
+- 8a5e6d7: Following a run while it is being written no longer reports a record as lost when the record was saved in a file the read had already passed or had not listed. Each read of the local copy takes a second look for the lower-numbered records its first pass missed and hands them in the same read. A record that is in no file is still reported as a gap.
+- 291536c: A log file that another command already removed is no longer reported as an error when old local-copy files are cleaned up.
+- 413b6af: You can now set `logs.readHeaders` with `logs.otlp` alone, without the older `logs.url`. The read credential is only ever sent to an address that the same configuration names.
+  
+  `vinaya findings` now lists a run as severe when the security reviewer raised a blocking finding in any of its rounds.
+
 ## 0.50.0
 
 ### Minor Changes

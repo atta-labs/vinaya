@@ -1,5 +1,20 @@
 # @attalabs/harness
 
+## 0.0.10
+
+### Patch Changes
+
+- Updated dependencies [ec62dcb]
+- Updated dependencies [6ff7b2b]
+- Updated dependencies [fca01af]
+- Updated dependencies [8e56193]
+- Updated dependencies [8a5e6d7]
+- Updated dependencies [291536c]
+- Updated dependencies [cbcb111]
+- Updated dependencies [413b6af]
+  - @attalabs/vinaya-log-sdk@0.51.0
+  - @attalabs/test-selection@0.7.0
+
 ## 0.0.9
 
 ### Patch Changes
