@@ -46,7 +46,10 @@ This form is **forge-agnostic.** It depends on no GitHub feature, no `.github/PU
 <one line per choice the brief left open, e.g. `- <choice>: <what you picked
 and why>` — the alternatives you considered and why you picked yours, so the
 Principal can reverse a wrong call. What the diff does is the diff's to say;
-verification results are the Evidence block's.>
+verification results are the Evidence block's. The one exception is the proof
+of a bug fix, for a brief whose Goal line starts with `Fix`: the test file and
+case, the failing line without the fix as inline code, and that the case passes
+with it, or one line saying why no such test is possible.>
 
 ## Test plan
 
@@ -87,7 +90,7 @@ field on its own line:>
 
 | Field            | Requirement                                                                                                                                                                       |
 |------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Decisions        | One line per choice the brief left open — the alternatives considered and why yours won, not a restatement of the diff. Verification claims (typecheck/lint/test/diff-stat output, pass counts) belong in Evidence; `pr-report-density` holds the section to one block. "No open choices" is a valid value, stated explicitly, same as `Test Plan: unit-tests-only`'s sentinel pattern — a blank section is not.                    |
+| Decisions        | One line per choice the brief left open — the alternatives considered and why yours won, not a restatement of the diff. Verification claims (typecheck/lint/test/diff-stat output, pass counts) belong in Evidence, with one exception: the proof that a bug fix's test fails without the fix, or the one line saying why there is no such test, is written here. `pr-report-density` holds the section to one block. "No open choices" is a valid value, stated explicitly, same as `Test Plan: unit-tests-only`'s sentinel pattern — a blank section is not.                    |
 | **Bare digits (whole body)** | `body-bare-digits` (CI) rejects any bare digit outside a fenced/indented/inline code span or `Closes`/`Project`/`Tier`/`Evidence`'s own anchor, correctly placed under its own documented section. `Premise`/`Test plan` get no anchor exemption (their content is free text, scanned like ordinary prose). An Issue/PR ref, a date, a version, a path, a section number each take their own backticks (`` `#N` ``); a countable claim ("138 passed", a duration, a percentage) belongs in a fenced block. |
 | Test plan        | Every runtime-observable check. The Issue's `## Test plan` section makes this a **required** field, rendered mechanically into the brief — empty plans use `Test Plan: unit-tests-only` as the sentinel.   |
 | `[agent]` fenced list | A fenced block, one command per line, each with `→ <expected observable>`. `vinaya-pr-report` runs every line from the PR head and writes the command plus its actual output into `VINAYA:EVIDENCE` — not a checkbox, not a hand-pasted comment. (This is the `[agent]` half of the Verification phase, see `state-machine.md` § Verification.) |
@@ -301,6 +304,8 @@ Before you say you are done or open a PR under the review loop:
 Working manually, with no driver, run the same static gates yourself before opening: `bun run typecheck`, `bun run format-and-lint`, the repository's production build, and `bun run verify-docs --pr`. The pre-push hook runs the affected suite once on the push.
 
 In the review-locally, push-once flow (version 2) only, you may run focused tests, and each set of inputs gets one run. While you fix a single failing case, run its file filtered by the case's name with `-t "<the case's name>"`. Whenever you run a file, save the whole output once to a file under `$TMPDIR` and read slices of that saved file; running the file again on unchanged inputs only to see another part of its output is a wasted run. Choose per set of inputs: either the filtered run while you are still fixing that case, or the whole file once on your final inputs, never the filtered run when you want the whole-file run on the same inputs. A failing-round-test handoff asks for no repetition: the Engine has already rerun the failing file at the exact head and at the base commit and reports what it observed, so a round test you fix gets the same one focused run per set of inputs as any other.
+
+**A bug fix shows its failing test.** This rule is for one kind of brief only: its `**Goal:**` line starts with `Fix`, as in `Fix(<scope>): …`. For any other brief it asks nothing. Show that the new test fails without the fix and passes with it. Write the test first, run that one case with `-t`, keep the output in a file under `$TMPDIR`, then write the fix and run the case again. When the fix is there already, as in a later round, set the fixed files aside, put their old content in place, run the case, bring the fixed files back, and see that the change is whole again. Do not use git's stash for this, because every worktree of the repository shares it, and publish nothing while the old content is in place. It costs one extra run of one filtered test, never of a suite. The two runs are on different inputs, so the rule of one run for each set of inputs stands, and both are allowed in every flow. Report the proof as a line under `## Decisions` in the pull request's body: the test file and case, the failing line without the fix as inline code, and that the case passes with it. A fix that cannot have such a test says why there in one line.
 
 ---
 

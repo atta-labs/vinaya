@@ -8,6 +8,7 @@ import {
   evaluateCodeReview,
   makeDismissedPredicate
 } from '@harness/workflow/tools/task-contract/review-policy'
+import { extractShortVersionAndChecklist } from '@harness/workflow/tools/docs/published-prose'
 import { extractCodeReviewVerdict } from '@harness/workflow/tools/task-contract/verdict-extraction'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { defaultControlStoreDeps, readManifest } from '@harness/kernel/connectors/checkpoint/control-store/index'
@@ -517,6 +518,48 @@ describe('renderReviewerDispatchPrompt — carries the role doctrine as a fact',
       expect(lintReviewerPrompt(driverText)).toEqual([])
       expect(roleDoctrinePieces(role, null)).toEqual([])
     }
+  })
+})
+
+describe('a bug fix shows its failing test', () => {
+  const FACTS: ReviewerPromptFacts = {
+    objectives: 'O1. Do the thing.',
+    resolvedObjectives: [{ id: 'O1', text: 'Do the thing.' }],
+    rulings: [],
+    ciConclusion: 'green',
+    revision: 'f'.repeat(40),
+    manifest: {
+      headSha: 'a'.repeat(40),
+      baseSha: 'e'.repeat(40),
+      briefHash: 'b'.repeat(64),
+      objectivesVersion: 'c'.repeat(64),
+      rulingOrdinal: 0,
+      policyDigest: 'd'.repeat(64)
+    },
+    policy: DEFAULT_REVIEW_POLICY
+  }
+  const promptFor = (role: 'reviewer' | 'security', doctrinePath: string): string => {
+    const body = readFileSync(join(import.meta.dirname, '../../executing', doctrinePath), 'utf8')
+    return renderReviewerDispatchPrompt(role, FACTS, extractShortVersionAndChecklist(body))
+  }
+
+  it('asks the code reviewer for the proof and the right failure, accepts a true reason and places the finding', () => {
+    const prompt = promptFor('reviewer', 'code-reviewer/doctrine.md')
+    expect(prompt).toContain("When the brief's `**Goal:**` line starts with `Fix`")
+    expect(prompt).toContain('the proof that the new test fails without the fix and passes with it')
+    expect(prompt).toContain('the failure it shows is the bug the brief describes')
+    expect(prompt).toContain('at the file and line of the new test')
+    expect(prompt).toContain("at the first changed line of the fix, never at the pull request's body")
+    expect(prompt).toContain(
+      'A one-line reason why no such test is possible is enough when it is true, and is then no finding.'
+    )
+    expect(prompt).toContain('For any other brief, ask for no such proof. Category: `test-honesty`.')
+  })
+
+  it('leaves the security reviewer prompt without it', () => {
+    const prompt = promptFor('security', 'security-reviewer/doctrine.md')
+    expect(prompt).toContain('YOUR ROLE DOCTRINE')
+    expect(prompt).not.toContain('fails without the fix')
   })
 })
 
