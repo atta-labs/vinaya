@@ -1166,7 +1166,7 @@ export function produceGeneratedCommit(input: ProduceGeneratedCommitInput): Gene
     const changedPaths = changed.map(([path]) => path).sort()
     let dirty: string
     try {
-      dirty = git(['status', '--porcelain', '-z', '--', ...changedPaths])
+      dirty = git(['status', '--porcelain', '-z', '--ignore-submodules=dirty', '--', ...changedPaths])
     } catch (err) {
       return refused(`the worktree status could not be read: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -1313,7 +1313,7 @@ export function restoreGeneratedOutputs(input: RestoreGeneratedOutputsInput): Re
       if (isGitHook(path) && listed(git(['ls-files', '-z', '--', path])))
         git(['update-index', '--no-assume-unchanged', '--no-skip-worktree', '--', path])
       const differs =
-        listed(git(['diff', '--name-only', '-z', source, '--', path])) ||
+        listed(git(['diff', '--name-only', '-z', '--ignore-submodules=dirty', source, '--', path])) ||
         listed(git(['ls-files', '--others', '--exclude-standard', '-z', '--', path]))
       if (!differs) continue
       if (path === CORPUS_REL) {
@@ -1335,7 +1335,7 @@ export function restoreGeneratedOutputs(input: RestoreGeneratedOutputsInput): Re
       restored.push(path)
     }
     if (restored.length === 0 || input.commit === false) return { ok: true, restored }
-    if (git(['status', '--porcelain', '-z', '--', ...restored]).trim() !== '') {
+    if (git(['status', '--porcelain', '-z', '--ignore-submodules=dirty', '--', ...restored]).trim() !== '') {
       // The controller's own identity and no repository hook, as for the generated commit itself.
       git([
         '-c',

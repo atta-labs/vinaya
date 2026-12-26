@@ -457,18 +457,17 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   const prChangedPaths = async (): Promise<string[] | null> => {
     const head = d.readWorktreeHead(worktree)
     if (head === null) return null
-    let base: string
     try {
-      base = await d.gitMergeBase(head)
+      const base = await d.gitMergeBase(head)
+      const { paths, dirty } = withBranchProgramsOff(() => ({
+        paths: d.gitWorktreeChangedPaths(worktree, base),
+        dirty: d.readUnpushedWorkDetail(worktree).dirtyFiles
+      }))
+      const changed = [...new Set([...paths, ...dirty])]
+      return changed.length > 0 ? changed : null
     } catch {
       return null
     }
-    const { paths, dirty } = withBranchProgramsOff(() => ({
-      paths: d.gitWorktreeChangedPaths(worktree, base),
-      dirty: d.readUnpushedWorkDetail(worktree).dirtyFiles
-    }))
-    const changed = [...new Set([...paths, ...dirty])]
-    return changed.length > 0 ? changed : null
   }
   // The Principal scope boundary check: `null` when the run was not continued by a non-scope ruling, or when every
   // changed path lies inside the frozen Surface; otherwise the refusal naming the first path outside it and the ruling.
@@ -687,8 +686,22 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
   // does not name is refused while nothing of the branch has run. The refusal at the push stays behind it.
   const protectedChangeRefusal = (rangeHead: string | null) =>
     withBranchProgramsOff(() => {
-      rebuildWorktreeIndex(worktree)
-      return judgeProtected(rangeHead)
+      try {
+        rebuildWorktreeIndex(worktree)
+        return judgeProtected(rangeHead)
+      } catch (err) {
+        return {
+          ok: false as const,
+          error: devToolError(
+            'dependency_unavailable',
+            'same_attempt',
+            'not_started',
+            'protected-path',
+            `the changed files could not be listed, so the protected changes could not be judged: ${firstErrorLine(err instanceof Error ? err.message : String(err), 'git gave no error text')}`,
+            'Restore a readable worktree and make the same call again.'
+          )
+        }
+      }
     })
   const judgeProtected = (rangeHead: string | null) => {
     if (publicationRange(rangeHead).base === null)
@@ -2116,7 +2129,7 @@ export function openMergeFilesWithMarkers(worktree: string): string[] {
  */
 export function openMergeFilesInConflict(worktree: string): string[] {
   const { tree, files } = recomputedMergeConflicts(worktree)
-  const unmergedList = gitRead(worktree, ['diff', '--name-only', '-z', '--diff-filter=U'])
+  const unmergedList = gitRead(worktree, ['diff', '--name-only', '-z', '--diff-filter=U', '--ignore-submodules=dirty'])
   const unmerged = new Set(unmergedList.split('\0').filter(Boolean))
   return [...new Set([...files, ...unmerged])]
     .filter(

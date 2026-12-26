@@ -257,7 +257,9 @@ as the merged commit has it, and a declared generated output are not refused;
 an ignored file in the hook folder is no change git reports, so it is not seen.
 An index mark that hides a tracked file is dropped before the changes are read,
 and the declared outputs are read from the default branch as the remote reports
-it. These guards cover only the cases they name: the judgement still reads the
+it. No read before the refusal starts a program inside a nested repository, and
+a listing of changed files that cannot be read refuses the call. These guards
+cover only the cases they name: the judgement still reads the
 worktree's own git folder, and a forged one can mislead it.
 A call that only settles a push already sent is not refused here. A hand edit
 of a generated output under the hook folder is put back before the commit, from

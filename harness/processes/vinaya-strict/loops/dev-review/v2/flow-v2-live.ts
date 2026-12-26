@@ -953,7 +953,12 @@ async function worktreeDrift(
 ): Promise<string | null> {
   const gitEnv = gitEnvOf()
   const actualHead = await runGit(['rev-parse', 'HEAD'], worktreePath, gitEnv, signal)
-  const status = await runGit(['status', '--porcelain', ...(trackedOnly ? ['-uno'] : [])], worktreePath, gitEnv, signal)
+  const status = await runGit(
+    ['status', '--porcelain', '--ignore-submodules=dirty', ...(trackedOnly ? ['-uno'] : [])],
+    worktreePath,
+    gitEnv,
+    signal
+  )
   return actualHead.status !== 0 || actualHead.stdout.trim() !== head
     ? `the worktree head is ${actualHead.stdout.trim() || 'unreadable'}, not the approved head ${head}`
     : status.status !== 0

@@ -43,6 +43,7 @@ import { stripVinayaEnv } from '../dispatch/dispatch-fixtures'
 import {
   defaultClassifyAgainstDefaultTip,
   defaultGitWorktreeChangedPaths,
+  defaultMergeDefaultTip,
   defaultGitWorktreeUntrackedPaths,
   defaultReadMergedDefaultCommit,
   defaultRebaseOntoDefaultTip,
@@ -2135,6 +2136,72 @@ describe('a protected change is refused before anything of the branch runs', () 
       expect(sort()?.taskChanged).toEqual([HOOK])
       repo.write('.git/shallow', `${tip}\n`)
       expect(sort()).toBeNull()
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  /** A nested repository recorded in the index, whose own configuration names a program git runs to read its file. */
+  function nestedRepo(repo: ReturnType<typeof makeGeneratedOutputRepo>): string {
+    const marker = join(runtimeRoot, 'nested-ran')
+    const nested = join(repo.root, 'notes/nested')
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', nested, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'ignore' })
+    repo.write('notes/nested/a.txt', 'a\n')
+    git('init', '-q')
+    git('add', '.')
+    git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'nested')
+    repo.git('add', 'notes/nested')
+    git('config', 'filter.probe.clean', `touch '${marker}'; cat`)
+    repo.write('notes/nested/.git/info/attributes', '*.txt filter=probe\n')
+    utimesSync(join(nested, 'a.txt'), new Date(0), new Date(0))
+    return marker
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`${agent}: nothing configured in a nested repository runs before the refusal or the pre-turn merge`, async () => {
+      const repo = taskRepo()
+      try {
+        const marker = nestedRepo(repo)
+        repo.write(HOOK, 'edited\n')
+        await expectRefused(session(repo, agent), [HOOK])
+        repo.git('commit', '-q', '-m', 'Feat(engine): record the nested repository')
+        repo.git('checkout', '-q', 'main')
+        repo.write('notes/moved.txt', 'moved\n')
+        repo.git('add', 'notes/moved.txt')
+        repo.git('commit', '-q', '-m', 'Chore: move on')
+        const tip = repo.git('rev-parse', 'HEAD').trim()
+        repo.git('checkout', '-q', 'task/fixture/1')
+        utimesSync(join(repo.root, 'notes/nested/a.txt'), new Date(1000), new Date(1000))
+        defaultMergeDefaultTip(repo.root, tip, null)
+        expect(existsSync(marker)).toBe(false)
+        // The program does run for a plain read, so the absence above is the controller's doing.
+        utimesSync(join(repo.root, 'notes/nested/a.txt'), new Date(2000), new Date(2000))
+        repo.git('status', '--porcelain')
+        expect(existsSync(marker)).toBe(true)
+      } finally {
+        repo.cleanup()
+      }
+    })
+
+    test(`${agent}: a changed-file listing over a megabyte still names the protected change`, async () => {
+      const repo = taskRepo()
+      try {
+        for (let n = 0; n < 6000; n++) repo.write(`notes/many/${'n'.repeat(190)}-${n}`, '')
+        repo.write(HOOK, 'edited\n')
+        repo.git('add', '-A')
+        await expectRefused(session(repo, agent), [HOOK])
+      } finally {
+        repo.cleanup()
+      }
+    })
+  }
+
+  test('a changed-file listing that cannot be read is no empty listing', () => {
+    const repo = taskRepo()
+    try {
+      expect(() => defaultGitWorktreeChangedPaths(repo.root, 'no-such-commit')).toThrow()
+      expect(() => defaultGitWorktreeUntrackedPaths(runtimeRoot)).toThrow()
     } finally {
       repo.cleanup()
     }

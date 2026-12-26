@@ -235,32 +235,39 @@ export function defaultReadWorktreeBranch(worktreePath: string): string | null {
 }
 
 /**
+ * A git listing of the worktree's paths, as the NUL-separated names. Throws when git cannot give it: a listing that
+ * could not be read is no empty listing, and the protected-path check reads these. The buffer holds far more names
+ * than the default megabyte, which a branch can fill. A worktree folder that is not there holds no path.
+ */
+function gitPathListing(worktreePath: string, args: readonly string[]): string[] {
+  if (!existsSync(worktreePath)) return []
+  return execFileSync('git', ['-C', worktreePath, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 256 * 1024 * 1024
+  })
+    .split('\0')
+    .filter((path) => path.length > 0)
+}
+
+/**
+ * The arguments of a diff that lists names. Where one side is the worktree, git otherwise runs `git status` inside
+ * every nested repository the index records, under that repository's own configuration; `dirty` stops that and still
+ * lists a changed commit pointer.
+ */
+const NAME_DIFF = ['diff', '--name-only', '--no-renames', '--ignore-submodules=dirty', '-z'] as const
+
+/**
  * O7: every path the worktree changed since `base`, committed and uncommitted. A moved file lists its old name as
  * well as its new one (`--no-renames`), and no name is quoted (`-z`): the protected-path check reads this list.
- * Best-effort: `[]` on any failure.
+ * Throws when git cannot list them.
  */
 export function defaultGitWorktreeChangedPaths(worktreePath: string, base: string): string[] {
-  try {
-    const raw = execFileSync('git', ['-C', worktreePath, 'diff', '--name-only', '--no-renames', '-z', base], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    return raw.split('\0').filter((path) => path.length > 0)
-  } catch {
-    return []
-  }
+  return gitPathListing(worktreePath, [...NAME_DIFF, base])
 }
 
 export function defaultGitWorktreeUntrackedPaths(worktreePath: string): string[] {
-  try {
-    const raw = execFileSync('git', ['-C', worktreePath, 'ls-files', '--others', '--exclude-standard', '-z'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    return raw.split('\0').filter((path) => path.length > 0)
-  } catch {
-    return []
-  }
+  return gitPathListing(worktreePath, ['ls-files', '--others', '--exclude-standard', '-z'])
 }
 
 export function gitOk(worktreePath: string, args: string[]): string | null {
@@ -312,10 +319,7 @@ export function defaultReadMergedDefaultCommit(
   const head = defaultReadDefaultBranchTip(remoteUrl)
   if (!remoteUrl || head === null) return null
   if (!ensureDefaultTipObject(worktreePath, head, remoteUrl)) return null
-  const changed = (...revisions: string[]): string[] =>
-    (gitOk(worktreePath, ['diff', '--name-only', '--no-renames', '-z', ...revisions]) ?? '')
-      .split('\0')
-      .filter((path) => path.length > 0)
+  const changed = (...revisions: string[]): string[] => gitPathListing(worktreePath, [...NAME_DIFF, ...revisions])
   const vetted = (sha: string): MergedDefaultCommit | null => {
     if (gitOk(worktreePath, ['merge-base', '--is-ancestor', sha, head]) === null) return null
     const advanced = new Set(changed(sha, head))
@@ -484,16 +488,8 @@ export function rebuildWorktreeIndex(worktreePath: string): void {
  * cannot answer.
  */
 export function uncommittedPaths(worktreePath: string): string[] | null {
-  const listings = [
-    ['diff', '--name-only', '--no-renames', '-z', 'HEAD'],
-    ['ls-files', '--others', '--exclude-standard', '-z']
-  ]
   try {
-    return listings.flatMap((args) =>
-      execFileSync('git', ['-C', worktreePath, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-        .split('\0')
-        .filter((path) => path.length > 0)
-    )
+    return [...defaultGitWorktreeChangedPaths(worktreePath, 'HEAD'), ...defaultGitWorktreeUntrackedPaths(worktreePath)]
   } catch {
     return null
   }
@@ -613,7 +609,9 @@ function inAgentConfig(paths: readonly string[], agent: string | undefined): str
 
 /** The paths git counts as unmerged, as their raw names: `-z`, so git quotes and escapes none of them. */
 function unmergedPaths(worktreePath: string): string[] {
-  return (gitOk(worktreePath, ['diff', '--name-only', '-z', '--diff-filter=U']) ?? '').split('\0').filter(Boolean)
+  return (gitOk(worktreePath, ['diff', '--name-only', '-z', '--diff-filter=U', '--ignore-submodules=dirty']) ?? '')
+    .split('\0')
+    .filter(Boolean)
 }
 
 /** The merge the worktree is stopped in, as it stands: nothing is started, aborted or committed. */
@@ -679,7 +677,7 @@ export function defaultMergeDefaultTip(
     return refuse(`the default branch tip ${tip} could not be fetched`)
   if (gitOk(worktreePath, ['merge-base', '--is-ancestor', tip, oldHead]) !== null)
     return { ok: true, merged: false, head: oldHead }
-  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no'])
+  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'])
   if (dirty === null) return refuse('the worktree status could not be read')
   if (dirty.length > 0) return refuse('the worktree has uncommitted tracked changes')
   const merged = spawnSync('git', ['-C', worktreePath, 'merge', '--no-edit', '--no-ff', '--no-autostash', tip], {
@@ -739,7 +737,7 @@ export function defaultRebaseOntoDefaultTip(
   })
   const oldHead = gitOk(worktreePath, ['rev-parse', 'HEAD'])
   if (!oldHead) return refuse('the worktree head could not be read')
-  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no'])
+  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'])
   if (dirty === null) return refuse('the worktree status could not be read')
   if (dirty.length > 0) return refuse('the worktree has uncommitted tracked changes')
   if (!ensureDefaultTipObject(worktreePath, tip, remoteUrl))
@@ -765,7 +763,9 @@ export function defaultRebaseOntoDefaultTip(
     const head = gitOk(worktreePath, ['rev-parse', 'HEAD'])
     if (head) return { ok: true, head }
   }
-  const conflictFiles = (gitOk(worktreePath, ['diff', '--name-only', '--diff-filter=U']) ?? '')
+  const conflictFiles = (
+    gitOk(worktreePath, ['diff', '--name-only', '--diff-filter=U', '--ignore-submodules=dirty']) ?? ''
+  )
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
@@ -838,7 +838,7 @@ export function ownChangesRangeBase(worktreePath: string, pushedBase: string | n
 export function defaultGitWorktreeDiffText(worktreePath: string, base: string): string | null {
   let text: string | null
   try {
-    text = execFileSync('git', ['-C', worktreePath, 'diff', '--unified=0', base], {
+    text = execFileSync('git', ['-C', worktreePath, 'diff', '--unified=0', '--ignore-submodules=dirty', base], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 64 * 1024 * 1024
