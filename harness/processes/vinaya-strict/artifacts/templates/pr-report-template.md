@@ -26,7 +26,10 @@ Closes #[N]
 
 ## Decisions
 
-[one line per choice the brief left open, e.g. `- <choice>: <what you picked and why>` — the alternatives you considered and why you picked yours, so the Principal can reverse a wrong call. Never restate what the diff does; that's the diff's job, not this section's. No verification claims here (no "typecheck passes", no diff stats, no test counts) — those go in the emitted Evidence block below, never typed by hand.]
+[one line per choice the brief left open, e.g. `- <choice>: <what you picked and why>` — the alternatives you considered and why you picked yours, so the Principal can reverse a wrong call. Never restate what the diff does; that's the diff's job, not this section's. No verification claims here (no "typecheck passes", no diff stats, no test counts) — those go in the emitted Evidence block below, never typed by hand. The one exception is the proof of a bug fix: when the brief's Goal line starts with `Fix`, add one of the two lines below to the same list, with no blank line before it; otherwise add neither.]
+
+- Bug fix proof: `[test file]`, case `[case name]`, fails without the fix with `[the failing line]` and passes with it.
+- Bug fix proof, when no such test is possible: [why, in one line]
 
 ## Test plan
 
