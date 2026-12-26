@@ -28,6 +28,10 @@
  * the repository. Held-out cases convert only with an approval naming a
  * pinned held-out digest, and the converter then prints only case ids and
  * counts.
+ *
+ * With `--missed-bugs` it writes instead only the missed-bug review set
+ * (`suites/missed-bugs.ts`), as code-reviewer tasks in a dataset folder of
+ * their own, `<out>/missed-bugs/<case id>/`.
  */
 
 import { installProcess } from '@harness/kernel/dev-process-socket/contract/install-process'
@@ -49,6 +53,7 @@ import {
   type ReadBytes,
   referenceEntry
 } from './suites/generic-suites'
+import { loadMissedBugs, MISSED_BUGS_DATASET, missedBugCounterpart } from './suites/missed-bugs'
 import { GENERIC_SUITE_IDS, SEEDED_COMMIT_IDENTITY } from './suites/recut-generic-cases'
 import {
   loadDevelopment as loadReviewerDevelopment,
@@ -705,7 +710,7 @@ export interface CaseSources {
   case: NeutralCase
   statement: string
   developer?: DeveloperCapabilityCase
-  reviewer?: ReviewCase
+  reviewer?: Pick<ReviewCase, 'id' | 'role' | 'baseCommit' | 'patch'>
   citation?: SourceCitationCase
   /** The case's quarantine in the Harbor quarantine record, when it has one. */
   quarantine?: Quarantine
@@ -853,6 +858,8 @@ export interface ConvertOptions {
   adapter?: HarborAdapter
   /** Held-out approvals; with none the development split is converted. */
   heldOutApprovals?: readonly string[]
+  /** Converts the missed-bug review set, and nothing else; refused with a held-out approval. */
+  missedBugs?: boolean
   archive?: string
   repositoryUrl?: RepositoryUrl
   /** The Harbor quarantine record; the committed one by default. */
@@ -907,7 +914,8 @@ function counterparts(split: 'development' | 'held-out', keys: readonly GenericS
  * approvals, every held-out case of the suites they open. An approval that
  * names no pinned held-out digest is refused before any held-out file is
  * opened. A case the renderer refuses gets no folder and is listed on
- * standard error; a held-out case is listed by id alone.
+ * standard error; a held-out case is listed by id alone. With `missedBugs` it
+ * converts the missed-bug review set instead.
  */
 export async function convertHarborTasks(options: ConvertOptions): Promise<ConvertedSuite[]> {
   const adapter = checkedAdapter(options.adapter ?? 'claude-code')
@@ -919,12 +927,18 @@ export async function convertHarborTasks(options: ConvertOptions): Promise<Conve
     if (!pinned.has(approval))
       throw new HarborTasksRefused('a held-out approval names no pinned held-out digest; no held-out file was opened')
   }
+  if (options.missedBugs && approvals.length > 0)
+    throw new HarborTasksRefused('--missed-bugs takes no held-out approval; no held-out file was opened')
   const split = approvals.length === 0 ? 'development' : 'held-out'
-  const keys = HARBOR_SUITE_KEYS.filter(
-    (key) => split === 'development' || approvals.includes(HELD_OUT_FAMILY[key] as string)
+  const missed = options.missedBugs ? loadMissedBugs(options.read).cases : null
+  const keys = HARBOR_SUITE_KEYS.filter((key) =>
+    missed !== null
+      ? key === 'codeReviewer'
+      : split === 'development' || approvals.includes(HELD_OUT_FAMILY[key] as string)
   )
   // A quarantine naming a case its suite's development split does not hold is refused before any folder is written.
-  const quarantines = loadHarborQuarantine(options.quarantine)
+  // The missed-bug set is no suite of the quarantine record.
+  const quarantines = missed !== null ? new Map<string, Quarantine[]>() : loadHarborQuarantine(options.quarantine)
   for (const [suite, entries] of quarantines) {
     const key = HARBOR_SUITE_KEYS.find((k) => suiteName(k) === suite)
     if (key === undefined) throw new HarborTasksRefused(`the quarantine record names ${suite}, not a converted suite`)
@@ -934,7 +948,10 @@ export async function convertHarborTasks(options: ConvertOptions): Promise<Conve
       throw new HarborTasksRefused(`the quarantine record names ${stray.taskId}, which ${suite} does not hold`)
   }
   const script = await bundleGradeScript()
-  const layerP = counterparts(split, keys)
+  const layerP =
+    missed !== null
+      ? { developer: [], reviewer: missed.map(missedBugCounterpart), citation: [] }
+      : counterparts(split, keys)
   const url = options.repositoryUrl ?? GITHUB_REPOSITORY_URL
   // The archive is written first: every task image installs the Vinaya CLI from it at build.
   let archive: Uint8Array | null = null
@@ -946,10 +963,13 @@ export async function convertHarborTasks(options: ConvertOptions): Promise<Conve
   const results: ConvertedSuite[] = []
   for (const key of keys) {
     const suite = suiteName(key)
+    // The missed-bug set runs under its suite's name, in a dataset folder of its own.
+    const dataset = missed !== null ? MISSED_BUGS_DATASET : suite
     const cases =
-      split === 'development'
+      missed ??
+      (split === 'development'
         ? developmentCases(key, options.read)
-        : heldOutCases(key, HELD_OUT_FAMILY[key] as string, options.read)
+        : heldOutCases(key, HELD_OUT_FAMILY[key] as string, options.read))
     const result: ConvertedSuite = { suite, split, cases: cases.length, converted: [], refused: [] }
     for (const c of cases) {
       const rendered = renderCase(c)
@@ -957,7 +977,7 @@ export async function convertHarborTasks(options: ConvertOptions): Promise<Conve
         const { code, field, detail } = rendered.refusal
         const refusal = split === 'development' ? `${code} at ${field}: ${detail}` : 'refused'
         result.refused.push({ id: c.id, refusal })
-        warn(`${suite} ${c.id}: ${refusal}`)
+        warn(`${dataset} ${c.id}: ${refusal}`)
         continue
       }
       const role = REVIEWER_OF[key]
@@ -971,10 +991,10 @@ export async function convertHarborTasks(options: ConvertOptions): Promise<Conve
         quarantine: quarantines.get(suite)?.find((q) => q.taskId === c.id)
       }
       if (sources.statement === '') throw new HarborTasksRefused(`${c.id} has no task statement`)
-      writeTaskFolder(join(options.out, suite, c.id), taskFiles(sources, script, url, archive, adapter))
+      writeTaskFolder(join(options.out, dataset, c.id), taskFiles(sources, script, url, archive, adapter))
       result.converted.push(c.id)
     }
-    print(`${suite} (${split}): ${result.converted.length} of ${result.cases} converted`)
+    print(`${dataset} (${split}):${result.converted.length} of ${result.cases} converted`)
     if (split === 'held-out') print(`  ids: ${result.converted.join(', ')}`)
     results.push(result)
   }
@@ -986,7 +1006,7 @@ const flagValues = (argv: readonly string[], name: string): string[] =>
   argv.flatMap((arg, i) => (arg === `--${name}` && argv[i + 1] !== undefined ? [argv[i + 1] as string] : []))
 
 export const HARBOR_TASKS_USAGE =
-  'usage: harbor-tasks.ts --out <dir> [--archive <file.tar>] [--adapter claude-code|codex] [--held-out-approval <sha256>]... [--repository-url <url>]'
+  'usage: harbor-tasks.ts --out <dir> [--archive <file.tar>] [--adapter claude-code|codex] [--held-out-approval <sha256>]... [--missed-bugs] [--repository-url <url>]'
 
 /** The command entry: exit 0 when every case converted or was listed as refused, 2 on a refusal, 1 on an error. */
 export async function harborTasksCommand(argv: readonly string[], read?: ReadBytes): Promise<number> {
@@ -1002,6 +1022,7 @@ export async function harborTasksCommand(argv: readonly string[], read?: ReadByt
       out,
       adapter: checkedAdapter(flagValues(argv, 'adapter')[0] ?? 'claude-code'),
       heldOutApprovals: flagValues(argv, 'held-out-approval'),
+      missedBugs: argv.includes('--missed-bugs'),
       ...(archive === undefined ? {} : { archive }),
       ...(repositoryUrl === undefined ? {} : { repositoryUrl: () => repositoryUrl }),
       ...(read === undefined ? {} : { read })

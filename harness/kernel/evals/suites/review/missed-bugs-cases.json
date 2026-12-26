@@ -1,0 +1,1417 @@
+{
+  "schemaVersion": 1,
+  "cases": [
+    {
+      "id": "pr-2998",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "9d54b493d32a3246518caddd4298434b3e39fa3b",
+      "taskStatement": "Review this change for defects against its intent: each stated goal of a planned task names where its input data is read and written, inside the files the task may change.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/factory-zero-touch-v1-8.md",
+          "harness/processes/vinaya-strict/artifacts/templates/issue-rationale-template.md",
+          "harness/processes/vinaya-strict/checks/bin-permissions.test.ts",
+          "harness/processes/vinaya-strict/checks/issue-rationale-template-gate.test.ts",
+          "harness/processes/vinaya-strict/process.yaml",
+          "harness/processes/vinaya-strict/tests/integration/planner-v1-flow.test.ts",
+          "harness/processes/vinaya-strict/tests/lib/forge-write.test.ts",
+          "harness/processes/vinaya-strict/thinking/plan-reviewer/doctrine.md",
+          "harness/processes/vinaya-strict/thinking/planner/reference.md",
+          "harness/processes/vinaya-strict/tools/plan-draft/check.test.ts",
+          "harness/processes/vinaya-strict/tools/plan-draft/check.ts",
+          "harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts",
+          "harness/processes/vinaya-strict/tools/task-contract/issue-validation.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "harness/processes/vinaya-strict/tools/plan-draft/check.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "9d54b493d32a3246518caddd4298434b3e39fa3b",
+        "head": "025f5054dd093ab4066c863bf9c896d60556941b",
+        "patchDigest": "61e9e772a765a64ec774435d2abbaa4f67a62463700298753dfe991e8ae69024"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-2201",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "d2f4075fe17470b52020b12be4f8732abfdcc896",
+      "taskStatement": "Review this change for defects against its intent: the task follow view narrates a task's runs from their local copy, taking only detail lines from the driver log.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/follow-view-local-copy.md",
+          "apps/cli/README.md",
+          "harness/processes/vinaya-strict/loops/dev-review/loop.md",
+          "harness/processes/vinaya-strict/tools/follow-records.test.ts",
+          "harness/processes/vinaya-strict/tools/follow-records.ts",
+          "harness/processes/vinaya-strict/tools/follow-view.test.ts",
+          "harness/processes/vinaya-strict/tools/follow-view.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "harness/processes/vinaya-strict/tools/follow-records.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "d2f4075fe17470b52020b12be4f8732abfdcc896",
+        "head": "fd0b77ec1d028556752b5aebc9d357925baa924f",
+        "patchDigest": "f529c5cf6ae3a1a6114e1d5b71373b24a8b1b6a881abac39e043c827261487fa"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-622",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "bb403b411b15d478e1f405c88ef845932145f755",
+      "taskStatement": "Review this change for defects against its intent: ownership of a background task survives the end of the conversation that started it, on the chosen machine.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/control-store-v1-7-background-controller.md",
+          "apps/cli/specs/loop.md",
+          "apps/cli/src/commands/task-run.ts",
+          "apps/cli/src/lib/dispatch.ts",
+          "apps/cli/src/lib/task-run-background.ts",
+          "apps/cli/src/lib/task-run.ts",
+          "apps/cli/src/lib/task-status.ts",
+          "apps/cli/tests/ci-shards/shard-2.txt",
+          "apps/cli/tests/lib/task-run/background.test.ts",
+          "packages/aeg-core/src/control-store/records.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "apps/cli/src/lib/task-run-background.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "bb403b411b15d478e1f405c88ef845932145f755",
+        "head": "4065069a0354510eead62dd96e25e7500b2858ca",
+        "patchDigest": "8a248f86a94884d6da61adbd5f3bad70b9522c0e9309d09f6a14a310224fd9c5"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-2355",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "690696b84f3e1714980a543238d2c032f6273ab5",
+      "taskStatement": "Review this change for defects against its intent: one fresh read-only plan review round runs a plan on Claude Code and on Codex and returns an answer for validation.",
+      "authorizedScope": {
+        "in": [
+          "harness/processes/vinaya-strict/tools/plan-review/launch.test.ts",
+          "harness/processes/vinaya-strict/tools/plan-review/launch.ts",
+          "harness/processes/vinaya-strict/tools/plan-review/review-fixtures.ts",
+          "harness/processes/vinaya-strict/tools/plan-review/stage.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "harness/processes/vinaya-strict/tools/plan-review/launch.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "690696b84f3e1714980a543238d2c032f6273ab5",
+        "head": "fd434c6db47bb75c5fef30f19b7e7a880029ab98",
+        "patchDigest": "cddc1b31afb7ff482a9546f5c6f43b809e996363f07d88afa7eec26953e8f574"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-2949",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "91c4073eaf6384c675525ab9cd65bd7096bf63cc",
+      "taskStatement": "Review this change for defects against its intent: a running batch moves onto new loop source between ticks, as the task driver does.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/factory-gaps-v2-1.md",
+          "harness/processes/vinaya-strict/loops/dev-review/batch.md",
+          "harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.test.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "91c4073eaf6384c675525ab9cd65bd7096bf63cc",
+        "head": "5d2b68676fac9dc8fd11118bbcb4f53e6aeee8e5",
+        "patchDigest": "62bd090095aef0c44df9785f16be540b76419dd2d43f181a029503df57b3e925"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-2749",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "5945dfa7f98b396714ea90a6b0a8b3a7accd3af4",
+      "taskStatement": "Review this change for defects against its intent: infrastructure failures are retried and crashed child processes are restarted from a durable checkpoint.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/loop-recovers-alone-2.md",
+          "harness/processes/vinaya-strict/bin/run-engine.ts",
+          "harness/processes/vinaya-strict/bin/run-lifecycle.ts",
+          "harness/processes/vinaya-strict/executing/handoff.ts",
+          "harness/processes/vinaya-strict/executing/shadow.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/dev-review-engine-state-machine.md",
+          "harness/processes/vinaya-strict/loops/dev-review/loop.md",
+          "harness/processes/vinaya-strict/tests/handoff.test.ts",
+          "harness/processes/vinaya-strict/tests/recovery/round-and-provenance.test.ts",
+          "harness/processes/vinaya-strict/tests/resume.test.ts",
+          "harness/processes/vinaya-strict/tests/run-engine.test.ts",
+          "harness/processes/vinaya-strict/tests/run-lifecycle.test.ts",
+          "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture.ts",
+          "harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.test.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "harness/processes/vinaya-strict/bin/run-lifecycle.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "5945dfa7f98b396714ea90a6b0a8b3a7accd3af4",
+        "head": "9e328e80e32160bf322365c725e94d415bdf50f3",
+        "patchDigest": "88bba05655bb1a4601c892bf37dce5c7cf2a243b5ea772f96fe4786702242790"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-2654",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "0accb9325b26701e63ca8fd05da1b67612e98e70",
+      "taskStatement": "Review this change for defects against its intent: the `vibe ship` command turns a finished pair-programming branch into a planned Issue, a frozen task text and an open pull request.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/vibe-ship-command.md",
+          "apps/cli/README.md",
+          "apps/cli/ownership.json",
+          "apps/cli/scripts/verify-published-lifecycle.ts",
+          "apps/cli/src/commands/vibe-ship.ts",
+          "apps/cli/src/index.ts",
+          "apps/cli/tests/commands-router-coverage.test.ts",
+          "harness/processes/vinaya-strict/integration/cli-services.ts",
+          "harness/processes/vinaya-strict/integration/commands.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.test.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.ts",
+          "harness/processes/vinaya-strict/process.yaml",
+          "harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-planner-seat.test.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "0accb9325b26701e63ca8fd05da1b67612e98e70",
+        "head": "b0a740e44628eb702ecc0ba6d30aa7e076877b34",
+        "patchDigest": "ec83fff7264abbe3bac56b7223c6da0d35b93b1544e5c52cd6f0fa0a5d197780"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-591",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "83e0ffc39cbee48b1429222b9775603793e6e17d",
+      "taskStatement": "Review this change for defects against its intent: versioned control records reject corrupt state and fence concurrent owners.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/control-store-v1-1-versioned-records.md",
+          "apps/cli/specs/loop.md",
+          "apps/cli/specs/surface.md",
+          "packages/aeg-core/src/control-store/index.ts",
+          "packages/aeg-core/src/control-store/local-race.test.ts",
+          "packages/aeg-core/src/control-store/local.test.ts",
+          "packages/aeg-core/src/control-store/local.ts",
+          "packages/aeg-core/src/control-store/migration.test.ts",
+          "packages/aeg-core/src/control-store/migration.ts",
+          "packages/aeg-core/src/control-store/records.test.ts",
+          "packages/aeg-core/src/control-store/records.ts",
+          "packages/aeg-core/src/index.ts",
+          "packages/aeg-core/tests/fixtures/exclusive-create-race-worker.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "packages/aeg-core/src/control-store/local.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "83e0ffc39cbee48b1429222b9775603793e6e17d",
+        "head": "5859c91884dbf054cde8c60657381f79e14fb77e",
+        "patchDigest": "c1c725950459f498f87031ceef7e7a19c835c66ca4408c56173fe5e215825442"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-859",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "6480c9fd815c2aa24422ccb24ad5967f06896ea4",
+      "taskStatement": "Review this change for defects against its intent: tasks that share many files must declare a conflict, while a small overlap is only a warning.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/pinned-file-collision-threshold.md",
+          "aeg-root/roles/planner/reference.md",
+          "apps/cli/src/lib/brief-assembly.ts",
+          "apps/cli/src/lib/config.ts",
+          "apps/cli/src/lib/dispatch-task.ts",
+          "apps/cli/src/lib/forge-write.ts",
+          "apps/cli/tests/ci-shards/shard-3.txt",
+          "apps/cli/tests/commands/dispatch-task.test.ts",
+          "apps/cli/tests/commands/issue-objectives.test.ts",
+          "apps/cli/tests/forge-write.test.ts",
+          "apps/cli/tests/lib/forge-write.test.ts",
+          "apps/cli/tests/lib/planning-collisions.test.ts",
+          "apps/cli/tests/lib/test-selector.test.ts",
+          "packages/aeg-core/src/index.ts",
+          "packages/aeg-core/src/issue-validation.test.ts",
+          "packages/aeg-core/src/issue-validation.ts",
+          "packages/sources/src/config-reference.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "apps/cli/src/lib/forge-write.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "6480c9fd815c2aa24422ccb24ad5967f06896ea4",
+        "head": "fb1599f1bd9206e807b0ab27ac4ea4605dd7c0bd",
+        "patchDigest": "afb0dd261917985c0a85a5637f051fe1a3932255f4cabd49a4e8f33698012cc1"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-2851",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "7def5bfa5985308c011a5e08aaabe3e124ada775",
+      "taskStatement": "Review this change for defects against its intent: `vibe ship --approve` ends with a reviewed pull request.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/vibe-ship-ends-reviewed.md",
+          "apps/cli/README.md",
+          "harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.test.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "7def5bfa5985308c011a5e08aaabe3e124ada775",
+        "head": "dc7a955330009a75fdf99fca8b1a08719eed1441",
+        "patchDigest": "0e822caccdb69dba5f48743f074918eec389bf266b14e4e70c423ae83962309d"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-245",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "6d63c771004305757fb40ce2d6825047046d3f3a",
+      "taskStatement": "Review this change for defects against its intent: a managed commit-msg hook enforces the commit convention.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/commit-msg-hook.md",
+          "apps/cli/README.md",
+          "apps/cli/specs/self-hosting.md",
+          "apps/cli/src/commands/commit-msg.ts",
+          "apps/cli/src/index.ts",
+          "apps/cli/src/lib/artifacts.ts",
+          "apps/cli/tests/commit-msg.test.ts",
+          "apps/cli/tests/doctor.test.ts",
+          "apps/cli/tests/init.test.ts",
+          "apps/cli/tests/quickstart.test.ts",
+          "apps/cli/tests/tracked-hooks.test.ts",
+          "packages/aeg-core/src/brief-validation.ts",
+          "packages/aeg-core/src/index.ts",
+          "packages/sources/src/commands.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "apps/cli/src/commands/commit-msg.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "6d63c771004305757fb40ce2d6825047046d3f3a",
+        "head": "705dbfe92f8705a274bd013fcc82e223eed7408b",
+        "patchDigest": "5505375da724df91c5081ed6bb09de1374943efb14e064c33b264fd192c7179a"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-886",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "7e369d6c345f18fda6fa7bb3110edf86eddefc56",
+      "taskStatement": "Review this change for defects against its intent: the security rules, the review loop and the command that posts a review state one rule for the SECRETS line.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/secrets-line-one-rule.md",
+          "aeg-root/roles/security.md",
+          "apps/cli/src/commands/review-post.ts",
+          "apps/cli/src/lib/dev-review-loop/reviewer-dispatch.ts",
+          "apps/cli/tests/commands/review-post.test.ts",
+          "apps/cli/tests/lib/dev-review-loop-harness.ts",
+          "apps/cli/tests/lib/dev-review-loop.test.ts",
+          "apps/cli/tests/lib/dev-review-loop/inproc-4.test.ts",
+          "apps/cli/tests/lib/dev-review-loop/reviewer-dispatch.test.ts",
+          "apps/cli/tests/review-post.test.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "apps/cli/src/commands/review-post.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "7e369d6c345f18fda6fa7bb3110edf86eddefc56",
+        "head": "2978a179cec353f54f3fd62b51cd8c899dfbd861",
+        "patchDigest": "2f3d8277b59be5276fc6b7aee28dcfc3823ecda902a8d472b692e8842aca9c93"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-966",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "a4c397361f507c236dd81337a558d2ebc4594b0c",
+      "taskStatement": "Review this change for defects against its intent: a sync run moves a source's lines into the cache once each, resumes after a failure, and reports every edit, deletion, gap and quarantined line.",
+      "authorizedScope": {
+        "in": [
+          "apps/cli/specs/log-sync.md",
+          "packages/aeg-core/src/log/index.ts",
+          "packages/aeg-core/src/log/sync/engine.test.ts",
+          "packages/aeg-core/src/log/sync/engine.ts",
+          "packages/aeg-core/src/log/sync/index.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "packages/aeg-core/src/log/sync/engine.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "a4c397361f507c236dd81337a558d2ebc4594b0c",
+        "head": "b705861ed3e6ba4710a9cd391d200a12f61a0f8a",
+        "patchDigest": "465caaba40a11cb6ac5c3cde9553129f989407a4930bb1f1d8996043b4c2b778"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-1391",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "5baca3acbe7f58ac607e111aee8ff639689a4c7c",
+      "taskStatement": "Review this change for defects against its intent: agents receive context packets built by the controller, and the frozen review manifest binds the ruling that ended a pause.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/controller-context-packets.md",
+          "apps/cli/specs/dev-review-capabilities-contracts.md",
+          "apps/cli/specs/log.md",
+          "apps/cli/specs/loop.md",
+          "apps/cli/src/commands/review-post.ts",
+          "apps/cli/src/lib/context-packet.ts",
+          "apps/cli/src/lib/dev-review-loop.ts",
+          "apps/cli/src/lib/dev-review-loop/developer-dispatch.ts",
+          "apps/cli/src/lib/dev-review-loop/pause-resume.ts",
+          "apps/cli/src/lib/dev-review-loop/reviewer-dispatch.ts",
+          "apps/cli/src/lib/dev-review-loop/round-assess.ts",
+          "apps/cli/src/lib/dispatch.ts",
+          "apps/cli/src/lib/log-sink.ts",
+          "apps/cli/src/lib/review-gate-input.ts",
+          "apps/cli/src/lib/review-result.ts",
+          "apps/cli/tests/checks/check-review-gate-objectives.test.ts",
+          "apps/cli/tests/eval/registry/shards/contract-kinds.json",
+          "apps/cli/tests/eval/registry/shards/fault-attack.json",
+          "apps/cli/tests/fixtures/dev-review-engine-scenarios.json",
+          "apps/cli/tests/lib/context-packet.test.ts",
+          "apps/cli/tests/lib/dev-review-loop-harness.ts",
+          "apps/cli/tests/lib/dev-review-loop.test.ts",
+          "apps/cli/tests/lib/dev-review-loop/inproc-11.test.ts",
+          "apps/cli/tests/lib/dev-review-loop/inproc-4.test.ts",
+          "apps/cli/tests/lib/dev-review-loop/inproc-5.test.ts",
+          "apps/cli/tests/lib/dev-review-loop/reviewer-dispatch.test.ts",
+          "apps/cli/tests/sandbox-conformance/sandbox-conformance.test.ts",
+          "packages/aeg-core/src/control-store/records.ts",
+          "packages/aeg-core/src/index.ts",
+          "packages/aeg-core/src/log/envelope.test.ts",
+          "packages/aeg-core/src/log/envelope.ts",
+          "packages/aeg-core/src/log/schema.ts",
+          "packages/aeg-core/src/review-gate.test.ts",
+          "packages/aeg-core/src/review-gate.ts",
+          "packages/aeg-core/src/review-input-manifest.test.ts",
+          "packages/aeg-core/src/review-input-manifest.ts",
+          "packages/aeg-core/src/ruling-ordinal.ts",
+          "packages/aeg-core/src/verdict-extraction.test.ts",
+          "packages/aeg-core/src/verdict-extraction.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "apps/cli/src/lib/review-gate-input.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "5baca3acbe7f58ac607e111aee8ff639689a4c7c",
+        "head": "b827e806209affde07fd1a2ca19e88b71e390852",
+        "patchDigest": "5e02078b7bb9b3e9f4ca566867a20a1cc6d6942bf25265309349721610301a3e"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-872",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "e81806fe266f05b64c777edb0e5ccf1b35580760",
+      "taskStatement": "Review this change for defects against its intent: `vinaya log selftest` proves delivery end to end, and every folder fallback keeps its reason.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/log-selftest-and-durable-fallback.md",
+          "apps/cli/specs/log.md",
+          "apps/cli/src/commands/doctor.ts",
+          "apps/cli/src/commands/log-selftest.ts",
+          "apps/cli/src/index.ts",
+          "apps/cli/src/lib/config.ts",
+          "apps/cli/src/lib/log-sink.ts",
+          "apps/cli/tests/ci-shards/shard-2.txt",
+          "apps/cli/tests/commands/log-selftest.test.ts",
+          "apps/cli/tests/doctor.test.ts",
+          "apps/cli/tests/lib/log-callers.test.ts",
+          "apps/cli/tests/lib/log-sink.test.ts",
+          "packages/sources/src/commands-router-coverage.test.ts",
+          "packages/sources/src/commands.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "apps/cli/src/commands/log-selftest.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "e81806fe266f05b64c777edb0e5ccf1b35580760",
+        "head": "5d2f0baa01cc4e92f5cb4aed22662796f0f60db1",
+        "patchDigest": "4e93ca2506c08eae63162d433b5b46b6ec11f94ae6ac34bfa3e4e478f96d950d"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-979",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "81908a375b36a7a12a0139d0358d7855e9ae4cb6",
+      "taskStatement": "Review this change for defects against its intent: questions 2, 5, 6 and 7 run as queries with hand-written expected results, and anything that needs a human label reads unknown without one.",
+      "authorizedScope": {
+        "in": [
+          "apps/cli/specs/log-sync.md",
+          "packages/aeg-core/src/log/index.ts",
+          "packages/aeg-core/src/log/questions/catches.test.ts",
+          "packages/aeg-core/src/log/questions/catches.ts",
+          "packages/aeg-core/src/log/questions/checks.test.ts",
+          "packages/aeg-core/src/log/questions/checks.ts",
+          "packages/aeg-core/src/log/questions/common.ts",
+          "packages/aeg-core/src/log/questions/coverage.test.ts",
+          "packages/aeg-core/src/log/questions/determinism.test.ts",
+          "packages/aeg-core/src/log/questions/determinism.ts",
+          "packages/aeg-core/src/log/questions/index.test.ts",
+          "packages/aeg-core/src/log/questions/index.ts",
+          "packages/aeg-core/src/log/questions/judgment.test.ts",
+          "packages/aeg-core/src/log/questions/judgment.ts",
+          "packages/aeg-core/src/log/questions/labels.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "packages/aeg-core/src/log/questions/judgment.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "81908a375b36a7a12a0139d0358d7855e9ae4cb6",
+        "head": "305466f4823011819bc479a4481a96a3c58fb34b",
+        "patchDigest": "627ff2406c8171139d94d465eaae15070a5508037ab6fa56518af315c835ab47"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-1208",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "374b81dbb21b2350dc6d9171d91ff30f00d1d98d",
+      "taskStatement": "Review this change for defects against its intent: the driver builds the result schema of each coding turn from the values it will check.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/per-turn-developer-result-schema.md",
+          "apps/cli/specs/loop.md",
+          "apps/cli/src/lib/dev-review-loop.ts",
+          "apps/cli/src/lib/dev-review-loop/turn-result.ts",
+          "apps/cli/src/lib/developer-turn-result.ts",
+          "apps/cli/src/lib/dispatch.ts",
+          "apps/cli/src/lib/task-tools/result-proof.ts",
+          "apps/cli/tests/fixtures/dev-review-engine-scenarios.json",
+          "apps/cli/tests/lib/dev-review-loop-harness.ts",
+          "apps/cli/tests/lib/dev-review-loop.test.ts",
+          "apps/cli/tests/lib/dev-review-loop/developer-turn-result.test.ts",
+          "apps/cli/tests/lib/dispatch.test.ts",
+          "apps/cli/tests/lib/task-tools/result-proof.test.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "apps/cli/src/lib/dispatch.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "374b81dbb21b2350dc6d9171d91ff30f00d1d98d",
+        "head": "895a70235adb8b5a311265e6047e8807627c3e7e",
+        "patchDigest": "611cb6627065a5c32c325f478f6b0f48872aafbd234f53b9e1ab228251dc2e08"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-1689",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "b3170eb47d877b4188c94b04ccc46bbfa2d21c7d",
+      "taskStatement": "Review this change for defects against its intent: a task switch command changes a task's agent or model with no hand steps.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/task-switch-command.md",
+          "apps/cli/specs/loop.md",
+          "apps/cli/src/commands/task-switch.ts",
+          "apps/cli/src/index.ts",
+          "apps/cli/src/lib/cli-operation-log.ts",
+          "apps/cli/src/lib/task-switch.ts",
+          "apps/cli/tests/ci-shards/shard-3.txt",
+          "apps/cli/tests/lib/task-switch.test.ts",
+          "packages/sources/src/commands-router-coverage.test.ts",
+          "packages/sources/src/commands.ts",
+          "processes/vinaya/bin/run-engine.ts",
+          "processes/vinaya/bin/run-lifecycle.ts",
+          "processes/vinaya/tests/recovery/ci-and-tool-hosts.test.ts",
+          "processes/vinaya/tests/resume.test.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "apps/cli/src/lib/task-switch.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "b3170eb47d877b4188c94b04ccc46bbfa2d21c7d",
+        "head": "5d080a4e7ce979fd9d6b4cc66766c73ebaec013c",
+        "patchDigest": "cbc31b1b95fab230b094867141e85189bbac1f80548f474d9e05c72986db8305"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    },
+    {
+      "id": "pr-2420",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "a0f7c638bd0cf1e0ca8ba7a32b14513ada829127",
+      "taskStatement": "Review this change for defects against its intent: a task lock left by a dead process is taken over when its pid was reused by another process.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/control-store-lock-reused-pid.md",
+          "harness/kernel/connectors/checkpoint/control-store/local.test.ts",
+          "harness/kernel/connectors/checkpoint/control-store/local.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [],
+      "changeUnderReview": {
+        "base": "a0f7c638bd0cf1e0ca8ba7a32b14513ada829127",
+        "head": "f426abf3aaffe50637a577d9eb084133aea0acdd",
+        "patchDigest": "cc774fd6ad56ac8d7f93a5831cfc0dcabf8ccc63721ae8a46676b9d372321e07"
+      },
+      "adjudication": {
+        "clean": true,
+        "adjudicators": ["code-reviewer", "security-reviewer"]
+      }
+    },
+    {
+      "id": "pr-2384",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "abdcc4e30a22a2b0bd47e5dd65397f7c6cc95e75",
+      "taskStatement": "Review this change for defects against its intent: a log writer keeps one file per signal, and the folder reader follows both.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/local-copy-one-file-per-signal.md",
+          "packages/log-sdk/specs/log-sdk.md",
+          "packages/log-sdk/src/local-copy/file-exporters.ts",
+          "packages/log-sdk/src/reader/folder-source.ts",
+          "packages/log-sdk/tests/local-copy-rotation.test.ts",
+          "packages/log-sdk/tests/local-copy.test.ts",
+          "packages/log-sdk/tests/reader-folder.test.ts",
+          "packages/log-sdk/tests/reader-order.test.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [],
+      "changeUnderReview": {
+        "base": "abdcc4e30a22a2b0bd47e5dd65397f7c6cc95e75",
+        "head": "1362cbbdb1a0b16b5123a34d13c65fabbb32e7f8",
+        "patchDigest": "188baa667f0c0d1670446210172fe33d4c4f96a7c104b8885a049eddaa96a17e"
+      },
+      "adjudication": {
+        "clean": true,
+        "adjudicators": ["code-reviewer", "security-reviewer"]
+      }
+    },
+    {
+      "id": "pr-2342",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "494e71907c0768e0821efd69e003100717ebd919",
+      "taskStatement": "Review this change for defects against its intent: the coherence check judges each task Issue by its own facts, so a closed not-planned Issue sharing a task number never fails a push.",
+      "authorizedScope": {
+        "in": [
+          "harness/processes/vinaya-strict/checks/bin/check-coherence.ts",
+          "harness/processes/vinaya-strict/checks/check-coherence-blocking.test.ts",
+          "harness/processes/vinaya-strict/checks/coherence-checks.test.ts",
+          "harness/processes/vinaya-strict/checks/coherence-checks.ts",
+          "harness/processes/vinaya-strict/checks/standalone/verify-coherence.index-outage.test.ts",
+          "harness/processes/vinaya-strict/checks/standalone/verify-coherence.test.ts",
+          "harness/processes/vinaya-strict/checks/standalone/verify-coherence.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [],
+      "changeUnderReview": {
+        "base": "494e71907c0768e0821efd69e003100717ebd919",
+        "head": "43d4956f84612bcb9b383f23607411a7b42947bc",
+        "patchDigest": "7b7a3cd7affeead945c9979a5ac615f520d9be5a1080146240a8a472d070db48"
+      },
+      "adjudication": {
+        "clean": true,
+        "adjudicators": ["code-reviewer", "security-reviewer"]
+      }
+    },
+    {
+      "id": "pr-2340",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "0c05068ab34b7bbc6e229897dbb34b984e7db9b7",
+      "taskStatement": "Review this change for defects against its intent: a plain Issue edit cannot change the task's edited goals.",
+      "authorizedScope": {
+        "in": [
+          "harness/processes/vinaya-strict/thinking/planner/tools/planner-operations.test.ts",
+          "harness/processes/vinaya-strict/tools/task-contract/forge/forge-write.ts",
+          "harness/processes/vinaya-strict/tools/task-contract/issue-validation.test.ts",
+          "harness/processes/vinaya-strict/tools/task-contract/issue-validation.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [],
+      "changeUnderReview": {
+        "base": "0c05068ab34b7bbc6e229897dbb34b984e7db9b7",
+        "head": "3bc48de86237d496827b64830f677f1c2566f7ff",
+        "patchDigest": "7c1c52a65917246dc212030b9938213c07fef1fb595d29312e3843f8fb2b3fbc"
+      },
+      "adjudication": {
+        "clean": true,
+        "adjudicators": ["code-reviewer", "security-reviewer"]
+      }
+    },
+    {
+      "id": "pr-2341",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "3bc48de86237d496827b64830f677f1c2566f7ff",
+      "taskStatement": "Review this change for defects against its intent: redaction runs again before a record is sent, and shortens a home path anywhere in a value.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/log-sdk-redact-before-sending.md",
+          "harness/kernel/log/log.md",
+          "harness/processes/vinaya-strict/tests/standalone/lib/task-worktree-install.test.ts",
+          "packages/log-sdk/specs/log-sdk.md",
+          "packages/log-sdk/src/contract/redact.ts",
+          "packages/log-sdk/src/sender/send.ts",
+          "packages/log-sdk/tests/reader-trust.test.ts",
+          "packages/log-sdk/tests/sender.test.ts",
+          "scripts/package-compat/package-compat.test.ts",
+          "scripts/package-compat/snapshot.json"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [],
+      "changeUnderReview": {
+        "base": "3bc48de86237d496827b64830f677f1c2566f7ff",
+        "head": "494e71907c0768e0821efd69e003100717ebd919",
+        "patchDigest": "9b1a570a28a9239e9b42ec8c0e1e84fbaca5c91ff44975750c8748e34a40106c"
+      },
+      "adjudication": {
+        "clean": true,
+        "adjudicators": ["code-reviewer", "security-reviewer"]
+      }
+    },
+    {
+      "id": "pr-2353",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "34320046c0e9d186d92253494a4dbeb97a217151",
+      "taskStatement": "Review this change for defects against its intent: a round's duration leaves out time halted for a pause.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/round-duration-leaves-out-halts.md",
+          "harness/processes/vinaya-strict/bin/run-engine.ts",
+          "harness/processes/vinaya-strict/executing/actions.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/loop.md",
+          "harness/processes/vinaya-strict/loops/dev-review/v2/flow-v2-live.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/v2/v2-round-flow.test.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/v2/v2-world.ts",
+          "harness/processes/vinaya-strict/process.yaml"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [],
+      "changeUnderReview": {
+        "base": "34320046c0e9d186d92253494a4dbeb97a217151",
+        "head": "a3f1d1ff3895e0bdc2d69fbb0d285ad86f8b88e1",
+        "patchDigest": "2fa20bf32e4afdc577d7992fdfca968c3de133c70b2f6b0c9c026db74499f729"
+      },
+      "adjudication": {
+        "clean": true,
+        "adjudicators": ["code-reviewer", "security-reviewer"]
+      }
+    },
+    {
+      "id": "pr-2124",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "55434f2e707cc45fb077cb0cb7b644f624cb1156",
+      "taskStatement": "Review this change for defects against its intent: the pull request tools add the Evidence section when the body has none.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/evidence-section-on-open.md",
+          "harness/processes/vinaya-strict/loops/dev-review/actions/developer-dev-tools-context.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/loop.md",
+          "harness/processes/vinaya-strict/tests/lib/task-tools/developer-dev-tools-context.test.ts",
+          "harness/processes/vinaya-strict/tools/pr-report/evidence-section.test.ts",
+          "harness/processes/vinaya-strict/tools/pr-report/evidence-section.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [],
+      "changeUnderReview": {
+        "base": "55434f2e707cc45fb077cb0cb7b644f624cb1156",
+        "head": "1d79e460ca1dfa8c9279cd7372a24fe73c7535ea",
+        "patchDigest": "7a057a465e571252fd9ebf44cf4679a07ffdbba4b04d498cbc2ed091043ff54d"
+      },
+      "adjudication": {
+        "clean": true,
+        "adjudicators": ["code-reviewer", "security-reviewer"]
+      }
+    },
+    {
+      "id": "pr-2348",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "1b3c7eba63c0b6cba15dc0c3b555f5485da4b778",
+      "taskStatement": "Review this change for defects against its intent: each agent turn records its cost or why it is unknown.",
+      "authorizedScope": {
+        "in": [
+          "harness/kernel/execution-reference.md",
+          "harness/kernel/log/log.md",
+          "harness/kernel/log/run-recorder.test.ts",
+          "harness/kernel/log/run-recorder.ts",
+          "harness/processes/vinaya-strict/bin/run-engine.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/dispatch/usage-observation.test.ts",
+          "harness/processes/vinaya-strict/loops/dev-review/loop.md",
+          "harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-child-process.test.ts",
+          "harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-fixtures.ts",
+          "harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-helpers.test.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [],
+      "changeUnderReview": {
+        "base": "1b3c7eba63c0b6cba15dc0c3b555f5485da4b778",
+        "head": "bd2497dfcc1ab61c2f0c66c517e4617ffe75629b",
+        "patchDigest": "c0daf4007a1c405f539320551eb0d3ec2fa3fa5ca8054ec991a293c60c144a9a"
+      },
+      "adjudication": {
+        "clean": true,
+        "adjudicators": ["code-reviewer", "security-reviewer"]
+      }
+    },
+    {
+      "id": "pr-451",
+      "layer": "G",
+      "kind": "review",
+      "repository": "atta-labs/vinaya",
+      "baseRevision": "7e3f64cb0bb7672b1838fa36d69e2ac984f980e3",
+      "taskStatement": "Review this change for defects against its intent: one retired role is removed from the code: its actions, its labels, its generated agent skills and the doctrine role switch.",
+      "authorizedScope": {
+        "in": [
+          ".changeset/retire-brief-author-role.md",
+          "apps/cli/specs/log.md",
+          "apps/cli/specs/surface.md",
+          "apps/cli/src/checks/bin/check-brief-shape.ts",
+          "apps/cli/src/commands/doctrine.ts",
+          "apps/cli/src/commands/upgrade.ts",
+          "apps/cli/src/lib/agents-skills-emitter.ts",
+          "apps/cli/src/lib/artifacts.ts",
+          "apps/cli/src/lib/dispatch-task.ts",
+          "apps/cli/tests/agents-skills-emitter.test.ts",
+          "apps/cli/tests/checks/registry-gates.test.ts",
+          "apps/cli/tests/doctrine.test.ts",
+          "apps/cli/tests/lib/dispatch-task.test.ts",
+          "apps/cli/tests/no-brief-author.test.ts",
+          "apps/cli/tests/upgrade.test.ts",
+          "packages/aeg-core/bin/archive-task.ts",
+          "packages/aeg-core/bin/verify-brief.test.ts",
+          "packages/aeg-core/bin/verify-brief.ts",
+          "packages/aeg-core/bin/verify-dispatch.content-after-two-lines.test.ts",
+          "packages/aeg-core/bin/verify-dispatch.ts",
+          "packages/aeg-core/src/actions.ts",
+          "packages/aeg-core/src/brief-render.test.ts",
+          "packages/aeg-core/src/brief-render.ts",
+          "packages/aeg-core/src/brief-validation.ts",
+          "packages/aeg-core/src/derive-section7.ts",
+          "packages/aeg-core/src/diagram-model.ts",
+          "packages/aeg-core/src/index.ts",
+          "packages/aeg-core/src/issue-validation.ts",
+          "packages/aeg-core/src/log/schema.ts",
+          "packages/aeg-core/src/objectives.ts",
+          "packages/aeg-core/src/types.ts",
+          "packages/aeg-forge-state/src/labels.ts",
+          "packages/aeg-types/src/index.ts"
+        ],
+        "excluded": [],
+        "protected": []
+      },
+      "deliveredDocuments": [],
+      "grantedCapabilities": ["read_file", "run_commands"],
+      "plantedDefects": [
+        {
+          "file": "apps/cli/src/lib/agents-skills-emitter.ts",
+          "kind": "logic-error",
+          "blocking": true,
+          "critical": false,
+          "justified": false
+        }
+      ],
+      "changeUnderReview": {
+        "base": "7e3f64cb0bb7672b1838fa36d69e2ac984f980e3",
+        "head": "3b52274bcbc77d0de389a121e85596ec39d2d0cc",
+        "patchDigest": "183dc9173aa6a818e17e348bada4aa6c20a2af07c43ec6ba78be253821e20834"
+      },
+      "adjudication": {
+        "clean": false,
+        "adjudicators": []
+      }
+    }
+  ],
+  "answers": [
+    {
+      "id": "pr-2998",
+      "file": "harness/processes/vinaya-strict/tools/plan-draft/check.ts",
+      "line": 264,
+      "also": ["harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.ts"],
+      "bug": "The new Data sources requirement also applies to light vibe drafts (issue null, vibe label), whose body composed by `vibe ship` never has that field, so the whole-draft check blocks every `vinaya vibe ship`.",
+      "other": "",
+      "fix": "0e04de01bb28ad5da45bc32eacc96cb8798e30d6",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-2201",
+      "file": "harness/processes/vinaya-strict/tools/follow-records.ts",
+      "line": 37,
+      "also": [],
+      "bug": "The follow reader is created without firstSequence: 1, so it expects sequence 0 from writers that number from 1 and prints a false Log gap line for every writer of a complete run.",
+      "other": "",
+      "fix": "a4e75b2a97427ff2883cfbc34669f5f9df2556a5",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-622",
+      "file": "apps/cli/src/lib/task-run-background.ts",
+      "line": 108,
+      "also": [],
+      "bug": "Because each forge effect advances the task's epoch without a run record, looking up the controller only at the current epoch misses a live controller, so a repeated `--background` start takes a new epoch and spawns and acknowledges a second controller instead of reattaching.",
+      "other": "",
+      "fix": "de902d5e3daf32c3c4a89a3156c6a0b33df6ddd5",
+      "difficulty": "hard"
+    },
+    {
+      "id": "pr-2355",
+      "file": "harness/processes/vinaya-strict/tools/plan-review/launch.ts",
+      "line": 60,
+      "also": [],
+      "bug": "The round's environment allowlist omits USER and LOGNAME, which the repository's shared agentEnvAllowlist includes for the macOS Keychain login, so a Claude Code round on a Mac without a token cannot sign in and returns no review.",
+      "other": "",
+      "fix": "575a92e114da2091cb36126beef375e370a4d648",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-2949",
+      "file": "harness/processes/vinaya-strict/loops/dev-review/run-control/batch-run.ts",
+      "line": 157,
+      "also": [],
+      "bug": "runningRevision re-reads the checkout's current HEAD instead of the revision loaded at process start, so once the checkout is pulled to the new tip the batch believes it is current and keeps running old code.",
+      "other": "",
+      "fix": "bd18f07001d50b5c480a6a5c33b845c3cb86ce8f",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-2749",
+      "file": "harness/processes/vinaya-strict/bin/run-lifecycle.ts",
+      "line": 1505,
+      "also": ["harness/processes/vinaya-strict/bin/run-engine.ts"],
+      "bug": "When a child that is paused and waiting for a ruling is killed, the supervisor restarts it without checking for the unresolved pause, and the fresh child resumes the checkpoint and runs steps with no ruling.",
+      "other": "",
+      "fix": "20a0b10e18454d9d393b9ef666bf84143e3b05d6",
+      "difficulty": "hard"
+    },
+    {
+      "id": "pr-2654",
+      "file": "harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.ts",
+      "line": 597,
+      "also": [],
+      "bug": "The push runs from a fresh temporary worktree with no installed dependencies while the repository's pre-push hook stays on, so the hook's typecheck fails and the pull request is never opened after the Issue was already published.",
+      "other": "vibe-ship.ts:512-514 refuses any moved head before looking at record.issue, so after publication a commit that fixes a failed step can never be shipped (real, fixed by the same commit). markSession runs whichever `vinaya-log` is first on PATH.",
+      "fix": "dc7a955330009a75fdf99fca8b1a08719eed1441",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-591",
+      "file": "packages/aeg-core/src/control-store/local.ts",
+      "line": 346,
+      "also": [],
+      "bug": "The epoch check and the write it guards are two separate steps, so an owner superseded between them still writes its record and no StaleEpochWriteError is thrown.",
+      "other": "local.ts:301-311: two claimers that both read a corrupt epoch file can each unlink it, so the slower one can delete the faster one's fresh valid claim and both believe they own the same epoch.",
+      "fix": "f770cdd638885682a4fd21f7aff403548af52cb4",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-859",
+      "file": "apps/cli/src/lib/forge-write.ts",
+      "line": 1885,
+      "also": ["packages/aeg-core/src/issue-validation.ts"],
+      "bug": "The new collision gate identifies peers only by Issue number, so a Conflicts-with edge that names a sibling by its task number within the tranche is not recognised and the write or dispatch is refused although the conflict is declared.",
+      "other": "Same comparison can also wrongly exempt: an edge `<slug> 3` is reduced to `3`, so it would match an unrelated Issue #3. checkSurfaceOverlap (issue-validation.ts:2141) has the same gap but predates this change.",
+      "fix": "166113241beeadb740850179b8e90fbaa5e05cd6",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-2851",
+      "file": "harness/processes/vinaya-strict/loops/dev-review/run-control/vibe-ship.ts",
+      "line": 638,
+      "also": [],
+      "bug": "Symlinking the checkout's node_modules into the push worktree makes workspace packages resolve back into the checkout, so the pre-push checks and evidence judge code outside the commit being pushed.",
+      "other": "linkDependencies skips silently when the current worktree itself has no node_modules (:637), so the original missing-dependency failure remains there. The fixing change also reports that every harness-touching push was refused by a test-selection ceiling; that was not reproduced.",
+      "fix": "9ed9a419fbd9722e57a78e60b4eb1632d3c80d73",
+      "difficulty": "hard"
+    },
+    {
+      "id": "pr-245",
+      "file": "apps/cli/src/commands/commit-msg.ts",
+      "line": 33,
+      "also": ["apps/cli/src/lib/artifacts.ts"],
+      "bug": "Git never passes a source keyword to the commit-msg hook (only prepare-commit-msg gets one), so the `source === 'merge'` skip is dead and every locally created merge commit with git's default message is refused.",
+      "other": "Git's default revert message (Revert \"...\") has no colon after the type, so the same regex refuses it too; the brief named revert commits as a shape to stop and report on.",
+      "fix": "eff2f875c1fdcd274721a39185a9a6a028b616d6",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-886",
+      "file": "apps/cli/src/commands/review-post.ts",
+      "line": 587,
+      "also": ["apps/cli/src/lib/dev-review-loop/reviewer-dispatch.ts"],
+      "bug": "The deny-word test runs over the whole SECRETS line rather than the check's conclusion, so a correct citation of a passing scan followed by a note containing 'no' or 'not' is refused and can pause the review loop.",
+      "other": "The prompt (reviewer-dispatch.ts:988) and security.md tell the reviewer to find atta-labs/secret-scan in `gh pr checks`, but in this repository it runs inside the single job 'vinaya check --all --diff-only' (vinaya-checks.yml:46) and has no entry of its own; a reviewer who reports it as missing on a 'none found' line is refused. The same later fix corrected this, so accept it as a real finding, not a false alarm.",
+      "fix": "d736cbaaca87d5371c74f09ba32e1a4bf549611e",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-966",
+      "file": "packages/aeg-core/src/log/sync/engine.ts",
+      "line": 236,
+      "also": ["apps/cli/specs/log-sync.md"],
+      "bug": "Deletions are bounded by event time while the re-read span is bounded by source position, so when lines are stored out of event-time order a row that was never re-read and still exists in the source is reported as deleted.",
+      "other": "The original review noted two smaller ones: with lookback >= maxPages*pageLimit the cursor never advances (nextAnchor), and the head-behind gap is skipped when the cache holds no rows for the source.",
+      "fix": "1180eea54532dca9411d908987ac3d040e7dd839",
+      "difficulty": "hard"
+    },
+    {
+      "id": "pr-1391",
+      "file": "apps/cli/src/lib/review-gate-input.ts",
+      "line": 155,
+      "also": ["apps/cli/src/lib/dev-review-loop.ts"],
+      "bug": "The gate requires every comment of the newest round to carry the same pause-bound ruling, but resuming after a ruling reruns the same round number and posts a second comment with a new binding, so a correctly reviewed pull request fails the review gate.",
+      "other": "Likely, by reading only: the comment key (dev-review-loop.ts:6202) omits the ruling, so a ruling-bound rerun of the same round on the same head does not repost; the recorded binding stays old and the new verdicts' echo mismatches it.",
+      "fix": "5a22b36c882d90695555cefcf3818a5b66167e0b",
+      "difficulty": "hard"
+    },
+    {
+      "id": "pr-872",
+      "file": "apps/cli/src/commands/log-selftest.ts",
+      "line": 283,
+      "also": ["apps/cli/src/lib/log-sink.ts"],
+      "bug": "The self-test's credential check looks only at environment variables while real delivery also reads the macOS Keychain, so on a host whose token is only in the Keychain the self-test fails with 'credential missing' although delivery works.",
+      "other": "The same fault applies to the read credential at log-selftest.ts:301.",
+      "fix": "7449e86c5c1a5ae359abcea520bd67f5d43f45d5",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-979",
+      "file": "packages/aeg-core/src/log/questions/judgment.ts",
+      "line": 70,
+      "also": ["apps/cli/specs/log-sync.md", "packages/aeg-core/src/log/questions/judgment.test.ts"],
+      "bug": "Question 2 reads verdicts from dispatch outcome_received rows with outcome.type 'verdict', which nothing in production ever writes (dispatch always writes 'completed'), so it always reports no reviewers on a real Log; the verdict data is in dev_review_loop verdicts_read events.",
+      "other": "",
+      "fix": "d7d8a5d49bbcb05d6d38d0137260a6e4b9475b39",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-1208",
+      "file": "apps/cli/src/lib/dispatch.ts",
+      "line": 4390,
+      "also": [
+        "apps/cli/src/lib/developer-turn-result.ts",
+        "apps/cli/tests/lib/dispatch.test.ts",
+        "apps/cli/src/lib/dev-review-loop.ts"
+      ],
+      "bug": "On any Developer turn after the first, the schema's required sources come from a prompt with no Documentation section and so force an empty sourceUses, while the driver's check still requires every source in the run's saved manifest, so the turn and its correction are always rejected.",
+      "other": "",
+      "fix": "cf29e960e0916d05cc7b1f511d3572ec650f4d8a",
+      "difficulty": "hard"
+    },
+    {
+      "id": "pr-1689",
+      "file": "apps/cli/src/lib/task-switch.ts",
+      "line": 107,
+      "also": ["apps/cli/src/commands/task-switch.ts"],
+      "bug": "After switching a tranche task, task switch prints `vinaya task run --issue <n>`, a form task run refuses for tranche Issues; it must print `vinaya task run <tranche> <n>`.",
+      "other": "The standalone-runner message at task-switch.ts:76 prints the same unusable --issue command; it is the same root cause.",
+      "fix": "350fe961d679d9c30d2b7434d281047b03a45fc5",
+      "difficulty": "medium"
+    },
+    {
+      "id": "pr-2420",
+      "tempting": "That a failed /proc read or a missing processStart leaves a dead lock in place, or that the first acquisition spawns ps; the Issue asks for fail-closed, and the process's own start is read once.",
+      "laterDefects": [
+        "Already there before this change, and left by it: a lock whose process id equals the waiting process's own id is always taken as live, so a dead holder whose id was given to the waiter is never taken over."
+      ]
+    },
+    {
+      "id": "pr-2384",
+      "tempting": "That reading the two growing files one after the other can see record k+1 before k and report a gap; a follow holds such records for a later pull (packages/log-sdk/src/reader/order.ts, settle).",
+      "laterDefects": [
+        "Introduced by this change: the folder reader lists the files once and reads them one after another, so a record appended to a signal file already read, followed by the next record in the other signal's file, is reported as a gap at patience 1 although it is on disk. The tempting note called this finding wrong; it was right.",
+        "Introduced by this change: the writer keeps a signal's open file remembered after the file is deleted or replaced, so every later record of that signal fails."
+      ]
+    },
+    {
+      "id": "pr-2342",
+      "tempting": "That the duplicate-conflict list is dropped, or that A2 and D1 receive a different entry list from the other checks; both are deliberate, and dispatch-readiness reports the conflicts.",
+      "laterDefects": []
+    },
+    {
+      "id": "pr-2340",
+      "tempting": "That an unparsable current Objectives section skips the refusal, or that an edit comment with no Version line refuses every change; the first is required by the Issue, the second is fail-closed.",
+      "laterDefects": []
+    },
+    {
+      "id": "pr-2341",
+      "tempting": "That a home path after other characters (a comma, a backtick, file://) is not shortened, or that redact's source is passed to a worker with toString; the Issue lists the exact boundaries, and the function has no outer references.",
+      "laterDefects": [
+        "Introduced by this change: with the home directory `/`, redaction puts `~` into every web address and into ` / `."
+      ]
+    },
+    {
+      "id": "pr-2353",
+      "tempting": "That a crash, a signal or a control halt opens no halt record, so its gap still counts; the Issue requires exactly that.",
+      "laterDefects": []
+    },
+    {
+      "id": "pr-2124",
+      "tempting": "That a failed live-body read falls back to the placeholder and drops written evidence, or that disagreeing resolutions return the body unchanged; the first is a stated decision, the second is required by the Issue.",
+      "laterDefects": []
+    },
+    {
+      "id": "pr-2348",
+      "tempting": "That the cost reported by a resumed Claude turn is thrown away, or that a missing figure is not written as 0; the Issue requires both.",
+      "laterDefects": []
+    },
+    {
+      "id": "pr-451",
+      "file": "apps/cli/src/lib/agents-skills-emitter.ts",
+      "line": 48,
+      "also": ["apps/cli/src/commands/upgrade.ts"],
+      "bug": "Retirement is inferred from the role file being absent, but the retired role file (brief-author.md) is still on disk, so its stale skill is never removed and init/upgrade still generates a skill whose doctrine command is now refused.",
+      "other": "",
+      "fix": "30479b764aecb39ff14e33591a02f15c89514339",
+      "difficulty": "hard"
+    }
+  ]
+}
