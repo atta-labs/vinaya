@@ -101,6 +101,8 @@ jobs:
       decision: ${{ steps.plan.outputs.decision }}
       shadow_state: ${{ steps.plan.outputs.shadow_state }}
       shadow_jobs: ${{ steps.plan.outputs.shadow_jobs }}
+      # Read by `record-reads`: anything but `false` records.
+      record_due: ${{ steps.record-due.outputs.record_due }}
     permissions:
       contents: read
       issues: read
@@ -176,6 +178,19 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      # Whether this push records what its tests read (`scripts/ci/record-due.ts`):
+      # every third merge does, counted on the first-parent line of this job's
+      # full history. It never fails the job: when it gives no answer, the push
+      # records.
+      - name: Decide whether this push records test reads
+        id: record-due
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: bun scripts/ci/record-due.ts --before "$BEFORE_SHA" --after "$AFTER_SHA" --github-output "$GITHUB_OUTPUT"
 
       # The CI plan (`scripts/ci/impact-plan.ts`): one plan bound to the base,
       # the approved pull-request head and the tested merge commit, deciding
@@ -473,7 +488,7 @@ jobs:
             bun scripts/test-suites/schedule.ts --run --placement build --decision "$RUNNER_TEMP/build-decision.json" --summary "$GITHUB_STEP_SUMMARY"
             exit $?
           fi
-          bun test ./scripts/test-suites/bun-runtime.test.ts ./scripts/vinaya-checks/ui-rules.test.ts ./scripts/vinaya-checks/process-version-bump.test.ts ./scripts/vinaya-checks/no-aeg-token.test.ts ./scripts/vinaya-checks/no-binary-sources.test.ts ./scripts/test-suites/inventory-check.test.ts ./scripts/test-suites/relocation-fixture.test.ts ./scripts/test-suites/schedule.test.ts ./scripts/test-suites/independence-check.test.ts ./scripts/test-suites/staged-driver-move.test.ts ./scripts/test-suites/recorded-selection.test.ts ./scripts/test-suites/read-records.test.ts ./scripts/ci/ci-limits-diagnostic.test.ts ./scripts/ci/config-probe.test.ts ./scripts/ci/impact-plan.test.ts ./scripts/ci/job-oracle.test.ts ./scripts/ci/runner-resolver.test.ts ./scripts/release/release.test.ts ./scripts/test-suites/local-run.test.ts ./scripts/test-suites/turbo-test-task-uncached.test.ts ./scripts/ci/record-reads.test.ts ./scripts/ci/mutate-changes.test.ts ./scripts/ci/safety-check.test.ts ./scripts/test-suites/real-replay.test.ts ./scripts/test-suites/alias-readers.test.ts ./scripts/marker-rewrite/rewrite-open-threads.test.ts ./harness/processes/minimal/minimal-process.test.ts
+          bun test ./scripts/test-suites/bun-runtime.test.ts ./scripts/vinaya-checks/ui-rules.test.ts ./scripts/vinaya-checks/process-version-bump.test.ts ./scripts/vinaya-checks/no-aeg-token.test.ts ./scripts/vinaya-checks/no-binary-sources.test.ts ./scripts/test-suites/inventory-check.test.ts ./scripts/test-suites/relocation-fixture.test.ts ./scripts/test-suites/schedule.test.ts ./scripts/test-suites/independence-check.test.ts ./scripts/test-suites/staged-driver-move.test.ts ./scripts/test-suites/recorded-selection.test.ts ./scripts/test-suites/read-records.test.ts ./scripts/ci/ci-limits-diagnostic.test.ts ./scripts/ci/config-probe.test.ts ./scripts/ci/impact-plan.test.ts ./scripts/ci/job-oracle.test.ts ./scripts/ci/runner-resolver.test.ts ./scripts/release/release.test.ts ./scripts/test-suites/local-run.test.ts ./scripts/test-suites/turbo-test-task-uncached.test.ts ./scripts/ci/record-reads.test.ts ./scripts/ci/record-due.test.ts ./scripts/ci/mutate-changes.test.ts ./scripts/ci/safety-check.test.ts ./scripts/test-suites/real-replay.test.ts ./scripts/test-suites/alias-readers.test.ts ./scripts/marker-rewrite/rewrite-open-threads.test.ts ./harness/processes/minimal/minimal-process.test.ts
       - name: Print this job's GitHub quota use (end)
         if: ${{ always() }}
         env:
@@ -1053,13 +1068,14 @@ jobs:
           exit 0
 
   # The read recorder (`scripts/ci/record-reads.ts`): on a push to the default
-  # branch only, runs every scheduled test file as its own process under
-  # `strace -f -yy -e trace=%file,getdents64` — child processes included — and
-  # stores the paths each file opened or probed and the folders it listed as a
-  # workflow artifact named for this exact commit, kept 60 days. A later change
-  # is selected from that record (`scripts/test-suites/read-records.ts` fetches
-  # it with `gh run download`, which needs `actions: read`); a test file that
-  # fails while recorded gets no record and keeps its static selection.
+  # branch only, and only for every third merge (the build job's `record_due`),
+  # runs every scheduled test file as its own process under `strace -f -yy -e
+  # trace=%file,getdents64` — child processes included — and stores the paths
+  # each file opened or probed and the folders it listed as a workflow artifact
+  # named for this exact commit, kept 60 days. A later change is selected from
+  # that record (`scripts/test-suites/read-records.ts` fetches it with `gh run
+  # download`, which needs `actions: read`); a test file that fails while
+  # recorded gets no record and keeps its static selection.
   #
   # The work is split into shards: each records one round-robin slice of the
   # sorted test list (`--shard <i>/<n>`) and stores a partial artifact, and
@@ -1072,7 +1088,8 @@ jobs:
   # conclusion about the tests. Each shard's wall time is in the step summary.
   record-reads:
     name: Record test reads (Linux) — shard ${{ matrix.shard }}
-    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: build
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.build.outputs.record_due != 'false'
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 60

@@ -453,12 +453,7 @@ describe('the workflow the plan drives', () => {
         'test-types-packages'
       ].sort()
     )
-    // The read recorder's shards and their merge run on a push only, and nothing but the merge, the required check
-    // included, waits for them.
-    for (const recorder of ['record-reads', 'record-reads-merge'])
-      expect(workflow.jobs[recorder]?.if).toBe(
-        "github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
-      )
+    // Nothing but the merge, the required check included, waits for the read recorder's shards or their merge.
     expect(workflow.jobs['record-reads-merge']?.needs).toBe('record-reads')
     for (const [id, job] of Object.entries(workflow.jobs)) {
       if (id !== 'record-reads-merge') expect([job.needs ?? []].flat()).not.toContain('record-reads')
@@ -477,6 +472,37 @@ describe('the workflow the plan drives', () => {
       expect(workflow.jobs[job]?.needs).toBe('build')
     expect(workflow.jobs['sandbox-conformance']?.name).toBe('Sandbox conformance (Linux)')
     expect(workflow.jobs.aggregate?.name).toBe('Vinaya CI')
+  })
+
+  it('runs both recording jobs on a push to the default branch only, the first when the build job says it is due', () => {
+    const onDefaultBranch =
+      "github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+    // Anything but `false` records, so a decision that gave no answer records.
+    expect(workflow.jobs['record-reads']?.if).toBe(`${onDefaultBranch} && needs.build.outputs.record_due != 'false'`)
+    expect(workflow.jobs['record-reads']?.needs).toBe('build')
+    expect(workflow.jobs['record-reads-merge']?.if).toBe(onDefaultBranch)
+    expect(workflow.jobs['record-reads-merge']?.needs).toBe('record-reads')
+  })
+
+  it('decides in one build step that cannot fail its job', () => {
+    const steps = (workflow.jobs.build?.steps ?? []) as Record<string, unknown>[]
+    const deciding = steps.filter((step) => String(step.run).includes('scripts/ci/record-due.ts'))
+    expect(deciding).toHaveLength(1)
+    expect(deciding[0]).toMatchObject({
+      id: 'record-due',
+      if: "github.event_name == 'push'",
+      'continue-on-error': true,
+      env: { BEFORE_SHA: '${{ github.event.before }}', AFTER_SHA: '${{ github.sha }}' }
+    })
+    expect(workflow.jobs.build?.outputs?.record_due).toBe('${{ steps.record-due.outputs.record_due }}')
+  })
+
+  it('lets no condition but the recorder’s read the answer', () => {
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      if (id === 'record-reads') continue
+      for (const condition of [job.if, ...(job.steps ?? []).map((step) => step.if)])
+        expect(condition ?? '').not.toContain('record_due')
+    }
   })
 
   it('the merge job restores the last record by its prefix, hands it to the merge and saves the new one under its commit', () => {
