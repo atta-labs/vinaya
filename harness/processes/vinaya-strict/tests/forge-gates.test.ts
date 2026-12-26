@@ -338,6 +338,8 @@ async function run(
     ...task.bound,
     localGateControl: () => ({ control: 'local-gate', active: true, detail: '', remedy: '' }),
     probeAgentSandbox: async () => ({ ok: true }),
+    // Unstubbed, the scanner's setting is read from the default branch on GitHub.
+    resolveSecurityScanCommand: () => null,
     resolveParentHead: () => 'p'.repeat(40),
     fetchParentCiConclusion: () => next(forge.parentConclusion ?? ['green']),
     fetchParentFailingCheckRuns: () =>
@@ -423,6 +425,46 @@ async function run(
 }
 
 const stepsNamed = (observed: Observed, node: string) => observed.steps.filter((step) => step.node === node)
+
+/** The calls `round` made to a `gh` first on the search path, which records each one and fails. */
+async function ghCallsDuring(round: () => Promise<void>): Promise<string> {
+  const bin = fixtureDir('forge-gates-round-gh-')
+  roots.push(bin)
+  const record = join(bin, 'calls.log')
+  writeFileSync(record, '')
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> '${record}'\nexit 1\n`, { mode: 0o755 })
+  const savedPath = process.env.PATH
+  const savedRepository = process.env.GITHUB_REPOSITORY
+  process.env.PATH = `${bin}:${savedPath ?? ''}`
+  // A settings read names a repository even in a checkout with no GitHub remote.
+  process.env.GITHUB_REPOSITORY = 'owner/name'
+  try {
+    await round()
+    return readFileSync(record, 'utf8')
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH
+    else process.env.PATH = savedPath
+    if (savedRepository === undefined) delete process.env.GITHUB_REPOSITORY
+    else process.env.GITHUB_REPOSITORY = savedRepository
+  }
+}
+
+test('one gate round sends no request to GitHub', async () => {
+  let outcome = ''
+  const calls = await ghCallsDuring(async () => {
+    const observed = await run('claude', {
+      ci: ['green'],
+      mergeable: ['MERGEABLE'],
+      conflictFiles: [],
+      prBody: `Closes #${TASK}`,
+      failedRunIds: [],
+      rerunTurnsGreen: false
+    })
+    outcome = observed.outcome
+  })
+  expect(calls).toBe('')
+  expect(outcome).toBe('completed')
+})
 
 for (const agent of AGENTS) {
   describe(`the forge CI step (${agent})`, () => {

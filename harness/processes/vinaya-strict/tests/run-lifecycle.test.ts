@@ -266,6 +266,7 @@ function stubRun(scenario: Scenario = {}, runtimeDir = fixtureDir('lifecycle-'))
     taskInput: { branch: 'task/issue-7' } as TaskInput,
     handoffDeps: handoff.deps,
     actions,
+    heldPullRequestConflicts: async () => false,
     sink: {
       log: (event: unknown) => events.push(event as never),
       drain: async () => void calls.push('drain')
@@ -288,6 +289,23 @@ function stubRun(scenario: Scenario = {}, runtimeDir = fixtureDir('lifecycle-'))
   }
   const trace = (path: string): RunTrace => JSON.parse(readFileSync(path, 'utf8')) as RunTrace
   return { options, calls, events, actionRuns, spawns, runtimeDir, driverLog, trace, handoff }
+}
+
+/** The calls `run` made to a `gh` first on the search path, which records each one and fails. */
+async function ghCallsDuring(run: () => Promise<void>): Promise<string> {
+  const bin = fixtureDir('lifecycle-gh-')
+  const record = join(bin, 'calls.log')
+  writeFileSync(record, '')
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> '${record}'\nexit 1\n`, { mode: 0o755 })
+  const savedPath = process.env.PATH
+  process.env.PATH = `${bin}${delimiter}${savedPath ?? ''}`
+  try {
+    await run()
+    return readFileSync(record, 'utf8')
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH
+    else process.env.PATH = savedPath
+  }
 }
 
 /** Halts the run from inside an action, then lets the action succeed. */
@@ -654,6 +672,16 @@ describe('re-running a task', () => {
     expect(second.driverLog()).toContain('resuming the run from its checkpoint')
     // The round the checkpoint records, never the journal's next one (2).
     expect(seededRounds).toEqual([1])
+  })
+
+  test('a run continued from its checkpoint sends no request to GitHub', async () => {
+    const control = createRunControl()
+    const first = stubRun({ control, actions: { 'harness.run-gates': () => haltThen(control, 'stop') } })
+    expect((await runEngine(first.options)).exitCode).toBe(2)
+    const second = stubRun({}, first.runtimeDir)
+    const calls = await ghCallsDuring(async () => void (await runEngine(second.options)))
+    expect(calls).toBe('')
+    expect(second.driverLog()).toContain('resuming the run from its checkpoint')
   })
 
   test('a checkpoint whose pull request is now in conflict is not resumed: a fresh run sends the Developer back', async () => {
