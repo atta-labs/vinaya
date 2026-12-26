@@ -21,6 +21,7 @@ import type { Readable, Writable } from 'node:stream'
 import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-tools-server'
 import type { DeveloperToolContext } from '../actions/developer-dev-tools-context.js'
 import { forgeOutageRefusal } from '../actions/developer-dev-tools-context'
+import { credentialRefusal } from '../actions/live-developer-context'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { repairPlan, repairPreservesScope } from '@harness/workflow/tools/task-contract/plan-repair'
@@ -254,6 +255,9 @@ import {
 } from './v2-actions'
 import { checkReadyBaseline } from './ready-baseline'
 import { readRequiredCiLive } from './ci-recovery'
+import { readHeadWorkflows } from './early-draft'
+import { findOpenDraftPrForBranch } from '../driver/developer-dispatch'
+import { awaitsRunAfterDraft } from '../driver/gate-reading'
 import { CONTROL_FD, parseSupervisedCommandResult, RESULT_FD } from './supervised-command'
 import { carriedPass, carryKey } from './test-plan-carry'
 import { acquireRoundTestLock, type RoundTestLockOptions } from './round-test-lock'
@@ -451,6 +455,19 @@ export function endReadyDeferral(worktreePath: string): void {
   if (path) rmSync(path, { force: true })
 }
 
+/** The refusal of a title or body that may not be saved, so the Developer sees it in their own turn. */
+const stagedCredentialRefusal = (reason: string) => ({
+  ok: false as const,
+  error: devToolError(
+    'policy_refusal',
+    'same_attempt',
+    'not_started',
+    'credential-scan',
+    reason,
+    'Remove the value and call the tool again; nothing was saved.'
+  )
+})
+
 /**
  * The Developer's driver tools in version 2. While no pull request is open, `publish_changes` is a storage push
  * (the worktree is marked before it pushes, and each push that lands is reported), `open_pull_request` saves the
@@ -617,6 +634,8 @@ export function withV2DevTools(
     },
     openPullRequest: async (title, body) => {
       if (openPr() !== null) return base.openPullRequest(title, body)
+      const credentials = credentialRefusal(title, body)
+      if (credentials !== null) return stagedCredentialRefusal(credentials)
       const validated = options.validateBody ? await options.validateBody(title, body) : { ok: true as const }
       if (!validated.ok && validated.outage === true)
         return forgeOutageRefusal(
@@ -661,6 +680,8 @@ export function withV2DevTools(
     },
     updatePullRequestBody: async (body) => {
       if (openPr() !== null) return base.updatePullRequestBody(body)
+      const credentials = credentialRefusal(null, body)
+      if (credentials !== null) return stagedCredentialRefusal(credentials)
       const staged = options.store.read()
       options.store.write({ title: staged?.title ?? '', body })
       return {
@@ -2774,6 +2795,27 @@ export async function sweepReadyGateRuns(): Promise<void> {
   if (report.failed.length) throw new Error(`ready gate recovery cleanup failed: ${JSON.stringify(report.failed)}`)
 }
 
+/** The live functions of the draft beside the reviewers. */
+function draftFunctions(
+  drafts: NonNullable<Parameters<typeof liveV2Functions>[0]['drafts']>,
+  input: { worktreePath: string; branch: string; remoteUrl?: string | null }
+): Pick<
+  V2Functions,
+  'readHeadWorkflows' | 'findDraftPullRequest' | 'openDraftPullRequest' | 'writeDraftBody' | 'markPullRequestReady'
+> {
+  return {
+    // Judged against the default branch's tip as the remote reports it now; with none read, nothing is judged.
+    readHeadWorkflows: (head) => {
+      const tip = readFetchedMainTip(input.worktreePath, input.remoteUrl ?? null)
+      return tip === null ? null : readHeadWorkflows(input.worktreePath, head, tip)
+    },
+    findDraftPullRequest: () => findOpenDraftPrForBranch(input.branch),
+    openDraftPullRequest: (staged) => drafts.open(staged.title, staged.body),
+    writeDraftBody: (pr, body, title) => drafts.writeBody(pr, body, title),
+    markPullRequestReady: (pr) => drafts.markReady(pr)
+  }
+}
+
 /** Version 2's live functions for one task. */
 export function liveV2Functions(input: {
   worktreePath: string
@@ -2791,6 +2833,12 @@ export function liveV2Functions(input: {
   retryRead?: <T>(read: () => T, name: string) => T
   /** The Developer's own `open_pull_request` (version 1's), which opens through the forge behind its body checks. */
   openWithDeveloperTool: (title: string, body: string) => ReturnType<DevToolContext['openPullRequest']>
+  /** The driver's writes on the task's draft pull request; absent: no draft is opened. */
+  drafts?: {
+    open: (title: string, body: string) => Promise<{ ok: true; pr: number } | { ok: false; reason: string }>
+    writeBody: (pr: number, body: string, title: string) => Promise<void>
+    markReady: (pr: number) => void
+  }
   /** Writes the open pull request's Evidence block for the head the ready push passed. */
   writeEvidence?: V2Functions['writeEvidence']
   /** The ready push's test-run limit in milliseconds, read from the review policy; `READY_GATE_DEADLINE_MS` when absent. */
@@ -2921,6 +2969,8 @@ export function liveV2Functions(input: {
     },
     readRequiredCi: (request, observe) =>
       readRequiredCiLive(request, observe, input.retryRead ? { retry: input.retryRead } : {}),
+    skippedForDraft: (head, check, workflow) => awaitsRunAfterDraft(head, check, workflow),
+    ...(input.drafts ? draftFunctions(input.drafts, input) : {}),
     ...(progress ? { progressLine: progressLineWriter(progress) } : {}),
     ...(input.log ? { log: input.log } : {}),
     ...(input.writeEvidence ? { writeEvidence: input.writeEvidence } : {})

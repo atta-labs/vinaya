@@ -362,6 +362,8 @@ import {
   attributeDriverToolCalls,
   createLivePublicationState,
   createLiveDeveloperContext,
+  openDraftPullRequest,
+  writeDraftPullRequestBody,
   createGeneratedOutputControl,
   remoteDefaultRefs,
   type GeneratedOutputControl,
@@ -1690,6 +1692,9 @@ export const V2_PURE_READS: ReadonlySet<string> = new Set([
   'findOpenPullRequest',
   'readyDeadlineMs',
   'readRequiredCi',
+  'findDraftPullRequest',
+  'readHeadWorkflows',
+  'skippedForDraft',
   'progressLine',
   'progressEvery',
   'now',
@@ -3804,6 +3809,12 @@ export function engineLiveDevToolsContext(input: {
   settlePublication: (head: string) => Promise<void>
   /** The protected paths written since the turn began that no driver tool call wrote. */
   changedProtectedPaths: () => string[]
+  /** The driver's own writes on the task's draft pull request, made between Developer turns. */
+  drafts: {
+    open: (title: string, body: string) => ReturnType<typeof openDraftPullRequest>
+    writeBody: (pr: number, body: string, title: string) => Promise<void>
+    markReady: (pr: number) => void
+  }
 } {
   const deps = input.deps ?? engineDeveloperOperations()
   const state = createLivePublicationState(null)
@@ -3954,6 +3965,19 @@ export function engineLiveDevToolsContext(input: {
   }
   return {
     context,
+    drafts: {
+      open: (title, body) =>
+        servingDeveloperToolCall(() =>
+          attribution.driverToolCall(() =>
+            openDraftPullRequest(scope, { title, body, round: input.round(), agent: input.agent })
+          )
+        ),
+      writeBody: (pr, body, title) =>
+        servingDeveloperToolCall(() =>
+          attribution.driverToolCall(() => writeDraftPullRequestBody(scope, pr, body, title))
+        ),
+      markReady: (pr) => deps.markPullRequestReady({ prNumber: pr, repo: input.repo })
+    },
     beginTurn,
     completeTurn,
     state,
@@ -5453,6 +5477,7 @@ async function runLive(
         // A conflict's repair is proven against the default branch's tip the driver fetches from here.
         remoteUrl: readyRemoteUrl,
         openWithDeveloperTool: (title, body) => liveContext.context.openPullRequest(title, body),
+        drafts: liveContext.drafts,
         // The loop writes the Evidence block once the pull request is open; the Developer's v2 turn runs no tests.
         writeEvidence: async ({ pr, head }) => {
           try {

@@ -956,3 +956,112 @@ describe('advisory workflows: their runs never count toward the CI conclusion', 
     ).toEqual([])
   })
 })
+
+describe('a check skipped for a draft', () => {
+  const READY_AT = '2026-10-01T10:00:00Z'
+  const WORKFLOW = '.github/workflows/sandbox.yml'
+  const STARTS_ON_READY = 'on:\n  pull_request:\n    types: [opened, ready_for_review]\njobs: {}\n'
+  const NEVER_ON_READY = 'on:\n  pull_request:\n    types: [opened, synchronize]\njobs: {}\n'
+  const skippedAt = (startedAt: string | null, id = 1) => ({
+    id,
+    name: 'conformance',
+    status: 'completed',
+    conclusion: 'skipped',
+    started_at: startedAt,
+    check_suite_id: 900
+  })
+
+  /** What the settled read answers from the code host alone, in a fresh process. `ready` null: the timeline fails. */
+  function conclusion(checks: object[], ready: string[] | null, workflow = STARTS_ON_READY): string {
+    const dir = tempDir('vinaya-gh-draft-skip-')
+    const run = {
+      id: 50,
+      name: 'sandbox',
+      path: WORKFLOW,
+      check_suite_id: 900,
+      status: 'completed',
+      conclusion: 'success',
+      created_at: '2026-10-01T09:00:00Z'
+    }
+    const timeline = {
+      data: {
+        repository: {
+          object: {
+            associatedPullRequests: {
+              nodes: [
+                {
+                  isCrossRepository: false,
+                  timelineItems: { nodes: (ready ?? []).map((createdAt) => ({ createdAt })) }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+    writeFakeGh(
+      dir,
+      `
+case "$2" in
+  graphql) ${ready === null ? 'exit 1' : `printf '%s\\n' '${JSON.stringify(timeline)}'; exit 0`} ;;
+  *contents/*) printf '%s\\n' '${Buffer.from(workflow).toString('base64')}'; exit 0 ;;
+  *actions/runs/*/jobs*) exit 0 ;;
+  *actions/runs*) printf '%s\\n' '${JSON.stringify(run)}'; exit 0 ;;
+  *check-runs) ${checks.map((check) => `printf '%s\\n' '${JSON.stringify(check)}'`).join('; ')}; exit 0 ;;
+esac
+exit 1
+`
+    )
+    const r = runGateReading(dir, `console.log(fetchCiConclusion(${JSON.stringify(HEAD)}))`, {
+      VINAYA_DEV_REVIEW_LOOP_GH_RETRY_ATTEMPTS: '1'
+    })
+    expect(r.stderr).toBe('')
+    return r.stdout.trim()
+  }
+
+  it('check skipped for a draft: one skipped before the change to ready reads pending', () => {
+    expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [READY_AT])).toBe('pending')
+  })
+
+  it('check skipped for a draft: one skipped at that very moment reads pending', () => {
+    expect(conclusion([skippedAt(READY_AT)], [READY_AT])).toBe('pending')
+  })
+
+  it('check skipped for a draft: one with no start time reads pending', () => {
+    expect(conclusion([skippedAt(null)], [READY_AT])).toBe('pending')
+  })
+
+  it('check skipped for a draft: its new green run reads green', () => {
+    const rerun = { ...skippedAt('2026-10-01T10:01:00Z', 2), conclusion: 'success' }
+    expect(conclusion([skippedAt('2026-10-01T09:59:00Z'), rerun], [READY_AT])).toBe('green')
+  })
+
+  it('check skipped for a draft: on a pull request never a draft it reads as today', () => {
+    expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [])).toBe('green')
+  })
+
+  it('check skipped for a draft: a timeline that cannot be read is not green', () => {
+    expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], null)).toBe('pending')
+  })
+
+  it('check skipped for a draft: a driver with no run record gets the same answers from the code host alone', () => {
+    const checks = [skippedAt('2026-10-01T09:59:00Z')]
+    expect([conclusion(checks, [READY_AT]), conclusion(checks, [READY_AT])]).toEqual(['pending', 'pending'])
+  })
+
+  it('check skipped for a draft: a workflow reading the draft flag keeps it unpassed without a new run', () => {
+    const gated = `${NEVER_ON_READY}# if: github.event.pull_request.draft == false\n`
+    expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [READY_AT], gated)).toBe('pending')
+  })
+
+  it('check skipped for a draft: an indexed draft flag or a reusable workflow keeps it unpassed too', () => {
+    const indexed = `${NEVER_ON_READY}# if: github.event.pull_request['draft'] == false\n`
+    const reusable = NEVER_ON_READY.replace('jobs: {}', 'jobs: { c: { uses: ./.github/workflows/c.yml } }')
+    for (const text of [indexed, reusable])
+      expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [READY_AT], text)).toBe('pending')
+  })
+
+  it('check skipped for a draft: a workflow the change to ready does not start has no new run to wait for', () => {
+    expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [READY_AT], NEVER_ON_READY)).toBe('green')
+  })
+})

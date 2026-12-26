@@ -1124,6 +1124,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           const sameAsTip = new Set(classified.sameAsTip)
           changedPaths = changedPaths.filter((path) => !sameAsTip.has(path))
         }
+        const changedWorkflows = changedPaths.filter((path) => path.startsWith('.github/workflows/'))
         // A path a verified generated commit accounts for entirely is the
         // controller's own output, proven by rerunning its generator; it is
         // no Developer change for the protected-path policy to refuse.
@@ -1155,6 +1156,13 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
               params.reconcileOnly === true ||
               (settling && (localHead === remoteHeadBefore || operation === 'branch-lease-push'))
           })
+        }
+        // A draft opened beside the reviewers would run changed workflow files before anyone has read them. Closing
+        // it would leave the branch dead to the pre-push check, so the push is refused and nothing changes. A path the
+        // Surface does not cover is left to the protected-path refusal.
+        if (changedWorkflows.some((path) => !ownBlocking.includes(path))) {
+          const refusal = openDraftRefusal(d, branch)
+          if (refusal !== null) return pushRefused({ refusal, hook: false }, ownBlocking)
         }
         if (engine && pending) {
           const push = governedPush(pushInput, pending)
@@ -1457,6 +1465,80 @@ function recordRulingMarks(runtimeRoot: string, task: number, paths: readonly st
   for (const path of paths) if (marks[path] === undefined) marks[path] = rulingId
   mkdirSync(taskControlDir(runtimeRoot, task), { recursive: true })
   writeFileSync(rulingMarksPath(runtimeRoot, task), `${JSON.stringify(marks, null, 2)}\n`)
+}
+
+/** Why a push of changed workflow files may not go while a draft is open, or null when none is open. */
+function openDraftRefusal(d: EngineDeveloperOperations, branch: string): string | null {
+  let draft: number | null
+  try {
+    draft = d.findOpenDraft?.(branch) ?? null
+  } catch (error) {
+    const why = firstErrorLine(error instanceof Error ? error.message : String(error), 'no error text')
+    return `this push changes workflow files and whether a draft pull request is open could not be read: ${why}`
+  }
+  return draft === null
+    ? null
+    : `this push changes workflow files while draft pull request #${draft} is open, which would run them before any review. Take the workflow change back, or return needs_ruling; do not close the draft, which would leave the branch unable to take any push.`
+}
+
+/** Why a title or body may not be written to the code host: a credential-shaped value in it. Null when none is. */
+export function credentialRefusal(title: string | null, body: string): string | null {
+  const findings = [
+    ...(title === null ? [] : findCredentialPatterns(title, 'the proposed PR title')),
+    ...findCredentialPatterns(body, 'the proposed PR body')
+  ]
+  return findings.length === 0
+    ? null
+    : `credential-scan: recognized credential pattern(s): ${findings.map((finding) => finding.pattern).join(', ')}`
+}
+
+/**
+ * The driver's own opening of the task's pull request as a draft, from the saved title and body, with the same title
+ * scan and body records as the opening after approval.
+ */
+export async function openDraftPullRequest(
+  scope: LivePublicationScope,
+  input: { title: string; body: string; round: number; agent: AgentVendor }
+): Promise<{ ok: true; pr: number } | { ok: false; reason: string }> {
+  const { d, task, branch, repo, runtimeRoot } = scope
+  const recorded = withDeveloperModelsLine(input.body, readDeveloperModelRuns(runtimeRoot, task))
+  const body = carryLiveRecord(await withBeyondSurfaceRecord(scope, recorded), null)
+  const refused = credentialRefusal(input.title, body)
+  if (refused !== null) return { ok: false, reason: refused }
+  const opened = d.openTaskPullRequest({
+    task,
+    branch,
+    title: input.title,
+    body,
+    round: input.round,
+    agent: input.agent,
+    repo,
+    draft: true
+  })
+  return opened === null
+    ? { ok: false, reason: 'the draft pull-request open could not be confirmed' }
+    : { ok: true, pr: opened.number }
+}
+
+/** Puts the final title and body on the draft, carrying the live record the body already holds. */
+export async function writeDraftPullRequestBody(
+  scope: LivePublicationScope,
+  pr: number,
+  body: string,
+  title?: string
+): Promise<void> {
+  const { d, task, repo, runtimeRoot } = scope
+  let currentBody: string | null
+  try {
+    currentBody = d.fetchPrBody(pr)
+  } catch {
+    currentBody = null
+  }
+  const recorded = withDeveloperModelsLine(body, readDeveloperModelRuns(runtimeRoot, task))
+  const written = carryLiveRecord(await withBeyondSurfaceRecord(scope, recorded), currentBody)
+  const refused = credentialRefusal(title ?? null, written)
+  if (refused !== null) throw new Error(refused)
+  await d.updatePrBody({ prNumber: pr, body: written, ...(title === undefined ? {} : { title }), repo })
 }
 
 /** `body` with its `VINAYA:BEYOND-SURFACE` block rewritten to list every path the task branch changed (from its merge base, the same three-dot diff the `surface-scope` check reads) that the task's Surface does not cover — the driver's own marked region, replaced on every body write the way the `**For:**` line is, so an agent edit to it never survives. The block is written empty when the Surface, the head or the merge base cannot be read, so a list the agent wrote never survives a read failure. */

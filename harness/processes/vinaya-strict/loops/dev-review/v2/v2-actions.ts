@@ -62,6 +62,7 @@ import {
   type RequiredCiRead,
   type RequiredCiView
 } from './ci-recovery'
+import { draftRerunsOf, draftRoundTests, type HeadWorkflows, promoteDraft } from './early-draft'
 import { readUnpushedWorkDetail } from '../driver/unpushed-work'
 import { spawnSync } from 'node:child_process'
 import { relative, resolve, sep } from 'node:path'
@@ -373,6 +374,27 @@ export interface V2Functions {
   progressLine?: (line: string) => void
   /** Calls `fn` every `ms` until the returned canceller runs: the CI wait's 60-second line. A test fakes it. */
   progressEvery?: (fn: () => void, ms: number) => () => void
+  /**
+   * The draft beside the reviewers. The head's workflow files and which of them differ from the default branch's, or
+   * null when either cannot be read. Absent, as with any of the next two: no draft is opened.
+   */
+  readHeadWorkflows?: (head: string) => HeadWorkflows | null
+  /** The task branch's own open draft, or null; throws when the forge cannot be read. */
+  findDraftPullRequest?: () => { number: number } | null
+  /** Opens the pull request as a draft from the staged one. */
+  openDraftPullRequest?: (
+    staged: StagedPullRequest
+  ) => Promise<{ ok: true; pr: number } | { ok: false; reason: string }>
+  /** Puts the final body on the draft. */
+  writeDraftBody?: (pr: number, body: string, title: string) => Promise<void>
+  /** Marks the draft ready for review. */
+  markPullRequestReady?: (pr: number) => void
+  /** Whether a skipped check of `workflow` on `head` was skipped for a draft and still waits for its new run. */
+  skippedForDraft?: (
+    head: string,
+    check: { conclusion: string | null; startedAt: string | null; runCreatedAt?: string | null },
+    workflow: string
+  ) => boolean
   /** The staged pull request, or null when the Developer staged none. */
   stagedPullRequest: () => StagedPullRequest | null
   /** The open pull request for the task branch, or null. */
@@ -865,6 +887,9 @@ export async function runRoundTestsStep(
     writeSection(previous)
     return ok(JSON.stringify(previous))
   }
+  // In the new order the required check runs beside the reviewers on a draft pull request, and decides the tests.
+  const onDraft = await draftRoundTests(task, context, head)
+  if (onDraft !== null) return record(onDraft, head)
   // The local checks already ran this head's small selection; a ruling resume runs the tests again.
   const before = readPreReviewTests(task.runtimeDir, task.issueNumber)
   if (!rulingResumed && before !== null && before.head === head) {
@@ -1531,6 +1556,8 @@ export async function openPullRequestStep(
     fns.endStoragePushes()
     return forward(open.number, false, [])
   }
+  // A draft opened beside the reviewers is this task's pull request: it is made ready rather than opened again.
+  const draft = fns.findDraftPullRequest ? requiredRead(fns.findDraftPullRequest) : null
   const stagedBody = safeRead(fns.stagedPullRequest)
   const command = readyGateCommand(results, task.worktreePath)
   const staged =
@@ -1546,7 +1573,26 @@ export async function openPullRequestStep(
       { outcome: 'no-staged-body', head, events: [] }
     )
   }
-  const opened = await fns.openPullRequest(staged)
+  let opened = draft === null ? await fns.openPullRequest(staged) : await promoteDraft(fns, draft.number, staged)
+  if (draft !== null && !opened.ok) {
+    // Writing the body and marking ready are safe to repeat; a second failure is the code host's, not the Developer's.
+    fns.log?.(`draft: ${opened.reason}; trying once more`)
+    opened = await promoteDraft(fns, draft.number, staged)
+    if (!opened.ok) {
+      const detail = `both reviewers approved ${head}, but ${opened.reason}. The approvals are not at fault and no Developer turn was sent; resume once the code host accepts the write.`
+      pauseThrough(task, 'open-pull-request', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      return {
+        exitCode: BACK,
+        stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
+          counters: previous?.counters ?? NO_COUNTERS,
+          decision: { type: 'pause', reason: 'infrastructure', detail },
+          outcome: 'ready-mark-failed',
+          head,
+          events: []
+        })
+      }
+    }
+  }
   if (!opened.ok) {
     return sendBackAfterApproval(
       task,
@@ -1926,8 +1972,12 @@ async function readRequiredCiStep(
   const loop = loopOf(task, results)
   const now = nowOf(fns)
   const started = now()
-  // The head's rerun requests, shared with the generic CI read and checkpointed with every record this step writes.
-  let ledger: RerunLedger = recordedRerunLedger(results)
+  // The head's rerun requests, shared with the generic CI read and the draft's own wait, and checkpointed with every
+  // record this step writes.
+  const draftReruns = draftRerunsOf(task)
+  let ledger: RerunLedger = mergeRerunLedgers(recordedRerunLedger(results), draftReruns)
+  // A head whose failed jobs the draft's wait already ran again is not rerun a second time.
+  const rerunOnDraft = draftReruns.some((intent) => intent.head === owed.head)
   // The intents this execution has asked for, so a checkpointed one is the only kind asked again.
   const askedHere = new Set<string>()
   const base: { head: string; requiredCi: typeof owed; rerunLedger: RerunLedger } = {
@@ -2071,6 +2121,7 @@ async function readRequiredCiStep(
     redAttempt: number,
     checks: string[]
   ): 'none' | 'waiting' | 'asked-now' => {
+    if (rerunOnDraft) return 'none'
     unchanged.autoRerun ??= recordedAutoRerun(results, owed.head) ?? undefined
     const known = unchanged.autoRerun
     if (known !== undefined)
@@ -2097,7 +2148,15 @@ async function readRequiredCiStep(
     return 'asked-now'
   }
   for (let attempt = 1; attempt <= poll.gatePollMaxAttempts; attempt++) {
-    const strict = fns.readRequiredCi!({ ...owed, now: wallNow() }, progress?.observe)
+    let view: RequiredCiView | null = null
+    const read = fns.readRequiredCi!({ ...owed, now: wallNow() }, (seen) => {
+      view = seen
+      progress?.observe(seen)
+    })
+    // A required check skipped while the pull request was a draft is no failure of the head: its new run is awaited.
+    const strict: RequiredCiRead = skippedForDraftOnly(fns, owed, read, view)
+      ? { state: 'pending', detail: `${owed.check} was skipped for the draft; its new run is awaited` }
+      : read
     progress?.result(strict)
     // A required-CI read that failed after its bound is not the tests passing, not failing and not pending: it is an
     // infrastructure stop that names the read and the bound it spent (the retry owner's own message).
@@ -2190,7 +2249,7 @@ async function readRequiredCiStep(
         const evidence = strict.failures
           .map((failure) => `${failure.job}: ${failure.diagnostic ?? failure.kind}`)
           .join('; ')
-        if (spent >= MAX_EXTERNAL_RERUNS_PER_HEAD)
+        if (rerunOnDraft || spent >= MAX_EXTERNAL_RERUNS_PER_HEAD)
           return pause(
             `${externalRerunCapDetail(owed.head, [owed.check], spent, ledger, { runId: strict.runId, runUrl: strict.runUrl, check: owed.check })} Failing: ${strict.failures.map(describeFailure).join('; ')}.`,
             { failures: strict.failures, runId: strict.runId, rerunAttempts: spent },
@@ -2338,6 +2397,27 @@ async function readRequiredCiStep(
     {},
     'poll-budget'
   )
+}
+
+/** Whether a red strict read is only jobs skipped for a draft that still wait for their new run. */
+function skippedForDraftOnly(
+  fns: V2Functions,
+  owed: { workflow: string; head: string },
+  read: RequiredCiRead,
+  view: RequiredCiView | null
+): boolean {
+  if (read.state !== 'red' || !fns.skippedForDraft || view === null) return false
+  return read.failures.every((failure) => {
+    const job = view.jobs?.find((candidate) => candidate.id === failure.jobId)
+    return (
+      job?.conclusion === 'skipped' &&
+      fns.skippedForDraft!(
+        owed.head,
+        { conclusion: job.conclusion, startedAt: job.started_at, runCreatedAt: view.run?.created_at ?? null },
+        owed.workflow
+      )
+    )
+  })
 }
 
 /**

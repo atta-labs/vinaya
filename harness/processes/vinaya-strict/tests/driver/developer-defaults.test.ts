@@ -3,8 +3,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
+import { defaultControlStoreDeps } from '@harness/kernel/connectors/checkpoint/control-store/index'
+import { createBroker } from '@harness/kernel/tools/host/broker'
+import { vinayaBrokerPolicies } from '@harness/workflow/integration/policies/vinaya-policies'
 import {
   boundedPushOutput,
+  defaultOpenTaskPullRequest,
+  type PullRequestOpenIo,
   defaultBuildVendoredCliIfMissing,
   defaultCommitWorktree,
   pullRequestAddressFromCreateOutput,
@@ -381,5 +386,68 @@ describe.each(INNER_FORMS)('an inner repository of the default branch (inner .gi
       expect(() => defaultCommitWorktree(root, 'Chore: nothing')).toThrow('nothing to commit')
       expect(inner.starts()).toEqual([])
     })
+  })
+})
+
+describe('the command that opens a draft', () => {
+  /** A forge that holds what `gh pr create` opened, and the real effect record over a temporary store. */
+  function forge() {
+    const root = mkdtempSync(join(tmpdir(), 'vinaya-draft-open-'))
+    const commands: string[][] = []
+    const open: { number: number; draft: boolean }[] = []
+    const searches: string[] = []
+    const io: PullRequestOpenIo = {
+      runId: () => 'run-draft-open',
+      gh: (args) => {
+        commands.push(args)
+        open.push({ number: 70 + open.length, draft: args.includes('--draft') })
+        return `${address}`
+      },
+      findOpen: () => {
+        searches.push('open')
+        return open.find((pr) => !pr.draft) ?? null
+      },
+      findDraft: () => {
+        searches.push('draft')
+        return open.find((pr) => pr.draft) ?? null
+      },
+      store: () => defaultControlStoreDeps(() => root),
+      broker: () => createBroker({ ...vinayaBrokerPolicies(), launchRecords: { matchesRun: () => true } })
+    }
+    const input = {
+      task: 3339,
+      branch: 'task/x/3',
+      title: 'The title',
+      body: 'The body',
+      round: 1,
+      agent: 'claude' as const,
+      repo: null
+    }
+    return { commands, open, searches, io, input, dispose: () => rmSync(root, { recursive: true, force: true }) }
+  }
+
+  test('the command that opens a draft carries --draft and is confirmed by the search for a draft', () => {
+    const f = forge()
+    try {
+      expect(defaultOpenTaskPullRequest({ ...f.input, draft: true }, f.io)).toEqual({ number: 70, url: address })
+      expect(f.commands).toHaveLength(1)
+      expect(f.commands[0]?.slice(0, 3)).toEqual(['pr', 'create', '--draft'])
+      expect(new Set(f.searches)).toEqual(new Set(['draft']))
+    } finally {
+      f.dispose()
+    }
+  })
+
+  test('the command that opens a draft does not make the final opening of the task read as already done', () => {
+    const f = forge()
+    try {
+      defaultOpenTaskPullRequest({ ...f.input, draft: true }, f.io)
+      f.open.length = 0
+      expect(defaultOpenTaskPullRequest(f.input, f.io)).not.toBeNull()
+      expect(f.commands).toHaveLength(2)
+      expect(f.commands[1]).not.toContain('--draft')
+    } finally {
+      f.dispose()
+    }
   })
 })

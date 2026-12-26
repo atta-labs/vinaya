@@ -10,6 +10,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { parse as parseYaml } from 'yaml'
 import { PRINCIPAL_TEST_PLAN_WAIT_CHECK_RUN_NAME } from '../principal-test-plan-wait-check-name.js'
 import {
   BODY_CHECKS_WORKFLOW_PATH,
@@ -225,9 +226,170 @@ function fetchMechanicalCheckRuns(headSha: string, opts: ForgeReadOpts = {}): Re
     const seen = latestByName.get(run.name)
     if (!seen || Date.parse(run.started_at) > Date.parse(seen.started_at)) latestByName.set(run.name, run)
   }
-  return Array.from(latestByName.values()).filter(
-    (r) => r.name !== REVIEW_GATE_CHECK_RUN_NAME && r.name !== PRINCIPAL_TEST_PLAN_WAIT_CHECK_RUN_NAME
+  return withDraftSkipsPending(
+    headSha,
+    Array.from(latestByName.values()).filter(
+      (r) => r.name !== REVIEW_GATE_CHECK_RUN_NAME && r.name !== PRINCIPAL_TEST_PLAN_WAIT_CHECK_RUN_NAME
+    )
   )
+}
+
+// --- checks skipped for a draft ----------------------------------------------
+
+/**
+ * Whether a check was skipped while its pull request was a draft: its conclusion is skipped and it started at or
+ * before the newest change to ready (`readyAt`), or its start cannot be read. With no such change (`null`) none was.
+ * A job whose workflow run was created before that change (`runCreatedAt`) was skipped as a draft's too, however late
+ * the job itself is stamped. The one comparison the driver and the merge step of a batch both make.
+ */
+export function isSkippedForDraft(
+  check: { conclusion: string | null; startedAt: string | null; runCreatedAt?: string | null },
+  readyAt: string | null
+): boolean {
+  if (readyAt === null || check.conclusion?.toLowerCase() !== 'skipped') return false
+  const started = Date.parse(check.startedAt ?? '')
+  const ready = Date.parse(readyAt)
+  // Strictly before: a run the change itself starts may carry that same second.
+  if (Date.parse(check.runCreatedAt ?? '') < ready) return true
+  return !Number.isFinite(started) || !Number.isFinite(ready) || started <= ready
+}
+
+/**
+ * Whether a skipped check of this workflow is waited for after a draft: the change to ready starts it, or a job of it
+ * may have been skipped only for the draft and then stays unpassed, because the file reads the draft flag or calls a
+ * reusable workflow, whose own conditions are not read here.
+ */
+export function mayBeSkippedForDraft(workflowText: string): boolean {
+  if (startsOnChangeToReady(workflowText)) return true
+  if (/pull_request\s*(\.\s*draft\b|\[\s*['"]draft['"]\s*\])/.test(workflowText)) return true
+  const { jobs } = parseYaml(workflowText) as { jobs?: Record<string, { uses?: unknown } | null> }
+  return Object.values(jobs ?? {}).some((job) => job?.uses !== undefined)
+}
+
+/**
+ * Whether the change to ready starts this workflow, so that a check of it skipped for a draft gets a new run. A
+ * workflow that does not start then has no new run to wait for: its skipped jobs were skipped by their own
+ * conditions. A file that cannot be read as a workflow counts as starting, so its check is waited for.
+ */
+export function startsOnChangeToReady(workflowText: string): boolean {
+  let workflow: unknown
+  try {
+    workflow = parseYaml(workflowText)
+  } catch {
+    return true
+  }
+  if (typeof workflow !== 'object' || workflow === null) return true
+  const map = workflow as Record<string, unknown>
+  const on = map.on ?? map.true
+  if (on === undefined) return true
+  if (typeof on !== 'object' || on === null || Array.isArray(on)) return false
+  return ['pull_request', 'pull_request_target'].some((event) => {
+    const types = (on as Record<string, { types?: unknown } | null>)[event]?.types
+    return types === 'ready_for_review' || (Array.isArray(types) && types.includes('ready_for_review'))
+  })
+}
+
+const READY_FOR_REVIEW_QUERY = `query($owner: String!, $repo: String!, $oid: GitObjectID!) {
+  repository(owner: $owner, name: $repo) {
+    object(oid: $oid) { ... on Commit { associatedPullRequests(first: 20) { nodes {
+      isCrossRepository
+      timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) { nodes { ... on ReadyForReviewEvent { createdAt } } }
+    } } } }
+  }
+}`
+
+/**
+ * The moment of the newest change to ready of the pull request holding `headSha`, read from its timeline on the code
+ * host; `null` when it never was a draft made ready. Throws when it cannot be read.
+ */
+export function fetchReadyForReviewAt(headSha: string): string | null {
+  const out = sh('gh', [
+    'api',
+    'graphql',
+    '-f',
+    `query=${READY_FOR_REVIEW_QUERY}`,
+    '-F',
+    'owner={owner}',
+    '-F',
+    'repo={repo}',
+    '-f',
+    `oid=${headSha}`
+  ])
+  const nodes = (
+    JSON.parse(out) as {
+      data?: {
+        repository?: {
+          object?: {
+            associatedPullRequests?: {
+              nodes?: { isCrossRepository?: boolean; timelineItems?: { nodes?: { createdAt?: unknown }[] } }[]
+            }
+          } | null
+        }
+      }
+    }
+  ).data?.repository?.object?.associatedPullRequests?.nodes
+  if (!Array.isArray(nodes)) throw new Error(`no timeline could be read for ${headSha}`)
+  let newest: string | null = null
+  for (const pr of nodes) {
+    if (pr.isCrossRepository === true) continue
+    const events = pr.timelineItems?.nodes
+    if (!Array.isArray(events)) throw new Error(`no timeline could be read for ${headSha}`)
+    for (const event of events) {
+      if (typeof event.createdAt !== 'string') continue
+      if (newest === null || Date.parse(event.createdAt) > Date.parse(newest)) newest = event.createdAt
+    }
+  }
+  return newest
+}
+
+/** A workflow file's text at `headSha` as the code host holds it; null when it cannot be read. */
+function fetchWorkflowText(headSha: string, path: string): string | null {
+  try {
+    const content = sh('gh', ['api', `repos/{owner}/{repo}/contents/${path}?ref=${headSha}`, '--jq', '.content'])
+    return content.trim() === '' ? null : Buffer.from(content, 'base64').toString('utf8')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether a skipped check of `workflowPath` on `headSha` still waits for its new run: it was skipped for the draft,
+ * or the moment of the change to ready cannot be read (the next read asks again). Never true for a check of a workflow
+ * that could not have skipped it for the draft.
+ */
+export function awaitsRunAfterDraft(
+  headSha: string,
+  check: { conclusion: string | null; startedAt: string | null; runCreatedAt?: string | null },
+  workflowPath: string | null
+): boolean {
+  if (check.conclusion?.toLowerCase() !== 'skipped') return false
+  if (workflowPath !== null) {
+    const text = fetchWorkflowText(headSha, workflowPath)
+    if (text !== null && !mayBeSkippedForDraft(text)) return false
+  }
+  try {
+    return isSkippedForDraft(check, fetchReadyForReviewAt(headSha))
+  } catch {
+    return true
+  }
+}
+
+/** The check runs with each one still waiting after a draft read as not completed. Reads nothing when none is skipped. */
+function withDraftSkipsPending(headSha: string, runs: RestCheckRun[]): RestCheckRun[] {
+  if (!runs.some((run) => run.conclusion === 'skipped')) return runs
+  const workflowRuns = fetchWorkflowRuns(headSha) ?? []
+  return runs.map((run) => {
+    if (run.conclusion !== 'skipped') return run
+    const owner = workflowRuns.find(
+      (w) => typeof run.check_suite_id === 'number' && w.check_suite_id === run.check_suite_id
+    )
+    const waits = awaitsRunAfterDraft(
+      headSha,
+      { conclusion: run.conclusion, startedAt: run.started_at, runCreatedAt: owner?.created_at ?? null },
+      owner?.path ?? null
+    )
+    return waits ? { ...run, status: 'queued', conclusion: null } : run
+  })
 }
 
 /** One GitHub Actions workflow run for a head, as the REST runs list reports it. */
