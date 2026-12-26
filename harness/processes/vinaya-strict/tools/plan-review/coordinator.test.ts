@@ -781,6 +781,8 @@ describe('an edit after an approving round', () => {
     return d
   }
 
+  const conflicts = (list: string) => `\`Depends-on: —\` \`Conflicts-with: ${list}\``
+
   const approvedAt = async (draft: PlanDraft) => {
     writePlanDraft(runtimeDir, draft)
     const h = harness()
@@ -822,7 +824,10 @@ describe('an edit after an approving round', () => {
     ['the Surface', () => fullDraft({ surface: 'in: src, lib' })],
     ['a Test plan line', () => fullDraft({ testPlan: 'bun test  src/a.test.ts → the page renders (O1)' })],
     ['a stop condition', () => fullDraft({ stop: '- The page cannot load.' })],
-    ['an edge', () => fullDraft({ edges: '`Depends-on: —` `Conflicts-with: 3`' })],
+    ['an edge', () => fullDraft({ edges: '`Depends-on: 3` `Conflicts-with: —`' })],
+    ['a dependency and a conflict edge', () => fullDraft({ edges: '`Depends-on: 3` `Conflicts-with: #41`' })],
+    ['the Surface and a conflict edge', () => fullDraft({ surface: 'in: src, lib', edges: conflicts('#41') })],
+    ['the revision and a conflict edge', () => ({ ...fullDraft({ edges: conflicts('3') }), revision: 'f'.repeat(40) })],
     ['a pinned file', () => fullDraft({ pinned: 'src/b.ts' })],
     ["the Boundary's Out: clause", () => fullDraft({ out: 'the `docs/c.md` guide' })],
     [
@@ -877,6 +882,51 @@ describe('an edit after an approving round', () => {
     expect(statusOf(h).approvedTasks).toEqual([2, 3])
   })
 
+  const edgeEdits: Array<[string, string, string]> = [
+    ['an added edge to an Issue', '—', '#41'],
+    ['an added edge to a task of the draft', '—', '3'],
+    ['a removed edge to an Issue', '#41', '—'],
+    ['a removed edge to a task of the draft', '3', '—'],
+    ['a changed edge', '#41', '#42']
+  ]
+
+  for (const [what, from, to] of edgeEdits) {
+    test(`only conflict edges changed: ${what} leaves the draft approved, with no round spent`, async () => {
+      const before = fullDraft({ edges: conflicts(from) })
+      const h = await approvedAt(before)
+      expect(approvePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint: draftFingerprint(before) }).ok).toBe(true)
+      writePlanDraft(runtimeDir, fullDraft({ edges: conflicts(to) }))
+      const status = statusOf(h)
+      expect(status.fingerprint).not.toBe(draftFingerprint(before))
+      expect(status.approved).toBe(true)
+      expect(status.stale).toBe(false)
+      expect(status.approvedTasks).toEqual([1, 2, 3])
+      expect(status.roundsSpent).toBe(1)
+      expect(status.principalApproved).toBe(false)
+      expect(status.principalApprovalStale).toBe(true)
+      expect(h.sessions).toHaveLength(1)
+    })
+  }
+
+  test('a round stored before conflict edges were left out keeps its approval as before, and loses it after an edge changed', async () => {
+    const h = await approvedAt(fullDraft())
+    const file = reviewStatePath(runtimeDir, 'demo-v1')
+    const stored = JSON.parse(readFileSync(file, 'utf8'))
+    for (const r of stored.rounds) {
+      delete r.judgedHashOutsideConflicts
+      delete r.judgedTaskHashesOutsideConflicts
+    }
+    writeFileSync(file, JSON.stringify(stored))
+    writePlanDraft(runtimeDir, fullDraft({ prose: 'Change the page, as the reader asked.' }))
+    expect(statusOf(h).approved).toBe(true)
+    expect(statusOf(h).approvedTasks).toEqual([1, 2, 3])
+    writePlanDraft(runtimeDir, fullDraft({ edges: conflicts('#41') }))
+    const status = statusOf(h)
+    expect(status.approved).toBe(false)
+    expect(status.stale).toBe(true)
+    expect(status.approvedTasks).toEqual([2, 3])
+  })
+
   test('a round stored before rounds carried the judged parts carries no approval to a changed fingerprint', async () => {
     const h = await approvedAt(fullDraft())
     const file = reviewStatePath(runtimeDir, 'demo-v1')
@@ -884,6 +934,8 @@ describe('an edit after an approving round', () => {
     for (const r of stored.rounds) {
       delete r.judgedHash
       delete r.judgedTaskHashes
+      delete r.judgedHashOutsideConflicts
+      delete r.judgedTaskHashesOutsideConflicts
     }
     writeFileSync(file, JSON.stringify(stored))
     writePlanDraft(runtimeDir, fullDraft({ prose: 'Change the page, as the reader asked.' }))

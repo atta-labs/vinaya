@@ -2701,6 +2701,9 @@ function resolveMilestoneTitleForCreate(ghArgs: string[], labels: string[]): str
  */
 export const MAX_COLLISION_PULL_REQUESTS = 50
 
+/** The most open Issues the collision read lists; a repository holding more is read only this far. */
+export const MAX_COLLISION_ISSUES = 2000
+
 /**
  * Which peers a collision run compares against. `task_issue_create`/`task_issue_edit`
  * compare against both open task Issues and open pull requests; a dispatch
@@ -2710,7 +2713,15 @@ export const MAX_COLLISION_PULL_REQUESTS = 50
  */
 export type CollisionScope = 'issues-and-pull-requests' | 'pull-requests'
 
-export type CollisionPeers = { peers: TaskFileFacts[]; capHit: boolean }
+export type CollisionPeers = {
+  peers: TaskFileFacts[]
+  /** The pull request listing hit its cap. */
+  capHit: boolean
+  /** Every number the two listings show as open: Issues, pull requests and the Issues those close. */
+  open?: number[]
+  /** The Issue listing hit its own cap, `MAX_COLLISION_ISSUES`. */
+  issueCapHit?: boolean
+}
 export type FetchCollisionPeersResult = { ok: true; value: CollisionPeers } | { ok: false; error: CheckError }
 
 /** One open Issue, exactly as `gh issue list --json number,body,labels` returns it. */
@@ -2891,7 +2902,16 @@ export function fetchCollisionPeers(
   try {
     issueOut = execFileSync(
       'gh',
-      ['issue', 'list', '--state', 'open', '--json', 'number,body,labels,title', '--limit', '2000'],
+      [
+        'issue',
+        'list',
+        '--state',
+        'open',
+        '--json',
+        'number,body,labels,title',
+        '--limit',
+        String(MAX_COLLISION_ISSUES)
+      ],
       {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe']
@@ -2949,7 +2969,14 @@ export function fetchCollisionPeers(
     ok: true,
     value: {
       peers: buildCollisionPeers(scope, subjectIssueNumber, issues, pulls, allTrackedFiles, releaseActor),
-      capHit: pulls.length >= MAX_COLLISION_PULL_REQUESTS
+      capHit: pulls.length >= MAX_COLLISION_PULL_REQUESTS,
+      open: [
+        ...new Set([
+          ...issues.map((i) => i.number),
+          ...pulls.flatMap((p) => [p.number, ...(p.closingIssuesReferences ?? []).map((c) => c.number)])
+        ])
+      ],
+      issueCapHit: issues.length >= MAX_COLLISION_ISSUES
     }
   }
 }

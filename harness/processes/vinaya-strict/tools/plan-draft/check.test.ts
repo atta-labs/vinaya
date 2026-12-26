@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type DraftCheckDeps, checkDraft, checkScopeCoverage, cycleFindings } from './check'
@@ -493,6 +493,152 @@ describe('the draft check', () => {
     expect(report.blocking).toBe(true)
     expect(report.tasks).toEqual([])
     expect(checksOf(report.cross)).toEqual(['plan-draft-revision'])
+  })
+
+  describe('the conflict list', () => {
+    type Peers = Extract<ReturnType<NonNullable<DraftCheckDeps['readPeers']>>, { ok: true }>['value']
+    type Peer = Peers['peers'][number]
+
+    const peer = (n: number, over: Partial<Peer> = {}): Peer => ({
+      ref: String(n),
+      label: `task Issue #${n}`,
+      files: PINNED,
+      conflictsWith: [],
+      ...over
+    })
+    const whole = (peers: Peer[], open: number[], over: Partial<Peers> = {}): Peers => ({
+      peers,
+      capHit: false,
+      issueCapHit: false,
+      open,
+      ...over
+    })
+    const reading = (value: Peers): DraftCheckDeps => ({ ...OFFLINE, readPeers: () => ({ ok: true, value }) })
+    const proposals = (r: Awaited<ReturnType<typeof checkDraft>>) =>
+      r.cross.filter((e) => e.check === 'plan-draft-conflict-list')
+    const propose = async (conflicts: string, value: Peers) =>
+      proposals(await checkDraft(draftOf(revision, [{ conflicts }]), reading(value)))
+    const line = (list: string) => `**Dependency rationale** — \`Depends-on: —\`; \`Conflicts-with: ${list}\`.`
+
+    it('proposes the conflict list: adds an open peer at the threshold, drops a closed Issue, keeps the rest', async () => {
+      const draft = draftOf(revision, [{ conflicts: '#70, #71' }])
+      const stored = JSON.stringify(draft)
+      const value = whole([peer(41), peer(71, { files: ['src/d.ts'] })], [41, 71])
+      const report = await checkDraft(draft, reading(value))
+      const [found] = proposals(report)
+      expect(proposals(report)).toHaveLength(1)
+      expect(found?.severity).toBe('warning')
+      expect(found?.message).toContain(line('#71, #41'))
+      expect(found?.message).toContain('drops #70')
+      expect(JSON.stringify(draft)).toBe(stored)
+    }, 60000)
+
+    it('proposes the conflict list as a warning that does not block a draft with no other finding', async () => {
+      const report = await checkDraft(draftOf(revision, [{ conflicts: '#70' }]), reading(whole([], [])))
+      expect(proposals(report)[0]?.message).toContain(line('—'))
+      expect(report.blocking).toBe(false)
+    })
+
+    it('proposes the conflict list with a pull request added by the number of the Issue it closes, once', async () => {
+      const pull = peer(41, { label: 'pull request #90 (task Issue #41)' })
+      for (const peers of [[pull], [peer(41), pull]]) {
+        const [found] = await propose('—', whole(peers, [41, 90]))
+        expect(found?.message).toContain(line('#41'))
+        expect(found?.message).not.toContain('#41, #41')
+      }
+      expect(await propose('—', whole([peer(90, { ref: 'pull/90' })], [90]))).toEqual([])
+    }, 60000)
+
+    it('proposes the conflict list only when it is out of date: a right one and a declaring peer give nothing', async () => {
+      expect(await propose('#41', whole([peer(41)], [41]))).toEqual([])
+      const declaring = peer(41, { conflictsWith: ['1'], tranche: 'sample-plan', taskId: '9' })
+      expect(await propose('—', whole([declaring], [41]))).toEqual([])
+      const draft = draftOf(revision, [{}])
+      ;(draft.tasks[0] as { issue: number | null }).issue = 7
+      const report = await checkDraft(draft, reading(whole([peer(41, { conflictsWith: ['#7'] })], [7, 41])))
+      expect(proposals(report)).toEqual([])
+    }, 60000)
+
+    it('proposes the conflict list with nothing added when the threshold is 0', async () => {
+      const remote = join(root, 'remote')
+      writeFileSync(join(remote, 'vinaya.config.json'), JSON.stringify({ planning: { collisionThreshold: 0 } }))
+      sh(remote, ['add', '.'])
+      sh(remote, ['commit', '-q', '-m', 'threshold'])
+      sh(process.cwd(), ['pull', '-q'])
+      revision = sh(process.cwd(), ['rev-parse', 'HEAD'])
+      expect(await propose('—', whole([peer(41)], [41]))).toEqual([])
+    })
+
+    it('keeps an edge it cannot judge: a capped listing and an unsaid open set drop nothing', async () => {
+      expect(await propose('#70', whole([], [], { issueCapHit: true }))).toEqual([])
+      expect(await propose('#70', whole([], [], { capHit: true }))).toEqual([])
+      expect(await propose('#70', { peers: [], capHit: false })).toEqual([])
+    }, 60000)
+
+    it('keeps an edge it cannot judge: a failed read proposes nothing', async () => {
+      const report = await checkDraft(draftOf(revision, [{ conflicts: '#70' }]), {
+        ...OFFLINE,
+        readPeers: () => ({
+          ok: false,
+          error: { check: 'forge-fetch', severity: 'error', message: 'down', agent_recovery_prompt: 'retry' } as never
+        })
+      })
+      expect(proposals(report)).toEqual([])
+    })
+
+    it('keeps an edge it cannot judge: a task number and an edge to another tranche stay as written', async () => {
+      const [found] = await propose('9, #70, other-plan #5', whole([peer(41)], [41]))
+      expect(found?.message).toContain(line('9, #41, other-plan #5'))
+    })
+
+    it('conflict list proposal reads nothing more: the injected peer read is called once for each task', async () => {
+      let calls = 0
+      const report = await checkDraft(draftOf(revision, [{ conflicts: '2, #70' }, { pins: ['src/d.ts'] }]), {
+        ...OFFLINE,
+        readPeers: () => {
+          calls += 1
+          return { ok: true, value: whole([peer(41)], [41]) }
+        }
+      })
+      expect(proposals(report)).toHaveLength(1)
+      expect(calls).toBe(2)
+    })
+
+    it('conflict list proposal reads nothing more: a closed declared Issue makes the same gh calls as an open one', async () => {
+      const bin = join(root, 'bin')
+      mkdirSync(bin)
+      const log = join(root, 'gh-calls')
+      const open = JSON.stringify([{ number: 70, body: 'x', labels: [], title: 'x' }])
+      writeFileSync(
+        join(bin, 'gh'),
+        `#!/bin/sh\necho "$1 $2" >> '${log}'\nif [ "$1 $2" = "issue list" ]; then echo '${open}'; exit 0; fi\nif [ "$1 $2" = "pr list" ]; then echo '[]'; exit 0; fi\nexit 1\n`
+      )
+      execFileSync('chmod', ['+x', join(bin, 'gh')])
+      const path = process.env.PATH
+      process.env.PATH = `${bin}:${path ?? ''}`
+      try {
+        const calls = async (conflicts: string) => {
+          writeFileSync(log, '')
+          const report = await checkDraft(draftOf(revision, [{ conflicts }, { pins: ['src/d.ts'] }]), {
+            milestoneSource: null,
+            gate: {
+              runIssueChecks: async () => [],
+              computeRenderedBriefErrors: async () => ({ errors: [], skipped: null })
+            }
+          })
+          return { proposed: proposals(report).length, listed: readFileSync(log, 'utf8') }
+        }
+        const stillOpen = await calls('#70')
+        const closed = await calls('#71')
+        expect(stillOpen.proposed).toBe(0)
+        expect(closed.proposed).toBe(1)
+        expect(closed.listed).toBe(stillOpen.listed)
+        expect(closed.listed.split('\n').filter((c) => c === 'issue list')).toHaveLength(2)
+        expect(closed.listed.split('\n').filter((c) => c === 'pr list')).toHaveLength(2)
+      } finally {
+        process.env.PATH = path
+      }
+    }, 60000)
   })
 })
 
