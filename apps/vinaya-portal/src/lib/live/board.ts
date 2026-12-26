@@ -21,7 +21,7 @@ function sourceStatus(standing: Standing, picture: LivePicture | null): SourceSt
       return {
         live: false,
         connection: picture ? 'reconnecting' : 'unavailable',
-        reason: 'The Log cannot be reached right now; this page keeps trying.'
+        reason: 'The Log cannot be read right now; this page keeps trying.'
       }
     case 'unavailable':
       return {

@@ -1,6 +1,6 @@
 'use client'
 
-import { TaskPageView } from '@vinaya/ui'
+import { boardStatus, TaskPageView } from '@vinaya/ui'
 import { useMemo } from 'react'
 import type { TerminalFetch } from '@vinaya/mission-control'
 import { TERMINAL_IS_PUBLIC } from '@/lib/live/public-terminal'
@@ -12,7 +12,7 @@ const notFound: TerminalFetch = async () => 'not-found'
 
 /** One task's page: a task on the board, or one that left it a short while ago. */
 export function LiveTask({ taskNumber }: { taskNumber: number }) {
-  const { picture, now } = useLive()
+  const { state, picture, standing, now } = useLive()
   const task = useMemo(() => {
     const found =
       picture && [...picture.repository.tasks, ...picture.finished].find((candidate) => candidate.task === taskNumber)
@@ -32,6 +32,8 @@ export function LiveTask({ taskNumber }: { taskNumber: number }) {
       taskNumber={taskNumber}
       task={task}
       now={now}
+      // Said when it explains something: why the task is missing, or that its facts may be old.
+      status={task === undefined || standing !== 'live' ? boardStatus(state) : undefined}
       read={read}
       backHref='/live'
     />

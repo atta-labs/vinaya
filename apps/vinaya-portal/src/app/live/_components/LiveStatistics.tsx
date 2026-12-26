@@ -80,7 +80,7 @@ function useReply(address: string): { read: Read; retry: () => void; retrying: b
 }
 
 const FAILED: Record<LiveFailure, string> = {
-  unreachable: 'not reached right now',
+  unreachable: 'cannot be read right now',
   'not-configured': 'this copy of the site has no access to it'
 }
 

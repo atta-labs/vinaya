@@ -155,7 +155,15 @@ function describe(kind: BoardStatusKind, repos: RepositoryState[]): BoardStatus 
     case 'live':
       return { kind, label: 'Live', detail: 'Following the Log.' }
     case 'disconnected':
-      return { kind, label: 'Disconnected', detail: `The picture below may be out of date.${why}` }
+      // With no task held there is no picture to call old: the reason stands alone.
+      return {
+        kind,
+        label: 'Disconnected',
+        detail:
+          reasons[0] && repos.every((r) => Object.keys(r.tasks).length === 0)
+            ? reasons[0]
+            : `The picture below may be out of date.${why}`
+      }
     case 'source-limited': {
       const limits = [...new Set(repos.flatMap((r) => r.coverage.limits.map((l) => l.detail)))]
       return {

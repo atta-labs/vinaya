@@ -102,6 +102,11 @@ describe('the live Brain, standing by standing', () => {
       expect(shown.board).not.toContain('data-task-row')
     }
     expect(said(null, 'unavailable').board).toContain('has no access to Vinaya&#x27;s Log')
+    // With no task on screen there is no picture that could be old.
+    for (const standing of ['unavailable', 'offline'] as const)
+      expect(said(null, standing).board).not.toContain('may be out of date')
+    expect(said(null, 'offline').board).toContain('The Log cannot be read right now')
+    expect(boardStatus(boardState(picture([{ task: 1 }]), 'offline')).detail).toContain('may be out of date')
     expect(said(picture([]), 'offline').title).toBe('offline · this picture is from 4s ago')
   })
 })
