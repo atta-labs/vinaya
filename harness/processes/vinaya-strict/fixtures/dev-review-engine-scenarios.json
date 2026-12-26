@@ -22,7 +22,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/gate-reading.ts",
-        "sha256": "07d130e9b5a39046e95d3201da207ab70e95c3f7ce6de12dcb71a5528a7ea40a"
+        "sha256": "8e92ede2a68bb878ddd5a9d901f6d802c9874affa337292e43145bb8093cdbf8"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/journal-history.ts",
@@ -78,7 +78,7 @@
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/developer-defaults.ts",
-        "sha256": "64eee7f0bb272246134a6ef1d1d5ac53a8a43cefcd4bfe177ddf828d4054d118"
+        "sha256": "455d94d7c0fcbab98d76e7333b6bf849631d45c2e944380ca0594808cff4f608"
       },
       {
         "path": "harness/processes/vinaya-strict/loops/dev-review/driver/driver-helpers.ts",
