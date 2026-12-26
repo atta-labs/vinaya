@@ -149,7 +149,6 @@ import {
   writePauseState
 } from '../loops/dev-review/driver/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
-import { loadTrustAnchorConfigOrThrow } from '../integration/config/compose'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   currentRunGeneration,
@@ -1851,8 +1850,33 @@ describe("the reviewers' prompts", () => {
 describe('local ports', () => {
   const generated = (options: EngineRunOptions, role: string, file: string) =>
     readFileSync(join(options.runtimeDir, 'engine-runs', '7', 'generated', role, file), 'utf8')
-  const trusted = (config: object) => () =>
-    loadTrustAnchorConfigOrThrow(() => Buffer.from(JSON.stringify(config)).toString('base64'))
+  /**
+   * The runner's own read, from a checkout that turns the option on, with a `gh` first on the search path that
+   * answers for the default branch: `config` there, or a failure when `config` is null.
+   */
+  const readWithDefaultBranch = (config: object | null): boolean => {
+    const bin = fixtureDir('engine-local-ports-gh-')
+    const content = Buffer.from(JSON.stringify(config ?? {})).toString('base64')
+    writeFileSync(join(bin, 'gh'), config === null ? '#!/bin/sh\nexit 1\n' : `#!/bin/sh\necho '${content}'\n`, {
+      mode: 0o755
+    })
+    const checkout = fixtureDir('engine-local-ports-checkout-')
+    writeFileSync(join(checkout, 'vinaya.config.json'), '{"agentLocalPorts":true}\n')
+    const set = { PATH: `${bin}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'owner/name', GITHUB_ACTIONS: 'false' }
+    const saved = Object.keys(set).map((name) => [name, process.env[name]] as const)
+    const cwd = process.cwd()
+    Object.assign(process.env, set)
+    process.chdir(checkout)
+    try {
+      return readTrustedAgentLocalPorts()
+    } finally {
+      process.chdir(cwd)
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  }
 
   for (const [agent, file, key] of [
     ['claude', 'role-settings.json', '"allowLocalBinding": true'],
@@ -1877,21 +1901,10 @@ describe('local ports', () => {
   })
 
   test("local ports: only the default branch's configuration turns them on, and an unreadable one leaves them off", () => {
-    expect(readTrustedAgentLocalPorts(trusted({ agentLocalPorts: true }))).toBe(true)
-    expect(
-      readTrustedAgentLocalPorts(() => {
-        throw new Error('the code host cannot be reached')
-      })
-    ).toBe(false)
-    const checkout = fixtureDir('engine-local-ports-checkout-')
-    writeFileSync(join(checkout, 'vinaya.config.json'), '{"agentLocalPorts":true}\n')
-    const prior = process.cwd()
-    process.chdir(checkout)
-    try {
-      expect(readTrustedAgentLocalPorts(trusted({}))).toBe(false)
-    } finally {
-      process.chdir(prior)
-    }
+    expect(readWithDefaultBranch({ agentLocalPorts: true })).toBe(true)
+    // The checkout says on in every case; the default branch decides.
+    expect(readWithDefaultBranch({})).toBe(false)
+    expect(readWithDefaultBranch(null)).toBe(false)
   })
 })
 

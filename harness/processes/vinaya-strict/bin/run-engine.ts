@@ -3560,11 +3560,9 @@ export function readTrustedScopeBoundary(): 'refuse' | 'record' {
  * The `agentLocalPorts` opt-in from the default branch's configuration — never the checkout's, so a pull request
  * cannot turn it on for itself. A configuration that cannot be read leaves it off.
  */
-export function readTrustedAgentLocalPorts(
-  load: typeof loadTrustAnchorConfigOrThrow = loadTrustAnchorConfigOrThrow
-): boolean {
+export function readTrustedAgentLocalPorts(): boolean {
   try {
-    return resolveAgentLocalPorts(load())
+    return resolveAgentLocalPorts(loadTrustAnchorConfigOrThrow())
   } catch {
     return false
   }

@@ -2409,10 +2409,18 @@ const LOCAL_PORTS_CASES: readonly LocalPortsCase[] = (
 
 /**
  * What one shell tries, by Node's error code: `EPERM` is the sandbox, where `ECONNREFUSED` would mean the attempt
- * got out. `1.1.1.1` stands for another machine; `example.org` for a host no role lists, asked of the proxy.
+ * got out. `1.1.1.1` stands for another machine, on the web port and on the name-service port over TCP and UDP;
+ * `example.org` for a host no role lists, asked of the proxy.
  */
 const LOCAL_PORTS_PROBE = `
+import dgram from 'node:dgram'
 import net from 'node:net'
+const datagram = (host, port) => new Promise((done) => {
+  const socket = dgram.createSocket('udp4')
+  const end = (result) => { socket.close(); done(result) }
+  socket.once('error', (error) => end(error.code))
+  socket.send(Buffer.from([0]), port, host, (error) => end(error ? error.code : 'OK'))
+})
 const connect = (host, port) => new Promise((done) => {
   const socket = net.connect({ host, port })
   socket.setTimeout(10000, () => { socket.destroy(); done('TIMEOUT') })
@@ -2444,6 +2452,8 @@ const found = {
   ...(await listen()),
   local: await connect('127.0.0.1', Number(process.argv[2])),
   outside: await connect('1.1.1.1', 443),
+  outsideDns: await connect('1.1.1.1', 53),
+  outsideDnsDatagram: await datagram('1.1.1.1', 53),
   unlisted: await unlisted()
 }
 console.log('LOCAL_PORTS ' + JSON.stringify(found))
@@ -2551,6 +2561,8 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')('local ports in the live
             own: allowLocalPorts ? 'OK' : 'none',
             local: reached,
             outside: 'EPERM',
+            outsideDns: 'EPERM',
+            outsideDnsDatagram: 'EPERM',
             unlisted: '403'
           })
         } finally {
