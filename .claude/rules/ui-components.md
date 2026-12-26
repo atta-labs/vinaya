@@ -62,6 +62,7 @@ The library today pairs each shadcn component with its Ariakit primitive:
 | `Select` | `SelectProvider`, `Select`, `SelectPopover`, `SelectItem`, `SelectItemCheck`, `SelectGroup`, `SelectGroupLabel`, `SelectSeparator`. Ariakit marks its `Select` deprecated in favour of `ComboboxSelect`: use the library's `Select`, and do not build another part on Ariakit's |
 | `Tabs` | `TabProvider`, `TabList`, `Tab`, `TabPanel` |
 | `RadioGroup` | `RadioProvider`, `RadioGroup`, `Radio` |
+| `ToggleGroup` | The library's `RadioGroup`: `type='single'` only, one item always on |
 | `Collapsible` | `DisclosureProvider`, `Disclosure`, `DisclosureContent` |
 | `NavigationMenu` | `MenuProvider`, `MenuButton`, `Menu`, `MenuItem` |
 | `Separator` | `Separator` |
@@ -71,6 +72,17 @@ The library today pairs each shadcn component with its Ariakit primitive:
 A status is never drawn by hand: its icon, colour and word come from `STATUS_TABLE`, through `StatusMark`. A screen never says 'none' when it could not read: `StatePanel` has a state for loading, empty, failed, not found, partly read and disconnected. `Tooltip` names what shows only a drawing, as the theme hexagons in the design system bar's switch do. Inside a panel, make Escape close both. A value the page keeps showing in a field is a `Select`. A `DropdownMenu` lists actions; `DropdownMenuRadioItem` belongs only inside such a menu, for one setting among its actions. `RadioGroup` gives behaviour only and has no look; the call site draws the option. `Badge` is a plain `span` and takes no `href` or `onClick`: for something to press, use `Button`, `Toggle` or `NextLink`, or put the badge inside one.
 
 Three display components each have one job. `Alert` is a notice beside content that stands: something to know, a warning or a failure; `emphasis='strong'` is only for work that waits on a person. `Stat` is one figure and what it counts; `value={null}` draws a dash and says "not known". `DescriptionList` holds facts about one thing, each a `DescriptionItem` with its name and value; the same facts about several things are a `Table`.
+
+### Tables
+
+| The table | Use |
+| --- | --- |
+| Only shows: the same facts about several things | `Table` and its parts, shadcn's names |
+| Has rows with more to say than fits | `TableDisclosureRow` in a `Table`, with `useOpenRow` |
+| Compares the same things across columns | `ComparisonTable`: names stay in view and are never cut, totals share lines, marks have a legend |
+| Sorts, filters or pages | Not in the library yet. When a screen needs it, it is added on TanStack Table, as shadcn's Data Table is, under the same `Table` parts. Never hand-built, never in a page |
+
+A score in a table is a dot and its figure: `Table` and `ComparisonTable` set `ScoreBadge`'s `plain` look themselves. What a table says is body size.
 
 A shell command a visitor may run is always shown with `TerminalCommand`: the prompt, the command, the copy button. Never a hand-built command line, never a hand-made terminal window around it. Above it a small label saying what the command does; under it one muted sentence. It takes `command` and `size` (`sm`, or the larger default), and nothing else. `CommandBand` sets one or more of them on a plate, each with its label and sentence. The docs pages still show theirs in their own code blocks.
 

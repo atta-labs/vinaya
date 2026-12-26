@@ -94,7 +94,7 @@ Some names mislead. `hero-canvas/product-showcase/` holds pictures for page bodi
 
 | You need | Pattern | Component and file | On the site | Status |
 | --- | --- | --- | --- | --- |
-| A page's opening words | Page head | `ShowcaseHead`, `ui/showcase.tsx` | `/factory`, `/harness`, `/brain`, loop and Engine pages (centred); Brain part pages (left) | live |
+| A page's opening words | Page head | `ShowcaseHead`, `ui/showcase.tsx` | `/factory`, `/harness`, `/brain`, loop and Engine pages, `/evals` (centred); Brain part pages (left) | live |
 | A section's words over its picture | Headline and grey line | `ShowcaseHeading`, `ui/showcase.tsx` | Every page but the docs | live |
 | The column and the gaps of a page | Page column | `ShowcasePage`, `ui/showcase.tsx` | `/harness`, `/brain`, Brain part pages | live |
 | The end of a page | Close: last title, line, actions | `ShowcaseClose`, `ui/showcase.tsx` | `/harness`, Brain part pages | live |
@@ -165,7 +165,9 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | The factory in one small picture | A document, one flat pipe with a soft light in it, the shipped code's tile. The pipe takes its measures from the `/factory` hero's | `FactoryPicture`, the same file | Landing, Factory card | live |
 | Three or four choices, each a link | Separate cards on shared lines, a mono fact and an arrow at the foot of each | `FootedCards`, `ui/shared-lines.tsx`; used by `WaysOfWork`, `site/harness/_components/HarnessSections.tsx` | `/harness` | live |
 | A few short, equal points | Numbered columns of one framed panel | `RuleStrip`, `ui/shared-lines.tsx`; used by `Rules`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
-| Points with texts of very different length | Rows of one framed panel, titles left, texts right | `RowPanel`, `ui/shared-lines.tsx`; used by `Gates`, `site/harness/_components/HarnessSections.tsx`, and `Guidance`, `app/design-system/_components/guidance/Guidance.tsx` | `/harness`, `/design-system/guidance` | live |
+| Points with texts of very different length | Rows of one framed panel, titles left, texts right | `RowPanel`, `ui/shared-lines.tsx`; used by `Gates`, `site/harness/_components/HarnessSections.tsx`, and `Guidance`, `app/design-system/_components/guidance/Guidance.tsx` | `/harness`, `/evals`, `/design-system/guidance` | live |
+| The same things compared across columns | Table in named groups: names stay in view, totals on shared lines, a legend, a row opens to its detail | `ComparisonTable`, `ui/comparison-table.tsx`; scores are `ScoreBadge`; used by `EvalResults`, `site/evals/_components/EvalResults.tsx` | `/evals` | live |
+| One of two or three views | One segmented control | `ToggleGroup`, `ui/toggle-group.tsx`; used by `EvalResults` | `/evals` | live |
 | What is there beside what is coming | Two lists, row beside row, one note under both | `PairedLists`, `ui/shared-lines.tsx`; used by `Today`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
 | Several points about one picture | Numbered side bar beside a window | `ShowcaseTabs`, `ui/showcase-tabs.tsx`; used by `VinayaSections`, `site/_components/hero-canvas/VinayaPresentation.tsx` | `/harness`, wide screens | live |
 | The same on a phone | Tabs as the panel's top edge | `ShowcasePanelTabs`, `ui/showcase-panel-tabs.tsx` | `/harness`, phones | live |

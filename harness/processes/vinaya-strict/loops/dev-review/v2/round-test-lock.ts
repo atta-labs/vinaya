@@ -8,7 +8,8 @@ import { join } from 'node:path'
 // from the host's logical processors and memory: each round runs up to ROUND_TEST_FILE_CONCURRENCY test files at
 // once, each in a process of its own, so the test processes of every round holding a slot together never exceed the
 // host's logical processors, and each round is budgeted 8 GiB, whichever number of drivers and repositories are
-// running.
+// running. The slot count follows from the memory the host has; a caller that passes a reader of the memory available
+// also makes a round wait, holding no slot, while the host is short of it.
 
 /** The first slot's directory name under the runtime root; slot `i > 0` is this name followed by `.<i>`. */
 export const ROUND_TEST_LOCK_DIRNAME = 'round-tests.lock'
@@ -26,6 +27,35 @@ export const ROUND_TEST_FILE_CONCURRENCY = 4
  * run 7964 MiB), because a few tests and their child processes use 2 to 5 GiB each.
  */
 export const ROUND_TEST_SLOT_MEMORY_BYTES = 8 * 1024 ** 3
+
+/** The share of its memory a host keeps free beyond what a round's test files use. */
+export const ROUND_TEST_MEMORY_RESERVE_SHARE = 0.1
+
+/** The memory one test file of a round is counted with. */
+export const ROUND_TEST_FILE_MEMORY_BYTES = 2 * 1024 ** 3
+
+/** The most of its memory a host is ever asked to have available for a round: the limit a small host reaches. */
+export const ROUND_TEST_MEMORY_CAP_SHARE = 0.25
+
+/** How long after its slot is taken a round's test files still count against the memory available. */
+export const ROUND_TEST_JUST_STARTED_MS = 2 * 60_000
+
+/** How often a round short of memory reads it again. */
+export const MEMORY_POLL_MS = 5_000
+
+/** The memory that must be available for a round to take a slot: a tenth plus 2 GiB, at most a quarter. */
+export function roundTestMemoryNeeded(totalMemoryBytes: number): number {
+  return Math.min(
+    totalMemoryBytes * ROUND_TEST_MEMORY_RESERVE_SHARE + ROUND_TEST_FILE_MEMORY_BYTES,
+    totalMemoryBytes * ROUND_TEST_MEMORY_CAP_SHARE
+  )
+}
+
+/** How many test files the memory available allows: one per 2 GiB above a tenth of the total, from one to `most`. */
+export function roundTestFilesForMemory(totalMemoryBytes: number, availableBytes: number, most: number): number {
+  const spare = availableBytes - totalMemoryBytes * ROUND_TEST_MEMORY_RESERVE_SHARE
+  return Math.max(1, Math.min(most, Math.floor(spare / ROUND_TEST_FILE_MEMORY_BYTES)))
+}
 
 /**
  * How many round-test runs a host runs at once: one round per N logical processors (N =
@@ -74,7 +104,10 @@ export type RoundTestLockResult =
       slots: number
       /** How many test files the holder's round runs at once, from the same processor reading as the slot count. */
       fileConcurrency: number
+      /** How long the caller waited for a busy slot; the wait for memory is not part of it. */
       waitedMs: number
+      /** How long the caller waited for memory, over every such wait: its own deadline moves by this much. */
+      memoryWaitedMs: number
     }
   | { ok: false; reason: 'timeout' | 'cancel' | 'error'; detail: string }
 
@@ -101,6 +134,29 @@ export interface RoundTestLockOptions {
   processors?: () => number
   /** Called once, when every slot is held and the caller starts to wait. */
   onWait?: (info: { slots: number }) => void
+  /**
+   * The memory the host can give to new programs, in bytes, or null when that is not known. Absent: the lock makes
+   * no memory check.
+   */
+  availableMemory?: () => number | null | Promise<number | null>
+  /** Called at each look that finds too little memory; `started` on the first look of a wait. */
+  onMemoryShort?: (info: MemoryShortage & { started: boolean }) => void
+  /**
+   * Called once when a wait for memory ends and the lock goes on: because there is enough (`known`), or because the
+   * memory is no longer known.
+   */
+  onMemoryWaitEnd?: (info: { waitedMs: number; known: boolean }) => void
+  /** Called once when the memory is not known and the slot is taken without a memory check. */
+  onMemoryUnknown?: () => void
+  /** How often a waiter for memory looks again; `pollMs` when that is given, else `MEMORY_POLL_MS`. */
+  memoryPollMs?: number
+}
+
+/** What a look that finds too little memory saw. */
+export type MemoryShortage = {
+  /** The memory available, less what rounds that just started have yet to use. */
+  availableBytes: number
+  neededBytes: number
 }
 
 function realSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -142,6 +198,33 @@ function readOwner(lockDir: string): { pid: number; token: string } | null {
   }
 }
 
+/**
+ * The memory the test files of rounds that just started have yet to use: for each live slot taken less than two
+ * minutes ago, 2 GiB per file it runs. An owner file without the number of files counts as
+ * {@link ROUND_TEST_FILE_CONCURRENCY}; one without the time of taking takes its directory's.
+ */
+function justStartedBytes(rootDir: string, slots: number, nowMs: number, isDead: (lockDir: string) => boolean): number {
+  let bytes = 0
+  for (let slot = 0; slot < slots; slot++) {
+    const lockDir = roundTestSlotDir(rootDir, slot)
+    try {
+      let owner: { files?: unknown; takenAt?: unknown } = {}
+      try {
+        owner = JSON.parse(readFileSync(join(lockDir, OWNER_FILE), 'utf8')) ?? {}
+      } catch {
+        // A slot being taken has no owner file yet: it counts as one without the fields.
+      }
+      const takenAt = typeof owner.takenAt === 'number' ? owner.takenAt : statSync(lockDir).mtimeMs
+      if (nowMs - takenAt >= ROUND_TEST_JUST_STARTED_MS || isDead(lockDir)) continue
+      const files = typeof owner.files === 'number' ? owner.files : ROUND_TEST_FILE_CONCURRENCY
+      bytes += files * ROUND_TEST_FILE_MEMORY_BYTES
+    } catch {
+      // No slot here.
+    }
+  }
+  return bytes
+}
+
 /** The last time the holder proved it was alive, in epoch ms; null when the lock directory is gone. */
 function lastBeat(lockDir: string): number | null {
   for (const path of [join(lockDir, HEARTBEAT_FILE), lockDir]) {
@@ -165,7 +248,9 @@ function holderDead(lockDir: string, nowMs: number, staleMs: number, isAlive: (p
 }
 
 /**
- * Takes the first free round-test slot, waiting for one to free up until `deadlineAt`. Returns a `release` that stops
+ * Takes the first free round-test slot, waiting for one to free up until `deadlineAt`. With a memory reader it first
+ * waits, holding no slot and without limit, until the host has {@link roundTestMemoryNeeded} available, moves the
+ * deadline by that wait, and lowers the file concurrency to what the memory allows. Returns a `release` that stops
  * the heartbeat and removes the slot's directory (only when it still belongs to this holder), the slot taken, the slot
  * count and how long the wait lasted. Never throws: a failure is `ok: false`.
  */
@@ -178,6 +263,10 @@ export async function acquireRoundTestLock(options: RoundTestLockOptions): Promi
   const token = `${options.pid ?? process.pid}-${Math.random().toString(36).slice(2)}-${Date.now()}`
   const startedAt = now()
   let waiting = false
+  // The wait for memory: when the present one began, and how long the ended ones lasted.
+  let shortSince: number | null = null
+  let memoryWaitedMs = 0
+  let unknownSaid = false
   try {
     // One reading of the host serves both the slot count and the round's file concurrency.
     const host = {
@@ -190,11 +279,51 @@ export async function acquireRoundTestLock(options: RoundTestLockOptions): Promi
     for (;;) {
       if (options.signal?.aborted)
         return { ok: false, reason: 'cancel', detail: 'cancelled while waiting for the lock' }
+      // The memory changes, so it is read again at every look.
+      let files = fileConcurrency
+      if (options.availableMemory) {
+        let available: number | null
+        try {
+          available = await options.availableMemory()
+        } catch {
+          available = null
+        }
+        if (options.signal?.aborted) continue
+        if (available !== null) {
+          const pending = justStartedBytes(options.rootDir, slots, now(), (lockDir) =>
+            holderDead(lockDir, now(), staleMs, isAlive)
+          )
+          const shortage = {
+            availableBytes: Math.max(0, available - pending),
+            neededBytes: roundTestMemoryNeeded(host.totalMemoryBytes)
+          }
+          if (shortage.availableBytes < shortage.neededBytes) {
+            const started = shortSince === null
+            shortSince ??= now()
+            options.onMemoryShort?.({ ...shortage, started })
+            await sleep(options.memoryPollMs ?? options.pollMs ?? MEMORY_POLL_MS, options.signal)
+            continue
+          }
+          files = roundTestFilesForMemory(host.totalMemoryBytes, shortage.availableBytes, fileConcurrency)
+        } else if (!unknownSaid) {
+          unknownSaid = true
+          options.onMemoryUnknown?.()
+        }
+        if (shortSince !== null) {
+          const waitedMs = Math.max(0, now() - shortSince)
+          memoryWaitedMs += waitedMs
+          shortSince = null
+          options.onMemoryWaitEnd?.({ waitedMs, known: available !== null })
+        }
+      }
       for (let slot = 0; slot < slots; slot++) {
         const lockDir = roundTestSlotDir(options.rootDir, slot)
         try {
           mkdirSync(lockDir, { mode: 0o700 })
-          writeFileSync(join(lockDir, OWNER_FILE), JSON.stringify({ pid: options.pid ?? process.pid, token }))
+          writeFileSync(
+            join(lockDir, OWNER_FILE),
+            JSON.stringify({ pid: options.pid ?? process.pid, token, files, takenAt: now() })
+          )
           writeFileSync(join(lockDir, HEARTBEAT_FILE), String(now()))
           utimesSync(join(lockDir, HEARTBEAT_FILE), new Date(now()), new Date(now()))
           return {
@@ -202,8 +331,9 @@ export async function acquireRoundTestLock(options: RoundTestLockOptions): Promi
             release: holdLock(lockDir, token, options),
             slot,
             slots,
-            fileConcurrency,
-            waitedMs: waiting ? Math.max(0, now() - startedAt) : 0
+            fileConcurrency: files,
+            waitedMs: waiting ? Math.max(0, now() - startedAt - memoryWaitedMs) : 0,
+            memoryWaitedMs
           }
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
@@ -227,7 +357,7 @@ export async function acquireRoundTestLock(options: RoundTestLockOptions): Promi
         waiting = true
         options.onWait?.({ slots })
       }
-      const remaining = options.deadlineAt - now()
+      const remaining = options.deadlineAt + memoryWaitedMs - now()
       if (remaining <= 0) return { ok: false, reason: 'timeout', detail: 'every slot stayed held until the deadline' }
       await sleep(Math.min(pollMs, remaining), options.signal)
     }

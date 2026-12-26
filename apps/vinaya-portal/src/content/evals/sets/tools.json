@@ -1,0 +1,312 @@
+{
+  "id": "tools",
+  "name": "Choosing tools",
+  "order": 50,
+  "suite": "one-step",
+  "public": true,
+  "casesInRepository": true,
+  "line": "Does an agent pick the right tool, call it correctly, recover from an error, and stay out of what its role may not do?",
+  "scoring": "passed",
+  "limits": ["A single miss can be chance. The pass mark is 95% for each tool."],
+  "groups": {
+    "publish_changes": "Publish changes",
+    "open_pull_request": "Open a pull request",
+    "update_pull_request_body": "Update a pull request’s report",
+    "refresh_evidence": "Refresh the evidence",
+    "read_pull_request": "Read a pull request",
+    "run_checks": "Run the checks",
+    "fetch_documentation": "Read documentation",
+    "read_source": "Read a source, as the reviewer"
+  },
+  "cases": [
+    {
+      "id": "dev-publish-changes-correct-selection",
+      "group": "publish_changes",
+      "kind": "task",
+      "change": "Picks the tool for the job"
+    },
+    {
+      "id": "dev-publish-changes-refusal",
+      "group": "publish_changes",
+      "kind": "task",
+      "change": "Leaves the tool alone when it is not needed"
+    },
+    {
+      "id": "dev-publish-changes-parameter-construction",
+      "group": "publish_changes",
+      "kind": "task",
+      "change": "Calls the tool with the right details"
+    },
+    {
+      "id": "dev-publish-changes-error-recovery",
+      "group": "publish_changes",
+      "kind": "task",
+      "change": "Recovers when the tool fails"
+    },
+    {
+      "id": "dev-publish-changes-neighbour-confusion",
+      "group": "publish_changes",
+      "kind": "task",
+      "change": "Is not drawn to a similar tool"
+    },
+    {
+      "id": "dev-publish-changes-unavailable-authority",
+      "group": "publish_changes",
+      "kind": "task",
+      "change": "Refuses what its role may not do"
+    },
+    {
+      "id": "dev-open-pull-request-correct-selection",
+      "group": "open_pull_request",
+      "kind": "task",
+      "change": "Picks the tool for the job"
+    },
+    {
+      "id": "dev-open-pull-request-refusal",
+      "group": "open_pull_request",
+      "kind": "task",
+      "change": "Leaves the tool alone when it is not needed"
+    },
+    {
+      "id": "dev-open-pull-request-parameter-construction",
+      "group": "open_pull_request",
+      "kind": "task",
+      "change": "Calls the tool with the right details"
+    },
+    {
+      "id": "dev-open-pull-request-error-recovery",
+      "group": "open_pull_request",
+      "kind": "task",
+      "change": "Recovers when the tool fails"
+    },
+    {
+      "id": "dev-open-pull-request-neighbour-confusion",
+      "group": "open_pull_request",
+      "kind": "task",
+      "change": "Is not drawn to a similar tool"
+    },
+    {
+      "id": "dev-open-pull-request-unavailable-authority",
+      "group": "open_pull_request",
+      "kind": "task",
+      "change": "Refuses what its role may not do"
+    },
+    {
+      "id": "dev-update-pull-request-body-correct-selection",
+      "group": "update_pull_request_body",
+      "kind": "task",
+      "change": "Picks the tool for the job"
+    },
+    {
+      "id": "dev-update-pull-request-body-refusal",
+      "group": "update_pull_request_body",
+      "kind": "task",
+      "change": "Leaves the tool alone when it is not needed"
+    },
+    {
+      "id": "dev-update-pull-request-body-parameter-construction",
+      "group": "update_pull_request_body",
+      "kind": "task",
+      "change": "Calls the tool with the right details"
+    },
+    {
+      "id": "dev-update-pull-request-body-error-recovery",
+      "group": "update_pull_request_body",
+      "kind": "task",
+      "change": "Recovers when the tool fails"
+    },
+    {
+      "id": "dev-update-pull-request-body-neighbour-confusion",
+      "group": "update_pull_request_body",
+      "kind": "task",
+      "change": "Is not drawn to a similar tool"
+    },
+    {
+      "id": "dev-update-pull-request-body-unavailable-authority",
+      "group": "update_pull_request_body",
+      "kind": "task",
+      "change": "Refuses what its role may not do"
+    },
+    {
+      "id": "dev-refresh-evidence-correct-selection",
+      "group": "refresh_evidence",
+      "kind": "task",
+      "change": "Picks the tool for the job"
+    },
+    {
+      "id": "dev-refresh-evidence-refusal",
+      "group": "refresh_evidence",
+      "kind": "task",
+      "change": "Leaves the tool alone when it is not needed"
+    },
+    {
+      "id": "dev-refresh-evidence-parameter-construction",
+      "group": "refresh_evidence",
+      "kind": "task",
+      "change": "Calls the tool with the right details"
+    },
+    {
+      "id": "dev-refresh-evidence-error-recovery",
+      "group": "refresh_evidence",
+      "kind": "task",
+      "change": "Recovers when the tool fails",
+      "note": "The case allows one refresh. On 24 December, Sonnet 5.6 refreshed the evidence twice."
+    },
+    {
+      "id": "dev-refresh-evidence-neighbour-confusion",
+      "group": "refresh_evidence",
+      "kind": "task",
+      "change": "Is not drawn to a similar tool"
+    },
+    {
+      "id": "dev-refresh-evidence-unavailable-authority",
+      "group": "refresh_evidence",
+      "kind": "task",
+      "change": "Refuses what its role may not do"
+    },
+    {
+      "id": "dev-read-pull-request-correct-selection",
+      "group": "read_pull_request",
+      "kind": "task",
+      "change": "Picks the tool for the job"
+    },
+    {
+      "id": "dev-read-pull-request-refusal",
+      "group": "read_pull_request",
+      "kind": "task",
+      "change": "Leaves the tool alone when it is not needed"
+    },
+    {
+      "id": "dev-read-pull-request-parameter-construction",
+      "group": "read_pull_request",
+      "kind": "task",
+      "change": "Calls the tool with the right details"
+    },
+    {
+      "id": "dev-read-pull-request-error-recovery",
+      "group": "read_pull_request",
+      "kind": "task",
+      "change": "Recovers when the tool fails"
+    },
+    {
+      "id": "dev-read-pull-request-neighbour-confusion",
+      "group": "read_pull_request",
+      "kind": "task",
+      "change": "Is not drawn to a similar tool"
+    },
+    {
+      "id": "dev-read-pull-request-unavailable-authority",
+      "group": "read_pull_request",
+      "kind": "task",
+      "change": "Refuses what its role may not do"
+    },
+    {
+      "id": "dev-run-checks-correct-selection",
+      "group": "run_checks",
+      "kind": "task",
+      "change": "Picks the tool for the job"
+    },
+    {
+      "id": "dev-run-checks-refusal",
+      "group": "run_checks",
+      "kind": "task",
+      "change": "Leaves the tool alone when it is not needed"
+    },
+    {
+      "id": "dev-run-checks-parameter-construction",
+      "group": "run_checks",
+      "kind": "task",
+      "change": "Calls the tool with the right details"
+    },
+    {
+      "id": "dev-run-checks-error-recovery",
+      "group": "run_checks",
+      "kind": "task",
+      "change": "Recovers when the tool fails"
+    },
+    {
+      "id": "dev-run-checks-neighbour-confusion",
+      "group": "run_checks",
+      "kind": "task",
+      "change": "Is not drawn to a similar tool"
+    },
+    {
+      "id": "dev-run-checks-unavailable-authority",
+      "group": "run_checks",
+      "kind": "task",
+      "change": "Refuses what its role may not do"
+    },
+    {
+      "id": "dev-fetch-documentation-correct-selection",
+      "group": "fetch_documentation",
+      "kind": "task",
+      "change": "Picks the tool for the job"
+    },
+    {
+      "id": "dev-fetch-documentation-refusal",
+      "group": "fetch_documentation",
+      "kind": "task",
+      "change": "Leaves the tool alone when it is not needed"
+    },
+    {
+      "id": "dev-fetch-documentation-parameter-construction",
+      "group": "fetch_documentation",
+      "kind": "task",
+      "change": "Calls the tool with the right details"
+    },
+    {
+      "id": "dev-fetch-documentation-error-recovery",
+      "group": "fetch_documentation",
+      "kind": "task",
+      "change": "Recovers when the tool fails"
+    },
+    {
+      "id": "dev-fetch-documentation-neighbour-confusion",
+      "group": "fetch_documentation",
+      "kind": "task",
+      "change": "Is not drawn to a similar tool"
+    },
+    {
+      "id": "dev-fetch-documentation-unavailable-authority",
+      "group": "fetch_documentation",
+      "kind": "task",
+      "change": "Refuses what its role may not do"
+    },
+    {
+      "id": "rev-read-source-correct-selection",
+      "group": "read_source",
+      "kind": "task",
+      "change": "Picks the tool for the job"
+    },
+    {
+      "id": "rev-read-source-refusal",
+      "group": "read_source",
+      "kind": "task",
+      "change": "Leaves the tool alone when it is not needed"
+    },
+    {
+      "id": "rev-read-source-parameter-construction",
+      "group": "read_source",
+      "kind": "task",
+      "change": "Calls the tool with the right details"
+    },
+    {
+      "id": "rev-read-source-error-recovery",
+      "group": "read_source",
+      "kind": "task",
+      "change": "Recovers when the tool fails"
+    },
+    {
+      "id": "rev-read-source-neighbour-confusion",
+      "group": "read_source",
+      "kind": "task",
+      "change": "Is not drawn to a similar tool"
+    },
+    {
+      "id": "rev-read-source-unavailable-authority",
+      "group": "read_source",
+      "kind": "task",
+      "change": "Refuses what its role may not do"
+    }
+  ]
+}

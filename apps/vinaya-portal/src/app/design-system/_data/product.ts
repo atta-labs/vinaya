@@ -139,6 +139,32 @@ export const PRODUCT_GROUPS = [
         wide: true
       }
     ]
+  },
+  {
+    id: 'data',
+    name: 'Data',
+    line: 'Results that are read, compared and opened.',
+    pieces: [
+      { id: 'tables', name: 'Tables', line: 'Which table to take, by what it has to show', wide: true },
+      {
+        id: 'score-badge',
+        name: 'Score badge',
+        line: 'Right out of tries, or the state that stands in its place',
+        wide: true
+      },
+      {
+        id: 'row-that-opens',
+        name: 'Row that opens',
+        line: 'A table row that shows more in place, one at a time',
+        wide: true
+      },
+      {
+        id: 'comparison-table',
+        name: 'Comparison table',
+        line: 'The same things compared across columns, in named groups',
+        wide: true
+      }
+    ]
   }
 ] as const satisfies readonly PieceGroup[]
 

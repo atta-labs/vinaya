@@ -55,7 +55,7 @@ describe('the footer', () => {
     expect(map[0]?.blocks.map(({ title, rows }) => [title, rows.map(([label]) => label)])).toEqual([
       ['Ways of work', ['Complex work', 'Medium work', 'Simple task', 'Vibe issue']],
       ['Stages', ['Define', 'Build', 'Merge']],
-      ['How it runs', ['Plan review loop', 'Dev review loop', 'Vinaya Engine']],
+      ['How it runs', ['Plan review loop', 'Dev review loop', 'Vinaya Engine', 'Evals']],
       ['Agents', ['Roles', 'Plan reviewer', 'Developer', 'Reviewers', 'Operator', 'Archivist']],
       ['Works with', ['Your tracker', 'Your forge', 'Sandboxed agents']],
       ['Gates', ['Pull request checks', 'Task scope', 'Evidence freshness', 'All checks']],

@@ -41,6 +41,8 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | The paragraph under a title | `Text` | `variant='lead'` | `packages/ui/src/components/typography/text.tsx` |
 | A large figure or statistic | `Text` | `variant='figure'` or `variant='stat'` | `packages/ui/src/components/typography/text.tsx` |
 | One figure with its label | `Stat` | `value` (`null` when it is not known), `label`, `note`, `tone`, `layout`, `size` | `packages/ui/src/components/stat.tsx` |
+| A figure with several notes under it, in body text | `Stat` | `size='md'`, `notes` | `packages/ui/src/components/stat.tsx` |
+| A score out of tries | `ScoreBadge` | `right`, `tries`; `label`, `tone` for a state with no score; `plain` inside a table by itself, `pill` elsewhere | `packages/ui/src/components/score-badge.tsx` |
 | A list of terms and values: facts about one thing | `DescriptionList`, `DescriptionItem` | `term`, `tone`, `size` on an item | `packages/ui/src/components/description-list.tsx` |
 | A time, a duration or a count as text | No component: the functions of `@vinaya/ui/format` | `durationText`, `ageText`, `waitText`, `clockText`, `countText`, `tokenText`, `percentText` | `packages/ui/src/lib/format.ts` |
 | Heading text | `Heading` | `level`, `variant` | `packages/ui/src/components/typography/heading.tsx` |
@@ -49,13 +51,17 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | A link in text, in a menu, round a card | `NextLink` | `variant` (`unstyled` round something with its own look), `active` | `packages/ui/src/lib/next-link.tsx` |
 | A link that looks like a button | `Button` round `NextLink` | `asChild` on the button, `variant='unstyled'` on the link | `packages/ui/src/components/button.tsx` |
 | On or off, a filter chip | `Toggle` | `variant` (`chip` for a filter), `pressed` | `packages/ui/src/components/toggle.tsx` |
-| Views of one thing in one place | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` | `variant` on the list (`steps` for exactly three steps) | `packages/ui/src/components/tabs.tsx` |
+| Views of one thing in one place | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` | `variant` on the list (`steps` for exactly three steps; `text` for many or long names: one line that scrolls); `change='swap'` when panels hold text, code or tables | `packages/ui/src/components/tabs.tsx` |
 | One thing shown larger, the page waiting | `Dialog`, `DialogContent`, `DialogTitle` | — (width by class) | `packages/ui/src/components/dialog.tsx` |
 | A panel from the edge of the screen | `Sheet`, `SheetContent`, `SheetTitle` | `side` | `packages/ui/src/components/sheet.tsx` |
 | Actions behind a button. A value the page keeps showing in a field is a `Select`. A `DropdownMenu` lists actions; `DropdownMenuRadioItem` belongs only inside such a menu, for one setting among its actions. | `DropdownMenu`, `DropdownMenuContent`, `DropdownMenuRadioItem` | — | `packages/ui/src/components/dropdown-menu.tsx` |
 | One value or several from a list, kept readable | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` | `variant`, `chosen` on the trigger | `packages/ui/src/components/select.tsx` |
 | One line to type in | `Input` | — | `packages/ui/src/components/input.tsx` |
 | The same facts about several things | `Table` and its parts | `variant`, `stickyHeader` | `packages/ui/src/components/table` |
+| A table row that opens to show more | `TableDisclosureRow`, with `useOpenRow` | `title`, `line`, `detail`, `stacked` | `packages/ui/src/components/table-disclosure-row.tsx` |
+| The same things compared across columns | `ComparisonTable` | `columns` (each with `lines`, `figures`), `groups`, `cell`, `detail`, `cellDetail`, `legend` | `packages/ui/src/components/comparison-table.tsx` |
+| A table to sort, filter or page through | Not in the library yet: ask first | — | — |
+| Choose one of two or three views, all in sight | `ToggleGroup`, `ToggleGroupItem` | `type='single'`, `value`, `onValueChange`, `size` | `packages/ui/src/components/toggle-group.tsx` |
 | Several short equal items in a row | `RuleStrip` | `items` (`title` may be its two lines), `numbered`, `level` | `packages/ui/src/components/shared-lines.tsx` |
 | Two lists side by side | `PairedLists` | `lists` (`variant='coming'` for the dashed one, `chip` on an item), `note`, `level` | `packages/ui/src/components/shared-lines.tsx` |
 | Items with texts of very different length | `RowPanel` | `items`, `level` | `packages/ui/src/components/shared-lines.tsx` |
