@@ -47,12 +47,14 @@ export type LogRunsOptions = {
   fetchImpl: RunsFetch
   /** By default nothing outlives this reading. */
   remember?: Remember
+  /** Only runs started at or after this time are read whole and given; by default every run is. */
+  sinceMs?: number
 }
 
 export type LogRuns = {
   /** Reads what is new. Throws when the Log cannot be read; what was read before stays, and the next call reads on. */
   refresh(): Promise<void>
-  /** The summary of every run read so far. */
+  /** The summary of every run read so far that started late enough. */
   summaries(): RunSummary[]
   /** Every merge the Log records with the work it names, whichever run wrote it. */
   merges(): VibeMerge[]
@@ -60,8 +62,12 @@ export type LogRuns = {
   progress(): { read: number; total: number } | null
 }
 
-/** What a part of the Log says: the id of each run that started in it, every trace written to, and the merges it names. */
-type Noted = { started: [traceId: string, runId: string][]; touched: string[]; merges: VibeMerge[] }
+/** What a part of the Log says: the id and the time of each run that started in it (`null` when unknown), every trace written to, and the merges it names. */
+type Noted = {
+  started: [traceId: string, runId: string, atMs: number | null][]
+  touched: string[]
+  merges: VibeMerge[]
+}
 
 /** The read credential was refused: asking again changes nothing. */
 class Refused extends Error {}
@@ -95,11 +101,15 @@ function startedRun(record: OtelRecord): string | null {
 const mayMatter = (line: string): boolean =>
   line.includes(E.runStarted) || line.includes(S.run) || line.includes(E.changeMerged)
 
+/** When a record was written, or its span ended. */
+const timeOf = (record: OtelRecord): number =>
+  record.time === null ? Number.NaN : Number(BigInt(record.time) / 1_000_000n)
+
 /** The merge a record tells of: the work it names, and when. `null` for any other record. */
 function mergeOf(record: OtelRecord): VibeMerge | null {
   if (record.kind !== 'event' || record.name !== E.changeMerged) return null
   const workRef = record.attributes[A.workRef]
-  const atMs = record.time === null ? Number.NaN : Number(BigInt(record.time) / 1_000_000n)
+  const atMs = timeOf(record)
   return typeof workRef === 'string' && workRef !== '' && Number.isFinite(atMs) ? { workRef, atMs } : null
 }
 
@@ -124,7 +134,8 @@ export function createLogRuns({
   recordsUrl,
   headers,
   fetchImpl,
-  remember = (_, make) => make()
+  remember = (_, make) => make(),
+  sinceMs = Number.NEGATIVE_INFINITY
 }: LogRunsOptions): LogRuns {
   /** The run id of each trace that started a run. */
   const runs = new Map<string, string>()
@@ -161,7 +172,7 @@ export function createLogRuns({
   }
 
   async function note(from: number, to: number): Promise<Noted> {
-    const started = new Map<string, string>()
+    const started: Noted['started'] = []
     const touched = new Set<string>()
     const merges: VibeMerge[] = []
     for (let after = from; after < to; ) {
@@ -176,16 +187,20 @@ export function createLogRuns({
         if (merge !== null) merges.push(merge)
         const run = startedRun(record)
         // The route's filter finds a run by the trace its id gives; a record of any other trace is not its start.
-        if (run !== null && traceIdFor(run) === record.traceId) started.set(record.traceId, run)
+        if (run !== null && traceIdFor(run) === record.traceId) {
+          const atMs = timeOf(record)
+          started.push([record.traceId, run, Number.isFinite(atMs) ? atMs : null])
+        }
       }
       after = next
     }
-    return { started: [...started], touched: [...touched], merges }
+    return { started, touched: [...touched], merges }
   }
 
   function keep({ started, touched, merges }: Noted, end: number): void {
     merged.push(...merges)
-    for (const [trace, run] of started) runs.set(trace, run)
+    // A span's time is its end, so a run may be read whole and still prove too old: `summaries` leaves it out.
+    for (const [trace, run, atMs] of started) if (atMs === null || atMs >= sinceMs) runs.set(trace, run)
     for (const trace of touched) written.set(trace, Math.max(end, written.get(trace) ?? 0))
   }
 
@@ -219,6 +234,9 @@ export function createLogRuns({
     return read === null ? null : withSummaryVersion(read)
   }
 
+  const startedLateEnough = ({ startedAt }: RunSummary): boolean =>
+    sinceMs === Number.NEGATIVE_INFINITY || (startedAt.known && Date.parse(startedAt.value) >= sinceMs)
+
   return {
     async refresh() {
       const { head } = await page(noted, 1)
@@ -227,7 +245,7 @@ export function createLogRuns({
       for (let start = 0; start < settled; start += RUNS_STRETCH) if (!stretches.has(start)) whole.push(start)
       await each(whole, STRETCHES_AT_ONCE, async (start) => {
         const end = start + RUNS_STRETCH
-        keep(await remember(`${recordsUrl} stretch 2 ${start}-${end}`, () => note(start, end)), end)
+        keep(await remember(`${recordsUrl} stretch 3 ${start}-${end}`, () => note(start, end)), end)
         stretches.add(start)
       })
       const from = Math.max(noted, settled)
@@ -244,7 +262,8 @@ export function createLogRuns({
         held.set(trace, { at, summary: await kept })
       })
     },
-    summaries: () => [...held.values()].flatMap(({ summary: read }) => (read === null ? [] : [read])),
+    summaries: () =>
+      [...held.values()].flatMap(({ summary: read }) => (read === null || !startedLateEnough(read) ? [] : [read])),
     merges: () => [...merged],
     progress: () => (found ? { read: held.size, total: runs.size } : null)
   }

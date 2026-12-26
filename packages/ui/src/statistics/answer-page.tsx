@@ -295,6 +295,7 @@ const BACK_LABEL = (
 export function StatisticsAnswerPage({
   detail,
   links,
+  period,
   onBack,
   back = true,
   onRetry,
@@ -303,6 +304,8 @@ export function StatisticsAnswerPage({
 }: {
   detail: StatisticsAnswerDetail
   links: StatisticsLinks
+  /** The period the answer covers, in words, for a page that fixes one. */
+  period?: string
   onBack?: () => void
   back?: boolean
   /** Reads the Log again; offered where a source of the answer was not read. */
@@ -347,6 +350,11 @@ export function StatisticsAnswerPage({
         <Text size='sm' tone='muted' leading='normal' className='m-0 max-w-3xl'>
           {detail.summary}
         </Text>
+        {period ? (
+          <Text size='xs' family='mono' tone='muted' className='m-0'>
+            {period}
+          </Text>
+        ) : null}
       </section>
       {detail.gap ? (
         <div className='border-b border-border px-4 py-4 @min-[640px]:px-6'>

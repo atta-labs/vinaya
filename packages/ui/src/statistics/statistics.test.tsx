@@ -39,6 +39,13 @@ describe('the board', () => {
     expect(trigger).toContain('role="combobox"')
     expect(trigger).toContain('aria-label="Period"')
   })
+
+  test('says a fixed period in words and offers no choice of one', () => {
+    const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+    const markup = renderToStaticMarkup(<StatisticsBoard picture={picture} links={links} fixedPeriod='Since May' />)
+    expect(markup).toContain('Since May')
+    expect(markup).not.toContain('data-statistics-control="period"')
+  })
 })
 
 describe('the vibe issues', () => {

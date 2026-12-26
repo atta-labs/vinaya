@@ -12,8 +12,8 @@ import { LOG_SERVER_VARIABLE, READ_TOKEN_VARIABLE, recordsBase } from './log-rea
 import { sinceText } from './standing'
 import { LIVE_REPOSITORY_ID, type LiveFailure } from './wire'
 
-/* The live page's Statistics: every run of the one repository's Log, summarized once per server instance and answered
-   with Studio's own translation. The first read of the whole Log takes minutes, so a request waits a bounded time and
+/* The live page's Statistics: every run of the one repository's Log since a fixed release, summarized once per server instance and answered
+   with Studio's own translation. The first read can take over a minute, so a request waits a bounded time and
    is then told how far the reading has come; it is never handed figures from half the runs. It keeps no timer and
    writes no file. The repository, its records route and the workflow are fixed on this server. */
 
@@ -26,9 +26,14 @@ const RETRY_MS = 3_000
 /** The longest one request waits for the reading, which goes on for the next one. */
 const STATISTICS_WAIT_MS = 20_000
 
+/**
+ * The first moment these figures cover, fixed on this server: the release of Vinaya 0.49 to npm, from which nearly every
+ * run ends green. The page says so in `STATISTICS_SINCE_TEXT`; change the two together.
+ */
+export const STATISTICS_SINCE_MS = Date.parse('2026-12-12T09:45:20.357Z')
+
 /** What a request may choose. Mission Control and the header show one workflow here, so these figures are of that one. */
 export type LiveStatisticsQuery = {
-  period: StatisticsFilters['period']
   project: string | null
   answer: StatisticsAnswerId | null
 }
@@ -70,6 +75,7 @@ export function createLiveStatistics({
       recordsUrl: `${recordsBase(env[LOG_SERVER_VARIABLE])}/records`,
       headers: { authorization: `Bearer ${token}` },
       fetchImpl,
+      sinceMs: STATISTICS_SINCE_MS,
       ...(remember ? { remember } : {})
     })
   }
@@ -111,7 +117,7 @@ export function createLiveStatistics({
   }
 
   return {
-    async read({ period, project, answer }) {
+    async read({ project, answer }) {
       const token = env[READ_TOKEN_VARIABLE]
       if (!token) return 'not-configured'
       runs ??= open(token)
@@ -119,7 +125,8 @@ export function createLiveStatistics({
       if (readAt === 0 || clock() - readAt >= STATISTICS_OLD_MS) await wait()
       const filters: StatisticsFilters = {
         repository: LIVE_REPOSITORY_ID,
-        period,
+        // Every run the reading gives, which holds none from before `STATISTICS_SINCE_MS`.
+        period: 'all',
         process: 'vinaya-strict',
         ...(project ? { project } : {})
       }

@@ -13,14 +13,16 @@ import {
   createLiveStatistics,
   type LiveStatisticsQuery,
   STATISTICS_FRESH_MS,
-  STATISTICS_OLD_MS
+  STATISTICS_OLD_MS,
+  STATISTICS_SINCE_MS
 } from './statistics-reading'
+import { STATISTICS_SINCE_TEXT } from './wire'
 
 /* The live page's Statistics, over a records route that answers from records the Log SDK's own writer wrote. */
 
 const TOKEN = 'read-token-value-5c21'
 const RECORDS = 'https://log.example/v1/repos/atta-labs/vinaya/otlp/records'
-const BOARD: LiveStatisticsQuery = { period: '30d', project: null, answer: null }
+const BOARD: LiveStatisticsQuery = { project: null, answer: null }
 
 const scratch = mkdtempSync(join(tmpdir(), 'portal-statistics-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
@@ -92,10 +94,15 @@ const stateOf = (picture: StatisticsPicture) =>
   )?.[1]
 
 describe('the live Statistics', () => {
+  it('names on the page the moment its figures start from', () => {
+    const day = new Date(STATISTICS_SINCE_MS).toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'UTC' })
+    expect(STATISTICS_SINCE_TEXT).toEndWith(day)
+  })
+
   it('answers from the runs of the one repository, asked for with the read token and no redirect', async () => {
     const { statistics, picture, asked } = harness()
     const board = await picture()
-    expect(board.filters).toEqual({ repository: 'atta-labs/vinaya', period: '30d', process: 'vinaya-strict' })
+    expect(board.filters).toEqual({ repository: 'atta-labs/vinaya', period: 'all', process: 'vinaya-strict' })
     expect(board.kind === 'answers' ? board.coverage.used : null).toBe(1)
     expect(stateOf(board)).toBe('answers')
     const opened = await statistics.read({ ...BOARD, answer: 'q1' })
@@ -109,7 +116,7 @@ describe('the live Statistics', () => {
 
   it('reads the Log once for everyone who asks while the figures are fresh', async () => {
     const { statistics, asked, state } = harness()
-    await Promise.all([statistics.read(BOARD), statistics.read({ ...BOARD, period: 'all' })])
+    await Promise.all([statistics.read(BOARD), statistics.read({ ...BOARD, answer: 'q1' })])
     const opened = asked.length
     state.now += STATISTICS_FRESH_MS - 1
     await statistics.read(BOARD)
@@ -195,7 +202,7 @@ describe('the route', () => {
       expect(named.status).toBe(200)
       expect((await named.json()).picture.filters).toEqual({
         repository: 'atta-labs/vinaya',
-        period: '30d',
+        period: 'all',
         process: 'vinaya-strict'
       })
       expect(asked.length).toBeGreaterThan(0)

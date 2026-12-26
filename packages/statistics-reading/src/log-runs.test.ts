@@ -70,8 +70,14 @@ function route(records: { run: string; line: string }[]) {
       }
     })
   }
-  const open = (remember?: Remember) =>
-    createLogRuns({ recordsUrl: RECORDS, headers: HEADERS, fetchImpl, ...(remember ? { remember } : {}) })
+  const open = (remember?: Remember, sinceMs?: number) =>
+    createLogRuns({
+      recordsUrl: RECORDS,
+      headers: HEADERS,
+      fetchImpl,
+      ...(remember ? { remember } : {}),
+      ...(sinceMs === undefined ? {} : { sinceMs })
+    })
   return { state, open, fetchImpl }
 }
 
@@ -145,6 +151,18 @@ describe('every run of a Log server, in memory', () => {
     state.asked.length = 0
     await runs.refresh()
     expect(state.asked).toHaveLength(1)
+  })
+
+  test('leaves out the runs that started before a given time, and never reads them whole', async () => {
+    const older = await runOf('older')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const since = Date.now()
+    const { state, open } = route([...older, ...(await runOf('newer'))])
+    const runs = open(undefined, since)
+    await runs.refresh()
+    expect(ids(runs)).toEqual(['newer'])
+    expect(runs.progress()).toEqual({ read: 1, total: 1 })
+    expect(state.asked.some((url) => url.includes('run=older'))).toBe(false)
   })
 
   test('is kept for a later reading once its stretch of the Log is full, and never before', async () => {

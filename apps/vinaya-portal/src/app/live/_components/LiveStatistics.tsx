@@ -12,19 +12,19 @@ import {
 import { KeepPlace, StatisticsAnswerPage, StatisticsBoard } from '@vinaya/ui'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { LIVE_STATISTICS_ROUTE, type LiveFailure } from '@/lib/live/wire'
+import { LIVE_STATISTICS_ROUTE, type LiveFailure, STATISTICS_SINCE_TEXT } from '@/lib/live/wire'
 import { useLive } from './live-picture'
 
 /* Statistics on the live Log: the shared board and answer page, fed the finished picture this site's server reads. The
-   period and the project live in the page address; the browser never counts anything. */
+   project lives in the page address and the period is fixed; the browser never counts anything. */
 
 const BOARD = '/live/statistics'
 /** The pause before asking again while the server is still reading the Log. The server itself waits before it answers. */
 const READING_AGAIN_MS = 1_000
 
-/** The address's query for `filters`. The repository and the workflow are fixed here, so an address never names them. */
-function queryOf({ period, project }: StatisticsFilters): string {
-  const query = new URLSearchParams(paramsFromFilters({ ...filtersFromParams({}), period, project })).toString()
+/** The address's query for `filters`. Only the project is a visitor's choice, so an address never names the rest. */
+function queryOf({ project }: StatisticsFilters): string {
+  const query = new URLSearchParams(paramsFromFilters({ ...filtersFromParams({}), project })).toString()
   return query ? `?${query}` : ''
 }
 
@@ -105,10 +105,7 @@ export function LiveStatistics({ answer }: { answer?: StatisticsAnswerId }) {
   const router = useRouter()
   const pathname = usePathname()
   const live = useLive().picture
-  const filters = useMemo(
-    () => filtersFromParams({ period: params.get('period'), project: params.get('project') }),
-    [params]
-  )
+  const filters = useMemo(() => filtersFromParams({ period: 'all', project: params.get('project') }), [params])
   const query = queryOf(filters)
   const asked = answer ? `${query ? `${query}&` : '?'}answer=${answer}` : query
   const { read, retry, retrying } = useReply(`${LIVE_STATISTICS_ROUTE}${asked}`)
@@ -128,7 +125,13 @@ export function LiveStatistics({ answer }: { answer?: StatisticsAnswerId }) {
   return (
     <KeepPlace pending={retrying}>
       {read.state === 'read' && read.reply.kind === 'detail' && read.reply.detail !== null ? (
-        <StatisticsAnswerPage detail={read.reply.detail} links={links} onRetry={onRetry} retrying={retrying} />
+        <StatisticsAnswerPage
+          detail={read.reply.detail}
+          links={links}
+          period={STATISTICS_SINCE_TEXT}
+          onRetry={onRetry}
+          retrying={retrying}
+        />
       ) : (
         <StatisticsBoard
           picture={
@@ -138,6 +141,7 @@ export function LiveStatistics({ answer }: { answer?: StatisticsAnswerId }) {
           }
           links={links}
           processChips={false}
+          fixedPeriod={STATISTICS_SINCE_TEXT}
           onRetry={onRetry}
           retrying={retrying}
           onFiltersChange={(next) => router.replace(`${pathname}${queryOf(next)}`, { scroll: false })}

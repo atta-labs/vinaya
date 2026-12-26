@@ -81,7 +81,7 @@ export function StatisticsReading({ progress }: { progress: { read: number; tota
 }
 
 /** What an empty board says: no runs of the chosen process in the period, named, or the whole Log empty. */
-function emptyWords(filters: StatisticsFilters | undefined): { title: string; text: string } {
+function emptyWords(filters: StatisticsFilters | undefined, fixedPeriod: boolean): { title: string; text: string } {
   if (filters) {
     const period = filters.period !== 'all' ? ` in the ${STATISTICS_PERIOD_LABELS[filters.period].toLowerCase()}` : ''
     const name = STATISTICS_PROCESS_LABELS[filters.process]
@@ -89,8 +89,8 @@ function emptyWords(filters: StatisticsFilters | undefined): { title: string; te
       title: `No finished ${name} runs${period}`,
       text:
         filters.process === 'vinaya-strict'
-          ? 'Pick a longer period, or finish a task with Vinaya connected to the Log.'
-          : `A run counts as ${name} only when its run start names that workflow; a run that names only the agent that ran it (Claude Code, Codex) is not counted. Pick another workflow or a longer period.`
+          ? `${fixedPeriod ? 'Finish' : 'Pick a longer period, or finish'} a task with Vinaya connected to the Log.`
+          : `A run counts as ${name} only when its run start names that workflow; a run that names only the agent that ran it (Claude Code, Codex) is not counted. Pick another workflow${fixedPeriod ? '' : ' or a longer period'}.`
     }
   }
   return {
@@ -103,14 +103,17 @@ function emptyWords(filters: StatisticsFilters | undefined): { title: string; te
 export function StatisticsEmpty({
   connectHref,
   filters,
+  fixedPeriod = false,
   picture = false
 }: {
   connectHref: string
   filters?: StatisticsFilters
+  /** The page offers no choice of period, so none is suggested. */
+  fixedPeriod?: boolean
   /** Draw the title as plain text, so a picture inside a page adds no heading to its outline. */
   picture?: boolean
 }) {
-  const words = emptyWords(filters)
+  const words = emptyWords(filters, fixedPeriod)
   return (
     <StatePanel
       state='empty'

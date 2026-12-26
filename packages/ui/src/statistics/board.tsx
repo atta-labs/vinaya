@@ -176,6 +176,7 @@ function StatisticsFilterRow({
   processRuns,
   projects,
   processChips = true,
+  fixedPeriod,
   coverage,
   onFiltersChange
 }: {
@@ -185,6 +186,7 @@ function StatisticsFilterRow({
   projects?: readonly string[]
   /** Whether the row offers the process chips; a page whose header picks the process leaves them out. */
   processChips?: boolean
+  fixedPeriod?: string
   coverage: StatisticsCoverage | null
   onFiltersChange?: StatisticsFiltersChange
 }) {
@@ -194,7 +196,16 @@ function StatisticsFilterRow({
       data-slot='statistics-filter-row'
       className='flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border px-4 py-4 font-mono min-[640px]:px-6'
     >
-      <StatisticsPeriodMenu period={filters.period} onChange={(period) => onFiltersChange?.({ ...filters, period })} />
+      {fixedPeriod ? (
+        <Text size='sm' weight='medium' tone='foreground' family='mono' className='m-0' data-statistics-period='fixed'>
+          {fixedPeriod}
+        </Text>
+      ) : (
+        <StatisticsPeriodMenu
+          period={filters.period}
+          onChange={(period) => onFiltersChange?.({ ...filters, period })}
+        />
+      )}
       {projects && projects.length > 0 ? (
         <StatisticsProjectMenu
           project={filters.project ?? null}
@@ -223,6 +234,7 @@ export function StatisticsBoard({
   picture,
   links,
   processChips = true,
+  fixedPeriod,
   onFiltersChange,
   onOpenAnswer,
   onRetry,
@@ -233,6 +245,8 @@ export function StatisticsBoard({
   links: StatisticsLinks
   /** Whether the board offers its own process chips; Studio's header picks the process instead. */
   processChips?: boolean
+  /** The period in words, for a page that offers no choice of one: drawn in place of the period menu. */
+  fixedPeriod?: string
   onFiltersChange?: StatisticsFiltersChange
   onOpenAnswer?: (id: StatisticsAnswerId) => void
   /** Reads the Log again; offered wherever some or all of it was not read. */
@@ -254,6 +268,7 @@ export function StatisticsBoard({
         processRuns={processRuns}
         projects={picture.kind === 'reading' ? undefined : picture.projects}
         processChips={processChips}
+        fixedPeriod={fixedPeriod}
         coverage={coverage}
         onFiltersChange={onFiltersChange}
       />
@@ -264,7 +279,12 @@ export function StatisticsBoard({
       ) : null}
       {picture.kind === 'reading' ? <StatisticsReading progress={picture.progress} /> : null}
       {picture.kind !== 'empty' ? null : picture.gap === null ? (
-        <StatisticsEmpty connectHref={links.connectHref} filters={picture.filters} picture={asPicture} />
+        <StatisticsEmpty
+          connectHref={links.connectHref}
+          filters={picture.filters}
+          fixedPeriod={fixedPeriod !== undefined}
+          picture={asPicture}
+        />
       ) : state === 'failed' ? (
         <StatisticsFailed gap={picture.gap} onRetry={onRetry} retrying={retrying} picture={asPicture} />
       ) : (
