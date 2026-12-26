@@ -17,7 +17,9 @@
  * The forge entries read an Issue and a merged pull request resolved once with
  * no sandbox (the entries are skipped, with one printed line, when that read
  * fails), and a forge read that exits non-zero is run again a bounded number
- * of times before its result counts.
+ * of times before its result counts. After each such failed attempt the suite
+ * prints what the sandbox showed about the API host (`forge-diagnosis.ts`), and
+ * a failing entry's text holds each of those diagnoses; no verdict reads them.
  *
  * The command-list checks run on every `bun test`. The sandboxed runs need
  * both runtimes and minutes of wall time, so they run only when
@@ -48,6 +50,7 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
+import { type AddressInfo, createServer, type Socket } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sourceManifestPath, sourceReceiptsPath } from '@harness/kernel/source-manifest.js'
@@ -67,6 +70,13 @@ import {
   proveGradingSandbox
 } from '@harness/workflow/evals/suites/grading-sandbox-proof.js'
 import { listingRevealsSocket, reachDriverSocketUnderOptIn } from './driver-socket-reach.js'
+import {
+  DIAGNOSIS_LIMIT_MS,
+  type DiagnosisRun,
+  FORGE_API_HOST,
+  forgeDiagnosisCommand,
+  forgeDiagnosisLines
+} from './forge-diagnosis.js'
 import { suiteImports as walkSuiteImports } from './suite-imports.js'
 import {
   spawnBudgetedAsync,
@@ -440,18 +450,68 @@ const FORGE_ATTEMPTS = 3
 /** The fixed pause between two attempts of a forge read. */
 const FORGE_RETRY_PAUSE_MS = 5_000
 
-/** Runs a forge read until it exits 0, at most `attempts` times, `pause` apart; the last result counts. */
+/** What is taken after a forge read's failed attempt, and where its text goes. */
+type AttemptDiagnosis = {
+  readonly take: () => Promise<string>
+  readonly report: (attempt: number, text: string) => void
+}
+
+/**
+ * Runs a forge read until it exits 0, at most `attempts` times, `pause` apart; the last result counts. Each attempt that
+ * exits non-zero is diagnosed before the pause or the next attempt; the diagnosis decides nothing here.
+ */
 async function attemptForgeRead(
   run: () => Promise<CommandRun>,
   pause: () => Promise<void>,
+  diagnosis?: AttemptDiagnosis,
   attempts = FORGE_ATTEMPTS
 ): Promise<CommandRun> {
-  let result = await run()
-  for (let attempt = 1; attempt < attempts && result.exitCode !== 0; attempt++) {
+  for (let attempt = 1; ; attempt++) {
+    const result = await run()
+    if (result.exitCode === 0) return result
+    if (diagnosis) {
+      let text: string
+      try {
+        text = await diagnosis.take()
+      } catch (error) {
+        text = `diagnosis not taken: ${String(error).split('\n')[0]}`
+      }
+      diagnosis.report(attempt, text)
+    }
+    if (attempt >= attempts) return result
     await pause()
-    result = await run()
   }
-  return result
+}
+
+/** One side's diagnosis run, given up on after `limitMs`; a run that throws or never settles is reported, not thrown. */
+async function diagnosisRun(start: () => Promise<CommandRun>, limitMs: number): Promise<DiagnosisRun> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<DiagnosisRun>((done) => {
+    timer = setTimeout(() => done({ error: `no result within ${limitMs / 1000} seconds` }), limitMs)
+  })
+  try {
+    return await Promise.race([start(), limit])
+  } catch (error) {
+    return { error: String(error) }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** One diagnosis in `session`: the same command inside its sandbox and outside it, both at once. */
+async function takeForgeDiagnosis(
+  session: Pick<SandboxSession, 'run' | 'runOutside'>,
+  env: Record<string, string>,
+  limitMs: number
+): Promise<string> {
+  const command = forgeDiagnosisCommand()
+  const [inside, outside] = await Promise.all([
+    diagnosisRun(() => session.run(command, env), limitMs),
+    diagnosisRun(() => session.runOutside(command, env), limitMs)
+  ])
+  return forgeDiagnosisLines(inside, outside)
+    .map((line) => `  ${line}`)
+    .join('\n')
 }
 
 type ForgeItems = { issue: string; pr: string }
@@ -541,6 +601,50 @@ async function judgeEntry(input: {
     )
   }
   return null
+}
+
+/**
+ * Runs one entry's command in `session` and returns the failure it earns, or `null` when it passes. A forge entry that is
+ * no listed known failure is diagnosed after each failed attempt: printed at once, and added to the failure text.
+ */
+async function runEntry(input: {
+  id: string
+  agent: Agent
+  platform: string
+  listed: KnownFailure | undefined
+  forge: boolean
+  command: string
+  env: Record<string, string>
+  session: Pick<SandboxSession, 'run' | 'runOutside'>
+  pause: () => Promise<void>
+  log: (text: string) => void
+  diagnosisLimitMs?: number
+}): Promise<string | null> {
+  const { id, agent, platform, listed, command, env, session } = input
+  const diagnoses: string[] = []
+  const diagnosis: AttemptDiagnosis | undefined = listed
+    ? undefined
+    : {
+        take: () => takeForgeDiagnosis(session, env, input.diagnosisLimitMs ?? DIAGNOSIS_LIMIT_MS),
+        report: (attempt, text) => {
+          const block = `[${agent}] ${id}: forge diagnosis of attempt ${attempt} at ${new Date().toISOString()}\n${text}`
+          diagnoses.push(block)
+          input.log(block)
+        }
+      }
+  const result = input.forge
+    ? await attemptForgeRead(() => session.run(command, env), input.pause, diagnosis)
+    : await session.run(command, env)
+  input.log(`[${agent}] ${id}: exit ${result.exitCode}${listed ? ' (listed as a known failure)' : ''} — ${command}`)
+  const failure = await judgeEntry({
+    id,
+    agent,
+    platform,
+    listed,
+    result,
+    runOutside: () => session.runOutside(command, env)
+  })
+  return failure === null ? null : [failure, ...diagnoses].join('\n')
 }
 
 /** The Issue and merged pull request both agents' forge entries read, resolved once with no sandbox. */
@@ -664,6 +768,314 @@ describe('sandbox conformance — the forge entries and the judgement', () => {
     expect(await judge(entry, typeError)).toContain('no sandbox too')
     expect(await judge(entry, { exitCode: 0, output: '' })).toBeNull()
   })
+})
+
+/** What one side of a diagnosis prints, as the command prints it. */
+const diagnosisOutput = (...facts: object[]): CommandRun => ({
+  exitCode: 0,
+  output: facts.map((fact) => `FORGE-DIAGNOSIS ${JSON.stringify(fact)}\n`).join('')
+})
+
+const PROXY_NAMES = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']
+
+/** The `n`th diagnosis inside a sandbox behind a refusing proxy that repeats the request's authorization header. */
+const refusedInside = (n: number): CommandRun =>
+  diagnosisOutput(
+    ...PROXY_NAMES.map((name) => ({ kind: 'setting', name, value: 'http://user:s3cret@localhost:3128' })),
+    { kind: 'settings-read' },
+    {
+      kind: 'answer',
+      via: 'HTTPS_PROXY',
+      status: 'HTTP/1.1 403 Forbidden',
+      headers: ['X-Proxy-Error: blocked-by-allowlist', 'Proxy-Authorization: Basic dXNlcjpzM2NyZXQ='],
+      body: 'Forbidden'
+    },
+    { kind: 'addresses', ipv4: [`10.0.0.${n}`], ipv6: [`fd00::${n}`] }
+  )
+
+const resolvedOutside = (n: number): CommandRun =>
+  diagnosisOutput({ kind: 'addresses', ipv4: [`140.82.0.${n}`], ipv6: [`2606:50c0::${n}`] })
+
+/**
+ * A session whose forge read fails `failures` times and then passes, recording what was asked of it in order. A
+ * diagnosis answers as `inside` and `outside` say.
+ */
+function standInSession(
+  failures: number,
+  sides: {
+    inside?: (n: number) => Promise<CommandRun>
+    outside?: (n: number) => Promise<CommandRun>
+  } = {}
+) {
+  const events: string[] = []
+  let reads = 0
+  let insides = 0
+  let outsides = 0
+  const inside = sides.inside ?? (async (n: number) => refusedInside(n))
+  const outside = sides.outside ?? (async (n: number) => resolvedOutside(n))
+  const session: Pick<SandboxSession, 'run' | 'runOutside'> = {
+    run: (command) => {
+      if (command === forgeDiagnosisCommand()) {
+        events.push('diagnose inside')
+        return inside(++insides)
+      }
+      events.push('attempt')
+      return Promise.resolve(++reads > failures ? { exitCode: 0, output: '{}' } : { exitCode: 1, output: 'Forbidden' })
+    },
+    runOutside: (command) => {
+      if (command !== forgeDiagnosisCommand()) throw new Error(`no unsandboxed run expected: ${command}`)
+      events.push('diagnose outside')
+      return outside(++outsides)
+    }
+  }
+  return { session, events, pause: async () => void events.push('pause') }
+}
+
+const forgeEntry = (agent: Agent, stand: ReturnType<typeof standInSession>, log: string[]) => ({
+  id: 'gh-issue-view',
+  agent,
+  platform: 'linux',
+  listed: undefined,
+  forge: true,
+  command: 'gh issue view 41',
+  env: {},
+  session: stand.session,
+  pause: stand.pause,
+  log: (text: string) => void log.push(text)
+})
+
+const occurrences = (text: string, part: string): number => text.split(part).length - 1
+
+const DIAGNOSED = ['attempt', 'diagnose inside', 'diagnose outside']
+
+describe("every failed forge attempt carries the proxy's answer and the resolved addresses", () => {
+  for (const agent of AGENTS) {
+    it(`under ${agent}'s sandbox, three failed attempts give three diagnoses in the failure text`, async () => {
+      const stand = standInSession(FORGE_ATTEMPTS)
+      const log: string[] = []
+      const failure = (await runEntry(forgeEntry(agent, stand, log))) ?? ''
+      expect(failure).toContain('no KNOWN_FAILURES entry lists it')
+      expect(occurrences(failure, `[${agent}] gh-issue-view: forge diagnosis of attempt`)).toBe(FORGE_ATTEMPTS)
+      for (let n = 1; n <= FORGE_ATTEMPTS; n++) {
+        expect(failure).toContain(`forge diagnosis of attempt ${n} at `)
+        expect(failure).toContain(`inside addresses of ${FORGE_API_HOST}: IPv4 10.0.0.${n}; IPv6 fd00::${n}`)
+        expect(failure).toContain(`outside addresses of ${FORGE_API_HOST}: IPv4 140.82.0.${n}; IPv6 2606:50c0::${n}`)
+      }
+      for (const name of PROXY_NAMES) {
+        expect(occurrences(failure, `inside proxy setting ${name}=http://localhost:3128\n`)).toBe(FORGE_ATTEMPTS)
+      }
+      for (const part of [
+        'HTTP/1.1 403 Forbidden',
+        'header X-Proxy-Error: blocked-by-allowlist',
+        'header Proxy-Authorization: <removed>',
+        'body starts "Forbidden"'
+      ]) {
+        expect(occurrences(failure, part)).toBe(FORGE_ATTEMPTS)
+      }
+      expect(failure).not.toContain('s3cret')
+      expect(failure).not.toContain('dXNlcjpzM2NyZXQ=')
+      expect(stand.events).toEqual([...DIAGNOSED, 'pause', ...DIAGNOSED, 'pause', ...DIAGNOSED])
+    })
+  }
+
+  it('gives the connection error in place of the answer when no proxy is set', async () => {
+    const stand = standInSession(FORGE_ATTEMPTS, {
+      inside: async () =>
+        diagnosisOutput(
+          { kind: 'settings-read' },
+          { kind: 'connection', via: null, text: 'error: ECONNREFUSED' },
+          { kind: 'addresses', ipv4: ['10.0.0.1'], ipv6: [] }
+        )
+    })
+    const failure = (await runEntry(forgeEntry(AGENTS[0] as Agent, stand, []))) ?? ''
+    expect(failure).toContain('inside proxy settings: none')
+    expect(failure).toContain(`inside connection to ${FORGE_API_HOST}:443 with no proxy: error: ECONNREFUSED`)
+    expect(failure).toContain('IPv4 10.0.0.1; IPv6 none')
+    expect(failure).not.toContain('proxy answer')
+  })
+})
+
+describe('a forge read that passes on a later attempt leaves its diagnosis in the log', () => {
+  it('prints it with the agent, the entry, the attempt and the time before the next attempt, and passes', async () => {
+    const stand = standInSession(1)
+    const log: string[] = []
+    let printedAtPause: string[] = []
+    const agent = AGENTS[1] as Agent
+    const failure = await runEntry({
+      ...forgeEntry(agent, stand, log),
+      pause: async () => {
+        printedAtPause = [...log]
+        await stand.pause()
+      }
+    })
+    expect(failure).toBeNull()
+    expect(stand.events).toEqual([...DIAGNOSED, 'pause', 'attempt'])
+    expect(printedAtPause).toHaveLength(1)
+    expect(printedAtPause[0]).toMatch(
+      new RegExp(`^\\[${agent}\\] gh-issue-view: forge diagnosis of attempt 1 at \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z\n`)
+    )
+    expect(printedAtPause[0]).toContain('HTTP/1.1 403 Forbidden')
+    expect(occurrences(log.join('\n'), 'forge diagnosis of attempt')).toBe(1)
+  })
+})
+
+describe('the diagnosis changes no verdict', () => {
+  const agent = AGENTS[0] as Agent
+  const listed: KnownFailure = { id: 'gh-issue-view', agent, platform: 'linux', denial: 'denied' }
+
+  it('runs none for a passing entry or a listed known failure', async () => {
+    const passing = standInSession(0)
+    expect(await runEntry(forgeEntry(agent, passing, []))).toBeNull()
+    expect(passing.events).toEqual(['attempt'])
+    const known = standInSession(FORGE_ATTEMPTS)
+    const log: string[] = []
+    const failure = await runEntry({
+      ...forgeEntry(agent, known, log),
+      listed,
+      session: { run: known.session.run, runOutside: async () => ({ exitCode: 0, output: '' }) }
+    })
+    expect(failure).toBeNull()
+    expect(known.events).toEqual(['attempt', 'pause', 'attempt', 'pause', 'attempt'])
+    expect(log.join('\n')).not.toContain('forge diagnosis')
+  })
+
+  it('starts one run inside and one outside per failed attempt before either settles', async () => {
+    let waiting: (() => void)[] = []
+    let started = 0
+    /** Settles only once both runs of its diagnosis have started. */
+    const held = (result: CommandRun) =>
+      new Promise<CommandRun>((done) => {
+        started++
+        waiting.push(() => done(result))
+        if (waiting.length < 2) return
+        for (const release of waiting) release()
+        waiting = []
+      })
+    const stand = standInSession(2, {
+      inside: (n) => held(refusedInside(n)),
+      outside: (n) => held(resolvedOutside(n))
+    })
+    const log: string[] = []
+    expect(await runEntry(forgeEntry(agent, stand, log))).toBeNull()
+    expect(started).toBe(4)
+    expect(stand.events).toEqual([...DIAGNOSED, 'pause', ...DIAGNOSED, 'pause', 'attempt'])
+    expect(log.join('\n')).not.toContain('no result within')
+  })
+
+  it('adds one line for a run that throws, and the retry goes on', async () => {
+    const stand = standInSession(FORGE_ATTEMPTS, {
+      inside: () => {
+        throw new Error('sandbox did not start\nsecond line')
+      }
+    })
+    const failure = (await runEntry(forgeEntry(agent, stand, []))) ?? ''
+    expect(occurrences(failure, 'inside: not taken: Error: sandbox did not start\n')).toBe(FORGE_ATTEMPTS)
+    expect(failure).not.toContain('second line')
+    expect(failure).toContain(`outside addresses of ${FORGE_API_HOST}: IPv4 140.82.0.3`)
+    expect(stand.events).toEqual([...DIAGNOSED, 'pause', ...DIAGNOSED, 'pause', ...DIAGNOSED])
+  })
+
+  it('keeps the result, the attempts and the pauses of a read with no diagnosis, even one that throws', async () => {
+    const read = async (diagnosis?: AttemptDiagnosis) => {
+      let attempts = 0
+      let pauses = 0
+      const result = await attemptForgeRead(
+        async () => ({ exitCode: 1, output: `attempt ${++attempts}` }),
+        async () => void pauses++,
+        diagnosis
+      )
+      return { result, attempts, pauses }
+    }
+    const reported: string[] = []
+    const broken = await read({
+      take: async () => {
+        throw new Error('broken\nsecond line')
+      },
+      report: (_, text) => void reported.push(text)
+    })
+    expect(broken).toEqual(await read())
+    expect(reported).toEqual(Array(FORGE_ATTEMPTS).fill('diagnosis not taken: Error: broken'))
+  })
+
+  it('ends an outside run that never settles and prints what the inside one gave', async () => {
+    const stand = standInSession(1, { outside: () => new Promise<CommandRun>(() => {}) })
+    const log: string[] = []
+    expect(await runEntry({ ...forgeEntry(agent, stand, log), diagnosisLimitMs: 50 })).toBeNull()
+    expect(log[0]).toContain('HTTP/1.1 403 Forbidden')
+    expect(log[0]).toContain('outside: not taken: no result within 0.05 seconds')
+  })
+
+  /**
+   * Runs the real command with no sandbox against a proxy that answers each request with `reply`, or never. `null`, with
+   * one printed line, where no local port can be bound (inside a sandbox).
+   */
+  const againstProxy = async (reply: string | null) => {
+    const requests: string[] = []
+    const sockets: Socket[] = []
+    const proxy = createServer((socket) => {
+      sockets.push(socket)
+      socket.on('error', () => {})
+      socket.on('data', (chunk) => {
+        requests.push(String(chunk))
+        if (reply !== null) socket.end(reply)
+      })
+    })
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'forge-diagnosis-')))
+    try {
+      const bound = await new Promise<boolean>((done, failed) => {
+        proxy.once('error', (error: NodeJS.ErrnoException) => (error.code === 'EPERM' ? done(false) : failed(error)))
+        proxy.listen(0, '127.0.0.1', () => done(true))
+      })
+      if (!bound) {
+        console.info('forge diagnosis: no local port could be bound; the run against a stand-in proxy was not made')
+        return null
+      }
+      const env = stripVinayaEnv()
+      for (const name of PROXY_NAMES) delete env[name]
+      env.HTTPS_PROXY = `http://user:s3cret@127.0.0.1:${(proxy.address() as AddressInfo).port}`
+      const command = forgeDiagnosisCommand('localhost').replace(/^bun(?=\s)/, () => JSON.stringify(process.execPath))
+      const started = Date.now()
+      const run = await spawnBudgetedAsync(['bash', '-c', command], { cwd: dir, env })
+      const elapsed = Date.now() - started
+      const result = { exitCode: run.status, output: `${run.stdout}${run.stderr}` }
+      return { result, elapsed, requests, lines: forgeDiagnosisLines(result, result, 'localhost').join('\n') }
+    } finally {
+      for (const socket of sockets) socket.destroy()
+      proxy.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('the real command prints the answer of a proxy that refuses, without the credential', async () => {
+    // The sandbox runtime's shell quoting puts a backslash before an exclamation mark.
+    expect(forgeDiagnosisCommand()).not.toContain('!')
+    const body = 'Connection blocked for user:s3cret'
+    const ran = await againstProxy(
+      `HTTP/1.1 403 Forbidden\r\nX-Proxy-Error: blocked\r\nX-Seen: Basic dXNlcjpzM2NyZXQ=\r\nContent-Length: ${body.length}\r\n\r\n${body}`
+    )
+    if (ran === null) return
+    const { result, requests, lines } = ran
+    expect(result.exitCode).toBe(0)
+    expect(requests.join('')).toContain('CONNECT localhost:443 HTTP/1.1\r\n')
+    expect(requests.join('')).toContain('Proxy-Authorization: Basic dXNlcjpzM2NyZXQ=')
+    expect(result.output).not.toContain('s3cret')
+    expect(result.output).not.toContain('dXNlcjpzM2NyZXQ=')
+    expect(lines).toContain('inside proxy setting HTTPS_PROXY=http://127.0.0.1:')
+    expect(lines).toContain('through HTTPS_PROXY: HTTP/1.1 403 Forbidden')
+    expect(lines).toContain('header X-Proxy-Error: blocked')
+    expect(lines).toContain('body starts "Connection blocked for user:<removed>"')
+    expect(lines).toMatch(/inside addresses of localhost: IPv4 127\.0\.0\.1/)
+  }, 30_000)
+
+  it('the real command ends by itself against a proxy that never answers, with the addresses it has', async () => {
+    const ran = await againstProxy(null)
+    if (ran === null) return
+    const { result, elapsed, lines } = ran
+    expect(result.exitCode).toBe(0)
+    expect(elapsed).toBeLessThan(10_000)
+    expect(lines).toContain('through HTTPS_PROXY: no answer within 8 seconds')
+    expect(lines).toMatch(/inside addresses of localhost: IPv4 127\.0\.0\.1/)
+  }, 30_000)
 })
 
 describe('sandbox conformance — the command list', () => {
@@ -1405,23 +1817,17 @@ for (const agent of AGENTS) {
         }
         command = fillForgeItems(command, items)
       }
-      const result = entry.forge
-        ? await attemptForgeRead(
-            () => session.run(command, env),
-            () => new Promise<void>((done) => setTimeout(done, FORGE_RETRY_PAUSE_MS))
-          )
-        : await session.run(command, env)
-      const listed = knownFailure(entry.id, agent, platform)
-      console.info(
-        `[${agent}] ${entry.id}: exit ${result.exitCode}${listed ? ' (listed as a known failure)' : ''} — ${command}`
-      )
-      const failure = await judgeEntry({
+      const failure = await runEntry({
         id: entry.id,
         agent,
         platform,
-        listed,
-        result,
-        runOutside: () => session.runOutside(command, env)
+        listed: knownFailure(entry.id, agent, platform),
+        forge: entry.forge === true,
+        command,
+        env,
+        session,
+        pause: () => new Promise<void>((done) => setTimeout(done, FORGE_RETRY_PAUSE_MS)),
+        log: (text) => console.info(text)
       })
       if (failure !== null) throw new Error(failure)
     }
