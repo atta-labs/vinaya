@@ -438,7 +438,7 @@ async function checkAndReview(
   }
   record.fingerprint = fingerprint
   writeRecord(deps, record)
-  // An approval of a plan the review does not hold for never reaches the publication, so none is carried here.
+  // Nothing is carried for a plan reviewed just now: `plan_approve` answers with an approval that is there already.
   return { waiting: planSummary(record, draft, fingerprint), fingerprint, principal: false, configurationRound: null }
 }
 
@@ -539,8 +539,8 @@ function stopUnlessAllowed(deps: BuildDeps, waiting: string): BuildResult | null
 /** Records the configuration's approval when the draft carries none, publishes the plan and starts its batch. */
 async function goOn(deps: BuildDeps, record: BuildRecord, reviewed: Reviewed): Promise<BuildResult> {
   const { tranche } = record
-  const { fingerprint, principal } = reviewed
-  let round = reviewed.configurationRound
+  const { fingerprint } = reviewed
+  let { principal, configurationRound: round } = reviewed
   if (!principal && round === null) {
     const answer = await withSeat(deps, record.agent, (seat) =>
       seat.call('plan_approve', { tranche, fingerprint, by: 'configuration' })
@@ -550,7 +550,10 @@ async function goOn(deps: BuildDeps, record: BuildRecord, reviewed: Reviewed): P
       if ((answer.findings ?? []).length === 0) return refuse(`The approval was refused: ${answer.message}`)
       return heldBack(reviewed.waiting, answer.message)
     }
-    round = (answer.result.approval as { round: number }).round
+    // An earlier approval of the Principal's applies again after a new round: the tool returns that one.
+    const given = answer.result.approval as { by?: string; round?: number }
+    if (given.by === 'configuration') round = given.round ?? null
+    else principal = true
   }
   const approval = principal
     ? `The Principal approved the plan \`${tranche}\`.`

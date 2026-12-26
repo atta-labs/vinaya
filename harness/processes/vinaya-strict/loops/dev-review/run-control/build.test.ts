@@ -148,6 +148,10 @@ function world(over: Partial<BuildDeps> = {}): World {
             return { ok: true, result: { fingerprint, verdict, openFindings: openFindings() } }
           }
           if (tool === 'plan_approve') {
+            // The Principal's approval that is there already is the answer, whoever asks.
+            if (args.by !== undefined && principal.has(fingerprint)) {
+              return { ok: true, result: { approval: { fingerprint, afterRounds: rounds } } }
+            }
             if (args.by === undefined) {
               principal.add(fingerprint)
               return { ok: true, result: {} }
@@ -770,6 +774,22 @@ describe('build without a stop', () => {
     expect(result.message).toContain('The Principal approved the plan')
     expect(result.message).not.toContain('configuration approved')
     expect(w.calls).toEqual(['plan_publish', `batch ${TRANCHE} codex`])
+  })
+
+  it('reports as the Principal’s an earlier approval that applies again after a new review', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    const original = w.plan.draft as PlanDraft
+    const seat = w.deps.planner(work, 'codex')
+    await seat.call('plan_approve', { tranche: TRANCHE, fingerprint })
+    w.plan.draft = { ...original, tasks: original.tasks.map((t) => ({ ...t, body: `${t.body}\nrevised` })) }
+    await seat.call('plan_review_start', { tranche: TRANCHE })
+    w.plan.draft = original
+    const result = await runBuild({ document: FILE, agent: 'codex' }, { ...w.deps, loadTrustAnchor: on })
+    expect(result.kind, result.message).toBe('started')
+    expect(result.message).toContain('The Principal approved the plan')
+    expect(result.message).not.toContain('configuration approved')
+    expect(result.message).not.toContain('undefined')
   })
 
   it('goes on for a plan that waited when the key is turned on, with no second review round', async () => {

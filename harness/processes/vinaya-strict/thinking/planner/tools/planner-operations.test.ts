@@ -17,7 +17,6 @@ import {
   parsePlanReviewRecord,
   renderPlanReviewRecord
 } from '@harness/workflow/tools/plan-review/record'
-import { loadTrustAnchorConfigStrict } from '@harness/workflow/integration/config/compose'
 import { readPlanDraft, writePlanDraft } from '@harness/workflow/tools/plan-draft/store'
 import {
   applyRound,
@@ -1854,7 +1853,7 @@ describe('publishApprovedTasks', () => {
       config: unknown = { planning: { autoApprove: true } },
       over: Partial<ConfigurationGate> = {}
     ): ConfigurationGate => ({
-      loadTrustAnchor: () => loadTrustAnchorConfigStrict(() => Buffer.from(JSON.stringify(config)).toString('base64')),
+      loadTrustAnchor: () => config as ReturnType<ConfigurationGate['loadTrustAnchor']>,
       readActor: () => 'maintainer',
       principals: () => ['maintainer'],
       env: {},
