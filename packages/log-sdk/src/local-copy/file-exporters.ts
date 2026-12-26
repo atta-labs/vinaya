@@ -81,6 +81,16 @@ const COPY_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*~[A-Za-z0-9][A-Za-z0-9._-]*~\d{12}
 const DAY_MS = 24 * 60 * 60 * 1000
 const cleaned = new Set<string>()
 
+/** Runs one file operation; `undefined` when the file is already gone, as when another process removed it first. */
+function unlessGone<Result>(operation: () => Result): Result | undefined {
+  try {
+    return operation()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return undefined
+  }
+}
+
 /** Forgets which folders this process cleaned; for tests. */
 export function resetCleanedFolders(): void {
   cleaned.clear()
@@ -89,7 +99,8 @@ export function resetCleanedFolders(): void {
 /**
  * Deletes from one repository's local-copy folder every traces and logs file last written more than `keepDays`
  * days ago, with that file's delivery state; newer files, the caller's own among them, stay. It looks at nothing
- * outside the folder and never follows a symbolic link. Runs once per folder per process. Returns the count deleted.
+ * outside the folder and never follows a symbolic link. A file or state entry another process already removed is
+ * not a failure. Runs once per folder per process. Returns the count of files this call deleted.
  */
 export function cleanLocalCopy(options: {
   folder: string
@@ -101,33 +112,26 @@ export function cleanLocalCopy(options: {
   const { folder } = options
   if (cleaned.has(folder)) return 0
   cleaned.add(folder)
-  let top: ReturnType<typeof lstatSync>
-  try {
-    top = lstatSync(folder)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
-    throw error
-  }
-  if (!top.isDirectory()) return 0
+  if (!unlessGone(() => lstatSync(folder))?.isDirectory()) return 0
   const cutoff = options.now - options.keepDays * DAY_MS
   const state = join(folder, DELIVERY_STATE_DIRECTORY)
-  const removeState = (name: string): void => {
-    try {
+  const removeState = (name: string): void =>
+    unlessGone(() => {
       const path = join(state, name)
       if (lstatSync(path).isFile()) unlinkSync(path)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-  }
+    })
   const old: { name: string; markers: string[] }[] = []
   const doomedKeys = new Set<string>()
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
     if (!entry.isFile() || !COPY_FILE.test(entry.name)) continue
     if (options.keepWriterId !== undefined && entry.name.includes(options.keepWriterId)) continue
     const path = join(folder, entry.name)
-    const stat = lstatSync(path)
-    if (!stat.isFile() || stat.mtimeMs >= cutoff) continue
-    const { markers, lineKeys } = deliveryStateOf(entry.name, readFileSync(path))
+    const stat = unlessGone(() => lstatSync(path))
+    if (!stat?.isFile() || stat.mtimeMs >= cutoff) continue
+    // A file gone by now is skipped: whoever removed it also removes its delivery state.
+    const data = unlessGone(() => readFileSync(path))
+    if (data === undefined) continue
+    const { markers, lineKeys } = deliveryStateOf(entry.name, data)
     for (const key of lineKeys) doomedKeys.add(key)
     old.push({ name: entry.name, markers })
   }
@@ -140,11 +144,15 @@ export function cleanLocalCopy(options: {
     stateNames = []
   }
   for (const name of stateNames) if (doomedKeys.has(name.slice(0, 64)) && name[64] === '.') removeState(name)
+  let deleted = 0
   for (const { name, markers } of old) {
-    unlinkSync(join(folder, name))
+    unlessGone(() => {
+      unlinkSync(join(folder, name))
+      deleted += 1
+    })
     for (const marker of markers) removeState(marker)
   }
-  return old.length
+  return deleted
 }
 
 export function createFileExporters(options: FileCopyOptions): { spans: SpanExporter; logs: LogRecordExporter } {
