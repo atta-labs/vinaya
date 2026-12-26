@@ -148,7 +148,6 @@ import {
   writePauseState
 } from '../loops/dev-review/driver/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
-import { runPath } from '@harness/kernel/run-paths'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   currentRunGeneration,
@@ -4871,7 +4870,7 @@ describe('a supervised child killed while it waits', () => {
           if (missing === 'state') world.forge('UNREADABLE')
           else {
             world.forge('MERGED')
-            rmSync(runPath(world.runtimeDir, TASK_ID, { area: 'control', file: 'engine-published-watch.json' }))
+            rmSync(join(taskControlDir(world.runtimeDir, TASK_ID), 'engine-published-watch.json'))
           }
           process.kill(first, 'SIGKILL')
           await world.child('watching', 2)
