@@ -65,10 +65,11 @@ describe('the live Brain, standing by standing', () => {
     return { status: boardStatus(state).kind, pulse, title: pulseText(pulse, standing, held, NOW + 4_000), board }
   }
 
-  it('says source-limited in Studio’s own badge while the reading leaves records out, and never in the dot', () => {
+  it('shows no notice while the reading leaves older records out, and lights the dot all the same', () => {
     const limited = said({ ...picture([], LIMITED), finished: [{ lastSign: NOW }] as TaskView[] }, 'live')
     expect(limited.status).toBe('source-limited')
-    expect(limited.board).toContain('data-board-badge="source-limited"')
+    expect(limited.board).not.toContain('data-board-part="status"')
+    expect(limited.board).not.toContain('older records are not shown.')
     expect(limited.pulse).toEqual({ tone: 'live', text: 'live' })
     expect(limited.title).toBe('live · updated 4s ago')
     expect(said(picture([]), 'live').board).not.toContain('data-board-part="status"')

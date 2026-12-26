@@ -192,7 +192,7 @@ The page always says which of these it is, and a connected socket alone never me
 - **Catching up** — the Log is still being read; the rows shown are not yet the whole picture.
 - **Live** — the source's last read succeeded and no limit is declared.
 - **Disconnected** — the browser's socket dropped, or the Log source reconnecting, stopped or unreachable. The last rows stay, labelled; they are never replaced by an empty board. While rows show, the notice says they may be out of date; with none, it gives the reason alone.
-- **Source-limited**, shown as “Not everything is shown” — live, but the Log source declares a limit (for example a folder opening that left older runs out, or a server opening that began mid-history). Each limit is named in plain words, and no claim is made that the list is whole.
+- **Source-limited** — live, but the Log source declares a limit (for example a folder opening that left older runs out, or a server opening that began mid-history). The board reads the newest records by design, so it shows no notice of it and the live dot stays lit; a task that is not in what was read says so on its own page.
 - **Credential refused** — the Log source reported a missing or refused read credential. The protocol carries the source's own words, so this reads them for "credential", "unauthorized", "forbidden", 401 or 403.
 - **Live, no task on the board** — only when the Log has been read in full, is live, declares no limit and leaves no task on the board.
 
@@ -200,11 +200,11 @@ When the board has no row to show, under any state, it drops the table and its h
 
 - **Read in full, no task** — “No task is on the board.”, adding that a task appears as soon as its run records its first event and leaves one hour after it is merged or closed.
 - **Every task has left** — “Every task received has left the board.”, when the page received tasks and the last of them has outlived its hour.
-- **Any other standing** — the standing and that no task was received, such as “Disconnected; no tasks received.”; for a source-limited Log, that not everything was read.
+- **Any other standing** — the standing and that no task was received, such as “Disconnected; no tasks received.”; for a source-limited Log, “No recent task on the board.”
 
 With a few rows the rows sit at the top and the footer stays at the window's foot.
 
-When several repositories disagree, the worst standing is the headline, and each repository's own standing is listed under it; one repository alone has no such list. The header's live dot always names the standing. The board's own connection section, with its detail line, each repository's standing and the reconnect control, shows only when there is something to explain: while it reads **Live** or **Live, no task on the board** the section is absent, because the dot already says it.
+When several repositories disagree, the worst standing is the headline, and each repository's own standing is listed under it; one repository alone has no such list. The header's live dot always names the standing. The board's own connection section, with its detail line, each repository's standing and the reconnect control, shows only when there is something to explain: while it reads **Live**, **Live, no task on the board** or **Source-limited** the section is absent, because the dot already says it.
 
 ## Shared components and the mock engine
 

@@ -719,8 +719,20 @@ describe('what the page says about its connection', () => {
     ])
     expect(kind(limited)).toBe('source-limited')
     const out = html(limited)
-    expect(out).toContain('started at 5000')
+    expect(out).toContain('No recent task on the board')
     expect(out).not.toContain('No task is on the board')
+  })
+
+  it('shows no notice and a live dot when only older records were left out, and no live dot when it is not followed', () => {
+    const coverage = { complete: false, limits: [{ kind: 'opening-limited' as const, detail: 'started at 5000' }] }
+    const limited = stateOf([repo('widgets', [task(1)], { coverage })])
+    expect(html(limited)).not.toContain('started at 5000')
+    expect(html(limited)).not.toContain('data-board-part="status"')
+    expect(pulseOf(limited, boardStatus(limited)).tone).toBe('live')
+    const behind = stateOf([
+      repo('widgets', [task(1)], { coverage, status: { live: false, connection: 'live', reason: null } })
+    ])
+    expect(pulseOf(behind, boardStatus(behind)).tone).toBe('working')
   })
 
   it('names a refused credential apart from an unreachable source', () => {

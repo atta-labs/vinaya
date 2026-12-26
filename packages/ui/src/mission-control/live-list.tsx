@@ -168,7 +168,7 @@ function describe(kind: BoardStatusKind, repos: RepositoryState[]): BoardStatus 
       const limits = [...new Set(repos.flatMap((r) => r.coverage.limits.map((l) => l.detail)))]
       return {
         kind,
-        label: 'Not everything is shown',
+        label: 'Partly read',
         detail: limits.length > 0 ? limits.join(' ') : 'The Log was not read to its newest record.'
       }
     }
@@ -183,10 +183,7 @@ function describe(kind: BoardStatusKind, repos: RepositoryState[]): BoardStatus 
   }
 }
 
-/**
- * Standings the header's live dot already says in full. The board shows its connection section only for the others,
- * when there is something to explain or a reconnect to offer.
- */
+/** Standings in which the whole Log was read, so a count of zero is a figure. */
 const QUIET_STATUSES: readonly BoardStatusKind[] = ['live', 'empty']
 
 /** What the page knows about the whole connection, from the browser's link and each repository's own status. */
@@ -364,7 +361,10 @@ function emptyWords(status: BoardStatus, aged: boolean): { title: string; text?:
     case 'credential-failure':
       return { title: 'The Log refused the read credential; no tasks received.' }
     case 'source-limited':
-      return { title: 'No tasks received, but not everything was read.' }
+      return {
+        title: 'No recent task on the board.',
+        text: 'A task appears here as soon as its run records its next event.'
+      }
     case 'live':
     case 'empty':
       return {
@@ -389,11 +389,14 @@ function emptyFeedText(status: BoardStatus): string {
     case 'credential-failure':
       return 'The Log refused the read credential; no lines received.'
     case 'source-limited':
-      return 'No lines received, but not everything was read.'
+      return 'No recent story lines.'
   }
 }
 
-/** The connection's standing over a picture, when there is something to say; nothing while it is live. */
+/**
+ * The connection's standing over a picture, when there is something to say; nothing while it is live. A reading that
+ * begins at the newest records is how the board always works, so it is no notice either.
+ */
 export function ConnectionNotice({
   status,
   detail,
@@ -406,7 +409,7 @@ export function ConnectionNotice({
   reconnect: Reconnect
   className?: string
 }) {
-  if (QUIET_STATUSES.includes(status.kind)) return null
+  if (LIVE_KINDS.has(status.kind)) return null
   return (
     <section aria-label='Connection' className={className} data-board-part='status'>
       <StatePanel
@@ -463,7 +466,10 @@ export function pulseOf(state: MissionControlState, status: BoardStatus): Pulse 
     case 'catching-up':
       return { tone: 'working', text: `catching up · ${last}` }
     case 'source-limited':
-      return { tone: 'working', text: `partly read · ${last}` }
+      // Green only while every Log is followed live; a reading that began at its newest records still is.
+      return Object.values(state.repositories).every((repo) => repo.status.live)
+        ? { tone: 'live', text: `live · ${last}` }
+        : { tone: 'working', text: `partly read · ${last}` }
     case 'credential-failure':
       return { tone: 'down', text: `credential refused · ${last}` }
     case 'disconnected':
