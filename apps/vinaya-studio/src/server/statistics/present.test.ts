@@ -131,6 +131,21 @@ describe('the filters', () => {
   })
 })
 
+describe('what ran', () => {
+  test('names each version the runs recorded, the first and last of many, and how many recorded none', () => {
+    const runs = ['0.5.9', '0.5.10', '0.5.8', '0.5.11'].map((rules, at) =>
+      run(`v${at}`, { processVersion: known(rules), ...(at < 2 ? { cliVersion: known(`1.${at}`) } : {}) })
+    )
+    const picture = presentStatisticsPicture(runs, ALL, NOW, { repositoryOf: () => null, sources: [] })
+    expect(picture.kind === 'answers' ? picture.ran : null).toEqual([
+      { what: 'Vinaya', value: '1.0, 1.1', notRecorded: 2 },
+      { what: 'Engine', value: null, notRecorded: 4 },
+      { what: 'Loop', value: null, notRecorded: 4 },
+      { what: 'Loop rules', value: '0.5.8 to 0.5.11 · 4 versions', notRecorded: 0 }
+    ])
+  })
+})
+
 describe('the project filter', () => {
   const REGISTRY = parseProjectRegistry(
     [

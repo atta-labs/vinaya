@@ -40,6 +40,19 @@ describe('the board', () => {
     expect(trigger).toContain('aria-label="Period"')
   })
 
+  test('says what ran, and what no run or only some recorded', () => {
+    const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+    if (picture.kind !== 'answers') throw new Error('no answers')
+    const ran = [
+      { what: 'Vinaya', value: '0.49.0, 0.50.0', notRecorded: 1 },
+      { what: 'Engine', value: null, notRecorded: 3 }
+    ]
+    const markup = renderToStaticMarkup(<StatisticsBoard picture={{ ...picture, ran }} links={links} />)
+    expect(markup).toContain('0.49.0, 0.50.0')
+    expect(markup.replace(/<!-- -->/g, '')).toContain('not recorded in 1 run<')
+    expect(markup).toContain('>not recorded<')
+  })
+
   test('says a fixed period in words and offers no choice of one', () => {
     const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
     const markup = renderToStaticMarkup(<StatisticsBoard picture={picture} links={links} fixedPeriod='Since May' />)

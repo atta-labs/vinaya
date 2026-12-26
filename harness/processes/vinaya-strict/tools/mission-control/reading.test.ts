@@ -1293,6 +1293,37 @@ describe('the record reading — the run, turn, token, story and wait times', ()
   const named = (events: RecordEvent[], name: string) => events.filter((e) => e.record.name === name)
   const shifted = (events: RecordEvent[], by: number) => events.map((e) => ({ ...e, position: e.position + by }))
 
+  it('keeps what ran from the started record, and null for each part it leaves out', async () => {
+    const { runId } = startRun(82)
+    const events = await recordsOf(runId)
+    expect(only(reduceAllRecords(emptyPicture(), events)).ran).toEqual({
+      release: null,
+      engine: null,
+      loop: null,
+      rules: null
+    })
+    const named = events.map((event) => ({
+      ...event,
+      record: {
+        ...event.record,
+        resource: {
+          ...event.record.resource,
+          [A.cliVersion]: '1.2.3',
+          [A.runnerName]: 'an-engine',
+          [A.runnerVersion]: '4.5',
+          [A.flowId]: 'a-loop-v2',
+          [A.processVersion]: '6.7'
+        }
+      }
+    }))
+    expect(only(reduceAllRecords(emptyPicture(), named)).ran).toEqual({
+      release: '1.2.3',
+      engine: 'an-engine 4.5',
+      loop: 'a-loop-v2',
+      rules: '6.7'
+    })
+  })
+
   it('keeps the run start and round limit from the started record; a second run replaces both, a bare one clears them', async () => {
     const first = startRun(80)
     first.log.run.ended({ outcome: 'ready' })

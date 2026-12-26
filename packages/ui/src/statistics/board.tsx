@@ -12,9 +12,20 @@ import {
   type StatisticsLinks,
   type StatisticsPeriod,
   type StatisticsPicture,
-  type StatisticsProcessRuns
+  type StatisticsProcessRuns,
+  type StatisticsRan
 } from '@vinaya/statistics'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Text, Toggle } from '../components'
+import {
+  DescriptionItem,
+  DescriptionList,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Text,
+  Toggle
+} from '../components'
 import { countText } from '../lib/format'
 import { StatisticsAnswerGrid } from './answer-card'
 import { StatisticsCountStrip } from './parts'
@@ -225,6 +236,33 @@ function StatisticsFilterRow({
   )
 }
 
+/** What ran the runs the answers used, each part's versions as the Log recorded them. */
+function StatisticsRanStrip({ ran }: { ran: readonly StatisticsRan[] }) {
+  return (
+    <section
+      aria-label='What ran'
+      data-slot='statistics-ran'
+      className='flex flex-col gap-3 border-b border-border px-4 py-4 min-[640px]:px-6'
+    >
+      <Text as='div' variant='eyebrow' size='xs' tone='muted'>
+        What ran
+      </Text>
+      <DescriptionList className='grid grid-cols-1 gap-x-8 gap-y-3 min-[480px]:grid-cols-2 min-[1024px]:grid-cols-4'>
+        {ran.map(({ what, value, notRecorded }) => (
+          <DescriptionItem key={what} term={what} className='flex-col items-start justify-start'>
+            {value ?? 'not recorded'}
+            {value !== null && notRecorded > 0 ? (
+              <Text as='span' size='xs' tone='muted' className='block'>
+                not recorded in {countText(notRecorded)} {notRecorded === 1 ? 'run' : 'runs'}
+              </Text>
+            ) : null}
+          </DescriptionItem>
+        ))}
+      </DescriptionList>
+    </section>
+  )
+}
+
 /**
  * The Statistics board: the filter row, the strip of every answer at a glance and the answer cards, or the state the
  * picture is in. It draws the picture it is passed and never reads one; `onFiltersChange` hears a new period or
@@ -292,6 +330,7 @@ export function StatisticsBoard({
       )}
       {picture.kind === 'answers' ? (
         <>
+          {picture.ran ? <StatisticsRanStrip ran={picture.ran} /> : null}
           <StatisticsCountStrip counts={picture.counts} label='Every answer at a glance' />
           <StatisticsAnswerGrid
             answers={picture.answers}

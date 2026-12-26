@@ -23,6 +23,7 @@ import {
   type StatisticsProcess,
   type StatisticsProcessRuns,
   type StatisticsRow,
+  type StatisticsRan,
   type StatisticsRun,
   type StatisticsTone,
   type StatisticsUnknown
@@ -988,6 +989,32 @@ function gapOf(read: StatisticsReadSources): StatisticsGap | null {
 }
 
 /** The board's picture of `summaries` under `filters`, read at `nowMs` from `read`'s sources. */
+/** The distinct values in order, all of them when few, else the first, the last and how many. */
+function versionsWords(values: readonly string[]): string | null {
+  const distinct = [...new Set(values)].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+  if (distinct.length === 0) return null
+  return distinct.length <= 3
+    ? distinct.join(', ')
+    : `${distinct[0]} to ${distinct.at(-1)} · ${distinct.length} versions`
+}
+
+/** What ran `runs`, as they recorded it themselves. */
+function ranOf(runs: readonly RunSummary[]): StatisticsRan[] {
+  const parts: [string, (run: RunSummary) => RunSummary['cliVersion']][] = [
+    ['Vinaya', (run) => run.cliVersion],
+    ['Engine', (run) => run.engine],
+    ['Loop', (run) => run.flowId],
+    ['Loop rules', (run) => run.processVersion]
+  ]
+  return parts.map(([what, of]) => {
+    const values = runs.flatMap((run) => {
+      const figure = of(run)
+      return figure?.known ? [figure.value] : []
+    })
+    return { what, value: versionsWords(values), notRecorded: runs.length - values.length }
+  })
+}
+
 export function presentStatisticsPicture(
   summaries: readonly RunSummary[],
   filters: StatisticsFilters,
@@ -1039,6 +1066,7 @@ export function presentStatisticsPicture(
           inPeriod(r, filters.period, nowMs)
       ).length
     },
+    ran: ranOf(kept),
     counts,
     answers: presented.map((p) => p.answer),
     ...(vibe === null ? {} : { vibe }),
@@ -1062,7 +1090,8 @@ function runStateOf(run: RunSummary): StatisticsRun['state'] {
 function processWords(run: RunSummary): string {
   const name = processOfRun(run)
   const label = name === 'vinaya-strict' ? 'vinaya strict' : (name ?? 'unnamed process')
-  return run.processVersion.known ? `${label} ${run.processVersion.value}` : label
+  const process = run.processVersion.known ? `${label} ${run.processVersion.value}` : label
+  return run.cliVersion?.known ? `${process} · Vinaya ${run.cliVersion.value}` : process
 }
 
 /** One run behind a figure, as the run list shows it. */

@@ -431,6 +431,7 @@ function taskAt({ played, cycle, startedAt, seconds }: Playhead): TaskView {
     sources: [...run.sources],
     startedAt,
     roundLimit: run.roundLimit,
+    ran: { release: '0.50.0', engine: 'vinaya-engine 0.1.0', loop: 'vinaya-dev-review-v2', rules: '0.5.71' },
     readyAt: null,
     waitedMs: 0,
     state: 'running',

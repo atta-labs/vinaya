@@ -31,6 +31,7 @@ import {
   type Picture,
   PRESUMED_DEAD_AFTER_MS,
   type PullRequestState,
+  type RanPicture,
   type RecordEvent,
   type ReviewerOutcome,
   type ReviewerVerdict,
@@ -362,6 +363,7 @@ function newTask(task: number, at: number): TaskPicture {
     sources: [],
     startedAt: null,
     roundLimit: null,
+    ran: null,
     readyAt: null,
     waitedMs: 0,
     state: 'running',
@@ -848,10 +850,22 @@ function freshRun(task: TaskPicture): TaskPicture {
     prUrl: null,
     startedAt: null,
     roundLimit: null,
+    ran: null,
     readyAt: null,
     waitedMs: 0,
     gateReads: {},
     signals: { pause: null, handoff: null, stop: null, endedReady: false, exit: null, wait: null, change: null }
+  }
+}
+
+/** What the started record says ran, in its own words. */
+function ranOf({ attributes, resource }: OtelRecord): RanPicture {
+  const engine = [text(resource[A.runnerName]), text(resource[A.runnerVersion])].filter((part) => part !== null)
+  return {
+    release: text(resource[A.cliVersion]),
+    engine: engine.length > 0 ? engine.join(' ') : null,
+    loop: text(resource[A.flowId]),
+    rules: text(attributes[A.processVersion]) ?? text(resource[A.processVersion])
   }
 }
 
@@ -876,6 +890,7 @@ function readRunStarted(task: TaskPicture, record: OtelRecord): TaskPicture {
     // The started record's own time, never when the reading first saw the task; unknown when the record carries none.
     startedAt: nanosToMs(record.time),
     roundLimit: limit !== null && limit > 0 ? limit : null,
+    ran: ranOf(record),
     runSeats,
     reviewerRoles: runSeats.filter((seat) => seat !== DEVELOPER_SEAT),
     models: { ...models, ...task.models }

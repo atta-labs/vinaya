@@ -408,9 +408,23 @@ function Tokens({ task }: { task: TaskView }) {
   )
 }
 
+/** What ran the task, as recorded. A run whose start was not read is unknown; a name its start left out was not recorded. */
+function whatRan({ ran }: TaskView): Detail[] {
+  const said = (value: string | null | undefined) => (ran ? (value ?? 'not recorded') : UNKNOWN)
+  return [
+    ['Vinaya', said(ran?.release)],
+    ['Engine', said(ran?.engine)],
+    ['Loop', said(ran?.loop)],
+    ['Loop rules', said(ran?.rules)]
+  ]
+}
+
 function SidePanels({ repository, task, now }: { repository: string; task: TaskView; now: number }) {
   return (
     <Flex role='complementary' aria-label='Task details' direction='column' gap={5} className='min-w-0'>
+      <Panel title='What ran'>
+        <Details rows={whatRan(task)} />
+      </Panel>
       <Panel title='Where the time went'>
         <Details rows={timeByRole(task, now)} />
       </Panel>

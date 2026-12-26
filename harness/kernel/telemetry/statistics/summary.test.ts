@@ -472,8 +472,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     } else throw new Error('expected judged')
   })
 
-  test('the summary version is 12', () => {
-    expect(SUMMARY_VERSION).toBe(13)
+  test('the summary version is 14', () => {
+    expect(SUMMARY_VERSION).toBe(14)
   })
 })
 

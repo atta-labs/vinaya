@@ -102,7 +102,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 13
+export const SUMMARY_VERSION = 14
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -202,6 +202,10 @@ export type RunSummary = {
   readonly testFile?: string
   readonly processVersion: Figure<string>
   readonly flowVersion: Figure<string>
+  /** The loop's id, the engine that drove it with its version, and the Vinaya release; absent in a summary stored before they were kept. */
+  readonly flowId?: Figure<string>
+  readonly engine?: Figure<string>
+  readonly cliVersion?: Figure<string>
   readonly processDigest: Figure<string>
   /**
    * The workflow the run belongs to: the name its records carry (`vinaya.workflow.name`, the latest when two differ),
@@ -1039,6 +1043,12 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     ...(testFile === null ? {} : { testFile }),
     processVersion: figureOf(own(A.processVersion) ?? resourceOf(A.processVersion), 'no process version recorded'),
     flowVersion: figureOf(resourceOf(A.flowVersion), 'no flow version recorded'),
+    flowId: figureOf(resourceOf(A.flowId), 'no flow id recorded'),
+    engine: figureOf(
+      [resourceOf(A.runnerName), resourceOf(A.runnerVersion)].filter((part) => part !== null).join(' ') || null,
+      'no engine recorded'
+    ),
+    cliVersion: figureOf(resourceOf(A.cliVersion), 'no Vinaya release recorded'),
     processDigest: figureOf(resourceOf(A.processDigest), 'no process digest recorded'),
     workflow: workflowOf(),
     projects: projectsOf(),

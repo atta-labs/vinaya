@@ -16,7 +16,7 @@ export const LIVE_REPOSITORY_ID = `${LIVE_REPOSITORY.owner}/${LIVE_REPOSITORY.re
 export const LIVE_PICTURE_ROUTE = '/api/live/mission-control'
 export const LIVE_TERMINAL_ROUTE = '/api/live/terminal'
 /** The period of the public Statistics in words, for the page. The server's `STATISTICS_SINCE_MS` is the same moment. */
-export const STATISTICS_SINCE_TEXT = 'Since version 0.49 · 12 December 2026'
+export const STATISTICS_SINCE_TEXT = 'Since 0.49.0 · 12 December 2026'
 export const LIVE_STATISTICS_ROUTE = '/api/live/statistics'
 
 /** A task or a cursor in a terminal request: a whole number, no longer than any the Log can hold. */

@@ -160,6 +160,14 @@ export function taskView(task: TaskPicture, timeZone: string = machineTimeZone()
     // A limit beyond the wire bound is sent as unknown, so the page never refuses a frame over it.
     roundLimit:
       task.roundLimit != null && task.roundLimit >= 1 && task.roundLimit <= ROUND_LIMIT_MAX ? task.roundLimit : null,
+    ran: task.ran
+      ? {
+          release: nullableText(task.ran.release),
+          engine: nullableText(task.ran.engine),
+          loop: nullableText(task.ran.loop),
+          rules: nullableText(task.ran.rules)
+        }
+      : null,
     readyAt: task.readyAt ?? null,
     waitedMs: task.waitedMs ?? 0,
     state: task.state,

@@ -104,6 +104,15 @@ export type StatisticsCoverage = {
   readonly tests?: number
 }
 
+/** One part of what ran the runs of the picture: its versions in words, and how many runs named none. */
+export type StatisticsRan = {
+  readonly what: string
+  /** `0.49.0, 0.50.0`, or `0.5.1 to 0.5.9 · 9 versions`; `null` when no run recorded it. */
+  readonly value: string | null
+  /** Runs that did not record it. */
+  readonly notRecorded: number
+}
+
 /** One Log source a picture read from, and whether it was reached. */
 export type StatisticsSource = {
   readonly name: string
@@ -143,6 +152,8 @@ export type StatisticsPicture =
       /** The projects of the repository's runs in the period, for the project menu; absent or empty draws no menu. */
       readonly projects?: readonly string[]
       readonly coverage: StatisticsCoverage
+      /** What ran the runs used: the release, the engine, the loop and its rules. */
+      readonly ran?: readonly StatisticsRan[]
       /** The strip of every answer at a glance. */
       readonly counts: readonly StatisticsCount[]
       readonly answers: readonly StatisticsAnswer[]
@@ -165,7 +176,7 @@ export type StatisticsRun = {
   readonly reference: string
   /** The task number Mission Control knows it by; `null` when the work was not a task. */
   readonly taskNumber: number | null
-  /** `vinaya strict 0.41`. */
+  /** `vinaya strict 0.41 · Vinaya 0.50.0`. */
   readonly process: string
   readonly rounds: string
   readonly time: string

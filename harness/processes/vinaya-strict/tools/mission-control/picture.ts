@@ -224,6 +224,18 @@ export type TaskSignals = {
   change: { state: 'merged' | 'closed'; at: number } | null
 }
 
+/** What ran a task, each as recorded; `null` for one its record does not name. */
+export type RanPicture = {
+  /** The Vinaya release that started the run. */
+  release: string | null
+  /** The engine that drove it, its name and version. */
+  engine: string | null
+  /** The loop's id, which carries its own version. */
+  loop: string | null
+  /** The version of the rules the loop followed. */
+  rules: string | null
+}
+
 export type TaskPicture = {
   /** The task Issue. */
   task: number
@@ -239,6 +251,8 @@ export type TaskPicture = {
   startedAt?: number | null
   /** The round limit the current run recorded at its start; `null` when it recorded none. */
   roundLimit?: number | null
+  /** What ran the current run, as its started record names it; `null` when that record is unread. */
+  ran?: RanPicture | null
   /** The time of the record that first made the ended-ready signal true in the current run; `null` while not ready. */
   readyAt?: number | null
   /** Total ms the task waited on a person over waits that ended in the current run; the open wait is not in it. */

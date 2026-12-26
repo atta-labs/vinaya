@@ -136,6 +136,18 @@ export type RoundView = {
  * One task, as the page may see it: presentation fields only. Never a gate read, a finding's text, a feed line or a
  * terminal line: a step's file or command is served only by the terminal endpoint below.
  */
+/** What ran a task, each as its Log recorded it; `null` for one that was not recorded. */
+export type RanView = {
+  /** The Vinaya release that started the run. */
+  release: string | null
+  /** The engine that drove it, its name and version. */
+  engine: string | null
+  /** The loop's id, which carries its own version. */
+  loop: string | null
+  /** The version of the rules the loop followed. */
+  rules: string | null
+}
+
 export type TaskView = {
   task: number
   title: string | null
@@ -149,6 +161,8 @@ export type TaskView = {
   startedAt?: number | null
   /** The round limit the current run recorded; `null` when it recorded none. */
   roundLimit?: number | null
+  /** What ran the current run; `null` or absent when its start is unknown. */
+  ran?: RanView | null
   /** When the task first ended ready in the current run; `null` while it is not ready. */
   readyAt?: number | null
   /** Total ms waited on a person over the waits that have ended in the current run; the open wait is not in it. */
@@ -352,6 +366,10 @@ function isTimeZone(v: unknown): v is string {
   }
 }
 
+function isRan(v: unknown): v is RanView {
+  return isRecord(v) && [v.release, v.engine, v.loop, v.rules].every(isNullableText)
+}
+
 function isTask(v: unknown): v is TaskView {
   return (
     isRecord(v) &&
@@ -367,6 +385,7 @@ function isTask(v: unknown): v is TaskView {
     (v.roundLimit === undefined ||
       v.roundLimit === null ||
       (isInt(v.roundLimit) && v.roundLimit >= 1 && v.roundLimit <= ROUND_LIMIT_MAX)) &&
+    (v.ran === undefined || v.ran === null || isRan(v.ran)) &&
     isOptionalTime(v.readyAt) &&
     (v.waitedMs === undefined || (typeof v.waitedMs === 'number' && Number.isFinite(v.waitedMs) && v.waitedMs >= 0)) &&
     typeof v.state === 'string' &&
