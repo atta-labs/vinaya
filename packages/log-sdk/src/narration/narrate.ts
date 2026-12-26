@@ -59,7 +59,14 @@ import {
 export type SeatNames = Readonly<Record<string, string | { reading: string; reviews?: boolean }>>
 
 type Fields = Record<string, unknown>
-type Shape = { kind: 'dev_review_loop' | 'dispatch'; event: string; fields: Fields; native: boolean }
+type Shape = {
+  kind: 'dev_review_loop' | 'dispatch'
+  event: string
+  fields: Fields
+  native: boolean
+  /** A pause's recorded cause, which both formats hold on the record itself. */
+  cause: string | null
+}
 
 /** The part of a record narration reads. */
 export type NarratableRecord = {
@@ -209,7 +216,13 @@ function shapeOf(record: NarratableRecord): Shape | null {
     const seat = record.attributes[A.agentName] ?? record.attributes[A.seat]
     if (seat != null) earlier.target_role = seat
   }
-  return { kind, event, fields: earlier ?? nativeFields(record, event), native: earlier === null }
+  return {
+    kind,
+    event,
+    fields: earlier ?? nativeFields(record, event),
+    native: earlier === null,
+    cause: textOf(record.attributes[A.pauseCause])
+  }
 }
 
 function seatSubject(seat: unknown, seatNames: SeatNames | undefined): string {
@@ -283,7 +296,9 @@ function build(shape: Shape, seatNames: SeatNames | undefined, earlier: readonly
         confidence: confidenceOf(shape, earlier)
       })
     case 'paused':
-      return shape.native ? pausedForValue(textOf(f.why)) : pausedLine(codeOf(f.reason_code), textOf(f.reason))
+      return shape.native
+        ? pausedForValue(textOf(f.why), shape.cause)
+        : pausedLine(codeOf(f.reason_code), textOf(f.reason), shape.cause)
     case 'stop_condition_met':
       return stoppedLine(f.condition)
     case 'driver_exited':

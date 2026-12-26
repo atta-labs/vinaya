@@ -2158,6 +2158,29 @@ export function readEngineReentry(root: string, task: number): EngineReentry | n
   }
 }
 
+/** The pull request a child watches after its run completed, bound to that run's completed checkpoint. */
+export interface EnginePublishedWatch {
+  checkpointId: string
+  pr: number
+}
+
+const enginePublishedWatchPath = (root: string, task: number): string =>
+  runPath(root, task, { area: 'control', file: 'engine-published-watch.json' })
+
+export function writeEnginePublishedWatch(root: string, task: number, watched: EnginePublishedWatch): void {
+  writeEngineDecision(root, enginePublishedWatchPath(root, task), watched)
+}
+
+/** `null` when none was written or it cannot be read: the pull request is then not known to be finished. */
+export function readEnginePublishedWatch(root: string, task: number): EnginePublishedWatch | null {
+  try {
+    const record = JSON.parse(readFileSync(enginePublishedWatchPath(root, task), 'utf8')) as EnginePublishedWatch
+    return typeof record?.checkpointId === 'string' && Number.isSafeInteger(record.pr) && record.pr > 0 ? record : null
+  } catch {
+    return null
+  }
+}
+
 const engineRestartsPath = (root: string, task: number): string =>
   runPath(root, task, { area: 'control', file: 'engine-restarts.json' })
 
@@ -2257,6 +2280,8 @@ export interface SuperviseDeps {
   cancelled: () => boolean
   /** True while the task holds a pause that waits for a ruling; absent or throwing, never. */
   heldPause?: () => boolean
+  /** True while the child only watches its published pull request, so a stop signal ends it; absent, never. */
+  watchingPublished?: () => boolean | Promise<boolean>
   /** True when the task already completed, so a child lost afterwards has nothing left to continue; absent, never. */
   completed?: () => boolean | Promise<boolean>
   /** Reports a line to the run's own output. */
@@ -2434,6 +2459,15 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
             'the child holding the pause was stopped by SIGTERM; the pause is kept and the child is not restarted'
           )
       }
+      const stopSignal = (['SIGTERM', 'SIGINT'] as const).find(
+        (name) => exit.signal === name || exit.code === SIGNAL_EXIT_CODE[name]
+      )
+      if (stopSignal !== undefined && (await deps.watchingPublished?.()) === true)
+        return stop(
+          'cancelled',
+          SIGNAL_EXIT_CODE[stopSignal],
+          `the child watching the published pull request was stopped by ${stopSignal}; the child is not restarted`
+        )
       if (!childCrashed(exit)) return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
       cause =
         exit.signal !== null ? `the child was killed by ${exit.signal}` : `the child exited with code ${exit.code}`

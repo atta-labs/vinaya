@@ -22,7 +22,7 @@ import { readEffectiveResumedState, readExecutionRound } from '@harness/kernel/l
 import type { ActionRegistry, ProcessAction } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { V2_ACTION_BINDINGS } from '../../loops/dev-review/v2/v2-actions'
-import { checkpointPath, runDirectory, runEngine } from '../../bin/run-engine'
+import { checkpointPath, type EngineLifecycleOptions, runDirectory, runEngine } from '../../bin/run-engine'
 import { runIdentityOfTask, type RecoveryDeps } from '../../bin/run-lifecycle'
 import {
   ACTION_BINDINGS,
@@ -207,13 +207,24 @@ function recovery(world: World, loopState: () => TaskInput['loopState']): Recove
   }
 }
 
+/** What a leg that waits, as a supervised child does, is given beyond an ordinary one. */
+export interface WaitingLeg {
+  /** The waits and the supervised start the leg's runner is given. */
+  lifecycle: Pick<EngineLifecycleOptions, 'supervised' | 'watch' | 'publishedWatch' | 'recordChangeEnded'>
+  /** The round whose reviewer dispatch breaks, which pauses the run. */
+  breaksAt?: number
+  /** True when the task's branch has its pull request open. */
+  openPullRequest?: boolean
+}
+
 /** One driver process over `world`, stopped at `interrupt` when given. */
 export async function leg(
   runner: RecoveryRunner,
   world: World,
   interrupt?: Interrupt,
   /** True when the pull request reads in conflict, so the leg starts the next run generation instead of resuming. */
-  conflicting = false
+  conflicting = false,
+  waiting?: WaitingLeg
 ) {
   const loaded = PROCESSES[runner]
   if (loaded === null) throw new Error(`${runner} has no Engine process`)
@@ -253,7 +264,8 @@ export async function leg(
       checkTaskDispatchReadiness: () => ({ ready: true, output: 'ready' }),
       createTaskWorktree: () => {},
       // The real probe runs the vendor's sandbox only on Linux, so an unfaked one passes elsewhere and pauses here.
-      probeAgentSandbox: async () => ({ ok: true })
+      probeAgentSandbox: async () => ({ ok: true }),
+      ...(waiting?.openPullRequest ? { findOpenPrForBranch: () => ({ number: 31 }) } : {})
     }
   } as unknown as TaskInput
   const real = createActions(task)
@@ -263,6 +275,7 @@ export async function leg(
     'vinaya.classify-gate-result': classifyGateResult,
     'vinaya.dispatch-reviewers': () => {
       if (!world.markers.includes(round)) world.markers.push(round)
+      if (waiting?.breaksAt === round) throw new Error('the reviewer dispatch broke')
       stopHere(round, 'after-round-marker')
       return dispatchReviewers()
     },
@@ -353,7 +366,8 @@ export async function leg(
       killGraceMs: 200,
       handleSignals: false,
       recovery: recovery(world, () => task.loopState),
-      executionRound: { store: world.store, repository: 'owner/repo' }
+      executionRound: { store: world.store, repository: 'owner/repo' },
+      ...waiting?.lifecycle
     },
     spawnFn: (_command, args, spawnOptions) => {
       const role = roleOfLaunch(args, spawnOptions?.env)

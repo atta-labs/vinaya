@@ -26,24 +26,88 @@ export function rateLimitBudget(errorText: string): RateLimitBudget {
   return errorText.trimStart().startsWith('GraphQL:') ? 'GraphQL' : 'REST'
 }
 
-/** Runs `gh api rate_limit` and returns its stdout. Injectable so tests need no forge. */
+/** Answers with the budgets in the form `GET /rate_limit` prints them. Injectable so tests need no forge. */
 export type RateLimitReader = () => string
 
 /**
- * Inherits this process's environment, so `gh` answers with the same token
- * the refused call ran with. The `rate_limit` endpoint does not count against
- * any budget, so asking it never makes the refusal worse.
+ * The GraphQL question whose answer's headers say what is left of the budget it was counted in. GitHub counts one
+ * login's GraphQL requests in more than one budget, and `GET /rate_limit` can report one that was not refused.
  */
-const defaultReader: RateLimitReader = () =>
-  execFileSync('gh', ['api', 'rate_limit'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+export const GRAPHQL_RESET_QUESTION_ARGS: readonly string[] = [
+  'api',
+  '-i',
+  'graphql',
+  '-f',
+  'query=query { viewer { login } }'
+]
+
+/** How often the question is put when its answers still have requests left. */
+export const GRAPHQL_RESET_MAX_QUESTIONS = 4
+
+/** The time limit of one question, so that a network that hangs does not hold the pause. */
+export const GRAPHQL_RESET_QUESTION_TIMEOUT_MS = 10_000
 
 /**
- * The budget's reset, in epoch seconds, from `GET /rate_limit`'s
- * `resources.<graphql|core>.reset`. `null` when no reset applies: the read
- * failed, the reply carries no usable reset, or that budget still has calls
- * left — the refusal was then a secondary limit, which reports no reset.
+ * What one answer printed by `gh api -i` says: `spent` when its budget has no request left, with that budget's reset
+ * in epoch seconds; `left` when it still has requests; `unreadable` when its headers do not say.
  */
-export function readRateLimitReset(budget: RateLimitBudget, read: RateLimitReader = defaultReader): number | null {
+export type GraphqlResetAnswer = { kind: 'spent'; reset: number } | { kind: 'left' } | { kind: 'unreadable' }
+
+export function readGraphqlResetAnswer(response: string): GraphqlResetAnswer {
+  const header = (name: string): number | null => {
+    const match = new RegExp(`^x-ratelimit-${name}:[ \\t]*(\\d+)\\s*$`, 'im').exec(response)
+    return match?.[1] === undefined ? null : Number(match[1])
+  }
+  const remaining = header('remaining')
+  if (remaining === null) return { kind: 'unreadable' }
+  if (remaining > 0) return { kind: 'left' }
+  const reset = header('reset')
+  return reset === null || reset <= 0 ? { kind: 'unreadable' } : { kind: 'spent', reset }
+}
+
+/** One question. A refused request makes `gh` exit with an error while the answer is still on its standard output. */
+function askGraphql(): string {
+  try {
+    return execFileSync('gh', [...GRAPHQL_RESET_QUESTION_ARGS], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: GRAPHQL_RESET_QUESTION_TIMEOUT_MS
+    })
+  } catch (err) {
+    const stdout = (err as { stdout?: unknown }).stdout
+    return typeof stdout === 'string' ? stdout : ''
+  }
+}
+
+/** The GraphQL budget that has no request left, as the question's answers report it; no budget when none does. */
+const graphqlReader: RateLimitReader = () => {
+  for (let asked = 0; asked < GRAPHQL_RESET_MAX_QUESTIONS; asked += 1) {
+    const answer = readGraphqlResetAnswer(askGraphql())
+    if (answer.kind === 'spent')
+      return JSON.stringify({ resources: { graphql: { remaining: 0, reset: answer.reset } } })
+    if (answer.kind === 'unreadable') break
+  }
+  return JSON.stringify({ resources: {} })
+}
+
+/** The `rate_limit` endpoint does not count against any budget, so asking it never makes the refusal worse. */
+const restReader: RateLimitReader = () =>
+  execFileSync('gh', ['api', 'rate_limit'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+
+/** Both readers inherit this process's environment, so `gh` answers with the token the refused call ran with. */
+const defaultReader = (budget: RateLimitBudget): RateLimitReader => (budget === 'GraphQL' ? graphqlReader : restReader)
+
+/**
+ * The budget's reset, in epoch seconds. A REST budget's is `GET /rate_limit`'s
+ * `resources.core.reset`; a GraphQL budget's comes from the headers of a GraphQL
+ * answer that has no request left. `null` when no reset applies: the read
+ * failed, the reply carries no usable reset, or no budget read is spent — the
+ * refusal was then a secondary limit, which reports no reset.
+ */
+export function readRateLimitReset(
+  budget: RateLimitBudget,
+  read: RateLimitReader = defaultReader(budget)
+): number | null {
   let parsed: unknown
   try {
     parsed = JSON.parse(read())
@@ -69,7 +133,7 @@ export function formatResetUtc(epochSeconds: number): string {
  * "GitHub rate limit (<budget>), resets at HH:MM UTC", or "… resets in a few
  * minutes" when no reset is reported (a secondary limit).
  */
-export function rateLimitMessage(errorText: string, read: RateLimitReader = defaultReader): string {
+export function rateLimitMessage(errorText: string, read?: RateLimitReader): string {
   const budget = rateLimitBudget(errorText)
   const reset = SECONDARY_RATE_LIMIT_WORDING.test(errorText) ? null : readRateLimitReset(budget, read)
   const when = reset === null ? 'resets in a few minutes' : `resets at ${formatResetUtc(reset)}`

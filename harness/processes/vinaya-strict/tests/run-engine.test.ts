@@ -4686,3 +4686,206 @@ describe('merge left open: a conflict the Developer may not write', () => {
     expect(git(wt.dir, 'status', '--porcelain', '--untracked-files=no')).toBe('')
   })
 })
+
+describe('a supervised child killed while it waits', () => {
+  const FIXTURE = resolve(import.meta.dir, 'fixtures/supervised-run-child.ts')
+  const TASK_ID = 7
+  type Event = { pid: number; event: string; [key: string]: unknown }
+  type Options = Parameters<typeof superviseLive>[2]
+
+  const savedCodexHome = process.env.CODEX_HOME
+  beforeAll(() => {
+    const home = fixtureDir('killed-codex-home-')
+    writeFileSync(join(home, 'auth.json'), '{}\n')
+    process.env.CODEX_HOME = home
+  })
+  afterAll(() => {
+    if (savedCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = savedCodexHome
+    delete process.env.SUPERVISED_CHILD_WORLD
+  })
+
+  /** A clone whose runner is the fixture, so a supervisor with a source checkout starts it from that checkout. */
+  function sourceCheckout(): { script: string; source: NonNullable<NonNullable<Options>['source']> } {
+    const remote = fixtureDir('killed-remote-')
+    const checkout = fixtureDir('killed-checkout-')
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' })
+    const file = 'harness/processes/vinaya-strict/bin/run-engine.ts'
+    git(remote, 'init', '-q', '-b', 'stable')
+    mkdirSync(dirname(join(remote, file)), { recursive: true })
+    writeFileSync(join(remote, file), `import ${JSON.stringify(FIXTURE)}\n`)
+    git(remote, 'add', '.')
+    git(remote, '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-q', '-m', 'fixture')
+    git(checkout, 'clone', '-q', remote, '.')
+    return { script: join(checkout, file), source: { root: checkout, origin: remote } }
+  }
+
+  /** One task's runtime folder, and the folder its children read the forge from and record into. */
+  function killWorld(agent: 'claude' | 'codex', checkout: boolean) {
+    const world = fixtureDir('killed-world-')
+    const runtimeDir = fixtureDir('killed-runtime-')
+    const source = checkout ? sourceCheckout() : null
+    const set = (name: string, value = '1') => writeFileSync(join(world, name), value)
+    set('pr-state', 'OPEN')
+    const events = (): Event[] => {
+      const path = join(world, 'events.jsonl')
+      if (!existsSync(path)) return []
+      return readFileSync(path, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as Event)
+    }
+    const of = (event: string, pid?: number): Event[] =>
+      events().filter((entry) => entry.event === event && (pid === undefined || entry.pid === pid))
+    /** The `nth` child to record `event`, once it does. */
+    const child = async (event: string, nth = 1): Promise<number> => {
+      for (let waited = 0; waited < 45_000; waited += 20) {
+        const pids = [...new Set(of(event).map((entry) => entry.pid))]
+        if (pids.length >= nth) return pids[nth - 1]!
+        await Bun.sleep(20)
+      }
+      throw new Error(`no child ${nth} recorded ${event}: ${JSON.stringify(events())}`)
+    }
+    let forge: 'OPEN' | 'MERGED' | 'CLOSED' | 'UNREADABLE' = 'OPEN'
+    const supervise = (extra: Options = {}): Promise<number> => {
+      process.env.SUPERVISED_CHILD_WORLD = world
+      return superviseLive({ task: TASK_ID, agent, dryRun: false, flow: 'v2' }, runtimeDir, {
+        scriptPath: source?.script ?? FIXTURE,
+        ...(source ? { source: source.source } : {}),
+        fetchPrState: () => {
+          if (forge === 'UNREADABLE') throw new Error('the forge did not answer')
+          return forge
+        },
+        ...extra
+      })
+    }
+    /** A run that paused for a Principal, leaving its checkpoint and pause record. */
+    const holdPause = async (): Promise<void> => {
+      const first = stubRun({ failAt: 'run-mechanical-gates', runtimeDir })
+      first.options.args = { task: TASK_ID, agent, dryRun: false }
+      expect((await runEngine(first.options)).exitCode).toBe(2)
+      writePauseState(runtimeDir, {
+        ...readPauseState(runtimeDir, TASK_ID)!,
+        round: 2,
+        head: 'abc',
+        branch: 'task/issue-7',
+        prNumber: 70,
+        reason: 'escalation',
+        agent,
+        escalationId: 'esc-held'
+      })
+      // The seeding run held the lock in this process; a supervisor finds none.
+      clearDriverLock(runtimeDir, TASK_ID)
+    }
+    return {
+      runtimeDir,
+      set,
+      unset: (name: string) => rmSync(join(world, name), { force: true }),
+      of,
+      child,
+      supervise,
+      holdPause,
+      forge: (state: typeof forge) => {
+        forge = state
+      }
+    }
+  }
+
+  for (const agent of ['claude', 'codex'] as const)
+    for (const checkout of [false, true]) {
+      const where = `(${agent}, ${checkout ? 'with' : 'without'} a source checkout)`
+
+      test(`a paused child killed while it waits is replaced by one that waits again, and a continued one goes on ${where}`, async () => {
+        const world = killWorld(agent, checkout)
+        await world.holdPause()
+        const supervised = world.supervise()
+        const first = await world.child('paused', 1)
+        expect(world.of('agent')).toEqual([])
+        process.kill(first, 'SIGKILL')
+        const second = await world.child('paused', 2)
+        await Bun.sleep(200)
+        expect(world.of('agent')).toEqual([])
+        expect(world.of('start', second)).toMatchObject([{ replacement: true, source: checkout }])
+        world.set('hold-agent')
+        world.set('ruling')
+        expect(await world.child('agent', 1)).toBe(second)
+        world.unset('hold-agent')
+        world.set('pr-state', 'MERGED')
+        process.kill(second, 'SIGKILL')
+        expect(await supervised).toBe(0)
+        expect(world.of('start')).toHaveLength(3)
+        const third = world.of('start')[2]!.pid
+        expect(world.of('paused', third)).toEqual([])
+        expect(world.of('agent', third).length).toBeGreaterThan(0)
+        // Two restarts on top of the one retry the seeding run’s infrastructure pause spent: one budget.
+        expect(readEngineRestarts(world.runtimeDir, TASK_ID)).toBe(3)
+      }, 240_000)
+
+      test(`a child started to continue a pause, never killed while it waits in it, goes on ${where}`, async () => {
+        for (const start of [{ rulingsOwed: true }, { resumeBy: 'driver' }] as const) {
+          const world = killWorld(agent, checkout)
+          await world.holdPause()
+          world.set('pr-state', 'MERGED')
+          expect(await world.supervise(start)).toBe(0)
+          expect(world.of('paused')).toEqual([])
+          expect(world.of('agent').length).toBeGreaterThan(0)
+          expect(world.of('start')).toMatchObject([{ resumeBy: 'rulingsOwed' in start ? 'principal' : 'driver' }])
+        }
+      }, 240_000)
+
+      test(`a published child killed while it waits is replaced once and watches again with no agent ${where}`, async () => {
+        const world = killWorld(agent, checkout)
+        const supervised = world.supervise()
+        const first = await world.child('watching', 1)
+        const launched = world.of('agent').length
+        expect(launched).toBeGreaterThan(0)
+        process.kill(first, 'SIGKILL')
+        const second = await world.child('watching', 2)
+        world.set('pr-state', 'MERGED')
+        expect(await supervised).toBe(0)
+        expect(world.of('start')).toHaveLength(2)
+        expect(world.of('agent')).toHaveLength(launched)
+        expect(world.of('ended', second)).toMatchObject([{ state: 'merged' }])
+        expect(readEngineRestarts(world.runtimeDir, TASK_ID)).toBe(1)
+      }, 240_000)
+
+      test(`a published child killed while it waits on a finished pull request is not restarted ${where}`, async () => {
+        for (const state of ['MERGED', 'CLOSED'] as const) {
+          const world = killWorld(agent, checkout)
+          const supervised = world.supervise()
+          const first = await world.child('watching')
+          world.forge(state)
+          process.kill(first, 'SIGKILL')
+          expect(await supervised).toBe(0)
+          expect(world.of('start')).toHaveLength(1)
+          expect(readEngineRestarts(world.runtimeDir, TASK_ID)).toBe(0)
+        }
+      }, 240_000)
+
+      test(`a child killed while it waits with an unreadable state or no record of its pull request is replaced ${where}`, async () => {
+        for (const missing of ['state', 'record'] as const) {
+          const world = killWorld(agent, checkout)
+          const supervised = world.supervise()
+          const first = await world.child('watching', 1)
+          if (missing === 'state') world.forge('UNREADABLE')
+          else {
+            world.forge('MERGED')
+            rmSync(join(taskControlDir(world.runtimeDir, TASK_ID), 'engine-published-watch.json'))
+          }
+          process.kill(first, 'SIGKILL')
+          await world.child('watching', 2)
+          world.set('pr-state', 'CLOSED')
+          expect(await supervised).toBe(0)
+          expect(world.of('start')).toHaveLength(2)
+        }
+      }, 240_000)
+
+      test(`a published child stopped by a signal, not killed while it waits, is not replaced ${where}`, async () => {
+        const world = killWorld(agent, checkout)
+        const supervised = world.supervise()
+        process.kill(await world.child('watching'), 'SIGTERM')
+        expect(await supervised).toBe(143)
+        expect(world.of('start')).toHaveLength(1)
+      }, 240_000)
+    }
+})
