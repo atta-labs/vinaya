@@ -13,6 +13,8 @@
  * With `planning.autoApprove` on in the default branch's configuration the first invocation does not stop after the
  * review: it records the configuration's approval, publishes and starts the batch, and the same command continues a
  * run that stopped. The login and the session are judged as for `--approve`, before the first step it takes itself.
+ * Before such a run publishes, a checkout the remote default branch moved past follows it by a fast-forward, when that
+ * can take nothing of the person's with it; the Issue write gate then holds the plan's premises against the new tip.
  *
  * A document is planned once. What a second first invocation does is decided from the build record and the stored
  * draft: it continues the step that stopped, or prints where the plan stands. No Planner starts while a draft exists.
@@ -83,6 +85,8 @@ export type BuildDeps = {
   trancheHasIssues: (tranche: string) => boolean
   /** Starts the tranche's batch in the background, as `vinaya batch run <tranche> --agent <agent> --background` does. */
   startBatch: (tranche: string, agent: Agent) => Promise<BatchHandle>
+  /** Loads the code `startBatch` runs, so a run that moves its checkout never loads part of itself from the new commit. */
+  loadBatch: () => Promise<unknown>
   /** This process's identity, recorded while its Planner runs. */
   processIdentity: () => ProcessIdentity | null
   isAlive: (identity: ProcessIdentity) => boolean
@@ -138,6 +142,7 @@ const LIVE: BuildDeps = {
     ghApiGet<unknown[]>(
       `repos/{owner}/{repo}/issues?state=all&per_page=1&labels=${encodeURIComponent(trancheLabel(tranche))}`
     ).length > 0,
+  loadBatch: () => import('./batch-run.js'),
   startBatch: async (tranche, agent) => {
     let handle: BatchHandle | undefined
     const { runBatch } = await import('./batch-run.js')
@@ -205,11 +210,69 @@ function requireDefaultTip(deps: BuildDeps, document: string): { sha: string } {
       `This checkout is at ${head}, and the remote default branch \`${remote.branch}\` is at ${remote.sha}: the plan is read from the code here, so bring the checkout to that commit, then run the command again.`
     )
   }
-  const own = isAbsolute(document) ? [] : [`:(top,exclude,literal)${document}`]
-  if (git(deps.cwd, ['status', '--porcelain', '--untracked-files=no', '--', ':/', ...own]) !== '') {
+  if (hasTrackedChanges(deps, document)) {
     refuse('The checkout carries uncommitted changes to tracked files: commit or remove them first.')
   }
   return remote
+}
+
+/** Whether a tracked file other than the document carries an uncommitted change. */
+function hasTrackedChanges(deps: BuildDeps, document: string): boolean {
+  const own = isAbsolute(document) ? [] : [`:(top,exclude,literal)${document}`]
+  return git(deps.cwd, ['status', '--porcelain', '--untracked-files=no', '--', ':/', ...own]) !== ''
+}
+
+/** What git itself said when it refused a command. */
+function gitWords(error: unknown): string {
+  const said = String((error as { stderr?: unknown }).stderr ?? '').trim()
+  return said || (error instanceof Error ? error.message : String(error))
+}
+
+/**
+ * `requireDefaultTip` for a run that goes on by itself: a checkout the remote default branch moved past is brought to
+ * the fetched tip by a fast-forward. Every condition is judged first, and when one fails nothing is moved.
+ */
+async function followDefaultTip(deps: BuildDeps, document: string): Promise<void> {
+  const remote = deps.remoteDefault(deps.cwd)
+  const head = git(deps.cwd, ['rev-parse', 'HEAD'])
+  if (remote === null || head === remote.sha) {
+    requireDefaultTip(deps, document)
+    return
+  }
+  const stay = (why: string): never =>
+    refuse(
+      `This checkout is at ${head}, the remote default branch \`${remote.branch}\` is at ${remote.sha}, and the checkout was not moved: ${why}`
+    )
+  const branch = tryGit(deps.cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'])
+  if (branch === null) stay(`it is on no branch (a detached HEAD), not on \`${remote.branch}\`.`)
+  if (branch !== remote.branch) stay(`it is on the branch \`${branch}\`, not on \`${remote.branch}\`.`)
+  if (hasTrackedChanges(deps, document)) {
+    stay('it carries uncommitted changes to tracked files: commit or remove them first.')
+  }
+  let tip = ''
+  try {
+    git(deps.cwd, ['fetch', 'origin', `refs/heads/${remote.branch}`])
+    tip = git(deps.cwd, ['rev-parse', 'FETCH_HEAD'])
+  } catch (error) {
+    stay(`the branch could not be fetched: ${gitWords(error)}`)
+  }
+  if (tryGit(deps.cwd, ['merge-base', '--is-ancestor', head, tip]) === null) {
+    stay(`it holds a commit that \`${remote.branch}\` does not, so the new tip is not a continuation of it.`)
+  }
+  const touching = isAbsolute(document)
+    ? ''
+    : git(deps.cwd, ['rev-list', '--full-history', `${head}..${tip}`, '--', `:(top,literal)${document}`])
+  if (touching !== '') stay(`the new commits touch the document ${document}.`)
+  await deps.loadBatch()
+  try {
+    // A person's own git settings may stash around a merge or overwrite an ignored file: neither is wanted here.
+    git(deps.cwd, ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', tip])
+  } catch (error) {
+    stay(`git refused the fast-forward:\n${gitWords(error)}`)
+  }
+  deps.out(
+    `The default branch \`${remote.branch}\` moved while the plan was reviewed: this checkout moved from ${head} to ${tip}.`
+  )
 }
 
 // --- the build record ---------------------------------------------------------
@@ -565,7 +628,7 @@ async function goOn(deps: BuildDeps, record: BuildRecord, reviewed: Reviewed): P
     : `The configuration approved the plan \`${tranche}\` (planning.autoApprove), on plan review round ${round}.`
   const again = againCommand(record)
   try {
-    await publishPlan(deps, record, fingerprint, { again, approve: false })
+    await publishPlan(deps, record, fingerprint, { again, approve: false, follow: true })
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error)
     return refuse(`${approval}\n${why}\nWhen that is fixed, run \`${again}\` again: no Issue is written twice.`)
@@ -578,10 +641,12 @@ async function publishPlan(
   deps: BuildDeps,
   record: BuildRecord,
   fingerprint: string,
-  { again, approve }: { again: string; approve: boolean }
+  { again, approve, follow }: { again: string; approve: boolean; follow: boolean }
 ): Promise<void> {
   const { tranche } = record
-  requireDefaultTip(deps, record.document)
+  // Before the tool server below: it is its own process, and its write gate reads the files the checkout then holds.
+  if (follow) await followDefaultTip(deps, record.document)
+  else requireDefaultTip(deps, record.document)
   await withSeat(deps, record.agent, async (seat) => {
     const stored = await readDraft(seat, tranche)
     if (stored === null || stored.fingerprint !== fingerprint) {
@@ -628,7 +693,7 @@ async function approveBuild(deps: BuildDeps, fingerprint: string): Promise<Build
   }
   refuseUnlessPrincipal(deps, 'a plan')
   const again = `vinaya build --approve ${fingerprint}`
-  if (record.issues === undefined) await publishPlan(deps, record, fingerprint, { again, approve: true })
+  if (record.issues === undefined) await publishPlan(deps, record, fingerprint, { again, approve: true, follow: false })
   return startPublished(deps, record, again)
 }
 
