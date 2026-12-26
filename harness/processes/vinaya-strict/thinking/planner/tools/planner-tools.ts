@@ -817,6 +817,25 @@ export const PLANNER_TOOL_OUTPUT_JSON_SCHEMAS: Record<PlannerToolName, Record<st
         },
         description:
           'Published tasks that got no review record because their Issue differs from the preview; also in `warnings`.'
+      },
+      renewedRecords: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            task: issueSchema,
+            issue: { ...issueSchema, description: "The task's Issue number." },
+            changedRelated: {
+              type: 'array',
+              items: issueSchema,
+              description: 'The Issue numbers of the related tasks whose text changed.'
+            }
+          },
+          required: ['task', 'issue', 'changedRelated'],
+          additionalProperties: false
+        },
+        description:
+          "Published tasks whose review record only a related task's text had made stale, and that got a new one without a review; absent when there is none."
       }
     },
     required: ['tasks', 'warnings', 'withoutReviewRecord'],
@@ -844,7 +863,7 @@ const DESCRIPTIONS: Record<PlannerToolName, string> = {
   plan_review_status: `Read the stored review state of a tranche's draft: the rounds spent and allowed (the number of all rounds at which review stops for lack of progress if none of the next ones makes progress), whether the current fingerprint is approved (an earlier approval of a different fingerprint is stale and does not apply), each finding open, resolved or a note, the tasks whose approval still holds, what the next round judges, and the drift of each published task: whether its live Issue title or body still equals the draft's preview (matching, drifted, or unread when the Issue could not be read), and whether each published task's review record on its live Issue is current, stale or missing. Writes nothing. ${REFUSAL_NOTE}`,
   plan_review_decide: `Record the Principal's decision once review stopped for lack of progress for the draft's current fingerprint: allow one more round, or stop the plan. Records that a decision was given and for which fingerprint, never who gave it. Refused when review has not stopped for lack of progress or the fingerprint is not the stored draft's. ${REFUSAL_NOTE}`,
   plan_approve: `Record the Principal's approval of the reviewed plan: call it only after the Principal approved the draft's current fingerprint, which the latest review round also approved. Records that an approval was given and for which fingerprint, never who gave it. Refused when no draft is stored, when the fingerprint is not the stored draft's or when the latest round did not approve it. ${REFUSAL_NOTE}`,
-  plan_publish: `Publish the approved tasks of a tranche's stored draft as Issues, in task order: each one's exact preview title, body and labels, through the same Issue write gate \`task_issue_create\` runs, with the draft's tasks given to the brief render so a bare task number in an edge resolves. Refused, writing nothing, when no draft is stored, when the draft's current fingerprint is not approved by the review and by the Principal or when a named task is not approved. A task that already has an Issue number is reported and not written again. Each approved published task, new or earlier, that has no current review record gets one, posted as a comment that edits nothing on its Issue. The Issue write gate first judges every task about to be written: when it refuses any, no Issue is written, and the findings name each refused task and say that nothing was written. Each new Issue's number is recorded on its task in the stored draft, which leaves the approval in force; a later failure or refusal stops at its task and keeps the numbers already recorded. Returns each task's number, Issue number and link, the warnings, and in \`withoutReviewRecord\` each task that got no review record because its Issue differs from the preview. ${REFUSAL_NOTE}`
+  plan_publish: `Publish the approved tasks of a tranche's stored draft as Issues, in task order: each one's exact preview title, body and labels, through the same Issue write gate \`task_issue_create\` runs, with the draft's tasks given to the brief render so a bare task number in an edge resolves. Refused, writing nothing, when no draft is stored, when the draft's current fingerprint is not approved by the review and by the Principal or when a named task is not approved. A task that already has an Issue number is reported and not written again. Each approved published task, new or earlier, that has no current review record gets one, posted as a comment that edits nothing on its Issue. The Issue write gate first judges every task about to be written: when it refuses any, no Issue is written, and the findings name each refused task and say that nothing was written. Each new Issue's number is recorded on its task in the stored draft, which leaves the approval in force; a later failure or refusal stops at its task and keeps the numbers already recorded. A record that only a related task's text made stale is renewed this way, with no review round and no new approval, while the plan stays approved and the task's own Issue equals the preview. Returns each task's number, Issue number and link, the warnings, in \`withoutReviewRecord\` each task that got no review record because its Issue differs from the preview, and, only when a record was renewed, in \`renewedRecords\` each renewed task, its Issue and the related Issues whose text changed. ${REFUSAL_NOTE}`
 }
 
 /** The Planner seat's catalog entries, in the order the seat lists them. */
@@ -1166,7 +1185,17 @@ export function plannerToolHandlers(
                   'Fix the refused task in the draft, then publish again: a task with an Issue number is not written twice.'
                 )
               ]
-        return refused([...outcome.findings.map(fromCheckError), ...kept])
+        const renewed =
+          outcome.renewedRecords === undefined
+            ? []
+            : [
+                finding(
+                  'plan-publish',
+                  `review records renewed before the refusal: ${outcome.renewedRecords.map((r) => `task ${r.task} on Issue #${r.issue}, after a change to ${r.changedRelated.map((n) => `#${n}`).join(', ')}`).join('; ')}`,
+                  'Look at how each changed related task bears on the renewed one; a later call does not name it again.'
+                )
+              ]
+        return refused([...outcome.findings.map(fromCheckError), ...kept, ...renewed])
       }
       return succeeded({
         tasks: outcome.tasks,
@@ -1175,7 +1204,8 @@ export function plannerToolHandlers(
           task,
           issue,
           ...fromCheckError(finding)
-        }))
+        })),
+        ...(outcome.renewedRecords === undefined ? {} : { renewedRecords: outcome.renewedRecords })
       })
     })
   }
