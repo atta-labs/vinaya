@@ -680,6 +680,10 @@ describe('what the page says about its connection', () => {
       const open = stateOf([repo('widgets', [task(1)])])
       await act(async () => root.render(createElement(LiveList, { state: open, now: NOW, onRetry: () => {} })))
       expect(button?.isConnected).toBe(false)
+      // the focus the button had stays on the board, not at the top of the page
+      const kept = dom.window.document.activeElement
+      expect(kept).toBe(container.querySelector('[data-board-part="board"]'))
+      expect(kept?.getAttribute('aria-label')).toBe('Board')
       await act(async () => root.unmount())
     } finally {
       Object.assign(globalThis, saved)

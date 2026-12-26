@@ -35,7 +35,7 @@ export interface VinayaFooterProps {
 
 /**
  * The one Vinaya footer: the CMS logo lockup with "Development Intelligence", and the top bar's menus in its order
- * (the harness, the Brain, the docs) then npm. Every Vinaya web app renders this, so they show the same footer.
+ * (the harness, the Brain, the factory, the docs), then the design system and npm. Every Vinaya web app renders this, so they show the same footer.
  */
 export function VinayaFooter({
   logoUrl,
@@ -69,7 +69,9 @@ export function VinayaFooter({
       links={[
         { label: 'Vinaya Harness', href: `${siteUrl}/harness`, external },
         { label: 'Vinaya Brain', href: brainHref },
+        { label: 'Vinaya Factory', href: `${siteUrl}/factory`, external },
         { label: 'Docs', href: `${siteUrl}/docs/start`, external },
+        { label: 'Design system', href: `${siteUrl}/design-system`, external },
         { label: 'npm', href: 'https://www.npmjs.com/package/@attalabs/vinaya', external: true }
       ]}
     />

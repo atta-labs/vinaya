@@ -1,7 +1,6 @@
 import { Hexagon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
-import { DESIGN_SYSTEM_HREF } from '../../design-system/_data/nav'
 import { DOCS_NAV, DOCS_PAGES } from '../docs/_lib/portal-docs'
 
 import { NamedIcon } from './icons'
@@ -304,14 +303,9 @@ const DOCS_SECTIONS: TopBarGroupSection[] = [
   }
 ]
 
-/** The top bar lists the docs alone; the footer adds the design system, a reference page outside the docs. */
 const DOCS: SiteMenu = {
   name: 'Docs',
-  sections: DOCS_SECTIONS,
-  footer: DOCS_SECTIONS.map((section) => ({
-    ...section,
-    items: [...section.items, row('Design system', DESIGN_SYSTEM_HREF, 'What every Vinaya screen is made of', 'Parts')]
-  }))
+  sections: DOCS_SECTIONS
 }
 
 /** The factory's page, by its sections. The top bar has it as a plain link, so only the footer lists these. */

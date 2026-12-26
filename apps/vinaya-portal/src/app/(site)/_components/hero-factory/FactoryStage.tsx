@@ -22,9 +22,12 @@ const loadScene = (plate: Tile): Promise<MountStage> =>
 
 /* The room it takes, from the width of what it stands in: a unit of the scene is as large as on every other hero of tiles
    (TilesStage.tsx `ROOM`), so its two products are as large as their tiles. Under 640px, `NARROW` in deploy.js, they go down
-   and not sideways, and it takes the height that needs. The canvas is a little taller, both ways (`OVER` in deploy.js). */
+   and not sideways, and it takes the height that needs. In a row it is 54 units taller than the tiles' stage: those hang into
+   the free room under it and take none in the page's flow, so the shell (TilesShell.tsx) shares out the same room as on the
+   other heroes and the words over the stage stand at the same height. The canvas is a little taller, both ways (`OVER` in
+   deploy.js). */
 const ROOM =
-  'relative mx-auto h-[calc(298*min(1px,0.113cqw,0.2046px+0.0789cqw))] w-full max-w-[63rem] @max-[640px]:h-[min(352px,100cqw)]'
+  'relative mx-auto h-[calc(298*min(1px,0.113cqw,0.2046px+0.0789cqw))] w-full max-w-[63rem] -mb-[calc(54*min(1px,0.113cqw,0.2046px+0.0789cqw))] @max-[640px]:mb-0 @max-[640px]:h-[min(352px,100cqw)]'
 const CANVAS = 'absolute inset-x-0 -top-[8%] h-[116%]'
 
 /* The stills are the scene's own pictures, as tall as its canvas (scripts/hero-tiles-stills.ts): the first of its opening,
