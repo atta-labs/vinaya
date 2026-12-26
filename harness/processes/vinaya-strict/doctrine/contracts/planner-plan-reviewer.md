@@ -64,10 +64,10 @@ The answer is one structured value, delivered as the seat's final output; the se
 | **Answers** | One answer to each per-task question for every task the round judges, one answer to the plan-wide question, none repeated, none for a task outside the round, each carrying evidence. |
 | **Evidence, a location** | The path is inside the repository, the revision is the captured revision, the file exists at it, and the line range is inside the file. |
 | **Evidence, a scope passage** | A quotation long enough to prove something, found in the draft's agreed scope. |
-| **Findings** | Each names its question, its task (none for the plan-wide question), its evidence, and what would resolve it, and is either blocking or a note. A finding outside the questions is rejected. |
+| **Findings** | Each names its question, its task (none for the plan-wide question), its evidence, and what would resolve it, is either blocking or a note, and says whether it needs a person: `needsPerson`, true when resolving it takes a product decision the agreed scope does not make. A finding outside the questions is rejected. |
 | **Confirmations** | Exactly one for each finding the round asked about, each resolved or still open, each with evidence. |
 
-The verdict is never a field. The harness derives it from the validated findings: an answer with an open blocking finding is not approved, and an approval holds for the fingerprint it was derived for and for a later draft whose judged parts are the same, `Conflicts-with` edges aside. A round stored before rounds recorded those parts holds only for its exact fingerprint, and one stored before conflict edges were left out does not survive an edge change.
+The verdict is never a field. The harness derives it from the validated findings: an answer with an open blocking finding is not approved, and an approval holds for the fingerprint it was derived for and for a later draft whose judged parts are the same, `Conflicts-with` edges aside. A verdict that did not approve holds for its exact fingerprint only. A round stored before rounds recorded those parts holds only for its exact fingerprint, and one stored before conflict edges were left out does not survive an edge change.
 
 ---
 
@@ -75,9 +75,9 @@ The verdict is never a field. The harness derives it from the validated findings
 
 - Hand over a draft that the whole-plan check passed, at its current fingerprint.
 - Write the agreed scope into the draft before the first round, exactly as agreed with the Principal in the chat.
-- Never edit what the reviewer receives mid-round: a draft changed while a round runs gets no stored result. After a round, a changed draft is a new fingerprint, and it needs a new round when a part the review judges, other than `Conflicts-with` edges, changed.
+- Never edit what the reviewer receives mid-round: a draft changed while a round runs gets no stored result. After a round, a changed draft is a new fingerprint, and it needs a new round when a part the review judges, other than `Conflicts-with` edges, changed. After a round with blocking findings, any changed draft may be reviewed again.
 - Fix a finding by changing the draft, never by arguing with the reviewer or restating the plan to it.
-- Take a finding that turns on a product decision to the Principal.
+- Take a finding that turns on a product decision, which the reviewer marks as needing a person, to the Principal.
 
 ## Consumer obligations (the Plan reviewer)
 

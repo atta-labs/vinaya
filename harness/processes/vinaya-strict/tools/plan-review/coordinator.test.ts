@@ -103,7 +103,8 @@ const blocking = (task: number, question: 1 | 2 | 3 | 4 | 5 = 1): PlanReview['fi
   task,
   kind: 'blocking',
   evidence: [code()],
-  resolution: `Fix task ${task}.`
+  resolution: `Fix task ${task}.`,
+  needsPerson: false
 })
 
 /** What the fixture seat answers, the answer built for whatever the draft and the plan's scope say. */
@@ -896,6 +897,7 @@ describe('review stops when it makes no progress', () => {
       task: 3,
       state: 'open',
       resolution: 'Fix task 3.',
+      needsPerson: false,
       evidence: [],
       resolvedInRound: null
     }
@@ -1129,6 +1131,42 @@ describe('an edit after an approving round', () => {
     // The same legacy round still approves its exact fingerprint.
     writePlanDraft(runtimeDir, fullDraft())
     expect(statusOf(h).approved).toBe(true)
+  })
+})
+
+describe('after a blocked round', () => {
+  const body = (parts: string): string => `## Rationale\n\n**Parts** — ${parts}`
+  const partsDraft = (parts: string): PlanDraft => {
+    const d = makeDraft()
+    d.tasks[0] = { ...d.tasks[0]!, body: body(parts) }
+    return d
+  }
+
+  test('an edit outside the judged parts makes the verdict stale and lets the next round start', async () => {
+    writePlanDraft(runtimeDir, partsDraft('Part 1: write it.'))
+    const h = harness()
+    h.answer({ findings: [blocking(3)] })
+    await h.start()
+    expect(statusOf(h).stale).toBe(false)
+    writePlanDraft(runtimeDir, partsDraft('Part 1: write it again.'))
+    expect(statusOf(h).stale).toBe(true)
+    expect(statusOf(h).approved).toBe(false)
+    expect(statusOf(h).roundsSpent).toBe(1)
+  })
+
+  test('the marker is stored and reported, and a stored round without it still reads', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    h.answer({ findings: [{ ...blocking(3), needsPerson: true }, blocking(1)] })
+    await h.start()
+    expect(statusOf(h).openFindings.map((f) => f.needsPerson)).toEqual([true, undefined])
+    const file = reviewStatePath(runtimeDir, 'demo-v1')
+    const stored = JSON.parse(readFileSync(file, 'utf8'))
+    for (const r of stored.rounds) for (const f of r.review.findings) delete f.needsPerson
+    for (const f of stored.findings) delete f.needsPerson
+    writeFileSync(file, JSON.stringify(stored))
+    expect(statusOf(h).roundsSpent).toBe(1)
+    expect(statusOf(h).openFindings).toHaveLength(2)
   })
 })
 

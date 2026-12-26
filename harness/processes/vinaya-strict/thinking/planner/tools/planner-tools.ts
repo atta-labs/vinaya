@@ -255,6 +255,7 @@ const STORED_FINDING_JSON_SCHEMA = {
     task: { type: ['integer', 'null'] },
     state: { enum: ['open', 'resolved', 'note'] },
     resolution: { type: 'string', description: 'What would resolve it.' },
+    needsPerson: { type: 'boolean', description: 'Present and true when only a person can resolve it.' },
     evidence: { type: 'array', items: { type: 'object' } },
     resolvedInRound: { type: ['integer', 'null'] }
   },

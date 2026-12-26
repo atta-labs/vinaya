@@ -150,10 +150,13 @@ export async function callPlanner(
 ): Promise<Record<string, unknown>> {
   const answer = await seat.call(tool, args)
   if (answer.ok) return answer.result
+  return refuse(refusalText(what, answer))
+}
+
+/** `what` and the tool's own refusal, every finding of it. */
+export function refusalText(what: string, answer: Extract<PlannerCall, { ok: false }>): string {
   const findings = answer.findings ?? []
-  return refuse(
-    findings.length > 1 ? `${what}:\n${findings.map((f) => `- ${f}`).join('\n')}` : `${what}: ${answer.message}`
-  )
+  return findings.length > 1 ? `${what}:\n${findings.map((f) => `- ${f}`).join('\n')}` : `${what}: ${answer.message}`
 }
 
 /** The Planner's tool server as a dispatched Planner gets it: without the approval and publish tools. */

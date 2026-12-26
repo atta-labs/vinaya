@@ -5,6 +5,7 @@ import { parse } from 'yaml'
 import { type PlanDraft, draftFingerprint } from '../plan-draft/draft'
 import {
   PLAN_REVIEW_QUESTION_VERSION,
+  StoredPlanReviewSchema,
   type PlanReview,
   type PlanReviewAnswer,
   type PlanReviewBinding,
@@ -182,19 +183,33 @@ describe('an answer that is not a review', () => {
   })
 
   test('a finding outside the six questions is malformed', () => {
-    const finding = { question: 7, task: 1, kind: 'blocking', evidence: [code()], resolution: 'fix it' }
+    const finding = {
+      question: 7,
+      task: 1,
+      kind: 'blocking',
+      evidence: [code()],
+      resolution: 'fix it',
+      needsPerson: false
+    }
     expect(refusal(wrap(review({ findings: [finding as never] }))).reason).toBe('malformed')
   })
 
   test('a finding on a task the draft lacks, or on question 6 naming a task, is rejected', () => {
-    const base = { kind: 'note' as const, evidence: [code()], resolution: 'fix it' }
+    const base = { kind: 'note' as const, evidence: [code()], resolution: 'fix it', needsPerson: false }
     expect(refusal(wrap(review({ findings: [{ ...base, question: 1, task: 9 }] }))).reason).toBe('rejected')
     expect(refusal(wrap(review({ findings: [{ ...base, question: 6, task: 1 }] }))).reason).toBe('rejected')
     expect(refusal(wrap(review({ findings: [{ ...base, question: 1, task: null }] }))).reason).toBe('rejected')
   })
 
   test('a finding with no evidence is rejected', () => {
-    const finding: PlanReviewFinding = { question: 2, task: 1, kind: 'note', evidence: [], resolution: 'fix it' }
+    const finding: PlanReviewFinding = {
+      question: 2,
+      task: 1,
+      kind: 'note',
+      evidence: [],
+      resolution: 'fix it',
+      needsPerson: false
+    }
     expect(refusal(wrap(review({ findings: [finding] }))).reason).toBe('rejected')
   })
 
@@ -217,7 +232,8 @@ describe('the verdict', () => {
     task: 1,
     kind,
     evidence: [code()],
-    resolution: 'cite a producer task'
+    resolution: 'cite a producer task',
+    needsPerson: false
   })
 
   test('a blocking finding means not approved, and names it', () => {
@@ -229,6 +245,25 @@ describe('the verdict', () => {
   test('notes alone still approve', () => {
     const verdict = derivePlanVerdict(validatePlanReview(wrap(review({ findings: [finding('note')] })), binding))
     expect(verdict).toEqual({ verdict: 'approved', blocking: [] })
+  })
+})
+
+describe('the marker of a finding that needs a person', () => {
+  const finding: Omit<PlanReviewFinding, 'needsPerson'> = {
+    question: 5,
+    task: 1,
+    kind: 'blocking',
+    evidence: [code()],
+    resolution: 'decide who may export'
+  }
+
+  test('an answer sets it on every finding', () => {
+    expect(validatePlanReview(wrap(review({ findings: [{ ...finding, needsPerson: true }] })), binding).ok).toBe(true)
+    expect(refusal(wrap(review({ findings: [finding as never] }))).reason).toBe('malformed')
+  })
+
+  test('a stored round without it still reads', () => {
+    expect(StoredPlanReviewSchema.safeParse(review({ findings: [finding as never] })).success).toBe(true)
   })
 })
 
