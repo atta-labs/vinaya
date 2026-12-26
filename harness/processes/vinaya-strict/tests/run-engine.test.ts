@@ -17,6 +17,7 @@ import {
   createStageNarrator,
   prBodyRefusalCode,
   readResumeRulingKind,
+  readTrustedAgentLocalPorts,
   recordDeveloperOutcome,
   refusalReceiptOf,
   stageOfPause,
@@ -148,6 +149,7 @@ import {
   writePauseState
 } from '../loops/dev-review/driver/pause-resume'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
+import { loadTrustAnchorConfigOrThrow } from '../integration/config/compose'
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import {
   currentRunGeneration,
@@ -1843,6 +1845,53 @@ describe("the reviewers' prompts", () => {
     expect(spawned.find((e) => e.role === 'security-reviewer')?.prompt).toBe('STUB PROMPT FOR security')
     expect(spawned.find((e) => e.role === 'developer')?.prompt).not.toContain('STUB PROMPT')
     expect(asked.sort()).toEqual(['reviewer', 'security'])
+  })
+})
+
+describe('local ports', () => {
+  const generated = (options: EngineRunOptions, role: string, file: string) =>
+    readFileSync(join(options.runtimeDir, 'engine-runs', '7', 'generated', role, file), 'utf8')
+  const trusted = (config: object) => () =>
+    loadTrustAnchorConfigOrThrow(() => Buffer.from(JSON.stringify(config)).toString('base64'))
+
+  for (const [agent, file, key] of [
+    ['claude', 'role-settings.json', '"allowLocalBinding": true'],
+    ['codex', 'config.toml', 'allow_local_binding = true']
+  ] as const) {
+    test(`local ports on ${agent}: the Developer launches with the key, the reviewers without it, and one line says so`, async () => {
+      const { options } = stubRun()
+      await runEngine({ ...options, args: { ...options.args, agent }, allowLocalPorts: true })
+      expect(generated(options, 'developer', file)).toContain(key)
+      for (const role of ['code-reviewer', 'security-reviewer'])
+        expect(generated(options, role, file)).not.toContain(key)
+      const log = readFileSync(loopLogPathFor(null, 7, options.runtimeDir), 'utf8')
+      expect(log.split('agentLocalPorts is on').length - 1).toBe(1)
+    })
+  }
+
+  test('local ports: a run given no option writes no key and no line', async () => {
+    const { options } = stubRun()
+    await runEngine(options)
+    expect(generated(options, 'developer', 'role-settings.json')).not.toContain('allowLocalBinding')
+    expect(readFileSync(loopLogPathFor(null, 7, options.runtimeDir), 'utf8')).not.toContain('agentLocalPorts')
+  })
+
+  test("local ports: only the default branch's configuration turns them on, and an unreadable one leaves them off", () => {
+    expect(readTrustedAgentLocalPorts(trusted({ agentLocalPorts: true }))).toBe(true)
+    expect(
+      readTrustedAgentLocalPorts(() => {
+        throw new Error('the code host cannot be reached')
+      })
+    ).toBe(false)
+    const checkout = fixtureDir('engine-local-ports-checkout-')
+    writeFileSync(join(checkout, 'vinaya.config.json'), '{"agentLocalPorts":true}\n')
+    const prior = process.cwd()
+    process.chdir(checkout)
+    try {
+      expect(readTrustedAgentLocalPorts(trusted({}))).toBe(false)
+    } finally {
+      process.chdir(prior)
+    }
   })
 })
 

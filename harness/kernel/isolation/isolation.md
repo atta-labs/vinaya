@@ -332,6 +332,26 @@ A launched agent gets what its role grants and what the launch gives it, not the
 <!-- VINAYA:CLAIM: harness/kernel/isolation/policy.ts contains:TURBO_CACHE_DIR: `${scratch}/turbo-cache`, -->
 The default places are outside what a role may write. npm uses `~/.npm`. Turbo, in a linked worktree, uses the `.turbo` folder of the main checkout, and fails when it cannot create it, which stops a commit hook that runs it. No role gets either folder as a writable one: a role could then change what a later run outside the sandbox reads from the cache. A role that gets the two cache folders also gets `TURBO_TELEMETRY_DISABLED=1`, because the sandbox blocks the host Turbo sends usage data to. The cost is that a role reads nothing another run left in the main checkout's cache, so the first Turbo run of a task starts cold.
 
+## 4h. The local-ports opt-in — a repository lets its agents use this machine's ports
+
+On macOS both vendors' sandboxes refuse every local port: a command can neither listen on one nor connect to a server on the same machine, so a test that starts a server or talks to a local database cannot run. A repository opts out of that refusal with `"agentLocalPorts": true` in `vinaya.config.json`. Absent or `false`, every generated launch file is what it is without the key.
+
+**Who gets it.** A role with a shell of its own, which is a role whose contract allows `run_commands`, on Claude Code and on Codex, on a first launch and a resumed one, in a task run and in an evaluation trial. A role whose contract denies `run_commands` never gets it, so a reviewer, which holds Codex's shell only to read files, keeps the refusal. <!-- VINAYA:CLAIM: harness/kernel/adapters/agents/claude-code/settings.ts contains:const localPorts = hasShell && paths.allowLocalPorts === true --> <!-- VINAYA:CLAIM: harness/kernel/adapters/agents/codex/config.ts contains:const localPorts = grants.tools.claude.Bash === 'allow' && paths.allowLocalPorts === true -->
+
+**What it writes.** One key for each agent and nothing else: `allowLocalBinding: true` in the `network` block of Claude Code's generated settings, and `allow_local_binding = true` under `[features.network_proxy]` in Codex's generated `config.toml`. The role's host list is unchanged, so a host outside it stays refused, and so does a connection that goes past the proxy to another machine.
+
+**Who decides.** The runner reads the key once at each start of its process, from the default branch's configuration only, so a pull request cannot turn it on for itself; a configuration that cannot be read leaves it off. A run with it on says so in one driver-log line. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/bin/run-engine.ts contains:return resolveAgentLocalPorts(load()) -->
+
+**What it opens on macOS.** It opens every port of the machine, not only the test's own.
+A local proxy, a debugger, a database or a development server that has internet can then be used by the agent, and through it the agent may reach what its own list refuses. A server that listens on all addresses may be called from other machines. Turn the option on only for a machine where nothing of that kind runs, or where the owner accepts it.
+
+**Linux.** Claude Code's documentation says that the key has no effect there, because each sandboxed command has its own localhost. Its way to a server outside the sandbox is a command that runs with no sandbox at all, which Vinaya does not offer. For Codex, its documentation says that the key allows wider local and private network access and names no difference between systems.
+Codex with this key was not tried on Linux.
+
+**Launches it does not reach.** The older role dispatch builds its own sandbox block, does not read the option and keeps the refusal. So do single-role evaluations, plan reviews and the Council.
+
+The sandbox conformance suite (§9) proves the refusal with the option off and the reach with it on, on macOS with no model, for Claude Code, for Codex and for a trial. It does not test a local network address, which differs from one machine to the next.
+
 ## 5. The run-directory guard — owner-only, symlink-refusing, with one exemption above the runtime root
 
 Every run-file directory under `runtimeDir` (`harness/kernel/run-paths.ts`'s `ensureRunDir`, itself a thin wrapper over the checkpoint connector's `mkdirNoSymlinks`, exported so the control store's own writers share the identical check rather than a second copy) is created and re-asserted owner-only (mode `0700`) on every write, walking one path segment at a time from the filesystem root down to the target directory. This is a co-tenancy defense, not a hardening nicety: `runtimeDir` is a shared, configurable tree, and any account able to write into it before this process's own run can pre-plant a symlink or a wrong-owner directory at a missing ancestor — `mkdirSync(dir, { recursive: true })` treats an existing symlink-to-directory as already present and silently follows it, so every writer reaching this store's own file operations next would operate inside whatever real directory that symlink resolves to.

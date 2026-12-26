@@ -343,6 +343,7 @@ import {
 import {
   loadConfig,
   loadTrustAnchorConfigOrThrow,
+  resolveAgentLocalPorts,
   resolveScopeBoundary,
   type VinayaConfig
 } from '../integration/config/compose'
@@ -1895,6 +1896,8 @@ export interface EngineRunOptions {
   completeDeveloperTurn?: (resumeId: string | null) => void
   /** The Linux host opt-in: the generated Claude settings allow Unix sockets and the variable is forwarded to the agent. */
   allowUnixSockets?: boolean
+  /** The `agentLocalPorts` opt-in as read from the default branch: a role that runs commands may use local ports. */
+  allowLocalPorts?: boolean
   /** The code revision recorded on every checkpoint; defaults to the HEAD of `repoRoot`, the checkout the runner runs from. */
   revision?: string
   /** What the runner does around the run; every member defaults to the live behaviour. */
@@ -2222,6 +2225,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
 
   // The run's first driver-log line names the flow it runs, so a reader never has to infer it.
   narrate(`engine runner: task ${args.task}, flow ${options.process.flowKey}`)
+  if (options.allowLocalPorts === true)
+    narrate("agentLocalPorts is on: a role that runs commands may use this machine's local ports")
   // One runner per task: a held lock ends this start before anything is dispatched.
   const lock = takeDriverLock(options.runtimeDir, args.task, {
     pid: lifecycle.pid ?? process.pid,
@@ -2545,6 +2550,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         model: args.model,
         effort: runEffort,
         allowUnixSockets: options.allowUnixSockets === true,
+        allowLocalPorts: options.allowLocalPorts === true,
         ...(devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec }),
         stageCodexLogin: true,
         timeouts: roleTimeouts(lifecycle.dispatchConfig),
@@ -3547,6 +3553,20 @@ export function readTrustedScopeBoundary(): 'refuse' | 'record' {
     return resolveScopeBoundary(loadTrustAnchorConfigOrThrow())
   } catch {
     return 'refuse'
+  }
+}
+
+/**
+ * The `agentLocalPorts` opt-in from the default branch's configuration — never the checkout's, so a pull request
+ * cannot turn it on for itself. A configuration that cannot be read leaves it off.
+ */
+export function readTrustedAgentLocalPorts(
+  load: typeof loadTrustAnchorConfigOrThrow = loadTrustAnchorConfigOrThrow
+): boolean {
+  try {
+    return resolveAgentLocalPorts(load())
+  } catch {
+    return false
   }
 }
 
@@ -5540,6 +5560,7 @@ async function runLive(
     startHost: startDevToolsHost,
     developerFacts: async () => ({ ...(await baseFacts()), flow: loaded.flowKey }),
     allowUnixSockets: linuxUnixSocketFilterOptIn(),
+    allowLocalPorts: readTrustedAgentLocalPorts(),
     sweepTasks: liveSweepTasks,
     lifecycle: {
       ...(opts.source ? { source: opts.source } : {}),
@@ -5770,6 +5791,7 @@ async function runShadowLive(
       lastPushRefusal: () => shadowContext.state.lastPushRefusal
     }),
     allowUnixSockets: linuxUnixSocketFilterOptIn(),
+    allowLocalPorts: readTrustedAgentLocalPorts(),
     lifecycle: { dispatchConfig: loadConfig()?.dispatch },
     devToolsContext: shadowContext.context,
     beginDeveloperTurn: shadowContext.beginTurn,

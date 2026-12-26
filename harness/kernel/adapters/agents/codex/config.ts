@@ -43,6 +43,9 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
   const writable = writableRoots.map(quote).join(', ')
   const mcpTools = Object.values(grants.tools.mcp).flat()
   const shellEnabled = grants.tools.codex.exec_command === 'allow' || grants.tools.codex.write_stdin === 'allow'
+  // "A shell of its own" is the role contract's `run_commands`, which Claude's Bash decision states for either agent.
+  // `shellEnabled` is not it: a reviewer holds Codex's shell to read files.
+  const localPorts = grants.tools.claude.Bash === 'allow' && paths.allowLocalPorts === true
   const hookTools = {
     Bash: grants.tools.codex.exec_command,
     apply_patch: grants.tools.codex.apply_patch,
@@ -105,6 +108,7 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
     '',
     '[features.network_proxy]',
     'enabled = true',
+    ...(localPorts ? ['allow_local_binding = true'] : []),
     '',
     '[features.network_proxy.domains]',
     ...domainLines,

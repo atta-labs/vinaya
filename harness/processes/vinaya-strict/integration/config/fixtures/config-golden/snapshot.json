@@ -16,6 +16,7 @@
     "batch",
     "factoryMode",
     "scopeBoundary",
+    "agentLocalPorts",
     "reviewPolicy",
     "securityScan",
     "gateCutovers",
