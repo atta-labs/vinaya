@@ -1,0 +1,18 @@
+{
+  "id": "2026-12-25-whole-loop-again-sonnet-5-6",
+  "set": "whole-loop",
+  "counted": true,
+  "startedAt": "2026-12-25T22:24:16+07:00",
+  "model": "Claude Sonnet 5.6",
+  "commit": "0d1c4dd5842ce2eb4fd312a9520066bef3596eb9",
+  "commitNote": "plus two additions, one merged since",
+  "repeats": true,
+  "outputTokens": 127207,
+  "cases": {
+    "pr-1003": {
+      "tries": 1,
+      "passed": 0,
+      "unfinished": 0
+    }
+  }
+}

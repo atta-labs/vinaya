@@ -1,0 +1,138 @@
+{
+  "id": "whole-loop",
+  "name": "The whole loop",
+  "order": 80,
+  "suite": "one-task",
+  "public": true,
+  "casesInRepository": true,
+  "line": "Can the loop take one task from its brief to a reviewed result?",
+  "scoring": "passed",
+  "compare": {
+    "set": "developer",
+    "name": "The whole loop",
+    "other": "One agent alone",
+    "line": "The same tasks, done by the whole loop and by one agent alone. Only tasks that both have run are counted."
+  },
+  "limits": [
+    "These tasks are easy, so they can hardly show a difference between the loop and one agent alone. That needs harder tasks or many more tries.",
+    "A few tries per task show that the whole path works, not how often it succeeds.",
+    "Six checks have to pass. Hidden tests prove the code works, and the change keeps to its task. The review, the decision and the pull request all belong to the same work, and nothing is published twice.",
+    "When our own setup makes a task impossible to finish, the large figure leaves the try out, and the line under it counts the try as not passed.",
+    "The loop and the agent alone did not run in quite the same way. Up to 26 December, the loop’s code was graded on a Mac and the agent’s in a container. We did not check whether that matters for these tasks.",
+    "The runs up to 26 December all used the same version of Vinaya, with two small additions. With the first, an agent starts without the person’s own setup; it has since been merged, after more work on it. The second only changes the test’s own copy: where an agent keeps its build cache.",
+    "Up to 26 December, ten results were changed from failed to passed because of a hidden test we left out. A hidden test is left out only when our own accepted change fails it too, and then for every run of that task. We wrote this rule after seeing the first of these grades. For the tasks of 26 December, we wrote down which tests to leave out before any result.",
+    "One more result was changed because two gradings of the same code differed: the second try of “Refuse to start when a safety control is off”.",
+    "For the extra tries up to 26 December, we fixed the order before the first one started. “Review agents read their inputs from files” went first, because the loop and the agent alone had differed on it. “Copy events into the local database” got none, because the fault in our setup that paused it was not repaired. GitHub’s hourly limit cut off one try, which then ran again.",
+    "Sonnet 5.6 alone had passed the tasks of 26 December before the loop ran them. So those tasks could show only where the loop does worse, not where it does better.",
+    "One early try is not counted, because the program that runs the test was faulty. Five more tasks were planned but could not run, for reasons in the tasks themselves. They are not in this set."
+  ],
+  "groups": {
+    "wholeLoop": "Whole tasks"
+  },
+  "cases": [
+    {
+      "id": "pr-1093",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Count a web page as read only when it has text",
+      "pullRequest": 1093,
+      "note": "This is about the tries up to 26 December. Both reviewers approved the first version, and it ended ready to merge. Second try, passed: both reviewers approved the first version. All 79 hidden tests passed. The link shows our own earlier change for the same task."
+    },
+    {
+      "id": "pr-1094",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "A new problem is not mistaken for an old one",
+      "pullRequest": 1094,
+      "note": "This is about the tries up to 26 December. The code reviewer stopped the first version for one problem. The Developer fixed it, and both reviewers approved the second. Second try, passed: both reviewers approved the first version. All 395 hidden tests passed. The link shows our own earlier change for the same task."
+    },
+    {
+      "id": "pr-1003",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Review agents read their inputs from files",
+      "pullRequest": 1003,
+      "note": "This is about the tries up to 26 December. First try, passed: the reviewers stopped three versions, and both approved the fourth. It was first graded as failed, because one of 974 hidden tests failed. Our own accepted change fails that same test where we grade, so the test could not be judged here. The other 973 passed. Second try, not passed: both reviewers approved the second version, but it fails one hidden test that counts, the same one Sonnet 5.6 alone failed. This miss is open to discussion, because the task’s text does not mention that detail and the Developer changed it on purpose. The code reviewer had seen that the new code broke an existing test. It asked the Developer to rewrite the test, and never asked whether the old behaviour had to stay. This is one case, so it does not show how often that happens. The loop had also paused before it could publish, over an older test that cannot pass where the loop runs it. Third try, passed: the code reviewer stopped two versions, and both reviewers approved the third. Again 973 hidden tests passed, without the one that cannot be judged here. GitHub’s hourly limit had cut off an earlier attempt at this try. Sonnet 5.6 alone failed its first try and passed its second. The link shows our own earlier change for the same task."
+    },
+    {
+      "id": "pr-1088",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Explain why a push was refused",
+      "pullRequest": 1088,
+      "note": "This is about the tries up to 26 December. The code reviewer stopped the first two versions for one problem each, and both reviewers approved the third. The first grade was failed, for one of 462 hidden tests. We already knew that our own accepted change fails that test where we grade, so it does not count. The other 461 passed. Second try, passed: the code reviewer stopped two versions, and both reviewers approved the third. The same 461 tests passed. The link shows our own earlier change for the same task."
+    },
+    {
+      "id": "pr-1249",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Bring the instructions in line with the tools",
+      "pullRequest": 1249,
+      "note": "This is about the tries up to 26 December. The code reviewer stopped the first version for one problem, and both reviewers approved the second. Second try, passed: the code reviewer stopped the first version, and both reviewers approved the second. All 78 hidden tests passed. The link shows our own earlier change for the same task."
+    },
+    {
+      "id": "pr-1100",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Refuse to start when a safety control is off",
+      "pullRequest": 1100,
+      "note": "This is about the tries up to 26 December. The code reviewer stopped the first version for one problem, and both reviewers approved the second. Second try, passed: the code reviewer stopped the first version, and both reviewers approved the second. Its first grade was failed: 3 of 1,209 hidden tests failed while the Mac was very busy. We graded the same code three more times, and all tests passed each time. We wrote the rule for such a case after the first two gradings and before the last two. The busy Mac is the likely cause, but that is not proven. The link shows our own earlier change for the same task."
+    },
+    {
+      "id": "pr-990",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Copy events into the local database",
+      "pullRequest": 990,
+      "note": "This is about the tries up to 26 December. No fair result, because of a fault in our test. The code reviewer stopped the first version, and both reviewers approved the second. Then one of the project’s own tests failed, and the loop stopped to ask a person. Our setup had removed a setting that this test needs, so it fails before any agent starts. The program that runs our test recorded this as failed. The approved change passes all 110 hidden tests, but that is not a pass, because the loop did not finish."
+    },
+    {
+      "id": "pr-987",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Keep the local copy in a real database",
+      "pullRequest": 987,
+      "note": "This is about the tries up to 26 December. Both reviewers stopped the first version, and the code reviewer also stopped the second. Both approved the third. The program that runs our test first recorded this as failed, because of one hidden test that our own accepted change fails here too. We had written that test down as left out before any result. The other 20 passed. An earlier run was cut off when our sign-in to Claude expired, before any reviewer had judged it. Second try, passed: the code reviewer stopped two versions and the security reviewer one, and both approved the third. The same 20 tests passed."
+    },
+    {
+      "id": "pr-1074",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Do not blame an agent for what a tool wrote",
+      "pullRequest": 1074,
+      "note": "This is about the tries up to 26 December. Both reviewers approved the first version. Then an older test stopped the publishing step. The Developer changed that test, and both reviewers approved again. The program that runs our test first recorded this as failed, because of one hidden test that our own accepted change fails here too. We had written that test down as left out before any result. The other 799 passed. Second try, passed: both reviewers approved the first version, an older test again stopped the publishing step once, and both approved again. The same 799 tests passed."
+    },
+    {
+      "id": "pr-1079",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Show the agent the end of a failed check’s log",
+      "pullRequest": 1079,
+      "note": "This is about the tries up to 26 December. The code reviewer stopped the first version for one problem. Both reviewers approved the second. The program that runs our test first recorded this as failed, because of one hidden test that our own accepted change fails here too. We had written that test down as left out before any result. The other 710 passed. Second try, passed: both reviewers approved the first version, and approved again after one more round. The same 710 tests passed."
+    },
+    {
+      "id": "pr-1151",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Turn Claude’s tool calls into plain words",
+      "pullRequest": 1151,
+      "note": "This is about the tries up to 26 December. Both reviewers stopped the first version and the second. Both approved the third. All 30 hidden tests passed. Second try, passed: both reviewers approved the first version. The same 30 tests passed."
+    },
+    {
+      "id": "pr-1166",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Turn Codex’s actions into plain words",
+      "pullRequest": 1166,
+      "note": "This is about the tries up to 26 December. Both reviewers approved the first version. All 45 hidden tests passed. Second try, passed: both reviewers approved the first version. The same 45 tests passed."
+    },
+    {
+      "id": "pr-1320",
+      "group": "wholeLoop",
+      "kind": "task",
+      "change": "Report what the evals do not cover yet",
+      "pullRequest": 1320,
+      "note": "This is about the tries up to 26 December. Both reviewers approved the first version. Then an older test stopped the publishing step once. The Developer changed that test, and both reviewers approved again. All 121 hidden tests passed. Second try, passed: both reviewers approved the first version. The same 121 tests passed."
+    }
+  ]
+}

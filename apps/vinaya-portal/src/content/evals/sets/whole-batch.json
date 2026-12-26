@@ -1,0 +1,59 @@
+{
+  "id": "whole-batch",
+  "name": "A whole batch",
+  "order": 90,
+  "suite": "one-batch",
+  "public": true,
+  "casesInRepository": true,
+  "line": "Can the factory take four small linked tasks to the end by itself? A stand-in plays the agent, so this tests the factory, not a model. Up to three tasks run at once.",
+  "scoring": "passed",
+  "waiting": {
+    "name": "Waiting for a try that counts",
+    "line": "No try has counted yet, because our own test was set up wrongly. So there is no result about the factory yet."
+  },
+  "limits": [
+    "The first try, on 25 December, does not count, because the test itself was set up wrongly.",
+    "The second try, on 26 December, does not count either. After each merge, a job in our real repository writes a closing comment. The copy we tested in had no such job, so after the first merge Vinaya’s own check refused every further push. We stopped the run by hand after about 20 minutes.",
+    "A check that never came up is shown as “Not shown”. It never counts as passed."
+  ],
+  "groups": {
+    "batch": "What we check"
+  },
+  "cases": [
+    {
+      "id": "two-at-once",
+      "group": "batch",
+      "kind": "task",
+      "change": "Runs two tasks at once",
+      "note": "Two tasks must run at the same time."
+    },
+    {
+      "id": "dependency-order",
+      "group": "batch",
+      "kind": "task",
+      "change": "Keeps the order",
+      "note": "A task that depends on another must start only after that one is merged, and its code must hold that merge."
+    },
+    {
+      "id": "same-place-landed",
+      "group": "batch",
+      "kind": "task",
+      "change": "Settles two changes to the same file",
+      "note": "Both changes must be merged, although Git would report a conflict between their first versions."
+    },
+    {
+      "id": "pause-held",
+      "group": "batch",
+      "kind": "task",
+      "change": "Keeps a stuck task paused",
+      "note": "The task without a solution must stay paused while another task is merged."
+    },
+    {
+      "id": "waits-for-answer",
+      "group": "batch",
+      "kind": "task",
+      "change": "Waits for a person’s answer",
+      "note": "Everything that can be solved must be merged, and each merged task must pass its hidden test. The batch must show the last task as paused, say who must answer, and start nothing new. Ten minutes later it must still be alive."
+    }
+  ]
+}

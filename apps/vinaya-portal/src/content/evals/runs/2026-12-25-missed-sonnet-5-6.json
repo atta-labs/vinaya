@@ -1,0 +1,116 @@
+{
+  "id": "2026-12-25-missed-sonnet-5-6",
+  "set": "missed-bugs",
+  "counted": true,
+  "startedAt": "2026-12-25T12:05:00+07:00",
+  "model": "Claude Sonnet 5.6",
+  "commit": "a91e303ba673d48e34ee676d8062792c02077769",
+  "raw": "partly",
+  "outputTokens": 722618,
+  "cases": {
+    "pr-1001": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-1094": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-1568": {
+      "tries": 2,
+      "named": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-1569": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-1619": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-1845": {
+      "tries": 2,
+      "named": 0,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2177": {
+      "tries": 2,
+      "falseAlarms": 2,
+      "unfinished": 0
+    },
+    "pr-2261": {
+      "tries": 2,
+      "falseAlarms": 1,
+      "unfinished": 0
+    },
+    "pr-2268": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-2280": {
+      "tries": 2,
+      "falseAlarms": 2,
+      "unfinished": 0
+    },
+    "pr-2346": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2356": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2421": {
+      "tries": 2,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2854": {
+      "tries": 2,
+      "named": 0,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-578": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-619": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-682": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-722": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    }
+  }
+}

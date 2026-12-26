@@ -1,0 +1,74 @@
+{
+  "id": "2026-12-25-mistakes-sonnet-5-6",
+  "set": "repeat-mistakes",
+  "counted": true,
+  "startedAt": "2026-12-25T18:35:51+07:00",
+  "model": "Claude Sonnet 5.6",
+  "commit": null,
+  "commitNote": "The agent worked without Vinaya",
+  "raw": "gone",
+  "outputTokens": 465001,
+  "cases": {
+    "pr-2949": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1094": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-2201": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1208": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-2998": {
+      "tries": 0,
+      "outOfTime": 1,
+      "passed": 0,
+      "unfinished": 0
+    },
+    "pr-886": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-872": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1689": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-2356": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1391": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-245": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-2355": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    }
+  }
+}
