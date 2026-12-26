@@ -29,6 +29,7 @@ import {
   resolveFactoryMode,
   resolveScopeBoundary,
   resolveReviewPolicy,
+  resolveReviewRoundLimit,
   resolveSecurityScanCommand,
   resolveTrustedPrincipals,
   trustAnchorRepo,
@@ -140,6 +141,19 @@ describe('config', () => {
     const parsed = VinayaConfigSchema.safeParse(raw)
     expect(parsed.success).toBe(true)
     expect(parsed.success && parsed.data.batch?.maxCapacity).toBe(3)
+  })
+
+  // Temporary: this repository allows four plan review rounds while the limit
+  // counts every round a plan ever spent, approving rounds included. Once the
+  // limit counts only the rounds since the last approval, remove
+  // `planning.reviewRoundLimit` from vinaya.config.json together with this test.
+  it("this repo's own vinaya.config.json parses and resolves planning.reviewRoundLimit to 4", () => {
+    const raw = JSON.parse(
+      readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
+    )
+    const parsed = VinayaConfigSchema.safeParse(raw)
+    expect(parsed.success).toBe(true)
+    expect(parsed.success && resolveReviewRoundLimit(parsed.data)).toBe(4)
   })
 
   it('accepts a boolean factoryMode and defaults it off', () => {
