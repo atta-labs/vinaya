@@ -166,7 +166,8 @@ describe('vinaya stats', () => {
       'q9',
       'q10',
       'confidence',
-      'byWorkflow'
+      'byWorkflow',
+      'batches'
     ])
     expect(parsed.q1?.coverage.runsRead).toBe(1)
   })
@@ -208,13 +209,16 @@ describe('vinaya stats', () => {
       'q9',
       'q10',
       'confidence',
-      'byWorkflow'
+      'byWorkflow',
+      'batches'
     ])
     const by = parsed.byWorkflow as unknown as Record<string, Record<string, { coverage: { runsRead: number } }>>
     expect(Object.keys(by)).toEqual(['session', 'superpowers', 'vibe', 'vinaya-loop'])
     expect(parsed.q1?.coverage.runsRead).toBe(4)
     expect(by.vibe?.q1?.coverage.runsRead).toBe(1)
-    expect(Object.keys(by.vibe ?? {})).toEqual(Object.keys(parsed).filter((key) => key !== 'byWorkflow'))
+    expect(Object.keys(by.vibe ?? {})).toEqual(
+      Object.keys(parsed).filter((key) => key !== 'byWorkflow' && key !== 'batches')
+    )
   })
 
   test('the forge is synced before collecting, its new facts counted in the header; --local skips it', async () => {
@@ -334,5 +338,78 @@ describe('vinaya stats', () => {
     expect(h.err.join('')).toContain('--dry-run goes with --sweep')
     expect(await runStats(['--sweep'], h.deps)).toBe(1)
     expect(h.err.join('')).toContain('--sweep is not available here.')
+  })
+})
+
+/** One event of a batch, written under the batch's id as its run id. */
+function batchDocument(seq: number, name: string, extra: ReturnType<typeof str>[] = []) {
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [] },
+        scopeLogs: [
+          {
+            logRecords: [
+              {
+                eventName: name,
+                traceId: traceIdFor('batch-1'),
+                spanId: 'a'.repeat(16),
+                timeUnixNano: at(seq),
+                attributes: [
+                  str(A.runId, 'batch-1'),
+                  str(A.batchId, 'batch-1'),
+                  str(A.batchTranche, 'demo-v1'),
+                  ...extra,
+                  ...stamp(seq)
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+describe('vinaya stats: batches', () => {
+  test('the block and the JSON key show the batches, the refused starts and what held tasks back', async () => {
+    const h = harness({ readHeaders: null })
+    const waiting = (task: string, reason: string) => [str(A.batchTaskNumber, task), str(A.reason, reason)]
+    const documents = [
+      batchDocument(1, E.batchStarted),
+      batchDocument(2, E.batchStartRefused, [str(A.reason, 'Task 3 (Issue #9): precondition')]),
+      batchDocument(3, E.batchStartRefused, [str(A.reason, 'Task 3 (Issue #9): precondition')]),
+      batchDocument(4, E.batchTaskWaiting, waiting('1', 'required commit status ci/x is failure')),
+      batchDocument(5, E.batchTaskWaiting, waiting('2', 'required commit status ci/x is failure; check lint is queued'))
+    ]
+    for (const document of documents) writeCopy(h.place.folder, 'batch-1', 'logs', document)
+
+    expect(await runStats([], h.deps)).toBe(0)
+    const text = h.out.join('')
+    expect(text).toContain('Collected 0 runs (0 added, 0 unfinished, 0 with no run start); the store holds 0.')
+    expect(text).toContain('  read: 1\n  ended: 0\n')
+    expect(text).toContain('    precondition: 2 refusals, 1 task\n')
+    expect(text).toContain('    commit status ci/x: 2 tasks\n    check lint: 1 task\n')
+    expect(text).toContain('demo-v1 batch-1: started 1970-01-01T00:00:01.000Z, ended unknown')
+
+    h.out.length = 0
+    expect(await runStats(['--json'], h.deps)).toBe(0)
+    const parsed = JSON.parse(h.out.join('')) as { batches: unknown; q1: { coverage: { runsRead: number } } }
+    expect(parsed.batches).toMatchObject({
+      batches: 1,
+      ended: 0,
+      refusedStarts: { precondition: { refusals: 2, tasks: 1 } },
+      heldBack: [
+        { type: 'status', name: 'ci/x', tasks: 2 },
+        { type: 'check', name: 'lint', tasks: 1 }
+      ]
+    })
+    expect(parsed.q1.coverage.runsRead).toBe(0)
+  })
+
+  test('a store with no batch prints that none were read', async () => {
+    const h = harness({ readHeaders: null })
+    expect(await runStats([], h.deps)).toBe(0)
+    expect(h.out.join('')).toContain('Batches: none were read.')
   })
 })
