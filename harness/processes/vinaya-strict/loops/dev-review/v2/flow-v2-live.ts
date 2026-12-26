@@ -2811,6 +2811,8 @@ export function liveV2Functions(input: {
   requiredCiPolicy?: () => RequiredCiPolicy | null
   /** The default branch's `prePush.roundTests`; throws when the trusted read fails. */
   roundTestsSetting?: () => 'change' | 'selection'
+  /** This run is the task's trial of running the small selection before the reviewers. */
+  roundTestsTrial?: boolean
   /** The repository root the loop baseline is read from (this repository's own scenario corpus). */
   baselineRoot?: string
   /** Told as the driver's run of the approved explicit Test Plan commands starts, when there is one to run. */
@@ -2892,6 +2894,7 @@ export function liveV2Functions(input: {
     ...(input.readyTestsPolicy ? { readyTestsPolicy: input.readyTestsPolicy } : {}),
     ...(input.requiredCiPolicy ? { requiredCiPolicy: input.requiredCiPolicy } : {}),
     ...(input.roundTestsSetting ? { roundTestsSetting: input.roundTestsSetting } : {}),
+    ...(input.roundTestsTrial ? { roundTestsTrial: true } : {}),
     checkReadyBaseline: () => checkReadyBaseline(input.baselineRoot ?? input.worktreePath),
     ...(input.readyPushDeadlineMs ? { readyDeadlineMs: input.readyPushDeadlineMs } : {}),
     runExplicitCommands: ({ head, body, commands, signal, deadlineAt, runWholeSuites }) => {
