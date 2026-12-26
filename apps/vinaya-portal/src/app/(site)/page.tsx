@@ -9,7 +9,7 @@ import { ZeroLockInSection } from './_components/landing/ZeroLockInSection'
 import { HarnessSteps } from './vinaya-process/_components/HarnessSteps'
 
 /* The landing, as one scroll over one sky (SkyPage.tsx): the hero, one screen that plays on its own clock
-   (hero-timeline.ts), then what Vinaya is, in one statement and the five parts in brief (VinayaIntro.tsx), then the
+   (hero-timeline.ts), then what Vinaya is, in one statement and six cards (VinayaIntro.tsx), then the
    parts in the order of one task's story, the harness, the Log and the Brain (ProductFamily.tsx), then the product
    portals, then
    Zero lock-in: the install command and the eject, side by side (ZeroLockInSection.tsx). */

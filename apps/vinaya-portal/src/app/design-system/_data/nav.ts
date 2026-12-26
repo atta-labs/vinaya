@@ -1,4 +1,5 @@
 import { anchorOf, CONTROLS } from './controls'
+import { KEPT } from './kept'
 import { PRODUCT_GROUPS } from './product'
 import { RULES } from './rules'
 import { inWords } from '../_lib/words'
@@ -10,6 +11,7 @@ export const DESIGN_SYSTEM_HREF = '/design-system'
 export const LOOK_HREF = `${DESIGN_SYSTEM_HREF}/look`
 export const PRODUCT_HREF = `${DESIGN_SYSTEM_HREF}/product`
 export const CONTROLS_HREF = `${DESIGN_SYSTEM_HREF}/controls`
+export const GUIDANCE_HREF = `${DESIGN_SYSTEM_HREF}/guidance`
 
 /** One place on a page. `under` names the larger section it is a part of. */
 export interface PageSection {
@@ -20,7 +22,7 @@ export interface PageSection {
 
 const OVERVIEW_SECTIONS = [
   { id: 'what-it-is', name: 'What it is' },
-  // its address stays, however many there are
+  // these addresses stay, however many rules and doors there are
   { id: 'four-rules', name: `${inWords(RULES.length)} rules` },
   { id: 'three-doors', name: 'Where to look' }
 ] as const satisfies readonly PageSection[]
@@ -87,7 +89,8 @@ export const DESIGN_SYSTEM_PAGES: readonly DesignSystemPage[] = [
     name: 'Controls',
     deep: true,
     sections: [...CONTROLS.map(({ name }) => ({ id: anchorOf(name), name })), { id: 'keyboard', name: 'By keyboard' }]
-  }
+  },
+  { href: GUIDANCE_HREF, name: 'Guidance', open: true, sections: KEPT.map(({ id, name }) => ({ id, name })) }
 ]
 
 export const pageAt = (path: string): DesignSystemPage =>

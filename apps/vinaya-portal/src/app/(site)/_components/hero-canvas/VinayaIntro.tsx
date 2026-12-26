@@ -1,64 +1,82 @@
 'use client'
 
-import { ShowcaseGrid, ShowcaseHeading, ShowcaseTile, ShowcaseTilePicture } from '@vinaya/ui'
+import { ShowcaseGrid, ShowcaseHeading, ShowcaseTile } from '@vinaya/ui'
 import type { ReactNode } from 'react'
-import { LogFeedPeek, MissionControlPeek } from '../../brain/mission-control/_components/MissionControlShowcase'
-import { HarnessWorkflowTile } from './product-showcase/HarnessWorkflowTile'
-import { EngineCompileTile, SdkAgentTile } from './product-showcase/TileStories'
 import { FACTORY_HREF } from '../site-pages'
 import { TileLinkTitle } from '../TileLinkTitle'
 import { More } from './ProductFamily'
 import { PART_WORDS, type PartKey } from './part-words'
+import {
+  BrainPicture,
+  EnginePicture,
+  FactoryPicture,
+  HarnessPicture,
+  LogPicture,
+  SdkPicture
+} from './product-showcase/CardPictures'
 
 /* What Vinaya is, said once between the hero and the parts: one statement in the middle of the screen (the
-   showcase's section heading), and under it the five parts in brief, each tile a link to its section. The parts
-   follow it on the page: the harness in three steps (HarnessSteps.tsx), the Log and the Brain (ProductStory,
-   ProductFamily.tsx), then the Engine and the Log SDK. */
+   showcase's section heading), and under it six cards, each a name, one short line and one picture, still
+   until its card is pointed at (CardPictures.tsx). The product
+   itself is shown by the parts that follow on the page: the harness in three steps (HarnessSteps.tsx), the Log and the
+   Brain (ProductStory, ProductFamily.tsx), then the Engine and the Log SDK. */
 
 const STATEMENT = 'Approve the plan. Get merged code. Every run makes the next one better.'
 
-/* The picture boxes, sharp rather than faded at their foot, one height to a row. Each height is set, never its
-   content's: a picture is drawn only once its tile nears the screen (ShowcaseWhenNear), so a box as tall as its content
-   would be empty until then and push the page down under the reader when it fills. */
-const ROW_ONE = 'h-56 lg:h-56 mask-none'
-const ROW_TWO = 'h-72 lg:h-72 mask-none'
-
-/** The five parts in brief, each a tile linking down to its own section, in the bento grid Mission Control's
- * "Nothing hidden, nothing guessed" uses, in the order of one task's story: the harness runs it, the Log records it,
- * the Brain reads the record; then the Engine that runs it and the Log SDK for your own workflow, in the wide
- * cells under them. Names and lines come from part-words.ts, the same the sections and the portals use. */
-const PARTS: readonly {
-  key: PartKey
+interface Card {
+  icon: string
+  name: string
+  href: string
+  line: string
   picture: ReactNode
-  size?: 'sm' | 'md' | 'full'
-  pictureClassName?: string
-  className?: string
-}[] = [
+}
+
+/** A part's card leads down to its own section, and has the name and icon that section has (part-words.ts). */
+const part = (key: PartKey, line: string, picture: ReactNode): Card => {
+  const { id, icon, title } = PART_WORDS[key]
+  return { icon, name: title, href: `#${id}`, line, picture }
+}
+
+/** Three over three on a wide screen: the Factory between the Harness and the Brain it joins, then what is under them.
+ * The Factory has no section on this page, so its card opens its own page. */
+const CARDS: readonly Card[] = [
+  part('harness', 'Runs your agents from plan to merge.', <HarnessPicture />),
   {
-    key: 'harness',
-    picture: <HarnessWorkflowTile />,
-    // the task's story in one row, harness, Log and Brain; the Engine and the Log SDK under it
-    size: 'sm',
-    pictureClassName: ROW_ONE
+    icon: 'Vinaya Factory',
+    name: 'Vinaya Factory',
+    href: FACTORY_HREF,
+    line: 'Document in. Shipped code out.',
+    picture: <FactoryPicture />
   },
-  { key: 'log', picture: <LogFeedPeek />, size: 'sm', pictureClassName: ROW_ONE },
-  {
-    key: 'brain',
-    picture: <MissionControlPeek />,
-    size: 'sm',
-    // two to a row (between md and xl) five tiles leave one alone: there the Brain goes last, across the whole row,
-    // so Mission Control's board has room
-    pictureClassName: 'h-56 md:h-46 lg:h-56 xl:h-56 mask-none',
-    className: 'md:max-xl:order-last md:max-xl:col-span-6'
-  },
-  {
-    key: 'engine',
-    picture: <EngineCompileTile />,
-    size: 'md',
-    pictureClassName: ROW_TWO
-  },
-  { key: 'sdk', picture: <SdkAgentTile />, size: 'md', pictureClassName: ROW_TWO }
+  part('brain', 'Proposes a fix for what keeps failing.', <BrainPicture />),
+  part('log', 'Records every step as it happens.', <LogPicture />),
+  part('engine', 'Runs the work on Claude Code or Codex.', <EnginePicture />),
+  part('sdk', 'Connects your own workflow to the Log.', <SdkPicture />)
 ]
+
+/** The six cards in their grid, each lit under the pointer. A card that leads to a section of the landing is told
+ * where the landing is by `page`, for a page that shows the cards and is not the landing (the design system's). */
+export function ProductCards({ page = '' }: { page?: string }) {
+  return (
+    <ShowcaseGrid alive className='w-full text-left'>
+      {CARDS.map(({ icon, name, href, line, picture }) => (
+        <ShowcaseTile
+          key={name}
+          href={href.startsWith('#') ? `${page}${href}` : href}
+          wordsFirst
+          compact
+          // as tall as its picture, which is in the page from the start, and never cut
+          pictureClassName='h-auto lg:h-auto overflow-visible mask-none px-1.5 pt-3 pb-2'
+          picture={<div aria-hidden>{picture}</div>}
+          title={<TileLinkTitle icon={icon} name={name} />}
+        >
+          {/* balanced, so a line never ends on one word alone */}
+          <span className='block text-base text-balance'>{line}</span>
+        </ShowcaseTile>
+      ))}
+    </ShowcaseGrid>
+  )
+}
 
 export function VinayaIntro() {
   return (
@@ -78,33 +96,8 @@ export function VinayaIntro() {
         }
         className='w-full max-w-6xl'
       >
-        {/* the five parts as cards of their own on the sky, each lit under the pointer */}
-        <ShowcaseGrid alive className='w-full text-left'>
-          {PARTS.map((part) => (
-            <ShowcaseTile
-              key={part.key}
-              href={`#${PART_WORDS[part.key].id}`}
-              wordsFirst
-              compact
-              live
-              size={part.size}
-              pictureClassName={part.pictureClassName}
-              className={part.className}
-              picture={
-                // under the pointer the picture rises a little, as if it were being opened
-                <div className='h-full transition-transform duration-500 ease-out group-hover:-translate-y-2 motion-reduce:transition-none'>
-                  <ShowcaseTilePicture className='px-1.5 pt-1 pb-0 lg:px-1.5 lg:pt-1'>
-                    {part.picture}
-                  </ShowcaseTilePicture>
-                </div>
-              }
-              title={<TileLinkTitle icon={PART_WORDS[part.key].icon} name={PART_WORDS[part.key].title} />}
-            >
-              {/* balanced, so a line never ends on one word alone; it keeps its line count, so no tile grows */}
-              <span className='block text-base text-balance'>{PART_WORDS[part.key].short}</span>
-            </ShowcaseTile>
-          ))}
-        </ShowcaseGrid>
+        {/* cards of their own on the sky */}
+        <ProductCards />
       </ShowcaseHeading>
     </section>
   )
