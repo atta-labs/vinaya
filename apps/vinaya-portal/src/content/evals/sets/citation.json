@@ -5,11 +5,13 @@
   "suite": "one-step",
   "public": true,
   "casesInRepository": true,
-  "line": "Does the Developer name the documents its work relied on, and only those?",
+  "line": "Does the Developer name the documents its work relied on, and only those? The Opus 5.5 runs used an older form of this test.",
   "scoring": "passed",
   "limits": [
     "These are only {cases} cases, so even a perfect score does not prove that a model never names a wrong source.",
-    "A case passes only when all of its tries pass. The pass mark is 95% of the cases that need a document, and the case that needs none must always pass."
+    "A case passes only when all of its tries pass. The pass mark is 95% of the cases that need a document, and the case that needs none must always pass.",
+    "The November runs, all Opus 5.5, are not a fair race against the December ones. The agent had to open the documents as files, and in December it got them with the question, in slightly different words. The folder with the answers was also not locked in November, and we cannot prove that no agent read it.",
+    "The first run of 1 November, with 6 of 7 right, is left out: our setup offered the agent tools it was not allowed to use."
   ],
   "groups": {
     "developer": "The Developer"
