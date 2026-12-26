@@ -547,8 +547,9 @@ not: the step waits for its new run and names it, and that wait is not work left
 for the task's run. The moment of the change to ready comes from the pull
 request's timeline, asked in the same query as the checks; a timeline that
 cannot be read waits for the next tick. The comparison is the one the driver
-makes, and a skipped check of a workflow that the change to ready does not start
-reads as it does on a pull request that was never a draft (see "The draft beside
+makes, and a skipped check of a workflow that neither starts on the change to
+ready nor reads the draft flag reads as it does on a pull request that was never
+a draft (see "The draft beside
 the reviewers" in the loop document).
 
 The merge conditions are all required at once. The head the pull request

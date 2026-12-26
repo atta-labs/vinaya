@@ -33,6 +33,9 @@ import { MAX_OTHER_FAILURES, type StagedPullRequest, type V2Functions } from './
 
 type Result = RecordedRoundTests['result']
 
+/** How many times a refused rerun is asked before the failure is recorded without one. */
+const RERUN_ASKS = 3
+
 const WORKFLOWS_FOLDER = '.github/workflows'
 
 /** The head's workflow files, and the paths that differ from the default branch's. */
@@ -167,7 +170,7 @@ function draftPlan(
 export async function draftRoundTests(task: TaskInput, context: ActionContext, head: string): Promise<Result | null> {
   const fns = task.v2
   if (!fns?.openDraftPullRequest) return null
-  // The reviewers' launches, listed beside this step, start before anything here reads the forge.
+  // This step yields before it reads anything, so the reviewers listed beside it are not held behind the draft.
   await new Promise<void>((resolve) => setImmediate(resolve))
   const plan = draftPlan(task, head)
   if (plan === null) return null
@@ -225,6 +228,8 @@ async function waitForDraftCheck(
   })
   let began = wallNow()
   let last = 'no read completed'
+  let refusals = 0
+  let refused: readonly ClassifiedFailure[] | null = null
   for (let attempt = 1; attempt <= poll.gatePollMaxAttempts; attempt++) {
     if (context.signal?.aborted) throw new Error(`the wait for ${owed.check} on the draft #${pr} was cancelled`)
     let view = null as RequiredCiView | null
@@ -269,13 +274,19 @@ async function waitForDraftCheck(
         if (ledger.some((i) => i.head === owed.head && i.runId === runId && i.attemptBefore >= attemptRead)) {
           last = `the rerun of run ${runId} asked from attempt ${attemptRead} is not visible yet`
         } else if (rerunsSpent(ledger, owed.head, { runId, runAttempt: attemptRead }) === 0) {
-          const refused = askForRerun(task, owed, runId, attemptRead)
-          if (refused === null) {
+          const why = askForRerun(task, owed, runId, attemptRead)
+          if (why === null) {
             // The rerun is a new wait, with its own bounds.
             attempt = 0
             began = wallNow()
+            refused = null
             last = `one rerun of run ${runId} was asked`
-          } else last = `the code host refused to rerun run ${runId}: ${refused}`
+          } else {
+            // A rerun the code host keeps refusing does not hide the failure from the Developer.
+            refused = read.failures
+            last = `the code host refused to rerun run ${runId}: ${why}`
+            if (++refusals >= RERUN_ASKS) return failedResult(task, refused, wallMs(), 'refused')
+          }
         } else return failedResult(task, read.failures, wallMs())
       }
     }
@@ -283,6 +294,7 @@ async function waitForDraftCheck(
       return timedOut(`${owed.check} did not start on ${owed.head} within ${QUEUE_BOUND_MS / 60000} minutes: ${last}`)
     if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
   }
+  if (refused !== null) return failedResult(task, refused, wallMs(), 'refused')
   return timedOut(`${owed.check} did not finish on ${owed.head} within the poll budget (${last})`)
 }
 
@@ -316,7 +328,12 @@ function askForRerun(
 }
 
 /** The failed jobs as the round's tests record failures: each job's name, address and cleaned failing lines. */
-function failedResult(task: TaskInput, failures: readonly ClassifiedFailure[], wallMs: number): Result {
+function failedResult(
+  task: TaskInput,
+  failures: readonly ClassifiedFailure[],
+  wallMs: number,
+  rerun: 'ran' | 'refused' = 'ran'
+): Result {
   const fns = task.v2 as V2Functions
   const read = fns.readCheckExcerpt ?? ((jobId: number, max: number) => readFailedCheckExcerpt(jobId, max))
   let remaining = MAX_FAILURE_EXCERPT_TOTAL_CHARS
@@ -332,7 +349,8 @@ function failedResult(task: TaskInput, failures: readonly ClassifiedFailure[], w
       remaining -= lines?.length ?? 0
     }
     const step = failure.step ? ` (step "${failure.step}")` : ''
-    const heading = `The required check's job on GitHub failed on this head, and again after one rerun${step}.`
+    const again = rerun === 'ran' ? 'and again after one rerun' : 'and the code host refused to run it again'
+    const heading = `The required check's job on GitHub failed on this head, ${again}${step}.`
     const absent = room ? 'Its log could not be read.' : 'Its lines are past the excerpt limit.'
     return {
       test: sanitizeForgeText(failure.job, 200),

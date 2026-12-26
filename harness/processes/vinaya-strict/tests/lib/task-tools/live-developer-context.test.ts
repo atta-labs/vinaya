@@ -595,6 +595,48 @@ describe('the push trace proof', () => {
   })
 })
 
+describe('a push that changes workflow files while a draft is open', () => {
+  function publish(changed: string[], close: () => number | null) {
+    const world = makeWorld({ changed, dirty: changed, surface: { in: changed, out: [] } })
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const deps = { ...fakeDeps(world), closeOpenDraft: close }
+    return { world, result: createLiveDeveloperContext(paramsFor(world, state, deps)).publishChanges(HEADER) }
+  }
+  const WORKFLOW = ['.github/workflows/ci.yml']
+
+  test('the draft is closed before the push', async () => {
+    const pushesAtClose: number[] = []
+    let pushes: readonly unknown[] = []
+    const run = publish(WORKFLOW, () => {
+      pushesAtClose.push(pushes.length)
+      return 70
+    })
+    pushes = run.world.pushes
+    expect(await run.result).toMatchObject({ ok: true })
+    expect(pushesAtClose).toEqual([0])
+    expect(run.world.pushes).toHaveLength(1)
+  })
+
+  test('nothing is pushed when the draft cannot be closed', async () => {
+    const run = publish(WORKFLOW, () => {
+      throw new Error('HTTP 502')
+    })
+    expect((await run.result).ok).toBe(false)
+    expect(run.world.pushes).toEqual([])
+  })
+
+  test('a push that changes no workflow file leaves the draft alone', async () => {
+    let asked = 0
+    const run = publish(['a.ts'], () => {
+      asked += 1
+      return 70
+    })
+    await run.result
+    expect(asked).toBe(0)
+  })
+})
+
 describe('publication preconditions on the shared live context', () => {
   test('a worktree on another branch is refused before any commit or push', async () => {
     const world = makeWorld({ branch: 'wrong' })

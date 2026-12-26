@@ -1049,6 +1049,11 @@ exit 1
     expect([conclusion(checks, [READY_AT]), conclusion(checks, [READY_AT])]).toEqual(['pending', 'pending'])
   })
 
+  it('check skipped for a draft: a workflow reading the draft flag keeps it unpassed without a new run', () => {
+    const gated = `${NEVER_ON_READY}# if: github.event.pull_request.draft == false\n`
+    expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [READY_AT], gated)).toBe('pending')
+  })
+
   it('check skipped for a draft: a workflow the change to ready does not start has no new run to wait for', () => {
     expect(conclusion([skippedAt('2026-10-01T09:59:00Z')], [READY_AT], NEVER_ON_READY)).toBe('green')
   })

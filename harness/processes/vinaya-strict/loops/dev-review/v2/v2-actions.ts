@@ -392,7 +392,7 @@ export interface V2Functions {
   /** Whether a skipped check of `workflow` on `head` was skipped for a draft and still waits for its new run. */
   skippedForDraft?: (
     head: string,
-    check: { conclusion: string | null; startedAt: string | null },
+    check: { conclusion: string | null; startedAt: string | null; runCreatedAt?: string | null },
     workflow: string
   ) => boolean
   /** The staged pull request, or null when the Developer staged none. */
@@ -1573,7 +1573,26 @@ export async function openPullRequestStep(
       { outcome: 'no-staged-body', head, events: [] }
     )
   }
-  const opened = draft === null ? await fns.openPullRequest(staged) : await promoteDraft(fns, draft.number, staged)
+  let opened = draft === null ? await fns.openPullRequest(staged) : await promoteDraft(fns, draft.number, staged)
+  if (draft !== null && !opened.ok) {
+    // Writing the body and marking ready are safe to repeat; a second failure is the code host's, not the Developer's.
+    fns.log?.(`draft: ${opened.reason}; trying once more`)
+    opened = await promoteDraft(fns, draft.number, staged)
+    if (!opened.ok) {
+      const detail = `both reviewers approved ${head}, but ${opened.reason}. The approvals are not at fault and no Developer turn was sent; resume once the code host accepts the write.`
+      pauseThrough(task, 'open-pull-request', { reason: 'infrastructure', detail, cause: 'forge-unreadable' })
+      return {
+        exitCode: BACK,
+        stdout: recordOutput(results, carriedLoopState(results, task.loopState), {
+          counters: previous?.counters ?? NO_COUNTERS,
+          decision: { type: 'pause', reason: 'infrastructure', detail },
+          outcome: 'ready-mark-failed',
+          head,
+          events: []
+        })
+      }
+    }
+  }
   if (!opened.ok) {
     return sendBackAfterApproval(
       task,
@@ -2392,7 +2411,11 @@ function skippedForDraftOnly(
     const job = view.jobs?.find((candidate) => candidate.id === failure.jobId)
     return (
       job?.conclusion === 'skipped' &&
-      fns.skippedForDraft!(owed.head, { conclusion: job.conclusion, startedAt: job.started_at }, owed.workflow)
+      fns.skippedForDraft!(
+        owed.head,
+        { conclusion: job.conclusion, startedAt: job.started_at, runCreatedAt: view.run?.created_at ?? null },
+        owed.workflow
+      )
     )
   })
 }

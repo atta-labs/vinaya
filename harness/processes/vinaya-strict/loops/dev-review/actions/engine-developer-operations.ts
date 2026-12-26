@@ -37,6 +37,7 @@ import {
   defaultInstallWorktreeDependencies,
   defaultOpenTaskPullRequest,
   defaultMarkPullRequestReady,
+  defaultCloseOpenDraft,
   defaultPushTaskBranch,
   defaultPushTaskBranchWithLease,
   defaultReadPrView,
@@ -142,6 +143,8 @@ export type EngineDeveloperOperations = {
   }) => { number: number; url?: string } | null
   /** Marks a draft pull request ready for review. */
   markPullRequestReady: (input: { prNumber: number; repo: { owner: string; repo: string } | null }) => void
+  /** Closes the branch's open draft and gives its number; null when there is none. Throws when it cannot. */
+  closeOpenDraft?: (input: { branch: string; repo: { owner: string; repo: string } | null }) => number | null
   /** The pull request's body. */
   fetchPrBody: typeof fetchPrBody
   /** Replaces the open pull request's body. */
@@ -196,6 +199,7 @@ export function engineDeveloperOperations(): EngineDeveloperOperations {
     validatePrBodyForCreate,
     openTaskPullRequest: defaultOpenTaskPullRequest,
     markPullRequestReady: defaultMarkPullRequestReady,
+    closeOpenDraft: defaultCloseOpenDraft,
     fetchPrBody,
     updatePrBody: defaultUpdatePrBody,
     refreshPrEvidence: defaultRefreshPrEvidence,

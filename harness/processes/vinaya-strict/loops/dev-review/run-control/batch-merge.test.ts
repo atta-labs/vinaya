@@ -1285,6 +1285,11 @@ describe('merge after a draft', () => {
     expect(reasons({ isDraft: true })).toContain('is a draft, which is never merged')
   })
 
+  test('merge after a draft: a job of a run created before ready waits, however late the job is stamped', () => {
+    const late = skipped({ startedAt: '2026-01-02T00:00:05Z', runCreatedAt: '2026-01-01T23:59:58Z' })
+    expect(reasons(afterDraft([late]))).toContain('was skipped while the pull request was a draft')
+  })
+
   test('merge after a draft: a check of a workflow that does not start on ready has no new run to wait for', () => {
     expect(decideMerge(input({}, afterDraft([skipped({ noNewRun: true })])))).toMatchObject({ kind: 'merge' })
   })

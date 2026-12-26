@@ -1124,6 +1124,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           const sameAsTip = new Set(classified.sameAsTip)
           changedPaths = changedPaths.filter((path) => !sameAsTip.has(path))
         }
+        const changesWorkflows = changedPaths.some((path) => path.startsWith('.github/workflows/'))
         // A path a verified generated commit accounts for entirely is the
         // controller's own output, proven by rerunning its generator; it is
         // no Developer change for the protected-path policy to refuse.
@@ -1155,6 +1156,23 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
               params.reconcileOnly === true ||
               (settling && (localHead === remoteHeadBefore || operation === 'branch-lease-push'))
           })
+        }
+        // A draft opened beside the reviewers would run the pushed workflow files before anyone has read them.
+        if (changesWorkflows) {
+          try {
+            const closed = d.closeOpenDraft?.({ branch, repo }) ?? null
+            if (closed !== null)
+              appendDriverLine(loopLogPath, `Closed draft #${closed}: this push changes workflow files`, 'done')
+          } catch (error) {
+            const why = firstErrorLine(error instanceof Error ? error.message : String(error), 'no error text')
+            return pushRefused(
+              {
+                refusal: `the open draft could not be closed before a push that changes workflow files: ${why}`,
+                hook: false
+              },
+              ownBlocking
+            )
+          }
         }
         if (engine && pending) {
           const push = governedPush(pushInput, pending)

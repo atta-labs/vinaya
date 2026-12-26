@@ -78,6 +78,7 @@ type Options = {
   workflows?: ReturnType<NonNullable<V2Functions['readHeadWorkflows']>>
   remote?: string
   open?: Awaited<ReturnType<NonNullable<V2Functions['openDraftPullRequest']>>>
+  rerun?: (runId: number) => void
   functions?: Partial<V2Functions>
 }
 
@@ -148,7 +149,7 @@ function world(options: Options = {}) {
           clock += 4 * 60_000
         }
       },
-      bound: { rerunFailedWorkflowJobs: (runId: number) => void reruns.push(runId) },
+      bound: { rerunFailedWorkflowJobs: options.rerun ?? ((runId: number) => void reruns.push(runId)) },
       v2: fns
     }) as unknown as TaskInput
   let task = makeTask()
@@ -178,11 +179,35 @@ function world(options: Options = {}) {
 
 describe('a draft beside the reviewers', () => {
   test('draft beside the reviewers: the reviewers start without waiting for the draft', async () => {
-    const w = world()
-    const running = w.run()
-    w.events.push('reviewers launched')
-    await running
-    expect(w.events).toEqual(['reviewers launched', 'open'])
+    const order: string[] = []
+    let bothLaunched = () => {}
+    const launched = new Promise<void>((resolve) => {
+      bothLaunched = resolve
+    })
+    const e = endToEnd([green], {
+      reviewer: (role) => {
+        order.push(role)
+        if (order.filter((entry) => entry.endsWith('reviewer')).length === 2) bothLaunched()
+        return 'approve'
+      }
+    })
+    const wired = e.scenario.v2!
+    e.scenario.v2 = (w) => ({
+      ...wired(w),
+      findDraftPullRequest: () => {
+        order.push('forge read')
+        return null
+      },
+      // The opening does not return until both reviewers run: a step that held them back would never finish.
+      openDraftPullRequest: async () => {
+        await launched
+        return { ok: true, pr: 70 }
+      }
+    })
+    const observed = await runV2('claude', e.scenario)
+    expect(observed.outcome).toBe('completed')
+    expect(order.filter((entry) => entry.endsWith('reviewer'))).toHaveLength(2)
+    expect(order[0]).not.toBe('forge read')
   })
 
   test('draft beside the reviewers: one draft is opened with the saved title and body', async () => {
@@ -309,6 +334,21 @@ describe('one rerun before the Developer', () => {
     expect(result.firstFailure?.test).toBe('test-cli')
     expect(result.firstFailure?.excerpt).toContain('(fail) case of job 11')
     expect(w.reruns).toEqual([9])
+  })
+
+  test('one rerun before the Developer: a rerun the code host keeps refusing still sends the failure on', async () => {
+    let asks = 0
+    const w = world({
+      reads: [red(1, 'test-cli')],
+      rerun: () => {
+        asks += 1
+        throw new Error('HTTP 403')
+      }
+    })
+    const result = await w.run()
+    expect(result.outcome).toBe('failed')
+    expect(result.firstFailure?.excerpt).toContain('refused to run it again')
+    expect(asks).toBe(3)
   })
 
   test('one rerun before the Developer: a restarted run asks no second rerun on that head', async () => {
@@ -466,6 +506,86 @@ describe('a draft made ready', () => {
   })
 
   test('a draft made ready: a changed head waits for that head’s run', async () => {
+    const asked: string[] = []
+    let first: string | null = null
+    let endReads = 0
+    let ready = false
+    const e = endToEnd([green], {
+      readyTests: { mode: 'ci', ...REQUIRED },
+      ciPolls: 3,
+      reviewer: (role, attempt) => (role === 'code-reviewer' && attempt === 1 ? 'request-changes' : 'approve')
+    })
+    const wired = e.scenario.v2!
+    e.scenario.v2 = (w) => {
+      const fns = wired(w)
+      return {
+        ...fns,
+        markPullRequestReady: (pr) => {
+          ready = true
+          fns.markPullRequestReady!(pr)
+        },
+        readRequiredCi: ({ head }) => {
+          asked.push(head)
+          first ??= head
+          if (head === first) return green(head)
+          // The changed head: its draft wait cannot read the check, and its run is still going at the end.
+          if (!ready) return { state: 'unreadable', detail: 'HTTP 502' }
+          return ++endReads === 1 ? { state: 'pending', detail: 'run 2 is in_progress' } : green(head)
+        }
+      }
+    }
+    const observed = await runV2('claude', e.scenario)
+    expect(observed.outcome).toBe('completed')
+    expect(observed.world.remote).not.toBe(first!)
+    expect(endReads).toBe(2)
+    expect(asked.slice(-2)).toEqual([observed.world.remote, observed.world.remote])
+  })
+
+  test('a draft made ready: a required check skipped for the draft is waited for at the end, not failed', async () => {
+    const asked: boolean[] = []
+    let reads = 0
+    const observed = await runV2('claude', {
+      readyTests: { mode: 'ci', ...REQUIRED },
+      ciPolls: 3,
+      v2: () => ({
+        skippedForDraft: () => {
+          asked.push(true)
+          return true
+        },
+        readRequiredCi: ({ head }, observe) => {
+          if (++reads > 1) return green(head)
+          observe?.({
+            run: { id: 9, created_at: null } as never,
+            jobs: [{ id: 11, conclusion: 'skipped', started_at: null } as never]
+          })
+          return red(1, 'Vinaya CI')
+        }
+      })
+    })
+    expect(asked).toEqual([true])
+    expect(observed.outcome).toBe('completed')
+    expect(observed.spawns.developer).toBe(1)
+    expect(observed.world.reruns).toEqual([])
+  })
+
+  test('a draft made ready: a ready mark the code host refuses pauses, sending no Developer turn', async () => {
+    const e = endToEnd([green])
+    const wired = e.scenario.v2!
+    let asks = 0
+    e.scenario.v2 = (w) => ({
+      ...wired(w),
+      markPullRequestReady: () => {
+        asks += 1
+        throw new Error('HTTP 502')
+      }
+    })
+    const observed = await runV2('claude', e.scenario)
+    expect(observed.outcome).toBe('pause:infrastructure')
+    expect(asks).toBe(2)
+    expect(observed.spawns.developer).toBe(1)
+  })
+
+  test('a draft made ready: the draft wait polls again while the head has no run yet', async () => {
     const w = world({ reads: [noRun, green] })
     expect((await w.run()).outcome).toBe('passed')
     expect(w.asked.map((request) => request.head)).toEqual([w.head, w.head])

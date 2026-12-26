@@ -31,7 +31,7 @@ import {
   FAILED_WORKFLOW_CONCLUSIONS,
   isSkippedForDraft,
   latestMechanicalWorkflowRuns,
-  startsOnChangeToReady,
+  mayBeSkippedForDraft,
   type RestWorkflowRun
 } from '../driver/gate-reading.js'
 import { type PrComment, readTaskPrFacts, type TaskPrFacts } from './pr-facts'
@@ -59,8 +59,10 @@ export type MergeCheckRun = {
   /** The check suite the run belongs to, matched to a workflow run's own suite. */
   checkSuiteId: number | null
   startedAt: string | null
-  /** Set on a skipped check whose workflow the change to ready does not start: it gets no new run. */
+  /** Set on a skipped check whose workflow neither starts on the change to ready nor reads the draft flag. */
   noNewRun?: true
+  /** When a skipped check's workflow run was created, where the run list names it. */
+  runCreatedAt?: string
 }
 
 /** One commit status on the head, as the merge judgement reads it. */
@@ -554,8 +556,9 @@ export function readMergeReading(
 }
 
 /**
- * Marks each skipped check, of a pull request once a draft, whose workflow the change to ready does not start. A
- * workflow file that cannot be read marks nothing, so its check is waited for.
+ * Marks each skipped check, of a pull request once a draft, with its workflow run's creation time, and as owing no new
+ * run when its workflow neither starts on the change to ready nor reads the draft flag. A workflow file that cannot be
+ * read is not marked so, and its check is waited for.
  */
 function markChecksWithNoNewRun(
   checks: MergeChecks,
@@ -564,13 +567,13 @@ function markChecksWithNoNewRun(
 ): MergeChecks {
   const head = checks.head
   if (checks.readyForReview === undefined || head === null) return checks
-  const starts = new Map<string, boolean>()
-  const startsOnReady = (path: string): boolean => {
-    let known = starts.get(path)
+  const waits = new Map<string, boolean>()
+  const waitedFor = (path: string): boolean => {
+    let known = waits.get(path)
     if (known === undefined) {
       const text = fetchWorkflowText(head, path)
-      known = text === null || startsOnChangeToReady(text)
-      starts.set(path, known)
+      known = text === null || mayBeSkippedForDraft(text)
+      waits.set(path, known)
     }
     return known
   }
@@ -578,8 +581,10 @@ function markChecksWithNoNewRun(
     ...checks,
     runs: checks.runs.map((run) => {
       if (run.conclusion !== 'SKIPPED' || run.checkSuiteId === null) return run
-      const path = workflowRuns?.find((w) => w.check_suite_id === run.checkSuiteId)?.path
-      return path && !startsOnReady(path) ? { ...run, noNewRun: true as const } : run
+      const owner = workflowRuns?.find((w) => w.check_suite_id === run.checkSuiteId)
+      if (!owner) return run
+      const dated = owner.created_at ? { ...run, runCreatedAt: owner.created_at } : run
+      return owner.path && !waitedFor(owner.path) ? { ...dated, noNewRun: true as const } : dated
     })
   }
 }

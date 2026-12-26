@@ -239,16 +239,27 @@ function fetchMechanicalCheckRuns(headSha: string, opts: ForgeReadOpts = {}): Re
 /**
  * Whether a check was skipped while its pull request was a draft: its conclusion is skipped and it started at or
  * before the newest change to ready (`readyAt`), or its start cannot be read. With no such change (`null`) none was.
- * The one comparison the driver and the merge step of a batch both make.
+ * A job whose workflow run was created before that change (`runCreatedAt`) was skipped as a draft's too, however late
+ * the job itself is stamped. The one comparison the driver and the merge step of a batch both make.
  */
 export function isSkippedForDraft(
-  check: { conclusion: string | null; startedAt: string | null },
+  check: { conclusion: string | null; startedAt: string | null; runCreatedAt?: string | null },
   readyAt: string | null
 ): boolean {
   if (readyAt === null || check.conclusion?.toLowerCase() !== 'skipped') return false
   const started = Date.parse(check.startedAt ?? '')
   const ready = Date.parse(readyAt)
+  // Strictly before: a run the change itself starts may carry that same second.
+  if (Date.parse(check.runCreatedAt ?? '') < ready) return true
   return !Number.isFinite(started) || !Number.isFinite(ready) || started <= ready
+}
+
+/**
+ * Whether a skipped check of this workflow is waited for after a draft: the change to ready starts it, or it reads the
+ * draft flag, so a job of it may have been skipped only for the draft and then stays unpassed.
+ */
+export function mayBeSkippedForDraft(workflowText: string): boolean {
+  return startsOnChangeToReady(workflowText) || /pull_request\.draft\b/.test(workflowText)
 }
 
 /**
@@ -340,17 +351,17 @@ function fetchWorkflowText(headSha: string, path: string): string | null {
 /**
  * Whether a skipped check of `workflowPath` on `headSha` still waits for its new run: it was skipped for the draft,
  * or the moment of the change to ready cannot be read (the next read asks again). Never true for a check of a workflow
- * the change to ready does not start.
+ * that neither starts on the change to ready nor reads the draft flag.
  */
 export function awaitsRunAfterDraft(
   headSha: string,
-  check: { conclusion: string | null; startedAt: string | null },
+  check: { conclusion: string | null; startedAt: string | null; runCreatedAt?: string | null },
   workflowPath: string | null
 ): boolean {
   if (check.conclusion?.toLowerCase() !== 'skipped') return false
   if (workflowPath !== null) {
     const text = fetchWorkflowText(headSha, workflowPath)
-    if (text !== null && !startsOnChangeToReady(text)) return false
+    if (text !== null && !mayBeSkippedForDraft(text)) return false
   }
   try {
     return isSkippedForDraft(check, fetchReadyForReviewAt(headSha))
@@ -370,7 +381,7 @@ function withDraftSkipsPending(headSha: string, runs: RestCheckRun[]): RestCheck
     )
     const waits = awaitsRunAfterDraft(
       headSha,
-      { conclusion: run.conclusion, startedAt: run.started_at },
+      { conclusion: run.conclusion, startedAt: run.started_at, runCreatedAt: owner?.created_at ?? null },
       owner?.path ?? null
     )
     return waits ? { ...run, status: 'queued', conclusion: null } : run
