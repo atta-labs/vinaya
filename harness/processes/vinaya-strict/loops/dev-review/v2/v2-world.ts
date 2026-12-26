@@ -76,6 +76,10 @@ interface Launch {
 export const ALL_TESTS = ['/repo/a.test.ts', '/repo/b.test.ts', '/repo/c.test.ts']
 
 export interface Scenario {
+  /** Adds to the default branch's first commit, before the task's worktree is made; `git` commits as the world. */
+  seedRepository?: (repo: string, git: (...args: string[]) => string) => void
+  /** Fills the task's worktree once it is made. */
+  seedWorktree?: (worktree: string, repo: string) => void
   /** The `[live]` Test Plan lines of the frozen brief; default none. */
   live?: readonly string[]
   /** Whether the host holds the agent sign-ins a `[live]` line may name; default it does. */
@@ -467,9 +471,11 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
   writeFileSync(join(repo, 'sample.ts'), 'export const value = 1\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'base')
+  scenario.seedRepository?.(repo, git)
   git('update-ref', 'refs/remotes/origin/main', 'HEAD')
   const worktree = join(repo, '.worktrees', BRANCH)
   git('worktree', 'add', '-q', '-b', BRANCH, worktree)
+  scenario.seedWorktree?.(worktree, repo)
   let commits = 0
   let mainMoves = 0
   const world: World = {

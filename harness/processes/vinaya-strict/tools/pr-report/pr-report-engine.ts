@@ -323,7 +323,7 @@ export async function obtainFreshReportBase(
     }
   }
   if (!(await present())) {
-    await git(['fetch', '-q', 'origin', 'refs/heads/main'], cwd)
+    await git(['fetch', '-q', '--no-recurse-submodules', 'origin', 'refs/heads/main'], cwd)
     if (!(await present())) throw new FreshBaseUnavailableError(`tip ${tip} could not be fetched`)
   }
   return tip

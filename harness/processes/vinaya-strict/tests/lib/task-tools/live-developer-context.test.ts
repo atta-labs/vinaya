@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -40,6 +41,7 @@ import {
 } from '@harness/workflow/bin/run-engine'
 import { recordedBeyondSurfacePaths } from '@harness/workflow/tools/task-contract/issue-validation'
 import { stripVinayaEnv } from '../dispatch/dispatch-fixtures'
+import { askToLookInside, fixtureGit, INNER_FORMS, innerRepository } from '../../inner-repository-fixture'
 import {
   defaultClassifyAgainstDefaultTip,
   defaultGitWorktreeChangedPaths,
@@ -121,6 +123,19 @@ function paramsFor(
 }
 
 const PR_BODY = '## Report\n\nbody'
+
+/** Whether the temporary folder's file system creates a name that is not valid UTF-8. */
+function holdsNonUtf8Names(): boolean {
+  const dir = mkdtempSync(join(tmpdir(), 'non-utf8-name-'))
+  try {
+    mkdirSync(Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0xff])]))
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 describe('Engine publication transport reconciliation', () => {
   test('binds the complete repository name and captured authentication across restarts', async () => {
@@ -2163,9 +2178,14 @@ describe('a protected change is refused before anything of the branch runs', () 
       const repo = taskRepo()
       try {
         const marker = nestedRepo(repo)
+        // The default branch records it: one it does not is refused before any protected change is judged.
+        repo.git('commit', '-q', '-m', 'Feat(engine): record the nested repository')
+        repo.git('branch', '-f', 'main', 'HEAD')
+        repo.git('branch', '-f', 'origin/main', 'HEAD')
         repo.write(HOOK, 'edited\n')
         await expectRefused(session(repo, agent), [HOOK])
-        repo.git('commit', '-q', '-m', 'Feat(engine): record the nested repository')
+        // The worktree is clean again, so the pre-turn merge below runs.
+        repo.git('checkout', '-q', '--', HOOK)
         repo.git('checkout', '-q', 'main')
         repo.write('notes/moved.txt', 'moved\n')
         repo.git('add', 'notes/moved.txt')
@@ -2219,3 +2239,162 @@ describe('a protected change is refused before anything of the branch runs', () 
     return run(['commit-tree', run(['write-tree']), '-p', 'main', '-m', 'Chore: move on'])
   }
 })
+
+/**
+ * The live context over a real worktree: the reads, the staging and the commit are git's own, the forge and the push
+ * are faked, and each thing a refusal must come before is counted.
+ */
+async function overRealWorktree(
+  agent: 'claude' | 'codex',
+  prepare: (root: string, hold: string) => void,
+  run: (scene: {
+    root: string
+    hold: string
+    context: ReturnType<typeof createLiveDeveloperContext>
+    pushed: string[]
+    ran: string[]
+  }) => Promise<void>
+): Promise<void> {
+  const hold = mkdtempSync(join(tmpdir(), 'live-inner-'))
+  const root = join(hold, 'repo')
+  try {
+    mkdirSync(root)
+    fixtureGit(root, 'init', '-q', '-b', 'main')
+    fixtureGit(root, 'config', 'user.name', 'Configured Name')
+    fixtureGit(root, 'config', 'user.email', 'configured@example.invalid')
+    fixtureGit(root, 'config', 'commit.gpgsign', 'false')
+    writeFileSync(join(root, 'a.txt'), 'a\n')
+    fixtureGit(root, 'add', 'a.txt')
+    fixtureGit(root, 'commit', '-q', '-m', 'first')
+    prepare(root, hold)
+    const base = fixtureGit(root, 'rev-parse', 'origin/main')
+    const pushed: string[] = []
+    const ran: string[] = []
+    const world = makeWorld({ surface: { in: ['**'], out: [] }, remote: base })
+    const deps: ReturnType<typeof fakeDeps> = {
+      ...fakeDeps(world),
+      readWorktreeHead: () => fixtureGit(root, 'rev-parse', 'HEAD'),
+      gitMergeBase: async () => base,
+      gitWorktreeChangedPaths: (worktree, from) => defaultGitWorktreeChangedPaths(worktree, from),
+      readUnpushedWorkDetail: (worktree) => readUnpushedWorkDetail(worktree),
+      gitWorktreeDiffText: () => '',
+      buildVendoredCliIfMissing: () => void ran.push('build'),
+      runWorktreeChecks: async () => {
+        ran.push('checks')
+        return { passed: true, output: '' }
+      },
+      commitWorktree: (worktree, header) => {
+        ran.push('commit')
+        return defaultCommitWorktree(worktree, header)
+      },
+      pushTaskBranch: () => {
+        pushed.push(fixtureGit(root, 'rev-parse', 'HEAD'))
+        return { ok: true }
+      }
+    }
+    const state = createLivePublicationState(base)
+    state.turnPreHead = base
+    const context = createLiveDeveloperContext({
+      ...paramsFor(world, state, deps),
+      worktree: root,
+      agent,
+      helpers: {
+        ownChangesRangeBase: (_worktree, from) => from,
+        defaultGitWorktreeUntrackedPaths,
+        worktreeCheckEnv: (input) => ({ BRANCH: input.branch })
+      }
+    })
+    await run({ root, hold, context, pushed, ran })
+  } finally {
+    rmSync(hold, { recursive: true, force: true })
+  }
+}
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`a repository inside the worktree that the default branch does not record (${agent})`, () => {
+    for (const state of ['committed', 'staged', 'not added'] as const) {
+      for (const call of ['publication', 'check call'] as const) {
+        test(`one that is ${state} is refused at a ${call} before anything runs`, async () => {
+          let inner: ReturnType<typeof innerRepository> | undefined
+          const prepare = (root: string, hold: string) => {
+            fixtureGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+            const form = state === 'staged' ? 'file' : 'folder'
+            inner = innerRepository(join(root, 'vendor', 'dep'), join(hold, 'held'), { form })
+            askToLookInside(root, 'vendor/dep')
+            if (state !== 'not added') fixtureGit(root, 'add', '.gitmodules', 'vendor/dep')
+            if (state === 'committed') fixtureGit(root, 'commit', '-q', '-m', 'bring it along')
+            writeFileSync(join(root, 'a.txt'), 'edited\n')
+            inner.arm()
+          }
+          await overRealWorktree(agent, prepare, async ({ root, context, pushed, ran }) => {
+            const before = [fixtureGit(root, 'rev-parse', 'HEAD'), fixtureGit(root, 'ls-files', '-s')]
+            inner!.forget()
+            const result = call === 'publication' ? await context.publishChanges(HEADER) : await context.runChecks()
+            expect(inner!.starts()).toEqual([])
+            expect(result).toMatchObject({
+              ok: false,
+              error: { check: 'inner-repository', errorClass: 'policy_refusal', effectState: 'not_started' }
+            })
+            if (result.ok) return
+            expect(result.error.output).toContain('`vendor/dep`')
+            expect(result.error.fix).toContain('Remove each named folder, or its `.git`')
+            expect(ran).toEqual([])
+            expect(pushed).toEqual([])
+            expect([fixtureGit(root, 'rev-parse', 'HEAD'), fixtureGit(root, 'ls-files', '-s')]).toEqual(before)
+          })
+        })
+      }
+    }
+  })
+
+  describe(`a repository inside the worktree whose name is not UTF-8 (${agent})`, () => {
+    // Some file systems refuse to create such a name, so whether this one can is tried rather than assumed.
+    test.skipIf(!holdsNonUtf8Names())('a staged one is refused at the first check call', async () => {
+      const prepare = (root: string, hold: string) => {
+        fixtureGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+        const inner = innerRepository(join(root, 'dep'), join(hold, 'held'))
+        const sha = fixtureGit(inner.dir, 'rev-parse', 'HEAD')
+        const name = Buffer.from([0x64, 0x65, 0x70, 0xff])
+        renameSync(inner.dir, Buffer.concat([Buffer.from(`${root}/`), name]))
+        const staged = spawnSync('git', ['update-index', '--add', '-z', '--index-info'], {
+          cwd: root,
+          input: Buffer.concat([Buffer.from(`160000 ${sha}\t`), name, Buffer.from([0])])
+        })
+        expect(staged.status).toBe(0)
+      }
+      await overRealWorktree(agent, prepare, async ({ context, ran }) => {
+        const result = await context.runChecks()
+        expect(result).toMatchObject({ ok: false, error: { check: 'inner-repository' } })
+        if (!result.ok) expect(result.error.output).toContain('not valid UTF-8')
+        expect(ran).toEqual([])
+      })
+    })
+  })
+
+  describe(`an inner repository of the default branch (${agent})`, () => {
+    for (const form of INNER_FORMS) {
+      test(`a publication beside it lists and publishes its new commit, inner .git ${form}`, async () => {
+        let inner: ReturnType<typeof innerRepository> | undefined
+        const prepare = (root: string, hold: string) => {
+          inner = innerRepository(join(root, 'dep'), join(hold, 'held'), { form })
+          askToLookInside(root, 'dep')
+          fixtureGit(root, 'add', '.gitmodules', 'dep')
+          fixtureGit(root, 'commit', '-q', '-m', 'record it')
+          fixtureGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+          inner.arm()
+        }
+        await overRealWorktree(agent, prepare, async ({ root, context, pushed }) => {
+          const moved = inner!.commit('y')
+          writeFileSync(join(inner!.dir, 'only-inside'), 'not committed\n')
+          inner!.forget()
+          const result = await context.publishChanges(HEADER)
+          expect(inner!.starts()).toEqual([])
+          expect(result).toMatchObject({ ok: true })
+          expect(pushed).toHaveLength(1)
+          expect(defaultGitWorktreeChangedPaths(root, 'origin/main')).toEqual(['dep'])
+          expect(fixtureGit(root, 'rev-parse', `${pushed[0]}:dep`)).toBe(moved)
+        })
+      })
+    }
+  })
+}

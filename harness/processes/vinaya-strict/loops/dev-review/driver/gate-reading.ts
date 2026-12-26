@@ -771,7 +771,7 @@ export function parseMergeTreeConflictFiles(mergeTreeOutput: string): string[] {
  */
 export function fetchConflictingFiles(baseBranch: string, headBranch: string): string[] {
   try {
-    execFileSync('git', ['fetch', '--quiet', 'origin', baseBranch, headBranch], {
+    execFileSync('git', ['fetch', '--quiet', '--no-recurse-submodules', 'origin', baseBranch, headBranch], {
       stdio: ['ignore', 'ignore', 'ignore']
     })
   } catch {
