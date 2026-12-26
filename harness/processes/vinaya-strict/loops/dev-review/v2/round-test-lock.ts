@@ -141,8 +141,11 @@ export interface RoundTestLockOptions {
   availableMemory?: () => number | null | Promise<number | null>
   /** Called at each look that finds too little memory; `started` on the first look of a wait. */
   onMemoryShort?: (info: MemoryShortage & { started: boolean }) => void
-  /** Called once when a wait for memory ends because there is enough. */
-  onMemoryEnough?: (info: { waitedMs: number }) => void
+  /**
+   * Called once when a wait for memory ends and the lock goes on: because there is enough (`known`), or because the
+   * memory is no longer known.
+   */
+  onMemoryWaitEnd?: (info: { waitedMs: number; known: boolean }) => void
   /** Called once when the memory is not known and the slot is taken without a memory check. */
   onMemoryUnknown?: () => void
   /** How often a waiter for memory looks again; `pollMs` when that is given, else `MEMORY_POLL_MS`. */
@@ -310,7 +313,7 @@ export async function acquireRoundTestLock(options: RoundTestLockOptions): Promi
           const waitedMs = Math.max(0, now() - shortSince)
           memoryWaitedMs += waitedMs
           shortSince = null
-          options.onMemoryEnough?.({ waitedMs })
+          options.onMemoryWaitEnd?.({ waitedMs, known: available !== null })
         }
       }
       for (let slot = 0; slot < slots; slot++) {

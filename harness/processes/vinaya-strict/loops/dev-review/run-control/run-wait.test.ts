@@ -57,4 +57,14 @@ describe('a run that waits', () => {
     }
     expect(readFileSync(runWaitPath(root, TASK), 'utf8')).toBe('{"schemaVersion":2}')
   })
+
+  test('a record whose start is not a time as written reads as none', () => {
+    const root = fixtureDir('run-wait-')
+    mkdirSync(dirname(runWaitPath(root, TASK)), { recursive: true })
+    const record = { schemaVersion: 1, ...SHORT, pid: 42 }
+    for (const since of ['now', '2026-09-01', '\u001b[2J2026-09-01T10:00:00.000Z']) {
+      writeFileSync(runWaitPath(root, TASK), JSON.stringify({ ...record, since }))
+      expect(readRunWait(root, TASK)).toBeNull()
+    }
+  })
 })

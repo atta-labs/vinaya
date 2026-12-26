@@ -30,12 +30,19 @@ export function runWaitPath(root: string, task: number): string {
   return runPath(root, task, { area: 'control', file: RUN_WAIT_FILENAME })
 }
 
+/** Whether `value` is a time exactly as the writer writes it: a status reader prints it as it is. */
+function isIsoTime(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const at = Date.parse(value)
+  return !Number.isNaN(at) && new Date(at).toISOString() === value
+}
+
 export function readRunWait(root: string, task: number): RunWait | null {
   try {
     const value = JSON.parse(readFileSync(runWaitPath(root, task), 'utf8')) as Partial<RunWait> | null
     return value?.schemaVersion === 1 &&
       value.reason === 'memory' &&
-      typeof value.since === 'string' &&
+      isIsoTime(value.since) &&
       Number.isFinite(value.availableBytes) &&
       Number.isFinite(value.neededBytes) &&
       Number.isInteger(value.pid)

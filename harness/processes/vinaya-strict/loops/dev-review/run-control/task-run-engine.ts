@@ -92,22 +92,23 @@ export type EngineRunReading = {
   runDirectory: string
   checkpoint: boolean
   lock: { pid: number; alive: boolean } | null
-  /** What the live run is waiting for; absent or null when it waits for nothing. */
-  wait?: RunWait | null
+  /** What the live run is waiting for; absent when it waits for nothing. */
+  wait?: RunWait
 }
 
 /** The Engine run's own files, read by path: the run directory, its checkpoint file and the task's driver lock. */
 export function readEngineRun(task: number, root: string = runtimeDirForThisRepo()): EngineRunReading {
   const runDirectory = engineRunDirectory(task, root)
   const lock = readDriverLock(root, task)
-  const alive = lock !== null && isDriverPidAlive(lock.pid)
   const wait = readRunWait(root, task)
+  // The run that waits is the lock's holder, or the Engine child a supervisor's lock names beside itself. A record
+  // counts only while that process lives, so one a crashed run left says nothing.
+  const waiting = wait !== null && (wait.pid === lock?.pid || wait.pid === lock?.childPid) && isDriverPidAlive(wait.pid)
   return {
     runDirectory,
     checkpoint: existsSync(join(runDirectory, 'checkpoints.sqlite')),
-    lock: lock === null ? null : { pid: lock.pid, alive },
-    // A record counts only for the live run that wrote it, so one a crashed run left says nothing.
-    wait: alive && wait?.pid === lock?.pid ? wait : null
+    lock: lock === null ? null : { pid: lock.pid, alive: isDriverPidAlive(lock.pid) },
+    ...(waiting ? { wait } : {})
   }
 }
 

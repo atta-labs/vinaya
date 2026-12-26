@@ -3182,7 +3182,7 @@ describe('a run that waits', () => {
           during = shown(root).tool
           if (ending === 'a cancel') controller.abort()
         },
-        onMemoryEnough: () => wait.clear()
+        onMemoryWaitEnd: () => wait.clear()
       }).then((lock) => lock.ok && lock.release())
       // What a run does however its wait ended.
       wait.clear()
@@ -3190,6 +3190,32 @@ describe('a run that waits', () => {
       expectNoWait(root)
     })
   }
+
+  const supervisedBy = (root: string, supervisor: number, childPid: number) => {
+    mkdirSync(taskDir(root, TASK), { recursive: true })
+    writeFileSync(
+      join(taskDir(root, TASK), 'driver.pid.json'),
+      JSON.stringify({ pid: supervisor, startedAt: SINCE, childPid })
+    )
+  }
+
+  it('is shown for the Engine child a supervisor’s lock names', () => {
+    const root = tempDir()
+    // The supervisor holds the lock under its own pid; another live process, the child, writes the record.
+    supervisedBy(root, process.pid, process.ppid)
+    writer(root, process.ppid).note(SHORT)
+    const { table, tool } = shown(root)
+    expect(table).toContain(WAITING)
+    expect(tool).toContain(WAITING)
+  })
+
+  it('shows nothing for a dead Engine child of a live supervisor', () => {
+    const root = tempDir()
+    const dead = deadPid()
+    supervisedBy(root, process.pid, dead)
+    writer(root, dead).note(SHORT)
+    expectNoWait(root)
+  })
 
   it('shows nothing for a record of another process', () => {
     const root = tempDir()
@@ -3200,7 +3226,7 @@ describe('a run that waits', () => {
 
   it('shows nothing for a record of a dead process', () => {
     const root = tempDir()
-    const dead = spawnSync(process.execPath, ['-e', '']).pid
+    const dead = deadPid()
     lockedBy(root, dead)
     writer(root, dead).note(SHORT)
     expect(shown(root).table).not.toContain('waiting')

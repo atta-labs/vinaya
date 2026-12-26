@@ -1557,7 +1557,7 @@ export async function runRoundTestsLive(input: {
   lock?: Partial<
     Omit<
       RoundTestLockOptions,
-      'rootDir' | 'deadlineAt' | 'signal' | 'onWait' | 'onMemoryShort' | 'onMemoryEnough' | 'onMemoryUnknown'
+      'rootDir' | 'deadlineAt' | 'signal' | 'onWait' | 'onMemoryShort' | 'onMemoryWaitEnd' | 'onMemoryUnknown'
     >
   >
   /** Where the run's live progress goes; none when absent. */
@@ -1610,9 +1610,10 @@ export async function runRoundTestsLive(input: {
           )
         wait?.note({ reason: 'memory', availableBytes, neededBytes })
       },
-      onMemoryEnough: ({ waitedMs }) => {
+      onMemoryWaitEnd: ({ waitedMs, known }) => {
         wait?.clear()
-        log(`round tests: going on at ${at}: there is enough memory after waiting ${formatWait(waitedMs)}`)
+        const why = known ? 'there is enough memory' : 'the available memory is no longer known'
+        log(`round tests: going on at ${at}: ${why} after waiting ${formatWait(waitedMs)}`)
       },
       onMemoryUnknown: () =>
         log(`round tests: the available memory is not known at ${at}: taking a slot without a memory check`)

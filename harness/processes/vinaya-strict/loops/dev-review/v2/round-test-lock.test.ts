@@ -567,7 +567,7 @@ describe('waiting for memory', () => {
       deadlineAt: clock.now() + MINUTE,
       availableMemory: () => gib(clock.elapsed() < MINUTE ? 3 : 20),
       onMemoryShort: (info) => short.push(info),
-      onMemoryEnough: ({ waitedMs }) => enough.push(waitedMs)
+      onMemoryWaitEnd: ({ waitedMs }) => enough.push(waitedMs)
     })
     if (!lock.ok) throw new Error(lock.detail)
     expect(short.length).toBeGreaterThan(5)
@@ -575,6 +575,24 @@ describe('waiting for memory', () => {
     expect(short[0]).toMatchObject({ availableBytes: gib(3), neededBytes: gib(36) * 0.1 + gib(2) })
     expect(enough).toEqual([MINUTE])
     expect(lock.waitedMs).toBe(0)
+    lock.release()
+  })
+
+  test('a wait that ends because the memory is no longer known says so, not that there is enough', async () => {
+    const root = fixtureDir('round-lock-short-')
+    const clock = standInClock(root)
+    const ends: boolean[] = []
+    const lock = await acquireRoundTestLock({
+      ...BIG_HOST,
+      rootDir: root,
+      now: clock.now,
+      sleep: clock.sleep,
+      deadlineAt: clock.now() + MINUTE,
+      availableMemory: () => (clock.elapsed() < MINUTE ? 0 : null),
+      onMemoryWaitEnd: ({ known }) => ends.push(known)
+    })
+    if (!lock.ok) throw new Error(lock.detail)
+    expect(ends).toEqual([false])
     lock.release()
   })
 
