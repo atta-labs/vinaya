@@ -205,6 +205,16 @@ merge step says the run still has work on the pull request (see Merge). A task
 with an open pull request and no Engine run on this host reads published, is not
 merged and is never started.
 
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const isOpen = (pr: ListedPullRequest): boolean => pr.state === 'OPEN' && pr.isDraft !== true -->
+A task whose only open pull request is a draft is still in review, and the batch
+reads it as a task with no open pull request: it is not published, it is never
+given to the merge step or counted as finished work, and a stopped run of it is
+continued as one with no pull request is. It stays in flight through its run
+record and its branch on the remote, so no task that conflicts with it starts,
+also when its run is on another computer. A pull request the code host does not
+call a draft reads open. A conflict with an Issue outside the batch is judged as
+above: a draft that closes it keeps it in flight.
+
 Among the tasks that could start, the decision takes ascending task number
 until the free capacity is used, and a task that conflicts with one already
 taken waits on it. The rest wait for capacity.

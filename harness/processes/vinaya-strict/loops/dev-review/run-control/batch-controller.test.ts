@@ -912,6 +912,106 @@ describe('Engine-shaped control store', () => {
   })
 })
 
+describe('a draft in the batch', () => {
+  const branchOf = (id: string) => `task/${tranche}/${id}`
+  type Listed = { state: string; number: number; isDraft?: boolean }
+  const draft: Listed = { state: 'OPEN', number: 31, isDraft: true }
+  const killed: BatchRunReading = {
+    recorded: true,
+    driverLive: false,
+    publishedRound: null,
+    pause: null,
+    stopped: true
+  }
+
+  /** The real readers over a code host that answers only the node fields the query asks for. Task 1 has a draft. */
+  function draftHost() {
+    const queries: string[] = []
+    const commands: ForgeCommands = {
+      gh: async (args) => {
+        const query = args.find((arg) => arg.startsWith('query=')) ?? ''
+        queries.push(query)
+        const repository: Record<string, unknown> = {}
+        for (const match of query.matchAll(/p(\d+): pullRequests[^{]*\{ nodes \{ ([^}]*) \}/g)) {
+          const fields = (match[2] ?? '').split(' ')
+          const nodes = args.includes(`b${match[1]}=${branchOf('1')}`) ? [draft] : []
+          repository[`p${match[1]}`] = {
+            nodes: nodes.map((pr) => Object.fromEntries(Object.entries(pr).filter(([key]) => fields.includes(key))))
+          }
+        }
+        for (const match of query.matchAll(/i(\d+): issue\(/g)) {
+          repository[`i${match[1]}`] = { state: 'OPEN', stateReason: null }
+        }
+        return JSON.stringify({ data: { repository } })
+      },
+      listBranches: () => `abc\trefs/heads/${branchOf('1')}\n`
+    }
+    return { readers: createForgeReaders(repo, commands), queries }
+  }
+
+  test('the one query asks for isDraft, and a draft reads as none with no open number', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    const { readers, queries } = draftHost()
+    const forge = await readers.readForge(batch, batch.tasks)
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).toContain('nodes { state number isCrossRepository isDraft }')
+    expect(forge.get('1')).toMatchObject({ pullRequest: 'none', openPullRequest: null, remoteBranch: true })
+  })
+
+  test('a task with a draft in the batch is not published and is not offered to the merge step', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    const merges: number[] = []
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const controller = controllerFor(batch, fixture(), {
+      readForge: draftHost().readers.readForge,
+      readRun: () => killed,
+      engineRunNotCancelled: () => true,
+      merge: async (_, pullRequest) => {
+        merges.push(pullRequest)
+        throw new Error('a draft was offered to the merge step')
+      }
+    })
+    const { decisions } = await controller.tick()
+    expect(merges).toEqual([])
+    expect(decisions.map((decision) => decision.disposition.kind)).not.toContain('published')
+  })
+
+  test('a stopped run of a task with a draft in the batch is started again', async () => {
+    const batch = makeBatch([{ id: '1' }])
+    const fx = fixture()
+    recordDispatchClaim(runtimeDir, repo, batch, batch.tasks[0] as never)
+    const stop = new AbortController()
+    let slept = 0
+    const controller = controllerFor(batch, fx, {
+      readForge: draftHost().readers.readForge,
+      readRun: () => killed,
+      // Past the ten minutes of its own waiting a batch takes before it starts a stopped run again.
+      sleep: async () => {
+        slept += 1
+        if (slept >= 22) stop.abort()
+      }
+    })
+    await controller.run(stop.signal)
+    expect(fx.launches).toHaveLength(1)
+  })
+
+  test('a task that conflicts with a draft in the batch waits, also when that run is on another computer', async () => {
+    const batch = makeBatch([{ id: '1' }, { id: '2', conflictsWith: ['1'] }])
+    const fx = fixture()
+    const controller = controllerFor(batch, fx, { readForge: draftHost().readers.readForge })
+    await controller.tick()
+    expect(fx.launches).toEqual([])
+  })
+
+  test('a draft in the batch is only an explicit one: a node without the field reads open', () => {
+    expect(pullRequestStateOf([{ state: 'OPEN' }])).toBe('open')
+    expect(pullRequestStateOf([draft])).toBe('none')
+    expect(pullRequestStateOf([draft, { state: 'OPEN' }])).toBe('open')
+    expect(pullRequestStateOf([draft, { state: 'MERGED' }])).toBe('merged')
+    expect(pullRequestStateOf([draft, { state: 'CLOSED' }])).toBe('closed')
+  })
+})
+
 describe('the default code host readers', () => {
   type Facts = {
     pullRequests: Record<string, { state: string; number: number; isCrossRepository?: boolean }[]>

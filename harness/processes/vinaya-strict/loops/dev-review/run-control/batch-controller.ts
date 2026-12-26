@@ -2183,7 +2183,10 @@ export async function readGraphqlRateLimitReset(): Promise<number | null> {
   }
 }
 
-type ListedPullRequest = { state: string; isCrossRepository?: boolean; number?: number }
+type ListedPullRequest = { state: string; isCrossRepository?: boolean; number?: number; isDraft?: boolean }
+
+/** An open draft is a task still in review: it reads as no open pull request. */
+const isOpen = (pr: ListedPullRequest): boolean => pr.state === 'OPEN' && pr.isDraft !== true
 
 /** The number of the task's merged pull request from the same repository, when it has one. */
 export function mergedPullRequestOf(listed: readonly ListedPullRequest[]): number | null {
@@ -2192,15 +2195,18 @@ export function mergedPullRequestOf(listed: readonly ListedPullRequest[]): numbe
 
 /** The number of the task's open pull request from the same repository, when it has one. */
 export function openPullRequestOf(listed: readonly ListedPullRequest[]): number | null {
-  return listed.find((pr) => pr.isCrossRepository !== true && pr.state === 'OPEN')?.number ?? null
+  return listed.find((pr) => pr.isCrossRepository !== true && isOpen(pr))?.number ?? null
 }
 
-/** The state of a task's pull request: merged wins over open, open over closed. Pull requests from forks never count. */
+/**
+ * The state of a task's pull request: merged wins over open, open over closed. Pull requests from forks never count,
+ * and neither does an open draft.
+ */
 export function pullRequestStateOf(listed: readonly ListedPullRequest[]): BatchPullRequestState {
   const own = listed.filter((pr) => pr.isCrossRepository !== true)
   if (own.some((pr) => pr.state === 'MERGED')) return 'merged'
-  if (own.some((pr) => pr.state === 'OPEN')) return 'open'
-  return own.length > 0 ? 'closed' : 'none'
+  if (own.some(isOpen)) return 'open'
+  return own.some((pr) => pr.state !== 'OPEN') ? 'closed' : 'none'
 }
 
 /** The commands the default code host readers run, replaceable so a test counts requests without a network. */
@@ -2240,7 +2246,7 @@ function forgeQuery(branchCount: number, issues: readonly number[]): string {
   const pullRequests = Array.from(
     { length: branchCount },
     (_, index) =>
-      `p${index}: pullRequests(headRefName: $b${index}, states: [OPEN, CLOSED, MERGED], first: 100) { nodes { state number isCrossRepository } }`
+      `p${index}: pullRequests(headRefName: $b${index}, states: [OPEN, CLOSED, MERGED], first: 100) { nodes { state number isCrossRepository isDraft } }`
   )
   const issueFields = issues.map((issue, index) => {
     if (!Number.isSafeInteger(issue) || issue <= 0) throw new Error(`not an Issue number: ${String(issue)}`)

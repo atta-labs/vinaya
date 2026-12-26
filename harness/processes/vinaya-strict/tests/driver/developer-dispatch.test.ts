@@ -1,5 +1,15 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -9,6 +19,8 @@ import {
   CodeHostBudgetsSpentError,
   fetchIssueComments,
   fetchPrBody,
+  findOpenDefaultBranchPrForBranch,
+  findOpenPrForBranch,
   findOpenPrForBranchStrict,
   readPrComments,
   readTimedComments,
@@ -37,6 +49,8 @@ import {
   ownRepoPrForBranch,
   withDeveloperModelsLine
 } from '@harness/workflow/loops/dev-review/driver/developer-dispatch'
+import { resolveParentBranch } from '@harness/workflow/loops/dev-review/driver/gate-reading'
+import { defaultReadPrView } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 import { ownChangesRangeBase } from '@harness/workflow/loops/dev-review/driver/git-defaults'
 import type { LaunchRecord, ParsedLaunch } from '@harness/workflow/loops/dev-review/dispatch/dispatch'
 
@@ -1278,6 +1292,76 @@ describe('ownRepoPrForBranch — the bind and the attach only ever take this rep
     expect(
       ownRepoPrForBranch([{ number: 11, headRefName: 'task/issue-1', isCrossRepository: false }], branch)
     ).toBeNull()
+  })
+})
+
+describe('a draft is a task in review', () => {
+  const branch = 'task/x/1'
+  const draft = { number: 21, headRefName: branch, isCrossRepository: false, baseRefName: 'main', isDraft: true }
+  let binDir: string
+  let savedPath: string | undefined
+
+  // Answers only the fields it is asked for, as the code host does, and logs the list of fields.
+  beforeEach(() => {
+    binDir = mkdtempSync(join(tmpdir(), 'vinaya-draft-gh-'))
+    const script = `#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require('node:fs')
+const args = process.argv.slice(2)
+const fields = args[args.indexOf('--json') + 1].split(',')
+appendFileSync(${JSON.stringify(join(binDir, 'asked'))}, fields.join(',') + '\\n')
+const listing = JSON.parse(readFileSync(${JSON.stringify(join(binDir, 'listing.json'))}, 'utf8'))
+const asked = listing.map((pr) => Object.fromEntries(fields.filter((f) => f in pr).map((f) => [f, pr[f]])))
+console.log(JSON.stringify(args[1] === 'view' ? asked[0] : asked))
+`
+    writeFileSync(join(binDir, 'gh'), script)
+    chmodSync(join(binDir, 'gh'), 0o755)
+    savedPath = process.env.PATH
+    process.env.PATH = `${binDir}:${savedPath ?? ''}`
+  })
+
+  afterEach(() => {
+    process.env.PATH = savedPath
+    rmSync(binDir, { recursive: true, force: true })
+  })
+
+  const list = (...pulls: object[]) => writeFileSync(join(binDir, 'listing.json'), JSON.stringify(pulls))
+  const askedFields = () => readFileSync(join(binDir, 'asked'), 'utf8').trim().split('\n')[0]?.split(',')
+
+  it('the strict search asks for isDraft and returns nothing for a draft', () => {
+    list(draft)
+    expect(findOpenPrForBranchStrict(branch)).toBeNull()
+    expect(askedFields()).toContain('isDraft')
+  })
+
+  it('the lenient search asks for isDraft and returns nothing for a draft', () => {
+    list(draft)
+    expect(findOpenPrForBranch(branch)).toBeNull()
+    expect(askedFields()).toContain('isDraft')
+  })
+
+  it('the search a cancel uses asks for isDraft and returns nothing for a draft', () => {
+    list({ ...draft, baseRefName: resolveParentBranch() })
+    expect(findOpenDefaultBranchPrForBranch(branch)).toBeNull()
+    expect(askedFields()).toContain('isDraft')
+  })
+
+  it("the Developer's pull request view asks for isDraft and is empty for a draft", async () => {
+    list({ ...draft, state: 'OPEN', body: 'draft body' })
+    const view = await defaultReadPrView({ branch, repo: null })
+    expect(view).toMatchObject({ prNumber: null, state: null, head: null, body: null })
+    expect(askedFields()).toContain('isDraft')
+  })
+
+  it('returns an open pull request listed beside a draft', () => {
+    list(draft, { ...draft, number: 22, isDraft: false })
+    expect(findOpenPrForBranchStrict(branch)).toEqual({ number: 22, branch })
+    expect(findOpenPrForBranch(branch)).toEqual({ number: 22, branch })
+  })
+
+  it('reads an answer without the field as open', () => {
+    const { isDraft: _, ...unsaid } = draft
+    list(unsaid)
+    expect(findOpenPrForBranchStrict(branch)).toEqual({ number: 21, branch })
   })
 })
 

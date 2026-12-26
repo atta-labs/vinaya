@@ -1393,12 +1393,13 @@ export function checkTaskDispatchReadiness(
 
 type PrRef = { number: number; branch: string }
 
-/** One open pull request as `gh pr list --json number,headRefName,isCrossRepository` reports it. */
+/** One open pull request as `gh pr list --json number,headRefName,isCrossRepository,isDraft` reports it. */
 export type OpenPrListing = {
   number: number
   headRefName: string
   isCrossRepository?: boolean
   baseRefName?: string
+  isDraft?: boolean
 }
 
 /**
@@ -1410,12 +1411,17 @@ export type OpenPrListing = {
  * always reports `isCrossRepository` once it is asked for; only an explicit
  * `true` is refused, so a listing that predates the field still reads as it
  * did.
+ *
+ * A draft is never returned: its task is still in review, so every caller acts
+ * as for a task with no pull request yet. As above, only an explicit `true` is
+ * a draft.
  */
 export function ownRepoPrForBranch(list: readonly OpenPrListing[], branch: string, baseBranch?: string): PrRef | null {
   const found = list.find(
     (p) =>
       p.headRefName === branch &&
       p.isCrossRepository !== true &&
+      p.isDraft !== true &&
       (baseBranch === undefined || p.baseRefName === baseBranch)
   )
   return found ? { number: found.number, branch } : null
@@ -1435,7 +1441,7 @@ export function findOpenPrForBranchStrict(branch: string, baseBranch?: string): 
     '--state',
     'open',
     '--json',
-    'number,headRefName,isCrossRepository,baseRefName'
+    'number,headRefName,isCrossRepository,baseRefName,isDraft'
   ])
   return ownRepoPrForBranch(JSON.parse(out) as OpenPrListing[], branch, baseBranch)
 }
@@ -1459,7 +1465,7 @@ export function findOpenPrForBranch(branch: string): PrRef | null {
       '--state',
       'open',
       '--json',
-      'number,headRefName,isCrossRepository'
+      'number,headRefName,isCrossRepository,isDraft'
     ])
     return ownRepoPrForBranch(JSON.parse(out) as OpenPrListing[], branch)
   } catch {
