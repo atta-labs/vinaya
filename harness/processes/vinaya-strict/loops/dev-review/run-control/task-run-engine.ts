@@ -5,6 +5,7 @@ import type { AgentVendor } from '../dispatch/dispatch.js'
 import { isDriverPidAlive, readDriverLock } from '../driver/pause-resume.js'
 import { programFile } from '@harness/workflow/tools/programs.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo } from '@harness/kernel/run-paths.js'
+import { readRunWait, type RunWait } from './run-wait.js'
 import type { TaskRunner } from '@harness/workflow/integration/config/compose.js'
 import { engineRunnerName, REMOVED_RUNNER } from '@harness/kernel/config/schema/config-schema.js'
 
@@ -91,16 +92,22 @@ export type EngineRunReading = {
   runDirectory: string
   checkpoint: boolean
   lock: { pid: number; alive: boolean } | null
+  /** What the live run is waiting for; absent or null when it waits for nothing. */
+  wait?: RunWait | null
 }
 
 /** The Engine run's own files, read by path: the run directory, its checkpoint file and the task's driver lock. */
 export function readEngineRun(task: number, root: string = runtimeDirForThisRepo()): EngineRunReading {
   const runDirectory = engineRunDirectory(task, root)
   const lock = readDriverLock(root, task)
+  const alive = lock !== null && isDriverPidAlive(lock.pid)
+  const wait = readRunWait(root, task)
   return {
     runDirectory,
     checkpoint: existsSync(join(runDirectory, 'checkpoints.sqlite')),
-    lock: lock === null ? null : { pid: lock.pid, alive: isDriverPidAlive(lock.pid) }
+    lock: lock === null ? null : { pid: lock.pid, alive },
+    // A record counts only for the live run that wrote it, so one a crashed run left says nothing.
+    wait: alive && wait?.pid === lock?.pid ? wait : null
   }
 }
 

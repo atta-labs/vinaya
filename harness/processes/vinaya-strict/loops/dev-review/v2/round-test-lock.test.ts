@@ -1,6 +1,6 @@
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   acquireRoundTestLock,
@@ -414,5 +414,255 @@ describe('round-test slots', () => {
     } finally {
       chmodSync(root, 0o700)
     }
+  })
+})
+
+const gib = (bytes: number) => bytes * GIB
+
+/** A clock that moves only when the lock sleeps, keeping every held slot's heartbeat beating as its holder would. */
+function standInClock(root: string) {
+  const start = Date.now()
+  let at = start
+  const beat = () => {
+    for (let slot = 0; slot < 4; slot++) {
+      const heartbeat = join(roundTestSlotDir(root, slot), 'heartbeat')
+      if (existsSync(heartbeat)) utimesSync(heartbeat, new Date(at), new Date(at))
+    }
+  }
+  return {
+    start,
+    now: () => at,
+    elapsed: () => at - start,
+    sleep: async (ms: number) => {
+      at += ms
+      beat()
+    }
+  }
+}
+
+const MINUTE = 60_000
+const BIG_HOST = { totalMemory: () => gib(36), processors: () => 12 }
+
+describe('memory for a round', () => {
+  // [total GiB, available GiB, processors, files the round gets; null when no slot is taken]
+  const cases: [number, number, number, number | null][] = [
+    [36, 20, 12, 4],
+    [36, 8, 12, 2],
+    [36, 5.7, 12, 1],
+    [36, 5.5, 12, null],
+    [8, 2.1, 12, 1],
+    [8, 1.9, 12, null],
+    [4, 1.1, 12, 1],
+    [36, 20, 2, 2]
+  ]
+  for (const [total, available, processors, files] of cases) {
+    test(`${total} GiB with ${available} GiB available and ${processors} processors: ${files ?? 'no slot'}`, async () => {
+      const root = fixtureDir('round-lock-memory-')
+      const controller = new AbortController()
+      const lock = await acquireRoundTestLock({
+        totalMemory: () => gib(total),
+        processors: () => processors,
+        availableMemory: () => gib(available),
+        rootDir: root,
+        deadlineAt: Date.now() + 5_000,
+        signal: controller.signal,
+        onMemoryShort: () => controller.abort()
+      })
+      if (files === null) {
+        expect(lock).toMatchObject({ ok: false, reason: 'cancel' })
+        expect(existsSync(roundTestSlotDir(root, 0))).toBe(false)
+        return
+      }
+      if (!lock.ok) throw new Error(lock.detail)
+      expect(lock.fileConcurrency).toBe(files)
+      const owner = JSON.parse(readFileSync(join(roundTestSlotDir(root, 0), 'owner.json'), 'utf8'))
+      expect(owner.files).toBe(files)
+      expect(typeof owner.takenAt).toBe('number')
+      lock.release()
+    })
+  }
+})
+
+describe('a round that just started', () => {
+  const setUp = async () => {
+    const root = fixtureDir('round-lock-started-')
+    const clock = standInClock(root)
+    const shared = { ...BIG_HOST, rootDir: root, now: clock.now, sleep: clock.sleep, pollMs: 1_000 }
+    const first = await acquireRoundTestLock({
+      ...shared,
+      deadlineAt: clock.now() + MINUTE,
+      availableMemory: () => gib(12)
+    })
+    if (!first.ok) throw new Error(first.detail)
+    expect(first.fileConcurrency).toBe(4)
+    await clock.sleep(MINUTE)
+    return { root, clock, shared, first }
+  }
+
+  test('counts its four files for two minutes, after which a second round starts', async () => {
+    const { clock, shared, first } = await setUp()
+    const seen: number[] = []
+    const second = await acquireRoundTestLock({
+      ...shared,
+      deadlineAt: clock.now() + MINUTE,
+      availableMemory: () => gib(12),
+      onMemoryShort: ({ availableBytes }) => seen.push(availableBytes)
+    })
+    if (!second.ok) throw new Error(second.detail)
+    expect(seen[0]).toBe(gib(4))
+    expect(clock.elapsed()).toBe(2 * MINUTE)
+    expect(second.memoryWaitedMs).toBe(MINUTE)
+    second.release()
+    first.release()
+  })
+
+  test('the reading must still allow the second round once the two minutes have passed', async () => {
+    const { clock, shared, first } = await setUp()
+    const second = await acquireRoundTestLock({
+      ...shared,
+      deadlineAt: clock.now() + MINUTE,
+      // The first round's files now show in the reading itself, until the computer frees some.
+      availableMemory: () => gib(clock.elapsed() < 2 * MINUTE ? 12 : clock.elapsed() < 5 * MINUTE ? 5 : 8)
+    })
+    if (!second.ok) throw new Error(second.detail)
+    expect(clock.elapsed()).toBe(5 * MINUTE)
+    expect(second.fileConcurrency).toBe(2)
+    second.release()
+    first.release()
+  })
+
+  test('an owner file without the number of files counts as four', async () => {
+    const { root, clock, shared, first } = await setUp()
+    const ownerPath = join(roundTestSlotDir(root, 0), 'owner.json')
+    const { pid, token } = JSON.parse(readFileSync(ownerPath, 'utf8'))
+    // As an older version wrote it: neither the files nor the time of taking, which the directory then gives.
+    writeFileSync(ownerPath, JSON.stringify({ pid, token }))
+    const taken = new Date(clock.now() - MINUTE)
+    utimesSync(roundTestSlotDir(root, 0), taken, taken)
+    const seen: number[] = []
+    const second = await acquireRoundTestLock({
+      ...shared,
+      deadlineAt: clock.now() + MINUTE,
+      availableMemory: () => gib(12),
+      onMemoryShort: ({ availableBytes }) => seen.push(availableBytes)
+    })
+    if (!second.ok) throw new Error(second.detail)
+    expect(seen[0]).toBe(gib(4))
+    second.release()
+    first.release()
+  })
+})
+
+describe('waiting for memory', () => {
+  test('is reported once at its start and once at its end, however often it looks', async () => {
+    const root = fixtureDir('round-lock-short-')
+    const clock = standInClock(root)
+    const short: { started: boolean; availableBytes: number; neededBytes: number }[] = []
+    const enough: number[] = []
+    const lock = await acquireRoundTestLock({
+      ...BIG_HOST,
+      rootDir: root,
+      now: clock.now,
+      sleep: clock.sleep,
+      deadlineAt: clock.now() + MINUTE,
+      availableMemory: () => gib(clock.elapsed() < MINUTE ? 3 : 20),
+      onMemoryShort: (info) => short.push(info),
+      onMemoryEnough: ({ waitedMs }) => enough.push(waitedMs)
+    })
+    if (!lock.ok) throw new Error(lock.detail)
+    expect(short.length).toBeGreaterThan(5)
+    expect(short.filter((s) => s.started)).toHaveLength(1)
+    expect(short[0]).toMatchObject({ availableBytes: gib(3), neededBytes: gib(36) * 0.1 + gib(2) })
+    expect(enough).toEqual([MINUTE])
+    expect(lock.waitedMs).toBe(0)
+    lock.release()
+  })
+
+  test('holds no slot, so another round takes one meanwhile', async () => {
+    const root = fixtureDir('round-lock-short-')
+    const controller = new AbortController()
+    let other: boolean | undefined
+    const waiting = await acquireRoundTestLock({
+      ...ONE_SLOT,
+      rootDir: root,
+      deadlineAt: Date.now() + 5_000,
+      signal: controller.signal,
+      availableMemory: () => 0,
+      pollMs: 5,
+      onMemoryShort: () => {
+        if (other !== undefined) return
+        other = false
+        void acquireRoundTestLock({ ...ONE_SLOT, rootDir: root, deadlineAt: Date.now() + 1_000 }).then((taken) => {
+          other = taken.ok
+          if (taken.ok) taken.release()
+          controller.abort()
+        })
+      }
+    })
+    expect(waiting).toMatchObject({ ok: false, reason: 'cancel' })
+    expect(other).toBe(true)
+  })
+
+  test('a cancel ends the wait at once', async () => {
+    const root = fixtureDir('round-lock-short-')
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(), 30)
+    const started = Date.now()
+    const lock = await acquireRoundTestLock({
+      ...ONE_SLOT,
+      rootDir: root,
+      deadlineAt: Date.now() + 5_000,
+      signal: controller.signal,
+      availableMemory: () => 0
+    })
+    expect(lock).toMatchObject({ ok: false, reason: 'cancel' })
+    expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  test('a wait for a busy slot still uses up the time limit, also after one for memory', async () => {
+    const root = fixtureDir('round-lock-short-')
+    const held = await acquireRoundTestLock({ ...ONE_SLOT, rootDir: root, deadlineAt: Date.now() + 5_000 })
+    if (!held.ok) throw new Error(held.detail)
+    const clock = standInClock(root)
+    // Short of memory, then the slot is busy, then short again, then busy: only the time short of memory is given back.
+    const available = () => {
+      const at = clock.elapsed()
+      return gib(at < 25 * MINUTE || (at >= 30 * MINUTE && at < 40 * MINUTE) ? 0 : 8)
+    }
+    const lock = await acquireRoundTestLock({
+      ...ONE_SLOT,
+      rootDir: root,
+      now: clock.now,
+      sleep: clock.sleep,
+      deadlineAt: clock.now() + 20 * MINUTE,
+      availableMemory: available
+    })
+    expect(lock).toMatchObject({ ok: false, reason: 'timeout' })
+    // Twenty minutes of the limit, and the thirty-five spent short of memory.
+    expect(clock.elapsed()).toBeGreaterThanOrEqual(55 * MINUTE)
+    expect(clock.elapsed()).toBeLessThan(56 * MINUTE)
+    held.release()
+  })
+})
+
+describe('when the memory is not known', () => {
+  test('memory is not known: the slot is taken with the files of today, said once', async () => {
+    const root = fixtureDir('round-lock-unknown-')
+    const held = await acquireRoundTestLock({ ...ONE_SLOT, rootDir: root, deadlineAt: Date.now() + 5_000 })
+    if (!held.ok) throw new Error(held.detail)
+    setTimeout(() => held.release(), 60)
+    let said = 0
+    const lock = await acquireRoundTestLock({
+      ...ONE_SLOT,
+      rootDir: root,
+      deadlineAt: Date.now() + 5_000,
+      pollMs: 5,
+      availableMemory: () => null,
+      onMemoryUnknown: () => said++
+    })
+    if (!lock.ok) throw new Error(lock.detail)
+    expect(lock).toMatchObject({ fileConcurrency: 4, memoryWaitedMs: 0 })
+    expect(said).toBe(1)
+    lock.release()
   })
 })

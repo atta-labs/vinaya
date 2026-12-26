@@ -56,6 +56,9 @@ import {
   type TaskLoopState,
   type TaskStatusRow
 } from '../../loops/dev-review/run-control/task-status.js'
+import { statusToolState } from '../../loops/dev-review/run-control/handlers.js'
+import { runWaitPath, runWaitWriter } from '../../loops/dev-review/run-control/run-wait.js'
+import { acquireRoundTestLock } from '../../loops/dev-review/v2/round-test-lock.js'
 import {
   type PauseDisposition,
   pruneDeadStartClaims,
@@ -3103,5 +3106,111 @@ appendLoopLogLine(log, ago(6).toISOString() + '  # Loop   Round 2 started.')`,
     expect(String(child.stdout)).not.toContain('ROWS:')
     expect(String(child.stderr)).toContain('PrincipalsUnresolvedError')
     expect(String(child.stderr)).toContain('add "principals": [...] to vinaya.config.json on the default branch')
+  })
+})
+
+describe('a run that waits', () => {
+  const GIB = 1024 ** 3
+  const SHORT = { reason: 'memory' as const, availableBytes: 4 * GIB, neededBytes: 5.6 * GIB }
+  const SINCE = '2026-09-27T09:00:00.000Z'
+  const WAITING = `waiting for memory since ${SINCE}: 4.0 GiB available, 5.6 GiB needed`
+
+  const lockedBy = (root: string, pid: number) => {
+    mkdirSync(taskDir(root, TASK), { recursive: true })
+    writeFileSync(join(taskDir(root, TASK), 'driver.pid.json'), JSON.stringify({ pid, startedAt: SINCE }))
+  }
+  const writer = (root: string, pid = process.pid) =>
+    runWaitWriter({ root, task: TASK, pid, now: () => Date.parse(SINCE) })
+
+  /** The two texts a status reader shows for a running row, read from the run's own files under `root`. */
+  const shown = (root: string) => {
+    const row: TaskStatusRow = {
+      tranche: 'memory-v1',
+      id: '1',
+      issue: TASK,
+      pr: null,
+      state: { kind: 'running', pid: process.pid, startedAt: SINCE },
+      round: null,
+      phase: null,
+      recordedPhase: null,
+      minutesInPhase: null,
+      phaseIsCurrent: null,
+      lastConfidence: null,
+      lastConfidenceUnread: false,
+      phaseHistory: null,
+      prFacts: null,
+      pauseDisposition: null,
+      ...runnerReadingFor(TASK, root)
+    }
+    const table = renderTaskStatusTable([row], { now: () => new Date(SINCE), host: () => 'host' })
+    return { table: table[2] ?? '', tool: statusToolState(row) }
+  }
+  const expectNoWait = (root: string) => {
+    const { table, tool } = shown(root)
+    expect(table).toContain(`running (pid ${process.pid})`)
+    expect(table).not.toContain('waiting')
+    expect(tool).toBe(`running (pid ${process.pid})`)
+  }
+
+  it('is shown as running and waiting, with since when and both numbers, by the table and the status tool', () => {
+    const root = tempDir()
+    lockedBy(root, process.pid)
+    writer(root).note(SHORT)
+    const { table, tool } = shown(root)
+    expect(table).toContain(`running (pid ${process.pid}), ${WAITING}`)
+    expect(tool).toBe(`running (pid ${process.pid}), ${WAITING}`)
+  })
+
+  for (const ending of ['memory', 'a cancel'] as const) {
+    it(`is shown as before once the wait ended by ${ending}`, async () => {
+      const root = tempDir()
+      lockedBy(root, process.pid)
+      const wait = writer(root)
+      const controller = new AbortController()
+      let looks = 0
+      let during = ''
+      await acquireRoundTestLock({
+        rootDir: join(root, 'locks'),
+        deadlineAt: Date.now() + 5_000,
+        signal: controller.signal,
+        pollMs: 1,
+        totalMemory: () => 8 * GIB,
+        processors: () => 4,
+        availableMemory: () => (looks++ === 0 || ending === 'a cancel' ? 0 : 8 * GIB),
+        onMemoryShort: () => {
+          wait.note(SHORT)
+          during = shown(root).tool
+          if (ending === 'a cancel') controller.abort()
+        },
+        onMemoryEnough: () => wait.clear()
+      }).then((lock) => lock.ok && lock.release())
+      // What a run does however its wait ended.
+      wait.clear()
+      expect(during).toContain('waiting for memory')
+      expectNoWait(root)
+    })
+  }
+
+  it('shows nothing for a record of another process', () => {
+    const root = tempDir()
+    lockedBy(root, process.pid)
+    writer(root, process.pid + 1).note(SHORT)
+    expectNoWait(root)
+  })
+
+  it('shows nothing for a record of a dead process', () => {
+    const root = tempDir()
+    const dead = spawnSync(process.execPath, ['-e', '']).pid
+    lockedBy(root, dead)
+    writer(root, dead).note(SHORT)
+    expect(shown(root).table).not.toContain('waiting')
+  })
+
+  it('shows nothing for a record it cannot read', () => {
+    const root = tempDir()
+    lockedBy(root, process.pid)
+    mkdirSync(dirname(runWaitPath(root, TASK)), { recursive: true })
+    writeFileSync(runWaitPath(root, TASK), 'not json')
+    expectNoWait(root)
   })
 })
