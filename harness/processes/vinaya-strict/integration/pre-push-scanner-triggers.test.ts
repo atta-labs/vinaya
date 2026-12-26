@@ -206,3 +206,32 @@ describe('every folder-scanning test in this repository declares its roots and i
     expect(missing).toEqual([])
   })
 })
+
+// A review round's smaller plan keeps a listed rule test and drops the rest, so every test declared as reading the
+// tree is on one list or the other: kept in a round, or left to the required check, each with its reason.
+describe('rule test lists', () => {
+  type Lists = Record<'review-round' | 'review-round-left-out', Record<string, string>>
+  const lists = JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/test-suites/file-level-tests.json'), 'utf8')) as Lists
+  const kept = lists['review-round']
+  const leftOut = lists['review-round-left-out']
+  const notOnExactlyOneList = (declared: readonly string[]) =>
+    declared.filter((test) => Number(test in kept) + Number(test in leftOut) !== 1)
+  const declared = SCANNER_DECLARATIONS.map((d) => d.test)
+
+  it('every declared folder-scanning test is on exactly one list', () => {
+    expect(notOnExactlyOneList(declared)).toEqual([])
+    expect(Object.keys(kept).filter((test) => test in leftOut)).toEqual([])
+  })
+
+  it('every entry names an existing file, with a reason', () => {
+    const entries = [...Object.entries(kept), ...Object.entries(leftOut)]
+    expect(entries.length).toBeGreaterThan(0)
+    expect(entries.filter(([test]) => !existsSync(join(REPO_ROOT, test)))).toEqual([])
+    expect(entries.filter(([, reason]) => reason.trim() === '')).toEqual([])
+  })
+
+  it('reports a declared test on neither list', () => {
+    const madeUp = 'apps/cli/tests/made-up-scanner.test.ts'
+    expect(notOnExactlyOneList([...declared, madeUp])).toEqual([madeUp])
+  })
+})

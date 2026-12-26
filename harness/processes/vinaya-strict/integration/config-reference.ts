@@ -963,6 +963,20 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
 }`
   },
   {
+    key: 'prePush.roundTests',
+    type: "'change' (optional)",
+    semantics: [
+      "Chooses the smaller test plan for a review round in a self-hosting repository: of the tests the selection picks for the whole branch, a round keeps the test files the branch changed or added, those beside a changed file whose name starts with that file's name, the ones every push runs, the listed rule tests and any the caller names. The rest run only in the required check, which runs every test for a pull request whose base commit has this setting.",
+      'Needs `prePush.readyTests`, which hands the tests to that check; a configuration without it is refused, as is any other value. Read from the default branch only. Absent means a review round runs what it runs today.'
+    ],
+    example: `{
+  "prePush": {
+    "readyTests": { "mode": "ci", "workflow": ".github/workflows/ci.yml", "check": "Vinaya CI" },
+    "roundTests": "change"
+  }
+}`
+  },
+  {
     key: 'prePush.advisoryWorkflows',
     type: 'string[] (optional)',
     semantics: [

@@ -607,6 +607,12 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // differing pair in both is refused. Absent with no opt-in, nothing extra is
   // owed.
   //
+  // `roundTests: "change"` chooses the smaller test plan for a review round
+  // (the change's own tests and the listed rule tests); absent leaves a round
+  // as it is. The rest then run only in the required check, so it is refused
+  // without `readyTests` (`roundTestsNeedReadyTests`). The CI base guard reads
+  // it from the base commit and runs every test while it is set.
+  //
   // `advisoryWorkflows` lists workflow files (under `.github/workflows/`)
   // whose runs never hold a review-loop run: the loop's CI read counts none of
   // their check runs or workflow runs, so one that fails, is cancelled or never
@@ -632,6 +638,7 @@ export const VINAYA_CONFIG_FRAGMENT = {
         })
         .strict()
         .optional(),
+      roundTests: z.literal('change').optional(),
       advisoryWorkflows: z
         .array(
           z.string().regex(/^\.github\/workflows\/[^/\s]+\.ya?ml$/, 'a workflow file path under .github/workflows/')
@@ -727,6 +734,19 @@ function decisionRecordsOutsideDoctrine(config: VinayaSectionConfig, ctx: z.Refi
   if (path === undefined || outsideRepositoryReason(path)) return
   const issue = decisionRecordsPathIssue(path, config.proseGates?.doctrineRoot)
   if (issue) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['decisionRecords', 'path'], message: issue })
+}
+
+/**
+ * One rule spans two `prePush` keys: a review round may run fewer tests only where the ready push hands the tests to
+ * the required check, which then runs them all.
+ */
+function roundTestsNeedReadyTests(config: VinayaSectionConfig, ctx: z.RefinementCtx): void {
+  if (config.prePush?.roundTests === undefined || config.prePush.readyTests !== undefined) return
+  ctx.addIssue({
+    code: z.ZodIssueCode.custom,
+    path: ['prePush', 'roundTests'],
+    message: 'prePush.roundTests needs prePush.readyTests, which hands the tests to the required check'
+  })
 }
 
 // ── Keys the machine-wide file may not set ──────────────────────────────────
@@ -995,6 +1015,14 @@ export function resolveCollisionThreshold(config: VinayaSectionConfig | null): n
 
 /** How many independent plan review rounds in a row may bring no progress before review stops and the Principal decides. */
 export const DEFAULT_REVIEW_ROUND_LIMIT = 2
+
+/** What a review round's test run covers: the change's own tests, or the selection a push makes. */
+export type RoundTestsSetting = 'change' | 'selection'
+
+/** The resolved `prePush.roundTests`: `change` when declared, else a review round runs what it runs today. */
+export function resolveRoundTests(config: VinayaSectionConfig | null): RoundTestsSetting {
+  return config?.prePush?.roundTests ?? 'selection'
+}
 
 /** Which agent reviews a plan: the one the Planner runs on, or the other one. */
 export const REVIEW_AGENT_SETTINGS = ['same', 'different'] as const
@@ -1344,7 +1372,7 @@ export const VINAYA_GLOBAL_ONLY_KEYS = {
 export const VINAYA_CONFIG_SECTION = {
   keys: Object.keys(VINAYA_CONFIG_FRAGMENT) as (keyof typeof VINAYA_CONFIG_FRAGMENT)[],
   fragment: VINAYA_CONFIG_FRAGMENT,
-  refinements: [decisionRecordsOutsideDoctrine],
+  refinements: [decisionRecordsOutsideDoctrine, roundTestsNeedReadyTests],
   globalOnlyKeys: Object.values(VINAYA_GLOBAL_ONLY_KEYS),
   resolvers: {
     resolveReleaseActor,
