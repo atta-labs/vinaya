@@ -20,6 +20,9 @@ import { parseRulingMarker } from '@harness/workflow/tools/task-contract/ruling-
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { unconsumedSendBackOf } from '../review-gate-input'
 import { markerComments } from '../driver/developer-dispatch.js'
+import { PRINCIPAL_TEST_PLAN_WAIT_CHECK_RUN_NAME } from '../principal-test-plan-wait-check-name.js'
+import { evaluateTestPlanGate } from '@harness/workflow/checks/test-plan-gate'
+import { readLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
 import type { BatchTask } from './batch-record'
 import {
   FAILED_WORKFLOW_CONCLUSIONS,
@@ -91,6 +94,8 @@ export type MergeReading = {
   unconsumedSendBack: boolean
   /** A Principal ruling of any kind posted after the newest approval of either review role. */
   rulingAfterPublication: boolean
+  /** The pull request's description, read for the open items it shows. */
+  body?: string
 }
 
 export type MergeInput = {
@@ -200,6 +205,45 @@ export function mergeCommitStatusWarnings(checks: MergeChecks): string[] {
     .map((status) => `commit status ${status.context} is ${status.state.toLowerCase()} and not required`)
 }
 
+/** The body's text as one log line holds it: no control character reaches a terminal. */
+function printable(text: string): string {
+  return text.replace(/\p{Cc}/gu, ' ').trim()
+}
+
+/**
+ * The open items the pull request's body shows, read with the parsers the merge check uses: each unticked
+ * `[principal]` item due before merge, each unticked `[live]` line, and each `[live]` line recorded only at a head
+ * other than `head`, named with both heads.
+ */
+function openBodyItems(body: string, branch: string, head: string): string[] {
+  const record = readLiveRecord(body)
+  const current = new Set(record.filter((entry) => entry.head === head).map((entry) => entry.command))
+  // The one line an ambiguous record reads as names no command and no head, so it is never stale.
+  const stale = record.filter((entry) => entry.command !== '' && !current.has(entry.command))
+  const staleLines = new Set(stale.map((entry) => entry.line))
+  const unticked = evaluateTestPlanGate(body, branch)
+    .messages.map((message) => message.trim())
+    .filter((line) => /^[-*]\s+\[\s\]/.test(line) && !staleLines.has(line))
+    .map((line) => line.replace(/^[-*]\s+\[\s\]\s*/, '').replaceAll('**', ''))
+  return [
+    ...unticked.map((item) => `unticked ${item}`),
+    ...stale.map(
+      (entry) => `[live] \`${entry.command}\` was recorded at head ${entry.head}, not the current head ${head}`
+    )
+  ].map(printable)
+}
+
+/** The checks' blockers, with the red Principal wait naming what the pull request's body still holds open. */
+function namingOpenItems(blockers: string[], reading: MergeReading, head: string): string[] {
+  const wait = blockers.findIndex((blocker) =>
+    blocker.includes(`check ${PRINCIPAL_TEST_PLAN_WAIT_CHECK_RUN_NAME} is completed `)
+  )
+  if (wait === -1) return blockers
+  const items = openBodyItems(reading.body ?? '', reading.branch, head)
+  if (items.length === 0) return blockers
+  return blockers.map((blocker, at) => (at === wait ? `${blocker} (open: ${items.join(', ')})` : blocker))
+}
+
 /** Why a pull request is not mergeable yet, in the order the conditions are listed; empty when every condition holds. */
 export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeInput): string[] {
   const blockers: string[] = []
@@ -227,7 +271,7 @@ export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeI
     blockers.push(`no security review pass on the head (${reading.facts.security ?? 'none'})`)
   if (reading.unconsumedSendBack) blockers.push('a send-back ruling is not consumed yet')
   if (reading.rulingAfterPublication) blockers.push('a Principal ruling is newer than the publication')
-  return blockers
+  return namingOpenItems(blockers, reading, publishedHead)
 }
 
 /**
@@ -333,10 +377,11 @@ type PrView = {
   mergeable?: string
   mergeStateStatus?: string
   author?: { login?: string } | null
+  body?: string | null
 }
 
 const PR_FIELDS =
-  'number,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,author,statusCheckRollup,comments'
+  'number,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,author,statusCheckRollup,comments,body'
 const READ_TIMEOUT_MS = 20_000
 const READ_MAX_BUFFER = 64 * 1024 * 1024
 
@@ -409,7 +454,8 @@ export function readMergeReading(
     checks,
     workflowRuns: workflowRuns as RestWorkflowRun[] | null,
     unconsumedSendBack: unconsumedSendBackOf(comments, principals, pr, posted) !== null,
-    rulingAfterPublication: rulingFollowsPublication(comments, principals)
+    rulingAfterPublication: rulingFollowsPublication(comments, principals),
+    body: view.body ?? ''
   }
 }
 

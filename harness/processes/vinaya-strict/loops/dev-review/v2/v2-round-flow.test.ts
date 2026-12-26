@@ -2671,7 +2671,7 @@ const carries = (observed: Awaited<ReturnType<typeof runV2>>) =>
 
 for (const agent of AGENTS) {
   describe(`approvals across a proven conflict repair (${agent})`, () => {
-    test('an unchanged own patch carries both approvals: no reviewer, scan or check; ready tests and CI on the merge', async () => {
+    test('an unchanged own patch carries both approvals: no reviewer, scan or local check; live check, ready tests and CI', async () => {
       const { scenario, merged } = approvedThenConflicting(KEPT_BOTH)
       const observed = await runV2(agent, scenario)
       const head = merged[0] as string
@@ -2681,7 +2681,7 @@ for (const agent of AGENTS) {
       expect(observed.spawns['code-reviewer']).toBe(0)
       expect(observed.spawns['security-reviewer']).toBe(0)
       const nodes = observed.steps.map((step) => step.node)
-      for (const skipped of ['run-mechanical-gates', 'run-security-scan', 'dispatch-reviewers', 'run-live-checks'])
+      for (const skipped of ['run-mechanical-gates', 'run-security-scan', 'dispatch-reviewers'])
         expect(nodes).not.toContain(skipped)
       expect(observed.gateRuns).toBe(0)
       // The ready push and CI ran on the merge itself, and nothing was posted again or relabeled.
@@ -4765,8 +4765,8 @@ for (const agent of AGENTS) {
       expect(graded(observed.world.body, VENDOR_LINE, head)).toBe('fail')
     })
 
-    test('outcomes of another head cause no body write, and the merge stays held', async () => {
-      // The refused head takes a merge of a moved default branch: the approvals carry, and no live check runs on it.
+    test('outcomes of another head are not recorded: the line runs again at the carried head', async () => {
+      // The refused head takes a merge of a moved default branch: the approvals carry, and the line runs on the merge.
       const observed = await liveRun(agent, {
         failingTests: (attempt) => (attempt === 1 ? ['/repo/b.test.ts'] : []),
         developer: (attempt, world) =>
@@ -4783,10 +4783,9 @@ for (const agent of AGENTS) {
       expect(observed.outcome).toBe('completed')
       const head = observed.world.remote
       expect(head).not.toBe(observed.world.readyHeads[0] as string)
-      expect(observed.world.liveRuns).toEqual([LIVE_LINE])
-      expect(observed.world.bodyWrites).toEqual([])
-      expect(observed.world.body).not.toContain('VINAYA:LIVE')
-      expect(graded(observed.world.body, LIVE_LINE, head)).toBe('fail')
+      expect(observed.world.liveRuns).toEqual([LIVE_LINE, LIVE_LINE])
+      expect(observed.world.body).not.toContain(observed.world.readyHeads[0] as string)
+      expect(graded(observed.world.body, LIVE_LINE, head)).toBe('pass')
     })
 
     test('a body that already holds the same record is not written again', async () => {
@@ -4867,6 +4866,215 @@ for (const agent of AGENTS) {
       expect(observed.driverLegs).toBe(2)
       expect(observed.world.liveRuns).toEqual([LIVE_LINE])
       expect(graded(observed.world.bodyAtCiRead[0] as string, LIVE_LINE, observed.world.remote)).toBe('pass')
+    })
+  })
+}
+
+// A carried head is a new commit, so the brief's `[live]` lines run on it before the ready push: after a repair of
+// a published pull request found by a fresh run, after one inside the run that approved it, and after a refused
+// ready push.
+const passedAt = (body: string, head: string) =>
+  body.includes(`- [x] **[live]** \`${LIVE_LINE}\` — passed at \`${head}\``)
+
+/** A published, approved pull request a fresh run repairs with a merge that leaves its own patch as it was. */
+const publishedRepair = (extra: Scenario = {}) => {
+  const { scenario, merged } = approvedThenConflicting(KEPT_BOTH, {
+    live: [LIVE_LINE],
+    stagedBody: LIVE_BODY,
+    ...extra
+  })
+  const setUp = scenario.setUp
+  scenario.setUp = (world) => {
+    setUp?.(world)
+    world.body = LIVE_BODY
+  }
+  return { scenario, merged }
+}
+
+/** A run that approves and publishes, then repairs a conflict its own CI read left behind. */
+const repairInTheApprovingRun = (extra: Scenario = {}) => {
+  const heads = { judged: '', merged: '' }
+  const scenario: Scenario = {
+    live: [LIVE_LINE],
+    stagedBody: LIVE_BODY,
+    setUp: (world) => {
+      world.moveMainWith({ [ASSERTION]: assertion() })
+      world.git('merge', '-q', '--ff-only', world.mainTip())
+    },
+    reviewer: (role, attempt, world) => {
+      if (role === 'code-reviewer' && attempt === 1)
+        world.moveMainWith({ [ASSERTION]: assertion(MAIN_CALL), ...MAIN_ONLY })
+      return 'approve'
+    },
+    developer: (attempt, world) =>
+      attempt === 1
+        ? {
+            output: confident(90),
+            act: () => {
+              heads.judged = world.commitFiles({ [ASSERTION]: assertion(OWN_CALL) }, true)
+              world.staged = { title: 'Feat(sample): Do the thing', body: LIVE_BODY }
+              world.remoteAfterTurn.push(world.remote)
+            }
+          }
+        : attempt === 2
+          ? {
+              output: confident(90),
+              act: () => {
+                heads.merged = world.mergeMainWith({ [ASSERTION]: KEPT_BOTH }, true)
+              }
+            }
+          : undefined,
+    ...extra
+  }
+  return { scenario, heads }
+}
+
+/** A turn that only merges a moved default branch, leaving the pull request's own patch as it was. */
+const mergeOnly = (attempt: number, world: World) => ({
+  output: confident(90),
+  act: () => {
+    world.moveMainWith({ [`other-${attempt}.ts`]: 'export const other = 1\n' })
+    world.mergeMainWith({}, true)
+  }
+})
+
+/** A refused ready push before any pull request, then turns that only merge the moved default branch. */
+const refusedThenMerged = (extra: Scenario = {}): Scenario => ({
+  live: [LIVE_LINE],
+  stagedBody: LIVE_BODY,
+  failingTests: (attempt) => (attempt === 1 ? ['/repo/b.test.ts'] : []),
+  developer: (attempt, world) => (attempt === 1 ? undefined : mergeOnly(attempt, world)),
+  ...extra
+})
+
+for (const agent of AGENTS) {
+  describe(`live check on a carried head (${agent})`, () => {
+    test('after a repair of a published pull request in a fresh run, the line runs once at the new head', async () => {
+      const { scenario, merged } = publishedRepair()
+      const observed = await runV2(agent, scenario)
+      const head = merged[0] as string
+      expect(observed.outcome).toBe('completed')
+      expect(carries(observed)).toEqual(['carry'])
+      expect(observed.world.liveRuns).toEqual([LIVE_LINE])
+      expect(observed.spawns['code-reviewer']).toBe(0)
+      expect(observed.spawns['security-reviewer']).toBe(0)
+      expect(observed.gateRuns).toBe(0)
+      expect(passedAt(observed.world.body, head)).toBe(true)
+      expect(graded(observed.world.body, LIVE_LINE, head)).toBe('pass')
+      const nodes = observed.steps.map((step) => step.node)
+      expect(nodes.indexOf('run-live-checks')).toBeGreaterThan(-1)
+      expect(nodes.indexOf('run-live-checks')).toBeLessThan(nodes.indexOf('ready-push'))
+    })
+
+    test('after a repair inside the run that approved it, the line runs once at the new head', async () => {
+      const { scenario, heads } = repairInTheApprovingRun()
+      const observed = await runV2(agent, scenario)
+      expect(observed.outcome).toBe('completed')
+      expect(carries(observed)).toEqual(['carry'])
+      // Once on the approved head, once on the merge.
+      expect(observed.world.liveRuns).toEqual([LIVE_LINE, LIVE_LINE])
+      expect(records(observed, 'run-live-checks').map((record) => record.head)).toEqual([heads.judged, heads.merged])
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+      expect(passedAt(observed.world.body, heads.merged)).toBe(true)
+      expect(graded(observed.world.body, LIVE_LINE, heads.merged)).toBe('pass')
+    })
+  })
+
+  describe(`live check does not repeat (${agent})`, () => {
+    const unchanged = (extra: Scenario = {}): Scenario => ({
+      live: [LIVE_LINE],
+      stagedBody: LIVE_BODY,
+      failingTests: (attempt) => (attempt === 1 ? ['/repo/b.test.ts'] : []),
+      developer: (attempt) => (attempt === 2 ? { output: confident(90) } : undefined),
+      ...extra
+    })
+    const ranOnce = (observed: Awaited<ReturnType<typeof runV2>>) => {
+      expect(observed.outcome).toBe('completed')
+      expect(carries(observed)).toEqual(['carry'])
+      expect(observed.world.liveRuns).toEqual([LIVE_LINE])
+      expect(passedAt(observed.world.body, observed.world.remote)).toBe(true)
+      expect(graded(observed.world.body, LIVE_LINE, observed.world.remote)).toBe('pass')
+    }
+
+    test('a refused ready push with an unchanged head and no pull request', async () => {
+      const observed = await runV2(agent, unchanged())
+      expect(records(observed, 'run-live-checks')).toHaveLength(2)
+      ranOnce(observed)
+    })
+
+    test('a restart behind the live check of a carried head', async () => {
+      const observed = await runV2(
+        agent,
+        unchanged({ restartAfter: { step: 'run-live-checks', occurrence: 2, beforeResume: () => {} } })
+      )
+      expect(observed.driverLegs).toBe(2)
+      ranOnce(observed)
+    })
+  })
+
+  describe(`live check fails on a carried head (${agent})`, () => {
+    test('the Developer gets the failed line and both reviewers judge the next head', async () => {
+      // The fix leaves the pull request's own patch as it was: the posted approvals would carry, were they not withdrawn.
+      const { scenario, merged } = publishedRepair({ liveFails: (run) => run === 1 })
+      const repair = scenario.developer
+      scenario.developer = (attempt, world) => (attempt === 2 ? mergeOnly(attempt, world) : repair?.(attempt, world))
+      const observed = await runV2(agent, scenario)
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(2)
+      expect(observed.prompts.developer[1]).toContain(LIVE_LINE)
+      expect(observed.prompts.developer[1]).toContain(merged[0] as string)
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      expect(observed.spawns['security-reviewer']).toBe(1)
+      expect(observed.world.remote).not.toBe(merged[0] as string)
+      expect(graded(observed.world.body, LIVE_LINE, observed.world.remote)).toBe('pass')
+    })
+
+    test('after a failure in the run that approved the head, an unchanged own patch is reviewed in full', async () => {
+      const observed = await runV2(agent, refusedThenMerged({ liveFails: (run) => run === 2 }))
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns.developer).toBe(3)
+      expect(observed.prompts.developer[2]).toContain(LIVE_LINE)
+      expect(observed.spawns['code-reviewer']).toBe(2)
+      expect(observed.spawns['security-reviewer']).toBe(2)
+    })
+
+    test('at the last allowed round the run pauses with max_rounds', async () => {
+      const { scenario } = publishedRepair({ liveFails: () => true, policy: { maxRounds: 1 } })
+      const observed = await runV2(agent, scenario)
+      expect(observed.outcome).toBe('pause:max_rounds')
+      expect(observed.spawns.developer).toBe(1)
+      expect(observed.world.readyRuns).toEqual([])
+    })
+
+    test('at the last round of the run that approved it, the close is logged once as stopped', async () => {
+      const { scenario } = repairInTheApprovingRun({ liveFails: (run) => run === 2, policy: { maxRounds: 1 } })
+      const observed = await runV2(agent, scenario)
+      expect(observed.outcome).toBe('pause:max_rounds')
+      const closes = observed.rawEvents.filter((event) => event.event === 'journal_finalized')
+      expect(closes.map((event) => event.result)).toEqual(['stopped'])
+      expect(observed.rawEvents.filter((event) => event.event === 'paused')).toHaveLength(1)
+    })
+  })
+
+  describe(`completion events after a carried live check (${agent})`, () => {
+    const loggedOnce = (observed: Awaited<ReturnType<typeof runV2>>) => {
+      expect(observed.outcome).toBe('completed')
+      expect(carries(observed)).toEqual(['carry'])
+      expect(records(observed, 'run-live-checks')).toHaveLength(2)
+      const green = observed.rawEvents.filter((event) => event.event === 'round_ended' && event.outcome === 'green')
+      expect(green).toHaveLength(1)
+      const closes = observed.rawEvents.filter((event) => event.event === 'journal_finalized')
+      expect(closes.map((event) => event.result)).toEqual(['merged_ready'])
+    }
+
+    test('after a repair in the run that approved it, the round end and the close are each logged once', async () => {
+      const { scenario } = repairInTheApprovingRun()
+      loggedOnce(await runV2(agent, scenario))
+    })
+
+    test('after a refused ready push and a merge, the round end and the close are each logged once', async () => {
+      loggedOnce(await runV2(agent, refusedThenMerged()))
     })
   })
 }
