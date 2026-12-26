@@ -3,4 +3,4 @@
  * they searched for. This is the one switch. `false` takes the terminal off the task's page and out of its drawer, and
  * the terminal route answers that there is none, so no line leaves the server.
  */
-export const TERMINAL_IS_PUBLIC: boolean = false
+export const TERMINAL_IS_PUBLIC: boolean = true
