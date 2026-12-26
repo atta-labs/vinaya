@@ -74,11 +74,12 @@ type World = {
   /** What the fakes answer. */
   answers: {
     checkFindings: string[]
-    reviewFindings: { task: number | null; question: number; resolution: string }[]
+    reviewFindings: { task: number | null; question: number; resolution: string; needsPerson?: boolean }[]
     batchError: string | null
     publishError: string | null
     plannerFails: boolean
     approveRefusal: string | null
+    roundsAllowed: number
   }
   /** The number of each task whose Issue was written, one entry per write. */
   writes: number[]
@@ -98,7 +99,8 @@ function world(over: Partial<BuildDeps> = {}): World {
     batchError: null,
     publishError: null,
     plannerFails: false,
-    approveRefusal: null
+    approveRefusal: null,
+    roundsAllowed: 3
   }
   const writes: number[] = []
   const configuration = new Map<string, number>()
@@ -138,6 +140,8 @@ function world(over: Partial<BuildDeps> = {}): World {
             const status = {
               fingerprint,
               roundsSpent: rounds,
+              roundsAllowed: answers.roundsAllowed,
+              stopped: false,
               approved: applies && round?.approved === true,
               stale: round !== null && !applies,
               principalApproved: principal.has(fingerprint),
@@ -154,7 +158,7 @@ function world(over: Partial<BuildDeps> = {}): World {
             rounds++
             round = { fingerprint, approved: answers.reviewFindings.length === 0 }
             const verdict = round.approved ? 'approved' : 'not_approved'
-            return { ok: true, result: { fingerprint, verdict, openFindings: openFindings() } }
+            return { ok: true, result: { round: rounds, fingerprint, verdict, openFindings: openFindings() } }
           }
           if (tool === 'plan_approve') {
             // The Principal's approval that is there already is the answer, whoever asks.
@@ -1057,5 +1061,209 @@ describe('the plan held against the new tip', () => {
     expect(result.message).toContain('issue-validation Premises')
     expect(w.writes).toEqual([])
     expect(w.calls.some((call) => call.startsWith('batch'))).toBe(false)
+  })
+})
+
+describe('build corrects its own plan', () => {
+  const on = () => ({ planning: { autoApprove: true } }) as never
+  const turnedOn = (over: Partial<BuildDeps> = {}) => world({ loadTrustAnchor: on, ...over })
+  const finding = { task: 1, question: 2, resolution: 'name a check' }
+  const recordOf = (tranche = TRANCHE) =>
+    JSON.parse(readFileSync(join(root, 'runtime', 'build', `${tranche}.json`), 'utf8'))
+  const rounds = (w: World) => w.calls.filter((call) => call === 'plan_review_start').length
+  const revisions = (w: World) => planners(w) - 1
+
+  /** After the planning dispatch, each further one is a revision: `revise` changes the stored draft and the answers. */
+  function revising(w: World, revise: (n: number) => void | 'unchanged' | 'interrupted') {
+    const dispatch = w.deps.dispatch
+    let n = -1
+    w.deps.dispatch = async (...args) => {
+      n++
+      if (n === 0) return dispatch(...args)
+      w.calls.push(`dispatch revision withheld=${args[3].plannerSeat?.withheldTools.join(',')}`)
+      w.prompts.push(args[2])
+      const effect = revise(n)
+      if (effect === 'interrupted') return { failureReason: 'killed' } as never
+      if (effect !== 'unchanged') {
+        const { scopeDocument: _dropped, ...draft } = w.plan.draft as PlanDraft
+        w.plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\nrevision ${n}` })) }
+      }
+      return { failureReason: undefined } as never
+    }
+  }
+
+  it('revises after a blocked round and publishes once a round approves, printing each round', async () => {
+    const printed: string[] = []
+    const w = turnedOn({ out: (line) => printed.push(line) })
+    w.answers.reviewFindings = [finding]
+    revising(w, () => {
+      w.answers.reviewFindings = []
+    })
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('started')
+    expect(w.calls).toEqual([
+      'dispatch planner codex withheld=plan_approve,plan_publish',
+      'plan_review_start',
+      'dispatch revision withheld=plan_approve,plan_publish',
+      'plan_review_start',
+      'plan_approve by=configuration',
+      'plan_publish',
+      `batch ${TRANCHE} codex`
+    ])
+    expect(w.prompts[1]).toContain('task 1, question 2: name a check')
+    expect(w.prompts[1]).toContain('Feat(app): Write the file')
+    expect(w.prompts[1]).toContain(DOCUMENT)
+    expect(w.judged).toEqual([DOCUMENT, DOCUMENT])
+    expect(printed).toContain(`Plan review round 1 of \`${TRANCHE}\`: 1 finding, not approved.`)
+    expect(printed).toContain(`The Planner revises the plan \`${TRANCHE}\` on codex.`)
+    expect(printed).toContain(`Plan review round 2 of \`${TRANCHE}\`: 0 findings, approved.`)
+  })
+
+  it('stops once the limit of rounds is used up and prints the findings that are left', async () => {
+    const w = turnedOn()
+    w.answers.reviewFindings = [finding]
+    revising(w, () => {})
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('- task 1, question 2: name a check')
+    expect(rounds(w)).toBe(3)
+    expect(revisions(w)).toBe(2)
+    expect(w.writes).toEqual([])
+  })
+
+  it('says so and reviews nothing when the Planner leaves the plan unchanged', async () => {
+    const w = turnedOn()
+    w.answers.reviewFindings = [finding]
+    revising(w, () => 'unchanged')
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain(`left the plan \`${TRANCHE}\` unchanged`)
+    expect(rounds(w)).toBe(1)
+    expect(revisions(w)).toBe(1)
+    expect(recordOf().revising).toBeUndefined()
+  })
+
+  it('continues an interrupted revision with the same command', async () => {
+    const w = turnedOn()
+    w.answers.reviewFindings = [finding]
+    revising(w, (n) => {
+      if (n === 1) {
+        // Cut short after it stored part of its work.
+        const draft = w.plan.draft as PlanDraft
+        w.plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\nhalf` })) }
+        return 'interrupted'
+      }
+      w.answers.reviewFindings = []
+    })
+    expect((await first(w)).message).toContain('The Planner dispatch on codex failed')
+    expect(recordOf().revising.findings).toEqual(['- task 1, question 2: name a check'])
+    const result = await first(w)
+    expect(result.kind, result.message).toBe('started')
+    expect(revisions(w)).toBe(2)
+    expect(rounds(w)).toBe(2)
+  })
+
+  it('stops on a finding that needs a person, prints it and revises nothing', async () => {
+    const w = turnedOn()
+    w.answers.reviewFindings = [{ ...finding, needsPerson: true }]
+    revising(w, () => {})
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('name a check (a person must decide this)')
+    expect(revisions(w)).toBe(0)
+    expect((await first(w)).message).toContain('a person must decide this')
+    expect(rounds(w)).toBe(1)
+  })
+
+  it('corrects a finding of the whole-plan check and counts it against the limit', async () => {
+    const w = turnedOn()
+    w.answers.checkFindings = ['task 1: no Surface']
+    revising(w, (n) => {
+      if (n === 1) {
+        w.answers.checkFindings = []
+        w.answers.reviewFindings = [finding]
+      }
+    })
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(w.prompts[1]).toContain('task 1: no Surface')
+    // Three rounds are allowed, and the check's correction used one of the corrections.
+    expect(revisions(w)).toBe(2)
+    expect(rounds(w)).toBe(2)
+    expect(recordOf().checkCorrections).toBe(1)
+  })
+
+  it('stops correcting the whole-plan check at the limit', async () => {
+    const w = turnedOn()
+    w.answers.checkFindings = ['task 1: no Surface']
+    revising(w, () => {})
+    const result = await first(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('task 1: no Surface')
+    expect(revisions(w)).toBe(3)
+    expect(rounds(w)).toBe(0)
+  })
+
+  it('revises nothing with the key off, for a stranger, or once publication began', async () => {
+    for (const over of [{}, { loadTrustAnchor: on, readActor: () => 'someone' }]) {
+      const w = world(over)
+      w.answers.reviewFindings = [finding]
+      const result = await first(w)
+      expect(result.kind).toBe('refused')
+      expect(planners(w)).toBe(1)
+      rmSync(join(root, 'runtime'), { recursive: true })
+    }
+    const w = turnedOn()
+    w.answers.publishError = 'the forge could not be reached'
+    await first(w)
+    w.answers.checkFindings = ['task 1: no Surface']
+    const draft = w.plan.draft as PlanDraft
+    w.plan.draft = { ...draft, tasks: draft.tasks.map((t) => ({ ...t, body: `${t.body}\nedited` })) }
+    expect((await first(w)).message).toContain('task 1: no Surface')
+    expect(planners(w)).toBe(1)
+  })
+})
+
+describe('a document with a long file name', () => {
+  const LONG = 'docs/export-every-list-a-reader-has-ever-made.md'
+  const NAME = buildTrancheName(LONG)
+  const build = (w: World, document = LONG) => runBuild({ document, agent: 'codex' }, w.deps)
+
+  it('is shortened before the version suffix to fit the label', () => {
+    expect(NAME).toBe('export-every-list-a-reader-has-e-v1')
+    expect(`vinaya/tranche:${NAME}`.length).toBeLessThanOrEqual(50)
+    expect(buildTrancheName('export-every-list-a-reader-has-ever-made-v12.md')).toBe(
+      'export-every-list-a-reader-has-v12'
+    )
+    expect(() => buildTrancheName(`a-v${'1'.repeat(40)}.md`)).toThrow('50 characters')
+  })
+
+  it('is planned under the shortened name, which is printed', async () => {
+    const printed: string[] = []
+    const w = world({ out: (line) => printed.push(line) })
+    writeFileSync(join(work, LONG), DOCUMENT)
+    const dispatch = w.deps.dispatch
+    w.deps.dispatch = async (...args) => {
+      const handle = await dispatch(...args)
+      w.plan.draft = { ...(w.plan.draft as PlanDraft), tranche: NAME }
+      return handle
+    }
+    const result = await build(w)
+    expect(result.kind, result.message).toBe('stopped')
+    expect(printed.join('\n')).toContain(`The plan is named \`${NAME}\``)
+  })
+
+  it('refuses, naming the label limit and starting no Planner, when another document holds the shortened name', async () => {
+    const w = world()
+    writeFileSync(join(work, LONG), DOCUMENT)
+    mkdirSync(join(root, 'runtime', 'build'), { recursive: true })
+    writeFileSync(
+      join(root, 'runtime', 'build', `${NAME}.json`),
+      JSON.stringify({ document: 'docs/other.md', sha256: 'x', tranche: NAME, agent: 'codex', planning: null })
+    )
+    const result = await build(w)
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('50 characters')
+    expect(planners(w)).toBe(0)
   })
 })
