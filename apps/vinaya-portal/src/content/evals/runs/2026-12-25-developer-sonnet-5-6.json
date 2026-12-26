@@ -1,0 +1,91 @@
+{
+  "id": "2026-12-25-developer-sonnet-5-6",
+  "set": "developer",
+  "counted": true,
+  "startedAt": "2026-12-25T00:37:00+07:00",
+  "model": "Claude Sonnet 5.6",
+  "commit": "85975f4b1d398461e5a3fbf9dc6a89593897993c",
+  "outputTokens": null,
+  "cases": {
+    "pr-1012": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1060": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1074": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1079": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1088": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1091": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1093": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1094": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1100": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1151": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1166": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1213": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1240": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1249": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1273": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1320": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    }
+  }
+}

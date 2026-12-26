@@ -1,0 +1,155 @@
+{
+  "id": "2026-12-24-missed-sonnet-5-6",
+  "set": "missed-bugs",
+  "counted": true,
+  "startedAt": "2026-12-24T12:30:09+07:00",
+  "model": "Claude Sonnet 5.6",
+  "commit": "446229ab302329fa5ea40bbabff776a19e9e0623",
+  "outputTokens": 822294,
+  "cases": {
+    "pr-1208": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-1391": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-1689": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2124": {
+      "tries": 2,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2201": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2340": {
+      "tries": 2,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2342": {
+      "tries": 2,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2348": {
+      "tries": 2,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2353": {
+      "tries": 2,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2355": {
+      "tries": 2,
+      "named": 1,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2420": {
+      "tries": 2,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-245": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2654": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2749": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2851": {
+      "tries": 2,
+      "named": 1,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2949": {
+      "tries": 2,
+      "named": 1,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-2998": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-451": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-591": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-622": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-859": {
+      "tries": 2,
+      "named": 0,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-872": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-886": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-966": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    },
+    "pr-979": {
+      "tries": 2,
+      "named": 2,
+      "blocked": 2,
+      "unfinished": 0
+    }
+  }
+}

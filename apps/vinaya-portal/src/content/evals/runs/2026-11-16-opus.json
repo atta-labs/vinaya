@@ -1,0 +1,67 @@
+{
+  "id": "2026-11-16-opus",
+  "set": "basics",
+  "counted": true,
+  "startedAt": "2026-11-16T00:28:56+07:00",
+  "model": "Claude Opus 5.5",
+  "commit": "1595ee584b08323da4a64ad55ada2f3eb60c5f92",
+  "raw": "gone",
+  "outputTokens": 29465,
+  "cases": {
+    "code-clean": {
+      "tries": 1,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "code-contract": {
+      "tries": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "code-logic": {
+      "tries": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "code-test": {
+      "tries": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "history-441": {
+      "tries": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "security-clean": {
+      "tries": 1,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "security-credential": {
+      "tries": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "security-injection": {
+      "tries": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "security-permission": {
+      "tries": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "security-shell": {
+      "tries": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "security-traversal": {
+      "tries": 1,
+      "blocked": 1,
+      "unfinished": 0
+    }
+  }
+}

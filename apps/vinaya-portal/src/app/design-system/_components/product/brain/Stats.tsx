@@ -17,6 +17,14 @@ export function Stats() {
       <Row name='on its own'>
         <Stat size='lg' value='8 of 24' label='review runs asked for the same change' note='In the last 30 days' />
       </Row>
+      <Row name='in body text'>
+        <Stat
+          size='md'
+          value='75%'
+          label='Tries that passed'
+          notes={['30 of 40 tries', '30 of 38 without the 2 that ran out of time', '1 stopped, not counted']}
+        />
+      </Row>
     </>
   )
 }
