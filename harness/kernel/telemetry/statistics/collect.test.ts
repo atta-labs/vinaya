@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
@@ -772,5 +772,135 @@ describe('the summary version', () => {
     expect(rebuilt?.summaryVersion).toBe(SUMMARY_VERSION)
     expect(rebuilt?.seats.map((seat) => seat.seat)).toEqual(['developer'])
     expect((await store.position())?.unavailable).toBeUndefined()
+  })
+})
+
+/** One event of a batch, written under the batch's id as its run id. */
+function batchDocument(
+  batchId: string,
+  writer: string,
+  name: string,
+  extra: ReturnType<typeof str>[] = [],
+  seconds = 10
+) {
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [] },
+        scopeLogs: [
+          {
+            logRecords: [
+              {
+                eventName: name,
+                traceId: traceIdFor(batchId),
+                spanId: 'a'.repeat(16),
+                timeUnixNano: at(seconds),
+                attributes: [
+                  str(A.runId, batchId),
+                  str(A.batchId, batchId),
+                  str(A.batchTranche, 'demo-v1'),
+                  ...extra,
+                  ...stamp(writer)
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
+const waitingOn = (check: string) => [str(A.batchTaskNumber, '1'), str(A.reason, `check ${check} is queued`)]
+
+describe('batches', () => {
+  async function namesOf(storeDir: string): Promise<string[]> {
+    return (await createStatisticsStore(storeDir).batches()).flatMap((batch) => batch.heldBack.map((hold) => hold.name))
+  }
+
+  test('a batch in the folder is kept once, updated by a later event, and is no run', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'run-a', 'logs', startedDocument('run-a', 'w2'))
+    writeFolderFile(folder, 'run-a', 'traces', runSpanDocument('run-a', 'w2'))
+    writeFolderFile(folder, 'batch-a', 'logs', batchDocument('batch-a', 'b1', E.batchStarted))
+    writeFolderFile(folder, 'batch-a', 'logs', batchDocument('batch-a', 'b2', E.batchTaskWaiting, waitingOn('one')), 1)
+
+    const report = await collectSummaries({ folder, storeDir })
+    expect(report).toMatchObject({ runsRead: 1, summariesAdded: 1, unfinished: 0, noRunStart: 0 })
+    const store = createStatisticsStore(storeDir)
+    expect(await store.traceIds()).toEqual([traceIdFor('run-a')])
+    expect(await namesOf(storeDir)).toEqual(['one'])
+
+    writeFolderFile(folder, 'batch-a', 'logs', batchDocument('batch-a', 'b3', E.batchTaskWaiting, waitingOn('two')), 2)
+    expect(await collectSummaries({ folder, storeDir })).toMatchObject({ runsRead: 0, noRunStart: 0 })
+    expect(await store.batches()).toHaveLength(1)
+    expect(await namesOf(storeDir)).toEqual(['one', 'two'])
+
+    // The folder's cleaning removed an older file: what it said stays.
+    rmSync(join(folder, 'batch-a~w1~000000000001.logs.jsonl'))
+    writeFolderFile(
+      folder,
+      'batch-a',
+      'logs',
+      batchDocument('batch-a', 'b4', E.batchTaskWaiting, waitingOn('three')),
+      3
+    )
+    await collectSummaries({ folder, storeDir })
+    expect(await namesOf(storeDir)).toEqual(['one', 'two', 'three'])
+  })
+
+  test('a batch whose print was saved before batches were read is opened once more', async () => {
+    const { folder, storeDir } = dirs()
+    writeFolderFile(folder, 'batch-a', 'logs', batchDocument('batch-a', 'b5', E.batchStarted))
+    const name = 'batch-a~w1~000000000000.logs.jsonl'
+    const info = statSync(join(folder, name))
+    const store = createStatisticsStore(storeDir)
+    await store.saveFolderPrint(traceIdFor('batch-a'), [{ name, size: info.size, mtimeMs: info.mtimeMs }])
+
+    await collectSummaries({ folder, storeDir })
+    expect(await store.batches()).toHaveLength(1)
+  })
+
+  test('a batch on the server is read whole by its run filter and read again on its next event', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute({ pageSize: 1 })
+    route.add('started', 'batch-s', batchDocument('batch-s', 's1', E.batchStarted))
+    route.add('started', 'batch-s', batchDocument('batch-s', 's2', E.batchTaskWaiting, waitingOn('one')))
+
+    const report = await collectSummaries({ folder, storeDir, server: route.server() })
+    expect(report).toMatchObject({ runsRead: 0, summariesAdded: 0, noRunStart: 0 })
+    expect(route.requests.some((request) => request.run === 'batch-s')).toBe(true)
+    expect(await namesOf(storeDir)).toEqual(['one'])
+
+    route.add('started', 'batch-s', batchDocument('batch-s', 's3', E.batchCompleted, [], 90))
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    const batches = await createStatisticsStore(storeDir).batches()
+    expect(batches).toHaveLength(1)
+    expect(batches[0]?.endedAt.known).toBe(true)
+    expect(await createStatisticsStore(storeDir).traceIds()).toEqual([])
+  })
+
+  test('a batch in both sources is kept once, each event counted once', async () => {
+    const { folder, storeDir } = dirs()
+    const route = fakeRoute()
+    const refused = batchDocument('batch-b', 'r1', E.batchStartRefused, [str(A.reason, 'Task 1 (Issue #7): timeout')])
+    writeFolderFile(folder, 'batch-b', 'logs', refused)
+    route.add('started', 'batch-b', refused)
+
+    await collectSummaries({ folder, storeDir, server: route.server() })
+    const batches = await createStatisticsStore(storeDir).batches()
+    expect(batches.map((batch) => batch.refusedStarts)).toEqual([{ timeout: { refusals: 1, tasks: ['1'] } }])
+  })
+
+  test('an unreadable stored batch summary is left out, and a later read replaces it', async () => {
+    const { folder, storeDir } = dirs()
+    mkdirSync(join(storeDir, 'batches'), { recursive: true })
+    writeFileSync(join(storeDir, 'batches', `${traceIdFor('batch-a')}.json`), '{"facts":')
+    const store = createStatisticsStore(storeDir)
+    expect(await store.batches()).toEqual([])
+
+    writeFolderFile(folder, 'batch-a', 'logs', batchDocument('batch-a', 'u1', E.batchStarted))
+    await collectSummaries({ folder, storeDir })
+    expect(await store.batches()).toHaveLength(1)
   })
 })
