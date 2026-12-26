@@ -170,6 +170,7 @@ function world(batch: BatchRecord) {
   const mergeDeps: MergeStepDeps = {
     repo,
     readFactoryMode: () => mergeState.factoryMode,
+    readRequiredCheck: () => null,
     readPrincipals: () => ['daniboomerang'],
     readReading: () => mergeState.reading,
     readPublishedHead: () => HEAD,

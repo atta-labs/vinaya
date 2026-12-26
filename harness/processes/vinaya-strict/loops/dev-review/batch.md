@@ -524,6 +524,7 @@ it cannot tell yet.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:(reading.mergeState !== 'CLEAN' && reading.mergeState !== 'UNSTABLE') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:isRequired(pullRequestNumber: $pr) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:blockers.push(...requiredCheckBlockers(input)) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.codeReview !== 'APPROVE') { -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.facts.security !== 'PASS') -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-merge.ts contains:if (reading.unconsumedSendBack) blockers.push( -->
@@ -543,7 +544,19 @@ after a step ran blocks. A commit status that is not required never blocks;
 one that is failing or in error lets the merge go ahead and is named as a
 warning in the line written for that merge step, whether the step merged, was
 ready to merge or waited for another reason. A required commit status that is
-not success blocks. The Principal's test plan wait check is judged like any
+not success blocks. When the default branch's configuration names a required
+check, with `prePush.requiredCi` or `prePush.readyTests`, that check must also
+have completed with success on the published head, whether or not the code host
+requires it. It is matched by its name and by the check suite of the newest run
+of the named workflow on that head, and it does not count while that run has not
+completed. A check that is missing, queued, running, skipped, neutral,
+cancelled or failed keeps the pull request waiting, and the reason names the
+check and its state. A missing check is not by itself work for the task's run.
+Factory mode and the named check come from one read of the configuration; when
+it cannot be read, or names two different checks, nothing merges. With no check
+named, nothing extra is asked. The batch's status view and a run started alone
+apply the same rule, and with factory mode off no pull request reads ready to
+merge while the check does not count. The Principal's test plan wait check is judged like any
 other, so its open hold blocks. A failed workflow run of the head blocks,
 unless it has at least one check on the head and every one of that run's checks
 that is not passing is tolerated; the run is matched to its checks by check

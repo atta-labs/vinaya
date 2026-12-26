@@ -80,6 +80,8 @@ import { formatVibeCheck, runVibeCheck, type VibeCheckReport } from '@harness/wo
 import { gitPath } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests.js'
 import { identityOf, type ProcessIdentity } from '@harness/kernel/conformance/unit/process-registry.js'
 import {
+  type RequiredCiPolicy,
+  readTrustedRequiredCiPolicy,
   DEFERRAL_MARKER_TTL_MS,
   type DeferredTestsRecord,
   deferralMarkerText,
@@ -90,6 +92,7 @@ import {
 import { readSecretScan, SECRET_SCAN_WAIT_BOUND_MS, SECRET_SCAN_WAIT_INTERVAL_MS } from '../bin/review-post.js'
 import { dispatchRole, type PlannerSeatRegistration } from '../dispatch/dispatch.js'
 import type { MergeChecks } from './batch-merge.js'
+import type { RestWorkflowRun } from '../driver/gate-reading.js'
 import {
   approveAndPublish,
   callPlanner,
@@ -211,6 +214,7 @@ export type RequiredChecksState =
   | { state: 'green' }
   | { state: 'red'; failed: string[] }
   | { state: 'running' }
+  | { state: 'not_passed'; check: string; found: string }
   | { state: 'unreadable'; reason: string }
 
 const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
@@ -218,9 +222,14 @@ const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
 /**
  * Pure: the state of the required checks in one rollup read of the pull request, for the pushed commit `head`. Of
  * several runs of one check the latest started decides. Red when a required check or status failed, running while
- * one has not finished or none has reported yet, green only when every required one passed.
+ * one has not finished or none has reported yet, green only when every required one passed. The check the default
+ * branch names (`named`, its state read by the merge step's own judgement) is required too and counts only on success.
  */
-export function requiredChecksStateOf(checks: MergeChecks | null, head: string): RequiredChecksState {
+export function requiredChecksStateOf(
+  checks: MergeChecks | null,
+  head: string,
+  named: { check: string; state: string } | null = null
+): RequiredChecksState {
   if (checks === null) return { state: 'unreadable', reason: "the pull request's checks could not be read" }
   if (checks.head !== head)
     return { state: 'unreadable', reason: `the pull request's head is ${checks.head ?? 'unknown'}, not ${head}` }
@@ -235,7 +244,10 @@ export function requiredChecksStateOf(checks: MergeChecks | null, head: string):
     ...runs.filter((r) => r.status === 'COMPLETED' && !PASSING_CONCLUSIONS.has(r.conclusion ?? '')).map((r) => r.name),
     ...statuses.filter((s) => s.state === 'FAILURE' || s.state === 'ERROR').map((s) => s.context)
   ]
+  if (named && (named.state === 'failed' || named.state === 'cancelled') && !failed.includes(named.check))
+    failed.push(named.check)
   if (failed.length > 0) return { state: 'red', failed }
+  if (named && named.state !== 'success') return { state: 'not_passed', check: named.check, found: named.state }
   if (runs.length + statuses.length === 0) return { state: 'running' }
   const unfinished =
     runs.some((r) => r.status !== 'COMPLETED') || statuses.some((s) => s.state === 'PENDING' || s.state === 'EXPECTED')
@@ -247,6 +259,8 @@ export function requiredChecksMessage(head: string, checks: RequiredChecksState)
   const notReady = 'The pull request is not ready to merge while its required checks are not green.'
   if (checks.state === 'green') return `Required checks on ${head}: green. Every required check passed.`
   if (checks.state === 'red') return `Required checks on ${head}: red (${checks.failed.join(', ')} failed). ${notReady}`
+  if (checks.state === 'not_passed')
+    return `Required checks on ${head}: not passed (${checks.check} is ${checks.found}). ${notReady}`
   if (checks.state === 'running') return `Required checks on ${head}: still running. ${notReady}`
   return `Required checks on ${head}: could not be read (${checks.reason}). ${notReady}`
 }
@@ -290,8 +304,35 @@ async function liveRequiredChecks(pr: number, head: string): Promise<RequiredChe
   const repository = LIVE.readRepository()
   const [owner, repo] = repository?.split('/') ?? []
   if (!owner || !repo) return { state: 'unreadable', reason: 'the repository could not be read' }
-  const { fetchMergeChecks } = await import('./batch-merge.js')
-  return requiredChecksStateOf(fetchMergeChecks({ owner, repo }, pr), head)
+  return readRequiredChecks({ owner, repo }, pr, head)
+}
+
+/** The required checks of `head`, the one the default branch's configuration names among them. */
+export async function readRequiredChecks(
+  repo: { owner: string; repo: string },
+  pr: number,
+  head: string,
+  reads: {
+    requiredCheck?: () => RequiredCiPolicy | null
+    checks?: () => MergeChecks | null
+    workflowRuns?: () => RestWorkflowRun[] | null
+  } = {}
+): Promise<RequiredChecksState> {
+  const { fetchMergeChecks, fetchWorkflowRuns, namedCheckState } = await import('./batch-merge.js')
+  let required: RequiredCiPolicy | null
+  try {
+    required = (reads.requiredCheck ?? readTrustedRequiredCiPolicy)()
+  } catch (error) {
+    return { state: 'unreadable', reason: error instanceof Error ? error.message : String(error) }
+  }
+  const checks = reads.checks ? reads.checks() : fetchMergeChecks(repo, pr)
+  if (required === null || checks === null) return requiredChecksStateOf(checks, head)
+  const runs = reads.workflowRuns ? reads.workflowRuns() : fetchWorkflowRuns(repo, head)
+  if (runs === null) return { state: 'unreadable', reason: 'the workflow runs on the commit could not be read' }
+  return requiredChecksStateOf(checks, head, {
+    check: required.check,
+    state: namedCheckState(checks, runs, head, required)
+  })
 }
 
 function run(command: string, args: readonly string[], cwd: string): ProgramRun {
