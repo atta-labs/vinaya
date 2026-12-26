@@ -165,7 +165,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | A tile with a before and an after | A strip that slides under the pointer | `EngineCompileTile`, `SdkAgentTile`, `site/_components/hero-canvas/product-showcase/TileStories.tsx` | Landing tiles | live |
 | Three or four choices, each a link | Separate cards on shared lines, a mono fact and an arrow at the foot of each | `FootedCards`, `ui/shared-lines.tsx`; used by `WaysOfWork`, `site/harness/_components/HarnessSections.tsx` | `/harness` | live |
 | A few short, equal points | Numbered columns of one framed panel | `RuleStrip`, `ui/shared-lines.tsx`; used by `Rules`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
-| Points with texts of very different length | Rows of one framed panel, titles left, texts right | `RowPanel`, `ui/shared-lines.tsx`; used by `Gates`, `site/harness/_components/HarnessSections.tsx` | `/harness` | live |
+| Points with texts of very different length | Rows of one framed panel, titles left, texts right | `RowPanel`, `ui/shared-lines.tsx`; used by `Gates`, `site/harness/_components/HarnessSections.tsx`, and `Guidance`, `app/design-system/_components/guidance/Guidance.tsx` | `/harness`, `/design-system/guidance` | live |
 | What is there beside what is coming | Two lists, row beside row, one note under both | `PairedLists`, `ui/shared-lines.tsx`; used by `Today`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
 | Several points about one picture | Numbered side bar beside a window | `ShowcaseTabs`, `ui/showcase-tabs.tsx`; used by `VinayaSections`, `site/_components/hero-canvas/VinayaPresentation.tsx` | `/harness`, wide screens | live |
 | The same on a phone | Tabs as the panel's top edge | `ShowcasePanelTabs`, `ui/showcase-panel-tabs.tsx` | `/harness`, phones | live |
@@ -196,7 +196,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 
 A tile with detail is a hero's subject. Tiles with an icon and a name are products and parts. Pipes and flame are the factory that joins them.
 
-The box-and-arrow process diagram in the docs guides has its own reference, [`process-components.md`](process-components.md). Colours, type and components, live and with their contrast, are on the design system page (`/design-system`).
+The box-and-arrow process diagram in the docs guides has its own reference, [`process-components.md`](process-components.md). Colours, type and components, live and with their contrast, are on the design system page (`/design-system`). Every file that keeps this look, a rule, a skill, a check or a test, is listed under Guidance there (`/design-system/guidance`).
 
 ## House rules
 
