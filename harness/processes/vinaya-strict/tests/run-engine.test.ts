@@ -17,6 +17,7 @@ import {
   createStageNarrator,
   prBodyRefusalCode,
   readResumeRulingKind,
+  readTrustedAgentLocalPorts,
   recordDeveloperOutcome,
   refusalReceiptOf,
   stageOfPause,
@@ -1843,6 +1844,67 @@ describe("the reviewers' prompts", () => {
     expect(spawned.find((e) => e.role === 'security-reviewer')?.prompt).toBe('STUB PROMPT FOR security')
     expect(spawned.find((e) => e.role === 'developer')?.prompt).not.toContain('STUB PROMPT')
     expect(asked.sort()).toEqual(['reviewer', 'security'])
+  })
+})
+
+describe('local ports', () => {
+  const generated = (options: EngineRunOptions, role: string, file: string) =>
+    readFileSync(join(options.runtimeDir, 'engine-runs', '7', 'generated', role, file), 'utf8')
+  /**
+   * The runner's own read, from a checkout that turns the option on, with a `gh` first on the search path that
+   * answers for the default branch: `config` there, or a failure when `config` is null.
+   */
+  const readWithDefaultBranch = (config: object | null): boolean => {
+    const bin = fixtureDir('engine-local-ports-gh-')
+    const content = Buffer.from(JSON.stringify(config ?? {})).toString('base64')
+    writeFileSync(join(bin, 'gh'), config === null ? '#!/bin/sh\nexit 1\n' : `#!/bin/sh\necho '${content}'\n`, {
+      mode: 0o755
+    })
+    const checkout = fixtureDir('engine-local-ports-checkout-')
+    writeFileSync(join(checkout, 'vinaya.config.json'), '{"agentLocalPorts":true}\n')
+    const set = { PATH: `${bin}:${process.env.PATH ?? ''}`, GITHUB_REPOSITORY: 'owner/name', GITHUB_ACTIONS: 'false' }
+    const saved = Object.keys(set).map((name) => [name, process.env[name]] as const)
+    const cwd = process.cwd()
+    Object.assign(process.env, set)
+    process.chdir(checkout)
+    try {
+      return readTrustedAgentLocalPorts()
+    } finally {
+      process.chdir(cwd)
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  }
+
+  for (const [agent, file, key] of [
+    ['claude', 'role-settings.json', '"allowLocalBinding": true'],
+    ['codex', 'config.toml', 'allow_local_binding = true']
+  ] as const) {
+    test(`local ports on ${agent}: the Developer launches with the key, the reviewers without it, and one line says so`, async () => {
+      const { options } = stubRun()
+      await runEngine({ ...options, args: { ...options.args, agent }, allowLocalPorts: true })
+      expect(generated(options, 'developer', file)).toContain(key)
+      for (const role of ['code-reviewer', 'security-reviewer'])
+        expect(generated(options, role, file)).not.toContain(key)
+      const log = readFileSync(loopLogPathFor(null, 7, options.runtimeDir), 'utf8')
+      expect(log.split('agentLocalPorts is on').length - 1).toBe(1)
+    })
+  }
+
+  test('local ports: a run given no option writes no key and no line', async () => {
+    const { options } = stubRun()
+    await runEngine(options)
+    expect(generated(options, 'developer', 'role-settings.json')).not.toContain('allowLocalBinding')
+    expect(readFileSync(loopLogPathFor(null, 7, options.runtimeDir), 'utf8')).not.toContain('agentLocalPorts')
+  })
+
+  test("local ports: only the default branch's configuration turns them on, and an unreadable one leaves them off", () => {
+    expect(readWithDefaultBranch({ agentLocalPorts: true })).toBe(true)
+    // The checkout says on in every case; the default branch decides.
+    expect(readWithDefaultBranch({})).toBe(false)
+    expect(readWithDefaultBranch(null)).toBe(false)
   })
 })
 

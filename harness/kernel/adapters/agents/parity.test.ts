@@ -582,6 +582,19 @@ describe('an evaluation trial', () => {
     expect(() => startTrial({ agent: 'codex', platform: 'darwin', path: '/usr/bin' })).toThrow(/Claude Code only/)
   })
 
+  test('with local ports on, a trial carries the key its normal launch carries and still only takes access away', () => {
+    const { trial, paths } = trialTree()
+    for (const contract of LAUNCHED_SHAPES) {
+      const grants = resolveRoleGrants(contract)
+      const open = { ...paths, allowLocalPorts: true }
+      const before = settingsOf(generateClaudeSettings(grants, open)).sandbox.network
+      const after = settingsOf(generateClaudeSettings(grants, { ...open, trial })).sandbox.network
+      const key = contract.role === 'developer' ? { allowLocalBinding: true } : {}
+      expect(before).toEqual({ allowedDomains: grants.network_domains, strictAllowlist: true, ...key })
+      expect(after).toEqual({ allowedDomains: [], strictAllowlist: true, ...key })
+    }
+  })
+
   test('a trial refuses to launch on folders an agent has moved', () => {
     const { at, variables, trial, paths } = trialTree()
     const grants = resolveRoleGrants(LAUNCHED_SHAPES[0] as RoleContract)
@@ -684,4 +697,61 @@ describe('an evaluation trial', () => {
     expect(refused(reviewer('Grep', { pattern: 'x' }, sibling))).toBe(true)
     expect(developer('Read', {}, variables.WORKTREE, 'not json').exitCode).toBe(2)
   }, 60_000)
+})
+
+describe('local ports', () => {
+  const paths = {
+    generatedDir: '/generated',
+    outputSchemaPath: '/output.schema.json',
+    outputSchema: {},
+    variables: { WORKTREE: '/repo/worktree', SCRATCH: '/run/scratch' }
+  }
+  const KEY = /allowLocalBinding|allow_local_binding/
+  const names = (config: GeneratedAgentConfig) => KEY.test(JSON.stringify(config))
+
+  test('local ports: each role that runs commands gets the key on both agents, and no other role does', () => {
+    const { trial, paths: trialPaths } = trialTree()
+    for (const contract of LAUNCHED_SHAPES) {
+      const grants = resolveRoleGrants(contract)
+      const runs = contract.capabilities.run_commands !== 'deny'
+      const claude = generateClaudeSettings(grants, { ...paths, allowLocalPorts: true })
+      const codex = generateCodexConfig(grants, { ...paths, allowLocalPorts: true })
+      const closed = generateClaudeSettings(grants, { ...trialPaths, trial, allowLocalPorts: true })
+      expect(settingsOf(claude).sandbox.network.allowLocalBinding).toBe(runs ? true : undefined)
+      expect(settingsOf(closed).sandbox.network.allowLocalBinding).toBe(runs ? true : undefined)
+      expect(
+        codex.files['config.toml']?.includes('[features.network_proxy]\nenabled = true\nallow_local_binding = true\n')
+      ).toBe(runs)
+      expect([names(claude), names(codex), names(closed)]).toEqual([runs, runs, runs])
+      for (const off of [{}, { allowLocalPorts: false }]) {
+        expect(names(generateClaudeSettings(grants, { ...paths, ...off }))).toBe(false)
+        expect(names(generateCodexConfig(grants, { ...paths, ...off }))).toBe(false)
+        expect(names(generateClaudeSettings(grants, { ...trialPaths, trial, ...off }))).toBe(false)
+      }
+    }
+  })
+
+  test('local ports open nothing else: the domain lists and every other byte are those of the option off', () => {
+    const { trial, paths: trialPaths } = trialTree()
+    const grants = resolveRoleGrants(LAUNCHED_SHAPES[0] as RoleContract)
+    for (const base of [paths, { ...trialPaths, trial }]) {
+      const off = generateClaudeSettings(grants, base)
+      const on = generateClaudeSettings(grants, { ...base, allowLocalPorts: true })
+      const [before, after] = [settingsOf(off), settingsOf(on)]
+      expect(after.sandbox.network.allowedDomains).toEqual(before.sandbox.network.allowedDomains)
+      expect(after.sandbox.network.strictAllowlist).toBe(true)
+      delete after.sandbox.network.allowLocalBinding
+      expect(after).toEqual(before)
+      expect({ ...on, files: { ...on.files, 'role-settings.json': '' } }).toEqual({
+        ...off,
+        files: { ...off.files, 'role-settings.json': '' }
+      })
+    }
+    const off = generateCodexConfig(grants, paths)
+    const on = generateCodexConfig(grants, { ...paths, allowLocalPorts: true })
+    const toml = on.files['config.toml']?.replace('allow_local_binding = true\n', '') as string
+    expect(toml).toContain('[features.network_proxy.domains]\n"github.com" = "allow"\n"api.anthropic.com" = "allow"\n')
+    const stripped: GeneratedAgentConfig = { ...on, files: { ...on.files, 'config.toml': toml } }
+    expect(stripped).toEqual(off)
+  })
 })

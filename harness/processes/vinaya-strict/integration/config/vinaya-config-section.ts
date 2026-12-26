@@ -483,6 +483,9 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // continued the run: `refuse` stops it, `record` publishes it and marks it in the beyond-Surface block. Absent
   // means `refuse`. A scope decision, so it is read only through `loadTrustAnchorConfig` (the default branch).
   scopeBoundary: z.enum(['refuse', 'record']).optional(),
+  // Whether a role that runs commands may listen on this machine's ports and connect to them. Absent means off.
+  // It widens what an agent reaches, so it is read only through `loadTrustAnchorConfig` (the default branch).
+  agentLocalPorts: z.boolean().optional(),
   // Which severities block is repository policy — two separate thresholds,
   // one per review role's own ordered
   // severity scale (`@attalabs/process-vinaya`'s `CODE_REVIEW_SEVERITY_ORDER`/
@@ -797,6 +800,11 @@ export function resolveFactoryMode(config: VinayaSectionConfig | null): boolean 
 /** The scope-boundary mode: `record` only when the key says so, `refuse` when the key or the configuration is absent. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`. */
 export function resolveScopeBoundary(config: VinayaSectionConfig | null): 'refuse' | 'record' {
   return config?.scopeBoundary === 'record' ? 'record' : 'refuse'
+}
+
+/** Whether agents may use local ports: on only for `true`. Callers MUST pass `loadTrustAnchorConfig()`, never `loadConfig()`. */
+export function resolveAgentLocalPorts(config: VinayaSectionConfig | null): boolean {
+  return config?.agentLocalPorts === true
 }
 
 /**

@@ -27,6 +27,7 @@ import {
   resolveCiTrustAnchorProbeRef,
   resolveAgentVendors,
   resolveFactoryMode,
+  resolveAgentLocalPorts,
   resolveScopeBoundary,
   resolveReviewPolicy,
   resolveReviewRoundLimit,
@@ -124,6 +125,17 @@ describe('config', () => {
     expect(resolveScopeBoundary({ scopeBoundary: 'refuse' })).toBe('refuse')
     expect(resolveScopeBoundary({})).toBe('refuse')
     expect(resolveScopeBoundary(null)).toBe('refuse')
+  })
+
+  it('accepts agentLocalPorts true or false, refuses any other value, and defaults to off', () => {
+    expect(VinayaConfigSchema.safeParse({ agentLocalPorts: true }).success).toBe(true)
+    expect(VinayaConfigSchema.safeParse({ agentLocalPorts: false }).success).toBe(true)
+    expect(VinayaConfigSchema.safeParse({ agentLocalPorts: 'true' }).success).toBe(false)
+    expect(VinayaConfigSchema.safeParse({ agentLocalPorts: 1 }).success).toBe(false)
+    expect(resolveAgentLocalPorts({ agentLocalPorts: true })).toBe(true)
+    expect(resolveAgentLocalPorts({ agentLocalPorts: false })).toBe(false)
+    expect(resolveAgentLocalPorts({})).toBe(false)
+    expect(resolveAgentLocalPorts(null)).toBe(false)
   })
 
   it("this repo's own vinaya.config.json parses and resolves scopeBoundary to record", () => {
