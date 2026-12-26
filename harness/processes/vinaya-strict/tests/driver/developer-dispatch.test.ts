@@ -1010,6 +1010,8 @@ case "$*" in
     if [ -n "$FAKE_GH_REST" ]; then echo "$FAKE_GH_REST" >&2; exit 1; fi
     if [ -n "$FAKE_GH_REST_COMMENTS" ]; then echo "$FAKE_GH_REST_COMMENTS"; exit 0; fi
     echo '[{"body":"rest comment","user":{"login":"principal-1"},"html_url":"u"}]' ;;
+  "api -i graphql "*)
+    printf 'HTTP/2.0 200 OK\\nX-Ratelimit-Remaining: 0\\nX-Ratelimit-Reset: 1800000000\\n\\n{}\\n'; exit 1 ;;
   "api rate_limit")
     echo '{"resources":{"graphql":{"remaining":0,"reset":1800000000},"core":{"remaining":0,"reset":1800000600}}}' ;;
   "pr list "*)

@@ -110,7 +110,7 @@ rename succeeds for one only, and both adopt the one fresh record.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_dependency'; unmerged: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_conflict'; siblings: string[] } -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'waiting_capacity'; inUse: number; capacity: number } -->
-<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee; startRefused?: true } -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:/** A live run holds the pause and goes on by itself after the answer. */ -->
 The eligibility decision reads one snapshot of the batch's tasks, their pull
 requests and their runs, and gives every task exactly one disposition: ready,
 running, stopped, waiting on a dependency, waiting on a conflict, waiting for
@@ -152,6 +152,41 @@ instead; that carried code-review and security pair counts when both are
 verified for one judged head and no branch push was verified after the later of
 the two. A live Engine run in any other stage keeps its slot. A paused or published task holds no
 capacity slot, yet its open branch still blocks its Conflicts-with siblings.
+
+### A live run that waits for a person
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const held = state.kind === 'running' ? livePauseForAPerson(root, task.issue) : null -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:const disposition = defaultPauseDisposition(issue, root) -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (held === null || isSelfResumingPauseDetail(held.detail)) return null -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return switched || usageLimitResetFromDetail(held.detail) !== null ? null : held -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (!isAutomaticRecoveryPause(held.reason) && !isInputChangePause(held.reason)) return held -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:return Math.max(held.infrastructureRetries ?? 0, looped, restarts) >= MAX_INFRASTRUCTURE_RETRIES -->
+A run that pauses keeps its process, which watches for the answer. The batch
+reads such a task as paused, not running, when only a person can end the pause.
+The task holds no capacity slot, still blocks its Conflicts-with siblings, and
+the table and `batch status` show the pause, its reason and the Principal as the
+one who must answer. The batch decides from this host's records alone, with no
+code host request, as the run's own watch decides, in this order:
+
+- A recorded resolution of any kind, no pause, or a record that cannot be read
+  reads running. The watching run writes the resolution before it goes on, for
+  an answer and for its own retry, so the first reading after it reads running.
+  The pause record is never cleared, so its presence alone says nothing.
+- A rate limit or a code host that did not answer reads running, however often
+  it recurs.
+- A usage limit reads running when it carries a reset time, or when it names
+  another agent than the one the pause records. Otherwise it reads paused.
+- An `infrastructure` or `stale_driver` pause, and a changed review input, read
+  running inside the retry budget and paused once it is spent. The budget is
+  spent when the largest of the pause record's count, the loop state's count and
+  the Engine's restarts reaches the bound, or when a count cannot be read.
+- Every other pause reads paused.
+
+The batch posts no comment and records no question for such a pause: the run
+posted its own when it paused. A task answered after its slot was given away
+goes on at once and reads running, so the batch then has one running task more
+than its capacity, and starts no other task until the number of running tasks is
+below the capacity again.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:return kind === 'running' || kind === 'stopped' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-eligibility.ts contains:| { kind: 'stopped'; reason?: string } -->
@@ -315,8 +350,9 @@ a loop's pause. A rate limit, an unreachable code host, a timeout and a thrown
 start error show no pause: they wait for a time, not for a person. The batch does
 not end on a held start refusal. It goes on starting, merging and completing its
 other tasks, and while only such pauses are left it keeps reading, so it starts
-the task on the first tick that reads a changed input. The loop's own pause
-still ends the batch as before.
+the task on the first tick that reads a changed input. A loop's own pause ends
+the batch only when no live process holds its run (see the end of the batch
+below).
 
 The batch tells a person once per refusal. It posts one comment on the task's
 Issue carrying the marker a loop's `escalation` pause posts, naming the refusal
@@ -422,11 +458,22 @@ launches nothing when a run is already there.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const BATCH_EXIT = { merged: 0, failed: 1, paused: 3, cancelled: 4 } as const -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (kinds.some((kind) => kind === 'ready' || kind === 'running' || kind === 'stopped' || kind === 'published')) -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (decisions.some(({ disposition }) => disposition.kind === 'paused' && disposition.startRefused)) return null -->
-The batch ends when no task is ready, running, stopped, published or paused on a held start
-refusal. It exits 0 when
+The batch ends when no task is ready, running, stopped, published, paused on a held start
+refusal or paused while a live run holds the pause. It exits 0 when
 every task is merged, 3 when any task is paused (a task waiting behind a paused
 sibling counts), and 4 when none is paused and any is cancelled. A batch that
 cannot move for any other reason exits 1 and names the tasks it is stuck on.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:if (decisions.some(({ disposition }) => disposition.kind === 'paused' && disposition.driverLive)) return null -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:for (const { id, disposition } of busy ? [] : decisions) { -->
+It does not end while a live run holds a pause that only a person can end. A
+batch with nothing left to do but wait for such a run waits for the answer: it
+writes one line for each pause, naming the task and who must answer, and goes on
+by itself after it, merging the answered task and starting what waited on it. A
+second pause of the same task is a new line. A process that takes the batch over
+on new loop source starts with an empty memory and may write the line once more.
+A paused task whose run no live process holds ends the batch with exit code 3
+when nothing else can move.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/run-control/batch-controller.ts contains:export const EXITED_GRACE_MS = 10 * 60 * 1000 -->
 A task whose run reads as exited on this host does not end the batch at once: a
@@ -437,8 +484,9 @@ waits for a driver and until when. When the record shows a live driver again
 within the grace, the batch reads the task as running, writes one line saying the
 run is live again and goes on. When the grace runs out and the task still reads as
 exited, the batch ends as for any paused task, with exit 3. A task that recovers
-and exits again starts a new grace. A pause for any other reason ends the batch
-at once. The batch only reads: it never starts or resumes the exited run.
+and exits again starts a new grace. A pause for any other reason, of a run that
+no live process holds, ends the batch at once when nothing else can move. The
+batch only reads: it never starts or resumes the exited run.
 
 ## Merge
 

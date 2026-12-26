@@ -245,7 +245,8 @@ function checkoutReview({
     return {
       stager,
       sourceStore: sourceStoreDir(root, task),
-      changedPaths: () => shell('git', ['diff', '--name-only', '-z', base, headSha, '--']).split('\0').filter(Boolean),
+      changedPaths: () =>
+        shell('git', ['diff', '--name-only', '--no-renames', '-z', base, headSha, '--']).split('\0').filter(Boolean),
       close
     }
   } catch (error) {
@@ -855,7 +856,10 @@ export async function runVibeReview(
       !opensNoneFoundClaim(stripSecretsLabel(claim)) ||
       !noneFoundClaimCitesScanCheck('none found', currentScan.evidence, manifest.headSha)
     ) {
-      throw new Error(`The security review did not cite a clean ${SECRET_SCAN_CHECK} result on the judged head.`)
+      throw new Error(
+        `The security review did not cite a clean ${SECRET_SCAN_CHECK} result on the judged head. ` +
+          `The scan's result was ${currentScan.status}. The security summary opens: "${claim.slice(0, 200)}"`
+      )
     }
     if (currentScan.evidence !== scan.evidence) throw new Error('The secret-scan result changed during review.')
 

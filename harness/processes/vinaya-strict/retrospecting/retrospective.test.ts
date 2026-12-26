@@ -74,6 +74,27 @@ describe('retrospectiveOf', () => {
     expect(retro.coverage.runsWithRulings).toBe(1)
   })
 
+  it('counts every pause entry, a repeat and a lost end included, and keeps unrecorded apart from unknown', () => {
+    const entry = (cause: string, raisedAgain: boolean) => ({
+      why: 'escalation',
+      cause,
+      verifiedCause: null,
+      end: { known: false, reason: 'no end of the pause recorded' },
+      ruling: { known: false, reason: 'no end of the pause recorded' },
+      raisedAgain
+    })
+    const summaries = [
+      run(100, 1, {
+        pauseEntries: k([entry('unrecorded', false), entry('unrecorded', true), entry('unknown', false)])
+      })
+    ]
+    const retro = retrospectiveOf({ slug: 't', taskPrs: TASKS, log: { readable: true, summaries } })
+    expect(retro.pauses).toEqual({
+      known: true,
+      value: { 'escalation / unknown': 1, 'escalation / unrecorded': 2 }
+    })
+  })
+
   it('reads rounds unknown for a task with no run, and states coverage one of two', () => {
     const retro = retrospectiveOf({
       slug: 't',

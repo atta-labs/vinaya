@@ -16,11 +16,14 @@ import {
   defaultGitWorktreeChangedPaths,
   defaultGitWorktreeUntrackedPaths,
   defaultReadMergedDefaultCommit,
+  defaultReadDefaultBranchTip,
+  defaultGitWorktreeDiffText,
   defaultMergeDefaultTip,
   defaultRebaseOntoDefaultTip,
   defaultRestoreWorktreeHead
 } from '@harness/workflow/loops/dev-review/driver/git-defaults.js'
 import {
+  defaultCommitWorktree,
   defaultUpdatePrBody,
   pushBranchClassified
 } from '@harness/workflow/loops/dev-review/driver/developer-defaults.js'
@@ -30,6 +33,9 @@ import {
   mergedMovedParent,
   validateCommitHeader
 } from '@harness/workflow/loops/dev-review/driver/developer-publication.js'
+import { readUnpushedWorkDetail } from '@harness/workflow/loops/dev-review/driver/unpushed-work.js'
+import { engineLiveDevToolsContext } from '../../bin/run-engine'
+import { BRANCH, fakeDeps, makeWorld } from '../live-developer-context-world'
 import { cleanupWorlds } from './dev-review-loop-harness.js'
 
 afterEach(cleanupWorlds)
@@ -703,4 +709,205 @@ describe('the pull-request body write', () => {
     expect(calls[0]?.args.slice(0, 4)).toEqual(['api', '--method', 'PATCH', 'repos/{owner}/{repo}/pulls/7'])
     expect(calls[0]?.sent).toEqual({ body: BODY })
   })
+})
+
+describe('merge left open: the pre-turn merge the Developer cannot start', () => {
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  const CLAUDE_FILE = '.claude/commands/c.md'
+  const CODEX_FILE = '.codex/rules.md'
+  const mergeOpen = (dir: string): boolean => existsSync(join(dir, git(dir, 'rev-parse', '--git-path', 'MERGE_HEAD')))
+
+  const write = (dir: string, file: string, content: string): void => {
+    mkdirSync(join(dir, file, '..'), { recursive: true })
+    writeFileSync(join(dir, file), content)
+  }
+  const commit = (dir: string, files: Record<string, string>, message: string): string => {
+    for (const [file, content] of Object.entries(files)) write(dir, file, content)
+    git(dir, 'add', '-f', '.')
+    git(dir, 'commit', '-q', '-m', message)
+    return git(dir, 'rev-parse', 'HEAD')
+  }
+
+  /** A task branch that changed `shared.txt`, and a default branch that changed it too, plus `mainFiles`. */
+  const fixture = (mainFiles: Record<string, string>, taskFiles: Record<string, string> = {}) => {
+    const dir = mkdtempSync(join(tmpdir(), 'open-merge-'))
+    const remote = mkdtempSync(join(tmpdir(), 'open-merge-origin-'))
+    git(remote, 'init', '-q', '--bare', '-b', 'main')
+    git(dir, 'init', '-q', '-b', 'main')
+    git(dir, 'config', 'user.name', 't')
+    git(dir, 'config', 'user.email', 't@t')
+    git(dir, 'config', 'core.hooksPath', '/dev/null')
+    git(dir, 'remote', 'add', 'origin', remote)
+    const baseFiles = { 'shared.txt': 'base\n', [CLAUDE_FILE]: 'base\n', 'bun.lock': 'base\n', 'docs.md': 'base\n' }
+    commit(dir, baseFiles, 'base')
+    git(dir, 'push', '-q', 'origin', 'main')
+    git(dir, 'checkout', '-q', '-b', BRANCH)
+    const head = commit(dir, { 'shared.txt': 'task\n', ...taskFiles }, 'task')
+    git(dir, 'push', '-q', 'origin', `HEAD:refs/heads/${BRANCH}`)
+    git(dir, 'checkout', '-q', 'main')
+    const tip = commit(dir, { 'shared.txt': 'main\n', ...mainFiles }, 'main')
+    git(dir, 'push', '-q', 'origin', 'main')
+    git(dir, 'checkout', '-q', BRANCH)
+    return { dir, remote, head, tip }
+  }
+
+  const merge = (wt: ReturnType<typeof fixture>, agent: string, tip = wt.tip) =>
+    defaultMergeDefaultTip(wt.dir, tip, wt.remote, agent)
+
+  /** The Engine's live context over the real worktree, with only the forge and the installer standing in. */
+  const live = (wt: ReturnType<typeof fixture>) => {
+    const world = makeWorld({ head: wt.head, remote: wt.head, surface: { in: ['shared.txt'], out: [] } })
+    const context = engineLiveDevToolsContext({
+      branch: BRANCH,
+      worktreePath: wt.dir,
+      task: 8,
+      runtimeDir: mkdtempSync(join(tmpdir(), 'open-merge-run-')),
+      agent: 'claude',
+      repo: null,
+      round: () => 1,
+      deps: {
+        ...fakeDeps(world),
+        readDefaultBranchTip: () => defaultReadDefaultBranchTip(wt.remote),
+        mergeDefaultTip: (path, tip, _url, agent) => defaultMergeDefaultTip(path, tip, wt.remote, agent),
+        readMergedDefaultCommit: (path, since) => defaultReadMergedDefaultCommit(path, since, wt.remote),
+        classifyAgainstDefaultTip: (path, head, tip, paths) =>
+          defaultClassifyAgainstDefaultTip(path, head, tip, paths, wt.remote),
+        readWorktreeHead: (path) => git(path, 'rev-parse', 'HEAD'),
+        readWorktreeBranch: (path) => git(path, 'rev-parse', '--abbrev-ref', 'HEAD'),
+        gitMergeBase: async (head) => git(wt.dir, 'merge-base', head, git(wt.remote, 'rev-parse', 'main')),
+        gitIsAncestor: (ancestor, descendant) => {
+          try {
+            git(wt.dir, 'merge-base', '--is-ancestor', ancestor, descendant)
+            return true
+          } catch {
+            return false
+          }
+        },
+        gitWorktreeChangedPaths: defaultGitWorktreeChangedPaths,
+        gitWorktreeDiffText: defaultGitWorktreeDiffText,
+        readUnpushedWorkDetail,
+        commitWorktree: defaultCommitWorktree
+      },
+      recordLaunch: () => 'run-open-merge',
+      completeLaunch: () => {}
+    })
+    return { world, context }
+  }
+
+  it('merge left open: a changed .claude file keeps the merge open for Claude, and not for Codex', () => {
+    const wt = fixture({ [CLAUDE_FILE]: 'main\n' })
+    expect(merge(wt, 'codex')).not.toHaveProperty('openMerge')
+    expect(mergeOpen(wt.dir)).toBe(false)
+    expect(merge(wt, 'claude')).toMatchObject({
+      ok: false,
+      conflictFiles: ['shared.txt'],
+      openMerge: { mergedTip: wt.tip, started: true }
+    })
+    expect(mergeOpen(wt.dir)).toBe(true)
+  })
+
+  it('merge left open: a new .codex file keeps the merge open for Codex, and not for Claude', () => {
+    const wt = fixture({ [CODEX_FILE]: 'main\n' })
+    expect(merge(wt, 'claude')).not.toHaveProperty('openMerge')
+    expect(mergeOpen(wt.dir)).toBe(false)
+    expect(merge(wt, 'codex')).toMatchObject({ conflictFiles: ['shared.txt'], openMerge: { started: true } })
+    expect(mergeOpen(wt.dir)).toBe(true)
+  })
+
+  it('merge left open: a conflict with no configuration file is aborted as before', () => {
+    const wt = fixture({})
+    const result = merge(wt, 'claude')
+    expect(result).toMatchObject({ ok: false, conflictFiles: ['shared.txt'] })
+    expect(result).not.toHaveProperty('openMerge')
+    expect(result).not.toHaveProperty('unwritableFiles')
+    expect(mergeOpen(wt.dir)).toBe(false)
+    expect(git(wt.dir, 'rev-parse', 'HEAD')).toBe(wt.head)
+  })
+
+  it('merge left open: none is, when the conflict is inside a configuration file, and the head is unchanged', () => {
+    const wt = fixture({ [CLAUDE_FILE]: 'main\n' }, { [CLAUDE_FILE]: 'task\n' })
+    expect(merge(wt, 'claude')).toMatchObject({ ok: false, unwritableFiles: [CLAUDE_FILE] })
+    expect(mergeOpen(wt.dir)).toBe(false)
+    expect(git(wt.dir, 'rev-parse', 'HEAD')).toBe(wt.head)
+    expect(git(wt.dir, 'status', '--porcelain', '--untracked-files=no')).toBe('')
+  })
+
+  it('merge left open: none is, for a configuration file whose name git would quote', () => {
+    const file = '.claude/commands/caf\u00e9.md'
+    const wt = fixture({ [file]: 'main\n' }, { [file]: 'task\n' })
+    expect(merge(wt, 'claude')).toMatchObject({ ok: false, unwritableFiles: [file] })
+    expect(mergeOpen(wt.dir)).toBe(false)
+    expect(git(wt.dir, 'rev-parse', 'HEAD')).toBe(wt.head)
+  })
+
+  it('merge left open: a second call names the files still in conflict and starts nothing, after main moved too', () => {
+    const wt = fixture({ [CLAUDE_FILE]: 'main\n' })
+    merge(wt, 'claude')
+    const again = merge(wt, 'claude')
+    expect(again).toMatchObject({ conflictFiles: ['shared.txt'], openMerge: { started: false, mergedTip: wt.tip } })
+    const clone = mkdtempSync(join(tmpdir(), 'open-merge-clone-'))
+    git(clone, 'clone', '-q', wt.remote, '.')
+    git(clone, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'later')
+    git(clone, 'push', '-q', 'origin', 'main')
+    const later = git(clone, 'rev-parse', 'HEAD')
+    write(wt.dir, 'shared.txt', 'resolved\n')
+    const resolved = merge(wt, 'claude', later)
+    expect(resolved).toMatchObject({ conflictFiles: [], openMerge: { started: false, mergedTip: wt.tip } })
+    expect(git(wt.dir, 'rev-parse', 'MERGE_HEAD')).toBe(wt.tip)
+    expect(git(wt.dir, 'rev-parse', 'HEAD')).toBe(wt.head)
+  })
+
+  it('merge left open: a changed lockfile installs once', async () => {
+    const wt = fixture({ [CLAUDE_FILE]: 'main\n', 'bun.lock': 'main\n' })
+    const { world, context } = live(wt)
+    expect(await context.beginTurn()).toMatchObject({ openMergeFiles: ['shared.txt'] })
+    expect(await context.beginTurn()).toMatchObject({ openMergeFiles: ['shared.txt'] })
+    expect(world.installs).toEqual([wt.dir])
+  })
+
+  it('merge left open: a lockfile in conflict installs at the turn after it is resolved', async () => {
+    const wt = fixture({ [CLAUDE_FILE]: 'main\n', 'bun.lock': 'main\n' }, { 'bun.lock': 'task\n' })
+    const { world, context } = live(wt)
+    expect(await context.beginTurn()).toMatchObject({ openMergeFiles: ['bun.lock', 'shared.txt'] })
+    await context.beginTurn()
+    expect(world.installs).toEqual([])
+    write(wt.dir, 'bun.lock', 'resolved\n')
+    expect(await context.beginTurn()).toMatchObject({ openMergeFiles: ['shared.txt'] })
+    await context.beginTurn()
+    expect(world.installs).toEqual([wt.dir])
+  })
+
+  it('merge left open: the resolved merge publishes with both parents and no refusal for configuration files', async () => {
+    // A marker line the default branch quotes is not one git left behind.
+    const wt = fixture({ [CLAUDE_FILE]: 'main\n', 'docs.md': '<<<<<<< HEAD\n' })
+    const { world, context } = live(wt)
+    await context.beginTurn()
+    write(wt.dir, 'shared.txt', 'resolved\n')
+    git(wt.dir, 'add', 'shared.txt')
+    expect(await context.context.publishChanges('Fix(cli): Resolve the merge')).toMatchObject({ ok: true })
+    expect(git(wt.dir, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1)).toEqual([wt.head, wt.tip])
+    expect(world.pushes.map((push) => push.sha)).toEqual([git(wt.dir, 'rev-parse', 'HEAD')])
+    expect(world.pushes[0]?.touchedPaths).toEqual(['shared.txt'])
+    expect(mergeOpen(wt.dir)).toBe(false)
+  })
+
+  it.each(['unstaged', 'staged'])(
+    'merge left open: a file with markers left is refused by name with nothing committed (%s)',
+    async (state) => {
+      const wt = fixture({ [CLAUDE_FILE]: 'main\n' })
+      const { world, context } = live(wt)
+      await context.beginTurn()
+      if (state === 'staged') git(wt.dir, 'add', 'shared.txt')
+      const index = git(wt.dir, 'ls-files', '-s', 'shared.txt')
+      expect(await context.context.publishChanges('Fix(cli): Resolve the merge')).toMatchObject({
+        ok: false,
+        error: { check: 'conflict-markers', output: expect.stringContaining('`shared.txt`') }
+      })
+      expect(git(wt.dir, 'ls-files', '-s', 'shared.txt')).toBe(index)
+      expect(git(wt.dir, 'rev-parse', 'HEAD')).toBe(wt.head)
+      expect(mergeOpen(wt.dir)).toBe(true)
+      expect(world.pushes).toEqual([])
+    }
+  )
 })

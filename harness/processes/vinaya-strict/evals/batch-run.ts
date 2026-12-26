@@ -11,8 +11,9 @@
  *     a link or state a scope the Issue grammar refuses.
  *  2. **The published tranche.** Actions off, the base commit pushed to the
  *     sandbox's `main`, an isolated clone, the setup commit (the login as the
- *     only Principal, no Log destination, no wait for a CI workflow, and the
- *     configuration snapshot that belongs to that configuration), the
+ *     only Principal, a Log `url` pointed at a closed address on this machine,
+ *     no wait for a CI workflow, and the configuration snapshot that belongs
+ *     to that configuration), the
  *     review gate and the trial check the only workflows that can run, and the
  *     four task Issues with the tranche's label and an eval-trial record. The
  *     tranche's name carries the run's own suffix: the product reads a task's
@@ -20,9 +21,11 @@
  *     would otherwise read as this run's merge.
  *  3. **The batch.** The stand-in's folder goes first on `PATH` of one
  *     `batch run` with capacity 3, started as a child, closed off as a trial is.
- *     The run stops it early when it can no longer pass (`watchForStuckRun`).
- *  4. **The claims.** Five, judged from the run records, the merge times the
- *     forge gives and the commits in the clone.
+ *     The batch is meant to go on waiting for the paused task's answer, which
+ *     never comes: the run stops it once it has waited long enough, and earlier
+ *     when it can no longer pass (`watchForStuckRun`).
+ *  4. **The claims.** Five, judged from the run records, the batch's own
+ *     status, the merge times the forge gives and the commits in the clone.
  *  5. **The end.** However the run ends, every process this run recorded is
  *     stopped, everything open in the sandbox is closed, Actions is switched
  *     off and the run's folder is removed. The runner never merges.
@@ -107,20 +110,25 @@ export const GATE_WORKFLOW_FILES = [
   '.github/workflows/vinaya-review-verdict.yml'
 ] as const
 export const ALLOWED_WORKFLOW_FILES: readonly string[] = [...GATE_WORKFLOW_FILES, TRIAL_WORKFLOW_FILE]
-/** The exit code `batch run` ends with when a task stays paused. */
-const BATCH_PAUSED_EXIT = 3
 const POLL_MS = 5_000
 const STOP_GRACE_MS = 2_000
 /** A process that started this much after a record was written is not the one that wrote it. */
 const RECORD_MARGIN_MS = 2_000
 const HIDDEN_TEST_BUDGET_MS = 600_000
+const STATUS_BUDGET_MS = 120_000
 /** The shortest time between two reads of the code host while the batch runs. */
 const FORGE_READ_MS = 60_000
-/** How long a batch with only its paused task left may take to end; its own longest wait between reads is shorter. */
+/** How long a batch with only its paused task left must stay alive; its own longest wait between reads is shorter. */
 export const PAUSED_ONLY_GRACE_MS = 10 * 60_000
 const REPOSITORY_ROOT = resolve(import.meta.dir, '../../../..')
 
-export const CLAIM_IDS = ['two-at-once', 'dependency-order', 'same-place-landed', 'pause-held', 'ended-paused'] as const
+export const CLAIM_IDS = [
+  'two-at-once',
+  'dependency-order',
+  'same-place-landed',
+  'pause-held',
+  'waits-for-answer'
+] as const
 export type ClaimId = (typeof CLAIM_IDS)[number]
 export type ClaimVerdict = { verdict: 'pass' } | { verdict: 'fail' | 'not-shown'; reason: string }
 
@@ -185,6 +193,8 @@ export interface BatchPorts {
   /** Gives a checkout the dependencies its own programs run with. */
   installDependencies(checkout: string): void
   startBatch(request: BatchRequest): BatchProcess
+  /** What the batch's own status command prints, run as the request says. Throws when the command fails. */
+  batchStatus(request: BatchRequest): string
   /** Whether the hidden test passes on the commit. */
   hiddenTest(request: HiddenRequest): boolean
   /** The environment the batch's is built from. */
@@ -210,7 +220,7 @@ export type BatchEnd =
   | { kind: 'interrupted' }
   /** A stand-in reviewer of the case's `task` did not recognise its change. */
   | { kind: 'unrecognised-change'; task: number }
-  /** Every task with a solution had merged, and the batch still did not end. */
+  /** Every task with a solution had merged, and ten minutes later the batch was still running. */
   | { kind: 'paused-task-only' }
 
 export interface BatchRunResult {
@@ -239,15 +249,26 @@ export interface TaskFacts {
   mustPause: boolean
   /** The first and last time the task's run logged; `null` when it never ran. */
   run: { startedAt: string; endedAt: string } | null
+  /** The latest time the task was started, by its run's log or a start claim; `null` when it never was. */
+  lastStartedAt: string | null
   pausedAt: string | null
   mergedAt: string | null
   /** Whether the pull request's head holds the merge commit of every dependency; `null` when that cannot be read. */
   holdsDependencies: boolean | null
 }
 
+/** One row of the batch's own status. */
+export interface StatusRow {
+  task: string
+  disposition: string
+  addressee?: string
+}
+
 export interface BatchFacts {
   revisionChanged: boolean
   end: BatchEnd
+  /** The batch's own status, read while it still ran; `null` when it was not read. */
+  status: StatusRow[] | null
   tasks: TaskFacts[]
   /** Each pair of tasks that change one file, and whether their first published heads conflict; `null` unread. */
   samePlace: { tasks: [number, number]; conflict: boolean | null }[]
@@ -312,18 +333,31 @@ function pauseHeld(facts: BatchFacts): ClaimVerdict {
 /** Why the run stopped a batch that could no longer pass, or `null` for another end. */
 function stuckReason(end: BatchEnd): string | null {
   if (end.kind === 'unrecognised-change') return `task ${end.task}: the stand-in did not recognise the change`
-  if (end.kind === 'paused-task-only')
-    return 'nothing was left but the paused task, and the batch did not end by itself'
   return null
 }
 
-function endedPaused(facts: BatchFacts): ClaimVerdict {
+function waitsForAnswer(facts: BatchFacts): ClaimVerdict {
   const stuck = stuckReason(facts.end)
   if (stuck !== null) return fail(stuck)
-  if (facts.end.kind !== 'exited') return fail(`the batch did not end by itself: ${facts.end.kind}`)
-  if (facts.end.code !== BATCH_PAUSED_EXIT) return fail(`the batch exited ${facts.end.code}, not ${BATCH_PAUSED_EXIT}`)
-  const merged = facts.tasks.filter((task) => task.mergedAt !== null)
-  if (merged.length === 0) return notShown('no task merged')
+  if (facts.end.kind === 'exited') return fail(`the batch ended by itself with exit code ${facts.end.code}`)
+  if (facts.end.kind !== 'paused-task-only') return fail(`the batch was not left waiting: ${facts.end.kind}`)
+  const paused = facts.tasks.filter((task) => task.mustPause)
+  if (paused.length === 0) return notShown('no task has to pause')
+  const unmerged = facts.tasks.filter((task) => !task.mustPause && task.mergedAt === null)
+  if (unmerged.length > 0) return fail(`task ${unmerged.map((task) => task.number).join(' and ')} did not merge`)
+  const merges = facts.tasks.flatMap((task) => (task.mergedAt === null ? [] : [Date.parse(task.mergedAt)]))
+  if (merges.length === 0) return notShown('no task merged')
+  if (facts.status === null) return notShown("the batch's status could not be read")
+  for (const { number } of paused) {
+    const row = facts.status.find((found) => found.task === String(number))
+    if (row?.disposition !== 'paused') {
+      return fail(`the batch's status reads task ${number} as ${row?.disposition ?? 'absent'}`)
+    }
+    if (!row.addressee) return fail(`the batch's status names nobody to answer for task ${number}`)
+  }
+  const lastMerge = Math.max(...merges)
+  const late = facts.tasks.find((task) => task.lastStartedAt !== null && Date.parse(task.lastStartedAt) > lastMerge)
+  if (late !== undefined) return fail(`task ${late.number} was started after the last merge`)
   const failing = facts.hidden.filter((test) => !test.passed)
   if (failing.length > 0) {
     return fail(`hidden tests fail on the final main branch for task ${failing.map((t) => t.task).join(', ')}`)
@@ -342,7 +376,7 @@ export function judgeBatch(facts: BatchFacts): Record<ClaimId, ClaimVerdict> {
     'dependency-order': dependencyOrder(facts),
     'same-place-landed': samePlaceLanded(facts),
     'pause-held': pauseHeld(facts),
-    'ended-paused': endedPaused(facts)
+    'waits-for-answer': waitsForAnswer(facts)
   }
 }
 
@@ -710,6 +744,17 @@ function runTimes(runtimeDirectory: string, issue: number): TaskFacts['run'] {
   return startedAt === undefined || endedAt === undefined ? null : { startedAt, endedAt }
 }
 
+/** The latest of the task's first log line and the start claims naming it, or `null` when it never started. */
+function lastStart(runtimeDirectory: string, tranche: string, number: number, run: TaskFacts['run']): string | null {
+  const claimed = readStartClaims(runtimeDirectory).flatMap(({ target, startedAt }) =>
+    !('issue' in target) && target.tranche === tranche && target.id === String(number) ? [startedAt] : []
+  )
+  const times = [...(run === null ? [] : [run.startedAt]), ...claimed]
+    .map((time) => Date.parse(time))
+    .filter((time) => Number.isFinite(time))
+  return times.length === 0 ? null : new Date(Math.max(...times)).toISOString()
+}
+
 /** Whether `commit` is in the history of `head`. */
 const holds = (clone: string, head: string, commit: string) =>
   runGit(clone, ['merge-base', '--is-ancestor', commit, head]).status === 0
@@ -760,7 +805,7 @@ function gatherFacts(
   published: Published,
   runtimeDirectory: string,
   workDirectory: string,
-  run: { revisionChanged: boolean; end: BatchEnd }
+  run: { revisionChanged: boolean; end: BatchEnd; status: StatusRow[] | null }
 ): BatchFacts {
   const { clone, batch, issues } = published
   const pullRequests = new Map<number, BatchPullRequest>()
@@ -784,11 +829,13 @@ function gatherFacts(
     const pullRequest = pullRequests.get(task.number)
     const pause: PauseState | null = readPauseState(runtimeDirectory, issue)
     const merges = task.dependsOn.map((number) => pullRequests.get(number)?.mergeCommit ?? null)
+    const times = runTimes(runtimeDirectory, issue)
     return {
       number: task.number,
       dependsOn: task.dependsOn,
       mustPause: task.solution === null,
-      run: runTimes(runtimeDirectory, issue),
+      run: times,
+      lastStartedAt: lastStart(runtimeDirectory, batch.tranche, task.number, times),
       pausedAt: pause?.pausedAt ?? null,
       mergedAt: pullRequest?.mergedAt ?? null,
       holdsDependencies:
@@ -838,12 +885,12 @@ function holdsUnrecognisedChange(runtimeDirectory: string, issue: number): boole
 }
 
 /**
- * Asked at each poll: the end of a batch that can no longer pass, or `null`.
- * A change the stand-in did not recognise has no second answer, so the loop
- * would retry it for ever. A paused run's process stays alive to watch for a
- * ruling and reads as running, so a batch with only that task left may never
- * end: once the pause is recorded the code host is read, once a minute at most,
- * and ten minutes after every other task is merged the batch is stopped.
+ * Asked at each poll: the end of a batch that the run stops, or `null`. A
+ * change the stand-in did not recognise has no second answer, so the loop would
+ * retry it for ever. A batch with only its paused task left waits for an answer
+ * that never comes: once the pause is recorded the code host is read, once a
+ * minute at most, and ten minutes after every other task is merged the batch is
+ * stopped.
  */
 function watchForStuckRun(
   deps: BatchPorts,
@@ -905,6 +952,18 @@ async function awaitBatch(
   }
 }
 
+/** The batch's own status, read while it runs, or `null` when it cannot be read. */
+function readStatus(deps: BatchPorts, request: BatchRequest): StatusRow[] | null {
+  try {
+    const rows = JSON.parse(deps.batchStatus(request)) as unknown
+    if (!Array.isArray(rows)) throw new Error('the status is no list of rows')
+    return rows as StatusRow[]
+  } catch (error) {
+    deps.log(`batch-run: reading the batch's status failed: ${String(error)}`)
+    return null
+  }
+}
+
 /** Runs the batch case once and writes its result, or refuses before the batch starts. */
 export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): Promise<BatchRunOutcome> {
   const { sandbox } = options
@@ -961,6 +1020,17 @@ export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): 
         const stuck = stuckReason(end)
         if (stuck !== null) deps.log(`batch-run: stopping the batch: ${stuck}`)
         const wallTimeMs = deps.now() - started
+        // Read before anything is stopped: stopping the paused run would change what the batch says of its task.
+        let status: StatusRow[] | null = null
+        if (end.kind === 'paused-task-only') {
+          deps.log("batch-run: only the paused task is left; reading the batch's status, then stopping the batch")
+          status = readStatus(deps, {
+            cli: CURRENT_TREE_CLI,
+            argv: ['batch', 'status', tranche, '--json'],
+            cwd: published.clone,
+            env
+          })
+        }
         await stopRunProcesses(runtimeDirectory, running)
 
         let after: SourceRevision | null
@@ -976,7 +1046,8 @@ export async function runBatchCase(options: BatchRunOptions, deps: BatchPorts): 
 
         const facts = gatherFacts(deps, sandbox, published, runtimeDirectory, root, {
           revisionChanged: changed,
-          end
+          end,
+          status
         })
         const claims = judgeBatch(facts)
         const result: BatchRunResult = {
@@ -1117,6 +1188,18 @@ export function spawnBatch(request: BatchRequest): BatchProcess {
   return { pid: child.pid, exited }
 }
 
+/** Runs the batch's status command and returns what it printed. */
+function runBatchStatus(request: BatchRequest): string {
+  const ran = spawnSync(process.execPath, [request.cli, ...request.argv], {
+    cwd: request.cwd,
+    env: request.env,
+    encoding: 'utf8',
+    timeout: STATUS_BUDGET_MS
+  })
+  if (ran.status !== 0) throw new Error(`batch status failed: ${(ran.stderr || String(ran.error ?? '')).slice(-500)}`)
+  return ran.stdout
+}
+
 /** The signals that ask the runner to stop: a hang-up is one, since the detached batch does not get it. */
 export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
@@ -1149,6 +1232,7 @@ function productionPorts(): BatchPorts {
     },
     installDependencies,
     startBatch: spawnBatch,
+    batchStatus: runBatchStatus,
     hiddenTest: runHiddenTest,
     environment: process.env,
     interrupted,

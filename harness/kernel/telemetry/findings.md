@@ -26,8 +26,8 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 | Kind | Key | Count | Denominator, when known |
 | --- | --- | --- | --- |
 | `check-refusal` | check and refusal reason | tool calls the check refused for that reason | tool calls the check judged |
-| `pause` | pause why and reported cause | pauses with that why and cause | rounds |
-| `ruling` | ruling kind and pause cause | rulings of that kind on pauses of that cause, over at least `rulingTasks` tasks | pauses of that cause |
+| `pause` | pause why and reported cause | pauses with that why and cause, a pause and the times it was raised again counted once | rounds |
+| `ruling` | ruling kind and pause cause | rulings of that kind on pauses of that cause, over at least `rulingTasks` tasks | pauses of that cause with a recorded end |
 | `check-not-passing` | check name | gate runs where it did not pass; check runs of the pull request write path are not counted | gate runs of the check |
 | `write-refusal` | check name | times the pull request write path refused a body because the check did not pass | write-path runs of the check |
 | `finding-category` | review finding category | rounds listing the category, in runs where two or more rounds list it (open across rounds) | rounds that recorded finding categories |
@@ -36,7 +36,12 @@ The thresholds are `minRuns` and one count threshold per kind (`refusals`, `paus
 
 A task is over its threshold when one of its runs reached more rounds than `taskRounds`, or its runs together ran longer than `taskMinutes`; tasks are counted by work reference, so two runs of one task are one task. A run with no work reference is left out of this kind and counted in coverage.
 
-A `ruling` is paired with a pause cause only in a run whose ruling kinds and pause entries are the same length, matched in order; a run where they differ is not paired and gives no ruling count, since the summary does not say which pause each ruling resolved.
+A pause raised again (`raisedAgain` on its entry) is part of the chain its first pause began. A `pause` finding counts each chain once, states the times its pauses were raised again (`raisedAgain`, and in its detail), and takes each chain's verified cause from the latest of its pauses that has one.
+
+A `ruling` is read from the ruling each pause entry carries, so a pause whose ruling is not recorded hides no other pause's. A pause whose end was not recorded is in neither the count nor the denominator. A summary stored before pause entries carried their ruling gives no ruling count.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:function chainsOf( -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:const ruling = figureValue(e.ruling) -->
 
 A finding of a pause or a ruling also carries the reported cause and the verified causes, with how many pauses had none: the verified cause sits beside the reported one and never replaces it.
 
@@ -52,9 +57,9 @@ Its kind, key, count, denominator and `per`, rate, the runs and tasks it affects
 
 - **A rate needs the exposed population.** The rate is the count inside the runs that also hold the denominator, over that denominator; runs behind the count that lack the denominator are counted in `runsOutsideRate`. Where no run holds the denominator, the finding carries its count alone: the denominator reads unknown with a reason and the rate is `null`. Nothing divides by all tool calls or all runs.
 - **Unknown is never inferred.** A figure the summaries do not hold is unknown, never zero.
-- **A pause with no recorded cause is listed, not dropped.** A pause whose reported cause was never recorded is listed as `unknown` under its why, and counted toward the `pauses` threshold like any other cause; the cause is never filled in from the verified one. A pause whose why is unknown gives no pause finding.
+- **A pause with no recorded cause is listed, not dropped.** A pause whose record names no cause is listed as `unrecorded` under its why, and counted toward the `pauses` threshold like any other cause; a cause recorded as `unknown` is listed as `unknown`, a finding of its own. The cause is never filled in from the verified one. A pause whose why is unknown gives no pause finding, and neither cause gives a ruling finding.
 
-<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:.filter((e) => e.why !== UNKNOWN).map(pauseKey) -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:.filter((e) => e.why !== UNKNOWN) -->
 
 - **Not enough data.** A filter that keeps fewer runs than `minRuns` returns `not-enough-data`, with the kept count and the coverage, instead of findings.
 

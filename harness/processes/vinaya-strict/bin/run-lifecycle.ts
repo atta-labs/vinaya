@@ -2017,7 +2017,13 @@ export interface DetachedEngineSource {
   dispose: () => void
 }
 
-/** Fetch and materialize the advertised commit in a private checkout with an independent object store. */
+/** The most reads one source copy makes of a default branch that moves during each of them. */
+const SOURCE_MOVED_TIP_READS = 5
+
+/**
+ * Fetch and materialize the advertised commit in a private checkout with an independent object store. A default branch
+ * that moves during the read gives that copy up and starts over on the new tip in a fresh folder, with no wait.
+ */
 export function prepareDetachedEngineSource(
   control: string,
   origin: string,
@@ -2025,44 +2031,49 @@ export function prepareDetachedEngineSource(
   transportEnv = sourceBaseEnvironment()
 ): DetachedEngineSource | null {
   gitRevision(loaded)
-  const root = mkdtempSync(join(control, 'engine-source-'))
-  const dispose = () => rmSync(root, { recursive: true, force: true })
-  try {
-    engineGit(root, transportEnv, 'init', '--quiet', '--template=', '.')
-    const { branch, revision } = advertisedEngineDefault(root, origin, transportEnv)
-    if (revision === loaded) {
+  for (let read = 1; ; read++) {
+    const root = mkdtempSync(join(control, 'engine-source-'))
+    const dispose = () => rmSync(root, { recursive: true, force: true })
+    let moved = false
+    try {
+      engineGit(root, transportEnv, 'init', '--quiet', '--template=', '.')
+      const { branch, revision } = advertisedEngineDefault(root, origin, transportEnv)
+      if (revision === loaded) {
+        dispose()
+        return null
+      }
+      const fetched = 'refs/vinaya-engine/default'
+      engineGit(
+        root,
+        transportEnv,
+        '-c',
+        'fetch.fsckObjects=true',
+        'fetch',
+        '--depth=1',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--no-recurse-submodules',
+        '--',
+        origin,
+        `${branch}:${fetched}`
+      )
+      const current = advertisedEngineDefault(root, origin, transportEnv)
+      if (
+        engineGit(root, transportEnv, 'rev-parse', '--verify', `${fetched}^{commit}`) !== revision ||
+        current.branch !== branch ||
+        current.revision !== revision
+      ) {
+        moved = true
+        throw new Error('the trusted default branch changed during the source read')
+      }
+      engineGit(root, transportEnv, 'checkout', '--detach', '--quiet', revision)
+      if (cleanEngineRevision(root) !== revision)
+        throw new Error('the detached Engine source did not reach the trusted revision')
+      return { root, revision, dispose }
+    } catch (error) {
       dispose()
-      return null
+      if (!moved || read >= SOURCE_MOVED_TIP_READS) throw error
     }
-    const fetched = 'refs/vinaya-engine/default'
-    engineGit(
-      root,
-      transportEnv,
-      '-c',
-      'fetch.fsckObjects=true',
-      'fetch',
-      '--depth=1',
-      '--no-tags',
-      '--no-write-fetch-head',
-      '--no-recurse-submodules',
-      '--',
-      origin,
-      `${branch}:${fetched}`
-    )
-    const current = advertisedEngineDefault(root, origin, transportEnv)
-    if (
-      engineGit(root, transportEnv, 'rev-parse', '--verify', `${fetched}^{commit}`) !== revision ||
-      current.branch !== branch ||
-      current.revision !== revision
-    )
-      throw new Error('the trusted default branch changed during the source read')
-    engineGit(root, transportEnv, 'checkout', '--detach', '--quiet', revision)
-    if (cleanEngineRevision(root) !== revision)
-      throw new Error('the detached Engine source did not reach the trusted revision')
-    return { root, revision, dispose }
-  } catch (error) {
-    dispose()
-    throw error
   }
 }
 
@@ -2144,6 +2155,29 @@ export function readEngineReentry(root: string, task: number): EngineReentry | n
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
+  }
+}
+
+/** The pull request a child watches after its run completed, bound to that run's completed checkpoint. */
+export interface EnginePublishedWatch {
+  checkpointId: string
+  pr: number
+}
+
+const enginePublishedWatchPath = (root: string, task: number): string =>
+  runPath(root, task, { area: 'control', file: 'engine-published-watch.json' })
+
+export function writeEnginePublishedWatch(root: string, task: number, watched: EnginePublishedWatch): void {
+  writeEngineDecision(root, enginePublishedWatchPath(root, task), watched)
+}
+
+/** `null` when none was written or it cannot be read: the pull request is then not known to be finished. */
+export function readEnginePublishedWatch(root: string, task: number): EnginePublishedWatch | null {
+  try {
+    const record = JSON.parse(readFileSync(enginePublishedWatchPath(root, task), 'utf8')) as EnginePublishedWatch
+    return typeof record?.checkpointId === 'string' && Number.isSafeInteger(record.pr) && record.pr > 0 ? record : null
+  } catch {
+    return null
   }
 }
 
@@ -2246,6 +2280,8 @@ export interface SuperviseDeps {
   cancelled: () => boolean
   /** True while the task holds a pause that waits for a ruling; absent or throwing, never. */
   heldPause?: () => boolean
+  /** True while the child only watches its published pull request, so a stop signal ends it; absent, never. */
+  watchingPublished?: () => boolean | Promise<boolean>
   /** True when the task already completed, so a child lost afterwards has nothing left to continue; absent, never. */
   completed?: () => boolean | Promise<boolean>
   /** Reports a line to the run's own output. */
@@ -2423,6 +2459,15 @@ export async function superviseEngine(deps: SuperviseDeps): Promise<SuperviseRes
             'the child holding the pause was stopped by SIGTERM; the pause is kept and the child is not restarted'
           )
       }
+      const stopSignal = (['SIGTERM', 'SIGINT'] as const).find(
+        (name) => exit.signal === name || exit.code === SIGNAL_EXIT_CODE[name]
+      )
+      if (stopSignal !== undefined && (await deps.watchingPublished?.()) === true)
+        return stop(
+          'cancelled',
+          SIGNAL_EXIT_CODE[stopSignal],
+          `the child watching the published pull request was stopped by ${stopSignal}; the child is not restarted`
+        )
       if (!childCrashed(exit)) return { outcome: 'finished', exitCode: exit.code ?? 1, restarts }
       cause =
         exit.signal !== null ? `the child was killed by ${exit.signal}` : `the child exited with code ${exit.code}`

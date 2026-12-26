@@ -150,25 +150,20 @@ function git(args: string[]): string {
 }
 
 function changedFiles(base: string): string[] {
-  return git(['diff', '--name-only', `${base}...HEAD`])
-    .split('\n')
-    .map((s) => s.trim())
+  // A moved file lists its old name too, and no name is quoted: a protected file cannot leave unseen.
+  return git(['diff', '--name-only', '--no-renames', '-z', `${base}...HEAD`])
+    .split('\0')
     .filter(Boolean)
 }
 
 /** Paths whose content at HEAD differs from `base`, or `null` when git cannot answer — never an empty list standing in for a failed read. */
 function pathsDifferingFromBase(base: string): Set<string> | null {
   try {
-    const out = execFileSync('git', ['diff', '--name-only', base, 'HEAD'], {
+    const out = execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', base, 'HEAD'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    return new Set(
-      out
-        .split('\n')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    )
+    return new Set(out.split('\0').filter(Boolean))
   } catch {
     return null
   }

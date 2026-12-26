@@ -1,4 +1,11 @@
-import { continuationFlow, engineLiveDevToolsContext, recordRunFlow, runFlowPath } from '../../bin/run-engine'
+import {
+  continuationFlow,
+  engineLiveDevToolsContext,
+  pauseStillHeld,
+  publishedRunFinished,
+  recordRunFlow,
+  runFlowPath
+} from '../../bin/run-engine'
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,7 +23,7 @@ import {
   writeEffect,
   writeExecutionRoundMirror
 } from '@harness/kernel/connectors/checkpoint/control-store/index'
-import { clearDriverLock } from '../../loops/dev-review/driver/pause-resume'
+import { clearDriverLock, readPauseState, writePauseState } from '../../loops/dev-review/driver/pause-resume'
 import { verdictJudgmentDigest } from '../../loops/dev-review/driver/publication'
 import { controlStoreRootFor } from '../../loops/dev-review/driver/reviewer-dispatch'
 import {
@@ -734,4 +741,164 @@ describe('verdict publication identity', () => {
       verdictJudgmentDigest(verdict('Fine.'), 'reviewer')
     )
   })
+})
+
+describe('a supervised leg killed while it waits', () => {
+  /** A leg that hangs where it waits, standing for a process killed there: it runs nothing further. */
+  const killedAt = () => {
+    let reached: () => void = () => {}
+    const waited = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    return {
+      waited,
+      hang: () => {
+        reached()
+        return new Promise<never>(() => {})
+      }
+    }
+  }
+
+  /** The supervisor over in-process legs: the first is lost when `lost` resolves, the second runs to its end. */
+  async function supervise(
+    world: ReturnType<typeof createWorld>,
+    first: () => Promise<unknown>,
+    lost: Promise<void>,
+    second: () => ReturnType<typeof leg>,
+    prState: () => 'OPEN' | 'MERGED'
+  ) {
+    // A killed process restores nothing: the environment the lost leg set is put back here.
+    const saved = { ...process.env }
+    let children = 0
+    let budget = 0
+    try {
+      return await superviseEngine({
+        spawnChild: () => {
+          children += 1
+          if (children === 1) {
+            void first()
+            return { pid: 9001, exited: lost.then(() => ({ code: null, signal: 'SIGKILL' })) }
+          }
+          return {
+            pid: 9002,
+            exited: second().then(({ result }) => ({ code: result.exitCode, signal: null }))
+          }
+        },
+        readBudget: () => budget,
+        recordRestart: () => ++budget,
+        liveDriver: () => null,
+        fenceChild: () => clearDriverLock(world.runtimeDir, TASK),
+        cancelled: () => false,
+        completed: () => publishedRunFinished(world.runtimeDir, TASK, prState),
+        heldPause: () => pauseStillHeld(world.runtimeDir, TASK),
+        narrate: () => {},
+        reportStop: () => {},
+        recordRecovery: () => {}
+      })
+    } finally {
+      for (const key of ['VINAYA_TASK', 'VINAYA_HOST', 'VINAYA_PR']) {
+        if (saved[key] === undefined) delete process.env[key]
+        else process.env[key] = saved[key]
+      }
+    }
+  }
+
+  for (const runner of ENGINE_RUNNERS) {
+    test(`${runner}: killed while it waits in a pause, the replacement waits there again and then finishes`, async () => {
+      const world = createWorld()
+      const killed = killedAt()
+      let ruled = 0
+      let resolution: unknown = null
+      let launchesAtPause = -1
+      let launchesAtClaim = -1
+      const deps = {
+        ...liveResumeDeps,
+        infrastructureRetries: () => 0,
+        readEscalationRecord: () => ({ rulingOrdinal: 0 }) as never,
+        readResolution: () => resolution as never,
+        resolveEscalation: (_task: number, escalationId: string, _pr: unknown, decision: string) => {
+          launchesAtClaim = world.launches.length
+          resolution = { escalationId, decision, consumedAt: '2026-01-01T00:00:00.000Z' }
+          return { escalation: {} as never, resolution: resolution as never, epoch: 1 }
+        },
+        fetchNewestIssueRulingOrdinal: () => ruled,
+        fetchNewestIssueRulingAuthor: () => 'principal'
+      }
+      const watching = (sleep: () => Promise<void>) => ({ deps, pollMs: 1, now: () => 0, sleep })
+      const result = await supervise(
+        world,
+        () =>
+          leg(runner, world, undefined, false, {
+            breaksAt: 2,
+            lifecycle: {
+              supervised: { replacement: false },
+              watch: watching(() => {
+                // The pause the killed leg waits in asks for a Principal ruling.
+                const held = readPauseState(world.runtimeDir, TASK)!
+                writePauseState(world.runtimeDir, { ...held, reason: 'escalation' })
+                launchesAtPause = world.launches.length
+                return killed.hang()
+              })
+            }
+          }),
+        killed.waited,
+        () =>
+          leg(runner, world, undefined, false, {
+            lifecycle: {
+              supervised: { replacement: true },
+              watch: watching(async () => {
+                expect(world.launches).toHaveLength(launchesAtPause)
+                ruled = 1
+              })
+            }
+          }),
+        () => 'OPEN'
+      )
+      expect(result).toEqual({ outcome: 'finished', exitCode: 0, restarts: 1 })
+      expect(launchesAtClaim).toBe(launchesAtPause)
+      await expectCleanRun(world)
+    })
+
+    test(`${runner}: killed while it waits on its pull request, the replacement watches it again with no agent`, async () => {
+      const world = createWorld()
+      const killed = killedAt()
+      let state: 'OPEN' | 'MERGED' = 'OPEN'
+      const ended: number[] = []
+      let launchesAtWatch = -1
+      const watching = (sleep: (ms: number) => Promise<void>) => ({
+        supervised: { replacement: launchesAtWatch >= 0 },
+        recordChangeEnded: ({ pr }: { pr: number }) => void ended.push(pr),
+        publishedWatch: {
+          fetchPrState: () => state,
+          fetchMergeableState: () => 'MERGEABLE' as const,
+          pollMs: 1,
+          sleep
+        }
+      })
+      const result = await supervise(
+        world,
+        () =>
+          leg(runner, world, undefined, false, {
+            openPullRequest: true,
+            lifecycle: watching(() => {
+              launchesAtWatch = world.launches.length
+              return killed.hang()
+            })
+          }),
+        killed.waited,
+        () =>
+          leg(runner, world, undefined, false, {
+            openPullRequest: true,
+            lifecycle: watching(async () => {
+              state = 'MERGED'
+            })
+          }),
+        () => state
+      )
+      expect(result).toEqual({ outcome: 'finished', exitCode: 0, restarts: 1 })
+      expect(world.launches).toHaveLength(launchesAtWatch)
+      expect(ended).toEqual([31])
+      await expectCleanRun(world)
+    })
+  }
 })

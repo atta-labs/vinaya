@@ -1149,7 +1149,7 @@
               "function readPageFrom(rawLines: readonly string[], cursor: number | null, limit: number, home: string): ReadPage;"
             ],
             "reasonWaitsOn": [
-              "function reasonWaitsOn(reasonCode: string | null, fallbackReason?: string | null): 'person' | 'loop' | null;"
+              "function reasonWaitsOn(reasonCode: string | null, fallbackReason?: string | null, cause?: string | null): 'person' | 'loop' | null;"
             ],
             "recordIdentity": ["function recordIdentity(obj: unknown): RecordIdentity | null;"],
             "redact": ["function redact<T>(value: T, home: string): T;"],
@@ -1748,7 +1748,7 @@
               "function narrate(record: unknown, seatNames?: SeatNames, earlier?: readonly unknown[]): NarrationLine | null;"
             ],
             "reasonWaitsOn": [
-              "function reasonWaitsOn(reasonCode: string | null, fallbackReason?: string | null): 'person' | 'loop' | null;"
+              "function reasonWaitsOn(reasonCode: string | null, fallbackReason?: string | null, cause?: string | null): 'person' | 'loop' | null;"
             ]
           }
         },

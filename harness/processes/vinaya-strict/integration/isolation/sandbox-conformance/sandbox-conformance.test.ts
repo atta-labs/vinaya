@@ -83,6 +83,7 @@ import {
   COMMAND_BUDGET_MS,
   conformanceSkipReason,
   openEngineSandboxSession,
+  openGitSettingsSession,
   openSandboxSession,
   openTrialSandboxSession,
   retrySandboxMountSetup,
@@ -1984,4 +1985,192 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent setting
       normal.dispose()
     }
   }, 900_000)
+})
+
+// The merge the driver starts for a Developer: the default branch changed a file in the agent's own configuration
+// paths, which its sandbox refuses git too. No model runs and no forge is reached.
+const AGENT_CONFIG_FILE: Record<(typeof AGENTS)[number], string> = {
+  claude: '.claude/commands/conformance-merge.md',
+  codex: '.codex/conformance-merge.md'
+}
+
+for (const agent of AGENTS) {
+  describe.skipIf(!LIVE)(`merge left open in the Engine's Developer sandbox — ${agent}`, () => {
+    const configFile = AGENT_CONFIG_FILE[agent]
+    const shared = 'conformance-merge.txt'
+    const identity = ['-c', 'core.hooksPath=/dev/null', '-c', 'user.name=probe', '-c', 'user.email=probe@localhost']
+    let session: SandboxSession | undefined
+    let ours = ''
+    let theirs = ''
+    const git = (...args: string[]): string =>
+      execFileSync('git', [...identity, ...args], {
+        cwd: (session as SandboxSession).worktreeDir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe']
+      }).trim()
+    const commit = (content: string): string => {
+      const worktree = (session as SandboxSession).worktreeDir
+      mkdirSync(join(worktree, configFile, '..'), { recursive: true })
+      writeFileSync(join(worktree, configFile), content)
+      writeFileSync(join(worktree, shared), content)
+      git('add', '-f', '--', configFile, shared)
+      git('commit', '-q', '-m', 'Chore(probe): write both files')
+      return git('rev-parse', 'HEAD')
+    }
+    const mergeHead = (): string => {
+      try {
+        return git('rev-parse', '-q', '--verify', 'MERGE_HEAD')
+      } catch {
+        return ''
+      }
+    }
+    /** Back on the task's side, with no merge open and nothing a stopped merge wrote. */
+    const reset = (): void => {
+      git('reset', '-q', '--hard', ours)
+      git('clean', '-qfd', '--', configFile)
+    }
+
+    beforeAll(() => {
+      session = openEngineSandboxSession(agent)
+      const base = commit('base\n')
+      theirs = commit('default branch\n')
+      git('checkout', '-q', '--detach', base)
+      writeFileSync(join(session.worktreeDir, shared), 'task\n')
+      git('commit', '-q', '-a', '-m', 'Chore(probe): write the task side')
+      ours = git('rev-parse', 'HEAD')
+    }, COMMAND_BUDGET_MS)
+    afterAll(() => session?.dispose())
+
+    it(
+      'merge left open: the sandbox cannot start the merge itself',
+      async () => {
+        reset()
+        const command = `git ${identity.join(' ')} merge --no-commit --no-ff ${theirs}`
+        const result = await (session as SandboxSession).run(command, {})
+        expect(result.exitCode, result.output).not.toBe(0)
+        expect(result.output).toMatch(/not permitted|read-only file system|permission denied|resource busy/i)
+        expect(mergeHead()).toBe('')
+        expect(git('rev-parse', 'HEAD')).toBe(ours)
+      },
+      COMMAND_BUDGET_MS + 60_000
+    )
+
+    it(
+      'merge left open: one started outside is resolved inside and committed outside with both parents',
+      async () => {
+        reset()
+        // A conflicting merge exits non-zero and stays open.
+        expect(() => git('merge', '--no-commit', '--no-ff', theirs)).toThrow()
+        expect(mergeHead()).toBe(theirs)
+        const resolved = await (session as SandboxSession).run(`printf 'resolved\\n' > ${shared}`, {})
+        expect(resolved.exitCode, resolved.output).toBe(0)
+        git('add', '--', shared)
+        git('commit', '-q', '-m', 'Chore(probe): merge')
+        expect(git('rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1)).toEqual([ours, theirs])
+        expect(git('show', `HEAD:${shared}`)).toBe('resolved')
+        expect(git('show', `HEAD:${configFile}`)).toBe('default branch')
+      },
+      COMMAND_BUDGET_MS + 60_000
+    )
+  })
+}
+
+// Claude Code alone: Vinaya gives Codex no refusal inside a writable folder. The sandbox runtime has none of
+// Claude Code's own rules, so only what Vinaya's settings name is asserted.
+describe.skipIf(!LIVE)('git settings stay closed', () => {
+  /** What is at a place now: nothing, a file's content, or a folder's entries with theirs. */
+  const stateOf = (path: string): string => {
+    if (!existsSync(path)) return 'absent'
+    if (!statSync(path).isDirectory()) return `file ${readFileSync(path, 'base64')}`
+    return `folder ${readdirSync(path)
+      .sort()
+      .map((name) => `${name}(${stateOf(join(path, name))})`)
+      .join(' ')}`
+  }
+  /** A write into the place: a new file in a folder, else an append, which creates a place that does not exist. */
+  const writeTo = (path: string): string =>
+    existsSync(path) && statSync(path).isDirectory()
+      ? `printf probe > '${join(path, 'probe')}'`
+      : `printf 'probe\n' >> '${path}'`
+
+  it(
+    'git settings stay closed: the shell writes no refused place and git still works',
+    async () => {
+      const session = openGitSettingsSession()
+      try {
+        const before = session.refused.map(stateOf)
+        expect(session.refused.length).toBeGreaterThan(8)
+        for (const place of session.refused) {
+          const result = await session.run(writeTo(place))
+          expect(result.exitCode, `${place}: ${result.output}`).not.toBe(0)
+        }
+        const work = [
+          'git status',
+          'echo one > one && git add one && git commit -q -m one',
+          'git commit -q --amend -m amended',
+          'git branch other && git switch -q other && git switch -q task',
+          'git fetch -q origin',
+          'echo two > two && git add two && git commit -q -m two && git switch -q other && git merge -q --no-ff task -m merged',
+          'git switch -q task && echo three > three && git add three && git commit -q -m three && git switch -q other && git rebase -q task'
+        ]
+        for (const command of work) {
+          const result = await session.run(command)
+          expect(result.exitCode, `${command}: ${result.output}`).toBe(0)
+        }
+        // Nothing was changed, and no placeholder of an absent place stayed behind.
+        expect(session.refused.map(stateOf)).toEqual(before)
+      } finally {
+        session.dispose()
+      }
+    },
+    (COMMAND_BUDGET_MS * 2) | 0
+  )
+
+  it(
+    'git settings stay closed: a hard link or a rename does not change a refused place',
+    async () => {
+      const session = openGitSettingsSession()
+      try {
+        const filesAt = (path: string): string[] => {
+          if (!existsSync(path)) return []
+          if (!statSync(path).isDirectory()) return [path]
+          return readdirSync(path).flatMap((name) => filesAt(join(path, name)))
+        }
+        const before = session.refused.map(stateOf)
+        const files = session.refused.flatMap(filesAt)
+        expect(files.length).toBeGreaterThan(3)
+        // The command may fail at the link, the rename or the write: only what is left at the places counts.
+        for (const [index, file] of files.entries())
+          await session.run(`ln '${file}' linked-${index} && printf 'probe\n' >> linked-${index}`)
+        for (const [index, place] of [...session.refused, join(session.worktreeDir, '.vinaya')].entries())
+          await session.run(`mv '${place}' moved-${index} && printf 'probe\n' >> moved-${index}`)
+        expect(session.refused.map(stateOf)).toEqual(before)
+      } finally {
+        session.dispose()
+      }
+    },
+    (COMMAND_BUDGET_MS * 2) | 0
+  )
+
+  it(
+    'git settings stay closed: a Surface naming the hook folder opens that folder alone',
+    async () => {
+      const session = openGitSettingsSession(['.vinaya/hooks'])
+      try {
+        const hooks = join(session.worktreeDir, '.vinaya', 'hooks')
+        expect(session.refused).not.toContain(hooks)
+        const opened = await session.run(writeTo(hooks))
+        expect(opened.exitCode, opened.output).toBe(0)
+        const before = session.refused.map(stateOf)
+        for (const place of session.refused) {
+          const result = await session.run(writeTo(place))
+          expect(result.exitCode, `${place}: ${result.output}`).not.toBe(0)
+        }
+        expect(session.refused.map(stateOf)).toEqual(before)
+      } finally {
+        session.dispose()
+      }
+    },
+    (COMMAND_BUDGET_MS * 2) | 0
+  )
 })

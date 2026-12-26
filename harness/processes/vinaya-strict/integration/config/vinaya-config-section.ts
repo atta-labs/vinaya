@@ -522,7 +522,7 @@ export const VINAYA_CONFIG_FRAGMENT = {
   // "scan"]`). The loop appends the directory to scan (the head-verified
   // candidate copy) as a final argument and runs it once per round, ONLY when
   // the pull request touches agent configuration (`.claude/**`, `.mcp.json`,
-  // `.agents/**` — fixed in code, never configurable), with a constructed
+  // `.agents/**`, `.codex/**` — fixed in code, never configurable), with a constructed
   // environment carrying no forge credential, a time limit and an output cap.
   // Absent, the security pass is told no scanner is configured and the round
   // proceeds unchanged — never a pause. Read, like `reviewPolicy`/`principals`,

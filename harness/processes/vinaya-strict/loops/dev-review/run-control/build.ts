@@ -498,7 +498,10 @@ async function publishPlan(deps: BuildDeps, record: BuildRecord, fingerprint: st
     )
     record.publishing = true
     writeRecord(deps, record)
-    const issues = await approveAndPublish(seat, tranche, fingerprint, `the plan \`${tranche}\``)
+    const issues = await approveAndPublish(seat, tranche, fingerprint, `the plan \`${tranche}\``, {
+      out: deps.out,
+      again: `vinaya build --approve ${fingerprint}`
+    })
     const missing = (stored?.draft.tasks ?? []).filter((task) => !issues.some((i) => i.task === task.number))
     if (missing.length > 0) {
       refuse(`Publishing \`${tranche}\` reported no Issue for task ${missing.map((t) => t.number).join(', ')}.`)

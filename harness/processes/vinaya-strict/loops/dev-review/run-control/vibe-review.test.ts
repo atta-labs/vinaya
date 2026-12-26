@@ -22,7 +22,7 @@ import {
   type ReviewGateInput
 } from '@harness/workflow/tools/review-gate.js'
 import { SECRET_SCAN_CHECK } from '../bin/review-post.js'
-import { lintReviewerPrompt } from '../driver/reviewer-dispatch.js'
+import { lintReviewerPrompt, secretsRule } from '../driver/reviewer-dispatch.js'
 import { reviewerCandidateInputPaths } from '../driver/reviewer-isolation.js'
 import {
   type ChangeReader,
@@ -54,6 +54,10 @@ function world(
     state?: string
     noBrief?: boolean
     moved?: boolean
+    /** The pull request's overall CI line; red when absent. */
+    ci?: 'red' | 'pending'
+    /** The security reviewer's whole summary, in place of the clean claim `claim` words. */
+    summary?: string
     scan?: 'absent' | 'pending' | 'fail'
     scanAfter?: 'pending' | 'fail'
     /** The scan reads pending this many times, then passes. */
@@ -181,7 +185,7 @@ function world(
     },
     readChange: options.change ?? (() => ({ isAncestor: () => null, patchIdOf: () => null, interdiff: () => null })),
     readRulings: () => ['A Principal ruling.'],
-    readCi: () => 'red',
+    readCi: () => options.ci ?? 'red',
     scanConfig: () => ({ kind: 'ran', output: 'Configuration scanner output' }),
     prepareSources: async ({ base, round }) => ({
       unavailable: [],
@@ -258,7 +262,7 @@ function world(
       expect(opts.devToolsBridge?.command).toBe('fixture')
       expect(prompt).toContain('REQUIRED SOURCES')
       expect(prompt).toContain('README.md')
-      expect(prompt).toContain('CI: red')
+      expect(prompt).toContain(`CI: ${options.ci ?? 'red'}`)
       expect(prompt.includes('Configuration scanner output')).toBe(role === 'security')
       expect(prompt).toContain(reviewerCandidateInputPaths(opts.cwd ?? '').brief)
       expect(prompt).toContain('Reviewer doctrine for the fixture.')
@@ -269,7 +273,7 @@ function world(
         status: 'completed',
         headSha: prompt.match(/headSha ([a-f0-9]+)/)?.[1],
         manifestDigest: prompt.match(/manifestDigest ([a-f0-9]+)/)?.[1],
-        summary: role === 'security' ? securitySummary(options.claim) : 'The change conforms.',
+        summary: role === 'security' ? (options.summary ?? securitySummary(options.claim)) : 'The change conforms.',
         findings:
           options.finding === role
             ? [
@@ -492,6 +496,33 @@ describe('vibe review', () => {
       expect(security.match(/SECRETS:/g)).toHaveLength(1)
     }
   )
+
+  it.each(['pending', 'red'] as const)(
+    'gives the security reviewer one secrets rule, from the scan result, when CI reads %s',
+    async (ci) => {
+      const fixture = world({ ci })
+      expect((await fixture.run()).kind).toBe('posted')
+      const prompt = fixture.prompts.security ?? ''
+      expect(prompt).toContain(secretsRule('pass'))
+      expect(prompt).not.toContain('only when CI above is green')
+      expect(prompt).not.toContain('For the secrets line, use')
+      expect(prompt.match(/decide the secrets line|For the secrets line/g)).toHaveLength(1)
+      expect(fixture.prompts['code-reviewer']).not.toContain('secrets line')
+    }
+  )
+
+  it('shows how the summary opens, and the scan result, when it refuses a summary without the clean claim', async () => {
+    const opening = `CI is pending,\nso I cannot cite the scan. ${'x'.repeat(300)}`
+    const fixture = world({ ci: 'pending', summary: opening })
+    const result = await fixture.run()
+    expect(result.kind).toBe('refused')
+    expect(result.message).toContain('did not cite a clean')
+    expect(result.message).toContain("The scan's result was pass.")
+    const shown = opening.replace('\n', ' ').slice(0, 200)
+    expect(result.message).toContain(`The security summary opens: "${shown}"`)
+    expect(result.message).not.toContain('x'.repeat(200))
+    expect(fixture.posts).toEqual([])
+  })
 
   it('starts reviewers only after a pending scan settles to a pass', async () => {
     const fixture = world({ pendingReads: 2 })

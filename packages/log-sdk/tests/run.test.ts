@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { spanIdFor, traceIdFor } from '../src/contract/ids.js'
 import type { Timers } from '../src/index.js'
 import { harness, spanNamed } from './helpers.js'
@@ -214,6 +217,81 @@ test('a resume with no known start is refused and recorded nowhere', () => {
   handle.run.resumed({ pause: { traceId: traceIdFor('run-1'), spanId: spanIdFor('run-1', 'pause') }, by: 'person' })
   expect(spanNamed(spans, 'vinaya.pause')).toHaveLength(0)
   expect(errors).toHaveLength(1)
+})
+
+const pauseStarts = (h: ReturnType<typeof harness>) =>
+  h.logs.getFinishedLogRecords().filter((r) => r.eventName === 'vinaya.pause.started')
+
+test('two pauses of one round are two spans with their own times and rulings', () => {
+  const h = harness()
+  h.handle.run.started()
+  h.handle.round.started({ number: 2 })
+  const first = h.handle.run.paused({ why: 'escalation', startTime: new Date(1_000) })
+  h.handle.run.resumed({ by: 'person', rulingKind: 'continue', endTime: new Date(3_000) })
+  const second = h.handle.run.paused({ why: 'escalation', startTime: new Date(10_000) })
+  h.handle.run.resumed({ by: 'run', endTime: new Date(17_000) })
+  expect(h.errors).toEqual([])
+  expect(first.spanId).toBe(spanIdFor('run-1', 'pause:round:2'))
+  expect(second.spanId).toBe(spanIdFor('run-1', 'pause:round:2:2'))
+  const spans = spanNamed(h.spans, 'vinaya.pause')
+  expect(spans.map((s) => s.spanContext().spanId)).toEqual([first.spanId, second.spanId])
+  expect(spans.map((s) => s.duration)).toEqual([
+    [2, 0],
+    [7, 0]
+  ])
+  expect(spans.map((s) => s.attributes['vinaya.ruling.kind'])).toEqual(['continue', undefined])
+  expect(spans.map((s) => s.attributes['vinaya.pause.by'])).toEqual(['person', 'run'])
+})
+
+test('two pauses of one round stay two when a second process resumes the second one', () => {
+  const runtimeDir = mkdtempSync(join(tmpdir(), 'log-sdk-two-pauses-'))
+  try {
+    const first = harness({ runtimeDir })
+    first.handle.run.started({ startTime: new Date(500) })
+    first.handle.run.paused({ round: 2, why: 'escalation', startTime: new Date(1_000) })
+    first.handle.run.resumed({ by: 'person', rulingKind: 'continue', endTime: new Date(3_000) })
+    const open = first.handle.run.paused({ round: 2, why: 'escalation', startTime: new Date(10_000) })
+
+    const later = harness({ runtimeDir })
+    later.handle.run.started()
+    later.handle.run.resumed({ by: 'person', rulingKind: 'answer', endTime: new Date(12_000) })
+    const third = later.handle.run.paused({ round: 2, why: 'escalation', startTime: new Date(20_000) })
+    expect(first.errors).toEqual([])
+    expect(later.errors).toEqual([])
+    const [span] = spanNamed(later.spans, 'vinaya.pause')
+    expect(span?.spanContext().spanId).toBe(open.spanId)
+    expect(open.spanId).toBe(spanIdFor('run-1', 'pause:round:2:2'))
+    expect(span?.startTime).toEqual([10, 0])
+    expect(span?.endTime).toEqual([12, 0])
+    expect(span?.attributes['vinaya.ruling.kind']).toBe('answer')
+    expect(third.spanId).toBe(spanIdFor('run-1', 'pause:round:2:3'))
+  } finally {
+    rmSync(runtimeDir, { recursive: true, force: true })
+  }
+})
+
+test('two pauses of one round need an end between: the same pause written again stays one', () => {
+  const h = harness()
+  h.handle.run.started()
+  const first = h.handle.run.paused({ round: 2, why: 'escalation', startTime: new Date(1_000) })
+  const again = h.handle.run.paused({ round: 2, why: 'escalation', startTime: new Date(2_000) })
+  expect(again).toEqual(first)
+  expect(pauseStarts(h)).toHaveLength(1)
+  h.handle.run.resumed({ by: 'person', endTime: new Date(5_000) })
+  expect(h.errors).toEqual([])
+  const spans = spanNamed(h.spans, 'vinaya.pause')
+  expect(spans).toHaveLength(1)
+  expect(spans[0]?.startTime).toEqual([1, 0])
+})
+
+test('a caller that names its own pause key keeps it', () => {
+  const h = harness()
+  h.handle.run.started()
+  const first = h.handle.run.paused({ key: 'mine', startTime: new Date(1_000) })
+  h.handle.run.resumed({ by: 'run', endTime: new Date(2_000) })
+  const second = h.handle.run.paused({ key: 'mine', startTime: new Date(3_000) })
+  expect(second.spanId).toBe(first.spanId)
+  expect(first.spanId).toBe(spanIdFor('run-1', 'mine'))
 })
 
 test('alive is sent after two minutes with no record, and again every two minutes of silence', () => {

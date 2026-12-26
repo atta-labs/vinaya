@@ -210,6 +210,142 @@ describe('surface-scope check-bin — a protected administrative path the Surfac
   })
 })
 
+describe('surface-scope — agent settings', () => {
+  const surface = '## Surface\n\nin: apps/cli/src\nout: packages/forge-state\n'
+  const SETTINGS = ['.claude/settings.json', '.claude/hooks/guard.sh', '.codex/config.toml', '.mcp.json']
+
+  it.each(SETTINGS)('agent settings: the check fails for an unnamed %s that the body only records', (path) => {
+    const fixture = issueBranchFixture([path], surface)
+    try {
+      const body = `## Scope\n\n${renderBeyondSurfaceBlock([{ path, reason: 'in', glob: null }])}\n`
+      const result = runIssueBranch(fixture, body)
+      expect(result.exitCode).toBe(1)
+      const error = JSON.parse(result.stderr.toString().trim())
+      expect(error.file).toBe(path)
+      expect(error.message).toContain('protected administrative path')
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+      rmSync(fixture.binDir, { recursive: true, force: true })
+    }
+  })
+
+  it('agent settings: the check fails for a settings file moved away, and for a non-ASCII name under .codex', () => {
+    const moved = issueBranchFixture(['notes/unused.txt'], surface)
+    try {
+      const git = (...args: string[]) => sh(moved.root, ...args)
+      git('checkout', '-q', 'main')
+      writeFileSync(join(moved.root, '.mcp.json'), '{ "mcpServers": {} }\n')
+      git('add', '-A')
+      git('commit', '-q', '-m', 'Chore: settings')
+      git('checkout', '-q', 'task/issue-541')
+      git('merge', '-q', '--no-edit', 'main')
+      mkdirSync(join(moved.root, 'apps/cli/src'), { recursive: true })
+      git('mv', '.mcp.json', 'apps/cli/src/moved.json')
+      git('commit', '-q', '-m', 'Feat: move it')
+      const result = runIssueBranch(moved, '## Scope\n')
+      expect(result.exitCode).toBe(1)
+      expect(JSON.parse(result.stderr.toString().trim()).file).toBe('.mcp.json')
+    } finally {
+      rmSync(moved.root, { recursive: true, force: true })
+      rmSync(moved.binDir, { recursive: true, force: true })
+    }
+    const quoted = issueBranchFixture(['.codex/r\u00e8gles.toml'], surface)
+    try {
+      const result = runIssueBranch(quoted, '## Scope\n')
+      expect(result.exitCode).toBe(1)
+      expect(JSON.parse(result.stderr.toString().trim()).file).toBe('.codex/r\u00e8gles.toml')
+    } finally {
+      rmSync(quoted.root, { recursive: true, force: true })
+      rmSync(quoted.binDir, { recursive: true, force: true })
+    }
+  })
+
+  it('agent settings: a Surface entry inside .claude never allows replacing .claude itself', () => {
+    const check = (glob: string) => checkSurfaceScope(['.claude'], { in: [glob], out: [] }, ['.claude']).ok
+    expect(check('.claude/rules')).toBe(false)
+    expect(check('.claude/settings.json')).toBe(false)
+    expect(check('.claude/**')).toBe(true)
+  })
+
+  it(
+    'agent settings: the check executable passes a generated commit of .mcp.json and the hook script',
+    () => {
+      const outputs = ['.claude/hooks/track-transcript.sh', '.mcp.json']
+      // The default branch's installer is replaced by one that writes only these two files, so the check's own
+      // verifier reruns it in seconds.
+      const root = caseRepo((fixture) =>
+        writeFileSync(
+          join(fixture, 'apps/cli/src/index.ts'),
+          [
+            "import { writeFileSync } from 'node:fs'",
+            "import { join } from 'node:path'",
+            'const tree = process.argv.at(-1) as string',
+            `for (const path of ${JSON.stringify(outputs)}) writeFileSync(join(tree, path), 'generated\\n')`,
+            'console.log(JSON.stringify({ ok: true }))',
+            ''
+          ].join('\n')
+        )
+      )
+      try {
+        const touched = note(root).map((path) => dirname(path))
+        sh(root, 'add', '-A')
+        sh(root, 'commit', '-q', '-m', 'Feat(engine): a note')
+        const commit = sh(root, 'rev-parse', 'HEAD').trim()
+        const made = produceGeneratedCommit({
+          worktree: root,
+          commit,
+          config: { 'managed-files': outputs },
+          context: (parent) => gitGeneratorContext(root, parent, mergeBaseOf(root, 'origin/main', parent)),
+          recordEvidence: () => {}
+        })
+        expect(made).toMatchObject({ ok: true, committed: { generator: 'managed-files', paths: outputs } })
+        const run = runSurfaceBin(root, touched)
+        expect(run.stderr.toString()).toBe('')
+        expect(run.exitCode).toBe(0)
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    },
+    LONG_CASE_MS
+  )
+
+  it('agent settings: the hook script and .mcp.json of a verified generated commit are exempt, a hand edit is not', () => {
+    const outputs = ['.claude/hooks/track-transcript.sh', '.mcp.json']
+    const repo = makeGeneratedOutputRepo({ 'managed-files': outputs })
+    try {
+      const runProgram: GeneratorContext['runProgram'] = (tree) => {
+        for (const path of outputs) {
+          mkdirSync(dirname(join(tree, path)), { recursive: true })
+          writeFileSync(join(tree, path), 'generated\n')
+        }
+        return { ok: true, output: '{"ok":true}' }
+      }
+      repo.write('notes/change.txt', 'a change\n')
+      const head = repo.commit('Feat(engine): a change')
+      const made = produceGeneratedCommit({
+        worktree: repo.root,
+        commit: head,
+        config: { 'managed-files': outputs },
+        context: (parent) => ({
+          ...gitGeneratorContext(repo.root, parent, mergeBaseOf(repo.root, 'origin/main', parent)),
+          runProgram
+        }),
+        recordEvidence: () => {}
+      })
+      expect(made).toMatchObject({ ok: true, committed: { generator: 'managed-files' } })
+      const verified = verifyBranchGeneratedOutputs({ cwd: repo.root, baseRef: 'origin/main', runProgram })
+      expect([...verified.exempt].sort()).toEqual(outputs)
+
+      repo.write('.mcp.json', 'edited by hand\n')
+      repo.commit('Fix(engine): hand edit')
+      const tampered = verifyBranchGeneratedOutputs({ cwd: repo.root, baseRef: 'origin/main', runProgram })
+      expect([...tampered.exempt]).not.toContain('.mcp.json')
+    } finally {
+      repo.cleanup()
+    }
+  })
+})
+
 describe('surface-scope check-bin — a changed path whose content equals the base is not counted', () => {
   const surface = '## Surface\n\nin: apps/cli/src\nout: packages/forge-state\n'
 

@@ -21,8 +21,9 @@
  *     the clone holds the base commit's history and nothing else; a clone
  *     holding any other ref or commit is refused before the Issue opens. One
  *     setup commit on top of the base commit then names the forge login as the
- *     only Principal, removes the Log destination and adds the trial's own
- *     pull request check, and is pushed to `main`. GitHub Actions is off from
+ *     only Principal, points a Log `url` at a closed address on this machine
+ *     and adds the trial's own pull request check, and is pushed to `main`.
+ *     GitHub Actions is off from
  *     before `main` moves until that push, then on with every other workflow
  *     disabled, and off again when the trial ends.
  *     The Issue carries an eval-trial review record. Once it opens, the clone also fetches the trial's own task branch, by name,
@@ -703,31 +704,45 @@ export function topLevelMembers(text: string): { key: string; text: string }[] {
   return members
 }
 
+/** What a trial's `logs.url` holds in place of the base commit's: this machine, on a port where nothing listens. */
+export const CLOSED_LOG_URL = 'http://127.0.0.1:9'
+
 /** The members of `logs` that name where records are sent, or the credentials for it. */
 const LOG_DESTINATION_KEYS = new Set(['folder', 'url', 'headers', 'readHeaders', 'otlp'])
 
+/** The members a `logs` with a `url` keeps, so the file keeps the shape the base commit's tests read. */
+const CREDENTIAL_KEYS = new Set(['headers', 'readHeaders'])
+
 /**
- * A `logs` member without its destination, its other settings keeping their own
- * text; `null` when nothing else is left.
+ * A `logs` member whose records can reach no server. With a `url`, the `url`
+ * becomes `CLOSED_LOG_URL` and the header settings stay; without one, they go.
+ * `folder` and `otlp` always go. Every other setting keeps its own text; `null`
+ * when nothing is left.
  */
-function withoutLogDestination(member: string): string | null {
+function closedLogDestination(member: string): string | null {
   const value = member.slice(member.indexOf(':') + 1).trim()
   if (!value.startsWith('{')) return null
-  const kept = topLevelMembers(value).filter((setting) => !LOG_DESTINATION_KEYS.has(setting.key))
-  return kept.length === 0 ? null : `"logs": {\n    ${kept.map((setting) => setting.text).join(',\n    ')}\n  }`
+  const settings = topLevelMembers(value)
+  const hasUrl = settings.some((setting) => setting.key === 'url')
+  const kept = settings.flatMap((setting) => {
+    if (hasUrl && setting.key === 'url') return [`"url": ${JSON.stringify(CLOSED_LOG_URL)}`]
+    if (hasUrl && CREDENTIAL_KEYS.has(setting.key)) return [setting.text]
+    return LOG_DESTINATION_KEYS.has(setting.key) ? [] : [setting.text]
+  })
+  return kept.length === 0 ? null : `"logs": {\n    ${kept.join(',\n    ')}\n  }`
 }
 
 /**
- * The configuration a trial runs under: `login` as the only Principal and no
- * Log destination. Every other setting keeps its own text, so the file stays as
- * the base commit's formatter left it.
+ * The configuration a trial runs under: `login` as the only Principal, and a
+ * Log destination that is closed (`closedLogDestination`). Every other setting
+ * keeps its own text, so the file stays as the base commit's formatter left it.
  */
 export function trialConfiguration(text: string, login: string): string {
   JSON.parse(text)
   const kept = topLevelMembers(text).flatMap((member) => {
     if (member.key === 'principals') return []
     if (member.key !== 'logs') return [member.text]
-    const logs = withoutLogDestination(member.text)
+    const logs = closedLogDestination(member.text)
     return logs === null ? [] : [logs]
   })
   const members = [...kept, `"principals": [${JSON.stringify(login)}]`]

@@ -17,7 +17,8 @@ import type { DevReviewLoopEventInput } from '@harness/workflow/tools/dev-review
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { firstErrorLine } from '../actions/live-developer-context.js'
+import { firstErrorLine, openMergeFilesInConflict } from '../actions/live-developer-context.js'
+import { agentOwnConfigSubpaths } from '@harness/kernel/adapters/agents/own-config-paths.js'
 import { readFileSync } from 'node:fs'
 
 export function defaultGitIsAncestor(ancestor: string, descendant: string): boolean {
@@ -55,23 +56,25 @@ export function scanStreamToString(stream: Buffer | string | null | undefined): 
 
 /**
  * Runs the configured scanner as a repository subprocess over `cwd` (the
- * head-verified candidate copy, appended as the final argument), with:
+ * head-verified candidate copy, appended as the final argument, so a scanner
+ * that takes the folder as an option needs that option last in `command`), with:
  *   - a CONSTRUCTED environment carrying only `WORKER_ENV_ALLOWLIST_KEYS` —
  *     the same baseline `checks/runner.ts`'s `buildCheckEnv` gives every check
  *     (`harness/kernel/isolation/isolation.md` §2), so NO forge credential
  *     (`GH_TOKEN`/`GITHUB_TOKEN`) ever reaches a scanner running
  *     pull-request-authored configuration;
- *   - the pinned command the config names (`npx --yes <pkg>@<version> scan`),
+ *   - the pinned command the config names (`npx --yes <pkg>@<version> ...`),
  *     spawned via `execFile`, never a shell — the argv is the config's list
  *     plus the directory, so no shell interpretation of any element;
  *   - a time limit and an output-buffer cap.
  *
- * A completed run's exit code is deliberately NOT read as a verdict (Traps to
- * avoid: the scanner's exit codes are not proven live, so they are never relied
- * on) — whatever it printed IS the scan result the security pass reads, passed
- * through as `ok`. Only an inability to run to completion — the executable
- * missing, a timeout, or an output overflow — is `ok: false`, which the loop
- * reports to the reviewer and the Log as `failed` and continues past.
+ * A completed run's exit code is deliberately NOT read as a verdict (scanners
+ * differ: one exits non-zero because it has findings). A run that exited 0, or
+ * printed on its standard output, is `ok` and what it printed is the report the
+ * security pass reads. `ok: false` is a run that exited with an error and
+ * printed nothing on its standard output (its error text is the reason), or one
+ * that could not run to completion — the executable missing, a timeout, or an
+ * output overflow. The loop tells the reviewer it `failed` and continues.
  */
 export function defaultRunSecurityScanSubprocess(command: readonly string[], scanTargetDir: string): SecurityScanRun {
   const exe = command[0]
@@ -125,12 +128,13 @@ export function defaultRunSecurityScanSubprocess(command: readonly string[], sca
       return { ok: false, reason: `scanner output exceeded ${SECURITY_SCAN_MAX_BUFFER_BYTES} bytes` }
     if (e.code === 'ETIMEDOUT' || e.signal === 'SIGTERM')
       return { ok: false, reason: `scanner timed out after ${SECURITY_SCAN_TIMEOUT_MS}ms` }
-    // A run that exited non-zero: its output is the scan result, passed through
-    // (exit status not read as pass/fail). Only a run that printed nothing at
-    // all is a genuine failure with no result to hand the reviewer.
-    const combined = `${scanStreamToString(e.stdout)}${scanStreamToString(e.stderr)}`.trim()
-    if (typeof e.status === 'number' && combined.length > 0) return { ok: true, output: combined }
-    return { ok: false, reason: e.message }
+    // A run that exited non-zero with a report on standard output ran (exit
+    // status not read as pass/fail). Error text alone is not a report.
+    if (typeof e.status !== 'number') return { ok: false, reason: e.message }
+    const stdout = scanStreamToString(e.stdout)
+    const stderr = scanStreamToString(e.stderr)
+    if (stdout.trim().length === 0) return { ok: false, reason: stderr.trim() || e.message }
+    return { ok: true, output: `${stdout}${stderr}`.trim() }
   } finally {
     // A child process the step started: whatever it did to a repository is unseen, so the memo is emptied.
     clearGitReadMemo('security scan')
@@ -230,17 +234,18 @@ export function defaultReadWorktreeBranch(worktreePath: string): string | null {
   }
 }
 
-/** O7: every path the worktree changed since `base`, committed and uncommitted (`git diff --name-only <base>`). Best-effort: `[]` on any failure. */
+/**
+ * O7: every path the worktree changed since `base`, committed and uncommitted. A moved file lists its old name as
+ * well as its new one (`--no-renames`), and no name is quoted (`-z`): the protected-path check reads this list.
+ * Best-effort: `[]` on any failure.
+ */
 export function defaultGitWorktreeChangedPaths(worktreePath: string, base: string): string[] {
   try {
-    const raw = execFileSync('git', ['-C', worktreePath, 'diff', '--name-only', base], {
+    const raw = execFileSync('git', ['-C', worktreePath, 'diff', '--name-only', '--no-renames', '-z', base], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    return raw
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0)
+    return raw.split('\0').filter((path) => path.length > 0)
   } catch {
     return []
   }
@@ -248,14 +253,11 @@ export function defaultGitWorktreeChangedPaths(worktreePath: string, base: strin
 
 export function defaultGitWorktreeUntrackedPaths(worktreePath: string): string[] {
   try {
-    const raw = execFileSync('git', ['-C', worktreePath, 'ls-files', '--others', '--exclude-standard'], {
+    const raw = execFileSync('git', ['-C', worktreePath, 'ls-files', '--others', '--exclude-standard', '-z'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })
-    return raw
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
+    return raw.split('\0').filter((path) => path.length > 0)
   } catch {
     return []
   }
@@ -310,12 +312,14 @@ export function defaultReadMergedDefaultCommit(
   const head = defaultReadDefaultBranchTip(remoteUrl)
   if (!remoteUrl || head === null) return null
   if (!ensureDefaultTipObject(worktreePath, head, remoteUrl)) return null
-  const lines = (args: string[]): string[] =>
-    (gitOk(worktreePath, args) ?? '').split('\n').filter((l) => l.trim().length > 0)
+  const changed = (...revisions: string[]): string[] =>
+    (gitOk(worktreePath, ['diff', '--name-only', '--no-renames', '-z', ...revisions]) ?? '')
+      .split('\0')
+      .filter((path) => path.length > 0)
   const vetted = (sha: string): MergedDefaultCommit | null => {
     if (gitOk(worktreePath, ['merge-base', '--is-ancestor', sha, head]) === null) return null
-    const advanced = new Set(lines(['diff', '--name-only', sha, head]))
-    return { commit: sha, regressedPaths: lines(['diff', '--name-only', head]).filter((path) => advanced.has(path)) }
+    const advanced = new Set(changed(sha, head))
+    return { commit: sha, regressedPaths: changed(head).filter((path) => advanced.has(path)) }
   }
   const incoming = gitOk(worktreePath, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])
   const fromMergeHead = incoming ? vetted(incoming) : null
@@ -434,11 +438,57 @@ export function rebaseInProgress(worktreePath: string): boolean {
   })
 }
 
-/** What the driver's pre-turn merge of the default branch did: nothing to do, a merge commit, or a refusal (a conflict it aborted, or a worktree it left alone). */
+/**
+ * What the driver's pre-turn merge of the default branch did: nothing to do, a merge commit, or a refusal (a conflict it
+ * aborted, or a worktree it left alone). A refusal with `openMerge` is a merge left open for the Developer, started now
+ * or found again, whose `conflictFiles` are the files still in conflict; one with `unwritableFiles` names conflicting
+ * files the Developer's sandbox may not write, so no Developer turn may start.
+ */
 export type MergeDefaultTipResult =
   | { ok: true; merged: false; head: string }
   | { ok: true; merged: true; oldHead: string; head: string }
-  | { ok: false; conflictFiles: string[]; reason: string }
+  | {
+      ok: false
+      conflictFiles: string[]
+      reason: string
+      openMerge?: { oldHead: string; mergedTip: string; started: boolean }
+      unwritableFiles?: string[]
+    }
+
+/** The paths among `paths` inside the named agent's own configuration paths. */
+function inAgentConfig(paths: readonly string[], agent: string | undefined): string[] {
+  const roots = agent === undefined ? [] : agentOwnConfigSubpaths(agent)
+  return paths.filter((path) => roots.some((root) => path === root || path.startsWith(`${root}/`)))
+}
+
+/** The paths git counts as unmerged, as their raw names: `-z`, so git quotes and escapes none of them. */
+function unmergedPaths(worktreePath: string): string[] {
+  return (gitOk(worktreePath, ['diff', '--name-only', '-z', '--diff-filter=U']) ?? '').split('\0').filter(Boolean)
+}
+
+/** The merge the worktree is stopped in, as it stands: nothing is started, aborted or committed. */
+function openMergeResult(
+  worktreePath: string,
+  agent: string | undefined,
+  oldHead: string,
+  started: boolean
+): MergeDefaultTipResult {
+  const mergedTip = gitOk(worktreePath, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']) ?? 'MERGE_HEAD'
+  let conflictFiles: string[]
+  try {
+    conflictFiles = openMergeFilesInConflict(worktreePath)
+  } catch {
+    // The merge is open whatever else git cannot answer: the files it counts as unmerged still name it.
+    conflictFiles = unmergedPaths(worktreePath)
+  }
+  const unwritable = inAgentConfig(conflictFiles, agent)
+  return {
+    ok: false,
+    conflictFiles,
+    reason: `a merge of ${mergedTip} is open`,
+    ...(unwritable.length > 0 ? { unwritableFiles: unwritable } : { openMerge: { oldHead, mergedTip, started } })
+  }
+}
 
 /** Whether the worktree is stopped inside a merge. */
 export function mergeInProgress(worktreePath: string): boolean {
@@ -453,11 +503,18 @@ export function mergeInProgress(worktreePath: string): boolean {
  * is refused untouched, and a merge that stops is aborted with `git merge
  * --abort`, so the head is where it was and no merge is in progress, before the
  * conflicting files are returned.
+ *
+ * One conflict stays open instead: the default branch also changed a file in
+ * `agent`'s own configuration paths, which that agent's sandbox refuses to
+ * write, so it could never start this merge itself. A conflicting file inside
+ * those paths is aborted and returned as `unwritableFiles`. A merge already
+ * open is looked for first and returned as it stands.
  */
 export function defaultMergeDefaultTip(
   worktreePath: string,
   tip: string,
-  remoteUrl: string | null
+  remoteUrl: string | null,
+  agent?: string
 ): MergeDefaultTipResult {
   const refuse = (reason: string, conflictFiles: string[] = []): MergeDefaultTipResult => ({
     ok: false,
@@ -466,6 +523,8 @@ export function defaultMergeDefaultTip(
   })
   const oldHead = gitOk(worktreePath, ['rev-parse', 'HEAD'])
   if (!oldHead) return refuse('the worktree head could not be read')
+  // An open merge is a worktree with changed files, so it is looked for before that refusal.
+  if (mergeInProgress(worktreePath)) return openMergeResult(worktreePath, agent, oldHead, false)
   if (!ensureDefaultTipObject(worktreePath, tip, remoteUrl))
     return refuse(`the default branch tip ${tip} could not be fetched`)
   if (gitOk(worktreePath, ['merge-base', '--is-ancestor', tip, oldHead]) !== null)
@@ -483,10 +542,14 @@ export function defaultMergeDefaultTip(
     const head = gitOk(worktreePath, ['rev-parse', 'HEAD'])
     if (head) return { ok: true, merged: true, oldHead, head }
   }
-  const conflictFiles = (gitOk(worktreePath, ['diff', '--name-only', '--diff-filter=U']) ?? '')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
+  const conflictFiles = unmergedPaths(worktreePath)
+  const unwritable = inAgentConfig(conflictFiles, agent)
+  if (unwritable.length === 0 && conflictFiles.length > 0 && mergeInProgress(worktreePath)) {
+    const base = gitOk(worktreePath, ['merge-base', oldHead, tip])
+    const changed = base ? gitOk(worktreePath, ['diff', '--name-only', '--no-renames', '-z', base, tip]) : null
+    if (inAgentConfig((changed ?? '').split('\0').filter(Boolean), agent).length > 0)
+      return openMergeResult(worktreePath, agent, oldHead, true)
+  }
   if (mergeInProgress(worktreePath)) gitOk(worktreePath, ['merge', '--abort'])
   const after = gitOk(worktreePath, ['rev-parse', 'HEAD'])
   if (after !== oldHead || mergeInProgress(worktreePath)) {
@@ -495,6 +558,8 @@ export function defaultMergeDefaultTip(
       conflictFiles
     )
   }
+  if (unwritable.length > 0)
+    return { ok: false, conflictFiles, reason: `the merge of ${tip} conflicts`, unwritableFiles: unwritable }
   const output = `${merged.stdout ?? ''}\n${merged.stderr ?? ''}`
   return refuse(
     conflictFiles.length > 0

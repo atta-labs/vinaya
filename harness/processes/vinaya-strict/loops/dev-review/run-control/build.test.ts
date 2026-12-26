@@ -386,6 +386,71 @@ describe('approving a plan', () => {
   })
 })
 
+describe('a published Issue that got no review record', () => {
+  /** The fake publication: it writes each Issue once, and posts no record for task 2 while its Issue is changed. */
+  function publishing(w: World) {
+    const state = { changed: true, writes: 0, records: new Set<number>(), printed: [] as string[] }
+    const planner = w.deps.planner
+    w.deps.out = (line) => state.printed.push(line)
+    w.deps.planner = (cwd, agent) => {
+      const seat = planner(cwd, agent)
+      return {
+        ...seat,
+        call: async (tool, args) => {
+          if (tool !== 'plan_publish') return seat.call(tool, args)
+          state.writes += (w.plan.draft as PlanDraft).tasks.filter((t) => t.issue === null).length
+          const answer = await seat.call(tool, args)
+          if (!answer.ok) return answer
+          const missing = {
+            task: 2,
+            issue: 102,
+            check: 'plan-publish',
+            message: 'Issue #102 of task 2 differs from the approved text',
+            recovery: 'Edit Issue #102 to match the preview.'
+          }
+          state.records.add(1)
+          if (!state.changed) state.records.add(2)
+          const warnings = [{ check: 'gate', message: 'an ordinary remark', recovery: 'none' }]
+          return {
+            ok: true,
+            result: {
+              ...answer.result,
+              warnings: state.changed ? [...warnings, missing] : warnings,
+              withoutReviewRecord: state.changed ? [missing] : []
+            }
+          }
+        }
+      }
+    }
+    return state
+  }
+
+  it('refuses the approval, names the Issue and starts no batch; after the repair the same command does', async () => {
+    const w = world()
+    const state = publishing(w)
+    const fingerprint = fingerprintOf((await first(w)).message)
+    state.printed.length = 0
+    const stopped = await runBuild({ approve: fingerprint }, w.deps)
+    expect(stopped.kind).toBe('refused')
+    expect(stopped.message).toContain('Issue #102 of task 2 differs')
+    expect(stopped.message).toContain('Edit Issue #102 to match the preview.')
+    expect(stopped.message).toContain(`vinaya build --approve ${fingerprint}`)
+    expect(state.printed).toEqual(['Warning: an ordinary remark'])
+    const record = JSON.parse(readFileSync(join(root, 'runtime', 'build', `${TRANCHE}.json`), 'utf8'))
+    expect(record.issues).toBeUndefined()
+    expect(w.calls.some((call) => call.startsWith('batch'))).toBe(false)
+
+    state.changed = false
+    state.printed.length = 0
+    const resumed = await runBuild({ approve: fingerprint }, w.deps)
+    expect(resumed.kind, resumed.message).toBe('started')
+    expect(state.writes).toBe(2)
+    expect([...state.records]).toEqual([1, 2])
+    expect(state.printed).toEqual(['Warning: an ordinary remark'])
+    expect(w.calls.filter((call) => call.startsWith('batch'))).toHaveLength(1)
+  })
+})
+
 describe('a second run on the same document starts no second Planner', () => {
   it('while the plan waits for approval: it prints the same fingerprint and spends no review round', async () => {
     const w = world()

@@ -51,7 +51,7 @@ import {
   topLevelSectionText
 } from '@attalabs/harness/issue-documentation'
 import { normalizeTouchedPath } from '@attalabs/harness/tools/host/touched-path'
-import { isProtectedAdminPath } from './protected-paths'
+import { isAgentSettingsFolder, isProtectedAdminPath } from './protected-paths'
 import { isValidCitedFilePath } from '../quoted-command'
 import { locateTestPlanSection } from './test-plan-section'
 import { stripObjectiveIdSpans } from './test-plan-proof'
@@ -425,6 +425,18 @@ export function globCoversPath(glob: string, path: string): boolean {
 }
 
 /**
+ * Whether an `in:` glob names a protected path. A folder that holds agent settings is named only by an entry for
+ * that folder itself or one above it: an entry for something inside it never allows replacing the whole folder.
+ */
+export function surfaceNamesProtectedPath(surfaceIn: readonly string[], normalizedPath: string): boolean {
+  if (!isAgentSettingsFolder(normalizedPath)) return surfaceIn.some((glob) => globCoversPath(glob, normalizedPath))
+  return surfaceIn.some((glob) => {
+    const folder = glob.replace(/\/\*\*?$/, '').replace(/\/+$/, '')
+    return normalizedPath === folder || normalizedPath.startsWith(`${folder}/`)
+  })
+}
+
+/**
  * **O1 — a declared Surface glob must resolve.** Every `## Surface` `in:`
  * glob must either match a real tracked file or contain a file pinned by the
  * Boundary. The latter permits a task to create a new directory while still
@@ -601,7 +613,7 @@ export function checkSurfaceScope(
   for (const path of changedFiles) {
     if (!isProtectedAdminPath(path)) continue
     const normalized = normalizeTouchedPath(path)
-    if (!surface.in.some((glob) => globCoversPath(glob, normalized))) {
+    if (!surfaceNamesProtectedPath(surface.in, normalized)) {
       return { ok: false, violation: { path, reason: 'protected' } }
     }
   }

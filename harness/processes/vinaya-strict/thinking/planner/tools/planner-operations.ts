@@ -346,7 +346,8 @@ export async function createIssue(
 /**
  * The create path. `publishing` is set only by `publishApprovedTasks`: a hand
  * create of a tranche-labelled Issue is refused after the gates and the
- * validate-only return, so those still grade such a draft.
+ * validate-only return, so those still grade such a draft. `gateRefused` marks
+ * a refusal the Issue write gate gave, apart from a failed forge step.
  */
 async function writeIssue(
   input: {
@@ -357,7 +358,7 @@ async function writeIssue(
   io: PlannerIo,
   forge: PlannerForge,
   publishing: boolean
-): Promise<IssueWriteOutcome> {
+): Promise<IssueWriteOutcome & { gateRefused?: true }> {
   const { ghArgs } = input
   const located = locateBodyOutcome(ghArgs, RETRY_CREATE)
   if (!located.ok) return refusedWith(located.findings, [])
@@ -378,7 +379,7 @@ async function writeIssue(
         ? [body, title, labels, RETRY_CREATE, null, createSource]
         : [body, title, labels, RETRY_CREATE, null, createSource, input.draftTasks]
     )
-    if (!g.ok) return g
+    if (!g.ok) return { ...g, gateRefused: true }
     renderSkipped = g.renderSkipped
     warnings = g.warnings
   }
@@ -1834,8 +1835,11 @@ const CHECK_PUBLISH = 'plan-publish'
 /** One task of a publication: its number in the plan, the Issue it is, and the link the forge returned (absent for a task published earlier). */
 export type PublishedTask = { task: number; issue: number; url: string | null; alreadyPublished: boolean }
 
+/** A published task that got no review record because its Issue is not the approved text, with the warning that says so. */
+export type TaskWithoutReviewRecord = { task: number; issue: number; finding: CheckError }
+
 export type PublishOutcome =
-  | { ok: true; tasks: PublishedTask[]; warnings: CheckError[] }
+  | { ok: true; tasks: PublishedTask[]; warnings: CheckError[]; withoutReviewRecord: TaskWithoutReviewRecord[] }
   | {
       ok: false
       findings: CheckError[]
@@ -1905,7 +1909,7 @@ function relatedIssuesByTask(draft: PlanDraft): Map<number, number[]> {
  * no current one, as a comment that edits nothing on the Issue. A record is
  * posted only for an Issue whose live text equals the text the draft shows for
  * it, so it never vouches for a text that was not approved; a task whose Issue
- * differs is named in a warning. A related task's text, the comments or the
+ * differs is named in a warning and added to `withoutRecord`. A related task's text, the comments or the
  * trusted principals that cannot be read stop the posting, naming what. Each
  * record names every related task's hash outside its `## Documentation`
  * section too, so a later change only inside that section leaves the record
@@ -1916,7 +1920,8 @@ function postPlanReviewRecords(
   approved: ReadonlySet<number>,
   fingerprint: string,
   forge: PlannerForge,
-  warnings: CheckError[]
+  warnings: CheckError[],
+  withoutRecord: TaskWithoutReviewRecord[]
 ): CheckError[] | null {
   const stopped = (message: string, recovery: string) => [makeCheckError(CHECK_PUBLISH, message, recovery)]
   const retry = 'Check the forge connection, then call `plan_publish` again; it posts the records still missing.'
@@ -1958,13 +1963,13 @@ function postPlanReviewRecords(
     }
     const expected = publishedIssueOf(draft, task)
     if (issueDifferences(own, expected).length > 0) {
-      warnings.push(
-        makeCheckError(
-          CHECK_PUBLISH,
-          `Issue #${issue} of task ${task.number} differs from the text \`plan_draft_preview\` shows, so no review record was posted for it`,
-          `Edit Issue #${issue} to match the preview, then call \`plan_publish\` again.`
-        )
+      const differing = makeCheckError(
+        CHECK_PUBLISH,
+        `Issue #${issue} of task ${task.number} differs from the text \`plan_draft_preview\` shows, so no review record was posted for it`,
+        `Edit Issue #${issue} to match the preview, then call \`plan_publish\` again.`
       )
+      warnings.push(differing)
+      withoutRecord.push({ task: task.number, issue, finding: differing })
       continue
     }
     const relatedTexts = new Map<number, IssueText>()
@@ -2022,6 +2027,84 @@ function postPlanReviewRecords(
 }
 
 /**
+ * Runs the create path on one task of a publication, with the text the preview
+ * shows and, for a tranche, the draft's tasks as siblings. `validateOnly` runs
+ * the gate alone, so judging a task and writing it take the same inputs.
+ */
+async function writeTaskIssue(
+  draft: PlanDraft,
+  issue: ReturnType<typeof publishedIssueOf>,
+  validateOnly: boolean,
+  io: PlannerIo,
+  forge: PlannerForge
+): ReturnType<typeof writeIssue> {
+  const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
+  try {
+    const bodyFile = join(dir, 'body.md')
+    writeFileSync(bodyFile, issue.body, 'utf8')
+    return await writeIssue(
+      {
+        ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
+        validateOnly,
+        // A single Issue has no sibling tasks to resolve an edge against.
+        ...(draft.singleIssue === true
+          ? {}
+          : { draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })) })
+      },
+      io,
+      forge,
+      true
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** The gate's findings on one task of a publication. */
+type RefusedTask = { task: number; findings: CheckError[] }
+
+/** Each finding of each refused task, named by its task, under its own check name and recovery text. */
+const namedFindings = (tranche: string, refused: readonly RefusedTask[]): CheckError[] =>
+  refused.flatMap(({ task, findings }) =>
+    findings.map((f) => ({ ...f, message: `task ${task} of "${tranche}": ${f.message}` }))
+  )
+
+/** The refusal of a publication that wrote no Issue: that nothing was written, then each refused task's findings. */
+function nothingWrittenFindings(tranche: string, refused: readonly RefusedTask[]): CheckError[] {
+  const tasks = refused.map((r) => r.task).join(', ')
+  return [
+    makeCheckError(
+      CHECK_PUBLISH,
+      `the Issue write gate refused task ${tasks} of "${tranche}", so nothing was written`,
+      'Fix what each finding names; a changed draft needs its review and approval again. Then call `plan_publish` again.'
+    ),
+    ...namedFindings(tranche, refused)
+  ]
+}
+
+/**
+ * Runs the Issue write gate on every task about to be written, before any of
+ * them is. `null` when the gate accepts them all; its warnings are then left to
+ * the write, which reports each once. One task alone is not judged here: the
+ * gate inside its write refuses it before anything is written.
+ */
+async function judgeTasks(
+  draft: PlanDraft,
+  tasks: ReadonlyArray<PlanDraft['tasks'][number]>,
+  forge: PlannerForge
+): Promise<{ findings: CheckError[]; warnings: CheckError[] } | null> {
+  if (tasks.length < 2) return null
+  const refused: RefusedTask[] = []
+  const warnings: CheckError[] = []
+  for (const task of tasks) {
+    const judged = await writeTaskIssue(draft, publishedIssueOf(draft, task), true, {}, forge)
+    warnings.push(...judged.warnings)
+    if (!judged.ok) refused.push({ task: task.number, findings: judged.findings })
+  }
+  return refused.length === 0 ? null : { findings: nothingWrittenFindings(draft.tranche, refused), warnings }
+}
+
+/**
  * Writes the approved tasks of a tranche's stored draft as Issues, in task
  * order: exactly the title, body and labels the preview shows, through the same
  * write gate `task_issue_create` runs, with the draft's tasks given to the brief
@@ -2034,11 +2117,13 @@ function postPlanReviewRecords(
  * an Issue number is reported, never written again. Before a write, the open
  * Issues carrying the tranche's label are searched for one whose title names
  * the task: an equal one is recorded as the task's Issue, a differing one stops
- * the publication. After each write the new Issue is read back and compared
+ * the publication. When two or more tasks are left to write, the write gate
+ * first runs on each of them, and one refusal writes nothing and names every
+ * refused task. After each write the new Issue is read back and compared
  * with the preview; once equal, its number is recorded on that task in the
- * stored draft. A refusal or a difference stops the publication at its task,
- * writes no later task and keeps the numbers already recorded, so the next
- * call completes it. Recording a number leaves the approval in force.
+ * stored draft. A refusal or a difference at a write stops the publication at
+ * its task, writes no later task and keeps the numbers already recorded, so the
+ * next call completes it. Recording a number leaves the approval in force.
  *
  * A draft marked as a single Issue is written as one Issue with its title as
  * written and no tranche label. Its title is no identity, so the time its
@@ -2178,6 +2263,17 @@ export async function publishApprovedTasks(
             )
           ])
         }
+        // Nothing is written yet: the list is read at the first task with no Issue number.
+        const listed = openIssues
+        const unwritten = draft.tasks
+          .filter((t) => t.issue === null && named.includes(t.number))
+          .filter((t) => !listed.some((i) => taskNumberOfTitle(i.title) === t.number))
+          .sort((a, b) => a.number - b.number)
+        const refused = await judgeTasks(draft, unwritten, forge)
+        if (refused !== null) {
+          warnings.push(...refused.warnings)
+          return stopAt(refused.findings)
+        }
       }
       found = openIssues.filter((i) => taskNumberOfTitle(i.title) === number)
     }
@@ -2208,29 +2304,16 @@ export async function publishApprovedTasks(
       continue
     }
 
-    const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
-    let written: IssueWriteOutcome
-    try {
-      const bodyFile = join(dir, 'body.md')
-      writeFileSync(bodyFile, issue.body, 'utf8')
-      written = await writeIssue(
-        {
-          ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
-          // A single Issue has no sibling tasks to resolve an edge against.
-          ...(draft.singleIssue === true
-            ? {}
-            : { draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })) })
-        },
-        io,
-        forge,
-        true
-      )
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    const written = await writeTaskIssue(draft, issue, false, io, forge)
     if (!written.ok) {
       warnings.push(...written.warnings)
-      return stopAt(written.findings)
+      if (!written.gateRefused) return stopAt(written.findings)
+      const refused = [{ task: number, findings: written.findings }]
+      return stopAt(
+        published.every((p) => p.alreadyPublished)
+          ? nothingWrittenFindings(draft.tranche, refused)
+          : namedFindings(draft.tranche, refused)
+      )
     }
     warnings.push(...written.warnings)
     const issueNumber = issueNumberOfLink(written.url)
@@ -2273,9 +2356,17 @@ export async function publishApprovedTasks(
   }
   // A vibe draft's record names the fingerprint its whole-draft check passed at, standing in for the review
   // round, so its first brief freezes without a hand-posted record; an edit to the Issue later makes it stale.
-  const recordFindings = postPlanReviewRecords(draft, approved, status.fingerprint, forge, warnings)
+  const withoutReviewRecord: TaskWithoutReviewRecord[] = []
+  const recordFindings = postPlanReviewRecords(
+    draft,
+    approved,
+    status.fingerprint,
+    forge,
+    warnings,
+    withoutReviewRecord
+  )
   if (recordFindings !== null) return stopAt(recordFindings)
-  return { ok: true, tasks: published, warnings }
+  return { ok: true, tasks: published, warnings, withoutReviewRecord }
 }
 
 // --- the plan review -------------------------------------------------------------

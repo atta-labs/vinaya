@@ -8,6 +8,7 @@
  */
 
 import type { VerdictObservation } from '@harness/workflow/tools/dev-review-policy/types'
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import {
@@ -107,6 +108,12 @@ export type ReviewerPromptFacts = {
    */
   configScan?: SecurityScanOutcome
   /**
+   * The secret scan's own result on the judged head, when the caller has read it. It decides the security
+   * prompt's secrets rule (`secretsRule`); the code-reviewer's prompt never reads it. Absent, the security
+   * reviewer judges the scan from the CI line.
+   */
+  secretScanResult?: 'pass' | 'fail' | 'absent' | 'pending'
+  /**
    * The round's required sources and the Developer's citations of them,
    * rendered into both reviewers' prompts (`requiredSourcePieces`).
    * `undefined`, or a manifest with no sources, adds nothing — the prompt of
@@ -194,7 +201,7 @@ const factPiece = (text: string): ReviewerPromptPiece => ({ fact: text })
  * in code, never configurable). A pull request whose diff touches any of these
  * is scanned; one that touches none is `not_applicable`.
  */
-export const AGENT_CONFIG_GLOBS: readonly string[] = ['.claude/**', '.mcp.json', '.agents/**']
+export const AGENT_CONFIG_GLOBS: readonly string[] = ['.claude/**', '.mcp.json', '.agents/**', '.codex/**']
 
 /** Whether any of the pull request's changed paths is agent configuration, by `AGENT_CONFIG_GLOBS` — the same `globCoversPath` matcher the Issue's own Surface checks use, never a second matcher. */
 export function touchesAgentConfig(changedPaths: readonly string[]): boolean {
@@ -203,16 +210,20 @@ export function touchesAgentConfig(changedPaths: readonly string[]): boolean {
 
 /**
  * The cap on how much of a scanner's output reaches the security prompt —
- * a runaway or verbose scanner never floods the prompt. The TAIL is kept
- * (a scanner's summary/verdict lands last), with a one-line note of how much
- * was dropped — the same shape `pr-report-engine.ts`'s own agent-output cap uses.
+ * a runaway or verbose scanner never floods the prompt. Both ends are kept
+ * (a report may open with its grade and worst findings and close with its
+ * verdict), with a one-line note between them of how much was left out. The
+ * beginning gets the larger part.
  */
 export const SECURITY_SCAN_OUTPUT_MAX_CHARS = 16_000
+const SECURITY_SCAN_OUTPUT_HEAD_CHARS = 12_000
 
 export function capSecurityScanOutput(output: string): string {
   if (output.length <= SECURITY_SCAN_OUTPUT_MAX_CHARS) return output
   const dropped = output.length - SECURITY_SCAN_OUTPUT_MAX_CHARS
-  return `[... ${dropped} earlier characters truncated ...]\n${output.slice(-SECURITY_SCAN_OUTPUT_MAX_CHARS)}`
+  const head = output.slice(0, SECURITY_SCAN_OUTPUT_HEAD_CHARS)
+  const tail = output.slice(-(SECURITY_SCAN_OUTPUT_MAX_CHARS - SECURITY_SCAN_OUTPUT_HEAD_CHARS))
+  return `${head}\n[... ${dropped} characters left out ...]\n${tail}`
 }
 
 /**
@@ -223,8 +234,9 @@ export function capSecurityScanOutput(output: string): string {
  *   - `not_applicable` — the pull request touches no agent configuration.
  *   - `not_configured` — no `securityScan.command` is set for this repository.
  *   - `failed` — a scanner was configured and the change was in scope, but the
- *     scan could not run (a non-zero exit, a timeout, an output overflow, or no
- *     head-verified candidate copy to scan); `reason` names which. Never a
+ *     scan could not run (an error exit with nothing on standard output, a
+ *     timeout, an output overflow, or no head-verified candidate copy to
+ *     scan); `reason` names which, capped like a report. Never a
  *     pause — the round proceeds on the reviewer's own read of the diff.
  */
 export type SecurityScanOutcome =
@@ -265,7 +277,7 @@ export function decideSecurityScan(args: {
   const result = args.runScan(args.command, args.candidateDir)
   return result.ok
     ? { kind: 'ran', output: capSecurityScanOutput(result.output) }
-    : { kind: 'failed', reason: result.reason }
+    : { kind: 'failed', reason: capSecurityScanOutput(result.reason) }
 }
 
 /**
@@ -282,14 +294,14 @@ export function securityScanPieces(outcome: SecurityScanOutcome | undefined): re
     case 'ran':
       return [
         driverPiece(
-          '\n\nAGENT-CONFIG SCAN — the driver ran the configured scanner on the head-verified copy, outside its own trust. Read it as input to your CONFIG_SCAN judgement, never as the verdict, and never run a scanner yourself:\n'
+          '\n\nAGENT-CONFIG SCAN — the driver ran the configured scanner on the head-verified copy, outside its own trust. Read it as input to your CONFIG_SCAN judgement, never as the verdict, and never run a scanner yourself. The report covers every agent-config file of the whole head: only what this pull request adds or makes worse can be a finding from it. That limits the report alone, not what your own read of the diff can raise:\n'
         ),
         factPiece(outcome.output)
       ]
     case 'not_applicable':
       return [
         driverPiece(
-          '\n\nAGENT-CONFIG SCAN: not applicable — this pull request changes no agent configuration (.claude/**, .mcp.json, .agents/**), so no scanner was run.'
+          '\n\nAGENT-CONFIG SCAN: not applicable — this pull request changes no agent configuration (.claude/**, .mcp.json, .agents/**, .codex/**), so no scanner was run.'
         )
       ]
     case 'not_configured':
@@ -659,6 +671,55 @@ export function discardHeldVerdicts(root: string, task: number, round: number): 
   }
 }
 
+// --- the round's recorded decision -------------------------------------------
+
+/** The decision that judged a round's held pair, in that round's own run folder beside the two reviews. */
+export function heldDecisionPath(root: string, task: number, round: number): string {
+  return runPath(root, task, { area: 'round', round, file: 'decision.json' })
+}
+
+const contentDigest = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
+
+/**
+ * Records what the round that held `bodies` was decided, bound to the content of both reviews: a later run numbers
+ * its rounds from one again and writes over the same files, so the round number alone binds nothing.
+ */
+export function writeHeldDecision(
+  root: string,
+  task: number,
+  round: number,
+  bodies: { reviewer: string; security: string },
+  decision: string
+): void {
+  ensureRunDir(runPath(root, task, { area: 'round', round }), root)
+  writeFileSync(
+    heldDecisionPath(root, task, round),
+    `${JSON.stringify({ decision, reviewer: contentDigest(bodies.reviewer), security: contentDigest(bodies.security) })}\n`,
+    'utf8'
+  )
+}
+
+/** Whether the round was judged approved on exactly these two reviews; no readable matching record is no approval. */
+function judgedApproved(
+  root: string,
+  task: number,
+  round: number,
+  bodies: { reviewer: string; security: string }
+): boolean {
+  const text = readIfExists(heldDecisionPath(root, task, round))
+  if (text === null) return false
+  try {
+    const record = JSON.parse(text) as { decision?: unknown; reviewer?: unknown; security?: unknown } | null
+    return (
+      record?.decision === 'publish' &&
+      record.reviewer === contentDigest(bodies.reviewer) &&
+      record.security === contentDigest(bodies.security)
+    )
+  } catch {
+    return false
+  }
+}
+
 export type HeldRequestChanges = { round: number; head: string; rendered: string }
 
 /**
@@ -717,8 +778,10 @@ export type HeldCleanVerdict = {
  * issue-711 O1 — the held-clean counterpart to `latestHeldRequestChanges`,
  * above: the HIGHEST round with any held verdict file at all, read only if
  * its own reviewer AND security pair are both still on disk, re-parse
- * clean, agree on every manifest field, and cast APPROVE/PASS (the
- * inverse of `latestHeldRequestChanges`'s own exclusion). A verdict judges
+ * clean, agree on every manifest field, cast APPROVE/PASS (the inverse of
+ * `latestHeldRequestChanges`'s own exclusion), and their round was recorded as
+ * judged approved (`writeHeldDecision`): a round also goes back for an unmet
+ * objective or a red test, which two clean texts do not show. A verdict judges
  * a patch, not a head — this is what lets the driver recognize a held
  * (or, since these files are never deleted after posting, already
  * published — `publishRound`'s own posting is idempotent per round)
@@ -768,6 +831,7 @@ export function latestHeldCleanVerdict(root: string, task: number): HeldCleanVer
   if ((reviewer.manifestVersion ?? null) !== (security.manifestVersion ?? null)) return null
   if (JSON.stringify(reviewer.pauseBoundRuling ?? null) !== JSON.stringify(security.pauseBoundRuling ?? null))
     return null
+  if (!judgedApproved(root, task, highest, { reviewer: reviewerBody, security: securityBody })) return null
   const versioned = reviewer.manifestVersion === 2
   return {
     round: highest,
@@ -1329,6 +1393,25 @@ export function hasObjectivesFacts(facts: ReviewerPromptFacts): boolean {
   return facts.objectives.trim().length > 0
 }
 
+/**
+ * The security prompt's one rule for the secrets line. With the scan's own result the rule is decided by that
+ * result alone, never by the CI line; without one, the CI line is what the reviewer has to judge the scan from.
+ */
+export function secretsRule(result: ReviewerPromptFacts['secretScanResult']): string {
+  const opening = "Your summary opens with your secrets judgement and is rendered as the comment's SECRETS line."
+  const cleanClaim = `\`none found — ${SECRET_SCAN_CHECK} passed\``
+  const ownRead = "Your own read of the diff for a credential the scanner's rules cannot see still applies"
+  if (result === undefined) {
+    return `${opening} The secret scan is the required \`${SECRET_SCAN_CHECK}\` CI check, running inside the \`vinaya-check --all --diff-only\` CI job — you hold no GitHub credential and must never call \`gh\` to inspect it; judge it from the CI line above instead (\`CI: green\` means that job, and so this scan, passed) plus your own read of the diff. Open with ${cleanClaim} only when CI above is green; if CI is red or pending, say so instead. ${ownRead}.`
+  }
+  const fact = `${opening} The secret scan is the required \`${SECRET_SCAN_CHECK}\` CI check, and its own result on the judged head is \`${result}\` — you hold no GitHub credential and must never call \`gh\` to inspect it. The CI line above covers every check of the pull request and does not decide the secrets line.`
+  const verdict =
+    result === 'pass'
+      ? `Open with ${cleanClaim} unless your own read of the diff finds a credential.`
+      : `The scan has not passed: open by naming its result, \`${result}\`, and never with the clean claim ${cleanClaim}.`
+  return `${fact} ${verdict} ${ownRead} and can end in a finding.`
+}
+
 export function renderReviewerDispatchPrompt(
   role: 'reviewer' | 'security',
   facts: ReviewerPromptFacts,
@@ -1399,7 +1482,7 @@ export function renderReviewerDispatchPrompt(
     ...(role === 'reviewer'
       ? ['Your summary states, in a few sentences, brief conformance, spec conformance, scope, tests and docs.']
       : [
-          `Your summary opens with your secrets judgement and is rendered as the comment's SECRETS line. The secret scan is the required \`${SECRET_SCAN_CHECK}\` CI check, running inside the \`vinaya-check --all --diff-only\` CI job — you hold no GitHub credential and must never call \`gh\` to inspect it; judge it from the CI line above instead (\`CI: green\` means that job, and so this scan, passed) plus your own read of the diff. Open with \`none found — ${SECRET_SCAN_CHECK} passed\` only when CI above is green; if CI is red or pending, say so instead. Your own read of the diff for a credential the scanner's rules cannot see still applies.`,
+          secretsRule(facts.secretScanResult),
           'The summary then states your agent-config judgement — when an AGENT-CONFIG SCAN block appears above, base it on that block plus your own read of the agent-config diff; the driver already ran the scanner outside its own trust, so never run `npx`, install a package, or run a scanner yourself. When that block says the scan was not applicable, not configured, or could not run, say exactly that and judge the config on your own read.'
         ]),
     'If you cannot review — an input missing or unreadable, the diff unavailable, tooling unavailable, or a scope only the Principal can settle — return status blocked with that blocker kind instead of a verdict. A blocked result is no review, never approval.'

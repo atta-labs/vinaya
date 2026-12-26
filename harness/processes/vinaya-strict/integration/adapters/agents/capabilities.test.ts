@@ -269,7 +269,17 @@ describe('the developer before and after the capability contract', () => {
     expect(now.permissions.deny).toEqual(expect.arrayContaining(readRules))
     const deny = now.permissions.deny.filter((rule: string) => !readRules.includes(rule))
     expect([...deny].sort()).toEqual([...then.permissions.deny, ...NEWLY_DENIED].sort())
-    const { denyRead: _denyRead, ...filesystem } = now.sandbox.filesystem
+    const { denyRead: _denyRead, denyWrite, ...filesystem } = now.sandbox.filesystem
+    // Intended: the places that make git start a program are refused inside the writable roots.
+    const refused = [
+      '/wt/.vinaya/hooks',
+      '/git/config',
+      '/git/config.worktree',
+      '/git/hooks',
+      '/git/info/attributes',
+      '/wt/.git'
+    ]
+    expect(denyWrite).toEqual(refused)
     // Intended: the pre-tool hook also sees Workflow, which the background guard now denies.
     const thenHooks = JSON.parse(
       JSON.stringify(then.hooks).replace(
@@ -286,6 +296,7 @@ describe('the developer before and after the capability contract', () => {
     const policyNow = JSON.parse(embeddedPolicy(claude))
     const policyThen = JSON.parse(embeddedPolicy(before.claude))
     for (const tool of NEWLY_DENIED) policyThen.tools[tool] = 'deny'
+    policyThen.refusedPlaces = refused
     expect(policyNow).toEqual(policyThen)
   })
 
