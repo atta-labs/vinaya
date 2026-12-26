@@ -83,6 +83,8 @@ type World = {
   }
   /** The number of each task whose Issue was written, one entry per write. */
   writes: number[]
+  /** The published Issue numbers each batch start was given. */
+  handed: (number[] | undefined)[]
   /** The scope document each review round judged. */
   judged: (string | undefined)[]
 }
@@ -103,6 +105,7 @@ function world(over: Partial<BuildDeps> = {}): World {
     roundsAllowed: 3
   }
   const writes: number[] = []
+  const handed: World['handed'] = []
   const configuration = new Map<string, number>()
   // One round's result, applying to the exact draft it judged.
   let round: { fingerprint: string; approved: boolean } | null = null
@@ -232,8 +235,9 @@ function world(over: Partial<BuildDeps> = {}): World {
     principals: () => ['principal-login'],
     loadTrustAnchor: () => null,
     trancheHasIssues: () => false,
-    startBatch: async (tranche, agent) => {
+    startBatch: async (tranche, agent, publishedIssues) => {
       calls.push(`batch ${tranche} ${agent}`)
+      handed.push(publishedIssues)
       if (answers.batchError !== null) throw new Error(answers.batchError)
       return { pid: 4242, logFile: '/logs/batch.log', started: true }
     },
@@ -243,7 +247,7 @@ function world(over: Partial<BuildDeps> = {}): World {
     out: () => {},
     ...over
   }
-  return { deps, plan, calls, seats, prompts, answers, judged, writes }
+  return { deps, plan, calls, seats, prompts, answers, judged, writes, handed }
 }
 
 const first = (w: World, agent: 'claude' | 'codex' = 'codex') => runBuild({ document: FILE, agent }, w.deps)
@@ -346,6 +350,16 @@ describe('the first run on a document', () => {
 })
 
 describe('approving a plan', () => {
+  it('hands the batch start the Issue of every published task, until a batch is recorded', async () => {
+    const w = world()
+    const fingerprint = fingerprintOf((await first(w)).message)
+    const started = await runBuild({ approve: fingerprint }, w.deps)
+    const published = [...started.message.matchAll(/task \d+ as #(\d+)/g)].map((match) => Number(match[1]))
+    expect(published).toHaveLength(2)
+    await runBuild({ approve: fingerprint }, w.deps)
+    expect(w.handed).toEqual([published, undefined])
+  })
+
   it('publishes the plan, then starts the batch with the vendor of the first run', async () => {
     const w = world()
     const fingerprint = fingerprintOf((await first(w, 'codex')).message)

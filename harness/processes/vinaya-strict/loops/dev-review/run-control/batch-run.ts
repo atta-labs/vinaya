@@ -40,6 +40,7 @@ import {
   claimBatchProcess,
   handleOf,
   inheritedBatchLogFile,
+  inheritedPublishedIssues,
   liveBatchRefusal,
   readLiveBatchProcess,
   releaseBatchProcess,
@@ -65,6 +66,8 @@ type BatchRunInput = {
   capacity?: number
   /** Start the batch in its own session and hand its process back through `onBackground`. */
   background?: boolean
+  /** The Issues `vinaya build` has just published, handed to the process a background start launches. */
+  publishedIssues?: number[] | undefined
 }
 
 /** The command a background start runs: this one, without the flag. */
@@ -281,8 +284,13 @@ export async function runBatch(
     onRecord?: (record: BatchRecord) => void
     onBackground?: (handle: BatchHandle) => void
     source?: BatchSourceDeps
+    startBatch?: typeof startBatch
+    startBatchInBackground?: typeof startBatchInBackground
   } = {}
 ): Promise<{ record: BatchRecord | null; exitCode: number }> {
+  const { publishedIssues: handedOn, ...options } = input
+  // Read once, before anything else: a replacement batch process and task runs must not inherit the key.
+  const publishedIssues = input.background ? handedOn : inheritedPublishedIssues()
   let claimed = false
   let handedOver = false
   let log: LogHandle | undefined
@@ -359,13 +367,15 @@ export async function runBatch(
           })
           hooks.onBackground?.(handleOf(live, false))
         } else {
-          hooks.onBackground?.(await startBatchInBackground(runtimeDir, scope, foregroundArgv(input)))
+          const start = hooks.startBatchInBackground ?? startBatchInBackground
+          hooks.onBackground?.(await start(runtimeDir, scope, foregroundArgv(input), {}, publishedIssues))
         }
         return { record: null, exitCode: 0 }
       }
-      record = await startBatch(
-        { ...input, effort },
+      record = await (hooks.startBatch ?? startBatch)(
+        { ...options, effort },
         {
+          publishedIssues,
           source: createForgeSource(repo),
           repo,
           runtimeDir,
