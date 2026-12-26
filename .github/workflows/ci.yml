@@ -473,7 +473,7 @@ jobs:
             bun scripts/test-suites/schedule.ts --run --placement build --decision "$RUNNER_TEMP/build-decision.json" --summary "$GITHUB_STEP_SUMMARY"
             exit $?
           fi
-          bun test ./scripts/test-suites/bun-runtime.test.ts ./scripts/vinaya-checks/ui-rules.test.ts ./scripts/vinaya-checks/process-version-bump.test.ts ./scripts/vinaya-checks/no-aeg-token.test.ts ./scripts/vinaya-checks/no-binary-sources.test.ts ./scripts/test-suites/inventory-check.test.ts ./scripts/test-suites/relocation-fixture.test.ts ./scripts/test-suites/schedule.test.ts ./scripts/test-suites/independence-check.test.ts ./scripts/test-suites/staged-driver-move.test.ts ./scripts/test-suites/recorded-selection.test.ts ./scripts/test-suites/read-records.test.ts ./scripts/ci/ci-limits-diagnostic.test.ts ./scripts/ci/config-probe.test.ts ./scripts/ci/impact-plan.test.ts ./scripts/ci/job-oracle.test.ts ./scripts/release/release.test.ts ./scripts/test-suites/local-run.test.ts ./scripts/test-suites/turbo-test-task-uncached.test.ts ./scripts/ci/record-reads.test.ts ./scripts/ci/mutate-changes.test.ts ./scripts/ci/safety-check.test.ts ./scripts/test-suites/real-replay.test.ts ./scripts/test-suites/alias-readers.test.ts ./scripts/marker-rewrite/rewrite-open-threads.test.ts ./harness/processes/minimal/minimal-process.test.ts
+          bun test ./scripts/test-suites/bun-runtime.test.ts ./scripts/vinaya-checks/ui-rules.test.ts ./scripts/vinaya-checks/process-version-bump.test.ts ./scripts/vinaya-checks/no-aeg-token.test.ts ./scripts/vinaya-checks/no-binary-sources.test.ts ./scripts/test-suites/inventory-check.test.ts ./scripts/test-suites/relocation-fixture.test.ts ./scripts/test-suites/schedule.test.ts ./scripts/test-suites/independence-check.test.ts ./scripts/test-suites/staged-driver-move.test.ts ./scripts/test-suites/recorded-selection.test.ts ./scripts/test-suites/read-records.test.ts ./scripts/ci/ci-limits-diagnostic.test.ts ./scripts/ci/config-probe.test.ts ./scripts/ci/impact-plan.test.ts ./scripts/ci/job-oracle.test.ts ./scripts/ci/runner-resolver.test.ts ./scripts/release/release.test.ts ./scripts/test-suites/local-run.test.ts ./scripts/test-suites/turbo-test-task-uncached.test.ts ./scripts/ci/record-reads.test.ts ./scripts/ci/mutate-changes.test.ts ./scripts/ci/safety-check.test.ts ./scripts/test-suites/real-replay.test.ts ./scripts/test-suites/alias-readers.test.ts ./scripts/marker-rewrite/rewrite-open-threads.test.ts ./harness/processes/minimal/minimal-process.test.ts
       - name: Print this job's GitHub quota use (end)
         if: ${{ always() }}
         env:
@@ -979,6 +979,12 @@ jobs:
             vinaya-tools-${{ runner.os }}-
       - name: Install the checks' own tools
         run: bun -e 'process.stdout.write(require("./vinaya.config.json").ci.setup)' | VINAYA_TOOLS_CACHE="$HOME/.cache/vinaya-tools" bash
+      # Some of the code host's own runners answer `api.github.com` with a
+      # loopback address, which both sandboxes rightly refuse. This step puts
+      # such a runner back on its usual resolver before the suite, and fails
+      # when that does not help. It can go once its notices stop appearing.
+      - name: Point the runner at its usual resolver
+        run: bun scripts/ci/runner-resolver.ts
       - name: Run the suite under both sandboxes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1174,8 +1180,24 @@ jobs:
         with:
           pattern: read-record-part-${{ github.sha }}-*
           path: ${{ runner.temp }}/read-record-parts
+      # The last merged record of the default branch: a test file that could not
+      # be recorded at this commit keeps its entry from it. A pull request cannot
+      # write a cache the default branch reads, and restoring one needs no
+      # permission beyond this job's. With none, the merge says so and goes on.
+      - name: Restore the last merged record
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/last-read-record/read-record.json
+          key: read-record-${{ github.sha }}
+          restore-keys: |
+            read-record-
+      # A cache entry is found again only under the same path, so after the merge
+      # the new record takes the restored one's place, where it is saved below.
       - name: Merge the shards into one record
-        run: bun scripts/ci/record-reads.ts --merge "$RUNNER_TEMP/read-record-parts" --out "$RUNNER_TEMP/read-record" --summary "$GITHUB_STEP_SUMMARY"
+        run: |
+          bun scripts/ci/record-reads.ts --merge "$RUNNER_TEMP/read-record-parts" --earlier "$RUNNER_TEMP/last-read-record/read-record.json" --out "$RUNNER_TEMP/read-record" --summary "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/last-read-record"
+          cp "$RUNNER_TEMP/read-record/read-record.json" "$RUNNER_TEMP/last-read-record/read-record.json"
       - name: Store the record for this commit
         uses: actions/upload-artifact@v4
         with:
@@ -1183,6 +1205,11 @@ jobs:
           path: ${{ runner.temp }}/read-record/read-record.json
           retention-days: 60
           if-no-files-found: error
+      - name: Keep the record for the next run
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/last-read-record/read-record.json
+          key: read-record-${{ github.sha }}
       - name: Print this job's GitHub quota use (end)
         if: ${{ always() }}
         env:

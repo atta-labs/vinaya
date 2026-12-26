@@ -219,6 +219,37 @@ describe('the base guard', () => {
   })
 })
 
+describe('small review rounds', () => {
+  const CONFIG = 'vinaya.config.json'
+  /** The base commit as it is, so every planner import resolves, with its configuration replaced. */
+  const baseWith = (config: string) => {
+    const read = at(BASE)
+    return (path: string) => (path === CONFIG ? config : read(path))
+  }
+  const committed = () => JSON.parse(at(BASE)(CONFIG) as string) as { prePush?: Record<string, unknown> }
+  const withRoundTests = () => {
+    const config = committed()
+    return JSON.stringify({ ...config, prePush: { ...config.prePush, roundTests: 'change' } })
+  }
+
+  it('runs every test while the base has the setting, and the reason names it', () => {
+    const verdict = guardVerdict(['README.md'], baseWith(withRoundTests()))
+    expect(verdict).toMatchObject({ verdict: 'full', guarded: [] })
+    expect(verdict.reason).toContain('prePush.roundTests')
+  })
+
+  it('plans the same change when the base does not have the setting', () => {
+    expect(guardedClosure(at(BASE)).unresolved).toEqual([])
+    expect(guardVerdict(['README.md'], baseWith(JSON.stringify(committed()))).verdict).toBe('plan')
+  })
+
+  it('runs everything when the base holds a configuration that does not parse', () => {
+    const verdict = guardVerdict(['README.md'], baseWith('{ nope'))
+    expect(verdict.verdict).toBe('full')
+    expect(verdict.reason).toContain(CONFIG)
+  })
+})
+
 describe('the CI plan', () => {
   let writer: string
   let tested: string
@@ -446,6 +477,38 @@ describe('the workflow the plan drives', () => {
       expect(workflow.jobs[job]?.needs).toBe('build')
     expect(workflow.jobs['sandbox-conformance']?.name).toBe('Sandbox conformance (Linux)')
     expect(workflow.jobs.aggregate?.name).toBe('Vinaya CI')
+  })
+
+  it('the merge job restores the last record by its prefix, hands it to the merge and saves the new one under its commit', () => {
+    type Step = { uses?: string; run?: string; with?: Record<string, string> }
+    const merge = workflow.jobs['record-reads-merge'] as unknown as {
+      permissions: Record<string, string>
+      steps: Step[]
+    }
+    const at = (match: (step: Step) => boolean) => {
+      const index = merge.steps.findIndex(match)
+      expect(index).toBeGreaterThanOrEqual(0)
+      return index
+    }
+    const restore = at((s) => s.uses === 'actions/cache/restore@v4')
+    const merged = at((s) => s.run?.includes('record-reads.ts --merge') === true)
+    const save = at((s) => s.uses === 'actions/cache/save@v4')
+    expect([restore, merged, save]).toEqual([restore, merged, save].sort((a, b) => a - b))
+    const restored = merge.steps[restore]?.with as Record<string, string>
+    const saved = merge.steps[save]?.with as Record<string, string>
+    expect(restored.key).toBe('read-record-${{ github.sha }}')
+    expect(restored['restore-keys']?.trim()).toBe('read-record-')
+    expect(saved.key).toBe(restored.key as string)
+    // A cache entry is found again only under the same path: the new record is copied there before it is saved.
+    expect(saved.path).toBe(restored.path as string)
+    const onRunner = restored.path?.replace('${{ runner.temp }}', '$RUNNER_TEMP') as string
+    expect(merge.steps[merged]?.run).toContain(`--earlier "${onRunner}"`)
+    expect(merge.steps[merged]?.run).toContain(`cp "$RUNNER_TEMP/read-record/read-record.json" "${onRunner}"`)
+  })
+
+  it('the merge job’s permissions are only contents: read', () => {
+    const merge = workflow.jobs['record-reads-merge'] as unknown as { permissions: Record<string, string> }
+    expect(merge.permissions).toEqual({ contents: 'read' })
   })
 
   it('the moved steps run beside the shards, and the first job keeps only what the others wait for', () => {

@@ -116,6 +116,7 @@
         "scripts/ci/config-probe.test.ts",
         "scripts/ci/impact-plan.test.ts",
         "scripts/ci/job-oracle.test.ts",
+        "scripts/ci/runner-resolver.test.ts",
         "scripts/test-suites/local-run.test.ts",
         "scripts/test-suites/turbo-test-task-uncached.test.ts",
         "scripts/release/release.test.ts",
@@ -656,6 +657,7 @@
           "kind": "semantic",
           "tests": [
             "apps/cli/tests/platform-independence.test.ts",
+            "harness/processes/vinaya-strict/integration/pre-push-scanner-triggers.test.ts",
             "scripts/test-suites/schedule.test.ts",
             "scripts/test-suites/recorded-selection.test.ts",
             "scripts/test-suites/real-replay.test.ts",
@@ -663,7 +665,7 @@
           ]
         }
       ],
-      "reason": "The platform-independence check reads its real-sandbox list, the files allowed to read the host platform, and the scheduler's test reads its outside-call list, the files that run with the real GitHub CLI, from this file on disk; this repository's selection reads both lists from the committed file and keeps those tests at file level, so the tests that run that selection read it too."
+      "reason": "The platform-independence check reads its real-sandbox list, the files allowed to read the host platform, and the scheduler's test reads its outside-call list, the files that run with the real GitHub CLI, from this file on disk; this repository's selection reads both lists from the committed file and keeps those tests at file level, so the tests that run that selection read it too. A review round's two lists are checked against the folder-scanning declarations by the scanner trigger test."
     },
     {
       "id": "gh-guard-standin",

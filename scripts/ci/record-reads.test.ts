@@ -32,6 +32,7 @@ import {
   STRACE_ARGS,
   type Shard,
   type ShardManifest,
+  type TestIdentity,
   scannedFolders,
   scanSources,
   shardTests,
@@ -975,5 +976,49 @@ describe('this repository’s recorder', () => {
     } finally {
       rmSync(out, { recursive: true, force: true })
     }
+  })
+})
+
+describe('a record that keeps an earlier entry', () => {
+  it('is still one the reader’s own check accepts, with its version unchanged', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'vinaya-record-earlier-')))
+    try {
+      const commit = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: import.meta.dir })
+        .stdout.toString()
+        .trim()
+      const [passed, failed] = ['packages/x/tests/e.test.ts', UNRECORDED[0] as string]
+      const current = { ...fullRecord(commit), schemaVersion: READ_RECORD_VERSION, tests: { [passed]: entry(passed) } }
+      const shard = join(root, 'parts', '1')
+      mkdirSync(shard, { recursive: true })
+      writeFileSync(
+        join(shard, SHARD_FILE),
+        JSON.stringify({ index: 1, count: 1, commit, tests: [passed, failed], unrecorded: [failed] })
+      )
+      writeFileSync(join(shard, RECORD_FILE), JSON.stringify(current))
+      const earlier = join(root, 'earlier.json')
+      writeFileSync(earlier, JSON.stringify({ ...fullRecord('def456'), tests: { [failed]: entry(failed) } }))
+      const status = await recordCommand(
+        ['--merge', join(root, 'parts'), '--earlier', earlier, '--out', join(root, 'out')],
+        {
+          ...REPOSITORY_COMMAND,
+          cwd: import.meta.dir,
+          inventory: () => ({
+            tests: [passed, failed].map((id) => ({ id }) as TestIdentity)
+          }),
+          write: () => {}
+        }
+      )
+      expect(status).toBe(0)
+      const merged = JSON.parse(readFileSync(join(root, 'out', RECORD_FILE), 'utf8')) as ReadRecord
+      expect(isReadRecord(merged)).toBe(true)
+      expect(merged.schemaVersion).toBe(READ_RECORD_VERSION)
+      expect(merged.tests[failed]).toEqual({ ...entry(failed), fallback: 'earlier' })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('names the earlier record in the repository command’s usage, for an earlier entry to be asked for', () => {
+    expect(REPOSITORY_COMMAND.usage).toContain('--merge <dir> --out <dir> [--earlier <file>]')
   })
 })

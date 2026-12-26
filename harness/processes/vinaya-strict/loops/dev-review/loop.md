@@ -243,16 +243,36 @@ base.
 **A refused protected path tells the Developer the way on.** The protected
 administrative paths include the files that decide what an agent may do in a
 repository: `.claude/settings.json`, `.claude/hooks/`, `.codex/` and
-`.mcp.json`. When the Broker refuses a push for a protected path, on either
-agent, `publish_changes` returns a `policy_refusal` of the check
-`protected-path`: nothing is pushed, the work stays committed, and the text
-names every protected file the task changed that its Surface does not name and
-gives the two next steps — restore each file as the default branch has it and
-publish again, or end the turn with a request to widen the Surface that names
-it. Any other push failure outside the pre-push hook is still raised.
+`.mcp.json`, and the tracked git hook folder `.vinaya/hooks/`. When the
+worktree carries a protected change, committed or not, that the task's Surface
+does not name, `publish_changes` and `run_checks`, on either agent and with or
+without an open pull request, return a `policy_refusal` of the check
+`protected-path` before the controller builds, commits or runs a check for the
+call, so nothing of the branch has run for it (its own reads until then run with git hooks and `core.fsmonitor`
+off, and a path reached through a linked folder never counts as unchanged): the text names every such file
+and gives the two next steps — restore each file as the default branch has it
+and publish again, or end the turn with a request to widen the Surface that
+names it. A file only the default branch moved, one a merge left open brings in
+as the merged commit has it, and a declared generated output are not refused;
+an ignored file in the hook folder is no change git reports, so it is not seen.
+An index mark that hides a tracked file is dropped before the changes are read,
+and the declared outputs are read from the default branch as the remote reports
+it. No read before the refusal starts a program inside a nested repository, and
+a listing of changed files that cannot be read refuses the call. These guards
+cover only the cases they name: the judgement still reads the
+worktree's own git folder, and a forged one can mislead it.
+A call that only settles a push already sent is not refused here. A hand edit
+of a generated output under the hook folder is put back before the commit, from
+the default branch or from a generated commit the controller itself recorded; a
+commit that only carries the trailer is not believed. The
+Broker's refusal of a push stays behind this one and returns the same text,
+with the work committed and nothing pushed. Any other push failure outside the
+pre-push hook is still raised.
 Those agent settings are matched in any letter case, and the names of the
 folders that hold them (`.claude`, `.claude/hooks`, `.codex`) are protected
-too, covered only by a Surface entry for that folder or one above it. The
+too, covered only by a Surface entry for that folder or one above it; so are
+the names `.vinaya` and `.vinaya/hooks`, since a link put in one's place would
+replace the hooks. The
 changed paths are read with rename detection off, so a protected file moved
 away is listed under its old name.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/actions/live-developer-context.ts contains:...(err instanceof ProtectedPathError ? { protectedPath: true } : {}), -->
@@ -1208,6 +1228,8 @@ A `mechanical_failure` observation that is NOT a repeat changes nothing but the 
 
 **The required check is owed wherever the tests ran.** Where the selected tests run and which required check a publication owes are two answers from the same trusted read. `prePush.requiredCi: { "workflow": ".github/workflows/ci.yml", "check": "Vinaya CI" }` on the default branch names the check (`readTrustedRequiredCiPolicy`); when it is absent, a `readyTests` opt-in supplies its own pair, two different pairs refuse, and neither owes nothing extra. The ready push reads it beside the ready-tests policy — a failed or conflicting read pauses `infrastructure` before anything runs — and its checkpointed record binds the obligation to the head (`requiredCi`) whether the hook deferred the tests or ran them, so a restart keeps it and a repair is read again on its new ready head. Only the record's `localTests: 'deferred'` makes the automatic Test Plan line the `required-ci` line; a locally tested head keeps the real command its hook ran and its completed local proof, and still owes the strict read above before it completes. A head that owes a check under a driver with no strict required-CI reader pauses rather than fall back to the generic check read. Review dispatch reads no CI. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/loops/dev-review/v2/v2-actions.ts contains:if (record.localTests === 'deferred' && record.requiredCi) -->
 
+**Small review rounds lean on that check.** `prePush.roundTests: "change"` declares that a review round may run the smaller local plan. The configuration schema accepts it only beside `prePush.readyTests`, and while the base commit of a pull request holds it, the required check runs every test (`apps/cli/specs/self-hosting.md`, "While the base has small review rounds").
+
 **A native local run's Evidence is its own receipt.** In a repository whose hook runs the native local-run adapter (`apps/cli/specs/self-hosting.md`, "A test-running push in this repository runs the shared selector's native plan"), the ready push passes only on the structured last-push result that run recorded for this head — a complete native run that passed; the hook's exit status, its lines and its progress files grant nothing. The driver writes the run's aggregate native command into the staged Test Plan as the automatic line, and both the driver's Evidence (`readyGateEvidence`) and a direct `vinaya-pr-report` compose that line from the one receipt the hook filed for it at this head, tree and verification context; a missing receipt, an unqualified one written before contexts were recorded, or one under another context reads not run — never a pass — and nothing re-runs the suite to repair a heading. <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/tools/pr-report/pr-report-engine.ts contains:receiptMissing: true -->
 
 **A policy switch waits for the drivers running old code.** The trusted configuration is read at each ready push, so a merge that changes `readyTests` or `requiredCi` reaches every live driver at its next publication. Before such a merge lands, the Operator drains the running drivers (they finish or pause at a boundary) and resumes them after: a resumed driver re-execs onto the new default branch and reads the new policy from its first publication on, while a head already checkpointed keeps the obligation its record bound. This repository's own default branch declares `prePush.requiredCi` and the `readyTests` opt-in with the same pair: its ready and repair pushes defer their selected tests to that required check, and every publication owes it.
@@ -1430,7 +1452,7 @@ A second live proof, `task-tools result-proof --agent <claude|codex>` (`task-too
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/conformance/live-matrix/review-result-proof.ts contains:export async function reviewResultProofCommand( -->
 A third live proof, `task-tools review-result-proof --agent <claude|codex>` (`task-tools/review-result-proof.ts`), tests the same thing for the reviewers, which differ from the Developer: each session is fresh and never resumed, the code-reviewer and the security-reviewer run concurrently against one review-input manifest, the grants are narrow (Claude Code reviewers get `--tools Read,Glob,Grep`; Codex reviewers run with the dispatch's own argv, `--sandbox workspace-write`, confined by the staged worker-boundary policy home, whose read-only shell reads work; the prompt forbids creating, editing or deleting files), and no dev-tools server is registered. The result is the versioned `ReviewResult` of `review-result.ts`, keyed by `status`: `completed` (`role`, the `headSha` and `manifestDigest` it is bound to, `summary`, `findings` with the role's own severity, a required `file`, an optional `line` and `description`, and `objectiveResults`) or `blocked` (`role`, the same bindings, `summary` and a typed `blocker`). Reviewers have no `needs_ruling` status. The wire shape follows the Developer's: the union under one root key, `reviewResult`, with each optional field required but nullable. The agent's `role` decides nothing: the controller validates it, the head and the manifest digest against its own `ReviewBinding`, and refuses an objective id outside the brief, a severity outside the role's scale and a finding with no file; a finding with no line is accepted. A missing, malformed, stale, blocked, cancelled, context-exhausted, provider-errored or resumed run is recorded as no review, never approval, and a round keeps at most one accepted review per role. The proof runs a real round 2 as well as round 1: after round 1's concurrent pair it stages a new commit on the same base (`stageRoundTwo`), so round 2 has a head and a manifest round 1 never saw, runs both reviewers again concurrently on fresh sessions, and shows each round-1 result offered against round 2's binding refused as stale. It also tries to resume the round-1 code-reviewer's session: the production dispatcher's own check refuses it before any spawn (`isReviewerResume`), and the resumed session, run anyway outside the dispatcher, delivers a result the controller records as no review. The command uses the same schema, binding and classification as the loop's own reviewer dispatch ("One native reviewer result, no result files," below), and needs both vendors' subscription logins, so its live run is a person's, never a dispatched agent's.
 
-Each tool runs in the driver behind the gates publishing already has — `publish_changes` validates the commit header and the publication preconditions, then commits and pushes behind the protected-path and pre-push gates (a change under a protected administrative path passes the protected-path gate only when the `in:` globs of the task Issue's Surface cover it — the pre-push hook still runs on it); `open_pull_request`/`update_pull_request_body` validate the body first; every tool returns either a structured success (the pushed head, the PR number, the check results) or a structured refusal naming the failing check, its output and the fix (`createDeveloperDevToolContext`, `task-tools/developer-dev-tools-context.ts`). A refusal rides the MCP error channel so the agent reads a failed tool call and acts on it — it never pauses the loop. The context's forge-touching side effects are injected closures the in-process harness fakes, so a loop test drives the tool paths with every gate real and only the forge faked.
+Each tool runs in the driver behind the gates publishing already has — `publish_changes` validates the commit header and the publication preconditions; then, unless it only settles a push already sent, it answers the scope boundary after a ruling and then refuses a protected change the Surface does not name, both before it builds a missing command line; then it builds, scans for credentials, commits (the build and the commit with a short named environment, `isolation.md` §1) and pushes behind the protected-path and pre-push gates; `run_checks` asks the same protected-change judgement before it runs a check, with or without an open pull request (a change under a protected administrative path passes the protected-path gate only when the `in:` globs of the task Issue's Surface cover it — the pre-push hook still runs on it); `open_pull_request`/`update_pull_request_body` validate the body first; every tool returns either a structured success (the pushed head, the PR number, the check results) or a structured refusal naming the failing check, its output and the fix (`createDeveloperDevToolContext`, `task-tools/developer-dev-tools-context.ts`). A refusal rides the MCP error channel so the agent reads a failed tool call and acts on it — it never pauses the loop. The context's forge-touching side effects are injected closures the in-process harness fakes, so a loop test drives the tool paths with every gate real and only the forge faked.
 
 <!-- VINAYA:CLAIM: harness/kernel/tools/fetch-documentation.ts contains:const blocked = addresses.filter((a) => !isPublicAddress(a.address)) -->
 <!-- VINAYA:CLAIM: harness/kernel/tools/fetch-documentation.ts contains:host: target.address, -->

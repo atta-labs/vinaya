@@ -19,6 +19,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { Readable, Writable } from 'node:stream'
 
 import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-tools-server'
+import type { DeveloperToolContext } from '../actions/developer-dev-tools-context.js'
 import { forgeOutageRefusal } from '../actions/developer-dev-tools-context'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
@@ -455,7 +456,7 @@ export function endReadyDeferral(worktreePath: string): void {
  * open, every tool is the version 1 one.
  */
 export function withV2DevTools(
-  base: DevToolContext,
+  base: DeveloperToolContext,
   options: {
     worktreePath: string
     /** The run the storage marker belongs to. */
@@ -646,6 +647,9 @@ export function withV2DevTools(
     },
     runChecks: async () => {
       if (openPr() !== null || !options.runLocalChecks) return base.runChecks()
+      // The local checks run here, past the context's own `run_checks`, so its early judgement is asked first.
+      const refusal = await base.protectedChangeRefusal?.()
+      if (refusal) return refusal
       const staged = options.store.read()
       const result = options.runLocalChecks({
         BRANCH: options.branch,
@@ -949,7 +953,12 @@ async function worktreeDrift(
 ): Promise<string | null> {
   const gitEnv = gitEnvOf()
   const actualHead = await runGit(['rev-parse', 'HEAD'], worktreePath, gitEnv, signal)
-  const status = await runGit(['status', '--porcelain', ...(trackedOnly ? ['-uno'] : [])], worktreePath, gitEnv, signal)
+  const status = await runGit(
+    ['status', '--porcelain', '--ignore-submodules=dirty', ...(trackedOnly ? ['-uno'] : [])],
+    worktreePath,
+    gitEnv,
+    signal
+  )
   return actualHead.status !== 0 || actualHead.stdout.trim() !== head
     ? `the worktree head is ${actualHead.stdout.trim() || 'unreadable'}, not the approved head ${head}`
     : status.status !== 0

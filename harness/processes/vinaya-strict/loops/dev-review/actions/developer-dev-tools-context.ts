@@ -40,6 +40,15 @@ import type { FetchDocumentationInput, FetchDocumentationResult } from '@harness
 /** A validation verdict for a PR body — the driver's own PR-body gate, injected so the loop supplies the real one. */
 export type BodyValidation = { ok: true } | { ok: false; reason: string; code?: string; outage?: boolean }
 
+/** The refusal of a protected change the task's Surface does not name, or `null` when there is none. */
+export type ProtectedChangeRefusal = () => Promise<{ ok: false; error: DevToolRefusal } | null>
+
+/**
+ * The Developer's tools context with the judgement a call asks before anything of the branch runs. Each wrapper that
+ * rebuilds the context member by member passes it on.
+ */
+export type DeveloperToolContext = DevToolContext & { protectedChangeRefusal?: ProtectedChangeRefusal }
+
 /**
  * The irreducible side effects the gate-backed context delegates to. Each is a
  * closure the loop binds to its own real git/`gh`/check machinery; the gates
@@ -64,6 +73,8 @@ export type DeveloperDevToolDeps = {
   runChecks: () => Promise<DevToolResult<{ passed: boolean; output: string }>>
   /** Fetch one public https documentation page and record the read (`createFetchDocumentationTool`, bound to this task's receipts file). Absent, the tool refuses as unavailable. */
   fetchDocumentation?: (input: FetchDocumentationInput) => Promise<DevToolResult<FetchDocumentationResult>>
+  /** The early judgement of protected changes, served on the context for a caller that runs checks itself. */
+  protectedChangeRefusal?: ProtectedChangeRefusal
   /** Told the outcome of every publication attempt (`publish_changes`, `open_pull_request`, `update_pull_request_body`) — a refusal from any gate or injected closure, or a landed attempt — so the loop can tell a turn whose last attempt was refused from one that never tried. */
   onPublicationAttempt?: (result: DevToolResult<unknown>) => void
 }
@@ -144,7 +155,7 @@ async function guard<T>(
  * the injected PR-body validator) run in this factory; only the side effects
  * are delegated.
  */
-export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevToolContext {
+export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DeveloperToolContext {
   const publication = async <T>(check: string, run: () => Promise<DevToolResult<T>>): Promise<DevToolResult<T>> => {
     const result = await run()
     deps.onPublicationAttempt?.(result)
@@ -164,6 +175,7 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): DevTo
     }
   }
   return {
+    ...(deps.protectedChangeRefusal ? { protectedChangeRefusal: deps.protectedChangeRefusal } : {}),
     publishChanges: (header) =>
       publication('publish_changes', () =>
         gate('publish_changes', async () => {
