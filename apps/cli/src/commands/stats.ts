@@ -1,6 +1,6 @@
 /**
  * `vinaya stats` — collects this repository's run summaries into the statistics store and prints the eleven
- * Statistics answers (`harness/kernel/telemetry/statistics.md`).
+ * Statistics answers (`harness/kernel/telemetry/statistics.md`), then the batches the store holds.
  *
  * Before collecting, unless `--local` is given, each run's pull request facts (opened, CI, conflicts, merge, a later
  * revert) are brought from the forge into its Log by the Log SDK's forge sync.
@@ -22,6 +22,7 @@
 
 import { type RunSync, syncForge } from '@attalabs/vinaya-log-sdk/forge'
 import { resolveLogsHeaderValues } from '@harness/kernel/config/schema/config-schema.js'
+import { type BatchFigures, batchFigures } from '@harness/kernel/telemetry/statistics/batch-summary'
 import { type CollectServer, collectSummaries } from '@harness/kernel/telemetry/statistics/collect'
 import { groupByWorkflow, STATISTICS_QUESTIONS } from '@harness/kernel/telemetry/statistics/questions'
 import { createStatisticsStore } from '@harness/kernel/telemetry/statistics/store'
@@ -147,6 +148,37 @@ function renderAnswer(title: string, answer: unknown): string {
   return lines.join('\n')
 }
 
+const counted = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+
+const figureText = (figure: { known: true; value: string } | { known: false; reason: string }): string =>
+  figure.known ? figure.value : `unknown (${figure.reason})`
+
+/** The batches block: how many, how many ended, refused starts by kind, and what held tasks back. */
+function renderBatches(figures: BatchFigures): string {
+  if (figures.batches === 0) return 'Batches: none were read.'
+  const refused = Object.entries(figures.refusedStarts).map(
+    ([kind, { refusals, tasks }]) => `    ${kind}: ${counted(refusals, 'refusal')}, ${counted(tasks, 'task')}`
+  )
+  const held = figures.heldBack.map(
+    ({ type, name, tasks }) => `    ${type === 'check' ? 'check' : 'commit status'} ${name}: ${counted(tasks, 'task')}`
+  )
+  return [
+    'Batches',
+    `  read: ${figures.batches}`,
+    `  ended: ${figures.ended}`,
+    `  recorded from ${figureText(figures.from)} to ${figureText(figures.to)}`,
+    `  refused starts:${refused.length === 0 ? ' none' : ''}`,
+    ...refused,
+    `  checks and statuses that held tasks back:${held.length === 0 ? ' none' : ''}`,
+    ...held,
+    '  each batch:',
+    ...figures.list.map(
+      (batch) =>
+        `    ${figureText(batch.tranche)} ${batch.batchId}: started ${figureText(batch.startedAt)}, ended ${figureText(batch.endedAt)}`
+    )
+  ].join('\n')
+}
+
 function answersOf(summaries: readonly RunSummary[]): Record<string, unknown> {
   const answers: Record<string, unknown> = {}
   for (const [id, question] of Object.entries(STATISTICS_QUESTIONS)) answers[id] = question.run(summaries)
@@ -206,6 +238,7 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
   }
 
   let summaries: RunSummary[]
+  let batches: BatchFigures
   let collected: Awaited<ReturnType<typeof collectSummaries>>
   try {
     collected = await collectSummaries({
@@ -225,6 +258,7 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
         await collectSummaries({ folder: place.folder, storeDir: place.storeDir, ...(server ? { server } : {}) })
     }
     summaries = await storedSummaries(place.storeDir)
+    batches = batchFigures(await createStatisticsStore(place.storeDir).batches())
   } catch (error) {
     deps.stderr(
       `vinaya stats: collecting into the statistics store in ${place.storeDir} failed — ${errorText(error)}\n`
@@ -239,7 +273,7 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
   if (flags.json) {
     const byWorkflow: Record<string, Record<string, unknown>> = {}
     for (const [name, group] of groups) byWorkflow[name] = answersOf(group)
-    deps.stdout(`${JSON.stringify({ ...answers, byWorkflow }, null, 2)}\n`)
+    deps.stdout(`${JSON.stringify({ ...answers, byWorkflow, batches }, null, 2)}\n`)
     return 0
   }
 
@@ -256,6 +290,7 @@ export async function runStats(args: readonly string[], deps: StatsDeps): Promis
   for (const [name, group] of groups) {
     sections.push(`== Workflow ${name} (${group.length} runs) ==`, ...blocksOf(answersOf(group), `[${name}] `))
   }
+  sections.push(renderBatches(batches))
   deps.stdout(`${[header, ...sections].join('\n\n')}\n`)
   return 0
 }
