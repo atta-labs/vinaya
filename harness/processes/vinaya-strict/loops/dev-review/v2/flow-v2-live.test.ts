@@ -76,6 +76,8 @@ import {
   stagedPullRequestStore,
   withV2DevTools
 } from './flow-v2-live'
+import { runRoundTestsStep, type V2Functions } from './v2-actions'
+import type { TaskInput } from '@harness/workflow/executing/actions'
 import { acquireRoundTestLock, ROUND_TEST_FILE_CONCURRENCY } from './round-test-lock'
 import { runWaitPath } from '../run-control/run-wait'
 import {
@@ -2453,6 +2455,10 @@ describe('runRoundTestsLive', () => {
     /** Where `select` writes the `VINAYA_PUSH_BASE` it was started with (`<unset>` when absent). */
     baseFile?: string
     failedRecord?: boolean
+    /** Where `select` writes the arguments it was started with. */
+    selectArgvFile?: string
+    /** Set for an adapter that honours `--review-round`, recording this many left out; absent ignores the option. */
+    leftOut?: number
     /** The runner groups the recorded selection carries (`native.groups`); none when absent. */
     nativeGroups?: { group?: string; runner: string; cwd: string; tests: string[] }[]
     result?: {
@@ -2470,7 +2476,7 @@ describe('runRoundTestsLive', () => {
   // structured last-push result the way the real adapter does. `__DIR__` is the repository's own path.
   const adapterSource = (cfg: Adapter): string => `
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const cfg = ${JSON.stringify(cfg)}
 const cwd = process.cwd()
@@ -2480,6 +2486,8 @@ const dir = join(cwd, '.git', 'vinaya')
 if (process.argv[2] === 'select') {
   if (cfg.baseFile) writeFileSync(cfg.baseFile, process.env.VINAYA_PUSH_BASE ?? '<unset>')
   if (cfg.selectFails) { console.error('refused: no plan'); process.exit(1) }
+  if (cfg.selectArgvFile) writeFileSync(cfg.selectArgvFile, JSON.stringify(process.argv.slice(2)))
+  if (process.argv.includes('--review-round')) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'round-asked'), '') }
   console.log((cfg.selected ?? []).join('\\n'))
   process.exit(0)
 }
@@ -2509,7 +2517,7 @@ if (cfg.result) {
   const r = cfg.result
   writeFileSync(join(dir, 'pre-push-last-result.json'), JSON.stringify({
     version: 1, head, branch: 'task/issue-1', mode: 'ready', outcome: r.outcome,
-    selection: { head, selected: cfg.selected ?? [], ...(r.native === false ? {} : { native: { version: 1, ...(cfg.nativeGroups ? { groups: cfg.nativeGroups } : {}) } }) },
+    selection: { head, selected: cfg.selected ?? [], ...(cfg.leftOut !== undefined && existsSync(join(dir, 'round-asked')) ? { reviewRound: { leftOut: cfg.leftOut } } : {}), ...(r.native === false ? {} : { native: { version: 1, ...(cfg.nativeGroups ? { groups: cfg.nativeGroups } : {}) } }) },
     failed: r.outcome === 'passed' ? [] : (r.failed ?? 'all'), elapsedSeconds: 1,
     recordedAt: new Date().toISOString(), native: { completed: r.completed !== false },
     ...(r.unreported ? { unreported: r.unreported } : {}),
@@ -2574,6 +2582,85 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
     lockRoot: fixtureDir('round-root-'),
     lock: { pollMs: 20, ...ONE_SLOT_HOST },
     installArgv: install.argv
+  })
+
+  describe('small test round', () => {
+    const WORDS = "a review round's smaller plan: 1 test file(s) ran, 7 left out; the required check runs every test"
+
+    /** One round-test step over the live runner and a fake adapter, with the setting as `fns` gives it. */
+    const roundStep = async (adapter: Adapter, fns: Pick<V2Functions, 'roundTestsSetting'>) => {
+      const selectArgvFile = join(fixtureDir('round-select-'), 'argv.json')
+      const { dir } = repoWith({
+        selected: ['a.test.ts'],
+        result: { outcome: 'passed' },
+        leftOut: 7,
+        ...adapter,
+        selectArgvFile
+      })
+      const logs: string[] = []
+      const log = (line: string) => logs.push(line)
+      const task = {
+        worktreePath: dir,
+        runtimeDir: fixtureDir('round-runtime-'),
+        issueNumber: 1,
+        reviewRound: () => 1,
+        v2: {
+          ...fns,
+          log,
+          runRoundTests: ({ head, reviewRound }) =>
+            runRoundTestsLive({ ...common(dir), head, log, ...(reviewRound ? { reviewRound } : {}) })
+        } satisfies Partial<V2Functions>
+      } as unknown as TaskInput
+      const out = await runRoundTestsStep(task, { results: {} } as never)
+      const { result } = JSON.parse(out.stdout) as { result: { outcome: string; detail?: string } }
+      return { result, logs, argv: JSON.parse(readFileSync(selectArgvFile, 'utf8')) as string[] }
+    }
+
+    test('with the setting the adapter is asked for a round’s plan, and the log and detail name it', async () => {
+      const { result, logs, argv } = await roundStep({}, { roundTestsSetting: () => 'change' })
+      expect(argv).toEqual(['select', '--review-round'])
+      expect(result).toMatchObject({ outcome: 'passed', detail: WORDS })
+      expect(logs.some((line) => line.startsWith('round tests: passed') && line.includes(WORDS))).toBe(true)
+    })
+
+    test('a failed small round names the plan first', async () => {
+      const { result, logs } = await roundStep(
+        { exit: 1, result: { outcome: 'failed', failed: ['a.test.ts'] } },
+        { roundTestsSetting: () => 'change' }
+      )
+      expect(result.outcome).toBe('failed')
+      expect(result.detail?.startsWith(WORDS)).toBe(true)
+      expect(logs.some((line) => line.startsWith('round tests: failed for round 1') && line.includes(WORDS))).toBe(true)
+    })
+
+    test('without the setting the command is today’s', async () => {
+      for (const fns of [{}, { roundTestsSetting: () => 'selection' as const }]) {
+        const { result, argv } = await roundStep({}, fns)
+        expect(argv).toEqual(['select'])
+        expect(result.outcome).toBe('passed')
+        expect(result.detail).toBeUndefined()
+      }
+    })
+
+    test('a setting that cannot be read gives today’s command and one log line', async () => {
+      const { logs, argv } = await roundStep(
+        {},
+        {
+          roundTestsSetting: () => {
+            throw new Error('the default branch could not be read')
+          }
+        }
+      )
+      expect(argv).toEqual(['select'])
+      expect(logs.filter((line) => line.includes('could not be read'))).toHaveLength(1)
+    })
+
+    test('an adapter that ignores the option is never said to have run a smaller plan', async () => {
+      const { result, logs, argv } = await roundStep({ leftOut: undefined }, { roundTestsSetting: () => 'change' })
+      expect(argv).toEqual(['select', '--review-round'])
+      expect(result.detail).toBeUndefined()
+      expect(logs.join('\n')).not.toContain('smaller plan')
+    })
   })
 
   describe('the dependencies a round runs on', () => {
