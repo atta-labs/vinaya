@@ -159,17 +159,14 @@ describe('config', () => {
     expect(parsed.success && parsed.data.batch?.maxCapacity).toBe(3)
   })
 
-  // Temporary: this repository set four while the limit counted every round a
-  // plan ever spent. The number now means rounds in a row without progress, so
-  // `planning.reviewRoundLimit` is due to be removed from vinaya.config.json
-  // together with this test.
-  it("this repo's own vinaya.config.json parses and resolves planning.reviewRoundLimit to 4", () => {
+  it("this repo's own vinaya.config.json parses and resolves planning.reviewRoundLimit to the default", () => {
     const raw = JSON.parse(
       readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
     )
     const parsed = VinayaConfigSchema.safeParse(raw)
     expect(parsed.success).toBe(true)
-    expect(parsed.success && resolveReviewRoundLimit(parsed.data)).toBe(4)
+    expect(parsed.success && parsed.data.planning?.reviewRoundLimit).toBeUndefined()
+    expect(parsed.success && resolveReviewRoundLimit(parsed.data)).toBe(2)
   })
 
   it("this repo's own vinaya.config.json turns planning.autoApprove on", () => {
