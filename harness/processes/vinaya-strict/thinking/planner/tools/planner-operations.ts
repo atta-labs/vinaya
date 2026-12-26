@@ -466,7 +466,7 @@ const CHECK_STALE_RECORD = 'plan-review-record'
 const RECORD_REPAIR_TOOLS = '`plan_draft_from_issues`, `plan_review_start`, `plan_approve` and `plan_publish`'
 
 /** How a record that only a related task's text made stale is brought current: without a review first. */
-const RELATED_RECORD_RECOVERY = `Bring it current again with \`plan_publish\`, on the host that stores the plan: while the review and the Principal still approve the plan, it posts a new record without a new review. For a plan that is not stored here or is no longer approved, bring it through a new review with ${RECORD_REPAIR_TOOLS}.`
+const RELATED_RECORD_RECOVERY = `Bring it current again with \`plan_publish\`, on the host that stores the plan: while the review and the Principal still approve the plan and that task's own Issue equals the text \`plan_draft_preview\` shows, it posts a new record without a new review. For a plan that is not stored here or is no longer approved, or a task whose own Issue differs from that text, also by an edit that left its record current, bring it through a new review with ${RECORD_REPAIR_TOOLS}.`
 
 /**
  * Warnings for an edit that would turn a published task's current review record

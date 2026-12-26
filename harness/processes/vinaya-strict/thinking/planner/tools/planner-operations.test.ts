@@ -325,7 +325,10 @@ describe('editIssue and the review record', () => {
     const related = recoveryOf('related Issue #8 stale')
     expect(related.startsWith('Bring it current again with `plan_publish`')).toBe(true)
     expect(related).toContain('without a new review')
-    expect(related).toContain(`not stored here or is no longer approved, bring it through a new review with ${tools}.`)
+    expect(related).toContain("and that task's own Issue equals the text `plan_draft_preview` shows")
+    expect(related).toContain(
+      `or a task whose own Issue differs from that text, also by an edit that left its record current, bring it through a new review with ${tools}.`
+    )
   })
 
   it('gives no such warning for a Documentation-only edit, a Surface-only edit, or an Issue with no record', async () => {
@@ -1698,7 +1701,7 @@ describe('publishApprovedTasks', () => {
       live.set(n, { ...issue, labels: [...issue.labels, 'changed'] })
     }
     const publish = (d = deps) => publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, d)
-    return { posted, live, publish }
+    return { forge, posted, live, publish }
   }
 
   it('renews a record that only a related task’s text made stale, with no round and no approval added', async () => {
@@ -1731,6 +1734,32 @@ describe('publishApprovedTasks', () => {
     expect(out.ok && out.renewedRecords).toEqual([{ task: 3, issue: 103, changedRelated: [102] }])
     expect(out.ok && out.withoutReviewRecord.map((w) => w.issue)).toEqual([101, 102])
     expect(posted().map((p) => p.issue)).toEqual([103])
+    cleanup()
+  })
+
+  it('renews a record for no Issue whose own edit had left it current, while a related change made it stale', async () => {
+    const { posted, live, publish } = await publishedThenChanged(101)
+    // a title is no part the review judges: task 2's record stays current on its own text
+    const own = live.get(102) as { title: string; body: string; labels: string[] }
+    live.set(102, { ...own, title: `${own.title} again` })
+    const out = await publish()
+    expect(out.ok && 'renewedRecords' in out).toBe(false)
+    expect(out.ok && out.withoutReviewRecord.map((w) => w.issue)).toEqual([101, 102])
+    expect(posted()).toEqual([])
+    cleanup()
+  })
+
+  it('renews a record and still names it when a later record cannot be posted', async () => {
+    // Issue 102 changed: task 1 is renewed first, then posting task 3's record fails
+    const { forge, publish } = await publishedThenChanged(102)
+    const post = forge.postComment
+    forge.postComment = (issue, marker, body) => {
+      if (issue === 103) throw new Error('gh down')
+      return post(issue, marker, body)
+    }
+    const out = await publish()
+    expect(out.ok).toBe(false)
+    expect(!out.ok && out.renewedRecords).toEqual([{ task: 1, issue: 101, changedRelated: [102] }])
     cleanup()
   })
 

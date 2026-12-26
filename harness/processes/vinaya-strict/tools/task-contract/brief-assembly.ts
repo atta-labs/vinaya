@@ -933,7 +933,7 @@ const RECORD_RECOVERY =
   'Bring the task back with the planner tools: `plan_draft_from_issues` to draft the plan from the published Issues, `plan_review_start` to review it, `plan_approve` to approve it, then `plan_publish` to post the record.'
 
 /** The way back when only related tasks changed: a new record without a review, and the review for when that cannot be had. */
-const RELATED_RECORD_RECOVERY = `Only related tasks changed: call \`plan_publish\` on the host that stores the plan; while the review and the Principal still approve the plan, it posts a new record without a new review. For a plan that is not stored here or is no longer approved: ${RECORD_RECOVERY}`
+const RELATED_RECORD_RECOVERY = `Only related tasks changed: call \`plan_publish\` on the host that stores the plan; while the review and the Principal still approve the plan and the task's own Issue equals the text \`plan_draft_preview\` shows, it posts a new record without a new review. For a plan that is not stored here or is no longer approved, or a task whose own Issue differs from that text, also by an edit that left its record current: ${RECORD_RECOVERY}`
 
 /** One line saying why a task's review record keeps it from starting, or `null` when the record is current. */
 export function reviewRecordReason(verdict: ReviewRecordVerdict): string | null {

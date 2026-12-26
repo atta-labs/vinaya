@@ -1195,7 +1195,10 @@ describe('a new run needs a current review record; a run already started does no
           expect(message).not.toContain('Only related tasks changed')
         } else {
           expect(message).toContain('Only related tasks changed: call `plan_publish`')
-          expect(message).toContain(`not stored here or is no longer approved: ${review}`)
+          expect(message).toContain("and the task's own Issue equals the text `plan_draft_preview` shows")
+          expect(message).toContain(
+            `or a task whose own Issue differs from that text, also by an edit that left its record current: ${review}`
+          )
           expect(message.indexOf('`plan_publish`')).toBeLessThan(message.indexOf('`plan_draft_from_issues`'))
         }
       })
