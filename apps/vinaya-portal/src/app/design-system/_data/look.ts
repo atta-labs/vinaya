@@ -13,7 +13,7 @@ export interface TypeRole {
 
 export const HEADING_ROLES: Record<HeadingVariant, TypeRole> = {
   display: { sample: 'Findings', facts: ['48 / 60 / 72px', '600, -0.05em'] },
-  headline: { sample: 'Life cycle', facts: ['36 / 60px', '600, -0.05em'] },
+  headline: { sample: 'Vinaya Harness', facts: ['36 / 60px', '600, -0.05em'] },
   page: { sample: 'How the loop works', facts: ['36 / 48px', '600, -0.025em'] },
   title: { sample: 'A pattern, never an accident', facts: ['24 / 30px', '600, -0.025em'] },
   subtitle: { sample: 'Merged when green', facts: ['18px', '600, -0.025em'] },

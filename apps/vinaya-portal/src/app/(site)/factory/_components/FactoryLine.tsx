@@ -17,7 +17,7 @@ import { iconForName, NamedIcon } from '@/app/(site)/_components/icons'
 import { previewOf, SWITCH_STATIONS, type StationKey, wordsOf } from './factory-line'
 import { useSwitches } from './FactorySwitches'
 
-/* The factory as one line, drawn as the Harness's Life cycle is (ShippingDetail.tsx): five stages in their tiles on one
+/* The factory as one line, drawn as the Harness's stages are (ShippingDetail.tsx): five stages in their tiles on one
    wire, and between them three stations where a person acts or Vinaya does. The wire is green up to the first station
    that waits for a person. Across on a wide screen, down on a narrow one, from the same list. */
 

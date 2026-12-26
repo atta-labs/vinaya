@@ -10,7 +10,7 @@ export type Texture = 'titanium' | 'aluminium'
  * grain and light, so a card can match the page (`background`) or stay a card (`card`). Without one, the material
  * brings its own grey.
  */
-export type TextureTone = 'background' | 'card' | 'muted' | 'secondary'
+export type TextureTone = 'background' | 'card' | 'muted' | 'secondary' | 'popover'
 
 /**
  * What every container is made of by default — a frame's surface, a showcase section, a showcase
@@ -28,6 +28,8 @@ export const CARD_TONE: TextureTone = 'card'
  * hexagons are cut from it.
  */
 export const PLATE_TONE: TextureTone = 'secondary'
+/** The tone of the one popup that wears the material: the panel where the visitor picks it (`ThemeSwitch`). */
+export const PANEL_TONE: TextureTone = 'popover'
 
 const TEXTURE_CLASS: Record<Texture, string> = {
   titanium: 'texture-titanium',
@@ -44,7 +46,8 @@ const TONE_FILL: Record<TextureTone, string> = {
   background: 'bg-background',
   card: 'bg-card',
   muted: 'bg-muted',
-  secondary: 'bg-secondary'
+  secondary: 'bg-secondary',
+  popover: 'bg-popover'
 }
 
 /**

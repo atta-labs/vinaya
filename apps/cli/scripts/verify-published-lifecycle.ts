@@ -52,8 +52,8 @@
  * re-deriving it. Everything else measured here (the version under test, the
  * check-name set, the coverage set) is derived from the registry precisely so
  * it cannot drift; a prose count is the one place that rule was not applied.
- * `printReport`'s own footer counts the rows at runtime, from `COMMANDS`, and
- * that is the number to trust. The failure direction is
+ * `formatRunReport`'s own footer counts the rows at runtime, from `COMMANDS` and
+ * the program table, and that is the number to trust. The failure direction is
  * safe — a loud red, never a false green — but do not read a green `demo break`
  * in this mode as evidence about the tarball. It means the registry already has
  * that version, and the hook exercised the registry copy.
@@ -311,7 +311,8 @@ function programBin(cliBin: string, name: string): string {
 // before any network/filesystem work, so a registry that grows silently
 // under-covered fails loudly instead of quietly passing fewer commands.
 // ---------------------------------------------------------------------------
-type Outcome = { status: 'pass' | 'fail'; detail: string }
+// `not-run` is an exercise this computer cannot run at all: neither passed nor failed, and counted apart.
+type Outcome = { status: 'pass' | 'fail' | 'not-run'; detail: string }
 type Ctx = { bin: string; fixtureDir: string; homeDir: string }
 
 // The environment the offline-state exercises run under: `HOME` points into
@@ -357,7 +358,6 @@ const LOG_PROBE_EVENT = 'lifecycle.probe'
 const LOG_PROBE_FIELDS = { note: 'text' } as const
 
 const ADR_PROOF_DIR = 'docs/decisions'
-const ADR_PROOF_TITLE = 'Lifecycle proof record'
 const ADR_PROOF_RECORD = `${ADR_PROOF_DIR}/0001-lifecycle-proof-record.md`
 const ADR_PROOF_INDEX = `${ADR_PROOF_DIR}/README.md`
 
@@ -1113,6 +1113,13 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
  * derived by `hostRepoFlag`) rather than a hand-maintained one, so a fork exercises
  * itself instead of reaching upstream.
  *
+ * It needs a GitHub login, so it asks first whether one exists and, with none,
+ * starts nothing further and reports `not-run`. Only existence is asked: a
+ * login GitHub refuses fails at the first write. `gh auth token` prints the
+ * token, so its exit status is the only thing read from it. `runCommand` starts
+ * the login question, every `gh` call and the program under test, so a test can
+ * stand in for them.
+ *
  * Every object created here — label, Issue, Milestone — is removed in the
  * `finally` below on every path, including a throw, matching the brief's own
  * stop condition: a stray OPEN Milestone left behind on a failure path would
@@ -1121,7 +1128,14 @@ export const EXERCISES: Record<string, (ctx: Ctx) => Outcome | Promise<Outcome>>
  * independent `gh api` re-read — proof the write actually reached the forge,
  * not merely that the command printed a success-shaped line.
  */
-async function exerciseArchiveTranche(bin: string): Promise<Outcome> {
+export async function exerciseArchiveTranche(bin: string, runCommand: typeof run = run): Promise<Outcome> {
+  if (runCommand('gh', ['auth', 'token', '--hostname', 'github.com'], CLI_PKG_DIR).status !== 0) {
+    return {
+      status: 'not-run',
+      detail:
+        'not run — no GitHub login on this computer, and this exercise creates a label, a Milestone and an Issue on GitHub'
+    }
+  }
   const hostRepo = hostRepoFlag()
   const slug = `vlt-${Date.now().toString(36)}${process.pid.toString(36)}`
   const label = trancheLabel(slug)
@@ -1132,7 +1146,7 @@ async function exerciseArchiveTranche(bin: string): Promise<Outcome> {
   let issueNumber: number | null = null
   let milestoneNumber: number | null = null
   try {
-    const labelRun = run(
+    const labelRun = runCommand(
       'gh',
       [
         'label',
@@ -1150,14 +1164,14 @@ async function exerciseArchiveTranche(bin: string): Promise<Outcome> {
     if (labelRun.status !== 0)
       throw new Error(`\`gh label create\` failed: ${labelRun.stderr.trim() || labelRun.stdout.trim()}`)
 
-    const milestoneRun = run('gh', ['api', `repos/${hostRepo}/milestones`, '-f', `title=${slug}`], scratchDir)
+    const milestoneRun = runCommand('gh', ['api', `repos/${hostRepo}/milestones`, '-f', `title=${slug}`], scratchDir)
     if (milestoneRun.status !== 0)
       throw new Error(
         `\`gh api .../milestones\` (create) failed: ${milestoneRun.stderr.trim() || milestoneRun.stdout.trim()}`
       )
     milestoneNumber = (JSON.parse(milestoneRun.stdout) as { number: number }).number
 
-    const issueRun = run(
+    const issueRun = runCommand(
       'gh',
       [
         'issue',
@@ -1178,7 +1192,7 @@ async function exerciseArchiveTranche(bin: string): Promise<Outcome> {
       throw new Error(`\`gh issue create\` failed: ${issueRun.stderr.trim() || issueRun.stdout.trim()}`)
     issueNumber = Number(issueMatch[1])
 
-    const closeRun = run('gh', ['issue', 'close', String(issueNumber), '-R', hostRepo], scratchDir)
+    const closeRun = runCommand('gh', ['issue', 'close', String(issueNumber), '-R', hostRepo], scratchDir)
     if (closeRun.status !== 0)
       throw new Error(`\`gh issue close\` failed: ${closeRun.stderr.trim() || closeRun.stdout.trim()}`)
 
@@ -1191,7 +1205,7 @@ async function exerciseArchiveTranche(bin: string): Promise<Outcome> {
     // query this command itself runs until it catches up, rather than let
     // that lag read as a regression in `archive tranche`.
     for (let attempt = 0; attempt < 5; attempt++) {
-      const indexed = run(
+      const indexed = runCommand(
         'gh',
         ['issue', 'list', '-R', hostRepo, '--state', 'all', '--label', label, '--json', 'number', '--limit', '200'],
         scratchDir
@@ -1200,10 +1214,10 @@ async function exerciseArchiveTranche(bin: string): Promise<Outcome> {
       await new Promise((resolve) => setTimeout(resolve, 2000))
     }
 
-    const r = run(programBin(bin, 'vinaya-archive'), ['tranche', slug, '--yes'], scratchDir)
+    const r = runCommand(programBin(bin, 'vinaya-archive'), ['tranche', slug, '--yes'], scratchDir)
     const claimsClosed = new RegExp(`closed \\(Milestone #${milestoneNumber}\\)`).test(r.stdout)
 
-    const reread = run('gh', ['api', `repos/${hostRepo}/milestones/${milestoneNumber}`], scratchDir)
+    const reread = runCommand('gh', ['api', `repos/${hostRepo}/milestones/${milestoneNumber}`], scratchDir)
     let closedForReal = false
     try {
       closedForReal = reread.status === 0 && (JSON.parse(reread.stdout) as { state: string }).state === 'closed'
@@ -1225,9 +1239,10 @@ async function exerciseArchiveTranche(bin: string): Promise<Outcome> {
     }
   } finally {
     if (milestoneNumber !== null)
-      run('gh', ['api', '-X', 'DELETE', `repos/${hostRepo}/milestones/${milestoneNumber}`], scratchDir)
-    if (issueNumber !== null) run('gh', ['issue', 'delete', String(issueNumber), '-R', hostRepo, '--yes'], scratchDir)
-    run('gh', ['label', 'delete', label, '-R', hostRepo, '--yes'], scratchDir)
+      runCommand('gh', ['api', '-X', 'DELETE', `repos/${hostRepo}/milestones/${milestoneNumber}`], scratchDir)
+    if (issueNumber !== null)
+      runCommand('gh', ['issue', 'delete', String(issueNumber), '-R', hostRepo, '--yes'], scratchDir)
+    runCommand('gh', ['label', 'delete', label, '-R', hostRepo, '--yes'], scratchDir)
     rmSync(scratchDir, { recursive: true, force: true })
   }
 }
@@ -1245,7 +1260,7 @@ export const HANDLED_INLINE = new Set(['init', 'eject', 'vinaya-archive tranche'
  * The order `main` runs the generic exercises in, after `init` (run
  * separately, because it gates every other exercise) and before the inline
  * `vinaya-archive tranche` and `eject`. An exercise that is not listed here is never
- * run: `unaccountedCommands` reports it after a run, and the coverage test
+ * run: `formatRunReport` names it after a run, and the coverage test
  * reports it before any run. `vinaya-task-tools-serve`
  * need no other row; `vinaya-sync` must follow `vinaya-log-emit`, whose folder
  * it reads.
@@ -1441,21 +1456,8 @@ async function main(): Promise<void> {
         : `exit ${ejectRun.status}, snapshot diff — added: [${diff.added.join(', ')}], removed: [${diff.removed.join(', ')}], changed: [${diff.changed.join(', ')}]`
     })
 
-    printReport(results)
-
-    // `coverageCheck()` proves every shipped command has an EXERCISES/
-    // EXEMPTIONS/HANDLED_INLINE key; this proves each one actually RAN. A key
-    // that exists but is missing from the run-order list above would
-    // otherwise be silently unaccounted — report green while never executing
-    // (exactly how a well-built `doctrine` exercise shipped as dead code).
-    const unaccounted = COMMANDS.filter((c) => c.status === 'shipped' && !results.has(c.name)).map((c) => c.name)
-    if (unaccounted.length > 0) {
-      process.stdout.write(
-        `✗ unaccounted shipped command(s) — covered by coverageCheck but never run: ${unaccounted.join(', ')}\n`
-      )
-    }
-    const anyFail = [...results.values()].some((o) => o.status === 'fail') || unaccounted.length > 0
-    process.exitCode = anyFail ? 1 : 0
+    process.stdout.write(formatRunReport(results, specLabel))
+    process.exitCode = runPassed(results) ? 0 : 1
   } finally {
     if (keep) {
       process.stdout.write(`--keep: leaving scratch directory at ${root}\n`)
@@ -1465,28 +1467,40 @@ async function main(): Promise<void> {
   }
 }
 
-function printReport(results: Map<string, Outcome>): void {
-  process.stdout.write(`\nvinaya verify-published-lifecycle — against ${specLabel}\n\n`)
+/**
+ * One row for each result that decides the run: the shipped commands and every
+ * program beside them, then any other result recorded. A name with no result is
+ * a failed row, so a key that exists but is missing from the run order cannot
+ * pass without ever executing.
+ */
+function reportRows(results: ReadonlyMap<string, Outcome>): Array<{ name: string } & Outcome> {
+  const shipped = COMMANDS.filter((c) => c.status === 'shipped').map((c) => c.name)
+  return [...new Set([...shipped, ...programNames(), ...results.keys()])].map((name) => ({
+    name,
+    ...(results.get(name) ?? { status: 'fail' as const, detail: 'no result — this run never exercised it' })
+  }))
+}
 
-  let pass = 0
-  let fail = 0
-  for (const c of COMMANDS) {
-    if (c.status !== 'shipped') continue
-    const o = results.get(c.name)
-    if (!o) continue
-    const symbol = o.status === 'pass' ? '✓' : '✗'
-    process.stdout.write(`${symbol} ${c.name.padEnd(16)} ${o.detail}\n`)
-    if (o.status === 'pass') pass += 1
-    else fail += 1
-  }
+const REPORT_MARKS: Record<Outcome['status'], string> = { pass: '✓', fail: '✗', 'not-run': '–' }
 
-  process.stdout.write(
-    `\n${pass + fail}/${COMMANDS.filter((c) => c.status === 'shipped').length} commands accounted for (${pass} pass, ${fail} fail)\n`
+export function formatRunReport(results: ReadonlyMap<string, Outcome>, label: string): string {
+  const rows = reportRows(results)
+  const width = Math.max(...rows.map((r) => r.name.length))
+  const count = (status: Outcome['status']) => rows.filter((r) => r.status === status).length
+  const lines = rows.map((r) => `${REPORT_MARKS[r.status]} ${r.name.padEnd(width)} ${r.detail}`)
+  return (
+    `\nvinaya verify-published-lifecycle — against ${label}\n\n${lines.join('\n')}\n\n` +
+    `${rows.length} commands and programs (${count('pass')} pass, ${count('fail')} fail, ${count('not-run')} not run)\n`
   )
 }
 
+/** Whether the run passes: no row of the report is a failed one. */
+export function runPassed(results: ReadonlyMap<string, Outcome>): boolean {
+  return reportRows(results).every((r) => r.status !== 'fail')
+}
+
 // Runs only when the file is executed directly — the coverage test imports it
-// for `uncoveredShippedCommands` and `RUN_ORDER`, and an import must install
+// for its declarations, its report and its archive exercise, and an import must install
 // nothing, pack nothing and call neither git nor the forge.
 if (import.meta.main) {
   main().catch((err) => {

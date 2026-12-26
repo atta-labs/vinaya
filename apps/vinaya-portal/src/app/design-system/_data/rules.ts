@@ -20,5 +20,10 @@ export const RULES: readonly { title: string; line: string; by: string }[] = [
     title: 'Lit 3D is for heroes',
     line: 'A page’s body is drawn flat, apart from a few named places, even where depth would impress.',
     by: 'whoever draws a page'
+  },
+  {
+    title: 'The same things sit on the same lines',
+    line: 'In a row of cards, title stands beside title and text beside text, and no card is stretched past its content.',
+    by: 'the library’s four shapes for a row, which bring their own spacing'
   }
 ]

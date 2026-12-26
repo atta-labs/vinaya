@@ -9,6 +9,7 @@ import { COLOR_SCHEME_ATTRIBUTE, type ColorScheme } from '../lib/color-scheme'
 import { useSetColorScheme } from '../lib/color-scheme-toggle'
 import { useTheme } from '../lib/theme-context'
 import { LAYER } from '../lib/layers'
+import { CONTAINER_MATERIAL, PANEL_TONE, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
 import { Button } from './button'
 import { CraftedHexagon } from './crafted-hexagon'
@@ -1003,6 +1004,7 @@ function CompactSwitch({ themes }: { themes: CMSTheme[] }) {
       <Ariakit.Hovercard
         store={store}
         data-slot='theme-switch-panel'
+        data-texture={CONTAINER_MATERIAL}
         data-side={side}
         aria-label={COMPACT_NAME}
         portal
@@ -1016,7 +1018,9 @@ function CompactSwitch({ themes }: { themes: CMSTheme[] }) {
         hideOnHoverOutside={() => performance.now() >= fadingUntil.current}
         className={cn(
           LAYER.popup,
-          'flex max-w-(--popover-available-width) flex-col gap-4 rounded-md border border-border bg-popover p-4 text-popover-foreground outline-none max-sm:px-3',
+          'flex max-w-(--popover-available-width) flex-col gap-4 rounded-md border border-border p-4 text-popover-foreground outline-none max-sm:px-3',
+          // it wears the surface it offers, over its own solid fill, so a pick shows on the panel itself
+          textureClass(CONTAINER_MATERIAL, PANEL_TONE),
           popupMotion,
           // it opens over a page's headline, so it never fades: solid from its first frame, it only slides and grows
           'transition-[scale,translate] motion-reduce:transition-none'

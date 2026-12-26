@@ -75,6 +75,7 @@ export {
   CollapsibleTrigger,
   type CollapsibleTriggerProps
 } from './collapsible'
+export { type BandCommand, CommandBand, type CommandBandProps } from './command-band'
 export { CopyButton, type CopyButtonProps } from './copy-button'
 export {
   DescriptionItem,
@@ -156,6 +157,21 @@ export {
   ShowcaseTile,
   ShowcaseTilePicture
 } from './showcase'
+export {
+  type FootedCard,
+  FootedCards,
+  type FootedCardsProps,
+  type PairedList,
+  type PairedListItem,
+  PairedLists,
+  type PairedListsProps,
+  RowPanel,
+  type RowPanelItem,
+  type RowPanelProps,
+  RuleStrip,
+  type RuleStripItem,
+  type RuleStripProps
+} from './shared-lines'
 export { ShowcasePanelTabs } from './showcase-panel-tabs'
 export { ShowcaseTabs, type ShowcaseTabsLayout } from './showcase-tabs'
 export {

@@ -894,7 +894,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'planning.reviewRoundLimit',
     type: 'number (optional, positive integer)',
     semantics: [
-      "How many independent review rounds a plan draft may spend before review stops and only the Principal decides. The count is kept with the stored draft of the tranche on this machine and is never reset: revising the draft, submitting it again or opening a new chat leaves the rounds spent as they were. After this many rounds without approval, `plan_review_start` is refused and `plan_review_status` shows the findings still open; `plan_review_decide` records the Principal's choice to allow one more round or to stop the plan.",
+      "How many independent review rounds in a row may bring no progress before review stops and only the Principal decides. A round that does not approve makes progress when it leaves fewer blocking findings open than every round since the last approval; the first round, and the first round after an approval, always do. A larger number allows more rounds in a row without progress, not more rounds in all, which have no maximum. The count of rounds spent is kept with the stored draft of the tranche on this machine and is never reset: revising the draft, submitting it again or opening a new chat leaves it as it was. Once review has stopped, `plan_review_start` is refused and `plan_review_status` shows the findings still open; `plan_review_decide` records the Principal's choice to allow one more round or to stop the plan.",
       'Absent → `2`.'
     ],
     example: `{ "planning": { "reviewRoundLimit": 2 } }`

@@ -54,12 +54,12 @@ export const CUTTING = {
   halo: { size: 0.85, strength: [0.3, 0.2], lasts: 0.45, spots: 7 }
 }
 
-/** A tile that leads somewhere, while it is pointed at or focused: the light of the site's own cards on its face (packages/ui,
- * ShowcaseGridWash), strongest at the pointer, which it trails, and round it the tile's own fire. Pairs are [dark scheme,
- * light scheme]. */
+/** A tile that leads somewhere, while it is pointed at or focused: round it the tile's own fire, and on a light plate the light
+ * of the site's own cards on its face (packages/ui, ShowcaseGridWash), strongest at the pointer, which it trails. A dark plate
+ * stays as dark as at rest behind what is lit. */
 export const HOVER = {
-  /* the light, as strong as on a card and as large for the tile's width as it is there (a circle of 360 pixels on a card
-     291 wide), and where in that it has died away */
+  /* the light on a light plate, as strong as on a card and as large for the tile's width as it is there (a circle of 360
+     pixels on a card 291 wide), and where in that it has died away */
   strength: 0.18,
   reach: 1.24,
   ends: 0.7,

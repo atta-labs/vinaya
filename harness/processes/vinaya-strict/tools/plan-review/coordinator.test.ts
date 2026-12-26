@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   DEFAULT_REVIEW_AGENT,
   DEFAULT_REVIEW_ROUND_LIMIT,
@@ -562,48 +562,49 @@ describe('a later round', () => {
 })
 
 describe('the round limit', () => {
-  async function spendTwo(h: ReturnType<typeof harness>) {
+  async function spendStuck(h: ReturnType<typeof harness>) {
     h.answer({ findings: [blocking(3)] })
     await h.start()
     h.answer({ tasks: [], confirmations: [{ finding: 'r1-f1', status: 'open' }] })
     await h.start()
+    await h.start()
   }
 
-  test('refuses a third round and shows the open findings', async () => {
+  test('refuses a fourth round and shows the open findings', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness()
-    await spendTwo(h)
+    await spendStuck(h)
     const status = statusOf(h)
     expect(status.limitReached).toBe(true)
     expect(status.openFindings.map((f) => f.id)).toEqual(['r1-f1'])
     const sessions = h.sessions.length
-    const third = await h.start()
-    expect(third.ok).toBe(false)
-    if (!third.ok) {
-      expect(third.reason).toBe('limit')
-      expect(third.findings.map((f) => f.message).join('\n')).toContain('r1-f1')
+    const fourth = await h.start()
+    expect(fourth.ok).toBe(false)
+    if (!fourth.ok) {
+      expect(fourth.reason).toBe('limit')
+      expect(fourth.findings.map((f) => f.message).join('\n')).toContain('r1-f1')
     }
     expect(h.sessions).toHaveLength(sessions)
   })
 
   test('is not reset by a revision, a resubmission or a new chat', async () => {
     writePlanDraft(runtimeDir, makeDraft())
-    await spendTwo(harness())
+    await spendStuck(harness())
     writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
     const fresh = harness()
     const outcome = await fresh.start()
     expect(outcome.ok).toBe(false)
     if (!outcome.ok) expect(outcome.reason).toBe('limit')
-    expect(statusOf(fresh).roundsSpent).toBe(2)
+    expect(statusOf(fresh).roundsSpent).toBe(3)
   })
 
   test('is a setting', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness({ roundLimit: 3 })
-    await spendTwo(h)
+    await spendStuck(h)
     h.answer({ tasks: [], confirmations: [{ finding: 'r1-f1', status: 'open' }] })
-    const third = await h.start()
-    expect(third.ok).toBe(true)
+    const fourth = await h.start()
+    expect(fourth.ok).toBe(true)
   })
 
   test('a decision is refused before the limit, for another fingerprint, and records no caller', async () => {
@@ -618,6 +619,7 @@ describe('the round limit', () => {
 
     h.answer({ tasks: [], confirmations: [{ finding: 'r1-f1', status: 'open' }] })
     await h.start()
+    await h.start()
     const wrong = decidePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint: 'sha256:other', choice: 'stop' })
     expect(wrong.ok).toBe(false)
     const given = decidePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint, choice: 'allow_one_more' })
@@ -628,21 +630,21 @@ describe('the round limit', () => {
   test('one more round is allowed for that fingerprint only, and then review stops again', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness()
-    await spendTwo(h)
+    await spendStuck(h)
     const fingerprint = draftFingerprint(makeDraft())
     decidePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint, choice: 'allow_one_more' })
     expect(statusOf(h).limitReached).toBe(false)
     h.answer({ tasks: [], confirmations: [{ finding: 'r1-f1', status: 'open' }] })
     expect((await h.start()).ok).toBe(true)
-    const fourth = await h.start()
-    expect(fourth.ok).toBe(false)
-    if (!fourth.ok) expect(fourth.reason).toBe('limit')
+    const fifth = await h.start()
+    expect(fifth.ok).toBe(false)
+    if (!fifth.ok) expect(fifth.reason).toBe('limit')
   })
 
   test('an allowance given for one fingerprint does not carry to a revised draft', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness()
-    await spendTwo(h)
+    await spendStuck(h)
     decidePlanReview(h.deps(), {
       tranche: 'demo-v1',
       fingerprint: draftFingerprint(makeDraft()),
@@ -659,62 +661,62 @@ describe('the round limit', () => {
     const allow = (h: ReturnType<typeof harness>, fingerprint: string) =>
       decidePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint, choice: 'allow_one_more' })
 
-    async function spendFour(h: ReturnType<typeof harness>) {
-      await spendTwo(h)
+    async function spendFive(h: ReturnType<typeof harness>) {
+      await spendStuck(h)
       const fingerprint = draftFingerprint(makeDraft())
       for (let i = 0; i < 2; i++) {
         allow(h, fingerprint)
         h.answer(still)
         await h.start()
       }
-      expect(statusOf(h).roundsSpent).toBe(4)
+      expect(statusOf(h).roundsSpent).toBe(5)
       expect(statusOf(h).limitReached).toBe(true)
     }
 
-    test('4 spent with a limit of 2 allows 5 after one decision, and the next round runs', async () => {
+    test('5 spent with a limit of 2 allows 6 after one decision, and the next round runs', async () => {
       writePlanDraft(runtimeDir, makeDraft())
       const h = harness()
-      await spendFour(h)
+      await spendFive(h)
       allow(h, draftFingerprint(makeDraft()))
-      expect(statusOf(h).roundsAllowed).toBe(5)
+      expect(statusOf(h).roundsAllowed).toBe(6)
       h.answer(still)
       expect((await h.start()).ok).toBe(true)
       expect(statusOf(h).limitReached).toBe(true)
     })
 
-    test('an edited fingerprint at 4 spent reports the limit reached and allows 5 after one decision', async () => {
+    test('an edited fingerprint at 5 spent reports the limit reached and allows 6 after one decision', async () => {
       writePlanDraft(runtimeDir, makeDraft())
       const h = harness()
-      await spendFour(h)
+      await spendFive(h)
       writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
       const edited = statusOf(h)
-      expect(edited.roundsSpent).toBe(4)
-      expect(edited.roundsAllowed).toBe(2)
+      expect(edited.roundsSpent).toBe(5)
+      expect(edited.roundsAllowed).toBe(5)
       expect(edited.limitReached).toBe(true)
       expect(allow(h, edited.fingerprint).ok).toBe(true)
-      expect(statusOf(h).roundsAllowed).toBe(5)
+      expect(statusOf(h).roundsAllowed).toBe(6)
       expect(statusOf(h).limitReached).toBe(false)
     })
 
     test('a second decision at the same rounds spent is refused and does not stack', async () => {
       writePlanDraft(runtimeDir, makeDraft())
       const h = harness()
-      await spendTwo(h)
+      await spendStuck(h)
       const fingerprint = draftFingerprint(makeDraft())
       expect(allow(h, fingerprint).ok).toBe(true)
       expect(allow(h, fingerprint).ok).toBe(false)
-      expect(statusOf(h).roundsAllowed).toBe(3)
+      expect(statusOf(h).roundsAllowed).toBe(4)
     })
 
     test('a decision for an earlier fingerprint allows nothing for the current one', async () => {
       writePlanDraft(runtimeDir, makeDraft())
       const h = harness()
-      await spendFour(h)
+      await spendFive(h)
       const earlier = draftFingerprint(makeDraft())
       allow(h, earlier)
       writePlanDraft(runtimeDir, makeDraft({ task1: rationale('`Depends-on: —` `Conflicts-with: —` revised') }))
       const status = statusOf(h)
-      expect(status.roundsAllowed).toBe(2)
+      expect(status.roundsAllowed).toBe(5)
       expect(status.limitReached).toBe(true)
     })
   })
@@ -722,13 +724,194 @@ describe('the round limit', () => {
   test('stopping the plan refuses every round for that fingerprint', async () => {
     writePlanDraft(runtimeDir, makeDraft())
     const h = harness()
-    await spendTwo(h)
+    await spendStuck(h)
     const fingerprint = draftFingerprint(makeDraft())
     expect(decidePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint, choice: 'stop' }).ok).toBe(true)
     const outcome = await h.start()
     expect(outcome.ok).toBe(false)
     if (!outcome.ok) expect(outcome.reason).toBe('stopped')
     expect(decidePlanReview(h.deps(), { tranche: 'demo-v1', fingerprint, choice: 'allow_one_more' }).ok).toBe(false)
+  })
+})
+
+describe('review stops when it makes no progress', () => {
+  type Harness = ReturnType<typeof harness>
+
+  const open = () => readReviewState(runtimeDir, 'demo-v1').findings.filter((f) => f.state === 'open')
+
+  /** Runs one round that resolves `resolve` of the open findings and makes `add` blocking ones, and notes. */
+  async function round(h: Harness, { resolve = 0, add = 0, notes = 0 } = {}) {
+    const state = readReviewState(runtimeDir, 'demo-v1')
+    const draft = readPlanDraft(runtimeDir, 'demo-v1') as PlanDraft
+    h.answer({
+      ...(state.rounds.length === 0 ? {} : { tasks: [...laterRoundScope(draft, state).tasks] }),
+      findings: [
+        ...Array.from({ length: add }, () => blocking(3)),
+        ...Array.from({ length: notes }, () => ({ ...blocking(3), kind: 'note' as const }))
+      ],
+      confirmations: open().map((f, i) => ({ finding: f.id, status: i < resolve ? 'resolved' : 'open' }))
+    })
+    const outcome = await h.start()
+    if (!outcome.ok) throw new Error(outcome.findings.map((f) => f.message).join('\n'))
+  }
+
+  /** Runs rounds that leave these counts of blocking findings open, each with a note. */
+  async function runCounts(h: Harness, counts: number[]) {
+    for (const count of counts) {
+      const before = open().length
+      await round(h, { resolve: Math.max(0, before - count), add: Math.max(0, count - before), notes: 1 })
+      expect(open()).toHaveLength(count)
+    }
+  }
+
+  const refusedByLimit = async (h: Harness) => {
+    const sessions = h.sessions.length
+    const outcome = await h.start()
+    if (outcome.ok) throw new Error('expected a refusal')
+    expect(outcome.reason).toBe('limit')
+    expect(h.sessions).toHaveLength(sessions)
+    return outcome
+  }
+
+  const revised = (note: string) => makeDraft({ task1: rationale(`\`Depends-on: —\` \`Conflicts-with: —\` ${note}`) })
+
+  const startOver = () => {
+    rmSync(runtimeDir, { recursive: true, force: true })
+    writePlanDraft(runtimeDir, makeDraft())
+  }
+
+  test('review goes on while it makes progress', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const long = harness()
+    await runCounts(long, [5, 4, 4, 3, 2, 1, 0])
+    expect(long.sessions).toHaveLength(7)
+    expect(statusOf(long).approved).toBe(true)
+    expect(statusOf(long).decisions).toEqual([])
+
+    startOver()
+    const stuck = harness()
+    await runCounts(stuck, [5, 4, 4, 5])
+    await refusedByLimit(stuck)
+
+    startOver()
+    const strict = harness({ roundLimit: 1 })
+    await runCounts(strict, [2, 2])
+    await refusedByLimit(strict)
+  })
+
+  test('solved and new findings in equal number are no progress', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    await round(h, { add: 3 })
+    await round(h, { resolve: 2, add: 2 })
+    expect(statusOf(h).limitReached).toBe(false)
+    await round(h, { resolve: 2, add: 2 })
+    await refusedByLimit(h)
+  })
+
+  test('an approval starts the count again', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    await runCounts(h, [1, 0])
+    writePlanDraft(runtimeDir, revised('again'))
+    await runCounts(h, [1, 1, 1])
+    await refusedByLimit(h)
+
+    startOver()
+    const corrected = harness()
+    await runCounts(corrected, [0])
+    for (let i = 0; i < 4; i++) {
+      writePlanDraft(runtimeDir, revised(`correction ${i}`))
+      await runCounts(corrected, [0])
+    }
+    expect(statusOf(corrected).roundsSpent).toBe(5)
+    expect(statusOf(corrected).limitReached).toBe(false)
+  })
+
+  test('a decision after no progress allows one round, and progress in it goes on', async () => {
+    const allow = (h: Harness) =>
+      decidePlanReview(h.deps(), {
+        tranche: 'demo-v1',
+        fingerprint: draftFingerprint(makeDraft()),
+        choice: 'allow_one_more'
+      })
+
+    writePlanDraft(runtimeDir, makeDraft())
+    const better = harness()
+    await runCounts(better, [2, 2, 2])
+    expect(allow(better).ok).toBe(true)
+    await runCounts(better, [1])
+    expect(statusOf(better).limitReached).toBe(false)
+    await runCounts(better, [1])
+
+    startOver()
+    const same = harness()
+    await runCounts(same, [2, 2, 2])
+    expect(allow(same).ok).toBe(true)
+    await runCounts(same, [2])
+    await refusedByLimit(same)
+  })
+
+  test('the refusal names the rounds without progress, and the status agrees', async () => {
+    writePlanDraft(runtimeDir, makeDraft())
+    const h = harness()
+    const allowance = () => {
+      const { roundsSpent, roundsAllowed, limitReached } = statusOf(h)
+      return [roundsSpent, roundsAllowed, limitReached]
+    }
+    expect(allowance()).toEqual([0, 3, false])
+    await runCounts(h, [2])
+    expect(allowance()).toEqual([1, 3, false])
+    await runCounts(h, [2])
+    expect(allowance()).toEqual([2, 3, false])
+    await runCounts(h, [2])
+    expect(allowance()).toEqual([3, 3, true])
+    const messages = (await refusedByLimit(h)).findings.map((f) => f.message)
+    expect(messages[0]).toContain('rounds in a row without progress: 2')
+    expect(messages[0]).toContain('lowest count of open blocking findings reached: 2')
+    for (const finding of open()) expect(messages.join('\n')).toContain(`open: ${finding.id} `)
+
+    startOver()
+    await runCounts(h, [0])
+    expect(allowance()).toEqual([1, 4, false])
+  })
+
+  test('a review state stored before this change is read as it is', () => {
+    // Written by hand in the stored shape: an approving round, then two that did not approve.
+    writePlanDraft(runtimeDir, makeDraft())
+    const storedRound = (round: number, verdict: 'approved' | 'not_approved') => ({
+      round,
+      fingerprint: 'sha256:earlier',
+      agent: 'codex',
+      scope: null,
+      review: answerFor(makeDraft(), {}).planReview,
+      verdict,
+      approvedTasks: [],
+      taskHashes: {}
+    })
+    const finding = {
+      id: 'r2-f1',
+      round: 2,
+      question: 1,
+      task: 3,
+      state: 'open',
+      resolution: 'Fix task 3.',
+      evidence: [],
+      resolvedInRound: null
+    }
+    const text = JSON.stringify({
+      schemaVersion: 1,
+      tranche: 'demo-v1',
+      rounds: [storedRound(1, 'approved'), storedRound(2, 'not_approved'), storedRound(3, 'not_approved')],
+      findings: [finding],
+      decisions: []
+    })
+    const file = reviewStatePath(runtimeDir, 'demo-v1')
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, text)
+    const status = statusOf(harness())
+    expect([status.roundsSpent, status.roundsAllowed, status.limitReached]).toEqual([3, 4, false])
+    expect(readFileSync(file, 'utf8')).toBe(text)
   })
 })
 

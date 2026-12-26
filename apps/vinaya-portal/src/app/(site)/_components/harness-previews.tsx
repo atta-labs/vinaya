@@ -25,7 +25,7 @@ const LEFT_PARTS: PartPair = [
   { name: 'Agents', line: 'Who does what' }
 ]
 const RIGHT_PARTS: PartPair = [
-  { name: 'Life cycle', line: 'Plan, execute, close' },
+  { name: 'Stages', line: 'Define, Build, Merge' },
   { name: 'Capabilities', line: 'Sandboxes and gates' }
 ]
 

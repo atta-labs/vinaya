@@ -202,8 +202,8 @@ export function Materials({ themes }: { themes: CMSTheme[] }) {
           <LitMetal />
           <figcaption>
             <Line>
-              The four steps of the Harness. A tile’s carved icon and words glow from inside the cut on hover and
-              keyboard focus.
+              The four steps of the Harness. On hover and keyboard focus, fire runs round a tile’s rim, and on a dark
+              page its carved icon and words turn light grey with a thin black edge.
             </Line>
           </figcaption>
         </figure>

@@ -2,7 +2,7 @@ import { Badge, type BadgeTone, cn, Text, type TypeTone } from '@vinaya/ui'
 import { ChevronDown, Undo2 } from 'lucide-react'
 import type { ComponentProps } from 'react'
 
-/* What a line of stations on one wire is drawn with, wherever the site draws one (the Harness's Life cycle in
+/* What a line of stations on one wire is drawn with, wherever the site draws one (the Harness's stages in
    ShippingDetail.tsx, the factory line): the places along it, the wire between two of them, a way back over them, and
    the words under it. The stations stand in columns of one width, their tiles centred on the wire 32px down. */
 

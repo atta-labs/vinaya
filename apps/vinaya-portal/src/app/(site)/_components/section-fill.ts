@@ -1,7 +1,7 @@
 import { cn } from '@vinaya/ui'
 
 /* The fills of the portal's full-screen scenes, the ones that take a whole screen of their own outside a showcase page
-   (the Life cycle, the Brain's hero and its How it learns scroll). Their titles are the showcase's; only the fill and
+   (the Harness's stages, the Brain's hero and its How it learns scroll). Their titles are the showcase's; only the fill and
    the screen's frame are kept here. */
 
 /** The two fills a page's sections take in turn: the recessed one, then the page's own. The theme's other surfaces

@@ -516,6 +516,7 @@ function codeHost(w: ReturnType<typeof world>) {
   const deps: MergeStepDeps = {
     repo,
     readFactoryMode: () => state.factory,
+    readRequiredCheck: () => null,
     readPrincipals: () => [],
     readReading: () => {
       state.reads += 1

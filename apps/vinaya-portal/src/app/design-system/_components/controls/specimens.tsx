@@ -642,7 +642,7 @@ function Headings() {
       {(['headline', 'page', 'title', 'subtitle'] as const).map((variant) => (
         <Row key={variant} name={variant}>
           <Heading plain variant={variant} weight='semibold' tone='foreground'>
-            Life cycle
+            Vinaya Harness
           </Heading>
         </Row>
       ))}

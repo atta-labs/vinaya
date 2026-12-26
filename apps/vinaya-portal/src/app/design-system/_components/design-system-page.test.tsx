@@ -214,12 +214,12 @@ describe('the design system’s own chrome', () => {
   for (const { href, page } of PAGES)
     describe(href, () => {
       const bar = page.querySelector('header:not(main *)')
+      const back = bar?.querySelector('a[href="/"]')
 
       it('has one bar: the way back, its name, the four pages with this one marked, and nothing of the site’s', () => {
         expect(page.querySelectorAll('header:not(main *)')).toHaveLength(1)
         const pages = DESIGN_SYSTEM_PAGES.map((each) => each.href)
         expect(linksOf(bar)).toEqual(['/', '/design-system', ...pages])
-        const back = bar?.querySelector('a[href="/"]')
         expect(back?.getAttribute('aria-label')).toBe('Back to Vinaya')
         expect(back?.textContent).toContain('Vinaya')
         const nav = bar?.querySelector('nav[aria-label="Design system pages"]')
@@ -229,6 +229,15 @@ describe('the design system’s own chrome', () => {
         expect([...(bar?.querySelectorAll('[aria-current]') ?? [])].map((a) => a.getAttribute('href'))).toEqual([href])
         expect(page.querySelector('nav[aria-label="Main"]')).toBeNull()
         expect(bar?.textContent).not.toMatch(/Factory|Harness|Brain|Docs/)
+      })
+
+      it('stands its two words in line boxes of one height, centred on the bar’s whole height', () => {
+        const words = [back, bar?.querySelector('a[href="/design-system"]')]
+        for (const each of words) expect(each?.classList.contains('text-sm')).toBe(true)
+        expect(words[0]?.parentElement).toBe(words[1]?.parentElement ?? null)
+        expect(words[0]?.parentElement?.classList.contains('items-center')).toBe(true)
+        expect(bar?.firstElementChild?.classList.contains('border-b-0')).toBe(true)
+        expect(bar?.firstElementChild?.classList.contains('border-b')).toBe(false)
       })
 
       it('has one button for the look and no light and dark toggle beside it', () => {
@@ -363,6 +372,8 @@ describe('the compact theme, surface and scheme switch', () => {
     expect(options('Theme')).toEqual(['one', 'two'])
     expect(options('Surface')).toEqual(['Titanium', 'Brushed aluminium', 'Flat'])
     expect(options('Scheme')).toEqual(['Light', 'Dark'])
+    // it wears the material a pick of surface changes, over a fill of its own
+    expect(panel()?.className).toContain('texture-titanium-toned')
     // the panel never fades, so nothing under it shows through
     expect(panel()?.className).toContain('bg-popover')
     expect(panel()?.className).not.toMatch(/transition-(\[opacity|opacity)/)
@@ -424,7 +435,9 @@ describe('the Overview', () => {
   })
 
   it('counts its rules from the list itself', () => {
-    expect(page.getElementById('four-rules-title')?.textContent).toBe(`${inWords(RULES.length)} rules`)
+    const title = `${inWords(RULES.length)} rules`
+    expect(page.getElementById('four-rules-title')?.textContent).toBe(title)
+    expect(DESIGN_SYSTEM_PAGES[0]?.sections.find(({ id }) => id === 'four-rules')?.name).toBe(title)
     expect([inWords(8), inWords(10), inWords(20), inWords(64)]).toEqual(['Eight', 'Ten', 'Twenty', 'Sixty-four'])
   })
 })
@@ -481,11 +494,23 @@ describe('the Product page', () => {
     for (const title of ['From plan to merge.', 'Mission Control']) expect(head?.textContent).toContain(title)
   })
 
-  it('shows both kinds of card, and every linked tile as one link', () => {
+  it('shows the bento’s linked tiles, each as one link', () => {
     const links = [...page.querySelectorAll('#bento a')]
     expect(links).toHaveLength(5)
     for (const link of links) expect(link.getAttribute('href')).toStartWith('/#part-')
-    expect(page.querySelectorAll('#choice-tiles [inert] h3 ~ p')).toHaveLength(3)
+  })
+
+  it('draws the shapes on shared lines with the pages’ own components and words', () => {
+    const drawn = (id: string, slot: string) => page.querySelector(`#${id} [data-specimen] [data-slot=${slot}]`)
+    expect(drawn('rule-strip', 'rule-strip')?.querySelectorAll('ol > li h4')).toHaveLength(4)
+    expect(drawn('paired-lists', 'paired-lists')?.querySelectorAll('[data-slot=card] li')).toHaveLength(10)
+    expect(drawn('row-panel', 'row-panel')?.querySelectorAll('li > h4 + p')).toHaveLength(3)
+    expect(drawn('footed-cards', 'footed-cards')?.querySelectorAll('li > a')).toHaveLength(4)
+    const band = drawn('command-band', 'command-band')
+    expect(band?.querySelector('h4')?.textContent).toBe('One command, twice')
+    expect(band?.querySelectorAll('li > button + [data-slot=copy-status] + p')).toHaveLength(2)
+    // the gates' address before they were rows
+    expect(page.querySelector('#choice-tiles + #row-panel')).not.toBeNull()
   })
 
   it('says the same words as the pages its tiles and heads come from', () => {

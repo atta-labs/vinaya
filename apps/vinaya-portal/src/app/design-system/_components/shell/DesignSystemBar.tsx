@@ -10,6 +10,9 @@ import { DESIGN_SYSTEM_HREF, DESIGN_SYSTEM_PAGES, type DesignSystemPage } from '
  * its pages and the one button for the look. It stays at the top of the shell's scroll box. On a phone the side column is
  * folded away and `menu` opens it. The pages stand in the middle from `lg`, where there is room; under that they are in
  * the side column or its drawer.
+ *
+ * It draws no line at its foot, so the whole even height is its own: the mark, the divider and every word share one middle,
+ * on a whole pixel. The words beside the mark stand in line boxes of one height, so on one baseline.
  */
 export function DesignSystemBar({
   page,
@@ -26,7 +29,7 @@ export function DesignSystemBar({
     <header className='sticky top-0 z-30'>
       <ChromeFrame
         variant='topbar'
-        className='justify-between gap-2 border-transparent bg-background/90 px-4 backdrop-blur-md sm:px-6'
+        className='justify-between gap-2 border-b-0 bg-background/90 px-4 backdrop-blur-md sm:px-6'
       >
         <div className='flex items-center gap-2'>
           <NextLink
@@ -39,7 +42,7 @@ export function DesignSystemBar({
             <span className='max-sm:hidden'>Vinaya</span>
           </NextLink>
           <Separator orientation='vertical' className='mx-1 h-5' />
-          <NextLink variant='unstyled' href={DESIGN_SYSTEM_HREF} className='py-1 whitespace-nowrap'>
+          <NextLink variant='unstyled' href={DESIGN_SYSTEM_HREF} className='py-1 text-sm whitespace-nowrap'>
             <Text as='span' size='sm' weight='medium' tone='foreground'>
               Design system
             </Text>

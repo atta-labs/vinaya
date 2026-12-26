@@ -123,7 +123,11 @@ describe('custom icon rendering', () => {
     expect(iconForName('Proposals')).toBe(ELEMENT_ICONS.proposals)
     expect(iconForName('Learn')).toBe(ELEMENT_ICONS.findings)
     expect(iconForName('Improve')).toBe(ELEMENT_ICONS.proposals)
-    for (const check of ['Required checks before merge', 'Task scope checks', 'Review evidence checks']) {
+    expect(iconForName('Vinaya Factory')).toBe(ELEMENT_ICONS['factory-mode'])
+    expect(iconForName('Define')).toBe(ELEMENT_ICONS.thinking)
+    expect(iconForName('Build')).toBe(ELEMENT_ICONS.executing)
+    expect(iconForName('Merge')).toBe(ELEMENT_ICONS.reviewed)
+    for (const check of ['Pull request checks', 'Task scope', 'Evidence freshness', 'All checks']) {
       expect(iconForName(check)).toBe(ELEMENT_ICONS.gates)
     }
     for (const name of ['Principal', 'Overview', 'Architect → Planner', 'Event contract', 'constructor', '']) {

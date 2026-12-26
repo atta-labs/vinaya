@@ -28,19 +28,19 @@ describe('EngravedMark', () => {
   })
 
   test('is defined at rest and lit, each for both schemes', () => {
-    const { floor, heat, wall, lip, spill } = ENGRAVING_LIT
-    const pairs = [
-      ENGRAVING_CUT.floor,
-      ENGRAVING_CUT.wall,
-      ...[floor, ...heat, wall, lip, spill].map((l) => l.strength)
+    const { dark, light } = ENGRAVING_LIT
+    const glows = [light.floor, ...light.heat, light.lip, light.spill]
+    for (const pair of [ENGRAVING_CUT.floor, ENGRAVING_CUT.wall]) expect(pair).toHaveLength(2)
+    const strengths = [
+      ...ENGRAVING_CUT.floor,
+      ...ENGRAVING_CUT.wall,
+      dark.floor,
+      ...[dark.wall, light.wall, ...glows].map((l) => l.strength)
     ]
-    for (const pair of pairs) {
-      expect(pair).toHaveLength(2)
-      for (const strength of pair) {
-        expect(strength).toBeGreaterThan(0)
-        expect(strength).toBeLessThanOrEqual(1)
-      }
+    for (const strength of strengths) {
+      expect(strength).toBeGreaterThan(0)
+      expect(strength).toBeLessThanOrEqual(1)
     }
-    for (const { color } of [floor, ...heat, lip, spill]) expect(ENGRAVING_FIRE[color]).toContain('var(--')
+    for (const { color } of glows) expect(ENGRAVING_FIRE[color]).toContain('var(--')
   })
 })

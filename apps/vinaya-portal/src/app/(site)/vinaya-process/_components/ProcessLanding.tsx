@@ -33,7 +33,7 @@ import { type CrossingHandle, EnergyCrossing } from './EnergyCrossing'
 import { WRAP } from './process-styles'
 import { useFitToPin, usePinnedFrames } from './use-pinned-progress'
 
-// The Life cycle: product beside Vinaya, the stages between them, and the lines that cross from one to the other, as
+// The Harness's stages: product beside Vinaya, the stages between them, and the lines that cross from one to the other, as
 // one scroll-driven scene, under the showcase's section heading.
 
 // What product hands over, twice on the track: the release Vinaya builds, then the one Vinaya Brain's proposal
@@ -341,8 +341,8 @@ export function TwoWorlds({
   const intro = (
     <div className={cn(WRAP, 'pt-6')}>
       <ShowcaseHeading
-        id={`${id ?? 'life-cycle'}-title`}
-        title='Life cycle'
+        id={`${id ?? 'stages'}-title`}
+        title='Define, Build, Merge'
         line={
           caption ? undefined : docs ? (
             <>
@@ -466,7 +466,7 @@ export function TwoWorlds({
   )
 }
 
-/** The Life cycle's glows, one to a panel: the landing page's first three section colours, in its order. */
+/** The section's glows, one to a panel: the landing page's first three section colours, in its order. */
 const LIFE_CYCLE_TONES = ['text-chart-5', 'text-ring', 'text-success'] as const
 /** and where each sits on its screen, as the landing page's glows drift from the left edge to the right one */
 const LIFE_CYCLE_PLACES = ['left', 'middle', 'right'] as const

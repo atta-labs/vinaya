@@ -1,5 +1,5 @@
-/* The three doors into the product, on the landing below the hero (ProductPortals.tsx): Vinaya Harness, the Log and
-   Vinaya Brain, each a portal built the way the hero's ring is (intelligence.js), in the same space.
+/* The three doors into the product, on the landing below the hero (ProductPortals.tsx): Vinaya Harness, Vinaya
+   Factory and Vinaya Brain, each a portal built the way the hero's ring is (intelligence.js), in the same space.
 
    Each portal is drawn into its slot in ProductPortals.tsx. A door asked for (fly) takes the camera through that
    portal into its tunnel, and the host goes to the page behind it.
@@ -24,8 +24,8 @@ const DOOR = 0.45
 /* depth: each tunnel is a channel running back (deep), a share of its points gathered into rings across it (RIBS), and
    at its end a land (vista), so the door's film and what lies beyond it read as two things */
 const RIBS = 0.45
-/* what each land shows (intelligence.js's show), in ProductPortals.tsx's door order: the harness's loop, the Log's
-   lines, the Brain's folds lit by firing */
+/* what each land shows (intelligence.js's show), in ProductPortals.tsx's door order: the harness's loop, a log's
+   falling lines behind the Factory's, the Brain's folds lit by firing */
 const SHOWS = [2, 1, 3]
 /* the harness behind its door: how small (world units per metre of the model), how far up its land, its tilt toward
    the camera, radians, and how fast it turns, radians a second (very slow: a lap in about two minutes) */

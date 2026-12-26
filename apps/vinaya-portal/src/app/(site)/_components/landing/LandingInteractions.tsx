@@ -1,8 +1,6 @@
 'use client'
 
-import { ArrowUpRight } from 'lucide-react'
 import { type RefObject, useEffect, useRef, useState } from 'react'
-import { TerminalCommand, NextLink, Text } from '@vinaya/ui'
 import { enterProgress } from './pin-math'
 
 // One shared ticker for every measuring hook on the page: a single capture-phase scroll listener
@@ -103,20 +101,4 @@ export function useViewportHeight(): number {
   const [height, setHeight] = useState(800)
   useScrollMeasure(null, () => setHeight(window.innerHeight || 800))
   return height
-}
-
-// The zero-lock-in pair: a label linking to the command's docs page above a terminal-styled copy box,
-// so the copy target and the reference stay one tap apart.
-export function LabeledCommandCopy({ href, label, command }: { href: string; label: string; command: string }) {
-  return (
-    <div className='flex w-full min-w-0 max-w-full flex-col items-start gap-2.5 sm:w-auto [&>button]:w-full sm:[&>button]:w-auto'>
-      <NextLink href={href} variant='unstyled' className='inline-flex items-center gap-1.5'>
-        <Text as='span' variant='eyebrow' tone='muted'>
-          {label}
-        </Text>
-        <ArrowUpRight className='size-4 shrink-0' />
-      </NextLink>
-      <TerminalCommand command={command} size='sm' />
-    </div>
-  )
 }

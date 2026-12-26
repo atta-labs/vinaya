@@ -12,6 +12,8 @@ import {
   composeVibeBody,
   liveMarkCommand,
   readShortRecord,
+  readRequiredChecks,
+  requiredChecksMessage,
   requiredChecksStateOf,
   runVibeShip,
   shipRunId,
@@ -1875,4 +1877,51 @@ describe('a refused first ship, run again', () => {
       expect(onHost(w)).toBe(host)
     })
   }
+})
+
+describe('closing lines name the declared check', () => {
+  const head = 'c'.repeat(40)
+  const policy = { workflow: READY_TESTS_WORKFLOW, check: READY_TESTS_CHECK }
+  const lines = async (check: { status: string; conclusion: string | null } | null) => {
+    const base = { required: false, stepCount: 1, startedAt: '2026-01-01T00:00:00Z', checkSuiteId: 500 }
+    const lint = { ...base, name: 'lint', required: true, checkSuiteId: 1, status: 'COMPLETED', conclusion: 'SUCCESS' }
+    const state = await readRequiredChecks({ owner: 'acme', repo: 'widgets' }, 7, head, {
+      requiredCheck: () => policy,
+      checks: () => ({
+        head,
+        runs: check ? [lint, { ...base, name: policy.check, ...check }] : [lint],
+        statuses: []
+      }),
+      workflowRuns: () => [
+        {
+          id: 1,
+          name: 'CI',
+          path: policy.workflow,
+          workflow_id: 1,
+          check_suite_id: 500,
+          status: 'completed',
+          conclusion: 'success',
+          created_at: '2026-01-01T00:00:00Z',
+          run_started_at: '2026-01-01T00:00:00Z'
+        }
+      ]
+    })
+    return requiredChecksMessage(head, state)
+  }
+  const cases: [string, { status: string; conclusion: string | null } | null][] = [
+    ['missing', null],
+    ['running', { status: 'IN_PROGRESS', conclusion: null }],
+    ['skipped', { status: 'COMPLETED', conclusion: 'SKIPPED' }]
+  ]
+  for (const [found, check] of cases) {
+    it(`does not say green while it is ${found}`, async () => {
+      const message = await lines(check)
+      expect(message).not.toContain(': green')
+      expect(message).toContain(`${policy.check} is ${found}`)
+    })
+  }
+
+  it('says green once it succeeded', async () => {
+    expect(await lines({ status: 'COMPLETED', conclusion: 'SUCCESS' })).toContain(': green')
+  })
 })

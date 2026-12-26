@@ -6,7 +6,7 @@ import { iconForName } from '../../icons/registry'
 import { type At, STATIONS, type Station, StationTile, WHY } from './HarnessShot'
 import { centre, LineWords, LoopArc, Wire, WireLight } from './line-parts'
 
-/* The Harness Life cycle diagram shows one station per scroll step. The dashed review paths are reference
+/* The Harness stages diagram shows one station per scroll step. The dashed review paths are reference
    marks, and the active station's detail is always visible. */
 
 /** The agents of Shipping, in order: the harness's stations after the product definition, the pull request,
@@ -30,7 +30,8 @@ const REASONS = [
   }
 ]
 
-/** The agents each of the four stages holds (Think, Build, Merge, Learn), by their place in AGENTS. */
+/** The agents lit together, by their place in AGENTS: the three stages (Define, Build, Merge), then what follows the
+ * merge (the Archivist and Vinaya Brain). */
 const STAGES = [
   { from: 0, to: 1 },
   { from: 2, to: 4 },

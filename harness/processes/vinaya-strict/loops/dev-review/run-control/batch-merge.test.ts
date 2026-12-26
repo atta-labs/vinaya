@@ -96,6 +96,7 @@ function input(overrides: Partial<MergeInput> = {}, readingOverrides: Partial<Me
     publishedHead: HEAD,
     expectedBranch: BRANCH,
     factoryMode: true,
+    requiredCheck: null,
     isReleasePr: false,
     ...overrides
   }
@@ -386,6 +387,7 @@ describe('stepMerge', () => {
     const deps: MergeStepDeps = {
       repo,
       readFactoryMode: () => true,
+      readRequiredCheck: () => null,
       readPrincipals: () => PRINCIPALS,
       readReading: () => reading(),
       readPublishedHead: () => HEAD,
@@ -539,6 +541,7 @@ describe('stepMerge record failure', () => {
     const deps: MergeStepDeps = {
       repo,
       readFactoryMode: () => true,
+      readRequiredCheck: () => null,
       readPrincipals: () => PRINCIPALS,
       readReading: () => reading(),
       readPublishedHead: () => HEAD,
@@ -789,6 +792,7 @@ describe('readMergeReading binds verdicts by own patch', () => {
         publishedHead: merged,
         expectedBranch: BRANCH,
         factoryMode: true,
+        requiredCheck: null,
         isReleasePr: false
       }
       expect(mergeBlockers(input).filter((reason) => /code review|security review/.test(reason))).toEqual([])
@@ -807,6 +811,7 @@ describe('readMergeReading binds verdicts by own patch', () => {
         publishedHead: changed,
         expectedBranch: BRANCH,
         factoryMode: true,
+        requiredCheck: null,
         isReleasePr: false
       })
       expect(reasons).toContain('no code review approval on the head (none)')
@@ -1044,6 +1049,7 @@ describe('the work a run has left on a pull request that waits', () => {
     const base: MergeStepDeps = {
       repo,
       readFactoryMode: () => true,
+      readRequiredCheck: () => null,
       readPrincipals: () => PRINCIPALS,
       readReading: () => reading(),
       readPublishedHead: () => HEAD,
@@ -1059,5 +1065,151 @@ describe('the work a run has left on a pull request that waits', () => {
       kind: 'waiting',
       work: { kind: 'unknown' }
     })
+  })
+})
+
+// The one pair the configuration schema accepts.
+const NAMED = { workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
+const namedRun = (over: Partial<RestWorkflowRun> = {}) =>
+  workflowRun({
+    id: 5,
+    name: 'CI',
+    path: NAMED.workflow,
+    workflow_id: 5,
+    check_suite_id: 500,
+    conclusion: 'success',
+    ...over
+  })
+const namedCheck = (over: Partial<MergeCheckRun> = {}) =>
+  checkRun(NAMED.check, { required: false, checkSuiteId: 500, ...over })
+const namedReading = (
+  checks: MergeCheckRun[] = [namedCheck()],
+  workflowRuns: RestWorkflowRun[] | null = [namedRun()]
+) => reading(withChecks([checkRun('unit'), ...checks], [], { workflowRuns }))
+
+describe('named required check', () => {
+  const decide = (of: MergeReading, requiredCheck: MergeInput['requiredCheck'] = NAMED) =>
+    decideMerge(input({ requiredCheck }, of))
+  const waitsAs = (of: MergeReading, state: string) =>
+    expect(waitingReasons(decide(of))).toContain(`the required check ${NAMED.check} of ${NAMED.workflow} is ${state}`)
+
+  test('merges when it succeeded', () => {
+    expect(decide(namedReading())).toEqual({ kind: 'merge', head: HEAD })
+  })
+
+  test('waits when it is missing', () => waitsAs(namedReading([]), 'missing'))
+
+  const notPassing: [string, Partial<MergeCheckRun>, string][] = [
+    ['queued', { status: 'QUEUED', conclusion: null, stepCount: 0 }, 'queued'],
+    ['running', { status: 'IN_PROGRESS', conclusion: null }, 'running'],
+    ['skipped', { conclusion: 'SKIPPED', stepCount: 0 }, 'skipped'],
+    ['neutral', { conclusion: 'NEUTRAL' }, 'neutral'],
+    ['cancelled before a step', { conclusion: 'CANCELLED', stepCount: 0 }, 'cancelled'],
+    ['failed', { conclusion: 'FAILURE' }, 'failed']
+  ]
+  for (const [name, over, state] of notPassing) {
+    test(`waits when it is ${name}`, () => waitsAs(namedReading([namedCheck(over)]), state))
+  }
+
+  test('a success read for another head does not count', () => {
+    const of = namedReading()
+    waitsAs({ ...of, checks: { ...of.checks, head: MOVED } }, 'missing')
+  })
+
+  test('a success of another workflow under the same name does not count', () => {
+    const other = namedCheck({ checkSuiteId: 200 })
+    waitsAs(namedReading([other], [namedRun(), workflowRun({ conclusion: 'success' })]), 'missing')
+  })
+
+  test('a success of an older run of the workflow does not count', () => {
+    const newer = namedRun({ id: 6, check_suite_id: 600, run_started_at: '2026-01-02T00:00:00Z' })
+    waitsAs(namedReading([namedCheck()], [namedRun(), newer]), 'missing')
+  })
+
+  test('a success while its run is running again does not count', () => {
+    waitsAs(namedReading([namedCheck()], [namedRun({ status: 'in_progress', conclusion: null })]), 'running')
+  })
+
+  test('waits when the configuration cannot be read', () => {
+    expect(waitingReasons(decide(namedReading(), { unreadable: 'forge down' })).join(' ')).toContain('forge down')
+  })
+
+  test('merges as before when no check is named', () => {
+    expect(decide(namedReading([]), null)).toEqual({ kind: 'merge', head: HEAD })
+  })
+})
+
+describe('default merge step asks for the check', () => {
+  const step = (config: Record<string, unknown>, of: MergeReading) => {
+    const reads = { config: 0 }
+    const merged: number[] = []
+    const deps: MergeStepDeps = {
+      ...defaultMergeStepDeps(repo, () => {
+        reads.config += 1
+        return Buffer.from(JSON.stringify(config), 'utf-8').toString('base64')
+      }),
+      readPrincipals: () => PRINCIPALS,
+      readReading: () => of,
+      readPublishedHead: () => HEAD,
+      isReleasePr: () => false,
+      merge: async (pr) => {
+        merged.push(pr)
+      },
+      recordWrite: () => {}
+    }
+    return { deps, reads, merged }
+  }
+  const running = namedReading([namedCheck({ status: 'IN_PROGRESS', conclusion: null })])
+
+  test('does not merge while it runs, reading the configuration once', async () => {
+    const { deps, reads, merged } = step({ factoryMode: true, prePush: { requiredCi: NAMED } }, running)
+    const outcome = await stepMerge(deps, 'plan', { id: '5' }, 77)
+    expect(describeMergeOutcome(outcome)).toContain('Vinaya CI of .github/workflows/ci.yml is running')
+    expect(outcome).not.toHaveProperty('checksGreen')
+    expect(merged).toEqual([])
+    expect(reads.config).toBe(1)
+  })
+
+  test('with factory mode off it does not say ready to merge', async () => {
+    const { deps } = step({ prePush: { requiredCi: NAMED } }, running)
+    const outcome = await stepMerge(deps, 'plan', { id: '5' }, 77)
+    expect(outcome.kind).toBe('waiting')
+    expect(describeMergeOutcome(outcome)).not.toContain('ready to merge')
+  })
+
+  test('a missing check leaves the run no work', async () => {
+    const { deps } = step({ factoryMode: true, prePush: { requiredCi: NAMED } }, namedReading([]))
+    expect(await stepMerge(deps, 'plan', { id: '5' }, 77)).toMatchObject({ kind: 'waiting', work: { kind: 'none' } })
+  })
+
+  test('a status read asks for the check too', () => {
+    const { deps } = step({ prePush: { requiredCi: NAMED } }, running)
+    expect(inspectMerge(deps, 'plan', { id: '5' }, 77, false).kind).toBe('waiting')
+  })
+
+  const unusable: [string, string][] = [
+    ['does not satisfy the schema', JSON.stringify({ prePush: { requiredCi: { ...NAMED, check: 'Other CI' } } })],
+    ['is not JSON', '{ not json']
+  ]
+  for (const [name, content] of unusable) {
+    test(`a configuration that ${name} never reads ready to merge`, async () => {
+      const { deps } = step({}, running)
+      const real = defaultMergeStepDeps(repo, () => Buffer.from(content, 'utf-8').toString('base64'))
+      const outcome = await stepMerge(
+        { ...deps, readFactoryMode: real.readFactoryMode, readRequiredCheck: real.readRequiredCheck },
+        'plan',
+        { id: '5' },
+        77
+      )
+      expect(outcome.kind).toBe('waiting')
+      expect(describeMergeOutcome(outcome)).toContain('cannot be used')
+    })
+  }
+
+  test('a default branch with no configuration file names no check', () => {
+    const absent = defaultMergeStepDeps(repo, () => {
+      throw new Error('HTTP 404: Not Found')
+    })
+    expect(absent.readRequiredCheck()).toBeNull()
   })
 })
