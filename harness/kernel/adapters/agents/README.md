@@ -29,7 +29,7 @@ Command rules are vendor-neutral command prefixes:
 - A trailing `*` also matches a longer first word: `"sudo*"` refuses `sudoedit`.
 - `"find ... -exec"` matches the flag anywhere after the prefix, including `--flag=value` and a short flag with its value attached.
 
-The Claude adapter renders a rule as `Bash(<prefix>:*)`, or `Bash(<prefix>*)` for the trailing-`*` form. The Codex adapter renders a prefix rule as an execpolicy `prefix_rule`. The flag-anywhere form is not a prefix, so on Codex the generated hook enforces it alone.
+The Claude adapter renders a rule as `Bash(<prefix>:*)`, or `Bash(<prefix>*)` for the trailing-`*` form. The Codex adapter renders a prefix rule as an execpolicy `prefix_rule`, except an allow rule of a role with a writable root: Codex runs a command such a rule matches outside its sandbox. The flag-anywhere form is not a prefix, so on Codex the generated hook enforces it alone.
 
 `resolveRoleGrants` turns a contract into the per-vendor tables the generators read (`RoleGrants`). Those tables are derived and never written by hand. **Any built-in that no allowed capability names is denied.**
 
@@ -57,7 +57,7 @@ The launch offers exactly the allowed built-ins, by name: `--tools Read,Grep,…
 |---|---|---|
 | read_files | exec_command, write_stdin | Codex reads through its shell. See below. |
 | run_commands | exec_command, write_stdin | The rules become execpolicy `prefix_rule`s and hook rules. |
-| write_files | apply_patch | `workspace-write` sandbox with these `writable_roots`. `deny` gives a `read-only` sandbox. |
+| write_files | apply_patch | A permission profile that reads the whole disk, writes these roots and refuses inside them the places that make git start a program. `deny` gives a `read-only` sandbox. |
 | plan_tool | update_plan | |
 | subagents | spawn_agent, resume_agent, wait_agent, close_agent | send_input is never granted. |
 | web_fetch | web_fetch | |
@@ -83,7 +83,7 @@ When a role has `read_files: allow` and `run_commands: deny`, its Codex shell ma
 
 - **read_files**: Claude Read; Codex shell.
 - **run_commands**: Claude Bash; Codex shell beyond the reading-only commands.
-- **write_files**: write tools plus a writable root (and, for Codex, workspace-write).
+- **write_files**: write tools plus a writable root (and, for Codex, a `write` entry in its permission profile).
 - **plan**, **view_image**, **web_fetch**, **web_search**, **subagents**.
 
 The test requires both vendors to agree for every role and for every combination of capabilities.
