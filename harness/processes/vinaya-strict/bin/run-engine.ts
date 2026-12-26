@@ -1730,6 +1730,7 @@ export const V2_PURE_READS: ReadonlySet<string> = new Set([
   'sleep',
   'log',
   'readCheckExcerpt',
+  'readJobSilentHost',
   'readPostedVerdicts',
   'readUnconsumedSendBack'
 ])

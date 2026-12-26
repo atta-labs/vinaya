@@ -135,6 +135,7 @@ exit 1
     expect(r.stderr).toBe('')
     const runs = JSON.parse(r.stdout.trim()) as Array<Record<string, unknown>>
     expect(runs.find((x) => x.name === 'pr-body')?.workflowPath).toBe(BODY_PATH)
+    expect(runs.find((x) => x.name === 'pr-body')?.workflowRunId).toEqual(expect.any(Number))
     expect(runs.find((x) => x.name === 'app-check')).toEqual({
       name: 'app-check',
       id: 2,
