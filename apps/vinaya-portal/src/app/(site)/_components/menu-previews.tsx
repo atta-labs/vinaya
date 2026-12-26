@@ -5,7 +5,7 @@ import { motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { Fragment, type ReactNode, useEffect, useState } from 'react'
 import { BrandIcon, type Brand } from '@/process/components/BrandIcon'
 import { improveFindings, improveProposals, improveStats, timeSplit } from '@/process/fixtures/lifecycle'
-import { cn, FadeSwap, ScoreBadge, Text } from '@vinaya/ui'
+import { cn, FadeSwap, Text } from '@vinaya/ui'
 import { ELEMENT_ICONS, NamedIcon } from './icons'
 import { BRAIN_PARTS } from './site-pages'
 
@@ -176,39 +176,6 @@ export function TelemetryScene() {
               ))}
             </span>
             <Small className='justify-self-end'>{answer.note}</Small>
-          </motion.span>
-        )
-      })}
-    </span>
-  )
-}
-
-/* ── Evals: three cases, each with how many of its tries were right ── */
-
-const EVAL_EXAMPLES = [
-  { change: 'A bug hidden in a big change', right: 2, tries: 2 },
-  { change: 'A rule that blocks too much', right: 1, tries: 2 },
-  { change: 'A lock nobody lets go of', right: 0, tries: 2 }
-] as const
-
-export function EvalsScene() {
-  const e = usePlayOnce('evals', ANSWER_STEP * EVAL_EXAMPLES.length + 400)
-  const reduced = useReducedMotion()
-  return (
-    <span aria-hidden='true' className={SCENE}>
-      <Caption note='Two tries each'>Example · one model</Caption>
-      {EVAL_EXAMPLES.map(({ change, right, tries }, i) => {
-        const on = e >= i * ANSWER_STEP
-        return (
-          <motion.span
-            key={change}
-            initial={false}
-            animate={{ opacity: on ? 1 : 0, y: on ? 0 : 4 }}
-            transition={{ duration: reduced ? 0 : 0.4, ease: 'easeOut' }}
-            className={cn(ROW, 'flex items-center justify-between gap-4')}
-          >
-            <Body>{change}</Body>
-            <ScoreBadge right={right} tries={tries} />
           </motion.span>
         )
       })}

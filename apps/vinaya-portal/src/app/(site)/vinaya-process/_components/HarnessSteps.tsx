@@ -109,7 +109,7 @@ function useTiming() {
    tile, its drawing and the line's height together. */
 
 /** A station's tile, and the line through its middle: half the tile, at each step of the scale. The largest is the
- * bento's own station (`StationTile`), so the harness's stations are one size wherever the page shows them. */
+ * size of a `StationTile` (HarnessShot.tsx), so the harness's stations are one size wherever the site shows them. */
 const TILE = 'size-12 @sm:size-14 @xl:size-16'
 const MIDDLE = 'top-6 @sm:top-7 @xl:top-8'
 const DRAWING = 'size-8 @sm:size-9 @xl:size-11'

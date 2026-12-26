@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
 import { JSDOM } from 'jsdom'
@@ -8,6 +8,7 @@ import { SIGNATURE, STATE_PANEL_STATES, STATUS_TABLE, ThemeProvider, ThemeSwitch
 import { act, type ReactElement } from 'react'
 import type { Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { VinayaIntro } from '../../(site)/_components/hero-canvas/VinayaIntro'
 import { FindingsGrid } from '../../(site)/brain/findings/_components/FindingsGrid'
 import { MissionControlGrid } from '../../(site)/brain/mission-control/_components/MissionControlGrid'
 import { Controls } from './controls/Controls'
@@ -20,6 +21,7 @@ import { DesignSystemShell } from './shell/DesignSystemShell'
 import { RAIL } from './shell/PageRail'
 import * as colourData from '../_data/colour-roles'
 import * as controlsData from '../_data/controls'
+import * as keptData from '../_data/kept'
 import * as lookData from '../_data/look'
 import * as navData from '../_data/nav'
 import * as productData from '../_data/product'
@@ -30,6 +32,7 @@ import { readSchemes } from '../_lib/theme-schemes'
 import { inWords } from '../_lib/words'
 import OldComponentsPage from '../components/page'
 import OldFoundationsPage from '../foundations/page'
+import GuidancePage, { metadata as guidanceMeta } from '../guidance/page'
 import OverviewPage from '../page'
 import ProductPage, { metadata as productMeta } from '../product/page'
 import { HarnessHero } from '../../(site)/harness/_components/HarnessHero'
@@ -37,6 +40,7 @@ import { ELEMENT_ICONS } from '../../(site)/_components/icons/registry'
 
 const { COLOUR_MEETINGS, COLOUR_ROLE_NAMES } = colourData
 const { anchorOf, CONTROLS } = controlsData
+const { KEPT } = keptData
 const { CARVED } = lookData
 const { DESIGN_SYSTEM_PAGES, LOOK } = navData
 const { PIECES_SHOWN, PRODUCT_GROUPS } = productData
@@ -63,7 +67,8 @@ const VIEWS: Record<string, ReactElement> = {
   '/design-system': <OverviewPage />,
   '/design-system/look': <Look themes={[]} />,
   '/design-system/product': <ProductPage />,
-  '/design-system/controls': <Controls themes={[]} />
+  '/design-system/controls': <Controls themes={[]} />,
+  '/design-system/guidance': <GuidancePage />
 }
 
 const PAGES = Object.entries(VIEWS).map(([href, view]) => ({ href, page: at(href, view) }))
@@ -80,9 +85,9 @@ const CSS_RAIL_REPLACES = RAIL.replaces.replace(':', '\\:')
 const outside = (elements: Iterable<Element>) => [...elements].filter((each) => !each.closest('[inert]'))
 
 describe('the design system’s pages', () => {
-  it('are the four the side navigation knows', () => {
+  it('are the five the side navigation knows', () => {
     expect(PAGES.map(({ href }) => href)).toEqual(DESIGN_SYSTEM_PAGES.map(({ href }) => href))
-    expect(DESIGN_SYSTEM_PAGES.map(({ name }) => name)).toEqual(['Overview', 'Look', 'Product', 'Controls'])
+    expect(DESIGN_SYSTEM_PAGES.map(({ name }) => name)).toEqual(['Overview', 'Look', 'Product', 'Controls', 'Guidance'])
   })
 
   it('have no page of decisions', () => {
@@ -97,7 +102,7 @@ describe('the design system’s pages', () => {
         : value !== null && typeof value === 'object'
           ? Object.values(value).flatMap(words)
           : []
-    const said = [colourData, controlsData, lookData, navData, productData, rulesData].flatMap((data) =>
+    const said = [colourData, controlsData, keptData, lookData, navData, productData, rulesData].flatMap((data) =>
       words({ ...data })
     )
     expect(said).toContain('Bento')
@@ -108,6 +113,7 @@ describe('the design system’s pages', () => {
 
   it('name themselves in the browser’s tab', () => {
     expect(productMeta.title).toBe('Product · Vinaya design system')
+    expect(guidanceMeta.title).toBe('Guidance · Vinaya design system')
   })
 
   it('answer their old addresses with the new ones', () => {
@@ -139,7 +145,11 @@ describe('the design system’s pages', () => {
         const nav = page.querySelector('nav[aria-label="Design system"]')
         const links = [...(nav?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
         for (const each of DESIGN_SYSTEM_PAGES) expect(links).toContain(each.href)
-        for (const each of [...LOOK.map(({ id }) => `look#${id}`), ...PRODUCT_GROUPS.map(({ id }) => `product#${id}`)])
+        for (const each of [
+          ...LOOK.map(({ id }) => `look#${id}`),
+          ...PRODUCT_GROUPS.map(({ id }) => `product#${id}`),
+          ...KEPT.map(({ id }) => `guidance#${id}`)
+        ])
           expect(links).toContain(`/design-system/${each}`)
         const here = [...(nav?.querySelectorAll('[aria-current="page"]') ?? [])]
         expect(here.map((a) => a.getAttribute('href'))).toEqual([href])
@@ -216,7 +226,7 @@ describe('the design system’s own chrome', () => {
       const bar = page.querySelector('header:not(main *)')
       const back = bar?.querySelector('a[href="/"]')
 
-      it('has one bar: the way back, its name, the four pages with this one marked, and nothing of the site’s', () => {
+      it('has one bar: the way back, its name, the five pages with this one marked, and nothing of the site’s', () => {
         expect(page.querySelectorAll('header:not(main *)')).toHaveLength(1)
         const pages = DESIGN_SYSTEM_PAGES.map((each) => each.href)
         expect(linksOf(bar)).toEqual(['/', '/design-system', ...pages])
@@ -429,7 +439,7 @@ describe('the compact theme, surface and scheme switch', () => {
 describe('the Overview', () => {
   const page = pageOf('/design-system')
 
-  it('opens the three other pages', () => {
+  it('opens the four other pages', () => {
     const doors = [...page.querySelectorAll('main a')].map((a) => a.getAttribute('href'))
     expect(doors).toEqual(DESIGN_SYSTEM_PAGES.slice(1).map(({ href }) => href))
   })
@@ -439,6 +449,96 @@ describe('the Overview', () => {
     expect(page.getElementById('four-rules-title')?.textContent).toBe(title)
     expect(DESIGN_SYSTEM_PAGES[0]?.sections.find(({ id }) => id === 'four-rules')?.name).toBe(title)
     expect([inWords(8), inWords(10), inWords(20), inWords(64)]).toEqual(['Eight', 'Ten', 'Twenty', 'Sixty-four'])
+  })
+})
+
+describe('the Guidance page', () => {
+  const page = pageOf('/design-system/guidance')
+  const root = join(import.meta.dir, '../../../../../..')
+  const paths = KEPT.flatMap(({ keepers }) => keepers.flatMap((each) => each.paths))
+
+  it('names only files the repository holds, each once', () => {
+    expect(paths.length).toBeGreaterThan(0)
+    expect(paths.filter((path) => !existsSync(join(root, path)))).toEqual([])
+    expect(paths.filter((path, i) => paths.indexOf(path) !== i)).toEqual([])
+  })
+
+  it('shows every group as a section of the page, and every row with its name and its paths', () => {
+    expect(page.querySelector('main h1')?.textContent).toContain('Guidance')
+    expect(page.querySelector('main h1')?.textContent).toContain('How the look is kept')
+    expect(DESIGN_SYSTEM_PAGES.at(-1)?.sections.map(({ id }) => id)).toEqual(KEPT.map(({ id }) => id))
+    for (const { id, name, keepers } of KEPT) {
+      const group = page.getElementById(id)
+      expect(group?.querySelector('h2')?.textContent).toBe(name)
+      const rows = [...(group?.querySelectorAll('[data-slot=row-panel] li') ?? [])]
+      expect(rows.map((row) => row.querySelector('h3')?.textContent)).toEqual(keepers.map((each) => each.name))
+      expect(rows.map((row) => [...row.querySelectorAll('[data-paths] > *')].map((path) => path.textContent))).toEqual(
+        keepers.map((each) => [...each.paths])
+      )
+    }
+  })
+
+  it('opens every path on GitHub, as the main branch has it, in a new tab', () => {
+    const links = [...page.querySelectorAll('main [data-paths] > a')]
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(
+      paths.map((path) => `https://github.com/atta-labs/vinaya/blob/main/${path}`)
+    )
+    for (const a of links) {
+      expect(a.getAttribute('target')).toBe('_blank')
+      expect(a.getAttribute('rel')).toContain('noreferrer')
+    }
+  })
+
+  it('says how many files the check’s baseline lists as the baseline itself has it', () => {
+    const { baseline } = JSON.parse(readFileSync(join(root, 'scripts/vinaya-checks/ui-rules.baseline.json'), 'utf8'))
+    const line = KEPT.flatMap(({ keepers }) => keepers).find(({ paths }) =>
+      paths.includes('scripts/vinaya-checks/ui-rules.baseline.json')
+    )?.does
+    expect(Object.keys(baseline)).toEqual([])
+    expect(line).toContain('It lists no file today.')
+  })
+
+  it('gives every skill its twin, and both print one text', () => {
+    const skills = paths.filter((path) => path.startsWith('.agents/skills/'))
+    expect(skills.length).toBeGreaterThan(0)
+    for (const skill of skills) {
+      const twin = skill.replace('.agents/', '.claude/')
+      expect(paths).toContain(twin)
+      expect(readFileSync(join(root, twin), 'utf8')).toContain(`!\`cat ${skill}\``)
+    }
+  })
+
+  describe('gives Claude Code and Codex one text', () => {
+    const agentFilesIn = (folder: string): string[] =>
+      readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) => {
+        const path = `${folder}/${entry.name}`
+        if (entry.isDirectory())
+          return /^(node_modules|\.next|\.turbo|dist)$/.test(entry.name) ? [] : agentFilesIn(path)
+        return entry.name === 'AGENTS.md' ? [path] : []
+      })
+    const homes = ['apps/vinaya-portal', 'apps/vinaya-studio', 'packages/ui', 'packages/cms']
+    const agentFiles = homes.flatMap(agentFilesIn)
+    const uiFiles = (folder: string) =>
+      readdirSync(join(root, folder))
+        .filter((name) => name.startsWith('ui-'))
+        .map((name) => (name.endsWith('.md') ? `${folder}/${name}` : `${folder}/${name}/SKILL.md`))
+    const guidance = [...uiFiles('.claude/rules'), ...uiFiles('.agents/skills')]
+
+    it('includes every AGENTS.md in a CLAUDE.md beside it', () => {
+      expect(agentFiles).toEqual(expect.arrayContaining(homes.map((home) => `${home}/AGENTS.md`)))
+      const alone = agentFiles.filter((path) => {
+        const beside = join(root, path.replace(/AGENTS\.md$/, 'CLAUDE.md'))
+        return !existsSync(beside) || !readFileSync(beside, 'utf8').split('\n').includes('@AGENTS.md')
+      })
+      expect(alone).toEqual([])
+    })
+
+    it('names every UI rule and every UI skill in an AGENTS.md, and lists it here', () => {
+      const said = agentFiles.map((path) => readFileSync(join(root, path), 'utf8')).join('\n')
+      expect(guidance.length).toBeGreaterThan(0)
+      expect(guidance.filter((path) => !said.includes(path))).toEqual([])
+      expect(guidance.filter((path) => !paths.includes(path))).toEqual([])
+    })
   })
 })
 
@@ -494,10 +594,35 @@ describe('the Product page', () => {
     for (const title of ['From plan to merge.', 'Mission Control']) expect(head?.textContent).toContain(title)
   })
 
-  it('shows the bento’s linked tiles, each as one link', () => {
-    const links = [...page.querySelectorAll('#bento a')]
-    expect(links).toHaveLength(5)
-    for (const link of links) expect(link.getAttribute('href')).toStartWith('/#part-')
+  it('shows the landing’s six product cards in the bento, each one link with its name, its line and its picture', () => {
+    const cardsOf = (from: ParentNode) =>
+      [...from.querySelectorAll('[data-slot=showcase-grid] > a')].map((card) => ({
+        name: card.querySelector('h3')?.textContent,
+        line: card.querySelector('p')?.textContent,
+        drawn: (card.querySelector('div[aria-hidden]')?.textContent ?? '').length > 0
+      }))
+    const cards = cardsOf(page.querySelector('#bento figure:first-of-type') ?? page.createElement('div'))
+    expect(cards.map(({ name }) => name)).toEqual([
+      'Vinaya Harness',
+      'Vinaya Factory',
+      'Vinaya Brain',
+      'Vinaya Log',
+      'Vinaya Engine',
+      'Log SDK'
+    ])
+    expect(cards.map(({ drawn }) => drawn)).toEqual(cards.map(() => true))
+    // the landing's own cards, word for word
+    expect(cards).toEqual(cardsOf(new JSDOM(renderToStaticMarkup(<VinayaIntro />)).window.document))
+    // from here each leads to the landing's section, or to the Factory's own page
+    const links = [...page.querySelectorAll('#bento a')].map((link) => link.getAttribute('href'))
+    expect(links).toEqual([
+      '/#part-harness',
+      '/factory',
+      '/#part-brain',
+      '/#part-log',
+      '/#part-engine',
+      '/#part-log-sdk'
+    ])
   })
 
   it('draws the shapes on shared lines with the pages’ own components and words', () => {

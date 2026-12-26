@@ -14,7 +14,7 @@ import { Limits, Line } from '../factory/_components/FactorySections'
 import { FactorySwitches } from '../factory/_components/FactorySwitches'
 import { FACTORY, PRODUCTS } from '../factory/_components/FactoryTilesHero'
 import FactoryPage, { metadata } from '../factory/page'
-import { SITE_LINKS, SITE_MENUS } from './site-nav'
+import { SITE_ACTIONS, SITE_LINKS, SITE_MENUS } from './site-nav'
 
 const dom = (element: ReactElement) => new JSDOM(renderToStaticMarkup(element)).window.document
 
@@ -224,7 +224,7 @@ describe('the factory in the site’s menus', () => {
   const bar = (at: string) =>
     dom(
       <PathnameContext.Provider value={at}>
-        <TopBar links={SITE_LINKS} />
+        <TopBar links={SITE_LINKS} actions={SITE_ACTIONS} />
       </PathnameContext.Provider>
     )
 
@@ -240,6 +240,59 @@ describe('the factory in the site’s menus', () => {
   it('is marked as the page being read on its own page', () => {
     expect(bar('/factory').querySelector('a[href="/factory"]')?.getAttribute('aria-current')).toBe('page')
   })
+
+  it('has the evals apart from the bar’s links, in no menu, and marks them alone on their page', () => {
+    expect(SITE_ACTIONS).toEqual([{ label: 'Evals', href: '/evals' }])
+    const rows = SITE_MENUS.flatMap(({ sections }) => sections.flatMap(({ items }) => items.map(({ href }) => href)))
+    expect(rows).not.toContain('/evals')
+    const page = bar('/evals')
+    expect(page.querySelectorAll('a[href="/evals"]')).toHaveLength(1)
+    expect([...page.querySelectorAll('[aria-current]')].map(({ textContent }) => textContent)).toEqual(['Evals'])
+    const lit = [...page.querySelectorAll('button')].filter(({ classList }) => classList.contains('text-primary'))
+    expect(lit).toHaveLength(0)
+  })
+
+  it('lists the evals first in the phone’s menu', () => {
+    // a page of its own: a dialog needs a whole browser round it, which no other test here should find
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        '--eval',
+        `
+      import { JSDOM } from 'jsdom'
+      import { act, createElement } from 'react'
+      const { window } = new JSDOM('<body></body>', { pretendToBeVisual: true, url: 'http://localhost/' })
+      window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+      // the color scheme switch draws on a canvas, which this browser has none of
+      const pen = new Proxy({}, { get: () => () => ({ data: [] }), set: () => true })
+      window.HTMLCanvasElement.prototype.getContext = () => pen
+      class NeverSeen { observe() {} unobserve() {} disconnect() {} }
+      for (const name of Object.getOwnPropertyNames(window)) if (!(name in globalThis)) globalThis[name] = window[name]
+      Object.assign(globalThis, {
+        window, document: window.document, Event: window.Event, MouseEvent: window.MouseEvent,
+        IntersectionObserver: NeverSeen, ResizeObserver: NeverSeen, IS_REACT_ACT_ENVIRONMENT: true
+      })
+      const { createRoot } = await import('react-dom/client')
+      const { TopBar } = await import(${JSON.stringify(new URL('../../../ui/topbar/index.tsx', import.meta.url).href)})
+      const { SITE_ACTIONS, SITE_LINKS } = await import(${JSON.stringify(new URL('./site-nav.tsx', import.meta.url).href)})
+      const { PathnameContext } = await import('next/dist/shared/lib/hooks-client-context.shared-runtime')
+      const host = document.body.appendChild(document.createElement('div'))
+      const bar = createElement(TopBar, { links: SITE_LINKS, actions: SITE_ACTIONS })
+      await act(async () => createRoot(host).render(createElement(PathnameContext.Provider, { value: '/' }, bar)))
+      await act(async () => host.querySelector('button[aria-label="Open menu"]').click())
+      const rows = [...document.querySelectorAll('nav[aria-label="Main menu"] a')]
+      console.log(JSON.stringify(rows.slice(0, 2).map((row) => [row.textContent, row.getAttribute('href')])))
+      process.exit(0)
+    `
+      ],
+      { cwd: import.meta.dir }
+    )
+    if (child.exitCode !== 0) throw new Error(child.stderr.toString())
+    expect(JSON.parse(child.stdout.toString())).toEqual([
+      ['Evals', '/evals'],
+      ['Overview', '/harness']
+    ])
+  }, 15_000)
 
   it('opens the line from its own footer column, and from no other', () => {
     const lines = SITE_MENUS.flatMap((menu) =>

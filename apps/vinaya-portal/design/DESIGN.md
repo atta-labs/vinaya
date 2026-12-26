@@ -112,13 +112,12 @@ Some names mislead. `hero-canvas/product-showcase/` holds pictures for page bodi
 | One step of a process | Station tile and its states: idle, working, done, back | `StationTile`, `site/_components/hero-canvas/product-showcase/HarnessShot.tsx` | Inside the lines above and below | live |
 | A line with stations where a person or Vinaya acts | Stages on a wire with switches between them, dashed loop-back, one caption; across on a wide screen, down on a narrow one | `FactoryLine`, `site/factory/_components/FactoryLine.tsx` | `/factory` | live |
 | The wire, a way back and the caption of any such line | Shared line parts | `Wire`, `WireLight`, `LoopArc`, `LoopWords`, `LineWords`, `site/_components/hero-canvas/product-showcase/line-parts.tsx` | `/harness` stages, `/factory` | live |
-| The same process in a small window | Stations in a tile, playing by itself | `HarnessWorkflowTile`, `site/_components/hero-canvas/product-showcase/HarnessWorkflowTile.tsx` | Landing, Harness tile | live |
 | A process in a few numbered steps | Step bar over a window of stations | `HarnessSteps`, `site/vinaya-process/_components/HarnessSteps.tsx` | Landing, Vinaya Harness | live |
 | Two worlds and the hand-over between them | Pinned sideways track, the line drawn by the scroll | `TwoWorlds`, `site/vinaya-process/_components/ProcessLanding.tsx` | `/harness`, its three stages | live |
 | The line that crosses between two panels | Loose strands that become one beam | `EnergyCrossing`, `site/vinaya-process/_components/EnergyCrossing.tsx` | `/harness`, its three stages | live |
 | Several workflows feeding one place | Lanes with step icons, into the Log, into the Brain | `HowItLearns`, `site/brain/_components/HowItLearns.tsx` | `/brain`, under the hero | live |
 | Where something runs | Laptop, server rack and browser running the real board | `Laptop`, `Rack`, `Browser`, `site/brain/_components/places.tsx` | `/brain`, Local Brain and Team Brain | live |
-| One window feeding another | Short wire with sparks and a mono label | `FlowLink`, `site/_components/hero-canvas/product-showcase/FlowLink.tsx` | Landing tiles | live |
+| One window feeding another | Short wire with sparks and a mono label | `FlowLink`, `site/_components/hero-canvas/product-showcase/FlowLink.tsx` | No page of the site; `/design-system/product` shows it as the piece Flow link | live |
 | A graph with branches | Vertical graph: square agent nodes, diamond code nodes, two ways back | `EngineGraph`, `site/_components/hero-canvas/product-showcase/EngineGraph.tsx` | Landing, Vinaya Engine | live |
 | An endless loop | Infinity loop with a running light | `LoopMark`, `site/_components/LoopPanel.tsx` | Harness menu, loop and Engine pages | live |
 | The full process as boxes and arrows | Process diagram, for the docs only | `site/docs/_components/FlowDiagrams.tsx` | Docs guides | live |
@@ -150,7 +149,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | A file | Its name in a bar over its code, with a copy button; several files take a tab each | `CodeWindow`, `ui/code-window.tsx` | Docs, `/factory`, landing | live |
 | A code editor | A `CodeWindow` with file tabs, line numbers and coloured keys | `EngineEditor`, `site/_components/hero-canvas/product-showcase/EngineEditor.tsx` | Landing, Vinaya Engine | live |
 | The config file beside its switch | Window with a file whose lit line follows a switch | `ConfigWindow`, `site/factory/_components/FactoryWindows.tsx` | `/factory` | live |
-| Mission Control: board, task, feed | The real board on a mock clock | `BoardPanel`, `TaskPanel`, `FeedPanel`, `MissionControlPeek`, `site/brain/mission-control/_components/MissionControlShowcase.tsx` | `/brain/mission-control`, landing | live |
+| Mission Control: board, task, feed | The real board on a mock clock | `BoardPanel`, `TaskPanel`, `FeedPanel`, `site/brain/mission-control/_components/MissionControlShowcase.tsx` | `/brain/mission-control` | live |
 | Statistics: questions, board, one answer | The real board on demo data | `StatisticsBoardPanel`, `StatisticsQuestionsPanel`, `StatisticsPeek`, `site/brain/statistics/_components/StatisticsShowcase.tsx` | `/brain/statistics`, landing, `/brain` | live |
 | A finding and its evidence | Cropped windows, run lists, bars | `site/brain/findings/_components/shots.tsx` | `/brain/findings`, `/brain` | live |
 | A proposal and its approval | Cropped windows, icon rows, versions | `site/brain/proposals/_components/shots.tsx` | `/brain/proposals`, `/brain` | live |
@@ -161,11 +160,12 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | You need | Pattern | Component and file | On the site | Status |
 | --- | --- | --- | --- | --- |
 | Several features at a glance | Bento grid: picture tiles or icon-and-words tiles | `ShowcaseGrid`, `ShowcaseTile`, `ShowcaseTilePicture`, `ui/showcase.tsx` | Landing, `/harness`, Brain part pages | live |
-| The whole product in one grid | One statement over five product tiles | `VinayaIntro`, `site/_components/hero-canvas/VinayaIntro.tsx` | Landing, first section | live |
-| A tile with a before and an after | A strip that slides under the pointer | `EngineCompileTile`, `SdkAgentTile`, `site/_components/hero-canvas/product-showcase/TileStories.tsx` | Landing tiles | live |
+| The whole product in one grid | One statement over six product cards | `VinayaIntro`, and its grid alone, `ProductCards`, `site/_components/hero-canvas/VinayaIntro.tsx` | Landing, first section; the grid alone on `/design-system/product`, as the piece Bento | live |
+| A product told in one card | Its icon and name, one short line, one still picture of a few large shapes. Three over three on the landing, each a link; every picture as tall as the others and ending on the same line | `HarnessPicture`, `FactoryPicture`, `BrainPicture`, `LogPicture`, `EnginePicture`, `SdkPicture`, `site/_components/hero-canvas/product-showcase/CardPictures.tsx`, in the `ShowcaseTile`s of `VinayaIntro` | Landing, first section | live |
+| The factory in one small picture | A document, one flat pipe with a soft light in it, the shipped code's tile. The pipe takes its measures from the `/factory` hero's | `FactoryPicture`, the same file | Landing, Factory card | live |
 | Three or four choices, each a link | Separate cards on shared lines, a mono fact and an arrow at the foot of each | `FootedCards`, `ui/shared-lines.tsx`; used by `WaysOfWork`, `site/harness/_components/HarnessSections.tsx` | `/harness` | live |
 | A few short, equal points | Numbered columns of one framed panel | `RuleStrip`, `ui/shared-lines.tsx`; used by `Rules`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
-| Points with texts of very different length | Rows of one framed panel, titles left, texts right | `RowPanel`, `ui/shared-lines.tsx`; used by `Gates`, `site/harness/_components/HarnessSections.tsx` | `/harness`, `/evals` | live |
+| Points with texts of very different length | Rows of one framed panel, titles left, texts right | `RowPanel`, `ui/shared-lines.tsx`; used by `Gates`, `site/harness/_components/HarnessSections.tsx`, and `Guidance`, `app/design-system/_components/guidance/Guidance.tsx` | `/harness`, `/evals`, `/design-system/guidance` | live |
 | The same things compared across columns | Table in named groups: names stay in view, totals on shared lines, a legend, a row opens to its detail | `ComparisonTable`, `ui/comparison-table.tsx`; scores are `ScoreBadge`; used by `EvalResults`, `site/evals/_components/EvalResults.tsx` | `/evals` | live |
 | One of two or three views | One segmented control | `ToggleGroup`, `ui/toggle-group.tsx`; used by `EvalResults` | `/evals` | live |
 | What is there beside what is coming | Two lists, row beside row, one note under both | `PairedLists`, `ui/shared-lines.tsx`; used by `Today`, `site/factory/_components/FactorySections.tsx` | `/factory` | live |
@@ -198,7 +198,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 
 A tile with detail is a hero's subject. Tiles with an icon and a name are products and parts. Pipes and flame are the factory that joins them.
 
-The box-and-arrow process diagram in the docs guides has its own reference, [`process-components.md`](process-components.md). Colours, type and components, live and with their contrast, are on the design system page (`/design-system`).
+The box-and-arrow process diagram in the docs guides has its own reference, [`process-components.md`](process-components.md). Colours, type and components, live and with their contrast, are on the design system page (`/design-system`). Every file that keeps this look, a rule, a skill, a check or a test, is listed under Guidance there (`/design-system/guidance`).
 
 ## House rules
 
@@ -207,7 +207,8 @@ The box-and-arrow process diagram in the docs guides has its own reference, [`pr
 - **Headings by role.** A page head is `display`, a section is `headline`, a panel or tile is smaller. A picture of the app adds no heading to the page's outline.
 - **Icons.** The registry for products, agents and subjects, `lucide-react` for the rest, `BrandIcon` for other companies' marks. Icons are outlined and thin.
 - **Shadows.** Leave them to the library's panels. Do not add one to a card, a tile or a window.
-- **Motion.** Cards never move. Under a pointer a tile changes its light; only the picture inside a landing tile may slide or rise. Content replaced in place uses `FadeSwap`. Section titles do not animate in, except the landing's last one. Every animation has a still state for reduced motion.
+- **Motion.** Cards never move. Under a pointer a tile changes its light; only the picture inside a product card may move, as the next rule says. Content replaced in place uses `FadeSwap`. Section titles do not animate in, except the landing's last one. Every animation has a still state for reduced motion.
+- **Motion in the six product cards.** At rest their pictures are still. While a card is pointed at or focused from the keyboard, its picture plays one quiet motion that ends on what the product gives, and holds or goes on slowly until the card is left: the pull request merged, the code shipped, the failing task passing, the Log written. All on the heroes’ one curve; none under reduced motion or on touch.
 - **Names.** The product is the Vinaya Harness, with a capital H, wherever a reader sees it. A browser tab reads `<Page> · Vinaya <Part>`, as in `Findings · Vinaya Brain`.
 - **Top bar.** It is `h-14`. Code that needs its height uses `3.5rem` or measures it, never 56px.
 - **Words.** Plain and short, for a first-time reader.

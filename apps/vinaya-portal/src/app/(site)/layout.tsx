@@ -10,7 +10,7 @@ import { SiteMap } from './_components/SiteMap'
 import { HeroLockup } from './_components/HeroLockup'
 import { HeroLockupProvider } from './_components/hero-lockup-context'
 import { SiteContentPad } from './_components/SiteContentPad'
-import { SITE_LINKS } from './_components/site-nav'
+import { SITE_ACTIONS, SITE_LINKS } from './_components/site-nav'
 import { BRAIN_HREF } from './_components/site-pages'
 import { TopBarChromeHost } from './_components/TopBarChromeHost'
 
@@ -48,7 +48,12 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
   )
   // The docs bar is the landing page's own bar, logo included and links placed the same way.
   const docsTopStrip = (
-    <TopBar logo={docsWordmark} chromeClassName={`${TOPBAR_CHROME_CLASS} @container/bar`} links={SITE_LINKS} />
+    <TopBar
+      logo={docsWordmark}
+      chromeClassName={`${TOPBAR_CHROME_CLASS} @container/bar`}
+      links={SITE_LINKS}
+      actions={SITE_ACTIONS}
+    />
   )
 
   const renderFooter = (map?: ReactNode) => (
@@ -86,6 +91,7 @@ export default async function SiteLayout({ children }: { children: ReactNode }) 
           }
           chromeClassName={TOPBAR_CHROME_CLASS}
           links={SITE_LINKS}
+          actions={SITE_ACTIONS}
         />
       </TopBarChromeHost>
       <SiteContentPad>

@@ -65,7 +65,7 @@ export const WHY: readonly { title: string; line: string }[] = [
 ]
 
 /** A station's tile and ink in each state: dim, full ink and pulsing, green, red and dashed. */
-const TILE: Record<At, string> = {
+export const TILE: Record<At, string> = {
   idle: 'border-border text-muted-foreground/45',
   working: 'border-foreground/45 text-foreground',
   done: 'border-success/45 text-success',
@@ -73,7 +73,7 @@ const TILE: Record<At, string> = {
 }
 
 /** The drawing's accent lines and dots take the state's one ink, as a seat's glyph does on the board. */
-const ONE_INK = '[&_.stroke-ring]:stroke-current [&_.fill-ring]:fill-current'
+export const ONE_INK = '[&_.stroke-ring]:stroke-current [&_.fill-ring]:fill-current'
 
 /** A station's square tile, its drawing inside in the state's ink. */
 export function StationTile({
