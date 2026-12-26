@@ -1,10 +1,10 @@
 'use client'
 
-import { Frame, Text } from '@vinaya/ui'
+import { Frame, Text, Wire } from '@vinaya/ui'
 import { useInView, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
-import { type At, StationTile, STATIONS } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
-import { LoopArc, Wire } from '@/app/(site)/_components/hero-canvas/product-showcase/line-parts'
+import { type At, AgentStation, STATIONS } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
+import { LoopArc } from '@/app/(site)/_components/hero-canvas/product-showcase/line-parts'
 import { Replay } from '../../sheet'
 import { STATION_WORDS } from './StationStates'
 
@@ -49,7 +49,7 @@ function Line() {
               const at = frame?.at[i] ?? 'idle'
               return (
                 <li key={station.key} className='flex flex-col items-center gap-3 text-center'>
-                  <StationTile station={station} at={at} size='lg' />
+                  <AgentStation station={station} at={at} size='lg' />
                   <span className='flex flex-col gap-0.5'>
                     <Text as='span' size='sm' weight='medium' tone='foreground' leading='snug'>
                       {station.name}

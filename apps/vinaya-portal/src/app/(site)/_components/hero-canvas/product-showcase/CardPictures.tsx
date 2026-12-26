@@ -1,6 +1,6 @@
 'use client'
 
-import { cn, Text } from '@vinaya/ui'
+import { cn, Text, STATION_ONE_INK as ONE_INK, STATION_TONES as TILE, WireLight } from '@vinaya/ui'
 import { Check, GitMerge, Pause, Play, Wrench } from 'lucide-react'
 import { animate, type MotionValue, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
@@ -8,8 +8,7 @@ import { NamedIcon } from '../../icons'
 import { PIPE } from '../../hero-factory/deploy'
 import { TUBE } from '../../hero-factory/deploy-pipe'
 import { move } from '../../hero-spec/motion'
-import { type At, ONE_INK, TILE } from './HarnessShot'
-import { WireLight } from './line-parts'
+import type { At } from './HarnessShot'
 
 /* The landing cards' pictures, one to a product: a few large shapes and at most three words, still until the
    card is pointed at or focused from the keyboard, and then one quiet motion. They are

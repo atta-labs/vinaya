@@ -1,10 +1,10 @@
 'use client'
 
-import { clamp01, cn, Frame as Band, Text, type TypeTone } from '@vinaya/ui'
+import { clamp01, cn, Frame as Band, Text, type TypeTone, stationCentre as centre, Wire, WireLight } from '@vinaya/ui'
 import { memo, type Ref, useLayoutEffect, useRef } from 'react'
 import { iconForName } from '../../icons/registry'
-import { type At, STATIONS, type Station, StationTile, WHY } from './HarnessShot'
-import { centre, LineWords, LoopArc, Wire, WireLight } from './line-parts'
+import { type At, STATIONS, type Station, AgentStation, WHY } from './HarnessShot'
+import { LineWords, LoopArc } from './line-parts'
 
 /* The Harness stages diagram shows one station per scroll step. The dashed review paths are reference
    marks, and the active station's detail is always visible. */
@@ -140,7 +140,7 @@ const ShippingDiagram = memo(function ShippingDiagram({
                 >
                   {/* the tile a step smaller, scaled about its slot's middle, which is the wire, so a tall tile keeps its foot */}
                   <span className='flex scale-80 max-sm:scale-[0.6]'>
-                    <StationTile station={agent} at={at} size='lg' dim={!inStage} />
+                    <AgentStation station={agent} at={at} size='lg' dim={!inStage} />
                   </span>
                   <span
                     className={cn(

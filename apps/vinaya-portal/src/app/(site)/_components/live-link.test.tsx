@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { BrainHeader, BrainShell } from '@vinaya/ui'
 import { TopBar } from '@/ui/topbar'
 import type { LiveState } from '@/lib/live/status'
-import { LiveMark } from './LiveMark'
+import { LiveMark } from '@vinaya/ui'
 import { ASK_EVERY_MS, createLiveSignal } from './live-signal'
 import { SITE_ACTIONS, SITE_LINKS } from './site-nav'
 

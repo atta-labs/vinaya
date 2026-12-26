@@ -109,9 +109,9 @@ Some names mislead. `hero-canvas/product-showcase/` holds pictures for page bodi
 | You need | Pattern | Component and file | On the site | Status |
 | --- | --- | --- | --- | --- |
 | A whole process with its ways back | Stations on a wire, dashed loop-backs, one caption, driven by the scroll | `ShippingDetail`, `site/_components/hero-canvas/product-showcase/ShippingDetail.tsx` | `/harness`, its three stages | live |
-| One step of a process | Station tile and its states: idle, working, done, back | `StationTile`, `site/_components/hero-canvas/product-showcase/HarnessShot.tsx` | Inside the lines above and below | live |
+| One step of a process | Station tile and its states: idle, working, done, back, waiting, quiet, finished | `StationTile`, `ui/station-tile.tsx`; the site's agents in it are `AgentStation`, `site/_components/hero-canvas/product-showcase/HarnessShot.tsx` | Inside the lines above and below, and Mission Control's rounds | live |
 | A line with stations where a person or Vinaya acts | Stages on a wire with switches between them, dashed loop-back, one caption; across on a wide screen, down on a narrow one | `FactoryLine`, `site/factory/_components/FactoryLine.tsx` | `/factory` | live |
-| The wire, a way back and the caption of any such line | Shared line parts | `Wire`, `WireLight`, `LoopArc`, `LoopWords`, `LineWords`, `site/_components/hero-canvas/product-showcase/line-parts.tsx` | `/harness` stages, `/factory` | live |
+| The wire, a way back and the caption of any such line | Shared line parts | `Wire`, `WireLight`, `ui/station-wire.tsx`; `LoopArc`, `LoopWords`, `LineWords`, `site/_components/hero-canvas/product-showcase/line-parts.tsx` | `/harness` stages, `/factory`, Mission Control | live |
 | A process in a few numbered steps | Step bar over a window of stations | `HarnessSteps`, `site/vinaya-process/_components/HarnessSteps.tsx` | Landing, Vinaya Harness | live |
 | Two worlds and the hand-over between them | Pinned sideways track, the line drawn by the scroll | `TwoWorlds`, `site/vinaya-process/_components/ProcessLanding.tsx` | `/harness`, its three stages | live |
 | The line that crosses between two panels | Loose strands that become one beam | `EnergyCrossing`, `site/vinaya-process/_components/EnergyCrossing.tsx` | `/harness`, its three stages | live |
@@ -179,7 +179,7 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | One command under a title that names it | `TerminalCommand` alone | `TerminalCommand`, `ui/terminal-command.tsx` | `/harness`, the docs' command reference | live |
 | A copy control | Copy sign, or words beside it, that says whether it worked | `CopyButton`, `ui/copy-button.tsx` | Docs, inside every `CodeWindow` that offers a copy | live |
 | A choice between two sides | Two short words, the picked one filled | `Switch`, `ui/switch.tsx` | `/factory` | live |
-| Whether Vinaya's own Log is sending | A small hexagon beside the word: green, breathing slowly, while it is; an outline otherwise | `LiveLabel`, `site/_components/LiveMark.tsx` | The top bar's "Live" link | live |
+| Whether Vinaya's own Log is sending | A small hexagon beside the word: green, breathing slowly, while it is; an outline otherwise | `LiveMark`, `ui/live-mark.tsx`; the site's link is `LiveLabel`, `site/_components/LiveMark.tsx` | The top bar's "Live" link and Vinaya Brain's bar | live |
 | A quiet link to another page | Words and an arrow | `ArrowLink`, `site/_components/ArrowLink.tsx` | Landing, `/harness`, `/brain`, `/factory` | live |
 | A milestone report, a list of proposals | Report and list | `MilestoneReport`, `ImproverProposals`, `site/_components/landing/FeatureSections.tsx` | The presentation behind the landing's older openings | by address |
 

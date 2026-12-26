@@ -49,8 +49,8 @@ export type ActivityGlyphProps = Omit<React.HTMLAttributes<HTMLSpanElement>, 'ch
   seat: string
   /** Whether the working glyph may pulse. A page's pause switch passes `false`; a reduced-motion preference stops it either way. */
   animated?: boolean
-  /** `md` in a row of its own, `sm` beside small print */
-  size?: 'sm' | 'md'
+  /** `md` in a row of its own, `sm` beside small print, `lg` inside a station tile */
+  size?: 'sm' | 'md' | 'lg'
 }
 
 /**
@@ -79,7 +79,7 @@ export function ActivityGlyph({
       aria-label={description}
       className={cn(
         'inline-flex shrink-0 items-center justify-center',
-        size === 'sm' ? 'size-4' : 'size-7',
+        size === 'sm' ? 'size-4' : size === 'lg' ? 'size-9' : 'size-7',
         // not started: the same grey as no word back, dimmed
         state === 'not_started' ? 'text-muted-foreground/50' : statusOf('seat', state).ink,
         ONE_INK,
@@ -95,7 +95,7 @@ export function ActivityGlyph({
       title={description}
     >
       {Icon ? (
-        <Icon size={size === 'sm' ? 'sidebar' : 'row'} still />
+        <Icon size={size === 'sm' ? 'sidebar' : size === 'lg' ? 'fill' : 'row'} still />
       ) : (
         <span className='flex flex-col items-center'>
           <svg viewBox='0 0 24 24' aria-hidden className='size-4'>
