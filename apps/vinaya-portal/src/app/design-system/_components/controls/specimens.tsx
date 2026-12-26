@@ -54,6 +54,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  Stat,
   Text,
   ThemeSwitchRow,
   Toggle,
@@ -212,14 +213,9 @@ function Toggles() {
           ))}
         </div>
       </Row>
-      <Row name='stat'>
-        <Toggle variant='stat' className='gap-2.5 px-4 py-2'>
-          <Text as='span' size='xl' leading='none'>
-            10
-          </Text>
-          <Text as='span' size='xs' tone='muted' tracking='widest' caps>
-            Running
-          </Text>
+      <Row name='tile'>
+        <Toggle variant='tile' className='h-15 px-4'>
+          <Stat layout='row' size='md' emphasis value={10} label='running' />
         </Toggle>
       </Row>
       <Row name='default'>

@@ -2,10 +2,9 @@ import { describe, expect, it, jest } from 'bun:test'
 import { JSDOM } from 'jsdom'
 import { PathnameContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BrainHeader, BrainShell } from '@vinaya/ui'
+import { BrainAbout, BrainShell, LiveMark } from '@vinaya/ui'
 import { TopBar } from '@/ui/topbar'
 import type { LiveState } from '@/lib/live/status'
-import { LiveMark } from '@vinaya/ui'
 import { ASK_EVERY_MS, createLiveSignal } from './live-signal'
 import { SITE_ACTIONS, SITE_LINKS } from './site-nav'
 
@@ -99,22 +98,20 @@ describe('the live Brain’s frame', () => {
     expect(renderToStaticMarkup(<BrainShell footer={false}>x</BrainShell>)).not.toContain('<footer')
   })
 
-  it('leads out only where it is given a way back', () => {
-    const header = (back?: { href: string; label: string }) =>
-      renderToStaticMarkup(
-        <BrainHeader
-          back={back}
-          homeHref='/live'
-          screens={[]}
-          repositories={[]}
-          chosen={null}
-          onChoose={() => {}}
-          workflow='vinaya-strict'
-          onChooseWorkflow={() => {}}
-          pulse={{ tone: 'live', text: 'live' }}
-        />
-      )
-    expect(header()).not.toContain('Back to')
-    expect(header({ href: '/', label: 'Vinaya' })).toMatch(/<a[^>]*aria-label="Back to Vinaya"[^>]*href="\/"/)
+  it('leads back to the site from About, never from the bar', () => {
+    const about = renderToStaticMarkup(
+      <BrainAbout
+        website='/'
+        repositories={[]}
+        chosen={null}
+        onChoose={() => {}}
+        workflows={['vinaya-strict']}
+        workflow='vinaya-strict'
+        onChooseWorkflow={() => {}}
+        lastUpdate='unknown'
+      />
+    )
+    expect(about).toMatch(/<a[^>]*href="\/"[^>]*>(?:(?!<\/a>).)*Vinaya website/)
+    expect(about).not.toContain('role="switch"')
   })
 })

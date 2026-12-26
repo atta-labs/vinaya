@@ -2,7 +2,7 @@ import { DEFAULT_STATISTICS_FILTERS, type StatisticsProcess } from '@vinaya/stat
 
 /**
  * Studio never mixes repositories or workflows: every screen shows one repository and one workflow. These are the
- * rules that pick them, shared by the header's scope menu, Mission Control's list and the Statistics endpoint, so they
+ * rules that pick them, shared by the header's About menu, Mission Control's list and the Statistics endpoint, so they
  * always agree on what a page shows.
  */
 

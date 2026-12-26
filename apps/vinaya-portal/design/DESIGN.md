@@ -150,6 +150,8 @@ All of these are drawn with one kit, `site/_components/loop-page/loop-kit.tsx`: 
 | A code editor | A `CodeWindow` with file tabs, line numbers and coloured keys | `EngineEditor`, `site/_components/hero-canvas/product-showcase/EngineEditor.tsx` | Landing, Vinaya Engine | live |
 | The config file beside its switch | Window with a file whose lit line follows a switch | `ConfigWindow`, `site/factory/_components/FactoryWindows.tsx` | `/factory` | live |
 | Mission Control: board, task, feed | The real board on a mock clock | `BoardPanel`, `TaskPanel`, `FeedPanel`, `site/brain/mission-control/_components/MissionControlShowcase.tsx` | `/brain/mission-control` | live |
+| Vinaya Brain’s top bar and its About | Mark, screens (“Soon” for one not there), live hexagon, About, scheme switch | `BrainHeader`, `BrainAbout`, `brain/brain-about.tsx` and `brain/brain-header.tsx` | `/live` and Studio | live |
+| One task on the board | State, title and run facts; rounds as stations on one wire; rounds left; pull request; what happens now | `LineRow`, `mission-control/line-row.tsx` | Mission Control’s Line view | live |
 | Statistics: questions, board, one answer | The real board on demo data | `StatisticsBoardPanel`, `StatisticsQuestionsPanel`, `StatisticsPeek`, `site/brain/statistics/_components/StatisticsShowcase.tsx` | `/brain/statistics`, landing, `/brain` | live |
 | A finding and its evidence | Cropped windows, run lists, bars | `site/brain/findings/_components/shots.tsx` | `/brain/findings`, `/brain` | live |
 | A proposal and its approval | Cropped windows, icon rows, versions | `site/brain/proposals/_components/shots.tsx` | `/brain/proposals`, `/brain` | live |

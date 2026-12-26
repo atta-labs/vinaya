@@ -2,52 +2,43 @@
 
 import { atNewest, type LogLineItem, LogLines } from './log-lines'
 import {
-  ActivityGlyph,
-  type ActivityGlyphMark,
   Button,
+  Frame,
+  FrameSurface,
+  Heading,
   Sheet,
   SheetContent,
   SheetTitle,
   Stat,
-  STATUS_INK,
   STATUS_TABLE,
   StatePanel,
   type StatePanelState,
-  StatusMark,
-  statusOf,
+  TaskStateIcon,
   Text,
   Toggle,
   toneClasses
 } from '../components'
-import { type AgeDetail, ageText, clockText, timeZoneOf, updateTimeText, waitText } from '../lib/format'
+import { type AgeDetail, clockText, timeZoneOf, updateTimeText } from '../lib/format'
 import { KeepPlace } from '../lib/keep-place'
+import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
-import { ChevronLeft, ChevronRight, SquareTerminal, X } from 'lucide-react'
-import {
-  createContext,
-  memo,
-  type ReactNode,
-  type UIEvent,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import { SquareTerminal, X } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MissionControlLinks, MissionControlState, RepositoryState } from '@vinaya/mission-control'
 import {
-  type RoundView,
   STORY_PER_TASK_MAX,
   type StoryEntryView,
   TASK_STATE_NAMES,
   type TaskStateName,
   type TaskView
 } from '@vinaya/mission-control'
+import { ClockContext } from './line-rounds'
+import { LineRow } from './line-row'
 import { useMotion } from './motion'
 import { type FeedMarkName, feedMarkOf, StoryMark, TaskDrawer } from './task-drawer'
 import { type Reconnect, useReconnect } from './use-reconnect'
+
+export { lastSignText, seatMark, taskSentence } from './task-words'
 
 /**
  * Mission Control's minimal live task list. It shows what the server projected and never works a task's state out
@@ -68,33 +59,6 @@ export type BoardStatus = { kind: BoardStatusKind; label: string; detail: string
 
 /** A merged or closed task stays this long after the loop's record of the end, then leaves the board. */
 const CHANGE_STAYS_MS = 60 * 60_000
-
-/** The seat's agent icon by its recorded name. A seat with no icon of its own is the plain mark, never an invented icon. */
-export function seatMark(seat: string): ActivityGlyphMark {
-  switch (seat.toLowerCase()) {
-    case 'developer':
-      return 'developer'
-    case 'code-reviewer':
-    case 'code-review':
-      return 'reviewer'
-    case 'security':
-    case 'security-reviewer':
-      return 'security-reviewer'
-    default:
-      return 'dot'
-  }
-}
-
-const TASK_WORD = 'Task'
-
-/** A planned task's title: its group and number, and maybe a change type, before the sentence a person reads. */
-const TITLE_PREFIX = /^\[[^\]]+\]\s+\d+\s+[—–-]\s+(?=\S)/
-const CHANGE_TYPE = /^[A-Za-z]+(?:\([^)]*\))?!?:\s+(?=\S)/
-
-/** The recorded title without the code name in front of it, so the sentence comes first; else the word "Task". */
-export function taskSentence(title: string | null): string {
-  return title === null ? TASK_WORD : title.replace(TITLE_PREFIX, '').replace(CHANGE_TYPE, '')
-}
 
 /** Whether a merged or closed row has outlived its hour, against the page's clock. Only the change's own time counts. */
 function hasLeft(task: TaskView, now: number): boolean {
@@ -205,31 +169,6 @@ export function boardStatus(state: MissionControlState): BoardStatus {
   return describe(worst, repos)
 }
 
-/** `<word> <age>` for a state that counts from a known time; an unknown time reads `<word> unknown`, never zero. */
-function sinceText(now: number, word: string, since: number | null | undefined, detail?: AgeDetail): string {
-  return `${word} ${waitText(now, since ?? null, detail)}`
-}
-
-/** What the last-sign cell says, by the task's state, from the times the task view carries. */
-export function lastSignText(now: number, task: TaskView, detail?: AgeDetail): string {
-  switch (task.state) {
-    case 'needs_you':
-      return sinceText(now, 'waiting', task.attentionSince, detail)
-    case 'presumed_dead':
-      return sinceText(now, 'silent', task.lastSign, detail)
-    case 'ready_to_merge':
-      return sinceText(now, 'ready', task.readyAt, detail)
-    case 'merged':
-      return sinceText(now, 'merged', task.prStateSince, detail)
-    case 'closed':
-      return sinceText(now, 'closed', task.prStateSince, detail)
-    case 'running':
-    case 'stopped_itself':
-    case 'needs_a_look':
-      return ageText(now, task.lastSign, detail)
-  }
-}
-
 type Row = { repository: RepositoryState; task: TaskView }
 
 /** The state with only the chosen repository's tasks; `null` keeps every repository. The page's one filter. */
@@ -258,59 +197,6 @@ function filterByTaskState(state: MissionControlState, chosen: TaskStateName | n
       ])
     )
   }
-}
-
-function RecordedTask({
-  task,
-  repository,
-  selected,
-  onOpen
-}: {
-  task: TaskView
-  /** The repository's name. */
-  repository: string
-  selected: boolean
-  onOpen: (button: HTMLButtonElement) => void
-}) {
-  const title = taskSentence(task.title)
-  const { group, milestone } = task
-  const sources = task.sources ?? []
-  const label = `${repository} · #${task.task} · ${task.model ?? 'model unknown'} · ${task.machine ?? 'machine unknown'}`
-  const startDetails = [group, milestone].filter((part): part is string => Boolean(part))
-
-  return (
-    <>
-      <Button
-        variant='link'
-        size='block'
-        title={task.title ?? title}
-        data-cell='title'
-        aria-haspopup='dialog'
-        aria-expanded={selected}
-        className='min-w-0'
-        onClick={(event) => onOpen(event.currentTarget)}
-      >
-        <Text as='span' size='lg' weight='medium' tone='foreground' className='truncate'>
-          {title}
-        </Text>
-      </Button>
-      <span className='truncate font-mono text-xs text-muted-foreground' title={label} data-cell='label'>
-        <span className='text-foreground'>{repository}</span> · #{task.task} · {task.model ?? 'model unknown'} ·{' '}
-        {task.machine ?? 'machine unknown'}
-      </span>
-      {startDetails.length > 0 || sources.length > 0 ? (
-        <span className='truncate font-mono text-xs text-muted-foreground' data-cell='start'>
-          {startDetails.join(' · ')}
-          {startDetails.length > 0 && sources.length > 0 ? ' · ' : ''}
-          {sources.length > 0 ? (
-            <span className='underline decoration-dotted' title={sources.join('\n')} data-cell='sources'>
-              Sources ({sources.length})
-            </span>
-          ) : null}
-        </span>
-      ) : null}
-    </>
-  )
 }
 
 /** The server's order: by state rank, then by task number; repositories keep their launch order within that. */
@@ -478,105 +364,8 @@ export function pulseOf(state: MissionControlState, status: BoardStatus): Pulse 
   }
 }
 
-export const DOT_CLASSES: Record<Pulse['tone'], string> = {
-  live: 'bg-success',
-  working: 'bg-warning',
-  down: 'bg-destructive',
-  idle: 'bg-muted-foreground'
-}
-
-function roundNumbers(last: number): number[] {
-  return Array.from({ length: last }, (_, i) => i + 1)
-}
-
-/** Amber when the server says the task has been quiet too long, red when it presumes the loop dead; never counted here. */
-function lastSignTone(task: TaskView): 'amber' | 'red' | 'none' {
-  if (task.state === 'presumed_dead') return 'red'
-  return task.amber ? 'amber' : 'none'
-}
-
 /** Amber text: the theme's warning, pulled toward the ink so it reads on any surface. */
 const WARNING_TEXT = toneClasses.warning
-
-function lastSignClass(task: TaskView): string {
-  const tone = lastSignTone(task)
-  return tone === 'red' ? 'text-destructive' : tone === 'amber' ? WARNING_TEXT : 'text-muted-foreground'
-}
-
-/** The now line's colour, by the server's state and amber flag. */
-function nowClass(task: TaskView): string {
-  // A running line is quiet until the server flags it; every other state's line takes the state's colour.
-  if (task.state === 'running' || task.state === 'closed')
-    return task.amber ? WARNING_TEXT : STATUS_INK['muted-foreground']
-  return statusOf('task', task.state).ink
-}
-
-/** A row's wash and fade: a person-needed row is tinted, a finished one fades back. */
-const ROW_CLASSES: Partial<Record<TaskStateName, string>> = {
-  needs_you: 'bg-warning/6',
-  presumed_dead: 'bg-destructive/5 opacity-78',
-  merged: 'opacity-55',
-  closed: 'opacity-55'
-}
-
-/** One round's seats: the Developer, a short rule, then the reviewers stacked one above the other. A round the task never reached is a dot. */
-/** A round cell after the first carries a short dashed rule in the gap on its left: a table's column line, broken at every row. */
-const ROUND_DIVIDER =
-  'relative before:absolute before:inset-y-0 before:-left-2 before:border-l before:border-dashed before:border-input'
-
-function RoundColumn({ round, n, animated }: { round: RoundView | undefined; n: number; animated: boolean }) {
-  const divider = n > 1 && ROUND_DIVIDER
-  const [developer, ...reviewers] = round?.seats ?? []
-  return (
-    <div
-      role='cell'
-      className={cn('flex w-24 shrink-0 flex-col items-center gap-1.5', divider)}
-      data-round-cell={developer ? round?.n : ''}
-    >
-      {/* A stacked row has no table head, so each round names itself. */}
-      <Text
-        as='span'
-        size='xs'
-        family='mono'
-        tone='muted'
-        tracking='widest'
-        aria-hidden
-        className='@min-[900px]/board:hidden'
-        data-round-label={n}
-      >
-        R{n}
-      </Text>
-      {developer ? (
-        <div className='flex min-h-8 flex-1 items-center justify-center gap-1'>
-          <ActivityGlyph
-            mark={seatMark(developer.seat)}
-            state={developer.state}
-            seat={developer.seat}
-            animated={animated}
-          />
-          {reviewers.length > 0 ? (
-            <>
-              <span aria-hidden className='h-px w-2 bg-input' />
-              <span className='flex flex-col items-center gap-0.5' data-round-reviewers=''>
-                {reviewers.map((s) => (
-                  <ActivityGlyph
-                    key={s.seat}
-                    mark={seatMark(s.seat)}
-                    state={s.state}
-                    seat={s.seat}
-                    animated={animated}
-                  />
-                ))}
-              </span>
-            </>
-          ) : null}
-        </div>
-      ) : (
-        <div className='flex min-h-8 flex-1 items-center justify-center font-mono text-sm text-input'>·</div>
-      )}
-    </div>
-  )
-}
 
 /** The feed's marks. A line shows exactly one; a person-needed line shows the raised hand whatever its kind. */
 type FeedView = 'following' | 'attention'
@@ -814,220 +603,6 @@ export type LiveListProps = {
   ages?: AgeDetail
 }
 
-/** Each round column is a fixed 96px, 16px apart; the sideways arrows step one column at a time. */
-const ROUND_STEP = 96 + 16
-
-/**
- * The table's columns: a margin, state, task, the rounds area, PR, now, last sign, a margin. The task is as wide as
- * its longest title, up to a cap, so the rounds sit right after it. The now-line keeps a narrow measure and wraps to two
- * rows. The rounds area takes the room left over, and the room past the last round stays empty up to the PR column;
- * rounds past what fits are a sideways scroll away. On a board 1180px wide or more the rounds area is at least three
- * rounds wide; from 900px a compact table caps the title lower, narrows the now-line and keeps two rounds at least.
- * Narrower than that, each row stacks. Tailwind reads these classes whole, so the widths are written out:
- * 320 = 3 × 112 − 16, 208 = 2 × 112 − 16.
- */
-const TABLE_COLUMNS =
-  '@min-[900px]/board:grid-cols-[8px_28px_fit-content(340px)_minmax(208px,1fr)_56px_200px_96px_8px] @min-[1180px]/board:grid-cols-[8px_28px_fit-content(420px)_minmax(320px,1fr)_56px_240px_96px_8px]'
-
-/** One row's rounds: an area that scrolls sideways when the rounds outgrow it, kept in step with every other row's. */
-const ROUND_STRIP =
-  'flex gap-4 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
-
-/**
- * Keeps every row's rounds window at one sideways position, so the rounds scroll as one table: a scroll in any row
- * moves them all, a row that appears takes the current position, and the header knows whether earlier or later rounds
- * are out of view.
- */
-function useRoundScroll() {
-  const table = useRef<HTMLDivElement>(null)
-  const offset = useRef(0)
-  // The window being scrolled leads; the others follow it. Re-setting the leader would cut a smooth scroll short.
-  const leader = useRef<HTMLElement | null>(null)
-  const [edges, setEdges] = useState({ earlier: false, later: false })
-  const strips = useCallback(
-    () => Array.from(table.current?.querySelectorAll<HTMLElement>('[data-round-strip]') ?? []),
-    []
-  )
-  // Only the table keeps its rows' rounds in step; stacked rows scroll each on its own.
-  const isTable = useCallback(() => {
-    const el = table.current
-    return el?.ownerDocument.defaultView?.getComputedStyle(el).display === 'grid'
-  }, [])
-  const measure = useCallback((strip: HTMLElement) => {
-    const earlier = strip.scrollLeft > 1
-    const later = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1
-    setEdges((prev) => (prev.earlier === earlier && prev.later === later ? prev : { earlier, later }))
-  }, [])
-  const onScroll = useCallback(
-    (event: UIEvent<HTMLElement>) => {
-      if (!isTable()) return
-      const left = event.currentTarget.scrollLeft
-      if (leader.current === null || !leader.current.isConnected) leader.current = event.currentTarget
-      // A follower's own scroll event is the echo of the leader's position: nothing to pass on.
-      if (event.currentTarget !== leader.current) return
-      offset.current = left
-      for (const strip of strips())
-        if (strip !== event.currentTarget && strip.scrollLeft !== left) strip.scrollLeft = left
-      measure(event.currentTarget)
-    },
-    [strips, measure, isTable]
-  )
-  const step = useCallback(
-    (direction: 1 | -1) => {
-      const first = strips()[0]
-      if (!first) return
-      leader.current = first
-      first.scrollBy({ left: direction * ROUND_STEP, behavior: 'smooth' })
-    },
-    [strips]
-  )
-  /** A wheel, touch or pointer on a window makes it the leader before it scrolls. */
-  const lead = useCallback((event: { currentTarget: HTMLElement }) => {
-    leader.current = event.currentTarget
-  }, [])
-  const align = useCallback(() => {
-    if (!isTable()) return
-    const all = strips()
-    for (const strip of all)
-      if (strip !== leader.current && strip.scrollLeft !== offset.current) strip.scrollLeft = offset.current
-    if (all[0]) measure(all[0])
-  }, [isTable, strips, measure])
-  useLayoutEffect(align)
-  // Widening a stacked board into the table brings every row back to one position.
-  useEffect(() => {
-    const el = table.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(align)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [align])
-  return { table, edges, onScroll, step, lead }
-}
-
-/**
- * A row. On a wide screen it is a line of the table, on the table's own columns. On a narrow one it stacks: state,
- * task and last sign on top; the rounds under the task, each named, scrolling sideways on their own, with the pull
- * request fixed at their right; then the now-line.
- */
-const ROW_CLASS =
-  'grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2.5 border-b border-border px-4 py-3.5 @min-[900px]/board:col-span-full @min-[900px]/board:grid-cols-subgrid @min-[900px]/board:gap-x-4 @min-[900px]/board:gap-y-0 @min-[900px]/board:px-0 @min-[900px]/board:[&>:first-child]:col-start-2'
-
-/** Where each cell sits in a stacked row; a wide screen puts every cell back in table order. */
-const STACKED = {
-  state: 'col-start-1 row-start-1 @min-[900px]/board:col-start-auto @min-[900px]/board:row-start-auto',
-  task: 'col-start-2 row-start-1 @min-[900px]/board:col-start-auto @min-[900px]/board:row-start-auto',
-  lastSign:
-    'col-start-3 row-start-1 self-start @min-[900px]/board:col-start-auto @min-[900px]/board:row-start-auto @min-[900px]/board:self-auto',
-  rounds: 'col-start-2 row-start-2 @min-[900px]/board:col-start-auto @min-[900px]/board:row-start-auto',
-  pr: 'col-start-3 row-start-2 flex flex-col items-center gap-1.5 justify-self-end @min-[900px]/board:block @min-[900px]/board:col-start-auto @min-[900px]/board:row-start-auto @min-[900px]/board:justify-self-auto',
-  now: 'col-span-2 col-start-2 row-start-3 @min-[900px]/board:col-span-1 @min-[900px]/board:col-start-auto @min-[900px]/board:row-start-auto'
-}
-
-/** The page's clock and how its ages read: only what shows an age reads it, so a tick never redraws a row. */
-const ClockContext = createContext<{ now: number; ages: AgeDetail }>({ now: 0, ages: 'unit' })
-
-function LastSign({ task }: { task: TaskView }) {
-  const { now, ages } = useContext(ClockContext)
-  return lastSignText(now, task, ages)
-}
-
-/** One task's row. It is drawn again when its task changes, not when the clock ticks. */
-const TaskRow = memo(function TaskRow({
-  task,
-  repositoryId,
-  repository,
-  selected,
-  roundColumns,
-  animated,
-  onOpen,
-  onRoundScroll,
-  onRoundLead
-}: {
-  task: TaskView
-  repositoryId: string
-  /** The repository's name. */
-  repository: string
-  selected: boolean
-  roundColumns: number
-  animated: boolean
-  onOpen: (repository: string, task: number, button: HTMLButtonElement) => void
-  onRoundScroll: (event: UIEvent<HTMLElement>) => void
-  onRoundLead: (event: { currentTarget: HTMLElement }) => void
-}) {
-  return (
-    <div
-      role='row'
-      className={cn(ROW_CLASS, ROW_CLASSES[task.state])}
-      data-task-row=''
-      data-repository={repositoryId}
-      data-task={task.task}
-      data-state={task.state}
-    >
-      <div role='cell' className={cn('flex h-8 items-center justify-center', STACKED.state)} data-cell='state'>
-        <StatusMark kind='task' state={task.state} size='lg' iconOnly animated={animated} />
-      </div>
-      <div role='cell' className={cn('flex min-w-0 flex-col gap-1', STACKED.task)} data-cell='task'>
-        <RecordedTask
-          task={task}
-          repository={repository}
-          selected={selected}
-          onOpen={(button) => onOpen(repositoryId, task.task, button)}
-        />
-      </div>
-      <div
-        role='presentation'
-        className={cn(ROUND_STRIP, STACKED.rounds)}
-        data-round-strip=''
-        onScroll={onRoundScroll}
-        onWheel={onRoundLead}
-        onPointerDown={onRoundLead}
-        onTouchStart={onRoundLead}
-      >
-        {roundNumbers(roundColumns).map((n) => (
-          <RoundColumn key={n} n={n} round={task.rounds.find((r) => r.n === n)} animated={animated} />
-        ))}
-      </div>
-      <div role='cell' className={STACKED.pr} data-cell='pr' data-pr={task.pr ?? undefined}>
-        {/* A stacked row has no table head, so the pull request names itself, as each round does. */}
-        <Text
-          as='span'
-          size='xs'
-          family='mono'
-          tone='muted'
-          tracking='widest'
-          aria-hidden
-          className='@min-[900px]/board:hidden'
-          data-pr-label
-        >
-          PR
-        </Text>
-        <div className='flex min-h-8 flex-1 items-center justify-center'>
-          <StatusMark kind='pull-request' state={task.prState ?? 'none'} size='lg' iconOnly />
-        </div>
-      </div>
-      <div
-        role='cell'
-        className={cn(
-          'font-mono text-sm leading-snug @min-[900px]/board:max-w-50 @min-[1180px]/board:max-w-60',
-          nowClass(task),
-          STACKED.now
-        )}
-        data-cell='now'
-      >
-        {task.nowLine || 'unknown'}
-      </div>
-      <div
-        role='cell'
-        className={cn('text-right font-mono text-sm', lastSignClass(task), STACKED.lastSign)}
-        data-cell='last-sign'
-        data-last-sign-tone={lastSignTone(task)}
-      >
-        <LastSign task={task} />
-      </div>
-    </div>
-  )
-})
-
 /** The presentational list: the projected picture in, rows out. */
 export function LiveList({
   state: full,
@@ -1038,7 +613,6 @@ export function LiveList({
   ages = 'unit'
 }: LiveListProps) {
   const [feedOpen, setFeedOpen] = useState(false)
-  const roundScroll = useRoundScroll()
   const status = boardStatus(full)
   const reconnect = useReconnect(status, full.phase === 'failed' ? onRetry : undefined)
   const repos = Object.values(full.repositories)
@@ -1060,8 +634,6 @@ export function LiveList({
   // With nothing received and the Log not read, a count of zero would be a figure nobody counted.
   const counted = allRows.length > 0 || aged || QUIET_STATUSES.includes(own.kind)
   const rows = shown === null ? allRows : allRows.filter(({ task }) => task.state === shown)
-  const lastRound = Math.max(0, ...rows.flatMap(({ task }) => task.rounds.map((r) => r.n)))
-  const roundColumns = Math.max(3, lastRound)
   const { paused: motionPaused } = useMotion()
   const [selection, setSelection] = useState<{ repository: string; task: number; open: boolean } | null>(null)
   const drawerTrigger = useRef<HTMLButtonElement>(null)
@@ -1075,7 +647,7 @@ export function LiveList({
 
   return (
     <section
-      className='flex flex-1 flex-col lg:min-h-0'
+      className='flex flex-1 flex-col bg-background lg:min-h-0'
       data-board-status={status.kind}
       data-motion={motionPaused ? 'paused' : 'running'}
     >
@@ -1084,15 +656,11 @@ export function LiveList({
         pending={reconnect.retrying}
         role='group'
         aria-label='Board'
-        className='@container/board min-w-0'
+        className='@container/board flex min-w-0 flex-col gap-2 p-2 lg:gap-4 lg:px-7 lg:pt-5 lg:pb-7'
         data-board-part='board'
       >
-        <div className='flex items-stretch border-b border-border font-mono' data-board-part='counts'>
-          <div
-            role='group'
-            aria-label='Counts'
-            className='flex min-w-0 flex-1 items-stretch divide-x divide-border overflow-x-auto'
-          >
+        <Frame className='grid grid-cols-2 @min-[500px]/board:grid-cols-3 @min-[1180px]/board:flex'>
+          <div role='group' aria-label='Counts' className='contents' data-board-part='counts'>
             {COUNT_STATES.map((name) => {
               const count = counts[name]
               const pressed = shown === name
@@ -1100,7 +668,7 @@ export function LiveList({
               return (
                 <Toggle
                   key={name}
-                  variant={bright ? 'stat-alert' : 'stat'}
+                  variant={bright ? 'tile-alert' : 'tile'}
                   pressed={pressed}
                   disabled={count === 0}
                   onPressedChange={(on) => setShown(on ? name : null)}
@@ -1113,37 +681,29 @@ export function LiveList({
                   }
                   data-count={name}
                   data-bright={bright ? '' : undefined}
-                  className={cn('shrink-0 px-4 py-2 lg:py-2.5', name === 'needs_you' ? 'lg:px-6' : 'lg:px-5.5')}
+                  data-texture={bright ? undefined : CONTAINER_MATERIAL}
+                  className={cn(
+                    'h-12 min-w-0 justify-start gap-1 px-2 @min-[1180px]/board:h-15 @min-[1180px]/board:flex-1 @min-[1180px]/board:gap-2 @min-[1180px]/board:px-5 [&_[data-slot=stat-label]]:text-sm',
+                    !bright && textureClass(CONTAINER_MATERIAL, CONTAINER_TONE)
+                  )}
                 >
-                  {/* needs you calls through its fill, so its words take the fill's ink; at zero they read in plain ink */}
+                  <TaskStateIcon state={name} size='md' animated={false} className='border-transparent text-current' />
                   <Stat
                     layout='row'
+                    size='md'
+                    emphasis
                     value={counted ? count : null}
-                    label={countLabel(name)}
-                    tone={statusOf('task', name).role}
-                    emphasis={name === 'needs_you'}
+                    label={STATUS_TABLE.task[name].word}
+                    className='min-w-0 gap-1 @min-[1180px]/board:gap-2.5'
                   />
                 </Toggle>
               )
             })}
           </div>
-          <div className='flex shrink-0 border-l border-border'>
-            <Toggle
-              size='lg'
-              pressed={feedOpen}
-              onPressedChange={setFeedOpen}
-              aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-              title={feedOpen ? 'Close the live feed' : 'Open the live feed'}
-              data-board-control='feed'
-              className='h-full px-5'
-            >
-              <SquareTerminal aria-hidden className='size-5' />
-            </Toggle>
-          </div>
-        </div>
+        </Frame>
         <ConnectionNotice
           status={status}
-          className='border-b border-border px-4 py-3.5 lg:px-6'
+          className='rounded-xl bg-card px-4 py-3.5 lg:px-6'
           reconnect={reconnect}
           detail={
             repos.length < 2 ? undefined : (
@@ -1165,106 +725,56 @@ export function LiveList({
             )
           }
         />
-        {rows.length === 0 ? (
-          // No task to list: the message takes the room between the counts and the footer, centred, with no table head.
-          <div className='flex flex-1 flex-col' data-board-part='list'>
-            <StatePanel
-              state={aged ? 'empty' : PANEL_STATES[own.kind]}
-              title={empty.title}
-              // the connection notice above speaks a failure; this panel only says what it leaves here
-              role='status'
-              data-board-empty={aged ? 'aged-off' : own.kind}
+        <Frame className='flex flex-col'>
+          <div className='flex flex-wrap items-center justify-between gap-2 px-2 pt-1'>
+            <Heading level={2} variant='subtitle'>
+              Tasks
+            </Heading>
+            <Toggle
+              variant='outline'
+              pressed={feedOpen}
+              onPressedChange={setFeedOpen}
+              aria-label={feedOpen ? 'Close the live feed' : 'Open the live feed'}
+              title={feedOpen ? 'Close the live feed' : 'Open the live feed'}
+              data-board-control='feed'
+              className='h-11 w-full bg-background @min-[700px]/board:h-9 @min-[700px]/board:w-auto @min-[700px]/board:px-3'
             >
-              {empty.text}
-            </StatePanel>
+              <SquareTerminal aria-hidden />
+              Terminal
+            </Toggle>
           </div>
-        ) : (
-          <ClockContext.Provider value={clock}>
-            <div role='table' aria-label='Tasks' className='overflow-x-auto' data-board-part='list'>
-              <div
-                ref={roundScroll.table}
-                className={cn(
-                  'flex flex-col @min-[900px]/board:grid @min-[900px]/board:min-w-225 @min-[900px]/board:gap-x-4',
-                  TABLE_COLUMNS
-                )}
-                data-round-columns={roundColumns}
-              >
-                <div
-                  role='row'
-                  className={cn(
-                    ROW_CLASS,
-                    'hidden font-mono text-xs tracking-widest text-muted-foreground @min-[900px]/board:grid'
-                  )}
+          {rows.length === 0 ? (
+            <FrameSurface className='flex flex-col'>
+              <div className='flex flex-1 flex-col' data-board-part='list'>
+                <StatePanel
+                  state={aged ? 'empty' : PANEL_STATES[own.kind]}
+                  title={empty.title}
+                  // the connection notice above speaks a failure; this panel only says what it leaves here
+                  role='status'
+                  data-board-empty={aged ? 'aged-off' : own.kind}
                 >
-                  <div role='columnheader'>
-                    <span className='sr-only'>State</span>
-                  </div>
-                  <div role='columnheader'>TASK</div>
-                  <div role='presentation' className='relative' data-round-window=''>
-                    <div
-                      role='presentation'
-                      className={ROUND_STRIP}
-                      data-round-strip=''
-                      onScroll={roundScroll.onScroll}
-                      onWheel={roundScroll.lead}
-                      onPointerDown={roundScroll.lead}
-                      onTouchStart={roundScroll.lead}
-                    >
-                      {roundNumbers(roundColumns).map((n) => (
-                        <div key={n} role='columnheader' className='w-24 shrink-0 text-center' data-round-head={n}>
-                          R{n}
-                        </div>
-                      ))}
-                    </div>
-                    {roundScroll.edges.earlier ? (
-                      <div className='absolute inset-y-0 -left-1 flex items-center bg-card'>
-                        <Button
-                          variant='ghost'
-                          size='icon-xs'
-                          aria-label='Earlier rounds'
-                          onClick={() => roundScroll.step(-1)}
-                        >
-                          <ChevronLeft aria-hidden />
-                        </Button>
-                      </div>
-                    ) : null}
-                    {roundScroll.edges.later ? (
-                      <div className='absolute inset-y-0 -right-1 flex items-center bg-card'>
-                        <Button
-                          variant='ghost'
-                          size='icon-xs'
-                          aria-label='Later rounds'
-                          onClick={() => roundScroll.step(1)}
-                        >
-                          <ChevronRight aria-hidden />
-                        </Button>
-                      </div>
-                    ) : null}
-                  </div>
-                  <div role='columnheader'>PR</div>
-                  <div role='columnheader'>NOW</div>
-                  <div role='columnheader' className='text-right'>
-                    LAST SIGN
-                  </div>
-                </div>
+                  {empty.text}
+                </StatePanel>
+              </div>
+            </FrameSurface>
+          ) : (
+            <ClockContext.Provider value={clock}>
+              <ul aria-label='Tasks' className='flex flex-col gap-2' data-board-part='list'>
                 {rows.map(({ repository, task }) => (
-                  <TaskRow
+                  <LineRow
                     key={`${repository.id}:${task.task}`}
                     task={task}
                     repositoryId={repository.id}
                     repository={repositoryName(repository)}
                     selected={selection?.open === true && selectedRepository === repository && selectedTask === task}
-                    roundColumns={roundColumns}
                     animated={!motionPaused}
                     onOpen={open}
-                    onRoundScroll={roundScroll.onScroll}
-                    onRoundLead={roundScroll.lead}
                   />
                 ))}
-              </div>
-            </div>
-          </ClockContext.Provider>
-        )}
+              </ul>
+            </ClockContext.Provider>
+          )}
+        </Frame>
       </KeepPlace>
       <Sheet open={feedOpen} onOpenChange={setFeedOpen}>
         <SheetContent

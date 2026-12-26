@@ -12,7 +12,6 @@ import { useStudioLinks } from './links'
 export {
   ageText,
   boardStatus,
-  DOT_CLASSES,
   filterByRepository,
   type LiveListProps,
   LiveFeed,
@@ -28,7 +27,7 @@ export function LiveList(props: LiveListProps) {
 }
 
 /**
- * The connected list: the page's one subscription to the live route, showing the one repository the header picks.
+ * The connected list: the page's one subscription to the live route, showing the one repository About picks.
  * Mission Control reads tasks the way Vinaya strict runs them; for another workflow it says so rather than showing
  * Vinaya strict's tasks under that workflow's name.
  */
@@ -54,8 +53,8 @@ export function MissionControlLiveView({ state, named, workflow, now, onRetry }:
       <Alert className='p-6' data-board-part='workflow-not-read'>
         <AlertTitle level={2}>Mission Control does not show {STATISTICS_PROCESS_LABELS[workflow]} tasks yet</AlertTitle>
         <AlertDescription>
-          It reads tasks the way Vinaya strict runs them. Pick Vinaya strict in the header to see this repository's
-          tasks; Statistics already answers for {STATISTICS_PROCESS_LABELS[workflow]}.
+          It reads tasks the way Vinaya strict runs them. Pick Vinaya strict in About to see this repository's tasks;
+          Statistics already answers for {STATISTICS_PROCESS_LABELS[workflow]}.
         </AlertDescription>
       </Alert>
     )

@@ -17,18 +17,28 @@ export type DescriptionItemProps = Omit<React.HTMLAttributes<HTMLDivElement>, 'c
   children: React.ReactNode
   /** The value's colour, where it is itself a status. */
   tone?: TypeTone
+  /** The name's colour: `muted` where the values are what is read. */
+  termTone?: TypeTone
   size?: 'xs' | 'sm'
 }
 
 /** One fact: its name at the left, its value at the right, on a line of its own where the two do not fit. */
-export function DescriptionItem({ term, children, tone, size = 'sm', className, ...props }: DescriptionItemProps) {
+export function DescriptionItem({
+  term,
+  children,
+  tone,
+  termTone = 'foreground',
+  size = 'sm',
+  className,
+  ...props
+}: DescriptionItemProps) {
   return (
     <div
       data-slot='description-item'
       className={cn('flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1', className)}
       {...props}
     >
-      <Text as='dt' size={size} tone='foreground'>
+      <Text as='dt' size={size} tone={termTone}>
         {term}
       </Text>
       <Text as='dd' size={size} family='mono' tone={tone} className='m-0 wrap-anywhere'>

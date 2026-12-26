@@ -43,7 +43,10 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | One figure with its label | `Stat` | `value` (`null` when it is not known), `label`, `note`, `tone`, `layout`, `size` | `packages/ui/src/components/stat.tsx` |
 | A figure with several notes under it, in body text | `Stat` | `size='md'`, `notes` | `packages/ui/src/components/stat.tsx` |
 | A score out of tries | `ScoreBadge` | `right`, `tries`; `label`, `tone` for a state with no score; `plain` inside a table by itself, `pill` elsewhere | `packages/ui/src/components/score-badge.tsx` |
-| A list of terms and values: facts about one thing | `DescriptionList`, `DescriptionItem` | `term`, `tone`, `size` on an item | `packages/ui/src/components/description-list.tsx` |
+| A list of terms and values: facts about one thing | `DescriptionList`, `DescriptionItem` | `term`, `tone`, `termTone`, `size` on an item | `packages/ui/src/components/description-list.tsx` |
+| Stations joined by a wire: the steps of a run, the seats of a round | `StationTile`, `Wire`, `WireLight` | `at`, `size`, `double` on the tile; `done` on the wire | `packages/ui/src/components/station-tile.tsx`, `station-wire.tsx` |
+| The sign that something is being sent live | `LiveMark` | `signal`, `animated` | `packages/ui/src/components/live-mark.tsx` |
+| One task on Mission Control's board | `LineRow` | `task`, `repository`, `animated`, `onOpen` | `packages/ui/src/mission-control/line-row.tsx` |
 | A time, a duration or a count as text | No component: the functions of `@vinaya/ui/format` | `durationText`, `ageText`, `waitText`, `clockText`, `countText`, `tokenText`, `percentText` | `packages/ui/src/lib/format.ts` |
 | Heading text | `Heading` | `level`, `variant` | `packages/ui/src/components/typography/heading.tsx` |
 | A surface that groups content, with a title | `Card`, `CardHeader`, `CardTitle`, `CardContent` | — (parts, as shadcn names them) | `packages/ui/src/components/card.tsx` |

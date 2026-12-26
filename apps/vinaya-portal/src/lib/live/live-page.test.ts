@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
 import type { TaskView, TerminalLineView } from '@vinaya/mission-control'
-import { BrainHeader, boardStatus, LiveList } from '@vinaya/ui'
+import { BrainAbout, BrainHeader, boardStatus, LiveList } from '@vinaya/ui'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { boardState, livePulse, pulseText } from './board'
@@ -116,7 +116,9 @@ describe('the live Brain’s screens', () => {
   it('has a tab for each screen it shows and for no other, with inner pages on their own screen’s tab', () => {
     expect(liveScreens('/live').map(({ label, href, active }) => [label, href, active])).toEqual([
       ['Mission Control', '/live', true],
-      ['Statistics', '/live/statistics', false]
+      ['Statistics', '/live/statistics', false],
+      ['Findings', undefined, false],
+      ['Proposals', undefined, false]
     ])
     const activeOn = (path: string) =>
       liveScreens(path)
@@ -129,7 +131,8 @@ describe('the live Brain’s screens', () => {
 
   it('has a page behind every tab, and none at an address without a tab', () => {
     const app = new URL('../../app/', import.meta.url)
-    for (const { href } of liveScreens('/live')) expect(existsSync(new URL(`.${href}/page.tsx`, app))).toBe(true)
+    for (const { href } of liveScreens('/live').filter((screen) => screen.href))
+      expect(existsSync(new URL(`.${href}/page.tsx`, app))).toBe(true)
     const inner = readdirSync(new URL('live/', app)).filter((name) => !/^_|\.tsx$/.test(name))
     expect(inner.sort()).toEqual(['statistics', 'task'])
   })
@@ -140,25 +143,47 @@ describe('the live Brain’s screens', () => {
     expect(existsSync(new URL('(site)/live', app))).toBe(false)
   })
 
-  it('lists only the repositories and workflows it is given, and reads an age on hover alone', () => {
+  const facts = {
+    website: '/',
+    repositories: [{ name: LIVE_REPOSITORY_ID, tasks: 1 }],
+    chosen: LIVE_REPOSITORY_ID,
+    onChoose: () => {},
+    workflows: ['vinaya-strict'] as const,
+    workflow: 'vinaya-strict' as const,
+    onChooseWorkflow: () => {},
+    lastUpdate: 'unknown'
+  }
+
+  it('names only the repository and workflow it is given, with nothing to choose between', () => {
+    const about = renderToStaticMarkup(createElement(BrainAbout, facts))
+    expect(about).toContain(LIVE_REPOSITORY_ID)
+    expect(about).toContain('Vinaya strict')
+    expect(about).not.toContain('Superpowers')
+    expect(about).not.toContain('data-about-choice')
+  })
+
+  it('says a version no run recorded is unknown, and one a start left out not recorded', () => {
+    expect(renderToStaticMarkup(createElement(BrainAbout, facts))).toMatch(/Vinaya<\/dt><dd[^>]*>unknown/)
+    const ran = { release: '0.50.0', engine: null, loop: 'vinaya-dev-review-v2', rules: '0.5.72' }
+    const about = renderToStaticMarkup(createElement(BrainAbout, { ...facts, ran }))
+    expect(about).toMatch(/Vinaya<\/dt><dd[^>]*>0\.50\.0/)
+    expect(about).toMatch(/Engine<\/dt><dd[^>]*>not recorded/)
+  })
+
+  it('reads an age on hover alone, and links only the screens that are there', () => {
     const header = renderToStaticMarkup(
       createElement(BrainHeader, {
+        ...facts,
         homeHref: '/live',
         screens: liveScreens('/live'),
-        repositories: [{ name: LIVE_REPOSITORY_ID, tasks: 1 }],
-        chosen: LIVE_REPOSITORY_ID,
-        onChoose: () => {},
-        workflows: ['vinaya-strict'],
-        workflow: 'vinaya-strict',
-        onChooseWorkflow: () => {},
         pulse: { tone: 'live', text: 'live' },
         pulseTitle: 'live · updated 4s ago'
       })
     )
-    expect(header).toContain(`data-header-field="repository-filter">${LIVE_REPOSITORY_ID}<`)
     expect(header).toContain('title="live · updated 4s ago"')
     expect(header).toContain('data-board-field="pulse-text">live<')
-    expect(header).not.toContain('Superpowers')
+    expect(header).toContain('data-screen-soon="Findings"')
+    expect(header).not.toContain('href="/live/findings"')
   })
 })
 

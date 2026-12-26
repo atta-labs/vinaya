@@ -1,206 +1,160 @@
 'use client'
 
-import { STATISTICS_PROCESS_LABELS, STATISTICS_PROCESSES, type StatisticsProcess } from '@vinaya/statistics'
-import { ArrowLeft, ChevronDown, Menu } from 'lucide-react'
+import { Hexagon, Menu } from 'lucide-react'
 import {
+  Badge,
   Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
+  ChromeFrame,
+  LiveMark,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
-  Toggle,
+  Text,
   VinayaBrainIcon
 } from '../components'
 import { ColorSchemeToggle } from '../lib/color-scheme-toggle'
 import { NextLink } from '../lib/next-link'
+import { CONTAINER_MATERIAL, CONTAINER_TONE, textureClass } from '../lib/texture'
 import { cn } from '../lib/utils'
-import { DOT_CLASSES, type Pulse } from '../mission-control'
+import type { Pulse } from '../mission-control'
+import { BrainAbout, type BrainAboutProps } from './brain-about'
 
-/** What the closed filter reads before any repository is known. */
-export const NO_REPOSITORY_YET = 'No repository yet'
+/** A screen of the Brain. One with no address is not there yet: it is named, marked "Soon" and is no link. */
+export type BrainScreen = { label: string; href?: string; active: boolean }
 
-export type BrainScreen = { label: string; href: string; active: boolean }
-
-export type BrainHeaderProps = {
-  /** A quiet link out of the Brain, before its mark, for an app that is part of a larger site; absent, none shows. */
-  back?: { href: string; label: string }
+export type BrainHeaderProps = Omit<BrainAboutProps, 'workflows'> & {
   /** Where the mark leads: the screen the Brain opens on. */
   homeHref: string
-  /** The screens, in the order the tabs show them. */
+  /** The screens, in the order the bar shows them. */
   screens: readonly BrainScreen[]
-  /** The repositories the scope menu lists, in its order, each with its number of tasks. */
-  repositories: readonly { name: string; tasks: number }[]
-  /** The repository every screen shows, `owner/repo`; `null` only while no repository is known yet. */
-  chosen: string | null
-  onChoose: (repository: string) => void
-  /** The workflows the scope menu lists; by default every one there is. */
-  workflows?: readonly StatisticsProcess[]
-  /** The workflow every screen shows. */
-  workflow: StatisticsProcess
-  onChooseWorkflow: (workflow: StatisticsProcess) => void
-  /** The live dot: its colour, and the words it is hovered and read out with. */
+  /** The workflows About lists; by default the one every screen shows. */
+  workflows?: BrainAboutProps['workflows']
+  /** How the reading stands: the hexagon's signal, and the words it is hovered and read out with. */
   pulse: Pulse
   /** Longer words for the hover title alone, such as an age that moves every second; by default, the pulse's words. */
   pulseTitle?: string
-  /** Whether the board's motion is paused; absent, the header shows no pause switch. */
-  paused?: boolean
-  onPause?: (paused: boolean) => void
+}
+
+/** The word beside the hexagon: the pulse's own words, without the time they carry. */
+function pulseWord(pulse: Pulse): string {
+  const words = pulse.text.split(' · ')[0] ?? ''
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 /**
- * Vinaya Brain's header, from its props alone: its mark, the scope menu, its screens, the pause switch, the live dot and
- * the colour-scheme switch. The scope menu picks one repository and one workflow; there is no "all" choice, because the
- * Brain never mixes either.
+ * Vinaya Brain's top bar, from its props alone: its mark, its screens, the live hexagon, About and the colour-scheme
+ * switch. About holds the repository, the workflow, what ran, the surface, the motion switch and the way to the site.
+ * Narrow, one menu button holds the screens and all of About.
  */
-export function BrainHeader({
-  back,
-  homeHref,
-  screens,
-  repositories,
-  chosen,
-  onChoose,
-  workflows = STATISTICS_PROCESSES,
-  workflow,
-  onChooseWorkflow,
-  pulse,
-  pulseTitle = pulse.text,
-  paused,
-  onPause
-}: BrainHeaderProps) {
-  // Where there is one workflow to pick, a narrow header leaves its name to the menu, so the repository's can be read.
-  const onlyWorkflow = workflows.length === 1 && 'max-sm:hidden'
-  const repositoryFilter = (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant='subtle' className='min-w-0 max-w-full shrink' data-header-control='repository-filter'>
-          <span className='min-w-0 truncate' data-header-field='repository-filter'>
-            {chosen ?? NO_REPOSITORY_YET}
-          </span>
-          <span aria-hidden className={cn('text-muted-foreground', onlyWorkflow)}>
-            ·
-          </span>
-          <span className={cn('min-w-0 truncate', onlyWorkflow)} data-header-field='workflow-filter'>
-            {STATISTICS_PROCESS_LABELS[workflow]}
-          </span>
-          <ChevronDown aria-hidden />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent aria-label='Repository and workflow' className='min-w-80 p-2'>
-        <DropdownMenuRadioGroup value={chosen ?? ''} onValueChange={onChoose}>
-          <DropdownMenuLabel>Repository</DropdownMenuLabel>
-          {repositories.map(({ name, tasks }) => (
-            <DropdownMenuRadioItem key={name} value={name}>
-              {name} ({tasks})
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup
-          value={workflow}
-          onValueChange={(value) => onChooseWorkflow(value as StatisticsProcess)}
-        >
-          <DropdownMenuLabel>Workflow</DropdownMenuLabel>
-          {workflows.map((process) => (
-            <DropdownMenuRadioItem key={process} value={process}>
-              {STATISTICS_PROCESS_LABELS[process]}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
+export function BrainHeader({ homeHref, screens, pulse, pulseTitle = pulse.text, ...about }: BrainHeaderProps) {
+  const facts: BrainAboutProps = { ...about, workflows: about.workflows ?? [about.workflow] }
+  const animated = about.paused !== true
   const navigation = (direction: 'row' | 'column') => (
     <nav
       aria-label='Vinaya Brain screens'
-      className={cn('flex gap-1', direction === 'row' ? 'items-center' : 'flex-col items-stretch')}
+      className={cn('flex', direction === 'row' ? 'items-center gap-7' : 'flex-col items-start gap-4')}
     >
-      {screens.map(({ label, href, active }) => (
-        <NextLink key={label} href={href} variant='tab' active={active} aria-current={active ? 'page' : undefined}>
-          {label}
-        </NextLink>
-      ))}
+      {screens.map(({ label, href, active }) =>
+        href ? (
+          <NextLink
+            key={label}
+            href={href}
+            variant='nav'
+            active={active}
+            aria-current={active ? 'page' : undefined}
+            className='whitespace-nowrap py-1 text-sm'
+          >
+            {label}
+          </NextLink>
+        ) : (
+          <span key={label} className='flex items-center gap-1.5 whitespace-nowrap' data-screen-soon={label}>
+            <Text as='span' size='sm' tone='muted'>
+              {label}
+            </Text>
+            <Badge variant='label' size='xs'>
+              Soon
+            </Badge>
+          </span>
+        )
+      )}
     </nav>
   )
-  const pauseSwitch =
-    paused === undefined ? null : (
-      <Toggle size='sm' variant='outline' pressed={paused} onPressedChange={onPause} data-board-control='pause-motion'>
-        {paused ? 'Resume motion' : 'Pause motion'}
-      </Toggle>
-    )
   return (
-    <header className='flex items-center gap-x-4 border-b border-border [background:var(--header-background)] px-4 py-3 font-mono sm:gap-x-6 sm:px-6 sm:py-3.5'>
-      {/* The way out reads as a step before the Brain, a line between them; narrow, its arrow stands alone. */}
-      {back && (
+    <header>
+      <ChromeFrame
+        variant='topbar'
+        className={cn('gap-3 px-4 sm:px-6', textureClass(CONTAINER_MATERIAL, CONTAINER_TONE))}
+      >
         <NextLink
-          href={back.href}
-          variant='nav'
-          aria-label={`Back to ${back.label}`}
-          title={`Back to ${back.label}`}
-          className='flex min-h-6 min-w-6 shrink-0 items-center gap-2 text-sm sm:border-r sm:border-border sm:pr-6'
-          data-header-field='back'
+          href={homeHref}
+          variant='unstyled'
+          aria-label='Vinaya Brain'
+          title='Vinaya Brain'
+          className='flex shrink-0'
+          data-header-field='logo'
         >
-          <ArrowLeft aria-hidden className='size-4' />
-          <span className='hidden sm:inline'>{back.label}</span>
+          <VinayaBrainIcon size='heading' still={about.paused} />
         </NextLink>
-      )}
-      {/* Vinaya Brain's own mark, no words: it leads home, and its name is read out to assistive technology. */}
-      <NextLink
-        href={homeHref}
-        variant='unstyled'
-        aria-label='Vinaya Brain'
-        title='Vinaya Brain'
-        className='flex shrink-0'
-        data-header-field='logo'
-      >
-        <VinayaBrainIcon size='heading' still={paused} />
-      </NextLink>
-      {/* One row at every width: the repository filter, the screens (in the menu when narrow), the pause switch, the
-          live dot and the colour-scheme switch. The filter is the one part that gives way: on a narrow screen its words
-          are cut short, so it never runs under the dot or the switch. */}
-      <div className='flex min-w-0 shrink items-center'>{repositoryFilter}</div>
-      <div className='hidden lg:flex'>{navigation('row')}</div>
-      <div className='flex-1' />
-      <div className='hidden lg:flex'>{pauseSwitch}</div>
-      {/* The live dot alone: its words are its hover title and what assistive technology reads. */}
-      <div
-        className='flex items-center'
-        role='status'
-        title={pulseTitle}
-        data-board-field='pulse'
-        data-pulse={pulse.tone}
-      >
-        <span aria-hidden className={`size-2 rounded-full ${DOT_CLASSES[pulse.tone]}`} data-board-dot={pulse.tone} />
-        <span className='sr-only' data-board-field='pulse-text'>
-          {pulse.text}
-        </span>
-      </div>
-      <ColorSchemeToggle />
-      {/* Narrow: one menu holds the screens and the pause switch. */}
-      <Sheet>
-        <SheetTrigger asChild>
-          <Button variant='ghost' size='icon' className='lg:hidden' data-header-control='menu'>
-            <Menu aria-hidden />
-            <span className='sr-only'>Open the menu</span>
-          </Button>
-        </SheetTrigger>
-        <SheetContent side='right'>
-          <SheetHeader>
-            <SheetTitle>Vinaya Brain</SheetTitle>
-          </SheetHeader>
-          <div className='flex flex-col items-start gap-6 px-4 font-mono'>
-            {navigation('column')}
-            {pauseSwitch}
+        <div className='absolute inset-y-0 left-1/2 hidden -translate-x-1/2 items-center lg:flex'>
+          {navigation('row')}
+        </div>
+        <div className='ml-auto flex items-center gap-1 sm:gap-3'>
+          <div
+            className='flex min-w-6 items-center justify-center gap-2'
+            role='status'
+            title={pulseTitle}
+            data-board-field='pulse'
+            data-pulse={pulse.tone}
+          >
+            <LiveMark signal={pulse.tone === 'live' ? 'live' : 'quiet'} animated={animated} />
+            <Text as='span' size='sm' tone='muted' aria-hidden className='hidden lg:inline'>
+              {pulseWord(pulse)}
+            </Text>
+            <span className='sr-only' data-board-field='pulse-text'>
+              {pulse.text}
+            </span>
           </div>
-        </SheetContent>
-      </Sheet>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant='ghost'
+                size='sm'
+                className='group hidden rounded-full text-muted-foreground aria-expanded:bg-muted aria-expanded:text-primary lg:inline-flex'
+                data-header-control='about'
+              >
+                About
+                <Hexagon aria-hidden className='size-2.5 group-aria-expanded:fill-ring group-aria-expanded:text-ring' />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align='end' sideOffset={12} aria-label='About Vinaya Brain' className='w-84 px-5 pt-6 pb-1'>
+              <BrainAbout {...facts} />
+            </PopoverContent>
+          </Popover>
+          <ColorSchemeToggle />
+          <Sheet>
+            <SheetTrigger asChild>
+              <Button variant='outline' size='icon' className='lg:hidden' data-header-control='menu'>
+                <Menu aria-hidden />
+                <span className='sr-only'>Open the menu</span>
+              </Button>
+            </SheetTrigger>
+            <SheetContent side='right' className='overflow-y-auto'>
+              <SheetHeader>
+                <SheetTitle className='sr-only'>Vinaya Brain menu</SheetTitle>
+              </SheetHeader>
+              <div className='flex flex-col gap-6 px-5 pb-6'>
+                {navigation('column')}
+                <BrainAbout {...facts} />
+              </div>
+            </SheetContent>
+          </Sheet>
+        </div>
+      </ChromeFrame>
     </header>
   )
 }

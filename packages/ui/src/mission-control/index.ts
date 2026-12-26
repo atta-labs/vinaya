@@ -2,7 +2,10 @@
 // picture passed in as props. Studio feeds them its live Log reading; a landing page feeds them the mock engine. The
 // data itself, with no React in it, is its own package, `@vinaya/mission-control`.
 
+export { ClockContext } from './line-rounds'
+export { LineRow, type LineRowProps } from './line-row'
 export * from './live-list'
+export { latestRan } from './task-words'
 export * from './motion'
 export { type FeedMarkName, feedMarkOf, PERSON_NEEDED_STATES, StoryMark, TaskDrawer } from './task-drawer'
 export * from './task-page'
