@@ -15,7 +15,7 @@
  * recorder is outside the required `Vinaya CI` aggregate: a failure here never blocks a merge.
  *
  *   bun scripts/ci/record-reads.ts --out <dir> [--commit <sha>] [--concurrency <n>] [--shard <i>/<n>] [--only <test,test>] [--expect <test>=<path>] [--summary <file>]
- *   bun scripts/ci/record-reads.ts --merge <dir> --out <dir> [--commit <sha>] [--summary <file>]
+ *   bun scripts/ci/record-reads.ts --merge <dir> --out <dir> [--earlier <file>] [--commit <sha>] [--summary <file>]
  */
 import {
   type ReadRecord,
@@ -72,7 +72,7 @@ export const REPOSITORY_COMMAND: RecordCommandOptions = {
   name: 'vinaya record-reads',
   usage:
     'usage: record-reads.ts --out <dir> [--commit <sha>] [--concurrency <n>] [--shard <i>/<n>] [--only <test,test>] [--summary <file>]\n' +
-    '       record-reads.ts --merge <dir> --out <dir> [--commit <sha>] [--summary <file>]\n'
+    '       record-reads.ts --merge <dir> --out <dir> [--earlier <file>] [--commit <sha>] [--summary <file>]\n'
 }
 
 /** Records every test (or `only`) of the commit checked out at `repoRoot`, as this repository's CI does. */

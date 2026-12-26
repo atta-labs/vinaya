@@ -1174,8 +1174,24 @@ jobs:
         with:
           pattern: read-record-part-${{ github.sha }}-*
           path: ${{ runner.temp }}/read-record-parts
+      # The last merged record of the default branch: a test file that could not
+      # be recorded at this commit keeps its entry from it. A pull request cannot
+      # write a cache the default branch reads, and restoring one needs no
+      # permission beyond this job's. With none, the merge says so and goes on.
+      - name: Restore the last merged record
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/last-read-record/read-record.json
+          key: read-record-${{ github.sha }}
+          restore-keys: |
+            read-record-
+      # A cache entry is found again only under the same path, so after the merge
+      # the new record takes the restored one's place, where it is saved below.
       - name: Merge the shards into one record
-        run: bun scripts/ci/record-reads.ts --merge "$RUNNER_TEMP/read-record-parts" --out "$RUNNER_TEMP/read-record" --summary "$GITHUB_STEP_SUMMARY"
+        run: |
+          bun scripts/ci/record-reads.ts --merge "$RUNNER_TEMP/read-record-parts" --earlier "$RUNNER_TEMP/last-read-record/read-record.json" --out "$RUNNER_TEMP/read-record" --summary "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/last-read-record"
+          cp "$RUNNER_TEMP/read-record/read-record.json" "$RUNNER_TEMP/last-read-record/read-record.json"
       - name: Store the record for this commit
         uses: actions/upload-artifact@v4
         with:
@@ -1183,6 +1199,11 @@ jobs:
           path: ${{ runner.temp }}/read-record/read-record.json
           retention-days: 60
           if-no-files-found: error
+      - name: Keep the record for the next run
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/last-read-record/read-record.json
+          key: read-record-${{ github.sha }}
       - name: Print this job's GitHub quota use (end)
         if: ${{ always() }}
         env:
