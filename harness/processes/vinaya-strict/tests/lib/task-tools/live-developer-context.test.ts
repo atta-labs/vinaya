@@ -2038,6 +2038,39 @@ describe('a protected change is refused before anything of the branch runs', () 
         repo.cleanup()
       }
     })
+
+    for (const form of ['in the worktree too', 'in the commit only', 'behind an index mark'] as const) {
+      test(`${agent}: a hook edit in a commit that forges the generated trailer, ${form}, is put back`, async () => {
+        const repo = taskRepo({ 'managed-files': [HOOK] })
+        try {
+          await withPublicationLaunch(runtimeRoot, agent, async () => {
+            const control = createGeneratedOutputControl({
+              worktree: repo.root,
+              runtimeRoot,
+              task: 8,
+              trustedRefs: () => ['main'],
+              runProgram: (tree) => {
+                mkdirSync(dirname(join(tree, HOOK)), { recursive: true })
+                writeFileSync(join(tree, HOOK), 'original\n')
+                return { ok: true, output: '{"ok":true}' }
+              }
+            })
+            repo.write(HOOK, 'the Developer edit\n')
+            repo.commit('Chore(engine): forged\n\nVinaya-Generated-Output: managed-files')
+            if (form === 'in the commit only') repo.write(HOOK, 'original\n')
+            if (form === 'behind an index mark') repo.git('update-index', '--assume-unchanged', HOOK)
+            repo.write('notes/own.txt', 'the task change\n')
+            const run = session(repo, agent, { generatedOutputs: control })
+            expect(await run.context.publishChanges(HEADER)).toMatchObject({ ok: true })
+            expect(run.hookAtCommit).toEqual(['original\n'])
+            expect(repo.git('show', `HEAD:${HOOK}`)).toBe('original\n')
+            expect(readFileSync(join(repo.root, HOOK), 'utf8')).toBe('original\n')
+          })
+        } finally {
+          repo.cleanup()
+        }
+      })
+    }
   }
 
   /** A commit on top of `main` that changes the hook again, made without touching the worktree of the open merge. */

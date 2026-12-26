@@ -257,7 +257,16 @@ export function createGeneratedOutputControl(options: {
       const incoming = gitOk(options.worktree, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])
       const base = mergeBaseOf(options.worktree, ref, incoming ?? head)
       if (base === null) return { ok: true, restored: [] }
-      return restoreGeneratedOutputs({ worktree: options.worktree, base, head, paths, history, commit: false })
+      const evidence = readEvidence()
+      return restoreGeneratedOutputs({
+        worktree: options.worktree,
+        base,
+        head,
+        paths,
+        history,
+        evidence,
+        commit: false
+      })
     },
     restore: (head) => {
       const paths = declaredPaths()
@@ -265,7 +274,15 @@ export function createGeneratedOutputControl(options: {
       if (paths.size === 0 || ref === null) return { ok: true, restored: [] }
       const base = mergeBaseOf(options.worktree, ref, head)
       if (base === null) return { ok: true, restored: [] }
-      return restoreGeneratedOutputs({ worktree: options.worktree, base, head, paths: [...paths], history })
+      const evidence = readEvidence()
+      return restoreGeneratedOutputs({
+        worktree: options.worktree,
+        base,
+        head,
+        paths: [...paths],
+        history,
+        evidence
+      })
     },
     produce: (head, onStep) => {
       const config = trustedConfig()
@@ -427,8 +444,10 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
     } catch {
       return null
     }
-    const paths = d.gitWorktreeChangedPaths(worktree, base)
-    const dirty = d.readUnpushedWorkDetail(worktree).dirtyFiles
+    const { paths, dirty } = withBranchProgramsOff(() => ({
+      paths: d.gitWorktreeChangedPaths(worktree, base),
+      dirty: d.readUnpushedWorkDetail(worktree).dirtyFiles
+    }))
     const changed = [...new Set([...paths, ...dirty])]
     return changed.length > 0 ? changed : null
   }
@@ -828,7 +847,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         })
         let marked: string[]
         try {
-          marked = openMergeFilesWithMarkers(worktree)
+          marked = withBranchProgramsOff(() => openMergeFilesWithMarkers(worktree))
         } catch (err) {
           return refuseMarkers(
             `the files of the open merge could not be checked for conflict markers: ${err instanceof Error ? err.message : String(err)}`
@@ -887,7 +906,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       if (pending === null && unpushed.dirtyFiles.length > 0) d.buildVendoredCliIfMissing(worktree)
       const scanBase = publicationRange(rangeHead).base
       if (scanBase === null) return unresolvedBase()
-      const diff = d.gitWorktreeDiffText(worktree, scanBase)
+      const diff = withBranchProgramsOff(() => d.gitWorktreeDiffText(worktree, scanBase))
       if (diff === null) {
         return {
           ok: false,
@@ -926,7 +945,9 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         if (restored && !restored.ok) return generatedOutputStop(restored.reason)
         if (restored?.ok && restored.restored.length > 0) {
           putBack = restored.restored
-          committing = d.readUnpushedWorkDetail(worktree).dirtyFiles.length > 0 || mergeInProgress(worktree)
+          committing =
+            withBranchProgramsOff(() => d.readUnpushedWorkDetail(worktree).dirtyFiles.length > 0) ||
+            mergeInProgress(worktree)
         }
       }
       if (committing) {

@@ -1258,6 +1258,11 @@ export type RestoreGeneratedOutputsInput = {
   git?: (args: string[]) => string
   /** `false` puts each path back in the worktree and the index and makes no commit: the caller's next commit holds it. */
   commit?: boolean
+  /**
+   * The controller's own record of the generated commits it made or proved. A path under the git hook folder takes
+   * its content from a commit of this record or from the base, never from a commit known only by its trailer.
+   */
+  evidence?: readonly GeneratedOutputEvidence[]
 }
 
 export type RestoreGeneratedOutputsOutcome = { ok: true; restored: string[] } | { ok: false; reason: string }
@@ -1267,7 +1272,9 @@ export type RestoreGeneratedOutputsOutcome = { ok: true; restored: string[] } | 
  * from the content the generated commit's lineage starts at: the path's content at the base, or the content the
  * branch's last generated commit left there (a path the controller already regenerated is not a Developer edit).
  * The put-back is a new ordinary commit on the branch, never a history rewrite, and carries no generated-output
- * trailer, so it earns no exemption itself and the generated commit's verification is unchanged.
+ * trailer, so it earns no exemption itself and the generated commit's verification is unchanged. A git hook runs at
+ * the next commit or push, and anyone who commits can write a trailer, so a hook path is read only from a generated
+ * commit the controller recorded.
  *
  * The scenario corpus is part hand-written: an edit that changes more than its digests and layout stays, the Surface judges it
  * like any other change, and the generator refreshes the digests over it.
@@ -1283,10 +1290,15 @@ export function restoreGeneratedOutputs(input: RestoreGeneratedOutputsInput): Re
   const commits = history.listCommits(input.base, input.head)
   if (commits === null)
     return { ok: false, reason: `the commits between ${input.base} and ${input.head} could not be read` }
+  // Written out here: this module is also loaded alone from scratch, with no local import beside it.
+  const isGitHook = (path: string): boolean => path.toLowerCase().startsWith('.vinaya/hooks/')
+  const recorded = (sha: string, path: string): boolean =>
+    input.evidence?.some((entry) => entry.sha === sha && entry.paths.includes(path)) ?? false
   const sourceOf = (path: string): string => {
     for (const commit of [...commits].reverse()) {
       const parent = commit.parents[0]
       if (generatedCommitTrailer(commit.message) === null || parent === undefined) continue
+      if (isGitHook(path) && !recorded(commit.sha, path)) continue
       if ((history.entry(commit.sha, path)?.oid ?? null) !== (history.entry(parent, path)?.oid ?? null))
         return commit.sha
     }
@@ -1297,6 +1309,9 @@ export function restoreGeneratedOutputs(input: RestoreGeneratedOutputsInput): Re
   try {
     for (const path of paths) {
       const source = sourceOf(path)
+      // An index mark that tells git to skip the file would hide an edited hook from the comparison below.
+      if (isGitHook(path) && listed(git(['ls-files', '-z', '--', path])))
+        git(['update-index', '--no-assume-unchanged', '--no-skip-worktree', '--', path])
       const differs =
         listed(git(['diff', '--name-only', '-z', source, '--', path])) ||
         listed(git(['ls-files', '--others', '--exclude-standard', '-z', '--', path]))

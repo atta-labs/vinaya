@@ -256,7 +256,9 @@ names it. A file only the default branch moved, one a merge left open brings in
 as the merged commit has it, and a declared generated output are not refused;
 an ignored file in the hook folder is no change git reports, so it is not seen.
 A call that only settles a push already sent is not refused here. A hand edit
-of a generated output under the hook folder is put back before the commit. The
+of a generated output under the hook folder is put back before the commit, from
+the default branch or from a generated commit the controller itself recorded; a
+commit that only carries the trailer is not believed. The
 Broker's refusal of a push stays behind this one and returns the same text,
 with the work committed and nothing pushed. Any other push failure outside the
 pre-push hook is still raised.
