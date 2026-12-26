@@ -91,6 +91,7 @@ const workflowRoutes: Record<string, Route> = {
 const workflowWithoutProducers = [
   'workflow:ci.yml:build:Detect docs-only diff',
   'workflow:ci.yml:build:Install dependencies',
+  'workflow:ci.yml:build:Decide whether this push records test reads',
   "workflow:ci.yml:build:Build this pull request's CI plan",
   'workflow:ci.yml:build:Build the Vinaya CLI',
   "workflow:ci.yml:build:Arm this checkout's git hooks routing",
@@ -447,7 +448,7 @@ describe('log entry-path producer inventory', () => {
 
   it("keeps today's no-producer list explicit and shrinking", () => {
     const noProducer = inventory.filter((row) => row.noProducer)
-    expect(noProducer).toHaveLength(144)
+    expect(noProducer).toHaveLength(145)
     expect(noProducer.every((row) => row.noProducer!.trim().length > 0)).toBe(true)
   })
 })
