@@ -21,7 +21,8 @@ import { StationLine } from './harness/StationLine'
 import { StationStates } from './harness/StationStates'
 import { Bento } from './page/Bento'
 import { PageHeads, SectionHeading } from './page/Heads'
-import { Band, BigFigures, ChoiceTiles, NumberedLines, Panel } from './page/Panels'
+import { Band, BigFigures, NumberedLines, Panel } from './page/Panels'
+import { CardsWithFoot, CommandsOnPlate, ListPair, PanelRows, RuleColumns } from './page/SharedLines'
 
 /** Each piece's specimen. A piece in `PRODUCT_GROUPS` without one here is a type error. */
 export const PIECES: Record<PieceId, ComponentType> = {
@@ -29,7 +30,11 @@ export const PIECES: Record<PieceId, ComponentType> = {
   'section-heading': SectionHeading,
   bento: Bento,
   'showcase-panel': Panel,
-  'choice-tiles': ChoiceTiles,
+  'rule-strip': RuleColumns,
+  'paired-lists': ListPair,
+  'row-panel': PanelRows,
+  'footed-cards': CardsWithFoot,
+  'command-band': CommandsOnPlate,
   band: Band,
   'numbered-lines': NumberedLines,
   'big-figures': BigFigures,

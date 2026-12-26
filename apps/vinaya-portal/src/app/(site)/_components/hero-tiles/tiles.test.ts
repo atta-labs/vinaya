@@ -9,7 +9,7 @@ import { OPENING_MARKS } from './tiles-marks'
 import { TILE_WEIGHS, weighsOf } from './tiles-place'
 import { tileRects, type TilesConfig } from './tiles-scene'
 import { timesOf } from './tiles-timing'
-import { SHAPE, TIMING } from './tiles-tokens'
+import { ENGRAVING, SHAPE, TIMING } from './tiles-tokens'
 
 const rowOf = (count: number, more: Partial<TilesConfig> = {}): TilesConfig => ({
   tiles: Array.from({ length: count }, (_, i) => ({ word: `Tile ${i}` })),
@@ -136,21 +136,46 @@ describe('what is cut into the tiles', () => {
     for (const { opening } of Object.values(PAGES)) expect(opening && opening.mark in OPENING_MARKS).toBe(true)
   })
 
-  it('glows from its floor while its tile is lit, in the colours of the fire that cut it', () => {
+  /** what `relight` draws in one scheme, its shape `depth` deep: the colours, and how far from its place the shape is drawn
+   * each time in black */
+  const relit = (dark: boolean, depth = 1) => {
     /* sheets that only note what is drawn on them */
     const drawn: string[] = []
+    const moved: number[] = []
     const spare = () => {
       const c = { save() {}, restore() {}, drawImage() {}, shadowColor: '' } as unknown as CanvasRenderingContext2D
       return { canvas: {} as HTMLCanvasElement, c, w: 10, h: 10 }
     }
-    const draw = (c: CanvasRenderingContext2D, color: string) => {
+    const draw = (c: CanvasRenderingContext2D, color: string, dx: number, dy: number) => {
       drawn.push(color, c.shadowColor)
+      if (color === 'black') moved.push(Math.hypot(dx, dy))
     }
     const cutting = { coal: ['ember'], flame: ['flame'], gold: ['bright'] }
-    const ink = { cut: () => 'black', cutting, scheme: ([dark]: number[]) => dark }
-    relight({ spare, draw, depth: 1, k: 1, pixel: 1, ink })
-    const { floor, heat, lip, spill } = ENGRAVING_LIT
-    for (const { color, strength } of [floor, ...heat, spill]) expect(drawn).toContain(`rgb(${color} / ${strength[0]})`)
+    relight({ spare, draw, depth, k: 1, pixel: 1, ink: { dark, cut: () => 'black', bare: () => 'grey', cutting } })
+    return { drawn, times: (far: number) => moved.filter((m) => Math.abs(m - far) < 1e-6).length }
+  }
+  const { dark, light } = ENGRAVING_LIT
+
+  it('turns to bare metal with a thin black edge in a dark plate, with no fire in it', () => {
+    const { drawn, times } = relit(true)
+    expect(drawn).toContain('grey')
+    expect(times(dark.edge.solid)).toBeGreaterThan(8)
+    expect(drawn.join(' ')).not.toMatch(/ember|flame|bright/)
+  })
+
+  it('has a shorter shadow in the small lines of a dark plate', () => {
+    const reach = (far: number, depth: number) => far * depth * Math.hypot(ENGRAVING.wallX, ENGRAVING.wallY)
+    const { far, small, shallow } = dark.wall
+    expect(relit(true, shallow).times(reach(far, shallow))).toBe(1)
+    expect(relit(true, shallow / 2).times(reach(small, shallow / 2))).toBe(1)
+  })
+
+  it('glows from its floor in a light plate, in the colours of the fire that cut it', () => {
+    const { drawn, times } = relit(false)
+    const { floor, heat, spill, lip } = light
+    for (const { color, strength } of [floor, ...heat, spill]) expect(drawn).toContain(`rgb(${color} / ${strength})`)
     expect(drawn).toContain(`rgb(${lip.color} / 1)`)
+    expect(drawn).not.toContain('grey')
+    expect(times(dark.edge.solid)).toBe(0)
   })
 })

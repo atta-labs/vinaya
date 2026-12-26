@@ -9,7 +9,7 @@ export type DocsPage = { title: string; href: string; line: string; source?: str
 type DocsSection = { title: string; pages: DocsPage[] }
 /** One docs set, with its own sidebar and its entry page at `href`. `prefixes` are other paths it owns. */
 export type DocsGroup = {
-  id: 'start' | 'process' | 'brain' | 'log' | 'configuration' | 'reference'
+  id: 'start' | 'factory' | 'process' | 'brain' | 'log' | 'configuration' | 'reference'
   title: string
   href: string
   prefixes?: string[]
@@ -50,6 +50,20 @@ export const DOCS_NAV: DocsGroup[] = [
           },
           md(S, 'get-started', 'Harness setup', 'Install, upgrade, check, remove', '1.1.0-get-started.md'),
           md(S, 'log-only', 'Log-only setup', 'Use the Log from your own workflow', 'log-only-setup.md')
+        ]
+      }
+    ]
+  },
+  {
+    id: 'factory',
+    title: 'Vinaya Factory',
+    href: `${S}/factory`,
+    line: 'From a document to merged code',
+    sections: [
+      {
+        title: 'Vinaya Factory',
+        pages: [
+          md(S, 'factory', 'Software factory', 'Five stages, three stations and their switches', 'software-factory.md')
         ]
       }
     ]
@@ -106,7 +120,7 @@ export const DOCS_NAV: DocsGroup[] = [
         ]
       },
       {
-        title: 'Life cycle',
+        title: 'Stages',
         pages: [
           {
             title: 'Thinking',

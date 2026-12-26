@@ -56,14 +56,19 @@ Use the component and set the look through its props. Tailwind classes at the ca
 | One value or several from a list, kept readable | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` | `variant`, `chosen` on the trigger | `packages/ui/src/components/select.tsx` |
 | One line to type in | `Input` | — | `packages/ui/src/components/input.tsx` |
 | The same facts about several things | `Table` and its parts | `variant`, `stickyHeader` | `packages/ui/src/components/table` |
+| Several short equal items in a row | `RuleStrip` | `items` (`title` may be its two lines), `numbered`, `level` | `packages/ui/src/components/shared-lines.tsx` |
+| Two lists side by side | `PairedLists` | `lists` (`variant='coming'` for the dashed one, `chip` on an item), `note`, `level` | `packages/ui/src/components/shared-lines.tsx` |
+| Items with texts of very different length | `RowPanel` | `items`, `level` | `packages/ui/src/components/shared-lines.tsx` |
+| Separate cards in a row | `FootedCards` | `cards` (`fact` at the foot, `href` makes the card a link), `level` | `packages/ui/src/components/shared-lines.tsx` |
 | Several features at a glance | `ShowcaseGrid`, `ShowcaseTile` | `alive` on the grid; `size`, `href` on a tile | `packages/ui/src/components/showcase.tsx` |
 | Several surfaces read as one object | `Frame`, `FrameSurface` | `size` (`xs`, or the default) | `packages/ui/src/components/frame.tsx` |
 | A command to run in a terminal | `TerminalCommand` | `command`, `size` | `packages/ui/src/components/terminal-command.tsx` |
+| One or more commands to copy, with a line of explanation | `CommandBand` | `commands` (`does` is the line), `heading`, `level`, `lead`, `link`, `aside` | `packages/ui/src/components/command-band.tsx` |
 | Code in a sentence, code in a block | `Code`, `CodeBlock` | — | `packages/ui/src/components/code.tsx` |
 | Text that opens in place | `Collapsible`, `CollapsibleTrigger`, `CollapsibleContent` | — | `packages/ui/src/components/collapsible.tsx` |
 | A row or a column | `Flex` | `direction`, `gap`, `align`, `justify` | `packages/ui/src/components/layout/flex.tsx` |
 
-For a command, copy the landing's section "In with one command / Out with one command", `apps/vinaya-portal/src/app/(site)/_components/landing/ZeroLockInSection.tsx`. Its label and command are one ready-made part, `LabeledCommandCopy`, in `LandingInteractions.tsx` beside it; a muted sentence goes under.
+In a row of cards, the same things sit on the same lines, and no card is stretched past its content unless something is pinned to its foot: use the four components of `shared-lines.tsx`, never hand-build a card grid.
 
 `Text` and `Heading` take the type props listed in `.claude/rules/ui-components.md` (`variant`, `size`, `weight`, `family`, `tone`, `leading`, `tracking`, `caps`, `italic`); pick from the values their props types declare, never a class. The design system page (`/design-system`) shows the components above as they render.
 

@@ -79,8 +79,9 @@ const HARNESS_WIDTH = 'w-[min(43rem,calc(100vw-2rem))]'
 const BRAIN_WIDTH = 'w-[min(43rem,calc(100vw-2rem))]'
 const DOCS_WIDTH = 'w-[min(34rem,calc(100vw-2rem))]'
 
-/** A row of the footer's map: a name behind its own small icon. The map sends each row to the docs page that
- * explains it (SiteMap.tsx), so the address here is only where a row with no docs page falls back to. */
+/** A row of the footer's map: a name of at most 20 characters, so it never takes a second line, behind its own small
+ * icon. It names the page or the section it opens. The map sends each row to the docs page that explains it
+ * (SiteMap.tsx), so the address here is only where a row with no docs page falls back to. */
 const mapRow = (label: string, fallback: string, iconName = label): TopBarGroupItem =>
   row(label, fallback, '', iconName)
 const mapBlock = (title: string, items: TopBarGroupItem[]): TopBarGroupSection => ({
@@ -97,40 +98,39 @@ const HARNESS_MAP: TopBarGroupSection[] = [
     mapRow('Simple task', '/harness#ways-of-work'),
     mapRow('Vibe issue', '/harness#ways-of-work')
   ]),
-  mapBlock('Life cycle', [
-    mapRow('Think', '/harness#three-stages', 'Thinking'),
-    mapRow('Build', '/harness#three-stages', 'Executing'),
-    mapRow('Merge', '/harness#three-stages', 'Gates'),
-    mapRow('Learn', '/harness#three-stages', 'Vinaya Brain'),
-    mapRow('How planning works', PLAN_REVIEW_LOOP_HREF, 'planner-and-reviewer'),
-    mapRow('How the loop works', DEV_REVIEW_LOOP_HREF, 'developer-and-reviewers'),
+  mapBlock('Stages', [
+    mapRow('Define', '/harness#three-stages'),
+    mapRow('Build', '/harness#three-stages'),
+    mapRow('Merge', '/harness#three-stages')
+  ]),
+  mapBlock('How it runs', [
+    mapRow('Plan review loop', PLAN_REVIEW_LOOP_HREF, 'planner-and-reviewer'),
+    mapRow('Dev review loop', DEV_REVIEW_LOOP_HREF, 'developer-and-reviewers'),
     mapRow('Vinaya Engine', ENGINE_HREF)
   ]),
+  // the agents the docs give a page or a section of their own, after the page that names them all; a reviewer of any
+  // kind is drawn as the Harness page's team draws it
   mapBlock('Agents', [
-    mapRow('Architect and Planner', '/harness#agents'),
-    mapRow('Developer and reviewers', '/harness#agents'),
+    mapRow('Roles', '/harness#agents'),
+    mapRow('Plan reviewer', '/harness#agents', 'Reviewer'),
+    mapRow('Developer', '/harness#agents'),
+    mapRow('Reviewers', '/harness#agents', 'Reviewer'),
     mapRow('Operator', '/harness#agents'),
-    mapRow('Archivist', '/harness#agents'),
-    mapRow('The tool catalogue', '/harness#agents')
+    mapRow('Archivist', '/harness#agents')
   ]),
-  mapBlock('Capabilities', [
-    mapRow('From your CLI', '/harness#what-you-get'),
-    mapRow('From your desktop app', '/harness#what-you-get'),
-    mapRow('Sandboxed agents', '/harness#what-you-get', 'sandboxed-agents'),
-    mapRow('From your tracker', '/harness#what-you-get'),
-    mapRow('To your forge', '/harness#what-you-get'),
-    mapRow('Local or remote', '/harness#what-you-get')
+  mapBlock('Works with', [
+    mapRow('Your tracker', '/harness#what-you-get'),
+    mapRow('Your forge', '/harness#what-you-get'),
+    mapRow('Sandboxed agents', '/harness#what-you-get')
   ]),
   mapBlock('Gates', [
-    mapRow('Required checks before merge', '/harness#what-you-get'),
-    mapRow('Task scope checks', '/harness#what-you-get'),
-    mapRow('Review evidence checks', '/harness#what-you-get'),
-    mapRow('All the checks', '/harness#what-you-get')
+    mapRow('Pull request checks', '/harness#what-you-get'),
+    mapRow('Task scope', '/harness#what-you-get'),
+    mapRow('Evidence freshness', '/harness#what-you-get'),
+    mapRow('All checks', '/harness#what-you-get')
   ]),
-  mapBlock('Fully configurable', [
-    mapRow('Factory switches', `${FACTORY_HREF}#the-line`, 'factory-mode'),
-    mapRow('The loop', '/harness#what-you-get'),
-    mapRow('Your log server', '/harness#what-you-get'),
+  mapBlock('Settings', [
+    mapRow('Vinaya keys', '/harness#what-you-get', 'Configuration'),
     mapRow('Your own checks', '/harness#what-you-get'),
     mapRow('All settings', '/harness#what-you-get')
   ])
@@ -256,10 +256,9 @@ const BRAIN: SiteMenu = {
   footer: [
     mapBlock('Vinaya Brain', BRAIN_STEPS),
     mapBlock('The Log', [
-      mapRow('The Log', '/docs/features/log', 'Log'),
       mapRow('Log SDK', '/docs/features/log/sdk'),
       mapRow('Narration', '/docs/features/log/narration', 'narration'),
-      mapRow('Events', '/docs/features/log/event-contract'),
+      mapRow('Event contract', '/docs/features/log/event-contract', 'Events'),
       mapRow('Delivery', '/docs/features/log/delivery')
     ])
   ]
@@ -267,6 +266,7 @@ const BRAIN: SiteMenu = {
 
 const DOCS_CAPTIONS: Record<(typeof DOCS_NAV)[number]['id'], string> = {
   start: 'Install and run a task',
+  factory: 'Document to merged code',
   process: 'Workflow, roles and gates',
   brain: 'Runs, metrics and findings',
   log: 'The record of each run',
@@ -316,14 +316,14 @@ const FACTORY: SiteMenu = {
     mapBlock('Vinaya Factory', [
       mapRow('The line', `${FACTORY_HREF}#the-line`, 'factory-mode'),
       mapRow('Limits', `${FACTORY_HREF}#limits`, 'Configuration'),
-      mapRow('Rules for every switch', `${FACTORY_HREF}#switches`, 'Gates'),
+      mapRow('Switch rules', `${FACTORY_HREF}#switches`, 'Gates'),
       mapRow('Built and coming', `${FACTORY_HREF}#today`, 'Parts')
     ])
   ]
 }
 
-/** Everything the footer lists in full: the bar's menus in the bar's order, then the factory. */
-export const SITE_MENUS: SiteMenu[] = [HARNESS, BRAIN, DOCS, FACTORY]
+/** Everything the footer lists in full, in the bar's order. */
+export const SITE_MENUS: SiteMenu[] = [HARNESS, BRAIN, FACTORY, DOCS]
 
 export const SITE_LINKS: TopBarNavItem[] = [
   menuLink(HARNESS, HARNESS_WIDTH),

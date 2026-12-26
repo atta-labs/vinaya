@@ -6,7 +6,7 @@ import { TwoWorlds } from '@/app/(site)/vinaya-process/_components/ProcessLandin
 /* one plain sentence for each part of the animation, in the order the camera reaches them */
 const CAPTIONS = [
   'Your team decides what to build.',
-  'Vinaya plans it, builds it, merges it with the merge switch on, and learns.',
+  'Vinaya defines the tasks, builds each one, and merges it with the merge switch on.',
   "Vinaya Brain proposes what's next. You approve; the next plan is better."
 ] as const
 
@@ -18,7 +18,7 @@ export function HarnessLifeCycle() {
   return (
     <TwoWorlds
       id='three-stages'
-      docs='/docs/process#the-three-stages'
+      docs='/docs/process#where-they-sit-in-the-factory'
       shade={1}
       underSky
       renderMiddle={renderDiagram}

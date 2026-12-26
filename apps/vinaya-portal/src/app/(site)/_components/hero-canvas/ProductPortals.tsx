@@ -4,15 +4,24 @@ import { PART_WORDS } from './part-words'
 import './hero-core.css'
 import { cn, Heading, NextLink, Text } from '@vinaya/ui'
 import { useRouter } from 'next/navigation'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { FactoryModeIcon } from '../icons'
+import { FACTORY_HREF } from '../site-pages'
 import { PortalDoor } from './PortalDoor'
 
-const DOORS = [
-  // the same names and lines as the parts' tiles and sections (part-words.ts); the portal sets 'Vinaya' before each name
+const DOORS: readonly { name: string; line: string; href: string; handle?: ReactNode }[] = [
+  // the Harness and the Brain keep the names and lines of their tiles and sections (part-words.ts); the Factory, the two
+  // working as one line, says what its own page's opening says. The portal sets 'Vinaya' before each name
   { name: PART_WORDS.harness.tag, line: PART_WORDS.harness.short, href: '/harness' },
-  { name: PART_WORDS.log.tag, line: PART_WORDS.log.short, href: '/docs/features/log' },
+  {
+    name: 'Factory',
+    line: 'Takes a document to merged code. You choose where the line stops for a person.',
+    href: FACTORY_HREF,
+    // its own mark on the door, as heavy as the handles beside it; still, since each half of the door draws it
+    handle: <FactoryModeIcon size='fill' weight='bold' still className='text-foreground' />
+  },
   { name: PART_WORDS.brain.tag, line: PART_WORDS.brain.short, href: '/brain' }
-] as const
+]
 
 type Scene = {
   setRunning: (on: boolean) => void
@@ -97,7 +106,15 @@ export function ProductPortals({ sky = false }: { sky?: boolean }) {
               scene.fly(i, () => router.push(door.href))
             }}
           >
-            <Heading level={3} variant='subtitle' weight='medium' family='sans' tone='foreground' className='m-0'>
+            <Heading
+              level={3}
+              size='3xl'
+              leading='tight'
+              weight='medium'
+              family='sans'
+              tone='foreground'
+              className='m-0 lg:text-4xl'
+            >
               Vinaya <span className='text-muted-foreground'>{door.name}</span>
             </Heading>
             <span
@@ -112,7 +129,7 @@ export function ProductPortals({ sky = false }: { sky?: boolean }) {
               )}
             >
               <span className='absolute inset-[3%]'>
-                <PortalDoor open={noHover || hovered === i || focused === i} />
+                <PortalDoor open={noHover || hovered === i || focused === i} handle={door.handle} />
               </span>
               <span
                 className='absolute inset-[3%] [clip-path:polygon(50%_0%,93.3%_25%,93.3%_75%,50%_100%,6.7%_75%,6.7%_25%)]'
@@ -121,7 +138,7 @@ export function ProductPortals({ sky = false }: { sky?: boolean }) {
               />
             </span>
             {/* balanced and held in from the column's edges, so neighbouring lines never run into each other */}
-            <Text size='sm' tone='muted' className='m-0 max-w-xs text-balance md:mx-4'>
+            <Text size={{ base: 'lg', lg: 'xl' }} tone='muted' className='m-0 max-w-xs text-balance md:mx-2'>
               {door.line}
             </Text>
           </NextLink>

@@ -147,6 +147,12 @@ describe('what the factory page says is true today', () => {
       ['1 Plan', 'Copy vinaya build <document> --agent claude'],
       ['2 Approve', 'Copy vinaya build --approve <fingerprint>']
     ])
+    const band = page.querySelector('section[aria-label="The command"] [data-slot="command-band"]')
+    expect(band?.querySelector('h2')?.textContent).toBe('One command, twice')
+    expect([...(band?.querySelectorAll('li > p') ?? [])].map((p) => p.textContent?.split(' ')[0])).toEqual([
+      'Plans',
+      'Only'
+    ])
     // the terminal command copies by itself: no other button stands beside it
     expect(page.querySelectorAll('section[aria-label="The command"] button')).toHaveLength(2)
   })
@@ -169,10 +175,42 @@ describe('what the factory page says is true today', () => {
     ])
   })
 
-  it('says that no full run has happened yet', () => {
-    expect(card('Built today')?.textContent).toContain(
-      'A full run from a document to merged code has not happened yet.'
+  it('numbers its four rules in one panel, each title whole', () => {
+    const items = [...page.querySelectorAll('#switches ol > li')]
+    expect(items.map((item) => item.querySelector('h3')?.textContent)).toEqual([
+      'Off by default',
+      'Read from the default branch only',
+      'Every check and review still runs',
+      'Every act is in the Log'
+    ])
+    expect(items.map((item) => item.querySelector('span:not(:has(svg))')?.textContent)).toEqual([
+      '01',
+      '02',
+      '03',
+      '04'
+    ])
+  })
+
+  it('says under both lists that no full run has happened yet', () => {
+    expect(page.querySelector('#today [data-slot="paired-lists-note"]')?.textContent).toBe(
+      'Planning, review and the stop have run on a real document. A full run from a document to merged code has not happened yet.'
     )
+  })
+
+  it('sets every command it lists apart as code', () => {
+    const rows = [...(card('Built today')?.querySelectorAll('li') ?? [])]
+    expect(
+      rows.map((row) => [
+        row.querySelector('p, span:not([aria-hidden])')?.textContent,
+        row.querySelector('code')?.textContent
+      ])
+    ).toEqual([
+      ['The command', 'vinaya build'],
+      ['The limits on this page', undefined],
+      ['The merge switch', 'factoryMode'],
+      ['Findings from the runs', 'vinaya findings'],
+      ['A first Council, one proposal for one finding', 'vinaya council']
+    ])
   })
 
   it('tells the Brain’s commands, built, from its screens, coming', () => {
@@ -203,10 +241,13 @@ describe('the factory in the site’s menus', () => {
     expect(bar('/factory').querySelector('a[href="/factory"]')?.getAttribute('aria-current')).toBe('page')
   })
 
-  it('opens the line from the Harness’s configurable settings', () => {
-    const harness = SITE_MENUS.find((menu) => menu.name === 'Vinaya Harness')
-    const settings = harness?.footer?.find(({ title }) => title === 'Fully configurable')?.items ?? []
-    expect(settings[0]).toMatchObject({ label: 'Factory switches', href: '/factory#the-line' })
+  it('opens the line from its own footer column, and from no other', () => {
+    const lines = SITE_MENUS.flatMap((menu) =>
+      (menu.footer ?? menu.sections).flatMap(({ items }) =>
+        items.filter(({ href }) => href === '/factory#the-line').map(({ label }) => [menu.name, label])
+      )
+    )
+    expect(lines).toEqual([['Vinaya Factory', 'The line']])
   })
 })
 

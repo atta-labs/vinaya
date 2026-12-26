@@ -15,7 +15,7 @@ export function ConfigWindow() {
       name='vinaya.config.json'
       icon={<FileCode2 aria-hidden />}
       code={configFile(switches.merge)}
-      size='xs'
+      size='md'
       lineNumbers
       highlight={[MERGE_LINE]}
       // every value here is what an absent key means already, so there is nothing to copy
@@ -31,7 +31,7 @@ export function ConfigWindow() {
         </Badge>
       }
       foot={
-        <div className='flex flex-wrap items-center justify-between gap-x-6'>
+        <div className='flex flex-wrap items-center justify-between gap-x-3'>
           <Text as='span' size='sm' tone='muted'>
             Each limit here is at its default.
           </Text>

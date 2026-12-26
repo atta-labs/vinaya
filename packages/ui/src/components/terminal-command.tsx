@@ -35,7 +35,9 @@ export function TerminalCommand({ command, size }: { command: string } & Variant
       >
         <Terminal className='size-[1.1em] shrink-0 text-success' />
         <span className='text-background/60 dark:text-muted-foreground'>$</span>
-        <span className='min-w-0 whitespace-normal [overflow-wrap:anywhere]'>{command}</span>
+        <span data-slot='terminal-command-text' className='min-w-0 whitespace-normal [overflow-wrap:anywhere]'>
+          {command}
+        </span>
         <CopySign
           answer={answer}
           className={cn('size-[1.1em] shrink-0', !answer && 'text-background/60 dark:text-muted-foreground')}

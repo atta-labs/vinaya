@@ -5,7 +5,7 @@ import { PART_ENGRAVINGS } from '@/app/(site)/_components/engravings'
 import { LogShot } from '@/app/(site)/_components/hero-canvas/product-showcase/PartShots'
 import { Figures } from '@/app/(site)/_components/loop-page/Figures'
 import { NeverSection } from '@/app/(site)/brain/_components/sections'
-import { Gates, Team } from '@/app/(site)/harness/_components/HarnessSections'
+import { Team } from '@/app/(site)/harness/_components/HarnessSections'
 import { Replay } from '../../sheet'
 import { Shown } from './Shown'
 
@@ -24,15 +24,7 @@ export function Panel() {
   )
 }
 
-/* The next three are the pages' own sections, whole, with the words over them. */
-
-export function ChoiceTiles() {
-  return (
-    <Shown picture where='The gates, on the Harness page'>
-      <Gates />
-    </Shown>
-  )
-}
+/* The next two are the pages' own sections, whole, with the words over them. */
 
 export function Band() {
   return (

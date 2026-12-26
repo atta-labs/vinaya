@@ -99,7 +99,7 @@ Parent: Reference
 
 **Scope ruling** — A ruling of kind widen-surface, change-objectives or waive. It makes the reviews given before it stale. So does a send-back ruling, which is not a scope ruling. A ruling with no kind counts as a scope ruling.
 
-**Software factory** — What Vinaya is: Vinaya Harness and Vinaya Brain working as one line. Document in, merged code out, then the factory learns from its own runs and proposes how to work better. Its stages are Define, Build, Merge, Learn and Propose. See [the overview](/docs/start).
+**Software factory** — What Vinaya is: Vinaya Harness and Vinaya Brain working as one line. Document in, merged code out, then the factory learns from its own runs and proposes how to work better. Its stages are Define, Build, Merge, Learn and Propose. See [Software factory](/docs/start/factory).
 
 **Station** — A point in the software factory where the line waits for a person or goes on alone. There are three: plan approval, merge and proposal approval.
 

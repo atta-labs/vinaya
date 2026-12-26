@@ -9,7 +9,7 @@ import type { ReactNode } from 'react'
 import { BrainShot, EngineShot, LogShot, SdkShot } from './product-showcase/PartShots'
 import { ENGINE_HREF } from '../site-pages'
 
-/* The parts on the landing after the harness (whose part is its Life cycle), one showcase section to a part, in the
+/* The parts on the landing after the harness (whose part is its three steps), one showcase section to a part, in the
    order one task's story runs: the Log that records it and the Brain that reads the record, then the Engine that
    runs Vinaya's workflow and the Log SDK that records a workflow of your own (ProductStory). Each
    section names the part, says what it does (part-words.ts), shows it working on a panel, and a part with a page of
@@ -72,7 +72,7 @@ const STORY: readonly Part[] = [
 function PartSection({ part }: { part: Part }) {
   const words = PART_WORDS[part.key]
   return (
-    // the same column and section heading as the harness's Life cycle before them, so the parts read as one run of
+    // the same column and section heading as the harness's steps before them, so the parts read as one run of
     // sections; the anchor stays on the column, the heading takes its own id
     <div id={words.id} className={cn(WRAP, 'scroll-mt-14 py-10 lg:py-12')}>
       <ShowcaseHeading
