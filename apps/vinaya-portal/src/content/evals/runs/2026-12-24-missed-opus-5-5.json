@@ -1,0 +1,155 @@
+{
+  "id": "2026-12-24-missed-opus-5-5",
+  "set": "missed-bugs",
+  "counted": true,
+  "startedAt": "2026-12-24T14:52:40+07:00",
+  "model": "Claude Opus 5.5",
+  "commit": "446229ab302329fa5ea40bbabff776a19e9e0623",
+  "outputTokens": 143501,
+  "cases": {
+    "pr-1208": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-1391": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-1689": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-2124": {
+      "tries": 1,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2201": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-2340": {
+      "tries": 1,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2342": {
+      "tries": 1,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2348": {
+      "tries": 1,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2353": {
+      "tries": 1,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-2355": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-2420": {
+      "tries": 1,
+      "falseAlarms": 0,
+      "unfinished": 0
+    },
+    "pr-245": {
+      "tries": 1,
+      "named": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-2654": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-2749": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-2851": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-2949": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-2998": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-451": {
+      "tries": 1,
+      "named": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-591": {
+      "tries": 1,
+      "named": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-622": {
+      "tries": 1,
+      "named": 1,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-859": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-872": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-886": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    },
+    "pr-966": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 1,
+      "unfinished": 0
+    },
+    "pr-979": {
+      "tries": 1,
+      "named": 0,
+      "blocked": 0,
+      "unfinished": 0
+    }
+  }
+}

@@ -353,7 +353,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
               </AlertDescription>
             </Alert>
           ) : null}
-          <Tabs defaultValue='story' className='flex min-h-0 min-w-0 flex-1 flex-col px-6 pt-4.5 pb-4'>
+          <Tabs defaultValue='story' change='swap' className='flex min-h-0 min-w-0 flex-1 flex-col px-6 pt-4.5 pb-4'>
             <TabsList aria-label='Task details' className='overflow-x-auto'>
               <TabsTrigger value='story'>Story</TabsTrigger>
               <TabsTrigger value='rounds'>Rounds</TabsTrigger>
