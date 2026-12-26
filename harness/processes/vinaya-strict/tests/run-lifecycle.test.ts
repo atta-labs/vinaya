@@ -130,6 +130,7 @@ import {
   heldPullRequestConflictsLive,
   reentryBoundDetail,
   liveTaskInput,
+  readStartupRateLimitReset,
   runEngine,
   type EngineLifecycleOptions,
   type EngineRunOptions,
@@ -3904,4 +3905,53 @@ describe('the ruling watch writes the escalation record a pause raised during an
       expect(run.reads).toContain(`resolution:${NATURAL}`)
     })
   }
+})
+
+describe('startup reset of a refused GraphQL budget', () => {
+  const RESET = 1_800_000_000
+  const answer = (remaining: number, reset: number): string =>
+    `HTTP/2.0 200 OK\nX-Ratelimit-Remaining: ${remaining}\nX-Ratelimit-Reset: ${reset}\n\n{}`
+
+  /** A stand-in `gh`: its GraphQL answers in turn, the last repeated; its REST budget still has calls left. */
+  function standIn(answers: string[], before = ''): { gh: string; asked: () => number } {
+    const dir = mkdtempSync(join(tmpdir(), 'startup-reset-gh-'))
+    answers.forEach((text, index) => {
+      writeFileSync(join(dir, `answer-${index + 1}`), text)
+    })
+    const gh = join(dir, 'gh')
+    writeFileSync(
+      gh,
+      `#!/bin/sh
+if [ "$2" = rate_limit ]; then echo '{"resources":{"core":{"remaining":10,"reset":${RESET}}}}'; exit 0; fi
+${before}
+echo q >> '${dir}/asked'
+n=$(grep -c q '${dir}/asked')
+[ "$n" -gt ${answers.length} ] && n=${answers.length}
+cat '${dir}'/answer-$n
+exit 1
+`,
+      { mode: 0o755 }
+    )
+    return { gh, asked: () => readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n').length }
+  }
+
+  test('an answer with requests left is not used, and the next with none gives the reset', async () => {
+    const { gh, asked } = standIn([answer(4000, RESET + 60), answer(0, RESET)])
+    expect(await readStartupRateLimitReset(new AbortController().signal, gh)).toBe(RESET)
+    expect(asked()).toBe(2)
+  })
+
+  test('answers that all have requests left give no reset, after four questions', async () => {
+    const { gh, asked } = standIn([answer(4000, RESET)])
+    expect(await readStartupRateLimitReset(new AbortController().signal, gh)).toBeNull()
+    expect(asked()).toBe(4)
+  })
+
+  test('its signal stops it', async () => {
+    const { gh } = standIn([answer(0, RESET)], 'exec sleep 30')
+    const stop = new AbortController()
+    const read = readStartupRateLimitReset(stop.signal, gh)
+    setTimeout(() => stop.abort(), 100)
+    await expect(read).rejects.toThrow()
+  })
 })

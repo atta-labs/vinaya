@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'bun:test'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   execErrorText,
   formatResetUtc,
@@ -101,5 +104,78 @@ describe('execErrorText', () => {
     const err = Object.assign(new Error('Command failed: gh pr list'), { stderr: 'GraphQL: API rate limit exceeded\n' })
     expect(rateLimitBudget(execErrorText(err))).toBe('GraphQL')
     expect(execErrorText(new Error('spawn gh ENOENT'))).toBe('spawn gh ENOENT')
+  })
+})
+
+/** An answer as `gh api -i` prints it: the status line, the budget's headers, then the body. */
+function answer(remaining: number, reset: number): string {
+  return `HTTP/2.0 200 OK\nContent-Type: application/json\nX-Ratelimit-Remaining: ${remaining}\nX-Ratelimit-Reset: ${reset}\n\n{}`
+}
+
+describe('the reset of a refused GraphQL budget, read by the default reader', () => {
+  let dir: string
+  let path: string | undefined
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'rate-limit-gh-'))
+    path = process.env.PATH
+    process.env.PATH = `${dir}:${path ?? ''}`
+  })
+
+  afterEach(() => {
+    process.env.PATH = path
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** A `gh` that gives its GraphQL answers in turn, then repeats the last, and records each call's arguments. */
+  function fakeGh(answers: string[], exit = 0): () => string[] {
+    answers.forEach((text, index) => {
+      writeFileSync(join(dir, `answer-${index + 1}`), text)
+    })
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh
+echo "$1 $2" >> '${dir}/calls'
+[ "$2" = -i ] && echo q >> '${dir}/asked'
+if [ "$2" = rate_limit ]; then echo '{"resources":{"core":{"remaining":0,"reset":${RESET + 600}}}}'; exit 0; fi
+n=$(grep -c q '${dir}/asked')
+[ "$n" -gt ${answers.length} ] && n=${answers.length}
+cat '${dir}'/answer-$n
+exit ${exit}
+`
+    )
+    chmodSync(join(dir, 'gh'), 0o755)
+    return () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n')
+  }
+
+  it('refused GraphQL budget: an answer with requests left is not used, the next with none gives the reset', () => {
+    const calls = fakeGh([answer(4000, RESET + 60), answer(0, RESET)])
+    expect(readRateLimitReset('GraphQL')).toBe(RESET)
+    expect(calls()).toEqual(['api -i', 'api -i'])
+  })
+
+  it('refused GraphQL budget: four answers with requests left give no reset after four questions', () => {
+    const calls = fakeGh([answer(4000, RESET)])
+    expect(readRateLimitReset('GraphQL')).toBeNull()
+    expect(calls()).toHaveLength(4)
+  })
+
+  it('refused GraphQL budget: an answer from a refused, failing command is read', () => {
+    fakeGh([answer(0, RESET)], 1)
+    expect(rateLimitMessage('GraphQL: API rate limit already exceeded')).toBe(
+      'GitHub rate limit (GraphQL), resets at 14:05 UTC'
+    )
+  })
+
+  it('refused GraphQL budget: an answer without headers gives no reset', () => {
+    const calls = fakeGh(['error connecting to api.github.com'], 1)
+    expect(readRateLimitReset('GraphQL')).toBeNull()
+    expect(calls()).toHaveLength(1)
+  })
+
+  it('refused GraphQL budget: a REST refusal asks as before, with no GraphQL question', () => {
+    const calls = fakeGh([answer(0, RESET)])
+    expect(readRateLimitReset('REST')).toBe(RESET + 600)
+    expect(calls()).toEqual(['api rate_limit'])
   })
 })

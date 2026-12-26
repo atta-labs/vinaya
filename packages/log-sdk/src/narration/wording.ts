@@ -46,6 +46,13 @@ const REASONS: Record<string, { words: string; person: boolean }> = {
   escalated: { words: 'a role escalated a question', person: true }
 }
 
+/** The pause cause of a refused GitHub request limit, which the loop waits out itself whatever reason code it names. */
+const GITHUB_LIMIT_CAUSE = 'forge-rate-limit'
+const GITHUB_LIMIT_REASON = {
+  words: "GitHub's request limit is used up, and the run goes on by itself once GitHub resets it",
+  person: false
+}
+
 /** Reasons a pause record names without a code. */
 const PAUSE_WITHOUT_CODE: Record<string, string> = {
   escalation: 'escalation',
@@ -90,19 +97,26 @@ function reasonKey(reasonCode: string | null, fallbackReason: string | null): st
   return reasonCode ?? (fallbackReason ? (PAUSE_WITHOUT_CODE[fallbackReason] ?? null) : null)
 }
 
+function reasonOf(reasonCode: string | null, fallbackReason: string | null, cause: string | null) {
+  if (cause === GITHUB_LIMIT_CAUSE) return GITHUB_LIMIT_REASON
+  const key = reasonKey(reasonCode, fallbackReason)
+  return key ? REASONS[key] : undefined
+}
+
 /**
  * Who a pause or stop reason waits on, read from the same table the lines
  * use: `'person'` when a person has to act, `'loop'` when the loop answers it
  * itself, `null` when the table does not hold the reason. `reasonCode` is a
  * pause's reason code or a stop's condition; `fallbackReason` is a pause's
- * three-value reason, read only when no code is given.
+ * three-value reason, read only when no code is given. `cause` is a pause's
+ * recorded cause: a GitHub request limit waits on the loop.
  */
 export function reasonWaitsOn(
   reasonCode: string | null,
-  fallbackReason: string | null = null
+  fallbackReason: string | null = null,
+  cause: string | null = null
 ): 'person' | 'loop' | null {
-  const key = reasonKey(reasonCode, fallbackReason)
-  const known = key ? REASONS[key] : undefined
+  const known = reasonOf(reasonCode, fallbackReason, cause)
   if (!known) return null
   return known.person ? 'person' : 'loop'
 }
@@ -117,9 +131,12 @@ export function checksLine(round: number | null, green: boolean): NarrationLine 
     : { kind: 'failed', text: `${roundLabel(round)}: the checks failed.` }
 }
 
-export function pausedLine(reasonCode: string | null, fallbackReason: string | null): NarrationLine {
-  const key = reasonKey(reasonCode, fallbackReason)
-  const known = key ? REASONS[key] : undefined
+export function pausedLine(
+  reasonCode: string | null,
+  fallbackReason: string | null,
+  cause: string | null = null
+): NarrationLine {
+  const known = reasonOf(reasonCode, fallbackReason, cause)
   if (known) {
     return known.person
       ? { kind: 'blocked', text: `The loop paused for a person: ${known.words}.` }
@@ -130,9 +147,9 @@ export function pausedLine(reasonCode: string | null, fallbackReason: string | n
 }
 
 /** A pause that records one reason as a single value: the code when it is one, else the reason it names. */
-export function pausedForValue(why: string | null): NarrationLine {
-  if (why === null) return pausedLine(null, null)
-  return pausedLine(why in PAUSE_WITHOUT_CODE ? null : codeOf(why), why)
+export function pausedForValue(why: string | null, cause: string | null = null): NarrationLine {
+  if (why === null) return pausedLine(null, null, cause)
+  return pausedLine(why in PAUSE_WITHOUT_CODE ? null : codeOf(why), why, cause)
 }
 
 export function stoppedLine(condition: unknown): NarrationLine | null {
