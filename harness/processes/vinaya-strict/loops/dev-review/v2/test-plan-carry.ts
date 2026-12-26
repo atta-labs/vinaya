@@ -124,6 +124,68 @@ export function namedTestLines(brief: string): NamedTestLine[] {
   return lines
 }
 
+/** A test file by its name: what a runner of this repository starts. */
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/
+
+export const isTestFilePath = (path: string): boolean => TEST_FILE.test(path)
+
+/**
+ * The test files the Test Plan's commands name, repository-relative and in order: every argument of a line of its
+ * first fenced block that has a test file's name, under the line's `cd <folder> &&` when it has one. The value of
+ * `-t` is a test's name, never a file, and a path outside the repository is not one. Whether a file exists is the
+ * caller's to ask.
+ */
+export function testPlanFiles(brief: string): string[] {
+  const located = locateTestPlanSection(brief)
+  if (!located.found) return []
+  const first = extractFencedBlocks(located.section)[0]
+  if (!first) return []
+  const files = new Set<string>()
+  for (const raw of first.content.split('\n')) {
+    let folder = ''
+    for (const part of (raw.split('→')[0] as string).split('&&')) {
+      const tokens = (part.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((token) => token.replace(/^(["'])(.*)\1$/, '$2'))
+      if (tokens[0] === 'cd') folder = tokens[1] ?? ''
+      for (let at = 0; at < tokens.length; at++) {
+        const token = tokens[at] as string
+        if (token === '-t' || token === '--test-name-pattern') at++
+        else if (!token.startsWith('-') && isTestFilePath(token)) {
+          const path = normalize(join(folder, token))
+          if (!isAbsolute(token) && !path.startsWith('..')) files.add(path)
+        }
+      }
+    }
+  }
+  return [...files]
+}
+
+/** The line a CI log opens a test file's group with; the name is relative to the folder its runner started in. */
+const LOG_GROUP_HEADER = /^##\[group\](.+):$/
+/** The scheduler's line for files that reached the real GitHub CLI, named from the repository root. */
+const LOG_REAL_CLI_LINE = /^\s*(?:vinaya|bun apps\/cli\/src\/index\.ts) schedule: (.+?) reached the real GitHub CLI /
+
+/**
+ * The tracked test files the lines of a red check's log name as failed. The text is untrusted: an absolute name or
+ * one with a parent folder step is dropped, and only a tracked file's own path is ever returned. A name matches the
+ * file whose path equals it or ends with a slash and it; every match is kept, since no kept line says which folder
+ * a runner started in.
+ */
+export function filesNamedByLog(log: string, trackedTestFiles: readonly string[]): string[] {
+  const names = log.split('\n').flatMap((line) => {
+    const header = LOG_GROUP_HEADER.exec(line.trimEnd())
+    if (header) return [header[1] as string]
+    const real = LOG_REAL_CLI_LINE.exec(line)
+    return real ? (real[1] as string).split(', ') : []
+  })
+  const files = new Set<string>()
+  for (const raw of names) {
+    const name = raw.trim().replace(/^(?:\.\/)+/, '')
+    if (name === '' || isAbsolute(name) || name.split('/').includes('..')) continue
+    for (const file of trackedTestFiles) if (file === name || file.endsWith(`/${name}`)) files.add(file)
+  }
+  return [...files]
+}
+
 /** What one named-test run reported: Bun's exit status and its combined output. */
 export type NamedTestRun = { status: number | null; output: string }
 

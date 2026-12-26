@@ -343,6 +343,7 @@ import {
 import {
   loadConfig,
   loadTrustAnchorConfigOrThrow,
+  resolveRoundTests,
   resolveScopeBoundary,
   type VinayaConfig
 } from '../integration/config/compose'
@@ -5224,7 +5225,8 @@ export function publicationReadyPolicies(
   const load = () => loadTrustAnchorConfigOrThrow(() => fetch(repository))
   return {
     readyTestsPolicy: () => readTrustedReadyTestsPolicy(load),
-    requiredCiPolicy: () => readTrustedRequiredCiPolicy(load)
+    requiredCiPolicy: () => readTrustedRequiredCiPolicy(load),
+    roundTestsSetting: () => resolveRoundTests(load())
   }
 }
 
@@ -5392,13 +5394,14 @@ async function runLive(
     // The required check a ready or repair publication owes, from the same trusted read and independent of where its
     // tests run: a locally tested head owes it exactly as a deferred one does.
     if (!repository) throw new Error('ready publication needs the controller repository identity')
-    const { readyTestsPolicy, requiredCiPolicy } = publicationReadyPolicies(repository)
+    const { readyTestsPolicy, requiredCiPolicy, roundTestsSetting } = publicationReadyPolicies(repository)
     const readyRemoteUrl = publicationUrl
     taskInput.v2 = {
       ...liveV2Functions({
         runId: loopId,
         readyTestsPolicy,
         requiredCiPolicy,
+        roundTestsSetting,
         worktreePath: taskInput.worktreePath,
         branch: taskInput.branch,
         store,
