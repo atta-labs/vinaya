@@ -2017,7 +2017,13 @@ export interface DetachedEngineSource {
   dispose: () => void
 }
 
-/** Fetch and materialize the advertised commit in a private checkout with an independent object store. */
+/** The most reads one source copy makes of a default branch that moves during each of them. */
+const SOURCE_MOVED_TIP_READS = 5
+
+/**
+ * Fetch and materialize the advertised commit in a private checkout with an independent object store. A default branch
+ * that moves during the read gives that copy up and starts over on the new tip in a fresh folder, with no wait.
+ */
 export function prepareDetachedEngineSource(
   control: string,
   origin: string,
@@ -2025,44 +2031,49 @@ export function prepareDetachedEngineSource(
   transportEnv = sourceBaseEnvironment()
 ): DetachedEngineSource | null {
   gitRevision(loaded)
-  const root = mkdtempSync(join(control, 'engine-source-'))
-  const dispose = () => rmSync(root, { recursive: true, force: true })
-  try {
-    engineGit(root, transportEnv, 'init', '--quiet', '--template=', '.')
-    const { branch, revision } = advertisedEngineDefault(root, origin, transportEnv)
-    if (revision === loaded) {
+  for (let read = 1; ; read++) {
+    const root = mkdtempSync(join(control, 'engine-source-'))
+    const dispose = () => rmSync(root, { recursive: true, force: true })
+    let moved = false
+    try {
+      engineGit(root, transportEnv, 'init', '--quiet', '--template=', '.')
+      const { branch, revision } = advertisedEngineDefault(root, origin, transportEnv)
+      if (revision === loaded) {
+        dispose()
+        return null
+      }
+      const fetched = 'refs/vinaya-engine/default'
+      engineGit(
+        root,
+        transportEnv,
+        '-c',
+        'fetch.fsckObjects=true',
+        'fetch',
+        '--depth=1',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--no-recurse-submodules',
+        '--',
+        origin,
+        `${branch}:${fetched}`
+      )
+      const current = advertisedEngineDefault(root, origin, transportEnv)
+      if (
+        engineGit(root, transportEnv, 'rev-parse', '--verify', `${fetched}^{commit}`) !== revision ||
+        current.branch !== branch ||
+        current.revision !== revision
+      ) {
+        moved = true
+        throw new Error('the trusted default branch changed during the source read')
+      }
+      engineGit(root, transportEnv, 'checkout', '--detach', '--quiet', revision)
+      if (cleanEngineRevision(root) !== revision)
+        throw new Error('the detached Engine source did not reach the trusted revision')
+      return { root, revision, dispose }
+    } catch (error) {
       dispose()
-      return null
+      if (!moved || read >= SOURCE_MOVED_TIP_READS) throw error
     }
-    const fetched = 'refs/vinaya-engine/default'
-    engineGit(
-      root,
-      transportEnv,
-      '-c',
-      'fetch.fsckObjects=true',
-      'fetch',
-      '--depth=1',
-      '--no-tags',
-      '--no-write-fetch-head',
-      '--no-recurse-submodules',
-      '--',
-      origin,
-      `${branch}:${fetched}`
-    )
-    const current = advertisedEngineDefault(root, origin, transportEnv)
-    if (
-      engineGit(root, transportEnv, 'rev-parse', '--verify', `${fetched}^{commit}`) !== revision ||
-      current.branch !== branch ||
-      current.revision !== revision
-    )
-      throw new Error('the trusted default branch changed during the source read')
-    engineGit(root, transportEnv, 'checkout', '--detach', '--quiet', revision)
-    if (cleanEngineRevision(root) !== revision)
-      throw new Error('the detached Engine source did not reach the trusted revision')
-    return { root, revision, dispose }
-  } catch (error) {
-    dispose()
-    throw error
   }
 }
 
