@@ -28,6 +28,7 @@ import {
   setUpWorld,
   tearDownWorld
 } from './v2-world'
+import { askToLookInside, fixtureGit, innerRepository } from '../../../tests/inner-repository-fixture'
 
 // Version 2 of the developer-review Flow (review locally, push once), end to end on the real runner, Flow and
 // actions with fakes for the forge, the ready push and the agents. This file holds approval in round 1, the
@@ -611,6 +612,41 @@ for (const agent of AGENTS) {
       expect(observed.spawns.developer).toBe(2)
       expect(observed.prompts.developer[1]).toContain('assumptions: required')
       expect(observed.prompts['code-reviewer'][0]).toContain('now reported')
+    })
+  })
+}
+
+for (const agent of AGENTS) {
+  describe(`a round beside an inner repository of the default branch (${agent})`, () => {
+    test('a whole round ends approved and the controller starts its program at no point', async () => {
+      const hold = fixtureDir('v2-inner-repository-')
+      let main: ReturnType<typeof innerRepository> | undefined
+      let task: ReturnType<typeof innerRepository> | undefined
+      let worktreePath = ''
+      const observed = await runV2(agent, {
+        seedRepository: (repo, git) => {
+          main = innerRepository(join(repo, 'dep'), join(hold, 'held'), { name: 'main' })
+          askToLookInside(repo, 'dep')
+          git('add', '.gitmodules', 'dep')
+          git('commit', '-q', '-m', 'record an inner repository')
+        },
+        seedWorktree: (worktree, repo) => {
+          worktreePath = worktree
+          fixtureGit(worktree, 'clone', '-q', join(repo, 'dep'), 'dep')
+          task = innerRepository(join(worktree, 'dep'), join(hold, 'held'), { name: 'task', existing: true })
+          main!.arm()
+          task.arm()
+        }
+      })
+      expect(observed.outcome).toBe('completed')
+      expect(observed.spawns['code-reviewer']).toBe(1)
+      // The world's own git and its stand-in Developer carry the world's identity; theirs are not the controller's.
+      const controller = [...main!.starts(), ...task!.starts()].filter((line) => !/user\.name(=|'=')t'/.test(line))
+      expect(controller).toEqual([])
+      // The program was there to start all along.
+      task!.forget()
+      fixtureGit(worktreePath, 'status', '--porcelain')
+      expect(task!.starts().length).toBeGreaterThan(0)
     })
   })
 }

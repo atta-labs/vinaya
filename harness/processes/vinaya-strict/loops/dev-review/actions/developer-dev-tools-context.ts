@@ -75,6 +75,8 @@ export type DeveloperDevToolDeps = {
   fetchDocumentation?: (input: FetchDocumentationInput) => Promise<DevToolResult<FetchDocumentationResult>>
   /** The early judgement of protected changes, served on the context for a caller that runs checks itself. */
   protectedChangeRefusal?: ProtectedChangeRefusal
+  /** The refusal of a repository inside the worktree that the default branch does not record, or `null`. Asked first, before any precondition of a publication. */
+  innerRepositoryRefusal?: ProtectedChangeRefusal
   /** Told the outcome of every publication attempt (`publish_changes`, `open_pull_request`, `update_pull_request_body`) — a refusal from any gate or injected closure, or a landed attempt — so the loop can tell a turn whose last attempt was refused from one that never tried. */
   onPublicationAttempt?: (result: DevToolResult<unknown>) => void
 }
@@ -85,7 +87,7 @@ export type DeveloperDevToolDeps = {
  * push and pre-push hooks, an unavailable fetch) or from the tool server's input check names a check this list does not.
  */
 export const DEVELOPER_TOOL_GATES: Readonly<Record<string, readonly string[]>> = {
-  publish_changes: ['commit-header', 'publication-preconditions'],
+  publish_changes: ['commit-header', 'inner-repository', 'publication-preconditions'],
   open_pull_request: ['pr-body-gate'],
   update_pull_request_body: ['pr-body-gate']
 }
@@ -188,6 +190,9 @@ export function createDeveloperDevToolContext(deps: DeveloperDevToolDeps): Devel
               validated.code
             )
           }
+          // A commit of such a repository would be refused below as the Developer's own, never naming its folder.
+          const inner = await deps.innerRepositoryRefusal?.()
+          if (inner) return inner
           const preconditions = checkPublicationPreconditions(await deps.readPublicationCheckInput())
           if (!preconditions.ok) {
             return refuse(

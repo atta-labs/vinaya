@@ -423,6 +423,14 @@ describe('read-only tools pass through', () => {
 
 describe('the declared gates of each tool', () => {
   it('every gate a refusal of the tool names is in its declared list, in the order the tool runs them', async () => {
+    const holding = createDeveloperDevToolContext(
+      deps({
+        innerRepositoryRefusal: async () => ({
+          ok: false as const,
+          error: devToolError('policy_refusal', 'same_attempt', 'not_started', 'inner-repository', 'held', 'remove it')
+        })
+      })
+    )
     const ctx = createDeveloperDevToolContext(
       deps({
         validatePrBody: () => ({ ok: false, reason: 'bad body' }),
@@ -435,7 +443,8 @@ describe('the declared gates of each tool', () => {
     const preconditions = checkOf(await ctx.publishChanges('Fix(cli): a valid header'))
     const open = checkOf(await ctx.openPullRequest('t', 'body'))
     const update = checkOf(await ctx.updatePullRequestBody('body'))
-    expect(DEVELOPER_TOOL_GATES.publish_changes).toEqual([header, preconditions])
+    const inner = checkOf(await holding.publishChanges('Fix(cli): a valid header'))
+    expect(DEVELOPER_TOOL_GATES.publish_changes).toEqual([header, inner, preconditions])
     expect(DEVELOPER_TOOL_GATES.open_pull_request).toEqual([open])
     expect(DEVELOPER_TOOL_GATES.update_pull_request_body).toEqual([update])
   })

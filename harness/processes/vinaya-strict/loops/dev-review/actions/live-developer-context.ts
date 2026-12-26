@@ -41,6 +41,8 @@ import { resolveHead } from '../driver/gate-reading.js'
 import {
   ensureDefaultTipObject,
   gitOk,
+  innerRepositories,
+  treeEntriesAt,
   uncommittedPaths,
   withBranchProgramsOff,
   rebuildWorktreeIndex,
@@ -682,9 +684,52 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         if (committed.includes(path)) exempt.add(path)
     return exempt
   }
+  // A repository inside the worktree that the default branch does not record: the refusal naming its folder, or `null`.
+  // The default branch is read from the remote, never from a ref the Developer can move.
+  const innerRepositoryRefusal = () =>
+    withBranchProgramsOff(() => {
+      try {
+        const found = innerRepositories(worktree)
+        const paths = [...new Set([...found.indexed, ...found.untracked])]
+        if (paths.length === 0) return null
+        const tip = defaultRemoteUrl === null ? 'origin/main' : d.readDefaultBranchTip(defaultRemoteUrl)
+        const recorded =
+          tip !== null && (defaultRemoteUrl === null || ensureDefaultTipObject(worktree, tip, defaultRemoteUrl))
+            ? treeEntriesAt(worktree, tip, paths)
+            : null
+        if (recorded === null) throw new Error('the default branch could not be read')
+        const own = paths.filter((path) => !recorded.get(path)?.startsWith('160000 '))
+        if (own.length === 0) return null
+        const named = own.map((path) => `\`${path}\``).join(', ')
+        return {
+          ok: false as const,
+          error: devToolError(
+            'policy_refusal',
+            'same_attempt',
+            'not_started',
+            'inner-repository',
+            `the worktree holds a repository of its own that the default branch does not record: ${named}; nothing was staged, committed, built or checked`,
+            'Remove each named folder, or its `.git` (folder or file), then make the same call again. For one already staged or committed whose files you keep, also run `git rm -r --cached <folder>`.'
+          )
+        }
+      } catch (err) {
+        return {
+          ok: false as const,
+          error: devToolError(
+            'dependency_unavailable',
+            'same_attempt',
+            'not_started',
+            'inner-repository',
+            `the repositories inside the worktree could not be judged: ${firstErrorLine(err instanceof Error ? err.message : String(err), 'git gave no error text')}`,
+            'Restore a readable worktree and default branch and make the same call again.'
+          )
+        }
+      }
+    })
   // Asked before a call builds, commits or runs a check: a protected change of this worktree that the task's Surface
   // does not name is refused while nothing of the branch has run. The refusal at the push stays behind it.
   const protectedChangeRefusal = (rangeHead: string | null) =>
+    innerRepositoryRefusal() ??
     withBranchProgramsOff(() => {
       try {
         rebuildWorktreeIndex(worktree)
@@ -1346,6 +1391,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       ok: true,
       result: await d.readPrView({ branch, repo })
     }),
+    innerRepositoryRefusal: async () => innerRepositoryRefusal(),
     protectedChangeRefusal: async () => protectedChangeRefusal(safeRemoteHead()),
     runChecks: async () => {
       const refusal = protectedChangeRefusal(safeRemoteHead())

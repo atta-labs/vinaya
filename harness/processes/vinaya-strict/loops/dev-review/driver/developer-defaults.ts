@@ -16,9 +16,9 @@ import { sh } from './gate-reading.js'
 import { clearGitReadMemo } from '../v2/git-read-memo.js'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, type ExecFileSyncOptionsWithStringEncoding } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { traceHasRefusingHook } from './git-defaults.js'
+import { innerRepositories, traceHasRefusingHook } from './git-defaults.js'
 import { rmSync } from 'node:fs'
 import { sanitizePublicPauseDetail } from './pause-resume.js'
 import { guardedSpawnSync } from '@harness/kernel/gates/checks/guarded-spawn.js'
@@ -302,16 +302,43 @@ export function defaultInstallWorktreeDependencies(worktreePath: string): void {
   if (inputs !== null) recordInstalledInputs(worktreePath, inputs)
 }
 
+/**
+ * Stages everything the worktree changed without git looking into a repository inside it: `add -A` would start a git
+ * there, which obeys that repository's own settings. Each such folder is left out of the `add`, and the commit a
+ * repository of the index is at is recorded by name. Throws when nothing is left to commit outside a merge, since git's
+ * own refusal of an empty commit looks into every one of them to print the status.
+ */
+function stageWorktree(worktreePath: string, git: readonly string[], env: NodeJS.ProcessEnv): void {
+  const options: ExecFileSyncOptionsWithStringEncoding = { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  try {
+    const inner = innerRepositories(worktreePath, { git: ['-c', 'core.fsmonitor=false'], env })
+    const excluded = [...inner.indexed, ...inner.untracked].map((path) => `:(exclude,literal)${path}`)
+    execFileSync('git', [...git, 'add', '-A', ...(excluded.length > 0 ? ['--', '.', ...excluded] : [])], options)
+    for (const path of inner.indexed) {
+      // The empty prefix proves git read the folder's own repository, not this one around a broken one.
+      const read = spawnSync(
+        'git',
+        ['-c', 'core.fsmonitor=false', '-C', join(worktreePath, path), 'rev-parse', '--show-prefix', 'HEAD'],
+        options
+      )
+      const [prefix, commit] = read.status === 0 ? read.stdout.split('\n') : []
+      if (prefix === '' && commit)
+        execFileSync('git', [...git, 'update-index', '--add', '--cacheinfo', `160000,${commit},${path}`], options)
+    }
+  } finally {
+    clearGitReadMemo('git add')
+  }
+  if (spawnSync('git', [...git, 'rev-parse', '-q', '--verify', 'MERGE_HEAD'], options).status === 0) return
+  if (spawnSync('git', [...git, 'diff', '--cached', '--quiet', '--ignore-submodules=dirty'], options).status === 0)
+    throw new Error('nothing to commit: staging left no change against the last commit')
+}
+
 export function defaultCommitWorktree(worktreePath: string, header: string): CommitWorktreeResult {
   const env = controllerCommitEnv()
   // `core.fsmonitor` names a program git starts when it reads the index; each command of the commit turns it off, and
   // git hands the setting on to the git commands its hooks run.
   const git = ['-c', 'core.fsmonitor=false', '-C', worktreePath]
-  try {
-    execFileSync('git', [...git, 'add', '-A'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  } finally {
-    clearGitReadMemo('git add')
-  }
+  stageWorktree(worktreePath, git, env)
   const traceDir = mkdtempSync(join(tmpdir(), 'vinaya-commit-trace-'))
   const tracePath = join(traceDir, 'trace.jsonl')
   try {
