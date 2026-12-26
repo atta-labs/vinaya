@@ -30,6 +30,11 @@ export interface GeneratorPaths {
   variables?: Record<string, string>
   /** Claude's sandbox may connect to Unix sockets: the Linux host opt-in for a kernel that refuses the sandbox's seccomp step. */
   allowUnixSockets?: boolean
+  /**
+   * The repository's `agentLocalPorts` opt-in: a role that runs commands may listen on this machine's ports and
+   * connect to them. It holds in an evaluation trial as in a normal launch.
+   */
+  allowLocalPorts?: boolean
   /** Seconds one dev-tools call may run; the generators never go below `DEV_TOOLS_TOOL_TIMEOUT_SEC`, which an absent value keeps. */
   devToolsTimeoutSec?: number
   /** The tracked hook folders the task's Surface covers, which are therefore left writable. */

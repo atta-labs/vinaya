@@ -108,6 +108,8 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
   const hasShell = grants.tools.claude.Bash === 'allow'
   const shellAllow = hasShell ? grants.shell.allow : []
   const shellDeny = hasShell ? grants.shell.deny : []
+  // Only a role with a shell of its own gets this machine's ports, in a normal launch and in a trial alike.
+  const localPorts = hasShell && paths.allowLocalPorts === true
   // Refused inside the writable roots, by the shell's sandbox and by the file tools' guard. A role that writes
   // nowhere gets no list at all.
   const refusedPlaces = writableRoots.length === 0 ? [] : gitProgramPlaces(paths.variables, paths.openHookFolders)
@@ -141,6 +143,7 @@ export function generateClaudeSettings(roleGrants: RoleGrants, paths: GeneratorP
       network: {
         allowedDomains: grants.network_domains,
         strictAllowlist: true,
+        ...(localPorts ? { allowLocalBinding: true } : {}),
         // The host opt-in turns off only the sandbox's Unix-socket seccomp filter.
         ...(trial === undefined && paths.allowUnixSockets === true ? { allowAllUnixSockets: true } : {})
       },

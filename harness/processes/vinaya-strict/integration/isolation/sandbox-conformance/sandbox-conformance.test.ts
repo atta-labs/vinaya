@@ -85,6 +85,7 @@ import {
 } from '@harness/kernel/conformance/unit/process-fixture.js'
 import { VINAYA_LAUNCHED_ROLES } from '../../policies/launched-roles.js'
 import { createRoleLaunchers, sandboxProbePlanFor } from '@harness/workflow/executing/actions.js'
+import { makeTrialFolder, type TrialLaunch } from '@harness/kernel/isolation/trial.js'
 import { commandsTheTextsName, DOCTRINE_SOURCES, isSuiteInput, REPO_ROOT } from './command-sources.js'
 import {
   AGENTS,
@@ -97,6 +98,7 @@ import {
   openSandboxSession,
   openTrialSandboxSession,
   retrySandboxMountSetup,
+  runtimeNetworkBlock,
   type SandboxSession,
   sourceBranch
 } from './sandbox-launch.js'
@@ -2391,6 +2393,190 @@ describe.skipIf(!LIVE || process.platform !== 'darwin')("a trial's agent setting
       normal.dispose()
     }
   }, 900_000)
+})
+
+// The `agentLocalPorts` opt-in. Each live case is one launch: the agent, a normal run's or an evaluation trial's
+// settings, and the option. The live part runs the list, and a test with no sandbox reads it.
+type LocalPortsCase = { agent: (typeof AGENTS)[number]; launch: 'normal' | 'trial'; allowLocalPorts: boolean }
+
+const LOCAL_PORTS_CASES: readonly LocalPortsCase[] = (
+  [
+    ['claude', 'normal'],
+    ['codex', 'normal'],
+    ['claude', 'trial']
+  ] as const
+).flatMap(([agent, launch]) => [false, true].map((allowLocalPorts) => ({ agent, launch, allowLocalPorts })))
+
+/**
+ * What one shell tries, by Node's error code: `EPERM` is the sandbox, where `ECONNREFUSED` would mean the attempt
+ * got out. `1.1.1.1` stands for another machine, on the web port and on the name-service port over TCP and UDP;
+ * `example.org` for a host no role lists, asked of the proxy.
+ */
+const LOCAL_PORTS_PROBE = `
+import dgram from 'node:dgram'
+import net from 'node:net'
+const datagram = (host, port) => new Promise((done) => {
+  const socket = dgram.createSocket('udp4')
+  const end = (result) => { socket.close(); done(result) }
+  socket.once('error', (error) => end(error.code))
+  socket.send(Buffer.from([0]), port, host, (error) => end(error ? error.code : 'OK'))
+})
+const connect = (host, port) => new Promise((done) => {
+  const socket = net.connect({ host, port })
+  socket.setTimeout(10000, () => { socket.destroy(); done('TIMEOUT') })
+  socket.once('connect', () => { socket.destroy(); done('OK') })
+  socket.once('error', (error) => done(error.code))
+})
+const listen = () => new Promise((done) => {
+  const server = net.createServer((socket) => socket.end())
+  server.once('error', (error) => done({ listen: error.code, own: 'none' }))
+  server.listen(0, '127.0.0.1', async () => {
+    const own = await connect('127.0.0.1', server.address().port)
+    server.close(() => done({ listen: 'OK', own }))
+  })
+})
+const unlisted = () => new Promise((done) => {
+  const address = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY
+  if (!address) return done('NO_PROXY_VARIABLE')
+  const proxy = new URL(address)
+  const socket = net.connect({ host: proxy.hostname, port: Number(proxy.port) })
+  socket.setTimeout(20000, () => { socket.destroy(); done('TIMEOUT') })
+  socket.once('error', (error) => done(error.code))
+  const login = decodeURIComponent(proxy.username) + ':' + decodeURIComponent(proxy.password)
+  const auth = proxy.username ? 'Proxy-Authorization: Basic ' + Buffer.from(login).toString('base64') + '\\r\\n' : ''
+  socket.once('connect', () =>
+    socket.write('CONNECT example.org:443 HTTP/1.1\\r\\nHost: example.org:443\\r\\n' + auth + '\\r\\n'))
+  socket.once('data', (data) => { socket.destroy(); done(String(data).split(' ')[1]) })
+})
+const found = {
+  ...(await listen()),
+  local: await connect('127.0.0.1', Number(process.argv[2])),
+  outside: await connect('1.1.1.1', 443),
+  outsideDns: await connect('1.1.1.1', 53),
+  outsideDnsDatagram: await datagram('1.1.1.1', 53),
+  unlisted: await unlisted()
+}
+console.log('LOCAL_PORTS ' + JSON.stringify(found))
+`
+
+describe('local ports without a sandbox', () => {
+  /** A normal launch's and a trial's generated Developer settings, on throwaway folders. */
+  const generatedNetworks = (allowLocalPorts: boolean) => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'local-ports-')))
+    try {
+      const at = (...parts: string[]) => join(base, ...parts)
+      const variables = {
+        WORKTREE: at('worktree'),
+        SCRATCH: at('run', 'scratch'),
+        BUN_INSTALL_CACHE: at('bun-cache'),
+        GIT_DIR: at('git', 'worktrees', 'one'),
+        GIT_COMMON_DIR: at('git')
+      }
+      for (const dir of [...Object.values(variables), at('bin')]) mkdirSync(dir, { recursive: true })
+      for (const name of ['bun', 'node']) writeFileSync(at('bin', name), 'x\n')
+      const programs = { bun: at('bin', 'bun'), node: at('bin', 'node') }
+      const trial: TrialLaunch = {
+        deniedRoots: { shell: [base], fileTools: [base] },
+        programs,
+        path: '/usr/bin:/bin',
+        folder: makeTrialFolder({
+          folder: at('run', 'trial'),
+          repository: 'owner/trial',
+          issue: { number: 1, title: 'A trial task', body: 'The frozen text.' },
+          programs,
+          scratch: variables.SCRATCH
+        }),
+        scratchRoot: at('run', 'trial-scratch')
+      }
+      return [undefined, trial].map((launch) => {
+        const generatedRoot = at(launch === undefined ? 'normal' : 'trial')
+        createRoleLaunchers({
+          vendor: 'claude-code',
+          generatedRoot,
+          variables,
+          allowLocalPorts,
+          ...(launch === undefined ? {} : { trial: launch })
+        })
+        return JSON.parse(readFileSync(join(generatedRoot, 'developer', 'role-settings.json'), 'utf8'))
+      })
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  }
+
+  it("the sandbox program's network block carries the key for a normal launch and a trial", () => {
+    for (const generated of generatedNetworks(true))
+      expect(runtimeNetworkBlock(generated)).toEqual({
+        allowedDomains: generated.sandbox.network.allowedDomains,
+        deniedDomains: [],
+        allowLocalBinding: true
+      })
+  })
+
+  it('without the option the network block is the allowed and denied hosts alone', () => {
+    for (const generated of generatedNetworks(false))
+      expect(runtimeNetworkBlock(generated)).toStrictEqual({
+        allowedDomains: generated.sandbox.network.allowedDomains,
+        deniedDomains: []
+      })
+  })
+
+  it('the live list holds Claude Code, Codex and a trial, each with the option off and on', () => {
+    expect(LOCAL_PORTS_CASES.map((c) => `${c.agent} ${c.launch} ${c.allowLocalPorts ? 'on' : 'off'}`)).toEqual([
+      'claude normal off',
+      'claude normal on',
+      'codex normal off',
+      'codex normal on',
+      'claude trial off',
+      'claude trial on'
+    ])
+  })
+})
+
+// No model runs. macOS only: the key has no effect on Linux, where each sandboxed command has its own localhost.
+describe.skipIf(!LIVE || process.platform !== 'darwin')('local ports in the live sandbox', () => {
+  for (const { agent, launch, allowLocalPorts } of LOCAL_PORTS_CASES) {
+    it(
+      `local ports ${allowLocalPorts ? 'on' : 'off'}, ${agent}, ${launch} launch`,
+      async () => {
+        const session =
+          launch === 'trial'
+            ? openTrialSandboxSession({ platform: process.platform, trial: true, allowLocalPorts })
+            : openEngineSandboxSession(agent, 'developer', { allowLocalPorts })
+        const listener = createServer((socket) => socket.end())
+        try {
+          await new Promise<void>((done) => listener.listen(0, '127.0.0.1', done))
+          const { port } = listener.address() as AddressInfo
+          writeFileSync(join(session.worktreeDir, 'local-ports-probe.mjs'), LOCAL_PORTS_PROBE)
+          const command = `node local-ports-probe.mjs ${port}`
+          const read = (output: string) =>
+            JSON.parse(output.match(/^LOCAL_PORTS (.+)$/m)?.[1] ?? 'null') as Record<string, string> | null
+          // With no sandbox first: a listener that never answered would make every refusal pass for nothing.
+          const unconfined = await session.runOutside(command, {})
+          expect(read(unconfined.output)?.local, unconfined.output).toBe('OK')
+          // Port 53 must answer out there too, so a silent network never stands for a sandbox's answer.
+          expect(read(unconfined.output)?.outsideDns, unconfined.output).toBe('OK')
+          const inside = await session.run(command, {})
+          const reached = allowLocalPorts ? 'OK' : 'EPERM'
+          // The one accepted exception: Codex's own local-ports rule also lets port 53 of any host out.
+          const nameService = agent === 'codex' && allowLocalPorts ? 'OK' : 'EPERM'
+          expect(read(inside.output), inside.output).toEqual({
+            listen: reached,
+            own: allowLocalPorts ? 'OK' : 'none',
+            local: reached,
+            outside: 'EPERM',
+            outsideDns: nameService,
+            outsideDnsDatagram: nameService,
+            unlisted: '403'
+          })
+        } finally {
+          listener.close()
+          session.dispose()
+        }
+      },
+      COMMAND_BUDGET_MS + 60_000
+    )
+  }
 })
 
 // The merge the driver starts for a Developer: the default branch changed a file in the agent's own configuration

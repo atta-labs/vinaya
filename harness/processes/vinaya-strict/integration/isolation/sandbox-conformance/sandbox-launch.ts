@@ -457,6 +457,23 @@ function startCanaryAgent(home: string): { socket: string; stop: () => void } {
   return { socket: join(home, '.ssh', 'agent.sock'), stop }
 }
 
+/** The network keys of a generated `role-settings.json` that the sandbox runtime reads. */
+type GeneratedNetwork = { allowedDomains: string[]; allowAllUnixSockets?: boolean; allowLocalBinding?: boolean }
+
+/**
+ * The `network` block of the sandbox runtime's settings file, from the generated settings. A key the generated
+ * settings do not have is left out here too, so the runtime judges the shape that ships.
+ */
+export function runtimeNetworkBlock(generated: { sandbox: { network: GeneratedNetwork } }): Record<string, unknown> {
+  const { allowedDomains, allowAllUnixSockets, allowLocalBinding } = generated.sandbox.network
+  return {
+    allowedDomains,
+    deniedDomains: [],
+    ...(allowAllUnixSockets === true ? { allowAllUnixSockets: true } : {}),
+    ...(allowLocalBinding === true ? { allowLocalBinding: true } : {})
+  }
+}
+
 /**
  * A session that runs a command inside the launch shape the ENGINE generates for one role — Claude Code's
  * generated `role-settings.json`, or Codex's generated `config.toml` — never the standalone dispatch's
@@ -468,7 +485,11 @@ function startCanaryAgent(home: string): { socket: string; stop: () => void } {
  * variables a role must never inherit are injected into the source env so the launch-env allowlist is seen to
  * strip them. No API-key variable is ever placed in the probe environment.
  */
-export function openEngineSandboxSession(agent: Agent, role = 'developer'): SandboxSession {
+export function openEngineSandboxSession(
+  agent: Agent,
+  role = 'developer',
+  options: { allowLocalPorts?: boolean } = {}
+): SandboxSession {
   const worktreeDir = createWorktree(agent)
   const vendor = agent === 'claude' ? 'claude-code' : 'codex'
   // Short on macOS, as the Claude scratch directory is: the run's scratch directory is the launch's TMPDIR.
@@ -494,7 +515,7 @@ export function openEngineSandboxSession(agent: Agent, role = 'developer'): Sand
   try {
     process.env.HOME = fixtureHome
     process.env.SSH_AUTH_SOCK = agentRun.socket
-    launchers = createRoleLaunchers({ vendor, generatedRoot, variables })
+    launchers = createRoleLaunchers({ vendor, generatedRoot, variables, allowLocalPorts: options.allowLocalPorts })
   } finally {
     if (realHome === undefined) delete process.env.HOME
     else process.env.HOME = realHome
@@ -534,7 +555,7 @@ export function openEngineSandboxSession(agent: Agent, role = 'developer'): Sand
     // the runtime does not read; those are proved separately by the static deny-rule check over every role.
     const generated = JSON.parse(readFileSync(join(roleDir, 'role-settings.json'), 'utf8')) as {
       sandbox: {
-        network: { allowedDomains: string[]; allowAllUnixSockets?: boolean }
+        network: GeneratedNetwork
         filesystem: { denyRead?: string[]; allowRead?: string[]; allowWrite: string[]; denyWrite?: string[] }
       }
     }
@@ -542,12 +563,8 @@ export function openEngineSandboxSession(agent: Agent, role = 'developer'): Sand
     writeFileSync(
       settingsPath,
       JSON.stringify({
-        network: {
-          allowedDomains: generated.sandbox.network.allowedDomains,
-          deniedDomains: [],
-          // The host's Unix-socket opt-in ships with the generated settings, so the probes judge that shape too.
-          ...(generated.sandbox.network.allowAllUnixSockets === true ? { allowAllUnixSockets: true } : {})
-        },
+        // The opt-ins ship with the generated settings, so the probes judge that shape too.
+        network: runtimeNetworkBlock(generated),
         filesystem: {
           // The agent socket's directory can repeat a home route (the canary agent sits under `.ssh`); name each path once.
           denyRead: [...new Set(generated.sandbox.filesystem.denyRead ?? [])],
@@ -598,7 +615,11 @@ export type TrialSandboxSession = SandboxSession & {
  * A Developer's shell on a clone of its own, inside the sandbox block the Engine generates for it: with the
  * settings of an evaluation trial, or with a normal run's. The platform is the caller's to say.
  */
-export function openTrialSandboxSession(options: { platform: string; trial: boolean }): TrialSandboxSession {
+export function openTrialSandboxSession(options: {
+  platform: string
+  trial: boolean
+  allowLocalPorts?: boolean
+}): TrialSandboxSession {
   // Short, as the Claude scratch directory is: the sandbox's proxy socket lives under it.
   const root = realpathSync(mkdtempSync(join(claudeScratchRoot(), 'vt-')))
   const worktreeDir = join(root, 'clone')
@@ -630,12 +651,13 @@ export function openTrialSandboxSession(options: { platform: string; trial: bool
     vendor: 'claude-code',
     generatedRoot,
     variables,
+    allowLocalPorts: options.allowLocalPorts,
     ...(trial === undefined ? {} : { trial })
   })
   const roleDir = join(generatedRoot, 'developer')
   const generated = JSON.parse(readFileSync(join(roleDir, 'role-settings.json'), 'utf8')) as {
     sandbox: {
-      network: { allowedDomains: string[] }
+      network: GeneratedNetwork
       filesystem: { denyRead: string[]; allowRead?: string[]; allowWrite: string[]; denyWrite?: string[] }
     }
   }
@@ -643,7 +665,7 @@ export function openTrialSandboxSession(options: { platform: string; trial: bool
   writeFileSync(
     settingsPath,
     JSON.stringify({
-      network: { allowedDomains: generated.sandbox.network.allowedDomains, deniedDomains: [] },
+      network: runtimeNetworkBlock(generated),
       filesystem: {
         denyRead: [...new Set(generated.sandbox.filesystem.denyRead)],
         allowRead: generated.sandbox.filesystem.allowRead ?? [],
