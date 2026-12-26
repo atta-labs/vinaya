@@ -10,7 +10,7 @@ Nothing here runs an agent or decides acceptance. Those come later; this layer g
 
 The harness is internal tooling. No CLI entry, command or other library module imports it — only the harness itself and tests do. `harness/processes/vinaya-strict/evals/suites/not-shipped.test.ts` walks every tracked source file in the repository, reads its imports with the TypeScript compiler's pre-processor (static imports, re-exports, `import()` and `require`) — a relative specifier and an aliased one (`@harness/kernel/…`, `@harness/workflow/…`, resolved through the kernel's one reading of the shared alias table in `harness/kernel/imports/alias-table.ts`) both name a path of the repository — and fails on any importer outside `harness/kernel/evals/`, `harness/processes/vinaya-strict/evals/` and the tests. Because the published CLI bundles only what its entry reaches, nothing of the harness ships. The evals import kernel and workflow files through those two aliases, never through a relative path that climbs three or more folders.
 
-Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `batch-run.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`, `eval-run.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
+Each program of the harness run on its own (`step-one.ts`, `whole-loop.ts`, `batch-run.ts`, `harbor-trial.ts`, `harbor-tasks.ts`, `harbor-grade.ts`, `harbor-results.ts`, `eval-run.ts`, `eval-set.ts`) is an entry point to the Log as the CLI is: before its command starts it installs the Vinaya process's Log sink factory through the kernel's one install call on the integration `process.yaml` declares (`installProcess(vinayaProcessIntegration, ['log'])`), so a Log event any code it reaches records goes to the sink the product builds, never refused for want of one (`harness/kernel/log/log.md`, "The process supplies the reader").
 
 A program of the harness that runs `bun test` and reads its JUnit report back (the structure proof's `run-proof.ts`) names that report through `VINAYA_JUNIT_REPORT`: each `bunfig.toml` writes JUnit to one fixed path that the test preload links to the file this variable names, so a `--reporter-outfile` alone is never written and every case would read back as missing.
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/structure-proof/run-proof.ts contains:[JUNIT_REPORT_ENV]: report -->
@@ -444,7 +444,7 @@ The tests run the local steps for real over a small local repository, with the r
 
 ## Recording and finishing a run
 
-A run is one model, on one commit of Vinaya, over the cases of one set or some of them. `harness/processes/vinaya-strict/evals/eval-run.ts` records its plan before the first try and decides by fixed rules at the end whether it counts. It covers sets of review, developer, whole-loop, tool-selection and source-citation cases. It starts no agent and spends nothing: a session starts the tries with the Harbor and whole-loop programs above and with the live runs of the tool-selection and source-citation suites below, each paid run approved as before. It publishes nothing and judges no set that counts named bugs.
+A run is one model, on one commit of Vinaya, over the cases of one set or some of them. `harness/processes/vinaya-strict/evals/eval-run.ts` records its plan before the first try and decides by fixed rules at the end whether it counts. It covers sets of review, developer, whole-loop, tool-selection and source-citation cases. It starts no agent and spends nothing: a session starts the tries with the Harbor and whole-loop programs above and with the live runs of the tool-selection and source-citation suites below, or runs a whole set with one command ("Running a whole set with one command"), each paid run approved as before. It publishes nothing and judges no set that counts named bugs.
 
 ```sh
 bun harness/processes/vinaya-strict/evals/eval-run.ts start --folder <dir> --set <set.json> --id <run id> --model <exact id> --tries <n> [--case <id>]... [--repeats]
@@ -549,6 +549,62 @@ The file is built from these fields alone and holds no text of a case, a check o
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:export function finishRun(options: FinishOptions, deps: EvalRunDeps = PRODUCTION_DEPS): FinishOutcome { -->
 
 `harness/processes/vinaya-strict/evals/eval-run.test.ts` proves the record and its refusals, each ending, each rule and the handed-over file over job folders, results and tries files written by hand and a throwaway checkout, with no model and no container.
+
+## Running a whole set with one command
+
+`harness/processes/vinaya-strict/evals/eval-set.ts` runs every case of one public set with one exact model. It starts the programs above, and the rules of "Recording and finishing a run" decide whether the run counts.
+
+```sh
+bun harness/processes/vinaya-strict/evals/eval-set.ts --set <set.json> --model <exact id> --tries <n> --folder <dir> --hand-over <dir> [--sandbox <owner/name>]
+bun harness/processes/vinaya-strict/evals/eval-set.ts <the same options> --confirm <run id>
+```
+
+The first command shows the plan and starts nothing. The second runs it. The command exits `0` when done, `1` when the run stopped before every planned try was there, `2` on a refusal or a run that is over for good, and `3` when a finished run stays local.
+
+### Who agrees to a paid run
+
+The Principal's yes for each paid run is given in chat to the session that starts it. No config value and no saved approval replaces it, and the command has no setting that confirms. `--confirm <run id>` is not a permission: it guards against an accident and an old command line. The command refuses, with and without the option, inside a loop's worker or its driver.
+
+### The sets
+
+The set file still says which cases are planned. A small table names the runner of each set by the set's `id`, and every other set is refused by name, a set scored by named bugs and a batch set among them.
+
+| Set | Runner | Needs |
+|---|---|---|
+| `basics` | Harbor, the code and security reviewer suites | `CLAUDE_CODE_OAUTH_TOKEN` |
+| `developer` | Harbor, the developer suite | `CLAUDE_CODE_OAUTH_TOKEN` |
+| `tools` | the live run of the tool-selection suite | the operator's login, as in that suite |
+| `citation` | the live run of the source-citation suite | the operator's login, as in that suite |
+| `whole-loop` | the whole-loop runner | `--sandbox <owner/name>` |
+
+A case its runner does not have is refused before anything is recorded. A `tools` or `citation` set must list exactly the development cases of its program, which always runs all of them. The folder must lie outside the Vinaya checkout.
+
+### The plan
+
+Without `--confirm` the command shows the set, the model, the commit, the number of paid tries, and the output tokens that earlier runs of the same set and model left in the hand-over folder, or `not known`. A file whose `outputTokens` is `null` adds nothing. It writes the plan, with a run id made of the set, the model and the time, to the file `plan` in the folder. Showing a plan again in a folder whose run has not started replaces the plan and its id.
+
+With `--confirm` the id must be the one of the plan shown last, and the set, the model, the number of tries, the commit and the sandbox must still be the plan's. Until the first paid program has started, the plan must also be no older than one hour. A run that stopped goes on with the same id later, while its record still fits.
+
+### The order of a run
+
+1. The command records the run, as `eval-run.ts start` does.
+2. For container cases it converts the tasks once into `tasks/`, with the archive of Vinaya at `vinaya.tar` in the folder, and never writes that archive again. A conversion that did not finish needs a new plan in another folder.
+3. It proves each container case without a model: Harbor's `oracle` agent runs the known solution, with no login in its environment, in a job under `proof/`, which `finish` does not read. A case that does not pass ends the command by name before any paid try. A proof that passed is not repeated.
+4. It starts the missing tries. Container cases are one Harbor job for each try, with the `vinaya` agent on the `engine` backend and `claude-code`, two jobs at once at most. Whole-loop trials run one at a time, on the development split, the `engine` backend and flow `v2`, each with its own result file and attempt number. The tool-selection and source-citation programs run their whole set in one go, with a tries file under `tools/` or `citation/`.
+5. It finishes the run as `eval-run.ts finish` does, and prints the path of the file handed over or the reason why the run stays local.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-set.ts contains:export async function evalSetCommand(argv: readonly string[], deps: EvalSetDeps = PRODUCTION_DEPS): Promise<number> { -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-set.ts contains:export const PLAN_LIFETIME_MS = 60 * 60 * 1000 -->
+
+### When a run stops, and how it goes on
+
+The command reads each try's ending with the reader `finish` uses. A try that was cut off, by a usage limit among other causes, or did not finish is a missing try: no further try starts. The same confirming command then starts the missing tries only, and never repeats a try that finished or ran out of time, so a run never starts more tries that count than its plan showed. More tries need a new plan and a new id.
+
+The tool-selection and source-citation programs cannot start a part of a set, and go on by themselves after a cut-off try. So the command reads their tries file while they run and ends the program at the first try that is cut off or has no ending. Such a run needs a new plan, and its id starts nothing.
+
+A try with no known ending ends the run for good: the command writes the reason to `over` in the folder, and the id starts nothing. An interrupt is passed on to the running programs; the command waits for them and starts nothing after it. While one command works on a folder, another is refused.
+
+`harness/processes/vinaya-strict/evals/eval-set.test.ts` proves the plan, the refusals, the proof, each stop and the end with stand-in programs over the committed set files, with no model and no container.
 
 ## The batch case and the stand-in agent
 

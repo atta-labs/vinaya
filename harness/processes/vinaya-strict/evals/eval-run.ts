@@ -98,7 +98,7 @@ const PRODUCTION_DEPS: EvalRunDeps = { checkoutRoot: REPOSITORY_ROOT, now: Date.
 export class EvalRunRefused extends Error {}
 
 /** Why a run stays local: a sentence that names folders and case ids, never anything a case or an agent wrote. */
-class Local extends Error {}
+export class Local extends Error {}
 
 const refuse = (reason: string): never => {
   throw new EvalRunRefused(reason)
@@ -239,7 +239,7 @@ export function startRun(options: StartOptions, deps: EvalRunDeps = PRODUCTION_D
 // ── the tries ───────────────────────────────────────────────────────────────
 
 /** One try as its own files show it. */
-interface Try {
+export interface Try {
   caseId: string
   ending: TrialEnding
   /** Whether a finished try was right. */
@@ -249,7 +249,7 @@ interface Try {
 }
 
 /** What a try must match to count. */
-interface Planned {
+export interface Planned {
   record: RunRecord
   /** When the record was written. */
   since: number
@@ -480,7 +480,7 @@ function savedTries(planned: Planned, folder: string, suite: TriesSuite, file: s
 }
 
 /** Every try of the run's folder, checked against the record. */
-function readTries(planned: Planned, folder: string, now: number): Try[] {
+export function readTries(planned: Planned, folder: string, now: number): Try[] {
   const jobs = entries(join(folder, HARBOR_FOLDER), 'folders').map((job) => jobTries(planned, folder, job, now))
   checkArchives(
     planned,
