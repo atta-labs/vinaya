@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { ownPatchIdAt } from '@harness/kernel/connectors/git/patch-id.js'
 import { BODY_CHECKS_WORKFLOW_PATH } from '@harness/kernel/gates/ring1-ci/workflows/managed-workflow-paths.js'
 import { principalRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
+import { type LiveRecordEntry, withLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
 import {
   decideMerge,
   mergeBlockers,
@@ -553,6 +554,65 @@ describe('stepMerge record failure', () => {
     expect(outcome).toEqual({ kind: 'merged', head: HEAD, recordError: 'log unavailable' })
     expect(merged).toEqual([77])
     expect(describeMergeOutcome(outcome)).toContain('not recorded')
+  })
+})
+
+describe('a red Principal Test plan wait names what the pull request waits for', () => {
+  const WAIT = 'vinaya check principal-test-plan-wait'
+  const RED = `required check ${WAIT} is completed failure`
+  const body = (principal: string, record: LiveRecordEntry[] = []) =>
+    withLiveRecord(`Closes #1\n\n## Test Plan\n\n${principal}\n`, record)
+  const OPEN_BODY = body(
+    '- [ ] **[principal]** open the page\n- [ ] **[principal]** After merge: watch the release\n- [x] **[principal]** read it',
+    [
+      { command: 'bun test failed.test.ts', head: HEAD, outcome: 'failed', detail: 'exit 1' },
+      { command: 'bun test older.test.ts', head: MOVED, outcome: 'passed', passCount: 3 }
+    ]
+  )
+  const waiting = (name: string, text: string) =>
+    decideMerge(
+      input({}, withChecks([required, checkRun(name, { conclusion: 'FAILURE' })], [], { body: text })) as MergeInput
+    )
+  const line = (name: string, text: string) => waitingReasons(waiting(name, text)).find((r) => r.includes(name))
+
+  test('an unticked principal item, an unticked live line and a live line of another head are each named', () => {
+    const reason = line(WAIT, OPEN_BODY) as string
+    expect(reason.startsWith(RED)).toBe(true)
+    expect(reason).toContain('unticked [principal] open the page')
+    expect(reason).toContain('unticked [live] `bun test failed.test.ts`')
+    expect(reason).toContain(
+      `[live] \`bun test older.test.ts\` was recorded at head ${MOVED}, not the current head ${HEAD}`
+    )
+    expect(reason).not.toContain('After merge')
+    expect(reason).not.toContain('read it')
+  })
+
+  test('a body with no open item and any other red check keep the text', () => {
+    expect(line(WAIT, body('- [ ] **[principal]** After merge: watch the release'))).toBe(RED)
+    expect(line(WAIT, '')).toBe(RED)
+    expect(line('unit', OPEN_BODY)).toBe('required check unit is completed failure')
+  })
+
+  test('the pull request is read with one request, and the work left for a run is unchanged', () => {
+    let requests = 0
+    const read = readMergeReading(
+      repo,
+      77,
+      PRINCIPALS,
+      () => {
+        requests += 1
+        return JSON.stringify({ number: 77, headRefName: BRANCH, headRefOid: HEAD, comments: [], body: OPEN_BODY })
+      },
+      () => [],
+      () => ({ head: HEAD, runs: [], statuses: [] })
+    )
+    expect(requests).toBe(1)
+    expect(read?.body).toBe(OPEN_BODY)
+    const work = (text: string) => {
+      const decision = waiting(WAIT, text)
+      return decision.kind === 'waiting' ? decision.work : undefined
+    }
+    expect(work(OPEN_BODY)).toEqual(work(''))
   })
 })
 

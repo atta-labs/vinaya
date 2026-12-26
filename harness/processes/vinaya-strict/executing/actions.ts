@@ -2050,6 +2050,62 @@ function heldCompletionEvents(results: Results): DevReviewLoopEventInput[] {
   }
 }
 
+/**
+ * The line outcomes this run's live-check step recorded at `head`, when every one of `commands` passed there; null
+ * otherwise.
+ */
+function liveOutcomesPassedAt(results: Results, head: string, commands: readonly string[]): LiveRecordEntry[] | null {
+  const stdout = stdoutOf(results['run-live-checks'])
+  if (!stdout) return null
+  try {
+    const record = JSON.parse(stdout) as { head?: unknown; live?: unknown }
+    if (record.head !== head || !Array.isArray(record.live)) return null
+    const live = record.live as LiveRecordEntry[]
+    return commands.every((command) => live.some((entry) => entry.command === command && entry.outcome === 'passed'))
+      ? live
+      : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * What a failed `[live]` line on a carried approval still has to log: the round's own events were logged when the
+ * approval was cast, so only the last round's stop and pause, and the close this run held back.
+ */
+function carriedWithdrawalEvents(
+  loopId: string,
+  round: number,
+  atCap: boolean,
+  held: readonly DevReviewLoopEventInput[]
+): DevReviewLoopEventInput[] {
+  if (!atCap) return []
+  const event = (fields: Record<string, unknown>) =>
+    ({ kind: 'dev_review_loop', payload: {}, loop_id: loopId, round, ...fields }) as unknown as DevReviewLoopEventInput
+  return [
+    event({ event: 'stop_condition_met', condition: 'max_rounds' }),
+    event({ event: 'paused', reason: 'principal_item', reason_code: 'max_rounds' }),
+    ...held
+  ]
+}
+
+/**
+ * Whether a failed `[live]` line withdrew the approvals and no reviewers' assessment has judged the change since:
+ * then nothing carries, and the next head is reviewed in full.
+ */
+export function liveWithdrawalStands(results: Results): boolean {
+  const seqOf = (step: string): number => {
+    try {
+      const seq = (JSON.parse(stdoutOf(results[step]) ?? '') as { seq?: unknown }).seq
+      return typeof seq === 'number' ? seq : 0
+    } catch {
+      return 0
+    }
+  }
+  // Only a withdrawal's record carries a sequence number; a standing approval's does not.
+  return seqOf('run-live-checks') > seqOf('assess-round')
+}
+
 /** The live-check step's exit result asks for the Developer when it did not exit zero. */
 export function isLiveWithdrawn(examined: StepNodeResult): boolean {
   return examined.exitCode !== 0
@@ -3796,11 +3852,14 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   'vinaya.run-live-checks': {
     adapts: [runLiveChecks, routeCompletionEvents],
     build: (task) => async (context) => {
-      const assessment = readAssessment(context.results)
-      if (assessment.decision.type !== 'publish')
+      // Carried approvals stand for the approval: no assessment of this run has to exist, and an older one may say else.
+      const carried = task.flow === 'v2' ? carriedApprovals(context.results) : null
+      const assessment = carried === null ? readAssessment(context.results) : null
+      if (assessment !== null && assessment.decision.type !== 'publish')
         throw new Error(`run-live-checks reached after a ${assessment.decision.type} decision, not a publish`)
       const readHead = task.bound?.readWorktreeHead ?? readWorktreeHead
-      const head = readHead(task.worktreePath)
+      // Carried approvals cover the head they were carried to and no other, so the lines run at that one.
+      const head = carried === null ? readHead(task.worktreePath) : carried.head
       if (head === null) throw new Error(`run-live-checks could not read the head of ${task.worktreePath}`)
       if (task.frozenBrief === undefined) throw new Error('run-live-checks has no frozen brief wired to read')
       // Fails closed: a brief that cannot be read, or whose `[live]` lines cannot be learned, stops the run.
@@ -3812,11 +3871,20 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
           `the live check could not read the frozen brief's [live] lines at ${head}: ${error instanceof Error ? error.message : String(error)}`
         )
       }
+      // A pass this run already recorded at this head stands, with its outcomes: a pull request that opens later is
+      // recorded from them.
+      const passed = liveOutcomesPassedAt(context.results, head, commands)
       const { failures, entries } =
-        commands.length === 0 ? { failures: [], entries: [] } : await runLiveGate(task, head, commands)
+        commands.length === 0 || passed !== null
+          ? { failures: [], entries: passed ?? [] }
+          : await runLiveGate(task, head, commands)
       if (failures.length === 0) {
-        // The approval stands: the journal's close waits for the publish step, everything else is logged now.
-        const routed = routeCompletionEvents(assessment.events, 'publish')
+        // The approval stands: the journal's close waits for the publish step, everything else is logged now. A carried
+        // approval's round was logged when it was cast, so its held close is only handed on.
+        const routed =
+          assessment === null
+            ? { toLogNow: [], toDeferUntilPublish: heldCompletionEvents(context.results) }
+            : routeCompletionEvents(assessment.events, 'publish')
         return ok(
           JSON.stringify({
             outcome: 'publish',
@@ -3831,8 +3899,15 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       // A failed line withdraws the approval: the round's held verdicts are never published.
       const round = task.reviewRound()
       ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, round)
-      const atCap = round >= assessment.state.config.maxRounds
-      const withdrawn = withdrawApprovedRound(assessment.events, assessment.state, atCap)
+      const state = assessment === null ? carriedLoopState(context.results, task.loopState) : assessment.state
+      const atCap = round >= state.config.maxRounds
+      const withdrawn = withdrawApprovedRound(
+        assessment === null
+          ? carriedWithdrawalEvents(state.config.loopId, round, atCap, heldCompletionEvents(context.results))
+          : assessment.events,
+        state,
+        atCap
+      )
       const routed = routeCompletionEvents(withdrawn.events, atCap ? 'pause' : 'dispatch_developer')
       const stdout = recordOutput(context.results, withdrawn.state, {
         outcome: atCap ? 'pause' : 'revise',
@@ -3850,7 +3925,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         if (!task.handoff) throw new Error('run-live-checks decided a pause but no handoff is wired to make it durable')
         task.handoff.pause({
           reason: 'max_rounds',
-          detail: `max rounds: ${assessment.state.config.maxRounds} — both reviewers approved ${head}, but its \`[live]\` line(s) failed: ${failures.map((f) => `\`${f.command}\` (${f.detail})`).join(', ')}`
+          detail: `max rounds: ${state.config.maxRounds} — both reviewers approved ${head}, but its \`[live]\` line(s) failed: ${failures.map((f) => `\`${f.command}\` (${f.detail})`).join(', ')}`
         })
       } else {
         // The round advances exactly as it does for a reviewer's blocking finding.

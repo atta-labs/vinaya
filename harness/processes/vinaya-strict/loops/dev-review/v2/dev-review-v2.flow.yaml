@@ -51,10 +51,10 @@ steps:
     action: vinaya.v2-classify-conflict-repair
     decision: { examine: prove-conflict-repair, if_true: develop, if_false: classify-approval-carry, max_revisions: 3 }
   # A proven repair is judged against the approvals the conflict was recorded with, by the pull request's own patch
-  # (zero-context, from each head's own merge base with the default branch). Unchanged, the approvals carry: the ready
-  # push and CI run on the repaired head with no review, scan or live check. Changed, the reviewers judge only the
-  # interdiff against those approvals; with no approvals to carry, a fresh review. As with the Developer, the carried
-  # step is listed before the decision that routes to it, and the ready push follows it.
+  # (zero-context, from each head's own merge base with the default branch). Unchanged, the approvals carry: the live
+  # check, the ready push and CI run on the repaired head with no review, scan or local check. Changed, the reviewers
+  # judge only the interdiff against those approvals; with no approvals to carry, a fresh review. As with the Developer,
+  # the carried step is listed before the decision that routes to it, and the live check follows it.
   - id: carry-approvals
     type: mechanical
     action: vinaya.v2-carry-approvals
@@ -104,15 +104,17 @@ steps:
     type: mechanical
     action: vinaya.build-revision-handoff
     decision: { examine: assess-round, if_true: develop, if_false: run-live-checks, max_revisions: 3 }
-  - { id: run-live-checks, type: mechanical, action: vinaya.run-live-checks }
+  # Reached from the handoff's decision on an approval, or straight from carried approvals: the brief's `[live]` lines
+  # run on the approved head, unless they already passed at it.
+  - { id: run-live-checks, type: mechanical, action: vinaya.run-live-checks, depends_on: [carry-approvals] }
   - id: classify-live-result
     type: mechanical
     action: vinaya.classify-live-result
     decision: { examine: run-live-checks, if_true: develop, if_false: ready-push, max_revisions: 3 }
   # Both reviewers approved: the ready push runs the selected tests on the approved head (only what a refused one
   # failed plus what the fix affects, when it follows a refusal). Refused goes back to the Developer with the tests.
-  # Reached from the live check's decision, or straight from carried approvals.
-  - { id: ready-push, type: mechanical, action: vinaya.v2-ready-push, depends_on: [carry-approvals] }
+  # Reached from the live check's decision, for a new approval and for a carried one.
+  - { id: ready-push, type: mechanical, action: vinaya.v2-ready-push }
   - id: classify-ready-push
     type: mechanical
     action: vinaya.v2-classify-ready-push

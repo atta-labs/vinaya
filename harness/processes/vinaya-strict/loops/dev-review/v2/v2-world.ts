@@ -80,6 +80,8 @@ export interface Scenario {
   live?: readonly string[]
   /** Whether the host holds the agent sign-ins a `[live]` line may name; default it does. */
   signedIn?: boolean
+  /** Whether this run of a `[live]` line (1-based, over the whole world) fails; default none does. */
+  liveFails?: (run: number) => boolean
   /** Whether this pull request body write (1-based attempt) fails; default none does. */
   bodyWriteFails?: (attempt: number) => boolean
   evidenceResult?: (attempt: number) => Awaited<ReturnType<NonNullable<V2Functions['writeEvidence']>>>
@@ -725,7 +727,9 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       liveVendorSignedIn: () => scenario.signedIn ?? true,
       runLiveCommand: async (command) => {
         world.liveRuns.push(command)
-        return { exitCode: 0, timedOut: false, output: '3 pass\n0 fail\n' }
+        return scenario.liveFails?.(world.liveRuns.length)
+          ? { exitCode: 1, timedOut: false, output: '2 pass\n1 fail\n' }
+          : { exitCode: 0, timedOut: false, output: '3 pass\n0 fail\n' }
       },
       prepareLiveCheckout: async () => ({ cwd: worktree, dispose: () => {} }),
       // Posts a carried verdict once per head and seat, then reads it back through the gate's own extractor.
