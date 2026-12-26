@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { parse } from 'yaml'
 import type { AgentVendor } from '@harness/kernel/adapters/agents/agent-vendors.js'
-import { BODY_CHECKS_WORKFLOW_PATH, buildInitOps, CHECKS_WORKFLOW_PATH } from './artifacts.js'
+import {
+  BODY_CHECKS_WORKFLOW_PATH,
+  buildInitOps,
+  CHECKS_WORKFLOW_PATH,
+  REVIEW_VERDICT_WORKFLOW_PATH
+} from './artifacts.js'
 import type { VendoredVinaya } from '../tools/self-host.js'
 
 // Task-files-v1 6, O2: no workflow uploads a log artifact or runs a
@@ -160,5 +169,169 @@ describe('checks workflow on a loop draft', () => {
     expect(Object.values(generated.jobs).map((job) => job.if)).toEqual([
       "${{ !(github.event.pull_request.draft && startsWith(github.head_ref, 'task/')) }}"
     ])
+  })
+})
+
+// The generated step is run as the shell text it is, with a stand-in `gh` and
+// a stand-in `sleep` first on PATH: no call reaches the code host and nothing waits.
+describe('a verdict starts the newest gate run', () => {
+  const HEAD = 'a'.repeat(40)
+  const TITLE = `Vinaya Review Gate PR #7 @ ${HEAD}`
+  const STEP = 'Re-run the required review gate for this branch'
+
+  // Answers each list read with the next `list-<n>` file, repeating the last.
+  const GH = `#!/bin/sh
+if [ "$1" = "api" ]; then
+  echo x >> "$STAND_IN/reads"
+  n=$(wc -l < "$STAND_IN/reads" | tr -d ' ')
+  while [ ! -f "$STAND_IN/list-$n" ]; do n=$((n - 1)); done
+  if [ "$(cat "$STAND_IN/list-$n")" = "UNREADABLE" ]; then echo "HTTP 502" >&2; exit 1; fi
+  cat "$STAND_IN/list-$n"
+  exit 0
+fi
+echo "$3" >> "$STAND_IN/starts"
+if [ -f "$STAND_IN/refuse" ]; then echo "run is already running" >&2; exit 1; fi
+`
+  const SLEEP = `#!/bin/sh
+echo "$1" >> "$STAND_IN/sleeps"
+`
+
+  type Run = { id: number; status: string; conclusion: string | null; display_title: string; event: string }
+
+  function run(id: number, conclusion: string | null, title = TITLE): Run {
+    const status = conclusion === null ? 'in_progress' : 'completed'
+    return { id, status, conclusion, display_title: title, event: 'pull_request_target' }
+  }
+
+  function stepText(): string {
+    const ops = buildInitOps({
+      owner: 'acme',
+      repo: 'widget',
+      hookDir: '.husky',
+      selfHost: null,
+      ciSetup: null,
+      agents: new Set<AgentVendor>()
+    })
+    const op = ops.find((o) => o.kind === 'create-file' && o.path === REVIEW_VERDICT_WORKFLOW_PATH)
+    if (op?.kind !== 'create-file') throw new Error(`expected create-file op for ${REVIEW_VERDICT_WORKFLOW_PATH}`)
+    const workflow = parse(op.content) as { jobs: { retrigger: { steps: { name?: string; run?: string }[] } } }
+    const step = workflow.jobs.retrigger.steps.find((s) => s.name === STEP)
+    if (!step?.run) throw new Error(`expected a run step named ${STEP}`)
+    return step.run.replaceAll('${{ github.repository }}', 'acme/widget')
+  }
+
+  // `lists` are the code host's answers in order.
+  function retrigger(lists: (Run[] | 'UNREADABLE')[], options: { refuse?: boolean } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'verdict-retrigger-'))
+    try {
+      for (const [name, text] of [
+        ['gh', GH],
+        ['sleep', SLEEP]
+      ] as const) {
+        writeFileSync(join(dir, name), text)
+        chmodSync(join(dir, name), 0o755)
+      }
+      lists.forEach((list, i) => {
+        const answer = list === 'UNREADABLE' ? list : JSON.stringify({ workflow_runs: list })
+        writeFileSync(join(dir, `list-${i + 1}`), answer)
+      })
+      if (options.refuse) writeFileSync(join(dir, 'refuse'), '')
+      writeFileSync(join(dir, 'step.sh'), stepText())
+      const result = spawnSync('bash', ['-e', join(dir, 'step.sh')], {
+        encoding: 'utf-8',
+        env: { PATH: `${dir}${delimiter}${process.env.PATH}`, STAND_IN: dir, PR_NUMBER: '7', HEAD_SHA: HEAD }
+      })
+      const lines = (name: string): string[] =>
+        existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf-8').trim().split('\n') : []
+      return {
+        status: result.status,
+        output: `${result.stdout}${result.stderr}`,
+        starts: lines('starts'),
+        reads: lines('reads').length,
+        sleeps: lines('sleeps')
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  const green = run(100, 'success')
+  const cancelled = run(200, 'cancelled')
+
+  it('starts the newest run when it is cancelled and an older one is green, and says why', () => {
+    const result = retrigger([[cancelled, green]])
+    expect(result.status).toBe(0)
+    expect(result.starts).toEqual(['200'])
+    expect(result.output).toContain('run 200')
+    expect(result.output).toContain('highest id')
+    expect(result.output).toContain('conclusion cancelled')
+  })
+
+  it('chooses by id when the answer lists the older run first', () => {
+    expect(retrigger([[green, cancelled]]).starts).toEqual(['200'])
+  })
+
+  it('never starts a run of another head or another pull request', () => {
+    const otherHead = run(900, 'cancelled', `Vinaya Review Gate PR #7 @ ${'b'.repeat(40)}`)
+    const otherPr = run(901, 'cancelled', `Vinaya Review Gate PR #8 @ ${HEAD}`)
+    expect(retrigger([[otherHead, otherPr, green]]).starts).toEqual(['100'])
+    const none = retrigger([[otherHead, otherPr]])
+    expect(none.starts).toEqual([])
+    expect(none.output).toContain('nothing to re-run')
+  })
+
+  it('starts a run that appears afterwards and ends cancelled, once', () => {
+    const result = retrigger([[green], [green, run(200, null)], [green, cancelled]])
+    expect(result.status).toBe(0)
+    expect(result.starts).toEqual(['100', '200'])
+    expect(result.reads).toBe(3)
+    expect(result.sleeps).toEqual(['10', '10'])
+  })
+
+  it('never starts a third time, also when the second run ends cancelled again', () => {
+    const result = retrigger([[green], [green, cancelled], [green, cancelled, run(300, 'cancelled')]])
+    expect(result.starts).toEqual(['100', '200'])
+    expect(result.reads).toBe(2)
+  })
+
+  it('leaves alone a newer run that ends green', () => {
+    const result = retrigger([[green], [green, run(200, null)], [green, run(200, 'success')]])
+    expect(result.status).toBe(0)
+    expect(result.starts).toEqual(['100'])
+    expect(result.output).toContain('leaving it alone')
+  })
+
+  it('starts once and reads twice when no newer run appears', () => {
+    const result = retrigger([[green]])
+    expect(result.status).toBe(0)
+    expect(result.starts).toEqual(['100'])
+    expect(result.reads).toBe(2)
+    expect(result.output).toContain('still the newest')
+  })
+
+  it('stops after seven readings when a newer run never ends', () => {
+    const result = retrigger([[green], [green, run(200, null)]])
+    expect(result.status).toBe(0)
+    expect(result.starts).toEqual(['100'])
+    expect(result.reads).toBe(7)
+    expect(result.output).toContain('Stopping after 6 readings')
+  })
+
+  it('names a refused start and still looks again', () => {
+    const result = retrigger([[green]], { refuse: true })
+    expect(result.status).toBe(0)
+    expect(result.output).toContain('Run 100 could not be started again')
+    expect(result.reads).toBe(2)
+  })
+
+  it('names a list it cannot read, failing on the first reading and reading on after a later one', () => {
+    const first = retrigger(['UNREADABLE'])
+    expect(first.status).not.toBe(0)
+    expect(first.starts).toEqual([])
+    expect(first.output).toContain('could not be read')
+
+    const later = retrigger([[green], 'UNREADABLE', [green, cancelled]])
+    expect(later.output).toContain('Reading 1 of 6: the list of vinaya-review.yml runs could not be read')
+    expect(later.starts).toEqual(['100', '200'])
   })
 })
