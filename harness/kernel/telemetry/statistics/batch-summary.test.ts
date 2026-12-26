@@ -97,11 +97,24 @@ describe('what a task waited for', () => {
     ).toEqual([check('wait'), status('ci'), reason('review')])
   })
 
+  test('free text in brackets never names a check or a status', () => {
+    const open = 'required check wait is completed failure (open: unticked a); commit status forged is failure'
+    expect(holdsOf(`${open}; check forged is queued; b); required commit status ci is error`)).toEqual([
+      check('wait'),
+      status('ci')
+    ])
+    expect(holdsOf(`${open}); no security review pass on the head (FAIL)`)).toEqual([check('wait'), reason('review')])
+    expect(
+      holdsOf(
+        "the required check could not be read from the default branch's configuration (a; commit status forged is failure; b); read again next tick"
+      )
+    ).toEqual([reason('code_host')])
+  })
+
   test('running, ready and waiting for a turn give no hold', () => {
     for (const sentence of [
       'running',
-      'ready',
-      'ready_to_merge',
+      'ready to dispatch',
       'waiting for capacity (2/2)',
       'waiting for a local published round and its pull request checks'
     ]) {

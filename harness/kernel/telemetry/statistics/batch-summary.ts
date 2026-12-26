@@ -100,7 +100,7 @@ const printable = (text: string): string => text.replace(/\p{Cc}/gu, ' ')
 
 /** Sentences that give no hold: the task is running, or only in its turn. */
 const IN_TURN = [
-  /^(?:running|ready|ready_to_merge)$/,
+  /^(?:running|ready to dispatch)$/,
   /^waiting for capacity \(\d+\/\d+\)$/,
   /^waiting for a local published round and its pull request checks$/
 ]
@@ -111,7 +111,7 @@ const REASON_SENTENCES: readonly (readonly [RegExp, BatchHoldReason])[] = [
   [/^the review gate on the head is /, 'review'],
   [/^no (?:code review approval|security review pass) on the head /, 'review'],
   [/^a send-back ruling is not consumed yet$/, 'ruling'],
-  [/^a Principal ruling is newer than the publication$/, 'ruling'],
+  [/^a \S+ ruling is newer than the publication$/, 'ruling'],
   [/^the pull request head branch is /, 'head'],
   [/^the pull request reports head /, 'head'],
   [/^the checks were read for head /, 'head'],
@@ -135,6 +135,11 @@ const CHECK_SENTENCES = [
 /** An older record says `commit status` without `required`. */
 const STATUS_SENTENCE = /^(?:required )?commit status (.+?) is (?:failure|error|pending|expected)$/
 
+function reasonOfSentence(sentence: string): BatchHold | null {
+  const reason = REASON_SENTENCES.find(([pattern]) => pattern.test(sentence))
+  return reason ? { type: 'reason', name: reason[1] } : null
+}
+
 function holdOfSentence(sentence: string): BatchHold | null {
   for (const pattern of CHECK_SENTENCES) {
     const name = pattern.exec(sentence)?.[1]
@@ -142,28 +147,34 @@ function holdOfSentence(sentence: string): BatchHold | null {
   }
   const status = STATUS_SENTENCE.exec(sentence)?.[1]
   if (status !== undefined) return { type: 'status', name: printable(status) }
-  const reason = REASON_SENTENCES.find(([pattern]) => pattern.test(sentence))
-  return reason ? { type: 'reason', name: reason[1] } : null
+  return reasonOfSentence(sentence)
 }
 
 const holdKey = (hold: BatchHold): string => `${hold.type}:${hold.name}`
 
+/** A sentence that carries free text in brackets: the open items of a wait, or why a required check was unreadable. */
+const opensFreeText = (sentence: string): boolean =>
+  sentence.includes(' (open: ') || sentence.startsWith('the required check could not be read from ')
+
 /** What one written waiting reason says held the task back; a reason may hold several sentences joined by `; `. */
 export function holdsOf(reason: string): BatchHold[] {
   // A pause's detail is free text: the whole reason is the pause.
-  if (/^paused for the (?:principal|operator): /.test(reason)) return [{ type: 'reason', name: 'pause' }]
+  if (/^paused for the [a-z]+: /.test(reason)) return [{ type: 'reason', name: 'pause' }]
+  const sentences = reason.split('; ')
+  // Free text can hold `; ` and brackets, so where it ends cannot be told: it may run up to the last piece that
+  // closes a bracket. No check or status is named from those pieces, and the unmatched ones are its rest.
+  const opened = sentences.findIndex(opensFreeText)
+  const closed = sentences.reduce((last, sentence, i) => (sentence.endsWith(')') ? i : last), -1)
   const holds = new Map<string, BatchHold>()
-  // After a sentence that carries free text, the pieces that match nothing are the rest of that text.
-  let inFreeText = false
-  for (const sentence of reason.split('; ')) {
+  sentences.forEach((sentence, i) => {
     // The second half of a sentence that itself holds `; `.
-    if (sentence === 'read again next tick' || IN_TURN.some((pattern) => pattern.test(sentence))) continue
-    const hold = holdOfSentence(sentence) ?? (inFreeText ? null : ({ type: 'reason', name: 'other' } as const))
+    if (sentence === 'read again next tick' || IN_TURN.some((pattern) => pattern.test(sentence))) return
+    const hold =
+      opened !== -1 && i > opened && i <= closed
+        ? reasonOfSentence(sentence)
+        : (holdOfSentence(sentence) ?? ({ type: 'reason', name: 'other' } as const))
     if (hold) holds.set(holdKey(hold), hold)
-    if (sentence.includes(' (open: ') || sentence.startsWith('the required check could not be read from ')) {
-      inFreeText = true
-    }
-  }
+  })
   return [...holds.values()]
 }
 
