@@ -55,6 +55,25 @@ const GITHUB_LIMIT_LINE = narrateRecord({
   attributes: { [A.pauseCause]: GITHUB_LIMIT_PAUSE_CAUSE }
 })?.text
 
+/** The story's words for the stop a decided pause records just before itself. */
+const PERSON_STOP_LINE = narrateRecord({
+  kind: 'event',
+  name: E.stopRuleMet,
+  startTime: null,
+  time: '0',
+  attributes: { [A.rule]: 'person_stop' }
+})?.text
+
+/**
+ * The story with this record's line added. A pause for a GitHub limit takes out the stop for a person recorded just
+ * before it, because the run goes on by itself.
+ */
+function storyWith(feed: readonly FeedLine[], entry: FeedLine, narratable: NarratableRecord): FeedLine[] {
+  const limit = narratable.name === E.pauseStarted && narratable.attributes[A.pauseCause] === GITHUB_LIMIT_PAUSE_CAUSE
+  const kept = limit && feed.at(-1)?.text === PERSON_STOP_LINE ? feed.slice(0, -1) : feed
+  return [...kept, entry].slice(-FEED_CAP)
+}
+
 const PRINCIPAL = 'the Principal'
 const LOOP = 'the loop'
 const NO_ONE = 'no one'
@@ -1210,7 +1229,7 @@ function addStory(task: TaskPicture, record: OtelRecord, event: RecordEvent): Ta
     // The command as the task stood when this record was read: kept with the entry, never refreshed from a later one.
     command: whoAndCommand(task, standingOf(task, null).state).command
   }
-  return { ...task, feed: [...task.feed, entry].slice(-FEED_CAP) }
+  return { ...task, feed: storyWith(task.feed, entry, narratable) }
 }
 
 /**

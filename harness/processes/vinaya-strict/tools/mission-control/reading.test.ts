@@ -1651,6 +1651,7 @@ describe('the record reading — a pause for a GitHub limit', () => {
       expect(task.nowLine).toMatch(WORDS)
       const paused = task.feed.find((entry) => WORDS.test(entry.text))
       expect(paused?.personNeeded).toBe(false)
+      expect(task.feed.filter((entry) => entry.personNeeded || entry.kind === 'blocked')).toEqual([])
     }
   })
 
@@ -1664,5 +1665,9 @@ describe('the record reading — a pause for a GitHub limit', () => {
     const events = await limitPaused(504, 'forge-timeout')
     const task = only(tick(reduceAllRecords(emptyPicture(), events), T0 + MIN).picture)
     expect(task).toMatchObject({ state: 'needs_you', reason: 'paused: a role or file the round needed was missing' })
+
+    const decided = await limitPaused(505, 'forge-timeout', true)
+    const stopped = only(reduceAllRecords(emptyPicture(), decided))
+    expect(stopped.feed.some((entry) => entry.text.includes('A person has to act.'))).toBe(true)
   })
 })

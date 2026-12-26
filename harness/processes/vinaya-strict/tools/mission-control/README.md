@@ -43,7 +43,7 @@ Every task is in exactly one state. Screens list them in this order:
 
 A pause is an event and death is silence, so a paused loop is never presumed dead. A pause the loop answers itself, such as a driver restarting on newer code, leaves the liveness rules in charge. The reasons a person must answer, and those the loop answers itself, come from the Log narration's own table, plus the person-needed set in `picture.ts` (`PERSON_NEEDED_PAUSE_CODES`): the loop's own `developer_turn_<kind>` pause codes, written when it pauses on a Developer turn result.
 
-A pause recorded with the cause `forge-rate-limit` is one the loop answers itself, whatever reason code it names: GitHub's request limit is used up, and the run goes on once GitHub resets it. Such a task stays running under the liveness rules above, its line says so, and the stop for a person that a decided pause records just before it does not hold it. The story still carries that stop's own line. A pause with no cause or another one is read by its reason code.
+A pause recorded with the cause `forge-rate-limit` is one the loop answers itself, whatever reason code it names: GitHub's request limit is used up, and the run goes on once GitHub resets it. Such a task stays running under the liveness rules above, its line says so, and the stop for a person that a decided pause records just before it does not hold it: that stop's line leaves the story when the pause is read. The task's terminal lines are the shell follower's and keep it. A pause with no cause or another one is read by its reason code.
 
 ## Time
 
