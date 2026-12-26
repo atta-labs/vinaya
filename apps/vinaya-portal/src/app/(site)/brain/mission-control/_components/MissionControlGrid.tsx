@@ -65,7 +65,6 @@ export function MissionControlGrid() {
       >
         <ShowcaseGrid>
           <ShowcaseTile
-            colors={['purple']}
             size='md'
             title='Every turn, timed'
             picture={
@@ -77,7 +76,6 @@ export function MissionControlGrid() {
             Each agent's turn with when it started, how long it took and its verdict.
           </ShowcaseTile>
           <ShowcaseTile
-            colors={['red']}
             size='md'
             title='When a task stops, it says why'
             picture={
@@ -89,7 +87,6 @@ export function MissionControlGrid() {
             A paused or stopped task shows its reason and the exact command to run.
           </ShowcaseTile>
           <ShowcaseTile
-            colors={['orange']}
             title='Every token, counted'
             picture={
               <ShowcaseTilePicture>
@@ -100,7 +97,6 @@ export function MissionControlGrid() {
             Each role's tokens in each round, from the Log. Unknown is never shown as zero.
           </ShowcaseTile>
           <ShowcaseTile
-            colors={['amber']}
             title='Silence turns amber, then red'
             picture={
               <ShowcaseTilePicture>
@@ -111,7 +107,6 @@ export function MissionControlGrid() {
             Five quiet minutes turn amber; ten mean presumed dead.
           </ShowcaseTile>
           <ShowcaseTile
-            colors={['green']}
             className='md:col-span-6 xl:col-span-2'
             title="It only reads, and says when it can't"
             picture={

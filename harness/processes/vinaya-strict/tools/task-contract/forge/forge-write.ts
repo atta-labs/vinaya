@@ -25,7 +25,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { identifyVendorFromModelShape, isAgentVendor, type AgentVendor } from '../agent-model'
 import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
 import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
-import { normalizeSourceIdentity } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/turn-result'
+import { normalizeSourceIdentity } from '@harness/workflow/loops/dev-review/driver/turn-result'
 import { readGeneratedArtifactSources } from '../generated-artifacts'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -140,6 +140,7 @@ import {
 } from '../blast-radius-domains'
 import { extractBoundaryFilePaths, parseRationaleFields } from '../brief-render'
 import { findTrancheSlug, trancheLabel } from './labels'
+import { labelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import { TITLE_PATTERN } from './list-tasks'
 import { isPrincipal } from '../waiver-label'
 import { parseRegistry } from '../parse-registry'
@@ -484,23 +485,21 @@ const TRANCHE_LABEL_COLOR = '1D76DB'
 /** Returning form of `ensureTrancheLabelExists`: the refusal findings, or `[]` when the label exists or was created. */
 export function ensureTrancheLabelExistsOutcome(slug: string): CheckError[] {
   const name = trancheLabel(slug)
-  let existing: Array<{ name: string }>
+  let exists: boolean
   try {
-    const out = execFileSync('gh', ['label', 'list', '--json', 'name', '--limit', '200'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    existing = JSON.parse(out) as Array<{ name: string }>
+    exists = labelExists('{owner}/{repo}', name, (args) =>
+      execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    )
   } catch (err) {
     return [
       makeCheckError(
         'forge-fetch',
-        `Could not list labels (\`gh label list\`) to check for '${name}': ${(err as Error).message}`,
+        `Could not read label '${name}' (\`gh api\`): ${(err as Error).message}`,
         'Check `gh auth status` and network, then retry.'
       )
     ]
   }
-  if (existing.some((l) => l.name === name)) return []
+  if (exists) return []
   try {
     execFileSync('gh', ['label', 'create', name, '--color', TRANCHE_LABEL_COLOR, '--description', `Tranche: ${slug}`], {
       encoding: 'utf8',
@@ -2702,6 +2701,9 @@ function resolveMilestoneTitleForCreate(ghArgs: string[], labels: string[]): str
  */
 export const MAX_COLLISION_PULL_REQUESTS = 50
 
+/** The most open Issues the collision read lists; a repository holding more is read only this far. */
+export const MAX_COLLISION_ISSUES = 2000
+
 /**
  * Which peers a collision run compares against. `task_issue_create`/`task_issue_edit`
  * compare against both open task Issues and open pull requests; a dispatch
@@ -2711,7 +2713,15 @@ export const MAX_COLLISION_PULL_REQUESTS = 50
  */
 export type CollisionScope = 'issues-and-pull-requests' | 'pull-requests'
 
-export type CollisionPeers = { peers: TaskFileFacts[]; capHit: boolean }
+export type CollisionPeers = {
+  peers: TaskFileFacts[]
+  /** The pull request listing hit its cap. */
+  capHit: boolean
+  /** Every number the two listings show as open: Issues, pull requests and the Issues those close. */
+  open?: number[]
+  /** The Issue listing hit its own cap, `MAX_COLLISION_ISSUES`. */
+  issueCapHit?: boolean
+}
 export type FetchCollisionPeersResult = { ok: true; value: CollisionPeers } | { ok: false; error: CheckError }
 
 /** One open Issue, exactly as `gh issue list --json number,body,labels` returns it. */
@@ -2892,7 +2902,16 @@ export function fetchCollisionPeers(
   try {
     issueOut = execFileSync(
       'gh',
-      ['issue', 'list', '--state', 'open', '--json', 'number,body,labels,title', '--limit', '2000'],
+      [
+        'issue',
+        'list',
+        '--state',
+        'open',
+        '--json',
+        'number,body,labels,title',
+        '--limit',
+        String(MAX_COLLISION_ISSUES)
+      ],
       {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe']
@@ -2950,7 +2969,14 @@ export function fetchCollisionPeers(
     ok: true,
     value: {
       peers: buildCollisionPeers(scope, subjectIssueNumber, issues, pulls, allTrackedFiles, releaseActor),
-      capHit: pulls.length >= MAX_COLLISION_PULL_REQUESTS
+      capHit: pulls.length >= MAX_COLLISION_PULL_REQUESTS,
+      open: [
+        ...new Set([
+          ...issues.map((i) => i.number),
+          ...pulls.flatMap((p) => [p.number, ...(p.closingIssuesReferences ?? []).map((c) => c.number)])
+        ])
+      ],
+      issueCapHit: issues.length >= MAX_COLLISION_ISSUES
     }
   }
 }
@@ -3983,8 +4009,7 @@ const realGhRunner: GhRunner = (args) =>
  * one-shot-CLI callers do want a hard refusal.
  */
 function ensureDeferredFindingsLabel(gh: GhRunner): void {
-  const existing = JSON.parse(gh(['label', 'list', '--json', 'name', '--limit', '200'])) as Array<{ name: string }>
-  if (existing.some((l) => l.name === DEFERRED_FINDINGS_LABEL)) return
+  if (labelExists('{owner}/{repo}', DEFERRED_FINDINGS_LABEL, gh)) return
   gh([
     'label',
     'create',

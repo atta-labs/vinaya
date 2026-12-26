@@ -115,12 +115,21 @@ import {
 import type { CheckError } from '@harness/kernel/gates/checks/contract'
 import { topLevelSectionText } from '@attalabs/harness/issue-documentation'
 import {
+  boundaryAccount,
+  boundaryOutText,
+  boundaryPinnedFiles,
   frozenSectionsChanged,
+  globCoversPath,
   isTaskIssueBodyShaped,
   isTaskIssueLabelSet,
+  isVibeSingleIssue,
+  objectivesEditCommentRefusal,
   parseIssueParts,
+  parseIssueSurface,
   type SurfaceForcedSet
 } from '@harness/workflow/tools/task-contract/issue-validation'
+import { isProtectedAdminPath, PROTECTED_ADMIN_PATHS } from '@harness/workflow/tools/task-contract/protected-paths'
+import { COMMENT_MARKER_PREFIX } from '@harness/workflow/tools/legacy-markers'
 import {
   type Objective,
   objectivesOf,
@@ -337,7 +346,8 @@ export async function createIssue(
 /**
  * The create path. `publishing` is set only by `publishApprovedTasks`: a hand
  * create of a tranche-labelled Issue is refused after the gates and the
- * validate-only return, so those still grade such a draft.
+ * validate-only return, so those still grade such a draft. `gateRefused` marks
+ * a refusal the Issue write gate gave, apart from a failed forge step.
  */
 async function writeIssue(
   input: {
@@ -348,7 +358,7 @@ async function writeIssue(
   io: PlannerIo,
   forge: PlannerForge,
   publishing: boolean
-): Promise<IssueWriteOutcome> {
+): Promise<IssueWriteOutcome & { gateRefused?: true }> {
   const { ghArgs } = input
   const located = locateBodyOutcome(ghArgs, RETRY_CREATE)
   if (!located.ok) return refusedWith(located.findings, [])
@@ -369,7 +379,7 @@ async function writeIssue(
         ? [body, title, labels, RETRY_CREATE, null, createSource]
         : [body, title, labels, RETRY_CREATE, null, createSource, input.draftTasks]
     )
-    if (!g.ok) return g
+    if (!g.ok) return { ...g, gateRefused: true }
     renderSkipped = g.renderSkipped
     warnings = g.warnings
   }
@@ -1382,6 +1392,291 @@ async function editDocumentationOrRefuse(
   return { ok: true, briefUrl: written.supersedeUrl as string, recordUrl: written.url }
 }
 
+// --- vibe update -------------------------------------------------------------
+
+const RETRY_VIBE_UPDATE = 'vinaya task brief --issue <n> --supersede --reason <text> --body-file <path>'
+/** The opening of a vibe update's record marker: `<!-- vinaya:vibe-update:v<k> -->`. A family of its own, written only under the current prefix. */
+const VIBE_UPDATE_MARKER_PREFIX = `<!-- ${COMMENT_MARKER_PREFIX.current}:vibe-update:v`
+
+/** The published vibe Issue, its whole new body and the one-line reason. */
+export type VibeUpdateInput = { issue: number; body: string; reason: string }
+
+/** What one update adds to, and takes from, a published vibe Issue. */
+export type VibeUpdateChanges = {
+  addedFolders: string[]
+  removedFolders: string[]
+  addedFiles: string[]
+  removedFiles: string[]
+  addedOutcomes: Objective[]
+  /** The Project line before and after, or `null` when it stayed. */
+  project: { previous: string; now: string } | null
+}
+
+export type VibeUpdateOutcome =
+  | { ok: true; written: false; message: string }
+  | {
+      ok: true
+      written: true
+      briefUrl: string
+      recordUrl: string
+      changes: VibeUpdateChanges
+      /** Each protected administrative path the new Surface covers and the published one did not: the Principal decides on each. */
+      protectedPaths: string[]
+    }
+  | { ok: false; findings: CheckError[] }
+
+/**
+ * Brings a published vibe Issue level with a new body, after its brief is
+ * frozen. Principal-only. The new body may add or remove Surface folders,
+ * change the pinned files and the Project line, and add outcome sentences
+ * after the existing ones; any other change is refused with nothing written.
+ * The body goes through the whole Issue write gate, the frozen brief is
+ * superseded with `reason`, and a marked record lists what was added. A body
+ * whose parts equal the published ones writes nothing.
+ */
+export async function updateVibeIssue(
+  input: VibeUpdateInput,
+  io: PlannerIo = {},
+  deps: ObjectivesDeps = realObjectivesDeps
+): Promise<VibeUpdateOutcome> {
+  const r = await captureRefusal(() => updateVibeIssueOrRefuse(input, io, deps))
+  return r.ok ? r.value : { ok: false, findings: r.errors }
+}
+
+function refuseVibeUpdate(check: string, message: string, recovery: string): never {
+  refuse([makeCheckError(check, message, recovery)])
+}
+
+const PROJECT_LINE_RE = /^\*\*Project(?:\(s\))?:?\*\*/i
+
+/** One outcome sentence as it is compared: each run of whitespace folded to one space. */
+const normalizedText = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/** The body's `**Project:**` line, folded, or the empty string when it has none. */
+function projectLineOf(body: string): string {
+  const line = body
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .find((l) => PROJECT_LINE_RE.test(l.trim()))
+  return line === undefined ? '' : normalizedText(line)
+}
+
+/**
+ * The body without the parts an update may change: the Project line, the
+ * outcome sentences, the Surface `in:` line and the Boundary field (its
+ * account and `Out:` clause are compared on their own). Each remaining line is
+ * folded, blank lines go: what is left is every other section, compared whole.
+ */
+function vibeResidual(body: string): string[] {
+  const out: string[] = []
+  let section = ''
+  let inBoundary = false
+  for (const raw of body.replace(/\r\n/g, '\n').split('\n')) {
+    const line = raw.trim()
+    const heading = /^##[ \t]+(.+?)[ \t]*$/.exec(line)
+    if (inBoundary && (line === '' || heading !== null || /^\*\*[A-Z]/.test(line))) inBoundary = false
+    if (heading !== null) section = (heading[1] as string).toLowerCase()
+    if (/^\*\*Boundary\*\*/i.test(line)) inBoundary = true
+    if (inBoundary || line === '' || PROJECT_LINE_RE.test(line)) continue
+    if (section === 'objectives' && /^O\d+\./.test(line)) continue
+    if (section === 'surface' && /^in\s*:/i.test(line)) continue
+    out.push(normalizedText(line))
+  }
+  return out
+}
+
+const listed = (items: readonly string[]): string =>
+  items.length === 0 ? 'none' : items.map((i) => `\`${i}\``).join(', ')
+
+/**
+ * The protected administrative paths the `in:` globs cover: each entry of the
+ * shared protected list, and each pinned file the shared protected-path
+ * function names protected.
+ */
+function protectedPathsCovered(inGlobs: readonly string[], pinned: readonly string[]): Set<string> {
+  const candidates = [...PROTECTED_ADMIN_PATHS, ...pinned.filter((p) => isProtectedAdminPath(p))]
+  return new Set(candidates.filter((p) => inGlobs.some((g) => globCoversPath(g, p))))
+}
+
+async function updateVibeIssueOrRefuse(
+  input: VibeUpdateInput,
+  io: PlannerIo,
+  deps: ObjectivesDeps
+): Promise<VibeUpdateOutcome> {
+  const { reason } = input
+  if (reason.trim().length === 0) {
+    refuseVibeUpdate('forge-args', 'A vibe update requires a non-empty reason.', 'Give a one-line reason.')
+  }
+  if (/[\r\n]/.test(reason)) {
+    refuseVibeUpdate(
+      'forge-args',
+      "The reason must be a single line: it becomes one line of the superseding brief's header.",
+      'Remove the newline from the reason.'
+    )
+  }
+  if (input.body.trim().length === 0) {
+    refuseVibeUpdate('forge-args', 'A vibe update requires the whole new Issue body.', 'Give the new body.')
+  }
+
+  deps.requirePrincipal(RETRY_VIBE_UPDATE)
+
+  const issueRef = String(input.issue)
+  const { number, body, title, labels, comments } = deps.fetchIssue(issueRef)
+  if (!isVibeSingleIssue(labels)) {
+    refuseVibeUpdate(
+      'vibe-update-not-vibe',
+      `Issue ${issueRef} is not a single vibe Issue (labels: ${labels.join(', ') || 'none'}): only a vibe Issue with no tranche label follows its branch.`,
+      "A planned task's Issue changes through the plan: `task_objectives_edit`, `task_documentation_edit` or a widened Surface on `vinaya task brief`."
+    )
+  }
+  const allowlist = deps.resolvePrincipals('principal-only', RETRY_VIBE_UPDATE)
+  const frozen = resolveNewestFrozenBrief(comments, allowlist)
+  if (frozen === null) {
+    refuseVibeUpdate(
+      'vibe-update-not-frozen',
+      `Issue ${issueRef} has no frozen brief, so its body is not locked.`,
+      'Change the body with `task_issue_edit`, which edits any section before the brief is frozen.'
+    )
+  }
+
+  const newBody = input.body.replace(/\r\n/g, '\n')
+  const oldObjectives = objectivesOf(body)
+  const newObjectives = objectivesOf(newBody)
+  const oldSurface = parseIssueSurface(body)
+  const newSurface = parseIssueSurface(newBody)
+  if (!oldObjectives.ok || !oldSurface.ok) {
+    refuseVibeUpdate(
+      'vibe-update-parse',
+      `Issue ${issueRef}'s published outcome sentences or Surface do not parse, so an update cannot be compared with them.`,
+      'Escalate to the Principal.'
+    )
+  }
+  if (!newObjectives.ok) {
+    refuseVibeUpdate(
+      'vibe-update-parse',
+      `The new body's outcome sentences do not parse: ${newObjectives.errors.join(' ')}`,
+      'Keep the published sentences and number each added one after them.'
+    )
+  }
+  if (!newSurface.ok) {
+    refuseVibeUpdate(
+      'vibe-update-parse',
+      `The new body's \`## Surface\` does not parse: ${newSurface.errors.join(' ')}`,
+      'Write its `in:` and `out:` lines.'
+    )
+  }
+
+  // The published outcome sentences, by id and folded text, must open the new list unchanged.
+  const previous = oldObjectives.objectives
+  const updated = newObjectives.objectives
+  for (const [i, o] of previous.entries()) {
+    const n = updated[i]
+    if (n === undefined || n.id !== o.id || normalizedText(n.text) !== normalizedText(o.text)) {
+      refuseVibeUpdate(
+        'vibe-update-outcome-changed',
+        `The new body ${n === undefined ? 'drops' : 'rewords or moves'} the published outcome sentence ${o.id} ("${normalizedText(o.text)}"): an update only adds sentences after the published ones.`,
+        'Keep every published sentence as it is, in its place.'
+      )
+    }
+  }
+  if (boundaryAccount(body) !== boundaryAccount(newBody)) {
+    refuseVibeUpdate(
+      'vibe-update-account-changed',
+      `The new body changes the Boundary's account of Issue ${issueRef}, which the Principal approved: an update changes only its pinned files.`,
+      'Keep the account text as it is published.'
+    )
+  }
+  const others: string[] = []
+  if (normalizedText(boundaryOutText(body)) !== normalizedText(boundaryOutText(newBody)))
+    others.push("the Boundary's `Out:` clause")
+  const sameSet = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n')
+  if (!sameSet(oldSurface.value.out, newSurface.value.out)) others.push("the Surface's `out:` line")
+  if (vibeResidual(body).join('\n') !== vibeResidual(newBody).join('\n')) others.push('another section')
+  if (others.length > 0) {
+    refuseVibeUpdate(
+      'vibe-update-other-section',
+      `The new body changes ${others.join(' and ')} of Issue ${issueRef}: an update changes only the Surface folders, the pinned files, the Project line and added outcome sentences.`,
+      'Keep every other part as it is published.'
+    )
+  }
+  const objectivesRecord = objectivesEditCommentRefusal(body, newBody, comments, allowlist, MARKER_PREFIXES)
+  if (objectivesRecord !== null)
+    refuseVibeUpdate('vibe-update-objectives-record', objectivesRecord, 'Escalate to the Principal.')
+
+  const oldPinned = boundaryPinnedFiles(body)
+  const newPinned = boundaryPinnedFiles(newBody)
+  const without = (a: readonly string[], b: readonly string[]) => a.filter((x) => !b.includes(x))
+  const oldProject = projectLineOf(body)
+  const newProject = projectLineOf(newBody)
+  const changes: VibeUpdateChanges = {
+    addedFolders: without(newSurface.value.in, oldSurface.value.in),
+    removedFolders: without(oldSurface.value.in, newSurface.value.in),
+    addedFiles: without(newPinned, oldPinned),
+    removedFiles: without(oldPinned, newPinned),
+    addedOutcomes: updated.slice(previous.length),
+    project: oldProject === newProject ? null : { previous: oldProject, now: newProject }
+  }
+  const nothingChanged =
+    changes.addedFolders.length + changes.removedFolders.length + changes.addedFiles.length === 0 &&
+    changes.removedFiles.length + changes.addedOutcomes.length === 0 &&
+    changes.project === null
+  if (nothingChanged) {
+    return {
+      ok: true,
+      written: false,
+      message: `Issue ${issueRef} already holds this body: nothing was written, and its frozen brief stays.`
+    }
+  }
+
+  const coveredBefore = protectedPathsCovered(oldSurface.value.in, oldPinned)
+  const protectedPaths = [...protectedPathsCovered(newSurface.value.in, newPinned)].filter((p) => !coveredBefore.has(p))
+
+  const k =
+    countMarkerComments(
+      comments.map((c) => c.body),
+      [VIBE_UPDATE_MARKER_PREFIX]
+    ) + 1
+  const recordBody = [
+    `Added folders: ${listed(changes.addedFolders)}`,
+    `Removed folders: ${listed(changes.removedFolders)}`,
+    `Added files: ${listed(changes.addedFiles)}`,
+    `Removed files: ${listed(changes.removedFiles)}`,
+    ...(changes.project === null ? [] : [`Project: ${changes.project.previous} → ${changes.project.now}`]),
+    'Added outcomes:',
+    changes.addedOutcomes.length === 0 ? 'none' : formatList(changes.addedOutcomes),
+    '',
+    `Reason: ${reason}`
+  ].join('\n')
+  const written = await writeFrozenSection(
+    {
+      issueRef,
+      number,
+      title,
+      labels,
+      previousBody: body,
+      newBody,
+      reason,
+      frozen,
+      retryCommand: RETRY_VIBE_UPDATE,
+      sectionNoun: 'vibe record',
+      recordMarker: `${VIBE_UPDATE_MARKER_PREFIX}${k} -->`,
+      recordBody
+    },
+    io,
+    deps
+  )
+  if (!written.ok) return written
+  return {
+    ok: true,
+    written: true,
+    briefUrl: written.supersedeUrl as string,
+    recordUrl: written.url,
+    changes,
+    protectedPaths
+  }
+}
+
 // --- the plan draft --------------------------------------------------------------
 
 /** What storing a draft returns: the one fingerprint covering all of it, or why it was refused. */
@@ -1540,8 +1835,11 @@ const CHECK_PUBLISH = 'plan-publish'
 /** One task of a publication: its number in the plan, the Issue it is, and the link the forge returned (absent for a task published earlier). */
 export type PublishedTask = { task: number; issue: number; url: string | null; alreadyPublished: boolean }
 
+/** A published task that got no review record because its Issue is not the approved text, with the warning that says so. */
+export type TaskWithoutReviewRecord = { task: number; issue: number; finding: CheckError }
+
 export type PublishOutcome =
-  | { ok: true; tasks: PublishedTask[]; warnings: CheckError[] }
+  | { ok: true; tasks: PublishedTask[]; warnings: CheckError[]; withoutReviewRecord: TaskWithoutReviewRecord[] }
   | {
       ok: false
       findings: CheckError[]
@@ -1611,7 +1909,7 @@ function relatedIssuesByTask(draft: PlanDraft): Map<number, number[]> {
  * no current one, as a comment that edits nothing on the Issue. A record is
  * posted only for an Issue whose live text equals the text the draft shows for
  * it, so it never vouches for a text that was not approved; a task whose Issue
- * differs is named in a warning. A related task's text, the comments or the
+ * differs is named in a warning and added to `withoutRecord`. A related task's text, the comments or the
  * trusted principals that cannot be read stop the posting, naming what. Each
  * record names every related task's hash outside its `## Documentation`
  * section too, so a later change only inside that section leaves the record
@@ -1622,7 +1920,8 @@ function postPlanReviewRecords(
   approved: ReadonlySet<number>,
   fingerprint: string,
   forge: PlannerForge,
-  warnings: CheckError[]
+  warnings: CheckError[],
+  withoutRecord: TaskWithoutReviewRecord[]
 ): CheckError[] | null {
   const stopped = (message: string, recovery: string) => [makeCheckError(CHECK_PUBLISH, message, recovery)]
   const retry = 'Check the forge connection, then call `plan_publish` again; it posts the records still missing.'
@@ -1664,13 +1963,13 @@ function postPlanReviewRecords(
     }
     const expected = publishedIssueOf(draft, task)
     if (issueDifferences(own, expected).length > 0) {
-      warnings.push(
-        makeCheckError(
-          CHECK_PUBLISH,
-          `Issue #${issue} of task ${task.number} differs from the text \`plan_draft_preview\` shows, so no review record was posted for it`,
-          `Edit Issue #${issue} to match the preview, then call \`plan_publish\` again.`
-        )
+      const differing = makeCheckError(
+        CHECK_PUBLISH,
+        `Issue #${issue} of task ${task.number} differs from the text \`plan_draft_preview\` shows, so no review record was posted for it`,
+        `Edit Issue #${issue} to match the preview, then call \`plan_publish\` again.`
       )
+      warnings.push(differing)
+      withoutRecord.push({ task: task.number, issue, finding: differing })
       continue
     }
     const relatedTexts = new Map<number, IssueText>()
@@ -1728,6 +2027,84 @@ function postPlanReviewRecords(
 }
 
 /**
+ * Runs the create path on one task of a publication, with the text the preview
+ * shows and, for a tranche, the draft's tasks as siblings. `validateOnly` runs
+ * the gate alone, so judging a task and writing it take the same inputs.
+ */
+async function writeTaskIssue(
+  draft: PlanDraft,
+  issue: ReturnType<typeof publishedIssueOf>,
+  validateOnly: boolean,
+  io: PlannerIo,
+  forge: PlannerForge
+): ReturnType<typeof writeIssue> {
+  const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
+  try {
+    const bodyFile = join(dir, 'body.md')
+    writeFileSync(bodyFile, issue.body, 'utf8')
+    return await writeIssue(
+      {
+        ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
+        validateOnly,
+        // A single Issue has no sibling tasks to resolve an edge against.
+        ...(draft.singleIssue === true
+          ? {}
+          : { draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })) })
+      },
+      io,
+      forge,
+      true
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** The gate's findings on one task of a publication. */
+type RefusedTask = { task: number; findings: CheckError[] }
+
+/** Each finding of each refused task, named by its task, under its own check name and recovery text. */
+const namedFindings = (tranche: string, refused: readonly RefusedTask[]): CheckError[] =>
+  refused.flatMap(({ task, findings }) =>
+    findings.map((f) => ({ ...f, message: `task ${task} of "${tranche}": ${f.message}` }))
+  )
+
+/** The refusal of a publication that wrote no Issue: that nothing was written, then each refused task's findings. */
+function nothingWrittenFindings(tranche: string, refused: readonly RefusedTask[]): CheckError[] {
+  const tasks = refused.map((r) => r.task).join(', ')
+  return [
+    makeCheckError(
+      CHECK_PUBLISH,
+      `the Issue write gate refused task ${tasks} of "${tranche}", so nothing was written`,
+      'Fix what each finding names; a changed draft needs its review and approval again. Then call `plan_publish` again.'
+    ),
+    ...namedFindings(tranche, refused)
+  ]
+}
+
+/**
+ * Runs the Issue write gate on every task about to be written, before any of
+ * them is. `null` when the gate accepts them all; its warnings are then left to
+ * the write, which reports each once. One task alone is not judged here: the
+ * gate inside its write refuses it before anything is written.
+ */
+async function judgeTasks(
+  draft: PlanDraft,
+  tasks: ReadonlyArray<PlanDraft['tasks'][number]>,
+  forge: PlannerForge
+): Promise<{ findings: CheckError[]; warnings: CheckError[] } | null> {
+  if (tasks.length < 2) return null
+  const refused: RefusedTask[] = []
+  const warnings: CheckError[] = []
+  for (const task of tasks) {
+    const judged = await writeTaskIssue(draft, publishedIssueOf(draft, task), true, {}, forge)
+    warnings.push(...judged.warnings)
+    if (!judged.ok) refused.push({ task: task.number, findings: judged.findings })
+  }
+  return refused.length === 0 ? null : { findings: nothingWrittenFindings(draft.tranche, refused), warnings }
+}
+
+/**
  * Writes the approved tasks of a tranche's stored draft as Issues, in task
  * order: exactly the title, body and labels the preview shows, through the same
  * write gate `task_issue_create` runs, with the draft's tasks given to the brief
@@ -1740,11 +2117,13 @@ function postPlanReviewRecords(
  * an Issue number is reported, never written again. Before a write, the open
  * Issues carrying the tranche's label are searched for one whose title names
  * the task: an equal one is recorded as the task's Issue, a differing one stops
- * the publication. After each write the new Issue is read back and compared
+ * the publication. When two or more tasks are left to write, the write gate
+ * first runs on each of them, and one refusal writes nothing and names every
+ * refused task. After each write the new Issue is read back and compared
  * with the preview; once equal, its number is recorded on that task in the
- * stored draft. A refusal or a difference stops the publication at its task,
- * writes no later task and keeps the numbers already recorded, so the next
- * call completes it. Recording a number leaves the approval in force.
+ * stored draft. A refusal or a difference at a write stops the publication at
+ * its task, writes no later task and keeps the numbers already recorded, so the
+ * next call completes it. Recording a number leaves the approval in force.
  *
  * A draft marked as a single Issue is written as one Issue with its title as
  * written and no tranche label. Its title is no identity, so the time its
@@ -1884,6 +2263,17 @@ export async function publishApprovedTasks(
             )
           ])
         }
+        // Nothing is written yet: the list is read at the first task with no Issue number.
+        const listed = openIssues
+        const unwritten = draft.tasks
+          .filter((t) => t.issue === null && named.includes(t.number))
+          .filter((t) => !listed.some((i) => taskNumberOfTitle(i.title) === t.number))
+          .sort((a, b) => a.number - b.number)
+        const refused = await judgeTasks(draft, unwritten, forge)
+        if (refused !== null) {
+          warnings.push(...refused.warnings)
+          return stopAt(refused.findings)
+        }
       }
       found = openIssues.filter((i) => taskNumberOfTitle(i.title) === number)
     }
@@ -1914,29 +2304,16 @@ export async function publishApprovedTasks(
       continue
     }
 
-    const dir = mkdtempSync(join(tmpdir(), 'plan-publish-'))
-    let written: IssueWriteOutcome
-    try {
-      const bodyFile = join(dir, 'body.md')
-      writeFileSync(bodyFile, issue.body, 'utf8')
-      written = await writeIssue(
-        {
-          ghArgs: ['--title', issue.title, '--body-file', bodyFile, ...issue.labels.flatMap((l) => ['--label', l])],
-          // A single Issue has no sibling tasks to resolve an edge against.
-          ...(draft.singleIssue === true
-            ? {}
-            : { draftTasks: draft.tasks.map((t) => ({ id: String(t.number), issue: t.issue })) })
-        },
-        io,
-        forge,
-        true
-      )
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    const written = await writeTaskIssue(draft, issue, false, io, forge)
     if (!written.ok) {
       warnings.push(...written.warnings)
-      return stopAt(written.findings)
+      if (!written.gateRefused) return stopAt(written.findings)
+      const refused = [{ task: number, findings: written.findings }]
+      return stopAt(
+        published.every((p) => p.alreadyPublished)
+          ? nothingWrittenFindings(draft.tranche, refused)
+          : namedFindings(draft.tranche, refused)
+      )
     }
     warnings.push(...written.warnings)
     const issueNumber = issueNumberOfLink(written.url)
@@ -1979,9 +2356,17 @@ export async function publishApprovedTasks(
   }
   // A vibe draft's record names the fingerprint its whole-draft check passed at, standing in for the review
   // round, so its first brief freezes without a hand-posted record; an edit to the Issue later makes it stale.
-  const recordFindings = postPlanReviewRecords(draft, approved, status.fingerprint, forge, warnings)
+  const withoutReviewRecord: TaskWithoutReviewRecord[] = []
+  const recordFindings = postPlanReviewRecords(
+    draft,
+    approved,
+    status.fingerprint,
+    forge,
+    warnings,
+    withoutReviewRecord
+  )
   if (recordFindings !== null) return stopAt(recordFindings)
-  return { ok: true, tasks: published, warnings }
+  return { ok: true, tasks: published, warnings, withoutReviewRecord }
 }
 
 // --- the plan review -------------------------------------------------------------

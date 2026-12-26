@@ -1,9 +1,10 @@
-import { Frame, ShowcaseHead, ShowcaseHeading, ShowcaseLight, Text, cn } from '@vinaya/ui'
+import { Frame, FrameSurface, ShowcaseHead, ShowcaseHeading, Text, cn } from '@vinaya/ui'
 import { ArrowRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ButtonLink } from '../landing/ButtonLink'
-import { AuraGlow, type AuraPlace, type AuraShape } from '../AuraGlow'
+import type { AuraPlace, AuraShape } from '../AuraGlow'
 import { Figures } from './Figures'
+import { NumberedSection, SECTION } from './NumberedSection'
 import { SkyPage } from '../hero-canvas/SkyPage'
 import { WRAP } from '../../vinaya-process/_components/process-styles'
 
@@ -57,9 +58,6 @@ export interface PartNext {
   docs?: string
 }
 
-/** every section's room above and below; the hero takes the whole first screen instead */
-const SECTION = 'py-20 md:py-28'
-
 /** An id from words: lower case, one dash between them */
 const slug = (words: string): string => words.toLowerCase().replace(/[^a-z0-9]+/g, '-')
 
@@ -98,27 +96,26 @@ export function PartHero({ page }: { page: PartLandingContent }) {
  * picture, over the aura its place and tone pick. */
 export function PartBlock({ block, index, auras }: { block: PartBlockContent; index: number; auras: PartAuras }) {
   return (
-    <ShowcaseHeading
+    <NumberedSection
       id={`${slug(block.eyebrow)}-${index + 1}`}
-      eyebrow={`${String(index + 1).padStart(2, '0')} · ${block.eyebrow}`}
-      eyebrowTone='muted'
+      number={index + 1}
+      name={block.eyebrow}
       title={block.title}
       line={block.line}
-      className={cn(WRAP, SECTION, 'relative isolate')}
+      aura={{
+        at: auras.places[index % auras.places.length] ?? 'middle',
+        shape: auras.shape,
+        strong: auras.strong,
+        tone: auras.tones[index % auras.tones.length] ?? 'text-ring'
+      }}
     >
-      <AuraGlow
-        at={auras.places[index % auras.places.length] ?? 'middle'}
-        shape={auras.shape}
-        strong={auras.strong}
-        tone={auras.tones[index % auras.tones.length] ?? 'text-ring'}
-      />
       <div className='grid place-items-center'>
         {/* every picture is drawn on one 520 by 304 stage; it is scaled to its column, never redrawn */}
         <span aria-hidden='true' className='[zoom:0.64] sm:[zoom:0.95] md:[zoom:0.56] lg:[zoom:0.8] xl:[zoom:0.92]'>
           {block.art}
         </span>
       </div>
-    </ShowcaseHeading>
+    </NumberedSection>
   )
 }
 
@@ -126,13 +123,13 @@ export function PartBlock({ block, index, auras }: { block: PartBlockContent; in
 export function PartFigures({ stats, stack, next }: Pick<PartLandingContent, 'stats' | 'stack' | 'next'>) {
   return (
     <section className={cn(SECTION, 'relative')}>
-      {/* as the footer: one frame in the page's column, its cards on its band (the figures, what the part runs on, the
-          next part) */}
+      {/* one band in the page's column, its pieces titanium surfaces on it (the figures, what the part runs on,
+          the next part) */}
       <div className={WRAP}>
         <Frame className='flex flex-col'>
           <Figures stats={stats} />
-          {/* a plain card as the figures' tiles are, its tools as pills on the card's own fill */}
-          <div className='rounded-xl bg-background py-8'>
+          {/* its tools as pills */}
+          <FrameSurface className='py-8'>
             <div className='flex flex-col items-center gap-4 px-4'>
               <Text as='span' variant='eyebrow' size='sm' tone='muted'>
                 Runs on
@@ -150,10 +147,8 @@ export function PartFigures({ stats, stack, next }: Pick<PartLandingContent, 'st
                 ))}
               </ul>
             </div>
-          </div>
-          {/* lit as the footer's site map is, from the top right */}
-          <div className='relative overflow-hidden rounded-xl bg-background py-16 md:py-20'>
-            <ShowcaseLight light='top-right' />
+          </FrameSurface>
+          <FrameSurface className='relative overflow-hidden py-16 md:py-20'>
             <div className='relative flex flex-col items-center gap-8 px-4'>
               {next.mark}
               <ShowcaseHeading
@@ -176,7 +171,7 @@ export function PartFigures({ stats, stack, next }: Pick<PartLandingContent, 'st
                 </div>
               </ShowcaseHeading>
             </div>
-          </div>
+          </FrameSurface>
         </Frame>
       </div>
     </section>

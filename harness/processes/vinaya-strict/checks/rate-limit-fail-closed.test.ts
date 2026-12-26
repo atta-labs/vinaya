@@ -34,6 +34,9 @@ const RATE_LIMIT_REPLY = JSON.stringify({
   }
 })
 
+/** The answer to the GraphQL question that reads a spent budget's reset from its headers. */
+const GRAPHQL_SPENT_ANSWER = `HTTP/2.0 200 OK\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: ${GRAPHQL_RESET}\n\n{}`
+
 // The default branch's `vinaya.config.json` as `gh --jq .content` prints it, so the Principal read resolves.
 const PRINCIPALS_CONFIG_B64 = Buffer.from(JSON.stringify({ principals: ['fixture-principal'] })).toString('base64')
 
@@ -135,6 +138,7 @@ describe('single-plan-pr: a rate-limited open pull request read fails, never pas
     const { dir, base } = planDiffRepo()
     const binDir = fakeGh([
       { pattern: '"pr list "*', stderr: GRAPHQL_RATE_LIMIT, exit: 1 },
+      { pattern: '"api -i graphql "*', stdout: GRAPHQL_SPENT_ANSWER, exit: 1 },
       { pattern: '"api rate_limit"', stdout: RATE_LIMIT_REPLY, exit: 0 }
     ])
     const result = await runBin(SINGLE_PLAN_BIN, dir, childEnv(binDir, { BASE_SHA: base }))
@@ -147,6 +151,7 @@ describe('single-plan-pr: a rate-limited open pull request read fails, never pas
     const { dir, base } = planDiffRepo()
     const binDir = fakeGh([
       { pattern: '"pr list "*', stderr: REST_RATE_LIMIT, exit: 1 },
+      { pattern: '"api -i graphql "*', stdout: GRAPHQL_SPENT_ANSWER, exit: 1 },
       { pattern: '"api rate_limit"', stdout: RATE_LIMIT_REPLY, exit: 0 }
     ])
     const result = await runBin(SINGLE_PLAN_BIN, dir, childEnv(binDir, { BASE_SHA: base }))
@@ -158,6 +163,7 @@ describe('single-plan-pr: a rate-limited open pull request read fails, never pas
     const { dir, base } = planDiffRepo()
     const binDir = fakeGh([
       { pattern: '"pr list "*', stderr: 'GraphQL: You have exceeded a secondary rate limit.', exit: 1 },
+      { pattern: '"api -i graphql "*', stdout: GRAPHQL_SPENT_ANSWER, exit: 1 },
       { pattern: '"api rate_limit"', stdout: RATE_LIMIT_REPLY, exit: 0 }
     ])
     const result = await runBin(SINGLE_PLAN_BIN, dir, childEnv(binDir, { BASE_SHA: base }))
@@ -183,6 +189,7 @@ function issueModeGh(depNumber: number, depReply: FakeCall): string {
       exit: 0
     },
     { ...depReply, pattern: `"issue view ${depNumber} "*` },
+    { pattern: '"api -i graphql "*', stdout: GRAPHQL_SPENT_ANSWER, exit: 1 },
     { pattern: '"api rate_limit"', stdout: RATE_LIMIT_REPLY, exit: 0 },
     { pattern: '"api repos/"*"/contents/vinaya.config.json --jq .content"', stdout: PRINCIPALS_CONFIG_B64, exit: 0 }
   ])

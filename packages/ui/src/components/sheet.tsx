@@ -2,6 +2,7 @@
 
 import * as Ariakit from '@ariakit/react'
 import type * as React from 'react'
+import { LAYER } from '../lib/layers'
 import { cn } from '../lib/utils'
 import { CloseButton, Dialog, DialogClose, DialogTrigger, overlayClasses } from './dialog'
 
@@ -40,7 +41,8 @@ function SheetContent({ className, children, side = 'right', showCloseButton = t
       unmountOnHide
       backdrop={<div data-slot='sheet-overlay' className={overlayClasses} />}
       className={cn(
-        'fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground outline-none',
+        LAYER.popup,
+        'fixed flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground outline-none',
         'opacity-0 transition-[opacity,translate] duration-200 ease-in data-enter:opacity-100 data-enter:duration-300 data-enter:ease-out motion-reduce:transition-opacity',
         sideClasses,
         className
@@ -57,10 +59,6 @@ function SheetHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return <div data-slot='sheet-header' className={cn('flex flex-col gap-0.5 p-4', className)} {...props} />
 }
 
-function SheetFooter({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div data-slot='sheet-footer' className={cn('mt-auto flex flex-col gap-2 p-4', className)} {...props} />
-}
-
 function SheetTitle({ className, ...props }: Ariakit.DialogHeadingProps) {
   return (
     <Ariakit.DialogHeading
@@ -73,14 +71,4 @@ function SheetTitle({ className, ...props }: Ariakit.DialogHeadingProps) {
   )
 }
 
-function SheetDescription({ className, ...props }: Ariakit.DialogDescriptionProps) {
-  return (
-    <Ariakit.DialogDescription
-      data-slot='sheet-description'
-      className={cn('text-sm text-muted-foreground', className)}
-      {...props}
-    />
-  )
-}
-
-export { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger }
+export { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger }

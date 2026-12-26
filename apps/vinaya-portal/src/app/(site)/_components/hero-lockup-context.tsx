@@ -10,26 +10,10 @@ import { createContext, type ReactNode, useCallback, useContext, useRef } from '
  *   `dockImmediately`), its transform `none`, so the landing is exact by construction —
  *   the element was never anywhere else.
  *
- *   Over the hero the topbar is the same component, same layout, same position — stripped
- *   ("bare"): bottom border and background transparent, the mark's slot `width: 0;
- *   opacity: 0`. Docked: border and background back, mark slot open. Nothing is unmounted,
- *   `display: none`d, or swapped.
- *
- * One exception: the color scheme toggle is
- * hidden until the lockup docks (`data-bare` flips to `false`) and appears then
- * (`TopBarChromeHost`'s `TOGGLE_DOCK_CLASS`, which hides the toggle's whole button so no empty
- * box is left behind). The nav and the menu button stay visible and clickable from the first
- * render, over the transparent bare bar. The background and border
- * still follow `data-bare` alone.
- *
- * `data-bare` on `TopBarChromeHost` is that bare flag, and `lockup-flip.js` is its only
- * writer; the chrome it gates is Vinaya's own `chromeClassName` string in
- * `(site)/layout.tsx`, not the shared `ChromeFrame`. The flag is SSR'd per route
- * (`isLandingRoute`, which also matches Next's internal `/index` name for the root page) so
- * landing's first paint already matches the loop's first frame. While bare that chrome also drops its backdrop blur, so the hero fabric
- * reaches the top edge. This context is the wiring that lets
- * two DOM-owning components that don't render inside each other — `HeroLockup` inside the
- * topbar, `VinayaHeroEmblem` inside the page — reach the same real nodes.
+ * The bar and its logo are whole in the page's own render, on the landing as everywhere, so the docking changes nothing
+ * a visitor sees. `data-bare` on `TopBarChromeHost` would say that the bar has no surface of its own; no page renders it
+ * so. The nodes reach the hero through this context because the two do not render inside each other: `HeroLockup` is
+ * inside the topbar, `VinayaHeroEmblem` inside the page.
  *
  * Registration is via callback refs, not `useRef` + `useEffect`: callback refs fire during
  * React's commit phase, before any component's effects run, regardless of where in the

@@ -50,12 +50,12 @@ import {
   resolveEscalation,
   writeDriverLock,
   writeEscalationRecord
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 import { abortableSleep, liveResumeDeps, type ResumeDeps, type RulingWatch } from '../bin/run-lifecycle'
-import { cancelPausedTask } from '../loops/dev-review/standalone/dev-review-loop/cancel'
-import { taskFromPrBody } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { rulingNamesEscalation } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import { cancelPausedTask } from '../loops/dev-review/driver/cancel'
+import { taskFromPrBody } from '../loops/dev-review/driver/developer-dispatch'
+import { rulingNamesEscalation } from '../loops/dev-review/driver/developer-dispatch'
 import {
   drainLogSink,
   LOG_FOLDER_ONLY_ENV,
@@ -63,7 +63,7 @@ import {
   type LogSinkDeps
 } from '@harness/kernel/log/log-sink'
 import { createVinayaLogSink } from '../integration/log/log-sink-factory'
-import { writeRunLifecycleEvent } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+import { writeRunLifecycleEvent } from '../loops/dev-review/driver/driver-lifecycle'
 import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, tasksExecutionRoot } from '@harness/kernel/run-paths'
 import {
   createEffectExecutor,
@@ -73,11 +73,47 @@ import {
 } from '@harness/kernel/effects/effects'
 import { createTaskCancelHandler } from '../loops/dev-review/run-control/cancel'
 import { readTaskRunner } from '../loops/dev-review/run-control/task-run-engine'
-import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
-import { heldVerdictPath } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
-import { handoffIdsInPrompt, OWNED_ENV_KEYS } from './standalone/lib/dev-review-loop-harness'
+import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
+import { heldVerdictPath } from '../loops/dev-review/driver/reviewer-dispatch'
+import { handoffIdsInPrompt, OWNED_ENV_KEYS } from './driver/dev-review-loop-harness'
 import { FIXTURE_REPO } from '@harness/kernel/conformance/unit/process-fixture'
-import type { Observation } from '../integration/conformance/unit/dev-review-current-loop-adapter'
+
+/** What one corpus scenario's run is judged on, in the corpus's portable vocabulary. */
+export interface Observation {
+  /** `publish`, `pause:<reason>`, `ended:<reason>`, `cancelled`, or `refused` when the entry point threw. */
+  decision: string
+  /** The thrown message when `decision` is `refused`. */
+  refusal: string | null
+  durable: {
+    pauseReason: string | null
+    pauseRound: number | null
+    infrastructureRetries: number | null
+    controlPhase: string | null
+    driverLockHeld: boolean
+    /** Durable escalation records the run wrote, one per raised pause. */
+    escalations: number
+    /** The `decision` of each durable resolution record, sorted. */
+    resolutions: string[]
+  }
+  effects: {
+    publishedRounds: number[]
+    markers: string[]
+    developerDispatches: number
+    codeReviewerDispatches: number
+    securityDispatches: number
+    commits: number
+    pushes: number
+    prOpens: number
+  }
+  /** Lifecycle events in emission order: `<event>` for the loop's own family, `<kind>:<event>` for the rest. */
+  events: string[]
+  /** `round_started` count per round number. */
+  roundStartsByRound: Record<string, number>
+  /** `journal_finalized` results in emission order. */
+  journalResults: string[]
+  /** Every Log line the run recorded for its task, in file order — present only when a sink was injected. */
+  logLines?: Array<Record<string, unknown>>
+}
 
 /**
  * The real developer-review Flow and bound actions, supplied with a temporary

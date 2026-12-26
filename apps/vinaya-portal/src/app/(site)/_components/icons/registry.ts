@@ -1,6 +1,14 @@
 import type { ComponentType } from 'react'
 import { AGENT_ICONS, type IconProps } from '@vinaya/ui'
-import { VinayaHarnessIcon, VinayaEngineIcon, GetStartedIcon, FeaturesIcon, DevProcessIcon, CliIcon } from './harness'
+import {
+  VinayaMarkIcon,
+  VinayaHarnessIcon,
+  VinayaEngineIcon,
+  GetStartedIcon,
+  FeaturesIcon,
+  DevProcessIcon,
+  CliIcon
+} from './harness'
 import { LogIcon, NarrationIcon, TelemetryIcon, StudioIcon, SelfImprovementIcon, ConfigurationIcon } from './features'
 import {
   IntegrationIcon,
@@ -50,6 +58,7 @@ import {
 type Icon = ComponentType<IconProps>
 
 export const ELEMENT_ICONS = {
+  'vinaya-mark': VinayaMarkIcon,
   'vinaya-harness': VinayaHarnessIcon,
   'vinaya-engine': VinayaEngineIcon,
   'vinaya-brain': VinayaBrainIcon,
@@ -112,11 +121,12 @@ export type Element = keyof typeof ELEMENT_ICONS
 const DOCS_PAGE: Record<string, Element> = {
   '/docs/start': 'vinaya-harness',
   '/docs/start/get-started': 'get-started',
+  '/docs/start/factory': 'factory-mode',
   '/docs/start/cli': 'cli',
   '/docs/features': 'features',
   '/docs/features/log': 'log',
   '/docs/features/telemetry': 'telemetry',
-  '/docs/features/studio': 'studio',
+  '/docs/features/brain/run': 'studio',
   '/docs/features/proposals': 'self-improvement',
   '/docs/features/configuration': 'configuration',
   '/docs/features/configuration/the-file-and-its-keys': 'configuration',
@@ -141,26 +151,34 @@ const NAME_ALIASES: Record<string, Element> = {
   'vibe-issue': 'hot-issue',
   'what-you-get': 'gates',
   'three-stages': 'life-cycle',
+  stages: 'life-cycle',
+  // the Harness's stages: Define is the process's Thinking, Build its Executing, Merge lands what was reviewed
+  define: 'thinking',
+  build: 'executing',
+  merge: 'reviewed',
+  'vinaya-factory': 'factory-mode',
+  'software-factory': 'factory-mode',
   capabilities: 'gates',
   'under-the-hood': 'dev-process',
   start: 'get-started',
   agents: 'agent',
   roles: 'agent',
+  // the Plan reviewer judges the Planner's draft: the plan review loop's drawing
+  'plan-reviewer': 'planner-and-reviewer',
   'self-improve': 'self-improvement',
   'self-improving': 'self-improvement',
   // the top bar's rows and the pages they lead to, by their titles
-  'from-your-cli': 'cli',
-  'from-your-desktop-app': 'desktop-app',
   'claude-code-or-codex': 'claude-or-codex',
   'agents-in-a-sandbox': 'sandbox',
-  'from-your-tracker': 'tracker',
-  'to-your-forge': 'forge',
-  'local-or-remote': 'machine',
+  'your-tracker': 'tracker',
+  'your-forge': 'forge',
   'nothing-merges-unreviewed': 'reviewed',
   'every-task-stays-in-scope': 'in-scope',
   'evidence-is-always-current': 'evidence',
-  'all-the-checks': 'gates',
-  'your-log-server': 'log-server',
+  'pull-request-checks': 'gates',
+  'task-scope': 'gates',
+  'evidence-freshness': 'gates',
+  'all-checks': 'gates',
   'your-own-checks': 'own-checks',
   'with-your-own-loop': 'own-loop',
   'all-settings': 'configuration',

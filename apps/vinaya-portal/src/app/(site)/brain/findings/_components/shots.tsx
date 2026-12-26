@@ -1,11 +1,10 @@
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, FileText, Repeat } from 'lucide-react'
 import { ChromeFrame, Text, cn } from '@vinaya/ui'
 import { Fragment, type ReactNode } from 'react'
-import s from './findings.module.css'
 
 /* The six pictures the Findings page shows, all from one illustrative example: a documentation check that fails late
-   in eight of 24 review runs, each run paying an extra round. Findings is not built yet, so these are drawings of
-   what its docs describe, never crops of a running app. On a wide screen each is drawn at its own size and the tile
+   in eight of 24 review runs, each run paying an extra round. The Findings screen is planned, so these are drawings of
+   what it will show, never crops of a running app. On a wide screen each is drawn at its own size and the tile
    around it scales and cuts it; on a phone each is drawn at full size across the tile, its content reflowed to the
    narrow width. */
 
@@ -71,7 +70,7 @@ const FACTS: { label: string; value: string; note: string; warn?: boolean }[] = 
 
 export function FindingShot() {
   return (
-    <ChromeFrame variant='window' className={s.zoomWide}>
+    <ChromeFrame variant='window' className='lg:zoom-92 lg:w-270'>
       <WinHead>
         <Text as='span' variant='eyebrow' size='2xs' tone='muted'>
           FINDING
@@ -86,7 +85,7 @@ export function FindingShot() {
       <div className='flex flex-col gap-5 px-4 pb-5 pt-4 lg:gap-7 lg:px-8 lg:pb-8 lg:pt-7'>
         <div className='flex flex-col items-start gap-3 lg:flex-row lg:gap-4'>
           <div className='flex min-w-0 grow flex-col gap-2'>
-            <Text as='span' variant='title' size='lg' weight='semibold' leading='snug' className='lg:text-2xl'>
+            <Text as='span' variant='title' size={{ base: 'lg', lg: '2xl' }} weight='semibold' leading='snug'>
               The documentation check fails late
             </Text>
             <Text as='span' size='sm' leading='normal' tone='muted'>
@@ -108,10 +107,9 @@ export function FindingShot() {
               </Text>
               <Text
                 as='span'
-                size='xl'
+                size={{ base: 'xl', lg: '2xl' }}
                 weight='semibold'
                 tone={fact.warn ? 'warning' : 'foreground'}
-                className='lg:text-2xl'
               >
                 {fact.value}
               </Text>
@@ -273,7 +271,7 @@ export function QuestionsShot() {
         ))}
       </div>
       <div className='flex items-center gap-2.5 border-t border-border px-4 py-3'>
-        <Repeat aria-hidden className={cn('size-3.5 shrink-0', s.warnInk)} />
+        <Repeat aria-hidden className='size-3.5 shrink-0 text-warning-ink' />
         <Text as='span' size='sm'>
           Recurs: documentation, late, in 8 runs
         </Text>
@@ -315,7 +313,7 @@ function Arrow() {
 
 export function ProposalShot() {
   return (
-    <div className={cn('flex flex-col items-center gap-2 lg:w-[790px] lg:flex-row lg:gap-3', s.zoomFlow)}>
+    <div className='flex flex-col items-center gap-2 lg:zoom-82 lg:w-197.5 lg:flex-row lg:gap-3'>
       <Step label='FINDING' title='The documentation check fails late' note='8 of 24 runs · +1 round each' />
       <Arrow />
       <Step

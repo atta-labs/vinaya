@@ -36,6 +36,7 @@ import {
   resolveMilestoneAttachTarget
 } from '../task-contract/forge/fetch-milestone'
 import { trancheLabel } from '../task-contract/forge/labels'
+import { labelExists } from '@harness/kernel/gates/ring2-audits/ensure-label'
 import { fetchTrancheIssuesAsync } from '../task-contract/forge/list-tasks'
 import {
   type AdoptFacts,
@@ -138,7 +139,6 @@ export const realMilestoneForge: MilestoneForge = {
 
 // --- helpers -----------------------------------------------------------------
 
-type GhLabelEntry = { name: string }
 type GhMilestoneEntry = { number: number; title: string; description: string | null; state: 'open' | 'closed' }
 type GhIssueRef = { number: number; state: 'OPEN' | 'CLOSED'; milestone: { title: string } | null }
 
@@ -233,6 +233,21 @@ function ghJsonOrRefuse<T>(forge: MilestoneForge, args: string[], what: string, 
   }
 }
 
+/** Whether the repository has the label; a read that fails for another reason refuses. */
+function readLabelOrRefuse(forge: MilestoneForge, repoFlag: string, name: string, retryCommand: string): boolean {
+  try {
+    return labelExists(repoFlag, name, (args) => forge.sh(['gh', ...args]))
+  } catch (e) {
+    refuse([
+      makeCheckError(
+        'forge-fetch',
+        `could not fetch the label '${name}' from the forge: ${ghErrorDetail(e)}`,
+        `Check \`gh auth status\` and network, then re-run \`${retryCommand}\`.`
+      )
+    ])
+  }
+}
+
 // --- create / edit -----------------------------------------------------------
 
 export async function createMilestone(
@@ -318,12 +333,6 @@ function fetchAdoptFacts(
   target: string,
   slugs: string[]
 ): { facts: AdoptFacts; milestones: GhMilestoneEntry[] } {
-  const labels = ghJsonOrRefuse<GhLabelEntry[]>(
-    forge,
-    ['gh', 'api', `repos/${repoFlag}/labels?per_page=100`],
-    "this repo's labels",
-    RETRY_ADOPT
-  )
   const milestones = ghJsonOrRefuse<GhMilestoneEntry[]>(
     forge,
     ['gh', 'api', `repos/${repoFlag}/milestones?state=all&per_page=100`],
@@ -339,8 +348,8 @@ function fetchAdoptFacts(
   }
 
   const slugFacts: AdoptSlugFacts[] = slugs.map((slug) => {
-    const labelExists = labels.some((l) => l.name === trancheLabel(slug))
-    const issues = labelExists
+    const hasLabel = readLabelOrRefuse(forge, repoFlag, trancheLabel(slug), RETRY_ADOPT)
+    const issues = hasLabel
       ? ghJsonOrRefuse<GhIssueRef[]>(
           forge,
           [
@@ -373,7 +382,7 @@ function fetchAdoptFacts(
 
     return {
       slug,
-      labelExists,
+      labelExists: hasLabel,
       issueNumbers: issues.map((i) => i.number),
       adoptedElsewhere: [...elsewhere]
     }

@@ -26,8 +26,9 @@ export type BatchPauseReading = {
 /**
  * What this host's run records say about a task.
  *
- * `driverLive` is a live driver or an accepted start still coming up. It never
- * outranks `publishedRound`: the Engine runner stays alive after publication to
+ * `driverLive` is a live driver or an accepted start still coming up. Beside a
+ * `pause`, it is a run that waits for a person and goes on after the answer. It
+ * never outranks `publishedRound`: the Engine runner stays alive after publication to
  * watch the pull request, so a live driver beside a published round is a
  * published task, not a running one. `pause` is null when no pause holds the
  * run or a later publication superseded it.
@@ -75,7 +76,17 @@ export type TaskDisposition =
   | { kind: 'waiting_dependency'; unmerged: string[] }
   | { kind: 'waiting_conflict'; siblings: string[] }
   | { kind: 'waiting_capacity'; inUse: number; capacity: number }
-  | { kind: 'paused'; reason: PauseReason; detail?: string; addressee: PauseAddressee; startRefused?: true }
+  | {
+      kind: 'paused'
+      reason: PauseReason
+      detail?: string
+      addressee: PauseAddressee
+      startRefused?: true
+      /** A live run holds the pause and goes on by itself after the answer. */
+      driverLive?: true
+      /** The pause's time, when a live run holds it: a second pause reads as another one. */
+      pausedAt?: string | undefined
+    }
   | { kind: 'published' }
   | { kind: 'merged' }
   | { kind: 'cancelled' }
@@ -128,7 +139,8 @@ function settledDisposition(task: BatchTaskSnapshot): TaskDisposition | null {
       reason: pause.reason,
       detail: pause.detail,
       addressee: pauseAddressee(pause.disposition),
-      ...(pause.startRefused ? { startRefused: true as const } : {})
+      ...(pause.startRefused ? { startRefused: true as const } : {}),
+      ...(driverLive ? { driverLive: true as const, pausedAt: task.run.pausedAt } : {})
     }
   }
   if (publishedRound !== null) return { kind: 'published' }

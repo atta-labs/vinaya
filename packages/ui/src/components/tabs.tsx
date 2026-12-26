@@ -1,6 +1,7 @@
 'use client'
 
 import * as Ariakit from '@ariakit/react'
+import { cva, type VariantProps } from 'class-variance-authority'
 import { MotionConfig, motion } from 'motion/react'
 import * as React from 'react'
 import { cn } from '../lib/utils'
@@ -27,14 +28,24 @@ type TabsProps = Omit<React.ComponentProps<'div'>, 'defaultValue' | 'onChange'> 
   value?: TabValue
   defaultValue?: TabValue
   onValueChange?: (value: string) => void
+  /** Which arrow keys move between the triggers, as shadcn's `orientation`: left and right (the default) or up and down. */
+  orientation?: 'horizontal' | 'vertical'
 }
 
 /**
- * The panels slide past each other (Ariakit's animated-TabPanel recipe), so
+ * The panels crossfade in place (Ariakit's animated-TabPanel recipe), so
  * they share one grid cell: Tabs gathers every `TabsContent` child into a
  * clipped stack where the first one stood. Everything else stays in place.
  */
-function Tabs({ value, defaultValue, onValueChange, className, children, ...props }: TabsProps) {
+function Tabs({
+  value,
+  defaultValue,
+  onValueChange,
+  orientation = 'horizontal',
+  className,
+  children,
+  ...props
+}: TabsProps) {
   const prefix = React.useId()
   const toId = (v: TabValue | undefined) => (v === undefined ? undefined : `${prefix}-${v}`)
   const items = React.Children.toArray(children)
@@ -57,12 +68,13 @@ function Tabs({ value, defaultValue, onValueChange, className, children, ...prop
       <Ariakit.TabProvider
         selectedId={toId(value)}
         defaultSelectedId={toId(defaultValue)}
+        orientation={orientation}
         setSelectedId={(id) => {
           if (id && onValueChange) onValueChange(id.slice(prefix.length + 1))
         }}
       >
         <MotionConfig reducedMotion='user'>
-          <div data-slot='tabs' className={className} {...props}>
+          <div data-slot='tabs' data-orientation={orientation} className={className} {...props}>
             {laidOut}
           </div>
         </MotionConfig>
@@ -71,21 +83,94 @@ function Tabs({ value, defaultValue, onValueChange, className, children, ...prop
   )
 }
 
-function TabsList({ className, ...props }: Ariakit.TabListProps) {
+/**
+ * How the triggers look. `underline` (the default): small caps words on a line, the selected one underlined.
+ * `steps`: a numbered list of steps, each a row with its number in a disc; the selected one's disc and row turn to the
+ * accent (`--ring`), and the warm row slides from step to step. The steps always run across: on a phone each number
+ * over its words in two short lines, from the `md` breakpoint number beside words on one line; give each trigger its
+ * number as `step`.
+ */
+type TabsVariant = 'underline' | 'steps'
+
+const TabsVariantContext = React.createContext<TabsVariant>('underline')
+
+const tabsListVariants = cva('relative', {
+  variants: {
+    variant: {
+      underline: 'flex items-center gap-0 border-b border-border/20',
+      steps: 'grid grid-cols-3 gap-1 md:gap-2'
+    }
+  },
+  defaultVariants: { variant: 'underline' }
+})
+
+type TabsListProps = Ariakit.TabListProps & VariantProps<typeof tabsListVariants>
+
+function TabsList({ variant, className, ...props }: TabsListProps) {
   return (
-    <Ariakit.TabList
-      data-slot='tabs-list'
-      className={cn('relative flex items-center gap-0 border-b border-border/20', className)}
-      {...props}
-    />
+    <TabsVariantContext.Provider value={variant ?? 'underline'}>
+      <Ariakit.TabList
+        data-slot='tabs-list'
+        data-variant={variant ?? 'underline'}
+        className={cn(tabsListVariants({ variant }), className)}
+        {...props}
+      />
+    </TabsVariantContext.Provider>
   )
 }
 
-type TabsTriggerProps = Omit<Ariakit.TabProps, 'id'> & { value: TabValue }
+type TabsTriggerProps = Omit<Ariakit.TabProps, 'id'> & {
+  value: TabValue
+  /** The step's number, in its disc: the `steps` variant only. */
+  step?: React.ReactNode
+}
 
-function TabsTrigger({ value, className, children, ...props }: TabsTriggerProps) {
+function TabsTrigger({ value, step, className, children, ...props }: TabsTriggerProps) {
   const { id, prefix } = useTabId(value)
   const selected = useSelected(id)
+  const variant = React.useContext(TabsVariantContext)
+  if (variant === 'steps')
+    return (
+      <Ariakit.Tab
+        id={id}
+        data-slot='tabs-trigger'
+        data-active={selected ? '' : undefined}
+        data-state={selected ? 'active' : 'inactive'}
+        className={cn(
+          'group/step relative flex min-h-11 cursor-pointer flex-col items-center gap-1.5 rounded-xl px-2 py-2.5 text-center',
+          'md:flex-row md:justify-center md:gap-3 md:px-3 md:py-2.5 md:text-left',
+          'text-muted-foreground transition-colors duration-300 hover:text-foreground data-[active]:text-foreground',
+          'disabled:pointer-events-none disabled:opacity-40',
+          className
+        )}
+        {...props}
+      >
+        {selected && (
+          // The warm row moves from step to step (a shared layout animation).
+          <motion.span
+            aria-hidden
+            layoutId={`${prefix}-step`}
+            transition={{ type: 'spring', duration: 0.45, bounce: 0.12 }}
+            className='absolute inset-0 rounded-xl border border-ring/35 bg-ring/10'
+          />
+        )}
+        <span
+          data-slot='tabs-step'
+          className={cn(
+            'relative grid size-8 shrink-0 place-items-center rounded-full border text-sm tabular-nums transition-colors duration-300 md:size-9 md:text-base',
+            selected
+              ? 'border-transparent bg-ring-ink text-background'
+              : 'border-border group-hover/step:border-foreground/40'
+          )}
+        >
+          {step}
+        </span>
+        {/* Across a phone the words take two lines on every step, so the three stand the same height; wider, one. */}
+        <span className='relative max-w-20 text-sm leading-tight font-medium md:max-w-none md:text-base md:leading-snug md:whitespace-nowrap'>
+          {children}
+        </span>
+      </Ariakit.Tab>
+    )
   return (
     <Ariakit.Tab
       id={id}
@@ -95,9 +180,10 @@ function TabsTrigger({ value, className, children, ...props }: TabsTriggerProps)
       className={cn(
         'relative h-auto cursor-pointer rounded-none bg-transparent px-4 pt-0 pb-3',
         'font-mono text-xs tracking-widest uppercase',
-        'text-foreground/40 transition-colors hover:bg-transparent hover:text-foreground/70',
+        'text-muted-foreground transition-colors hover:bg-transparent hover:text-foreground',
         'data-[active]:text-foreground',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0',
+        // a long list scrolls sideways and cuts at its edges, so the focus line stands inside the tab
+        '-outline-offset-2',
         'disabled:pointer-events-none disabled:opacity-40',
         className
       )}
@@ -129,14 +215,13 @@ type TabsContentProps = Omit<Ariakit.TabPanelProps, 'tabId'> & {
   value: TabValue
   /** Keep the panel in the DOM while hidden (Ariakit marks it `hidden`). */
   keepMounted?: boolean
-  forceMount?: boolean
 }
 
 /**
  * A panel that crossfades, in place, with the one it replaces, by opacity alone. `data-was-open` marks the panel that was showing a moment
  * ago; nothing animates on first render, only once a panel has been left.
  */
-function TabsContent({ value, keepMounted, forceMount, className, ...props }: TabsContentProps) {
+function TabsContent({ value, keepMounted, className, ...props }: TabsContentProps) {
   const { id } = useTabId(value)
   const store = Ariakit.useTabContext()
   const previous = usePrevious(Ariakit.useStoreState(store, 'selectedId'))
@@ -145,9 +230,10 @@ function TabsContent({ value, keepMounted, forceMount, className, ...props }: Ta
       tabId={id}
       data-slot='tabs-content'
       data-was-open={previous === id || undefined}
-      unmountOnHide={!(forceMount ?? keepMounted)}
+      unmountOnHide={!keepMounted}
       className={cn(
-        'col-start-1 row-start-1 mt-6 outline-none',
+        // a panel with nothing to press in it takes focus itself; the stack cuts at its sides, so the line stands inside
+        'col-start-1 row-start-1 mt-6 rounded-md -outline-offset-2',
         'transition-opacity duration-300 ease-out motion-reduce:transition-none',
         // Hidden state, only once a panel has been left (no animation on load).
         '[:has(>[data-was-open])>&]:opacity-0',
@@ -159,4 +245,4 @@ function TabsContent({ value, keepMounted, forceMount, className, ...props }: Ta
   )
 }
 
-export { Tabs, TabsContent, TabsList, TabsTrigger }
+export { Tabs, TabsContent, TabsList, type TabsListProps, TabsTrigger, type TabsTriggerProps, type TabsVariant }

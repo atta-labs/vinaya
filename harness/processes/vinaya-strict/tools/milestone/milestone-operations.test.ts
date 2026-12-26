@@ -122,7 +122,11 @@ describe('adoptMilestone', () => {
     (over: { issue?: () => string } = {}) =>
     (args: string[]): string => {
       const line = joined(args)
-      if (line.includes('labels?per_page')) return JSON.stringify([{ name: 'vinaya/tranche:demo' }])
+      if (line === 'gh api repos/o/r/labels/vinaya%2Ftranche%3Ademo') return '{"name":"vinaya/tranche:demo"}'
+      // A list of labels holds one page only, and `demo` comes after it.
+      if (line.includes('labels?per_page'))
+        return JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ name: `label-${i}` })))
+      if (line.includes('/labels/')) throw ghFailure('gh: Not Found (HTTP 404)')
       if (line.includes('milestones?state=all')) return JSON.stringify(milestones)
       if (line.includes('issue list'))
         return JSON.stringify([{ number: 11, state: 'CLOSED', milestone: { title: 'demo' } }])
@@ -140,6 +144,25 @@ describe('adoptMilestone', () => {
       adopted: [{ slug: 'demo', issueCount: 1, closedMilestone: 1 }]
     })
     expect(forge.calls.some((c) => joined(c.args) === 'gh issue edit 11 -R o/r --milestone Product')).toBe(true)
+  })
+
+  it('refuses a tranche whose label does not exist, and writes nothing', async () => {
+    const forge = stubForge(answer())
+    const out = await adoptMilestone({ target: 'Product', slugs: ['absent'], validateOnly: false }, forge)
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.findings[0]?.check).toBe('milestone-adopt')
+    expect(forge.calls.some((c) => joined(c.args).includes('issue edit'))).toBe(false)
+  })
+
+  it('reports a label read that fails for another reason, never a missing label', async () => {
+    const forge = stubForge((args) => {
+      if (joined(args).includes('/labels/')) throw ghFailure('gh: Server Error (HTTP 500)')
+      return answer()(args)
+    })
+    const out = await adoptMilestone({ target: 'Product', slugs: ['demo'], validateOnly: false }, forge)
+    expect(out.ok).toBe(false)
+    if (!out.ok) expect(out.findings[0]?.check).toBe('forge-fetch')
+    expect(forge.calls.some((c) => joined(c.args).includes('issue edit'))).toBe(false)
   })
 
   it('writes nothing on a validate-only pass', async () => {

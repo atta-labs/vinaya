@@ -84,6 +84,10 @@ export function generateCodexConfig(grants: RoleGrants, paths: GeneratorPaths): 
     'plugins = false',
     'remote_plugin = false',
     '',
+    // Codex lists the skills under the person's `$HOME/.agents/skills` whatever `CODEX_HOME` says: no skill is listed.
+    '[skills]',
+    'include_instructions = false',
+    '',
     '[tools]',
     `web_search = ${grants.tools.codex.web_search === 'allow'}`,
     `view_image = ${grants.tools.codex.view_image === 'allow'}`,

@@ -127,3 +127,60 @@ describe('vinaya task brief --supersede --surface-in — argv parsing (O3)', () 
     expect(r.stderr).toContain('--surface-in is only meaningful with --supersede')
   })
 })
+
+// Each refusal below is an argv refusal: it exits 2 before the code host is read.
+describe('vinaya task brief --body-file — argv parsing', () => {
+  const brief = (...rest: string[]) => runCli(['task', 'brief', ...rest])
+
+  it('refuses --body-file for a tranche task', () => {
+    const r = brief('plan-brief-v1', '427', '--supersede', '--reason', 'grew', '--body-file', 'b.md')
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('--body-file updates a single vibe Issue and needs --issue <n>')
+  })
+
+  it('refuses --body-file without the supersede form', () => {
+    const r = brief('--issue', '521', '--body-file', 'b.md')
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('--body-file is only meaningful with --supersede --reason <text>')
+  })
+
+  it('refuses --body-file with --supersede and no reason', () => {
+    const r = brief('--issue', '521', '--supersede', '--body-file', 'b.md')
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('--supersede requires --reason')
+  })
+
+  it('refuses --body-file with no value', () => {
+    const r = brief('--issue', '521', '--supersede', '--reason', 'grew', '--body-file')
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('--body-file <path> was passed with no value')
+  })
+
+  it('refuses --body-file together with --surface-in', () => {
+    const r = brief(
+      '--issue',
+      '521',
+      '--supersede',
+      '--reason',
+      'grew',
+      '--surface-in',
+      'apps/cli/src',
+      '--body-file',
+      'b.md'
+    )
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('pass either --surface-in or --body-file, never both')
+  })
+
+  it('refuses a body file that cannot be read', () => {
+    const r = brief('--issue', '521', '--supersede', '--reason', 'grew', '--body-file', 'no/such/body-file.md')
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('--body-file no/such/body-file.md could not be read')
+  })
+
+  it('names --body-file in the usage line', () => {
+    const r = brief()
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('--body-file <path>')
+  })
+})

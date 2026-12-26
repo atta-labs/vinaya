@@ -12,11 +12,7 @@ import {
 import { resolveTaskRunner, VinayaConfigSchema } from '../integration/config/compose.js'
 import { runTask, widenSurfaceContinuationFor, type RunTaskDeps } from '../loops/dev-review/run-control/task-run.js'
 import { readEscalationPacket } from '../loops/dev-review/run-control/read.js'
-import {
-  readPauseState,
-  writePauseState,
-  type PauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+import { readPauseState, writePauseState, type PauseState } from '../loops/dev-review/driver/pause-resume.js'
 import {
   recordTaskRunner,
   defaultEngineRunnerDeps,

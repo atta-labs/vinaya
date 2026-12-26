@@ -10,6 +10,8 @@
 /** A job of `ci.yml`, by its key. */
 export type CiJob =
   | 'build'
+  | 'test-repository'
+  | 'test-types-packages'
   | 'test-shared-packages'
   | 'test-cli'
   | 'test-cli-config-anchor'
@@ -48,7 +50,7 @@ export const GOVERNANCE_OBLIGATIONS: readonly GovernanceObligation[] = [
   {
     id: 'inventory-gate',
     kind: 'mandatory',
-    job: 'build',
+    job: 'test-repository',
     step: 'Check the test inventory and run the repository suite',
     when: 'every-run',
     duty: 'the test inventory validates on every pull request, documentation-only ones included, and the repository tests the CI plan selected run; a push to the default branch runs the whole repository suite'
@@ -56,7 +58,7 @@ export const GOVERNANCE_OBLIGATIONS: readonly GovernanceObligation[] = [
   {
     id: 'package-compatibility',
     kind: 'compatibility',
-    job: 'build',
+    job: 'test-types-packages',
     step: 'Check every published package against its compatibility snapshot',
     when: 'every-run',
     duty: "every published package's packed install outside the checkout matches its committed compatibility snapshot, documentation-only pull requests included"

@@ -4,6 +4,7 @@ import type { CMSBranding, CMSTheme, PortalUiConfig } from '@vinaya/cms'
 import { generateThemeCSS, generateThemeCSSForScheme, getGoogleFontsUrl } from '@vinaya/cms'
 import { COLOR_SCHEME_ATTRIBUTE, COLOR_SCHEME_COOKIE, type ColorScheme, resolveColorScheme } from './color-scheme'
 import { CookieNameProvider } from './cookie-name-context'
+import { buildMaterialScript } from './material'
 import { ThemeProvider } from './theme-context'
 
 // Injected as the first <script> in <head> during dev only.
@@ -91,6 +92,8 @@ export async function NextWebShell({
             }}
           />
         )}
+        {/* the visitor's own material the same way: <html> is marked with it before anything is painted */}
+        {staticColorScheme && <script dangerouslySetInnerHTML={{ __html: buildMaterialScript() }} />}
         {process.env.NODE_ENV === 'development' && (
           <script dangerouslySetInnerHTML={{ __html: EXTENSION_FILTER_SCRIPT }} />
         )}

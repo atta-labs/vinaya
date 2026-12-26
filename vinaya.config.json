@@ -9,6 +9,9 @@
   "batch": {
     "maxCapacity": 3
   },
+  "planning": {
+    "reviewRoundLimit": 4
+  },
   "prePush": {
     "alwaysRun": [
       "apps/cli/tests/ci-shards.test.ts",
@@ -39,6 +42,10 @@
     },
     "atta-labs/no-aeg-token": {
       "run": "./scripts/vinaya-checks/no-aeg-token.ts",
+      "scope": "full"
+    },
+    "atta-labs/no-binary-sources": {
+      "run": "./scripts/vinaya-checks/no-binary-sources.ts",
       "scope": "full"
     },
     "atta-labs/ui-rules": {
@@ -94,7 +101,7 @@
     "maxTaskMinutes": 600
   },
   "securityScan": {
-    "command": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan"]
+    "command": ["npx", "--yes", "ecc-agentshield@1.6.0", "scan", "--path"]
   },
   "gateCutovers": {
     "objectivesSinceIssue": 404,
@@ -275,7 +282,6 @@
       "harness/processes/vinaya-strict/loops/dev-review/bin/review-post.ts",
       "harness/processes/vinaya-strict/loops/dev-review/bin/review-status.ts",
       "harness/processes/vinaya-strict/loops/dev-review/dispatch/bin",
-      "harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts",
       "harness/processes/vinaya-strict/loops/dev-review/run-control/bin",
       "harness/processes/vinaya-strict/integration/bin/log-emit.ts",
       "harness/processes/vinaya-strict/integration/bin/log-selftest.ts",
@@ -500,7 +506,7 @@
         "harness/processes/vinaya-strict/checks/log-producer-graph.ts",
         "harness/processes/vinaya-strict/checks/manifest-validity.test.ts",
         "harness/processes/vinaya-strict/checks/manifest-validity.ts",
-        "harness/processes/vinaya-strict/checks/no-binary-sources.test.ts",
+        "scripts/vinaya-checks/no-binary-sources.ts",
         "harness/processes/vinaya-strict/checks/no-disk-state.test.ts",
         "harness/processes/vinaya-strict/checks/no-disk-state.ts",
         "harness/processes/vinaya-strict/checks/principals-refusal.ts",
@@ -707,7 +713,6 @@
         "harness/processes/vinaya-strict/loops/dev-review/bin/review-post.ts",
         "harness/processes/vinaya-strict/loops/dev-review/bin/review-status.ts",
         "harness/processes/vinaya-strict/loops/dev-review/dispatch/bin",
-        "harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts",
         "harness/processes/vinaya-strict/loops/dev-review/run-control/bin",
         "harness/processes/vinaya-strict/integration/bin/log-emit.ts",
         "harness/processes/vinaya-strict/integration/bin/log-selftest.ts",

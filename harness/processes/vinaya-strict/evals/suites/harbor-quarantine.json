@@ -43,6 +43,13 @@
         "reason": "Its fail-to-pass hidden tests check two GitHub comment ids and a title-to-path map that no delivered document or allowed network source holds, so no solution written from the case inputs can pass them.",
         "reasonVersion": 1,
         "adjudicationDigest": "19a0eff69d483a09be763257fcc2d0c64c6a2cdd252dccc2a76b77ff22a8ad5b"
+      },
+      {
+        "taskId": "pr-1312",
+        "cause": "broken-task",
+        "reason": "Its fail-to-pass hidden tests need a new component kind in apps/cli/src/lib/dev-review-eval/registry.ts, a path the case excludes from its scope, and they bring their own copy of the parser and the data shard the task asks for, so no solution that keeps to the scope can pass them and a wider scope would grade one added word instead of the requested work.",
+        "reasonVersion": 1,
+        "adjudicationDigest": "7ae660f09b608693ef5493dfa2badfd6c5405877348af45b6398c731bdf5a0bc"
       }
     ]
   }

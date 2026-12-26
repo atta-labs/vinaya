@@ -334,6 +334,18 @@ describe('compareEvidenceBlock — Group C is attested, never re-run (task 12, P
     expect(message).toContain('"echo two"')
   })
 
+  it('a Test plan command holding a written HTML entity passes against the same command and fails against another', () => {
+    // The body's own Test plan is read raw; the Evidence region is decoded before it is compared.
+    for (const command of ['required-ci &quot;Vinaya CI&quot; .github/workflows/ci.yml', 'echo a &amp;&amp; echo b']) {
+      const body = evidenceBodyWithGroupC(HEAD, NUMSTAT, [groupCResult(command, 'out')])
+      expect(compareEvidenceBlock(regionOf(body), HEAD, NUMSTAT, [command]).status).toBe('pass')
+      const other = command.replace(/ \S+$/, ' something-else')
+      const result = compareEvidenceBlock(regionOf(body), HEAD, NUMSTAT, [other])
+      expect(result.status).toBe('fail')
+      expect(result.status === 'fail' && result.errors.join('\n')).toContain("Group C's command headings")
+    }
+  })
+
   it('skips the Group C comparison entirely when the caller passes no expected list', () => {
     const body = evidenceBodyWithGroupC(HEAD, NUMSTAT, [groupCResult('echo hi', 'hi')])
     const result = compareEvidenceBlock(regionOf(body), HEAD, NUMSTAT)

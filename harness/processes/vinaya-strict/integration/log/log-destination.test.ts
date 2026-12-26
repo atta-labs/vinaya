@@ -906,7 +906,7 @@ describe('log-sink — a server destination appends locally first, then drains (
 // right after `log()`, with nothing else keeping the event loop alive,
 // tears the process down before that continuation ever runs — exactly the
 // gap `drainLogSink()` exists to close, and exactly the shape of the driver's
-// own `SIGTERM`/`SIGINT` handlers (`dev-review-loop.ts`). Both scripts below
+// own `SIGTERM`/`SIGINT` handlers (the driver). Both scripts below
 // register the SAME signal, log the SAME event, and send themselves that
 // SAME signal in the SAME synchronous turn — the only difference is whether
 // the handler awaits `drainLogSink()` before exiting. The 60-second interval

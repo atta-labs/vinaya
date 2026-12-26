@@ -38,7 +38,7 @@ import {
   readEscalationRecord,
   readPauseState,
   type PauseState
-} from '../standalone/dev-review-loop/pause-resume.js'
+} from '../driver/pause-resume.js'
 import {
   deriveLoopState,
   lastRoundVerdictLines,
@@ -54,7 +54,7 @@ import {
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { widenSurfaceContinuationFor } from './task-run.js'
 import { engineContinuationCommand, removedRunnerRefusal } from './task-run-engine.js'
-import { describeUsageLimitPause } from '../standalone/dev-review-loop/round-assess.js'
+import { describeUsageLimitPause } from '../driver/round-assess.js'
 
 // --- Observed<T> -------------------------------------------------------------
 

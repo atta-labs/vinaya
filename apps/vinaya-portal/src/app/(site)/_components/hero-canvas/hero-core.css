@@ -7,13 +7,13 @@ body:has([data-bare="true"])
   visibility: hidden;
 }
 
-/* The portal landing's top bar (HeroPortalCopy.tsx): over the hero only the menus show. The logo and the
-   colour-scheme switch paint in once the page is past the hero (`data-portal-bar="past"`). Server-rendered as
-   "hold", so neither shows for a frame before the scripts run. */
-body:has([data-portal-bar]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"]) {
+/* The portal landing's top bar (HeroPortalCopy.tsx): over the hero the logo and the menus show, still, from the
+   first frame. The colour-scheme switch paints in once the page is past the hero (`data-portal-bar="past"`).
+   Server-rendered as "hold", so it does not show for a frame before the scripts run. */
+body:has([data-portal-bar]) [data-bare] button[aria-label="Dark mode"] {
   transition: opacity 600ms ease-out;
 }
-body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-label="Dark mode"]) {
+body:has([data-portal-bar="hold"]) [data-bare] button[aria-label="Dark mode"] {
   opacity: 0;
   pointer-events: none;
 }
@@ -68,8 +68,8 @@ body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-labe
 }
 
 /* Animated words (LetterText.tsx). A title's letters come in in a random order, each flickering up out of nothing, as
-   the hero's name does; a line's letters come in one after another. Each letter carries its own delay (set where it is
-   drawn); nothing moves until its parent is marked `data-play`. Under reduced motion the words are simply there. */
+   the hero's name does. Each letter carries its own delay (set where it is drawn); nothing moves until its parent is
+   marked `data-play`. Under reduced motion the words are simply there. */
 @keyframes letter-flicker {
   0% { opacity: 0; }
   20% { opacity: 0.7; }
@@ -78,51 +78,16 @@ body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-labe
   58% { opacity: 0.35; }
   100% { opacity: 1; }
 }
-@keyframes letter-type {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-.letters-flicker .letter,
-.letters-type .letter {
+.letters-flicker .letter {
   opacity: 0;
 }
 [data-play] .letters-flicker .letter {
   animation: letter-flicker 0.6s steps(1, end) both;
 }
-[data-play] .letters-type .letter {
-  animation: letter-type 0.12s ease-out both;
-}
 @media (prefers-reduced-motion: reduce) {
-  .letters-flicker .letter,
-  .letters-type .letter {
+  .letters-flicker .letter {
     opacity: 1;
     animation: none !important;
-  }
-}
-
-/* What comes after a hero's words (the buttons under it): held back until the words have played, then faded in. */
-.after-words {
-  opacity: 0;
-}
-[data-play] .after-words {
-  animation: after-words 0.6s ease-out 2.2s forwards;
-}
-@keyframes after-words {
-  from {
-    opacity: 0;
-    translate: 0 8px;
-  }
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .after-words {
-    opacity: 1;
-  }
-  [data-play] .after-words {
-    animation: none;
   }
 }
 
@@ -141,4 +106,73 @@ body:has([data-portal-bar="hold"]) [data-bare] :is(a[href="/"], button[aria-labe
     overflow-y: hidden;
     animation: hero-hold-cap 1ms 15s forwards;
   }
+}
+
+/* The homepage's words (FactoryCopy.tsx) are in the page from the server, for its default opening. An opening asked for
+   by name has the hero's older words, which come once the scripts run; until then a mark on <html>, set before the first
+   paint (VinayaHeroEmblem.tsx), keeps these out of sight. */
+html[data-hero-words="named"] [data-factory-copy] {
+  display: none;
+}
+/* with no scripts at all there is no scene to bring the steps in, so they are simply there */
+@media (scripting: none) {
+  [data-factory-copy] [data-said] {
+    opacity: 1;
+  }
+}
+/* the ways on come in with the whole mark (factory-scene.js, which sets them on the element itself). Until then they can be
+   neither seen nor reached; they are there from the start with no scripts or with less motion asked for, and on their own
+   after 15 s should the scene never play */
+@keyframes hero-ways-cap {
+  to {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-factory-copy] [data-ways] {
+    opacity: 0;
+    visibility: hidden;
+  }
+  html:not(:has([data-hero-factory])) [data-factory-copy] [data-ways] {
+    animation: hero-ways-cap 1ms 15s forwards;
+  }
+}
+/* The homepage's entrance: its stars come in first (first-stars.ts marks them once drawn), and right behind them, over
+   the last of that, its words and the top bar together. Opacity alone. All of them are simply there at rest: they are
+   held back only while <html> carries `data-hero-enters`, which first-stars.ts sets from the browser's first frame, before
+   anything is painted, and takes off again on a timer. So nothing shows and then hides, and nothing can stay hidden: with
+   no scripts, in a page the browser draws no frames for or draws late (a CSS animation stands on its first keyframe
+   there), or once React has drawn the page anew, the words and the bar are there. The scene waits for the words before it starts its
+   story (factory-scene.js). With less motion asked for there is none of it. */
+@keyframes hero-enter {
+  /* nothing to the eye, but painted: the browser never counts words first drawn at 0 as the page's main content, and would
+     report the page as ready seconds later than it is */
+  from {
+    opacity: 0.001;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-hero-enters] [data-stars][data-on] {
+    animation: hero-enter 500ms ease-out backwards;
+  }
+  html[data-hero-enters] [data-factory-copy],
+  html[data-hero-enters] [data-bar-enters] {
+    animation: hero-enter 600ms ease-out 250ms backwards;
+  }
+}
+/* the scene stands over them whole by then, and has its own */
+[data-hero-factory] [data-stars] {
+  visibility: hidden;
+}
+/* the sky under the page has every point from the start; it stays dark until the opening's own canvas, which has
+   its own, stands over it, so no point shows and then goes. It shows on its own after 15 s should the scene never play */
+@keyframes hero-sky-cap {
+  to {
+    opacity: 1;
+  }
+}
+html:not([data-hero-words="named"]):has([data-factory-copy]):not(:has([data-hero-factory])) [data-sky] {
+  opacity: 0;
+  animation: hero-sky-cap 1ms 15s forwards;
 }

@@ -7,7 +7,7 @@ import {
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths'
 import {
@@ -28,10 +28,13 @@ import {
 } from '@harness/workflow/bin/run-engine'
 import { recordedBeyondSurfacePaths } from '@harness/workflow/tools/task-contract/issue-validation'
 import { stripVinayaEnv } from '../dispatch/dispatch-fixtures'
-import { pushBranchClassified } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
-import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/developer-defaults'
-import { defaultDeps } from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/runtime-defaults'
-import { engineDeveloperOperations } from '@harness/workflow/loops/dev-review/actions/engine-developer-operations'
+import {
+  defaultClassifyAgainstDefaultTip,
+  defaultGitWorktreeChangedPaths,
+  defaultRebaseOntoDefaultTip
+} from '@harness/workflow/loops/dev-review/driver/git-defaults'
+import { pushBranchClassified } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
+import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 import {
   attributeDriverToolCalls,
   commitAndPushPrompt,
@@ -52,6 +55,7 @@ import {
   BASE,
   BRANCH,
   brokerPush,
+  type PushInput,
   fakeDeps,
   makeWorld,
   OUTSIDE,
@@ -1156,6 +1160,54 @@ describe('the controller generated-output control over a real repository', () =>
     }
   })
 
+  test.each([
+    ['committed', true],
+    ['uncommitted', false]
+  ])(
+    'a %s edit to the hand-written part of the corpus stays, and its digests are refreshed over it',
+    (_name, commit) => {
+      const { repo, control } = open()
+      try {
+        repo.write('loop/gone.ts', 'export const gone = 1\n')
+        const corpus = JSON.parse(repo.git('show', `HEAD:${CORPUS_REL}`))
+        const edited = { ...corpus, guarantees: ['kept'] }
+        edited.baseline.loopSurface.push({ path: 'loop/gone.ts', sha256: '0'.repeat(64) })
+        repo.write(CORPUS_REL, `${JSON.stringify(edited, null, 2)}\n`)
+        if (commit) repo.commit('Refactor(engine): change the listed files')
+        expect(control.restore?.(repo.git('rev-parse', 'HEAD').trim())).toEqual({ ok: true, restored: [] })
+        const head = commit
+          ? repo.git('rev-parse', 'HEAD').trim()
+          : repo.commit('Refactor(engine): change the listed files')
+        expect(control.produce(head)).toMatchObject({ ok: true, committed: { parent: head } })
+        const generated = repo.git('rev-parse', 'HEAD').trim()
+        const made = JSON.parse(repo.git('show', `HEAD:${CORPUS_REL}`))
+        expect(made.guarantees).toEqual(['kept'])
+        expect(made.baseline.loopSurface.map((e: { path: string }) => e.path)).toEqual([
+          FIXTURE_LOOP_FILE,
+          'loop/gone.ts'
+        ])
+        expect(made.baseline.loopSurface.some((e: { sha256: string }) => /^0+$/.test(e.sha256))).toBe(false)
+        // Hand-written content earns no exemption: the task's Surface judges the path.
+        expect([...control.verify(generated)]).toEqual([])
+        expect(control.restore?.(generated)).toEqual({ ok: true, restored: [] })
+      } finally {
+        repo.cleanup()
+      }
+    }
+  )
+
+  test('an edit that changes only digests is put back', () => {
+    const { repo, control } = open()
+    try {
+      const text = repo.git('show', `HEAD:${CORPUS_REL}`)
+      repo.write(CORPUS_REL, text.replace('0'.repeat(64), 'a'.repeat(64)))
+      const edited = repo.commit('Chore(engine): refresh the digests by hand')
+      expect(control.restore?.(edited)).toEqual({ ok: true, restored: [CORPUS_REL] })
+    } finally {
+      repo.cleanup()
+    }
+  })
+
   test('a path the configuration does not declare is left alone', () => {
     const { repo, control } = open()
     try {
@@ -1400,18 +1452,6 @@ describe('invariants asserted on the shared context', () => {
   })
 })
 
-describe("the Engine's own developer operations", () => {
-  test('each is the same function the original loop wires for it', () => {
-    const engine = engineDeveloperOperations() as Record<string, unknown>
-    const loop = defaultDeps() as unknown as Record<string, unknown>
-    expect(Object.keys(engine).length).toBe(29)
-    for (const [name, operation] of Object.entries(engine)) {
-      expect(typeof operation).toBe('function')
-      expect({ name, same: operation === loop[name] }).toEqual({ name, same: true })
-    }
-  })
-})
-
 describe('read_pull_request', () => {
   test('returns the job-log tail of each failed check', async () => {
     const world = makeWorld({ pr: { number: 7 } })
@@ -1547,5 +1587,215 @@ describe('the ruling that continued a halted run', () => {
 
   test('a ruling that is missing or ambiguous is refused rather than read as scope or operational', () => {
     expect(() => read(resolution(), null)).toThrow('no single principal ruling comment')
+  })
+})
+
+describe('agent settings at publication', () => {
+  const SETTINGS = ['.claude/settings.json', '.claude/hooks/guard.sh', '.codex/config.toml', '.mcp.json']
+
+  // The production push: the Developer's launch record, the Broker and its protected-path policy.
+  const realPush = (pushed: string[]) => (input: PushInput) =>
+    defaultPushTaskBranch(input, () => {
+      pushed.push(input.sha)
+    })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`agent settings: ${agent} is refused with every file named and both next steps, and nothing is pushed`, async () => {
+      await withPublicationLaunch(runtimeRoot, agent, async () => {
+        const world = makeWorld({ changed: [OWN, ...SETTINGS] })
+        const pushed: string[] = []
+        world.push = realPush(pushed)
+        const state = createLivePublicationState(BASE)
+        state.turnPreHead = world.head
+        const result = await createLiveDeveloperContext({ ...paramsFor(world, state), agent }).publishChanges(HEADER)
+        expect(result.ok).toBe(false)
+        if (result.ok) return
+        expect(result.error).toMatchObject({ errorClass: 'policy_refusal', check: 'protected-path' })
+        expect(result.error.output).toContain('protected administrative policy path')
+        for (const path of SETTINGS) expect(result.error.output).toContain(`- \`${path}\``)
+        expect(result.error.output).not.toContain(OWN)
+        expect(result.error.output).toContain('Restore each file as the default branch has it')
+        expect(result.error.output).toContain('widen_surface')
+        expect(world.commits).toEqual([HEADER])
+        expect(pushed).toEqual([])
+        expect(world.remote).toBe('head-0')
+      })
+    })
+  }
+
+  test('agent settings: the refusal names only the files the task changed, not one only the default branch moved', async () => {
+    const world = makeWorld({ changed: ['.mcp.json', '.codex/config.toml'] })
+    world.push = brokerPush(() => runtimeRoot)
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const deps = {
+      ...fakeDeps(world),
+      readDefaultBranchTip: () => 'tip-1',
+      classifyAgainstDefaultTip: () => ({ sameAsTip: [], mainDrift: ['.codex/config.toml'], taskChanged: [] })
+    }
+    const result = await createLiveDeveloperContext(paramsFor(world, state, deps)).publishChanges(HEADER)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.output).toContain('- `.mcp.json`')
+    expect(result.error.output).not.toContain('- `.codex/config.toml`')
+  })
+
+  test('agent settings: a generated .mcp.json stays out of the push that follows a rebase', async () => {
+    const world = makeWorld({ changed: ['.mcp.json', '.codex/config.toml'] })
+    const leased: Array<readonly string[]> = []
+    const state = createLivePublicationState(BASE)
+    state.turnPreHead = world.head
+    const deps = {
+      ...fakeDeps(world),
+      readDefaultBranchTip: () => 'tip-1',
+      classifyAgainstDefaultTip: () => ({ sameAsTip: [], mainDrift: ['.codex/config.toml'], taskChanged: [] }),
+      rebaseOntoDefaultTip: () => ({ ok: true as const, head: 'rebased-1' }),
+      gitWorktreeChangedPaths: (_worktree: string, base: string) =>
+        base === 'tip-1' ? [OWN, '.mcp.json'] : ['.mcp.json', '.codex/config.toml'],
+      pushTaskBranchWithLease: (input: PushInput) => {
+        leased.push(input.touchedPaths)
+        return { ok: true as const }
+      }
+    }
+    const result = await createLiveDeveloperContext({
+      ...paramsFor(world, state, deps as never),
+      generatedOutputs: { produce: () => ({ ok: true, committed: null }), verify: () => new Set(['.mcp.json']) }
+    }).publishChanges(HEADER)
+    expect(result.ok).toBe(true)
+    expect(leased).toEqual([[OWN]])
+  })
+
+  test('agent settings: the same files inside the Surface are pushed', async () => {
+    await withPublicationLaunch(runtimeRoot, 'claude', async () => {
+      const world = makeWorld({
+        changed: SETTINGS,
+        surface: { in: ['.claude/settings.json', '.claude/hooks/**', '.codex', '.mcp.json'], out: [] }
+      })
+      const pushed: string[] = []
+      world.push = realPush(pushed)
+      const state = createLivePublicationState(BASE)
+      state.turnPreHead = world.head
+      const result = await createLiveDeveloperContext(paramsFor(world, state)).publishChanges(HEADER)
+      expect(result).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+      expect(pushed).toEqual(['commit-1'])
+    })
+  })
+
+  /** A live context over a real repository: the real diff, classification, rebase and commit. */
+  function overRepository(
+    repo: ReturnType<typeof makeGeneratedOutputRepo>,
+    base: string,
+    generatedOutputs?: GeneratedOutputControl
+  ) {
+    const pushed: Array<readonly string[]> = []
+    const tip = repo.git('rev-parse', 'main').trim()
+    const world = makeWorld({ remote: null })
+    const broker = brokerPush(() => runtimeRoot)
+    const push = (input: PushInput) => {
+      const result = broker(input)
+      if (result.ok) pushed.push(input.touchedPaths)
+      return result
+    }
+    const state = createLivePublicationState(base)
+    state.turnPreHead = repo.git('rev-parse', 'HEAD').trim()
+    const context = createLiveDeveloperContext({
+      ...paramsFor(world, state, {
+        ...fakeDeps(world),
+        readWorktreeHead: () => repo.git('rev-parse', 'HEAD').trim(),
+        readUnpushedWorkDetail: () => ({ dirtyFiles: [], aheadCount: 1 }),
+        gitMergeBase: async () => repo.git('merge-base', 'HEAD', 'main').trim(),
+        gitWorktreeChangedPaths: defaultGitWorktreeChangedPaths,
+        readDefaultBranchTip: () => tip,
+        classifyAgainstDefaultTip: defaultClassifyAgainstDefaultTip,
+        rebaseOntoDefaultTip: defaultRebaseOntoDefaultTip,
+        pushTaskBranch: push,
+        pushTaskBranchWithLease: (input: PushInput) => ({ lease: false, ...push(input) })
+      }),
+      worktree: repo.root,
+      ...(generatedOutputs ? { generatedOutputs } : {})
+    })
+    return { context, pushed }
+  }
+
+  test('agent settings: a settings file moved to another name is refused at the push', async () => {
+    const repo = makeGeneratedOutputRepo(null)
+    try {
+      repo.git('checkout', '-q', 'main')
+      for (const path of SETTINGS) repo.write(path, `the content of ${path}\n`)
+      repo.commit('Chore: settings')
+      repo.git('checkout', '-q', 'task/fixture/1')
+      repo.git('merge', '-q', '--no-edit', 'main')
+      const base = repo.git('rev-parse', 'HEAD').trim()
+      mkdirSync(join(repo.root, 'notes'))
+      for (const [index, path] of SETTINGS.entries()) repo.git('mv', path, `notes/moved-${index}`)
+      repo.commit('Feat(engine): move the settings')
+      const { context, pushed } = overRepository(repo, base)
+      const result = await context.publishChanges(HEADER)
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      expect(result.error.check).toBe('protected-path')
+      for (const path of SETTINGS) expect(result.error.output).toContain(`- \`${path}\``)
+      expect(pushed).toEqual([])
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  for (const merged of [true, false]) {
+    test(`agent settings: a file the default branch brought is not refused, ${merged ? 'merged' : 'not merged'}`, async () => {
+      const repo = makeGeneratedOutputRepo(null)
+      try {
+        repo.git('config', 'user.name', 't')
+        repo.git('config', 'user.email', 't@t')
+        repo.git('config', 'commit.gpgsign', 'false')
+        const base = repo.git('rev-parse', 'HEAD').trim()
+        repo.write('notes/own.txt', 'the task change\n')
+        repo.commit('Feat(engine): the task change')
+        repo.git('checkout', '-q', 'main')
+        for (const path of SETTINGS) repo.write(path, 'from the default branch\n')
+        repo.commit('Chore: the default branch changes the settings')
+        repo.git('checkout', '-q', 'task/fixture/1')
+        if (merged) repo.git('merge', '-q', '--no-edit', '--no-ff', 'main')
+        const { context, pushed } = overRepository(repo, base)
+        const result = await context.publishChanges(HEADER)
+        expect(result).toMatchObject({ ok: true })
+        expect(pushed).toEqual([['notes/own.txt']])
+      } finally {
+        repo.cleanup()
+      }
+    })
+  }
+
+  test('agent settings: .mcp.json and the hook script from a verified generated commit are not refused', async () => {
+    const outputs = ['.claude/hooks/track-transcript.sh', '.mcp.json']
+    const repo = makeGeneratedOutputRepo({ 'managed-files': outputs })
+    try {
+      const base = repo.git('rev-parse', 'HEAD').trim()
+      repo.git('config', 'user.name', 't')
+      repo.git('config', 'user.email', 't@t')
+      repo.git('config', 'commit.gpgsign', 'false')
+      repo.write('notes/own.txt', 'the task change\n')
+      repo.commit('Feat(engine): the task change')
+      const control = createGeneratedOutputControl({
+        worktree: repo.root,
+        runtimeRoot,
+        task: 8,
+        trustedRefs: () => ['main'],
+        runProgram: (tree) => {
+          for (const path of outputs) {
+            mkdirSync(dirname(join(tree, path)), { recursive: true })
+            writeFileSync(join(tree, path), 'generated\n')
+          }
+          return { ok: true, output: '{"ok":true}' }
+        }
+      })
+      const { context, pushed } = overRepository(repo, base, control)
+      const result = await context.publishChanges(HEADER)
+      expect(result).toMatchObject({ ok: true })
+      for (const path of outputs) expect(repo.git('show', `HEAD:${path}`)).toBe('generated\n')
+      expect(pushed).toEqual([['notes/own.txt']])
+    } finally {
+      repo.cleanup()
+    }
   })
 })

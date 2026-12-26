@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Heading, Text } from '../components'
+import { Alert, AlertTitle, Heading } from '../components'
 
 export type ScreenPlaceholderProps = {
   name: string
@@ -10,11 +10,13 @@ export type ScreenPlaceholderProps = {
 /** The page a Brain screen shows until there is something to show: its name as the heading, and a line saying why. */
 export function ScreenPlaceholder({ name, children }: ScreenPlaceholderProps) {
   return (
-    <section className='flex flex-col gap-2 p-6'>
+    <section className='flex flex-col gap-3 p-6'>
       <Heading level={1} size='2xl'>
         {name}
       </Heading>
-      <Text tone='muted'>{children ?? `${name} is not built yet.`}</Text>
+      <Alert>
+        <AlertTitle>{children ?? `${name} is not built yet.`}</AlertTitle>
+      </Alert>
     </section>
   )
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { Text } from '@vinaya/ui'
+import { FrameSurface, Text } from '@vinaya/ui'
 import { animate, useInView, useReducedMotion } from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 
@@ -49,14 +49,14 @@ export function Figures({ stats }: { stats: readonly (readonly [string, string])
   return (
     <dl
       ref={ref}
-      // plain tiles on the caller's frame band, as far apart as the band is thick: two by two on a phone; from a tablet
+      // on the caller's band, each a surface of its own, as far apart as its edge is thick: two by two on a phone; from a tablet
       // up, every figure in one row, however many there are
       className='m-0 grid w-full grid-cols-2 gap-2 md:auto-cols-fr md:grid-flow-col md:grid-cols-none'
     >
       {stats.map(([figure, label], i) => (
-        <div
+        <FrameSurface
           key={label}
-          className='flex w-full min-w-0 flex-col items-center gap-3 text-balance rounded-xl bg-(image:--gradient-card) px-4 py-10 text-center'
+          className='flex w-full min-w-0 flex-col items-center gap-3 text-balance px-4 py-10 text-center'
         >
           <dt className='order-2'>
             <Text as='span' size='md' tone='muted' weight='medium'>
@@ -68,7 +68,7 @@ export function Figures({ stats }: { stats: readonly (readonly [string, string])
               <Figure figure={figure} progress={progress[i] ?? 0} />
             </Text>
           </dd>
-        </div>
+        </FrameSurface>
       ))}
     </dl>
   )

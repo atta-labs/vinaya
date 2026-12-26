@@ -4,7 +4,7 @@ import type { PauseCause } from '@harness/kernel/log/schema'
 import type { ActionContext } from '@harness/kernel/loops/runtimes/engine/run-process'
 import { runCli } from '@harness/kernel/gates/checks/run-checks'
 import { ciResultReadEvent, failedTestsRerunEvent, prOpenedEvent, readyPushEvent } from '../flow-v2-events'
-import { discardHeldVerdicts, writeRoundTestsSection } from '../standalone/dev-review-loop/reviewer-dispatch'
+import { discardHeldVerdicts, writeRoundTestsSection } from '../driver/reviewer-dispatch'
 import {
   checkPremiseAtHead,
   describeFailingCheckRun,
@@ -12,7 +12,7 @@ import {
   fetchFailedCheckWorkflowRunIds,
   fetchFailingCheckRuns,
   fetchSettledCiConclusion
-} from '../standalone/dev-review-loop/gate-reading'
+} from '../driver/gate-reading'
 import {
   MAX_FAILURE_EXCERPT_CHARS,
   MAX_FAILURE_EXCERPT_TOTAL_CHARS,
@@ -47,7 +47,7 @@ import {
   type RequiredCiRead,
   type RequiredCiView
 } from './ci-recovery'
-import { readUnpushedWorkDetail } from '../standalone/dev-review-loop/unpushed-work'
+import { readUnpushedWorkDetail } from '../driver/unpushed-work'
 import { spawnSync } from 'node:child_process'
 import { relative, resolve, sep } from 'node:path'
 import { runGit } from './git-read-memo'
@@ -62,15 +62,15 @@ import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict
 } from '@harness/workflow/tools/task-contract/verdict-extraction'
-import { ownPatchIdAt, ownPatchInterdiff } from '@harness/kernel/connectors/git/patch-id'
+import { ownPatchReader } from '@harness/kernel/connectors/git/patch-id'
 import {
   fetchConflictingFiles,
   fetchMergeableState,
   parseMergeTreeConflictFiles,
   pollMergeableState,
   rerunFailedWorkflowJobs
-} from '../standalone/dev-review-loop/gate-reading'
-import { findOpenPrForBranch } from '../standalone/dev-review-loop/developer-dispatch'
+} from '../driver/gate-reading'
+import { findOpenPrForBranch } from '../driver/developer-dispatch'
 import {
   BACK,
   carriedApprovals,
@@ -95,6 +95,7 @@ import {
   isApprovalCarried,
   isSentBack,
   latestRecord,
+  liveWithdrawalStands,
   NO_COUNTERS,
   ok,
   owedConflictRepair,
@@ -102,10 +103,11 @@ import {
   readAssessment,
   readForgeCi,
   type RecordedApprovalCarry,
-  firstFailureLine,
+  roundTestFailureLine,
   isPlainDirectory,
   isUnnamedTest,
   type RecordedRoundTests,
+  type RoundTestFailedCase,
   type RoundTestAttempt,
   type RoundTestBaseRun,
   type RoundTestHeadRuns,
@@ -126,8 +128,10 @@ import {
   type TaskInput,
   withDeveloperContext,
   worktreeHeadOf,
-  worktreeStats
+  worktreeStats,
+  writeLiveRecord
 } from '@harness/workflow/executing/actions'
+import type { LiveRecordEntry } from '@harness/workflow/tools/task-contract/live-record'
 
 // Review locally, push once: the actions only version 2 of the developer-review Flow binds. The Developer pushes
 // every commit to its task branch as a storage push (cheap checks, no tests) while no pull request is open; each
@@ -210,6 +214,16 @@ export interface RoundTestFailure {
   changed?: boolean
   /** The file's isolated attempts at the exact head (up to five, stopping at the first failure). */
   atHead?: RoundTestHeadRuns
+  /**
+   * The file's first failing case and the line of its own error, read from the run's recorded result or, when that
+   * holds no case for the file, from the file's own failing lines. Absent when no failing case was found.
+   */
+  failedCase?: RoundTestFailedCase
+  /**
+   * Set when neither the run's recorded result nor the file's own output held a failure: nothing is quoted, and
+   * `log` is the path of the run's kept log, or `null` when none was kept.
+   */
+  notFound?: { log: string | null }
 }
 
 export interface RoundTestsResult {
@@ -461,6 +475,22 @@ function recordedRerunFacts(failure: RoundTestFailure): {
   }
 }
 
+/**
+ * What the round read of a failing file's failure, as recorded: its first failing case and that case's error line,
+ * both untrusted test output, sanitized and bounded; or that no failure was found, with the kept log's path.
+ */
+function recordedFailureRead(failure: RoundTestFailure): {
+  failedCase?: RoundTestFailedCase
+  notFound?: { log: string | null }
+} {
+  const found = failure.failedCase
+  if (found !== undefined && typeof found.name === 'string' && typeof found.error === 'string')
+    return { failedCase: { name: sanitizeForgeText(found.name, 200), error: sanitizeForgeText(found.error, 300) } }
+  if (failure.notFound === undefined) return {}
+  const log = failure.notFound.log
+  return { notFound: { log: typeof log === 'string' && log !== '' ? sanitizeForgeText(log, 400) : null } }
+}
+
 const nowOf = (fns: V2Functions): (() => number) => fns.now ?? (() => Date.now())
 
 /** The round's local checks: `check --all --local`, judging the staged pull-request body where CI will judge the real one. */
@@ -533,7 +563,8 @@ export async function runRoundTestsStep(
   }
   const record = (result: RecordedRoundTests['result'], head: string): { exitCode: number; stdout: string } => {
     const failed = result.outcome === 'failed' ? result.firstFailure : undefined
-    const errorLine = failed ? firstFailureLine(failed.excerpt) : ''
+    // The first failing case and its error are the record's own fields; a result recorded without them is read as before.
+    const errorLine = failed ? roundTestFailureLine(failed) : ''
     const named = failed
       ? `: first failure ${isUnnamedTest(failed.test) ? '' : `${failed.test} `}at ${failed.location}${errorLine ? `: ${errorLine}` : ''}`
       : ''
@@ -616,7 +647,8 @@ export async function runRoundTestsStep(
               excerpt: sanitizeForgeText(failure.excerpt, MAX_FAILURE_EXCERPT_CHARS),
               ...recordedDirectory(failure.directory),
               ...recordedBaseRun(failure.atBase),
-              ...recordedRerunFacts(failure)
+              ...recordedRerunFacts(failure),
+              ...recordedFailureRead(failure)
             }
           }
         : {}),
@@ -628,7 +660,8 @@ export async function runRoundTestsStep(
               excerpt: sanitizeForgeText(other.excerpt, MAX_FAILURE_EXCERPT_CHARS),
               ...recordedDirectory(other.directory),
               ...recordedBaseRun(other.atBase),
-              ...recordedRerunFacts(other)
+              ...recordedRerunFacts(other),
+              ...recordedFailureRead(other)
             })),
             ...(ran.otherFailures.length > MAX_OTHER_FAILURES || (ran.otherFailuresOmitted ?? 0) > 0
               ? {
@@ -1477,6 +1510,14 @@ export async function readCiOnce(
   const opened = openingRecord(results)
   const head = opened?.head ?? worktreeHeadOf(task) ?? ''
   const pr = opened?.pr ?? open.number
+  // The live record comes first, written and paused the same way: a line that ran before this pull request was open
+  // has its outcome only in the live step's result.
+  const unrecorded = await writeLiveRecordFor(task, results, pr, head)
+  if (unrecorded !== null) {
+    const detail = `the live record for pull request #${pr} at ${head} could not be written: ${unrecorded.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
+    pauseThrough(task, 'read-ci-once', { reason: 'infrastructure', detail, cause: 'evidence-not-written' })
+    return { exitCode: BACK, stdout: detail, refused: true }
+  }
   const evidence = await writeEvidenceFor(fns, pr, head)
   if (evidence !== null && !evidence.written) {
     const detail = `the Evidence block for pull request #${pr} at ${head} could not be written: ${evidence.reason.replace(/[\r\n]+/g, ' ')}. The pull request stays open; continue the run once the cause is fixed.`
@@ -1490,6 +1531,42 @@ export async function readCiOnce(
     return { ...step, stdout: JSON.stringify({ ...record, evidence: 'written' }) }
   } catch {
     return step
+  }
+}
+
+/**
+ * Records on the pull request the outcomes the live-check step holds, when they ran on `head`; those of another
+ * head are never written. A failed write is tried once more. Answers null once nothing is left to write, else why
+ * the record could not be written.
+ */
+async function writeLiveRecordFor(task: TaskInput, results: Results, pr: number, head: string): Promise<string | null> {
+  const entries = liveOutcomesAt(results, head)
+  if (entries.length === 0) return null
+  const fns = v2Of(task)
+  const attempt = async (): Promise<string | null> => {
+    try {
+      await writeLiveRecord(task, pr, entries)
+      return null
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      fns.log?.(`Live record write for pull request #${pr} failed: ${reason.replace(/[\r\n]+/g, ' ')}`)
+      return reason
+    }
+  }
+  if ((await attempt()) === null) return null
+  await (fns.sleep ?? ((ms) => new Promise<void>((done) => setTimeout(done, ms))))(1000)
+  return attempt()
+}
+
+/** The line outcomes the live-check step recorded, when it ran them on `head`; none otherwise. */
+function liveOutcomesAt(results: Results, head: string): LiveRecordEntry[] {
+  const live = results['run-live-checks']
+  if (!live || !('stdout' in live)) return []
+  try {
+    const record = JSON.parse(String(live.stdout)) as { head?: unknown; live?: unknown }
+    return record.head === head && Array.isArray(record.live) ? (record.live as LiveRecordEntry[]) : []
+  } catch {
+    return []
   }
 }
 
@@ -1584,9 +1661,17 @@ async function readCiStep(
     task,
     results,
     'ci-red',
-    `CI is red on pull request #${open.number} at ${head}. Failing check-run(s): ${ci.failingChecks.length > 0 ? ci.failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${failureExcerptsOnHead(task, fns, head)}`,
+    `CI is red on pull request #${open.number} at ${head}. Failing check-run(s): ${ci.failingChecks.length > 0 ? ci.failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, head)}`,
     { ...ci, events }
   )
+}
+
+/**
+ * What every red-CI send-back says about a failure the change did not cause. "At most one": the recheck of an
+ * unchanged head asks no rerun when the head no longer reads red, or when the owed check is not the red one.
+ */
+export function uncausedRedCheckSentence(): string {
+  return ' If the failure is not caused by your change, change nothing and report the turn completed: the loop then asks the code host for at most one rerun of the failed jobs on this head, and a check that is still red afterwards stops the run for a person.'
 }
 
 /** The required CI the ready push's record binds to its head — deferred or locally tested — or null when none is owed. */
@@ -1951,7 +2036,7 @@ async function readRequiredCiStep(
         task,
         results,
         'ci-red',
-        `The required check ${owed.check} is red on pull request #${pr} at ${owed.head}. Failing job(s): ${failingChecks.join(', ')}. Fix them, commit, and publish the fix with publish_changes on this SAME branch.${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
+        `The required check ${owed.check} is red on pull request #${pr} at ${owed.head}. Failing job(s): ${failingChecks.join(', ')}. Fix them, commit, and publish the fix with publish_changes on this SAME branch.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
         {
           ...base,
           conclusion: 'red',
@@ -1986,7 +2071,7 @@ async function readRequiredCiStep(
         task,
         results,
         'ci-red',
-        `CI is red on pull request #${pr} at ${owed.head}. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch.${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
+        `CI is red on pull request #${pr} at ${owed.head}. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, owed.head, progress?.excerpt)}`,
         {
           ...base,
           conclusion: 'red',
@@ -2248,7 +2333,7 @@ function reconcileCiRed(
   const sendBack: SendBack = {
     kind: 'ci-red',
     headBefore: head,
-    detail: `CI turned red on pull request #${open.number} at ${head} after it was published. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${failureExcerptsOnHead(task, fns, head)}`
+    detail: `CI turned red on pull request #${open.number} at ${head} after it was published. Failing check-run(s): ${failingChecks.length > 0 ? failingChecks.join(', ') : '(unknown)'}. Fix the failing check(s), commit, and publish the fix with publish_changes on this SAME branch — the pull request is open, so this push runs the selected tests.${uncausedRedCheckSentence()}${failureExcerptsOnHead(task, fns, head)}`
   }
   return {
     exitCode: EXIT_CI_RED_REENTRY,
@@ -2744,17 +2829,19 @@ export function approvalCarryFor(
   } catch {
     return none('the review policy could not be read')
   }
-  const options = { cwd: task.worktreePath }
+  // Each head's own patch is read once for the whole decision, which asks for the same two up to four times each.
+  const patches = mainTip === null ? null : ownPatchReader(mainTip, { cwd: task.worktreePath })
   const decision = decideApprovalCarry({
     verdicts: baseline,
     current,
     policy,
-    patchIdOf: (sha) => (mainTip === null ? null : ownPatchIdAt(mainTip, sha, options))
+    patchIdOf: (sha) => patches?.patchIdOf(sha) ?? null
   })
   if (decision.kind === 'none') return none(decision.reason)
   if (decision.kind === 'carry') return { kind: 'carry', judgedHead: decision.judgedHead, head, mainTip, baseline }
-  if (mainTip === null) return none('the default branch tip needed to compare the own patches could not be read')
-  const interdiff = ownPatchInterdiff(mainTip, decision.judgedHead, head, options)
+  if (mainTip === null || patches === null)
+    return none('the default branch tip needed to compare the own patches could not be read')
+  const interdiff = patches.interdiff(decision.judgedHead, head)
   if (interdiff === null) return none('the change between the two own patches could not be read')
   return { kind: 'interdiff', judgedHead: decision.judgedHead, head, mainTip, interdiff, baseline }
 }
@@ -2775,6 +2862,7 @@ export function newestApprovedPair(task: TaskInput, results: Results): PostedVer
   // The newest judgment sent the Developer back: no older clean pair, kept, held or posted, stands behind it.
   if (sendBack?.kind === 'review' || sendBack?.kind === 'live-red' || sendBack?.kind === 'principal-send-back')
     return null
+  if (liveWithdrawalStands(results)) return null
   // A kept baseline or held pair is the newest judgment of this run, read before any posted comment: the run posts a
   // verdict only at publication, after the pair it posts, so no posted verdict is newer than a pair the run still
   // holds or kept. A pair read from the open pull request (below) is the newest authenticated verdict of each seat.

@@ -144,6 +144,17 @@ export function issueJudgedPartsHash(text: IssueText): string {
     .digest('hex')}`
 }
 
+/**
+ * `sha256:<hex>` of the parts of a task the plan review judges, without its
+ * `Conflicts-with` edges: an edit to those alone leaves it unchanged. A plan
+ * draft's approval is read from this hash; a published Issue's record is not.
+ */
+export function issueJudgedPartsHashOutsideConflicts(text: IssueText): string {
+  const parts = judgedParts(text)
+  delete parts.conflictsWith
+  return sha256Of(parts)
+}
+
 /** The judged parts that name a task's scope: its Surface and its two edge lists. */
 const SCOPE_PARTS = [
   ['surface', 'Surface'],

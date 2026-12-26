@@ -10,9 +10,11 @@
  * stays cached until the next regeneration: here, a top bar with its color toggle visible
  * and a `pt-14` gap above the hero, both painted before any JS runs.
  *
- * The one rule `TopBarChromeHost` (the bar's SSR'd `data-bare`) and
- * `SiteContentPad` (no `pt-14` on landing) read, so the two can never disagree about
- * which page is landing.
+ * The one rule `TopBarChromeHost` (the bar's SSR'd `data-bar-enters`), `SiteContentPad`
+ * (no `pt-14` on landing) and `FooterStamp` (no logo on landing) read, so they can never
+ * disagree about which page is landing, nor the server's render with the browser's first
+ * one, which always reads `/`: markup that differs there makes React throw the whole
+ * page away and draw it again.
  */
 export function isLandingRoute(pathname: string): boolean {
   // `/test` and `/test1` are hero experiments (`(site)/test/page.tsx`, `(site)/test1/page.tsx`): they open like the landing page

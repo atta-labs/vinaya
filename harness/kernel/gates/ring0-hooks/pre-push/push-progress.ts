@@ -413,6 +413,26 @@ const FAILURE_RECAP = /^\s*\d+ tests? failed:/
 /** A test's result line, with its duration in brackets when Bun printed one. */
 const RESULT_LINE = /^\((pass|fail|skip|todo)\) (.*?)(?: \[(\d+(?:\.\d+)?)(ms|s)\])?$/
 
+/** The name Bun prints for a failure that has no test name, such as a hook that throws. */
+const UNNAMED_FAILURE = '(unnamed)'
+
+/** The line Bun opens an error's message on; its stack and the failure line follow it. */
+const ERROR_LINE = /^error:\s*\S/
+
+/** The longest error text a progress line carries; a longer one is cut and ends with `…`. */
+const ERROR_TEXT_MAX_CHARS = 200
+
+/** `line` as the error text a failure with no name is reported by, or null when it is not an error line. */
+function errorText(line: string): string | null {
+  if (!ERROR_LINE.test(line)) return null
+  const chars = Array.from(line.trimEnd())
+  return chars.length > ERROR_TEXT_MAX_CHARS ? `${chars.slice(0, ERROR_TEXT_MAX_CHARS - 1).join('')}…` : chars.join('')
+}
+
+/** What a failure is reported by: its name, or the error above it when the name is Bun's placeholder. */
+const failureName = (name: string, error: string | null): string =>
+  name === UNNAMED_FAILURE && error !== null ? error : name
+
 /** One test file whose block closed, or the open file the stream ended in. */
 export type FileProgress =
   | { file: string; outcome: 'pass' | 'fail'; firstFailure: string | null; ms: number }
@@ -426,7 +446,7 @@ export type FileProgress =
  */
 export class BunProgressParser {
   private buffered = ''
-  private open: { file: string; failures: string[]; ms: number; unhandled: boolean } | null = null
+  private open: { file: string; failures: string[]; ms: number; unhandled: boolean; error: string | null } | null = null
   private inRecap = false
 
   /**
@@ -477,10 +497,13 @@ export class BunProgressParser {
     if (file) {
       this.close(closed)
       this.inRecap = false
-      this.open = { file, failures: [], ms: 0, unhandled: false }
+      this.open = { file, failures: [], ms: 0, unhandled: false, error: null }
       return
     }
-    if (header?.[1]) return
+    if (header?.[1]) {
+      if (this.open) this.open.error = null
+      return
+    }
     // The end-of-run recap (`N tests failed:` then every failing test again) belongs to no file: it closes the open
     // block, and its repeated lines are never counted against the last file.
     if (FAILURE_RECAP.test(line)) {
@@ -496,11 +519,13 @@ export class BunProgressParser {
     if (!this.open || this.inRecap) return
     const result = RESULT_LINE.exec(line)
     if (result) {
-      if (result[1] === 'fail') this.open.failures.push(result[2] ?? '')
+      if (result[1] === 'fail') this.open.failures.push(failureName(result[2] ?? '', this.open.error))
+      this.open.error = null
       if (result[3]) this.open.ms += Number(result[3]) * (result[4] === 's' ? 1000 : 1)
       return
     }
     if (/^# Unhandled error between tests/.test(line)) this.open.unhandled = true
+    this.open.error = errorText(line) ?? this.open.error
   }
 
   private close(closed: FileProgress[]): void {
@@ -871,18 +896,26 @@ export function ciSummaryLine(input: { done: number; total: number; failed: numb
   return `CI progress: ${input.done}/${input.total} jobs done, ${input.failed} failing, ${formatDuration(input.elapsedMs)} elapsed`
 }
 
-/** The first failing test in a Bun output excerpt (`<file>.test.<ext>:` … `(fail) <name>`), or null. */
+/**
+ * The first failing test in a Bun output excerpt (`<file>.test.<ext>:` … `(fail) <name>`), or null. A failure with no
+ * name is reported by the last error line since the previous file header or result line, as a live run reports it.
+ */
 export function firstFailingTest(excerpt: string): { file: string | null; test: string } | null {
   let file: string | null = null
+  let error: string | null = null
   for (const line of excerpt.split('\n')) {
-    const stripped = line.replace(/^\S+T\d\d:\d\d:\d\d(?:\.\d+)?Z /, '').trim()
+    const unstamped = line.replace(/^\S+T\d\d:\d\d:\d\d(?:\.\d+)?Z /, '')
+    const stripped = unstamped.trim()
     const header = FILE_HEADER.exec(stripped)
     if (header?.[1]) {
       file = header[1]
+      error = null
       continue
     }
     const fail = /^\(fail\) (.*?)(?: \[\d+(?:\.\d+)?m?s\])?$/.exec(stripped)
-    if (fail?.[1]) return { file, test: fail[1] }
+    if (fail?.[1]) return { file, test: failureName(fail[1], error) }
+    // The untrimmed line: only an error at the start of its line counts, as in a live run.
+    error = RESULT_LINE.test(stripped) ? null : (errorText(unstamped) ?? error)
   }
   return null
 }

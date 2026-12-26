@@ -422,7 +422,7 @@ describe('the live terminal page', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('[data-terminal-line="1"] button')?.click())
     const dialog = document.querySelector('[role="dialog"]')
     expect(dialog?.querySelector('h2')?.textContent).toBe('Terminal record')
-    expect([...document.querySelectorAll('[role="dialog"] tbody tr > *')].map((el) => el.textContent)).toEqual([
+    expect([...document.querySelectorAll('[role="dialog"] :is(dt, dd)')].map((el) => el.textContent)).toEqual([
       'Record name',
       'execute_tool Bash',
       'Seat',
@@ -447,8 +447,8 @@ describe('the live terminal page', () => {
       await act(async () => container.querySelector<HTMLButtonElement>(`[data-terminal-line="${n}"] button`)?.click())
       const record = document.querySelector('[role="dialog"]')
       if (!record) throw new Error('No terminal record dialog')
-      const row = [...record.querySelectorAll('tr')].find((entry) => entry.querySelector('th')?.textContent === 'Took')
-      expect(row?.querySelector('td')?.textContent).toBe(took)
+      const term = [...record.querySelectorAll('dt')].find((entry) => entry.textContent === 'Took')
+      expect(term?.nextElementSibling?.textContent).toBe(took)
       await choose('Close', record)
     }
   })

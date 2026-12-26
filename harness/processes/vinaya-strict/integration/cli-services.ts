@@ -42,13 +42,26 @@ export function registerOperationRecord(argv: readonly string[]): void {
     }
   })
 }
-export async function runVibeReview(input: { pr: number; agent: 'claude' | 'codex' }) {
+export async function runVibeReview(input: { pr: number; agent: 'claude' | 'codex'; full?: boolean }) {
   const { runVibeReview } = await import('../loops/dev-review/run-control/vibe-review.js')
   return runVibeReview(input)
 }
-export async function runVibeShip(input: { agent: 'claude' | 'codex' } | { approve: string }) {
+export async function runVibeShip(
+  input: { agent: 'claude' | 'codex'; adds?: readonly string[]; approve?: string } | { approve: string }
+) {
   const { runVibeShip } = await import('../loops/dev-review/run-control/vibe-ship.js')
   return runVibeShip(input)
+}
+export async function runBuild(
+  input: Parameters<typeof import('../loops/dev-review/run-control/build.js').runBuild>[0]
+) {
+  const { runBuild: run } = await import('../loops/dev-review/run-control/build.js')
+  return run(input)
+}
+export async function runVibeCheck(input: { cwd: string; committed: boolean }) {
+  const { formatVibeCheck, runVibeCheck: run } = await import('./vibe-check.js')
+  const report = await run(input)
+  return { ok: report.ok, text: formatVibeCheck(report) }
 }
 export async function runCouncil(subcommand: string, args: string[]) {
   const { runCouncilLive } = await import('./council-command.js')

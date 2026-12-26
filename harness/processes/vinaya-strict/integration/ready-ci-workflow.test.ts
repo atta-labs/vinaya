@@ -1,7 +1,7 @@
 /**
  * This repository's hand-written CI, as the required check a deferred version-2 run waits on: one CI plan computed
- * inside the build job decides what every other job runs, both test jobs run on documentation-only pull requests too,
- * as does the build job's inventory check and repository suite, and the `Vinaya CI` aggregate's own shell — executed
+ * inside the build job decides what every other job runs, the test jobs run on documentation-only pull requests too,
+ * the repository-suite and types-and-packages jobs among them, and the `Vinaya CI` aggregate's own shell — executed
  * here, not read — refuses a missing, invalid or foreign plan and any failed, cancelled or skipped job the plan
  * requires, while a job the plan does not require may be skipped.
  */
@@ -37,7 +37,10 @@ const workflow = parse(readFileSync(join(REPO_ROOT, READY_TESTS_WORKFLOW), 'utf8
 const macos = parse(readFileSync(join(REPO_ROOT, '.github/workflows/sandbox-conformance-macos.yml'), 'utf8')) as {
   jobs: Record<string, Job>
 }
-const MANDATORY = ['build', 'test-shared-packages', 'test-cli']
+const MANDATORY = ['build', 'test-repository', 'test-types-packages', 'test-shared-packages', 'test-cli']
+const MOVED = ['test-repository', 'test-types-packages']
+/** The jobs a plan that needs neither conditional job requires. */
+const UNCONDITIONAL = 'build test-repository test-types-packages test-cli test-shared-packages aggregate'
 const PLANNED = ['test-cli-config-anchor', 'sandbox-conformance']
 const PROBE = 'test-cli-config-anchor'
 const HEAD = 'a'.repeat(40)
@@ -63,7 +66,7 @@ function base(): Required<Run> {
       plan_head: HEAD,
       plan_tested: TESTED,
       guard_verdict: 'plan',
-      required_jobs: 'build test-cli test-shared-packages test-cli-config-anchor sandbox-conformance aggregate',
+      required_jobs: `${UNCONDITIONAL} test-cli-config-anchor sandbox-conformance`,
       shadow_state: 'none',
       shadow_jobs: ''
     }
@@ -108,8 +111,9 @@ describe('the required CI check a deferred run waits on', () => {
   })
 
   it('every test and sandbox job depends on the build job alone, and only the planned jobs are conditional', () => {
-    for (const job of ['test-shared-packages', 'test-cli', ...PLANNED]) expect(workflow.jobs[job]?.needs).toBe('build')
-    for (const job of ['test-shared-packages', 'test-cli']) expect(workflow.jobs[job]?.if).toBeUndefined()
+    for (const job of [...MOVED, 'test-shared-packages', 'test-cli', ...PLANNED])
+      expect(workflow.jobs[job]?.needs).toBe('build')
+    for (const job of [...MOVED, 'test-shared-packages', 'test-cli']) expect(workflow.jobs[job]?.if).toBeUndefined()
     expect(workflow.jobs[PROBE]?.if).toBe("needs.build.outputs.config_changed == 'true'")
     expect(workflow.jobs['sandbox-conformance']?.if).toBe("needs.build.outputs.sandbox == 'true'")
     expect(workflow.jobs['sandbox-conformance']?.name).toBe('Sandbox conformance (Linux)')
@@ -131,14 +135,14 @@ describe('the required CI check a deferred run waits on', () => {
     }
   })
 
-  it('the build job computes the plan after installing and before lint, typecheck and every test step', () => {
+  it('the build job computes the plan after installing and before lint and the ratchet', () => {
     const steps = workflow.jobs.build?.steps ?? []
     const at = (name: string) => steps.findIndex((s) => s.name === name)
     const plan = steps[at("Build this pull request's CI plan")] as Step
     expect(plan.id).toBe('plan')
     expect(plan.if).toBeUndefined()
     expect(at('Install dependencies')).toBeLessThan(at("Build this pull request's CI plan"))
-    for (const later of ['Lint and format', 'Typecheck', 'Check the test inventory and run the repository suite'])
+    for (const later of ['Lint and format', 'Test the architecture ratchet against the base'])
       expect(at("Build this pull request's CI plan")).toBeLessThan(at(later))
     // The guard is the base commit's copy, run before the candidate planner.
     expect(plan.run).toContain('git show "$BASE_SHA:scripts/ci/base-guard.ts" > "$PLAN_DIR/base-guard.ts"')
@@ -147,13 +151,12 @@ describe('the required CI check a deferred run waits on', () => {
     expect(plan.run).toContain('(cd "$PLAN_DIR" && bun ./base-guard.ts --repo "$GITHUB_WORKSPACE"')
     expect(plan.run).toContain('--guard "$GUARD"')
     expect(steps[at('Lint and format')]?.if).toBe("steps.plan.outputs.lint_scope != 'skip'")
-    expect(steps[at('Typecheck')]?.if).toBe("steps.plan.outputs.typecheck_scope != 'skip'")
   })
 
-  it('the build job checks the test inventory and runs the repository suite on every pull request, docs-only included', () => {
-    const build = workflow.jobs.build
-    expect(build?.if).toBeUndefined()
-    const steps = build?.steps ?? []
+  it('the repository-suite job checks the test inventory and runs the suite on every pull request, docs-only included', () => {
+    const job = workflow.jobs['test-repository']
+    expect(job?.if).toBeUndefined()
+    const steps = job?.steps ?? []
     const at = steps.findIndex((s) => s.name === 'Check the test inventory and run the repository suite')
     expect(at).toBeGreaterThan(-1)
     const step = steps[at] as Step
@@ -237,7 +240,7 @@ describe('the required CI check a deferred run waits on', () => {
   })
 
   it('accepts a skip of a job the plan does not require, never of one it does', () => {
-    const unrequired = { required_jobs: 'build test-cli test-shared-packages aggregate' }
+    const unrequired = { required_jobs: UNCONDITIONAL }
     for (const job of PLANNED) {
       expect(aggregate({ outputs: unrequired, results: { [job]: 'skipped' } }).status).toBe(0)
       const run = aggregate({ results: { [job]: 'skipped' } })
@@ -260,7 +263,7 @@ describe('the required CI check a deferred run waits on', () => {
         expect(aggregate({ results: { [job]: result } }).status).toBe(1)
         expect(
           aggregate({
-            outputs: { required_jobs: 'build test-cli test-shared-packages aggregate' },
+            outputs: { required_jobs: UNCONDITIONAL },
             results: { [job]: result }
           }).status
         ).toBe(1)
@@ -278,9 +281,14 @@ describe('the required CI check a deferred run waits on', () => {
     ],
     [
       'a plan that drops a mandatory job',
-      { required_jobs: 'build test-cli aggregate' },
+      { required_jobs: UNCONDITIONAL.replace(' test-shared-packages', '') },
       'the CI plan drops a mandatory job'
-    ]
+    ],
+    ...MOVED.map((job): [string, Record<string, string>, string] => [
+      `a plan that does not require ${job}`,
+      { required_jobs: UNCONDITIONAL.replace(` ${job}`, '') },
+      'the CI plan drops a mandatory job'
+    ])
   ]
   for (const [what, outputs, line] of refusals)
     it(`refuses ${what}`, () => {

@@ -1,13 +1,14 @@
 'use client'
 
-import { cn } from '@vinaya/ui'
+import { cn, useLive } from '@vinaya/ui'
 import { motion, useReducedMotion } from 'motion/react'
 
 /** A line joining two windows of a tile's picture, with sparks running along it from the first to the second, so the
  * one reads as feeding the other. Across by default, down with `vertical`; `label` names what crosses, beside the
- * line. Under reduced motion the line is drawn without its sparks. */
+ * line. Under reduced motion, and while the picture is off screen, the line is drawn without its sparks. */
 export function FlowLink({ vertical, label, className }: { vertical?: boolean; label?: string; className?: string }) {
-  const still = useReducedMotion()
+  const reduced = useReducedMotion()
+  const still = !useLive() || reduced
   const along = vertical ? 'top' : 'left'
   return (
     <div

@@ -44,7 +44,7 @@ import { type AgentVendor, type DispatchEffort, terminateChildWithGrace } from '
 import {
   developerBranchFor as realDeveloperBranchFor,
   findOpenPrForBranch as realFindOpenPrForBranch
-} from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/developer-dispatch.js'
 import {
   acceptedScopeResultOf,
   effortForRun,
@@ -58,12 +58,12 @@ import {
   readEscalationRecord,
   readPauseState,
   resolveEscalation
-} from '../standalone/dev-review-loop/pause-resume.js'
-import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
-import { checkTaskDispatchReadiness as realCheckTaskDispatchReadiness } from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/pause-resume.js'
+import { runtimeDir } from '../driver/reviewer-dispatch.js'
+import { checkTaskDispatchReadiness as realCheckTaskDispatchReadiness } from '../driver/developer-dispatch.js'
 import { freshStartReadinessRefusal, type StartReadiness } from './start-readiness.js'
 import { rulingRequestPaths } from '@harness/workflow/executing/developer/developer-turn-result.js'
-import { readTurnResultRecords, type TurnResultRecord } from '../standalone/dev-review-loop/turn-result.js'
+import { readTurnResultRecords, type TurnResultRecord } from '../driver/turn-result.js'
 import { markProcessUnattended, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
   assignIssueAtRunStart as realAssignIssueAtRunStart,
@@ -80,7 +80,7 @@ import {
   type PrepareTaskResult
 } from '@harness/workflow/tools/task-contract/dispatch-task.js'
 
-/** `findOpenPrForBranch`'s own return shape, never redeclared — `dev-review-loop.ts`'s private `PrRef` type stays unexported (loop internals are out of this task's Surface); `ReturnType` derives the identical shape from the real function instead. */
+/** `findOpenPrForBranch`'s own return shape, never redeclared — the driver's private `PrRef` type stays unexported (loop internals are out of this task's Surface); `ReturnType` derives the identical shape from the real function instead. */
 type OpenPrRef = NonNullable<ReturnType<typeof realFindOpenPrForBranch>>
 
 /** Thrown for every refusal `runTask` itself decides (the open-PR guard) — a
@@ -182,13 +182,13 @@ export type RunTaskDeps = {
   isDriverAlive: (task: number) => boolean
   /**
    * issue-711 O5: true only when a pause is currently held for this task —
-   * read from the SAME local record `devReviewLoop`'s own `--resume` entry
+   * read from the SAME local record a resumed run
    * reads (`readPauseState`, `pause-resume.ts`). A task that was never
    * paused reads `false` here forever (the record is written only on a
    * pause), so the ordinary fresh-dispatch/dead-lock-takeover path below is
    * unchanged for it. A task whose most recent pause has already been
-   * resumed and concluded still reads `true` — `devReviewLoop`'s own
-   * `--resume` entry self-heals that case (`ReplayedResolutionError` ->
+   * resumed and concluded still reads `true` — the resume entry
+   * self-heals that case (`ReplayedResolutionError` ->
    * `attachAfterReplayedResolution`, continuing from the PR's current state
    * exactly like a fresh `--task <n>` attach) rather than needing a second,
    * independent staleness check duplicated here.
@@ -318,13 +318,13 @@ function folderOfTrackedFile(entry: string, tracked: ReadonlySet<string>): strin
   return folder === '.' ? null : folder
 }
 
-/** The real production check — a dead or absent lock reads `false`, exactly like `devReviewLoop`'s own entry-gate takeover check (`dev-review-loop.ts`'s `existingDriverLock`/`isDriverPidAlive`), read here from the SAME on-disk shape rather than a second one. */
+/** The real production check — a dead or absent lock reads `false`, exactly like the run’s own entry-gate takeover check, read here from the SAME on-disk shape rather than a second one. */
 function realIsDriverAlive(task: number): boolean {
   const lock = readDriverLock(runtimeDir(), task)
   return lock !== null && isDriverPidAlive(lock.pid)
 }
 
-/** issue-711 O5: the real production check — reads the SAME on-disk `pause-state.json` `devReviewLoop`'s own `--resume` entry reads, rather than a second copy. */
+/** issue-711 O5: the real production check — reads the SAME on-disk `pause-state.json` a resumed run reads, rather than a second copy. */
 const HALTED_DRIVER_EXIT_WAIT_MS = 15_000
 
 function realStopHaltedDriver(task: number, escalationId: string): boolean {

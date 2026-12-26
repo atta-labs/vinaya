@@ -4,10 +4,10 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
-import type { ReviewerPromptFacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
-import { writeHeldVerdict } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import type { ReviewerPromptFacts } from '../loops/dev-review/driver/reviewer-dispatch'
+import { writeHeldVerdict } from '../loops/dev-review/driver/reviewer-dispatch'
 import { readReviewDiff, reviewBaseOf } from '../bin/run-engine'
-import { buildVerifiedReviewerCandidate } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
+import { buildVerifiedReviewerCandidate } from '../loops/dev-review/driver/reviewer-isolation'
 import {
   contestedFindingsBlock,
   createVinayaReviewInputStager,

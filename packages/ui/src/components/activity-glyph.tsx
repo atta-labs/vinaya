@@ -7,6 +7,8 @@ import { cn } from '../lib/utils'
 import { AGENT_ICONS } from './agent-icons'
 import { Glyph, LINE } from './glyph'
 import { SIGNATURE, useIconStill } from './icon-motion'
+import { STATUS_TABLE, statusOf } from './status-table'
+import { Text } from './typography/text'
 
 /** What the glyph's seat is doing, in the order a round moves through them. */
 export type ActivityGlyphState = 'not_started' | 'working' | 'done' | 'changes_requested' | 'needs_you' | 'no_word'
@@ -16,27 +18,16 @@ export type ActivityGlyphMark = 'developer' | 'reviewer' | 'security-reviewer' |
 
 /** The words that name each state, for hover and for assistive technology. */
 export const ACTIVITY_GLYPH_STATE_LABELS: Record<ActivityGlyphState, string> = {
-  not_started: 'not started',
-  working: 'working',
-  done: 'done',
-  changes_requested: 'changes requested',
-  needs_you: 'needs a person',
-  no_word: 'no word back'
+  not_started: STATUS_TABLE.seat.not_started.word.toLowerCase(),
+  working: STATUS_TABLE.seat.working.word.toLowerCase(),
+  done: STATUS_TABLE.seat.done.word.toLowerCase(),
+  changes_requested: STATUS_TABLE.seat.changes_requested.word.toLowerCase(),
+  needs_you: STATUS_TABLE.seat.needs_you.word.toLowerCase(),
+  no_word: STATUS_TABLE.seat.no_word.word.toLowerCase()
 }
 
-/**
- * The seat's own agent icon, tinted by its state, with nothing drawn around it. Colour is one cue and the line another,
- * so no two states look alike. The whole icon, accent included, takes the one colour: not started is dim, working is full ink and pulses, done is green, changes requested is
- * red and dashed, needs a person is amber, no word back is grey and dashed.
- */
-const TONE: Record<ActivityGlyphState, { className: string; dashed: boolean }> = {
-  not_started: { className: 'text-muted-foreground/50', dashed: false },
-  working: { className: 'text-foreground', dashed: false },
-  done: { className: 'text-success', dashed: false },
-  changes_requested: { className: 'text-destructive', dashed: true },
-  needs_you: { className: 'text-warning', dashed: false },
-  no_word: { className: 'text-muted-foreground', dashed: true }
-}
+/** The states whose icon is dashed: the line is a second cue where the colour alone could be confused. */
+const DASHED_STATES: ReadonlySet<ActivityGlyphState> = new Set(['changes_requested', 'no_word'])
 
 const DASHED = '[&_path]:[stroke-dasharray:3_2] [&_circle]:[stroke-dasharray:3_2]'
 
@@ -50,15 +41,26 @@ export type ActivityGlyphProps = Omit<React.HTMLAttributes<HTMLSpanElement>, 'ch
   seat: string
   /** Whether the working glyph may pulse. A page's pause switch passes `false`; a reduced-motion preference stops it either way. */
   animated?: boolean
+  /** `md` in a row of its own, `sm` beside small print */
+  size?: 'sm' | 'md'
 }
 
 /**
  * One seat's agent icon in the state it is given. It draws only what it is told: the state is a prop, never worked out
- * from a record. Only the working state moves, and only while `animated` allows it and the reader has not asked for
+ * from a record. The whole icon, accent included, takes the state's one colour from `STATUS_TABLE`; not started is dimmed.
+ * Only the working state moves, and only while `animated` allows it and the reader has not asked for
  * reduced motion.
  */
-export function ActivityGlyph({ mark, state, seat, animated = true, className, ...props }: ActivityGlyphProps) {
-  const tone = TONE[state]
+export function ActivityGlyph({
+  mark,
+  state,
+  seat,
+  animated = true,
+  size = 'md',
+  className,
+  ...props
+}: ActivityGlyphProps) {
+  const dashed = DASHED_STATES.has(state)
   const description = `${seat}: ${ACTIVITY_GLYPH_STATE_LABELS[state]}`
   const pulses = state === 'working' && animated
   const Icon = mark === 'dot' ? null : AGENT_ICONS[mark]
@@ -68,28 +70,32 @@ export function ActivityGlyph({ mark, state, seat, animated = true, className, .
       role='img'
       aria-label={description}
       className={cn(
-        'inline-flex size-7 shrink-0 items-center justify-center',
-        tone.className,
+        'inline-flex shrink-0 items-center justify-center',
+        size === 'sm' ? 'size-4' : 'size-7',
+        // not started: the same grey as no word back, dimmed
+        state === 'not_started' ? 'text-muted-foreground/50' : statusOf('seat', state).ink,
         ONE_INK,
-        tone.dashed && DASHED,
+        dashed && DASHED,
         pulses && 'motion-safe:animate-pulse',
         className
       )}
       data-glyph=''
       data-mark={mark}
       data-glyph-state={state}
-      data-dashed={tone.dashed ? '' : undefined}
+      data-dashed={dashed ? '' : undefined}
       data-pulse={pulses ? '' : undefined}
       title={description}
     >
       {Icon ? (
-        <Icon size='row' still />
+        <Icon size={size === 'sm' ? 'sidebar' : 'row'} still />
       ) : (
         <span className='flex flex-col items-center'>
           <svg viewBox='0 0 24 24' aria-hidden className='size-4'>
             <circle className='fill-current' cx={12} cy={12} r={3} />
           </svg>
-          <span className='max-w-16 truncate text-[10px] leading-none text-muted-foreground'>{seat}</span>
+          <Text as='span' size='2xs' leading='none' tone='muted' className='max-w-16 truncate'>
+            {seat}
+          </Text>
         </span>
       )}
     </span>
@@ -107,36 +113,11 @@ export type TaskStateIconName =
   | 'merged'
   | 'closed'
 
-const TASK_STATE_ICON_LABELS: Record<TaskStateIconName, string> = {
-  needs_you: 'Needs you',
-  presumed_dead: 'Presumed dead',
-  stopped_itself: 'Stopped itself',
-  needs_a_look: 'Needs a look',
-  running: 'Running',
-  ready_to_merge: 'Ready to merge',
-  merged: 'Merged',
-  closed: 'Closed'
-}
-
 /**
  * The task state icons share one 24-unit drawing grid and one line weight, so they sit together in a row. Every icon is
  * drawn in its state's one colour (`currentColor`); only Running's live pulse takes the theme's accent.
  */
 const STATE_LINE = { ...LINE, strokeWidth: 1.75 } as const
-
-/** Amber that still reads on a light surface: the theme's warning, pulled a little toward the ink. */
-const WARNING_INK = 'text-[color-mix(in_oklch,var(--warning)_80%,var(--foreground))]'
-
-const STATE_TONE: Record<TaskStateIconName, string> = {
-  needs_you: WARNING_INK,
-  presumed_dead: 'text-destructive',
-  stopped_itself: 'text-destructive',
-  needs_a_look: WARNING_INK,
-  running: 'text-foreground',
-  ready_to_merge: 'text-success',
-  merged: 'text-chart-5',
-  closed: 'text-muted-foreground'
-}
 
 /** A heartbeat on the line, and the same line flat: Running and Presumed dead are one drawing, alive and not. */
 const BEAT = 'M4.5 12H7.5L9 6.5L11 17.5L12.5 12H19.5'
@@ -273,6 +254,10 @@ function StateIconDrawing({ state, still }: { state: TaskStateIconName; still: b
   }
 }
 
+export type IconRingSize = 'sm' | 'md' | 'lg'
+const TASK_RING: Record<IconRingSize, string> = { sm: 'size-5', md: 'size-6.5', lg: 'size-8' }
+const TASK_DRAWING: Record<IconRingSize, string> = { sm: 'size-3.5', md: 'size-4.5', lg: 'size-5' }
+
 /** The states whose icon moves: Running's pulse, Presumed dead's flat line, Needs you's ping and Needs a look's eye. */
 const MOVING_STATES: ReadonlySet<TaskStateIconName> = new Set(['running', 'presumed_dead', 'needs_you', 'needs_a_look'])
 
@@ -286,10 +271,16 @@ const MOVING_STATES: ReadonlySet<TaskStateIconName> = new Set(['running', 'presu
 export function TaskStateIcon({
   state,
   animated = true,
+  size = 'lg',
   className,
   ...props
-}: Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'> & { state: TaskStateIconName; animated?: boolean }) {
-  const label = TASK_STATE_ICON_LABELS[state]
+}: Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'> & {
+  state: TaskStateIconName
+  animated?: boolean
+  /** The ring's size: `lg` in a table's own column, `md` and `sm` beside words. */
+  size?: IconRingSize
+}) {
+  const { name: label, ink } = statusOf('task', state)
   const still = useIconStill(!animated)
   return (
     <span
@@ -300,9 +291,10 @@ export function TaskStateIcon({
       data-state-icon={state}
       data-state-motion={MOVING_STATES.has(state) ? (still ? 'still' : 'moving') : undefined}
       className={cn(
-        'relative inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-current/35',
+        'relative inline-flex shrink-0 items-center justify-center rounded-full border border-current/35',
+        TASK_RING[size],
         state === 'presumed_dead' && 'border-dashed',
-        STATE_TONE[state],
+        ink,
         className
       )}
     >
@@ -316,9 +308,9 @@ export function TaskStateIcon({
         />
       ) : null}
       {state === 'closed' ? (
-        <GitPullRequestClosed aria-hidden className='size-4' strokeWidth={1.75} />
+        <GitPullRequestClosed aria-hidden className={size === 'sm' ? 'size-2.5' : 'size-4'} strokeWidth={1.75} />
       ) : (
-        <span className='inline-flex size-5'>
+        <span className={cn('inline-flex', TASK_DRAWING[size])}>
           <Glyph size='fill' viewBox='0 0 24 24'>
             <StateIconDrawing state={state} still={still} />
           </Glyph>
@@ -330,31 +322,29 @@ export function TaskStateIcon({
 
 export type PullRequestIconState = 'in_review' | 'approved' | 'merged' | 'closed'
 
-const PULL_REQUEST_LABELS: Record<PullRequestIconState | 'none', string> = {
-  in_review: 'Pull request in review',
-  approved: 'Pull request approved by every reviewer',
-  merged: 'Pull request merged',
-  closed: 'Pull request closed without merging',
-  none: 'No pull request'
+/** The ring round the pull request mark, a thin, soft border with no fill: dashed while there is none. */
+const PULL_REQUEST_RINGS: Record<PullRequestIconState | 'none', string> = {
+  in_review: 'border-muted-foreground/30',
+  approved: 'border-success/40',
+  merged: 'border-chart-5/40',
+  closed: 'border-muted-foreground/40',
+  none: 'border-dashed border-muted-foreground/40'
 }
-
-/** The ring around the pull request mark: dashed while there is none, green once approved, purple when merged; a thin, soft border and no fill. */
-const PULL_REQUEST_TONES: Record<PullRequestIconState | 'none', string> = {
-  in_review: 'border-muted-foreground/30 text-muted-foreground',
-  approved: 'border-success/40 text-success',
-  merged: 'border-chart-5/40 text-chart-5',
-  closed: 'border-muted-foreground/40 text-muted-foreground',
-  none: 'border-dashed border-input text-input'
-}
+const PULL_REQUEST_RING: Record<IconRingSize, string> = { sm: 'size-5', md: 'size-6.5', lg: 'size-7' }
 
 /** The pull request icon in its ring: dashed with none, dim in review, green once approved, purple when merged, grey when closed unmerged. */
 export function PullRequestIcon({
   state,
+  size = 'lg',
   className,
   ...props
-}: Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'> & { state: PullRequestIconState | null }) {
+}: Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'> & {
+  state: PullRequestIconState | null
+  size?: IconRingSize
+}) {
   const key = state ?? 'none'
-  const label = PULL_REQUEST_LABELS[key]
+  const { name: label, ink } = statusOf('pull-request', key)
+  const mark = size === 'sm' ? 'size-3' : 'size-3.5'
   return (
     <span
       {...props}
@@ -363,17 +353,19 @@ export function PullRequestIcon({
       title={label}
       data-pr-icon={key}
       className={cn(
-        'inline-flex size-7 items-center justify-center rounded-full border',
-        PULL_REQUEST_TONES[key],
+        'inline-flex shrink-0 items-center justify-center rounded-full border',
+        PULL_REQUEST_RING[size],
+        PULL_REQUEST_RINGS[key],
+        ink,
         className
       )}
     >
       {state === 'closed' ? (
-        <GitPullRequestClosed aria-hidden className='size-3.5' />
+        <GitPullRequestClosed aria-hidden className={mark} />
       ) : state === 'merged' ? (
-        <GitMerge aria-hidden className='size-3.5' />
+        <GitMerge aria-hidden className={mark} />
       ) : (
-        <GitPullRequest aria-hidden className='size-3.5' />
+        <GitPullRequest aria-hidden className={mark} />
       )}
     </span>
   )

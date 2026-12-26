@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import type { ThemeData } from './preview-theme-utils'
 import { applyColorSchemeToDOM, applyThemeToDOM } from './preview-theme-utils'
 
@@ -15,24 +15,19 @@ interface PreviewColorSchemeMessage {
   colorScheme: 'dark' | 'light'
 }
 
-interface PreviewLibraryMessage {
-  type: 'PREVIEW_LIBRARY'
-  library: string
-}
-
-type PreviewMessage = PreviewThemeMessage | PreviewColorSchemeMessage | PreviewLibraryMessage
+type PreviewMessage = PreviewThemeMessage | PreviewColorSchemeMessage
 
 function isPreviewMessage(data: unknown): data is PreviewMessage {
   if (!data || typeof data !== 'object') return false
   const msg = data as { type?: string }
-  return msg.type === 'PREVIEW_THEME' || msg.type === 'PREVIEW_COLOR_SCHEME' || msg.type === 'PREVIEW_LIBRARY'
+  return msg.type === 'PREVIEW_THEME' || msg.type === 'PREVIEW_COLOR_SCHEME'
 }
 
 /**
  * Check if we're in preview mode (URL has ?preview=true).
  * Used to enable postMessage listening in iframe context.
  */
-export function isPreviewMode(): boolean {
+function isPreviewMode(): boolean {
   if (typeof window === 'undefined') return false
   const urlParams = new URLSearchParams(window.location.search)
   return urlParams.get('preview') === 'true'
@@ -47,13 +42,7 @@ export function isPreviewMode(): boolean {
  *
  * Does NOT use next-themes or localStorage — directly manipulates the DOM.
  */
-export function PreviewThemeListener({ onLibraryChange }: { onLibraryChange?: (library: string) => void } = {}) {
-  // The listener is attached once; it reads the latest callback through this ref.
-  const onLibraryChangeRef = useRef(onLibraryChange)
-  useEffect(() => {
-    onLibraryChangeRef.current = onLibraryChange
-  }, [onLibraryChange])
-
+export function PreviewThemeListener() {
   useEffect(() => {
     if (!isPreviewMode()) return
 
@@ -72,8 +61,6 @@ export function PreviewThemeListener({ onLibraryChange }: { onLibraryChange?: (l
         if (currentTheme) {
           applyThemeToDOM(currentTheme, data.colorScheme)
         }
-      } else if (data.type === 'PREVIEW_LIBRARY') {
-        onLibraryChangeRef.current?.(data.library)
       }
     }
 

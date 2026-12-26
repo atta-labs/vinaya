@@ -12,7 +12,9 @@ import {
   readBatchStatus,
   registerOperationRecord,
   runBatch,
+  runBuild,
   runCouncil,
+  runVibeCheck,
   runVibeReview,
   runVibeShip
 } from '@harness/workflow/integration/cli-services.js'
@@ -193,6 +195,10 @@ try {
       }
       break
     }
+    case 'build': {
+      await (await import('./commands/build.js')).buildCommand(args, runBuild)
+      break
+    }
     case 'batch': {
       const [subcommand, ...rest] = args
       if (subcommand === 'run') {
@@ -229,14 +235,16 @@ try {
     }
     case 'vibe': {
       const [subcommand, ...rest] = args
-      if (subcommand === 'review') {
+      if (subcommand === 'check') {
+        await (await import('./commands/vibe-check.js')).vibeCheckCommand(rest, runVibeCheck)
+      } else if (subcommand === 'review') {
         await (await import('./commands/vibe-review.js')).vibeReviewCommand(rest, runVibeReview)
       } else if (subcommand === 'ship') {
         await (await import('./commands/vibe-ship.js')).vibeShipCommand(rest, runVibeShip)
       } else if (subcommand === '--help' || subcommand === '-h') {
         printGroupHelp('vibe')
       } else {
-        console.error(`Unknown 'vibe' subcommand: ${subcommand ?? '(none)'} (expected 'review' or 'ship')`)
+        console.error(`Unknown 'vibe' subcommand: ${subcommand ?? '(none)'} (expected 'check', 'review' or 'ship')`)
         process.exit(2)
       }
       break

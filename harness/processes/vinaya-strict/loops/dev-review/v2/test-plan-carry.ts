@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, normalize } from 'node:path'
+import { buildCheckEnv } from '@harness/kernel/gates/checks/runner'
 import { extractFencedBlocks } from '@harness/workflow/tools/task-contract/brief-validation'
 import { locateTestPlanSection } from '@harness/workflow/tools/task-contract/test-plan-section'
 
@@ -55,13 +56,17 @@ export function carryKey(command: string, repoRoot: string): string {
   return `carry:${createHash('sha256').update(`${repoRoot}\n${command}`).digest('hex')}`
 }
 
-/** The repository's selection for `base`..`head`, through its own command line, walking the full import closure. */
+/**
+ * The repository's selection for `base`..`head`, through its own command line, walking the full import closure. The
+ * program is the branch's own, so it gets the short environment of a Test Plan command, never this process's.
+ */
 export function repositorySelectionBetween(repoRoot: string, base: string, head: string): CarrySelection | null {
   const script = join(repoRoot, 'scripts', 'test-suites', 'repository-selection.ts')
   if (!existsSync(script)) return null
   try {
     const out = execFileSync('bun', [script, '--base', base, '--head', head], {
       cwd: repoRoot,
+      env: buildCheckEnv(undefined),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       maxBuffer: 64 * 1024 * 1024,
@@ -131,11 +136,12 @@ export function isMissingNamedTest(fileExists: boolean, run: NamedTestRun | null
   return run !== null && /matched 0 tests/.test(run.output)
 }
 
-/** Runs one named test in `cwd` with no shell, for at most `timeoutMs`. */
+/** Runs one named test in `cwd` with no shell and a Test Plan command's short environment, for at most `timeoutMs`. */
 export function runNamedTest(input: { cwd: string; file: string; name: string; timeoutMs: number }): NamedTestRun {
   try {
     const out = spawnSync('bun', ['test', input.file, '-t', input.name], {
       cwd: input.cwd,
+      env: buildCheckEnv(undefined),
       encoding: 'utf8',
       timeout: input.timeoutMs,
       maxBuffer: 64 * 1024 * 1024,

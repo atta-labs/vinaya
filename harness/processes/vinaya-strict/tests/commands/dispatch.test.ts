@@ -378,7 +378,9 @@ describe('vinaya dispatch --resume', () => {
       'resume-id-123',
       '--verbose',
       '--output-format',
-      'stream-json'
+      'stream-json',
+      '--setting-sources',
+      ''
     ])
   })
 })

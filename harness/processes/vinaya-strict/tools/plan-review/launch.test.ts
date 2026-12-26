@@ -233,6 +233,17 @@ describe('one review round', () => {
     git('reset', '-q', '--hard', revision)
   })
 
+  test('a plan cut from a document puts the document in every round as the agreed scope; one without does not', () => {
+    const document = 'A reader sees the plan whole.\n```\ncode\n```\nThe plan prints at night.'
+    const cut = { ...makeDraft(), scopeDocument: document }
+    for (const prompt of [planReviewPrompt(cut), planReviewPrompt(cut, { tasks: [1], openFindings: [] })]) {
+      expect(prompt).toContain(`\`\`\`\`text\n${document}\n\`\`\`\``)
+      expect(prompt).toContain('the document is its agreed scope')
+      expect(prompt).toContain('that `scope` does not hold is a blocking finding under question 6')
+    }
+    expect(planReviewPrompt(makeDraft())).not.toContain('agreed scope: the `scope` list')
+  })
+
   test('first and later rounds ask for exactly the required answers in the prompt and schema', async () => {
     const draft = makeDraft()
     const taskNumbers = Array.from({ length: 15 }, (_, index) => index + 1)

@@ -131,6 +131,11 @@ A caller can connect with a batch-owned `runId` to write batch events on the han
 
 The handle also has `flush()`, `shutdown()` and `writeSpan()` (a span whose start and end times the caller already has), which record nothing of their own. It also has `swept({ records, outcome, rule, endTime })`, which closes a run no runner ended from its records, read wherever the caller found them (the Log server or a local copy): each pause and round still open in them ends at `endTime` (the pause by `run`, the round `stopped`), then the run span is written whole from its start with the outcome, `vinaya.actor` `sweep` and the rule as `vinaya.reason`. It returns `false` and writes nothing when the records hold no open run start, so a run a runner ended is never written over.
 
+Each pause of a run is a span of its own. The id of a round's first pause derives from the run id and the round; each later one of the round adds its place in the round. `log.run.paused` reads the places already taken from the pause starts in the run's local copy and the pauses the handle holds, so a later process takes the next place. A pause written again while it is still open, with the same why and cause, is the same pause: no second start is written. A caller that names its own `key` keeps it. `log.run.resumed` in a later process ends the latest pause left open in the local copy, whichever place it has.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:return place === 1 ? first : `${first}:${place}` -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:const records = copyRecords(core) -->
+
 An open run that has written nothing for two minutes writes `vinaya.run.alive` by itself, until `log.run.ended` or `shutdown`. The interval is:
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/writer/run.ts contains:export const HEARTBEAT_MS = 2 * 60 * 1000 -->
@@ -186,7 +191,7 @@ Each writer of a run has its own numbered segments, so two processes never write
 
 A run id that is not safe as a file-name part is written as `unresolved`.
 
-A writer keeps at most one open file per signal: a run that alternates spans and events appends to the same traces file and the same logs file, and a signal moves to a new file only when its file would pass 8 MiB or after a failed write. Both signals share the writer's index counter, which advances only when a file is created, so a writer's files are numbered without a gap; record order is each record's sequence number, never file order. A copy written before this rule moved to the next index on every signal change too, and reads the same way.
+A writer keeps at most one open file per signal: a run that alternates spans and events appends to the same traces file and the same logs file, and a signal moves to a new file only when its file would pass 8 MiB, after a failed write, or when its file is missing. Before each append the writer checks the file at its path. When the file is missing, the record that finds it so is saved in a new file, with nothing reported, and later records of that signal follow it there; a reader reports the missing file's index and the sequence numbers that were only in it (§ 6). A link, a replaced file or a file whose size changed at that path is refused: that one record is not written, the failure goes to `onError`, the file found there is left as it is, and the signal's next record starts a new file. The other signal's file is not affected. Both signals share the writer's index counter, which advances only when a file is created, so a writer's files are numbered without a gap; record order is each record's sequence number, never file order. A copy written before this rule moved to the next index on every signal change too, and reads the same way.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:const active = new Map<Signal, Segment>() -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/local-copy/file-exporters.ts contains:const MAX_BYTES = 8 * 1024 * 1024 -->
@@ -227,8 +232,11 @@ The package declares eleven public entries: the root entry, the contract entry, 
 - `logs.folder` — the base folder of § 3.
 - `logs.keepDays` — whole days the local copy is kept after each file's last write; at least 1, default 90, any other value refused when the settings load, naming the key. A caller may pass `keepDays` to `connect()`, which replaces the file's value, as a passed destination replaces the file's `logs`.
 - `logs.otlp.url` and `logs.otlp.headers` — the collector, for the caller to give `sendLocalCopy`.
+- `logs.readHeaders` — the headers a reader of the collector sends; accepted when `logs.otlp` or `logs.url` is set, refused otherwise when the settings load.
 - `logs.events` — the declared custom events and their fields.
 - `logs: false`, or `destination: false` — the handle records nothing and keeps every function.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/writer/settings.ts contains:message: 'logs: readHeaders requires otlp or url' -->
 
 A passed destination still replaces a file's `logs: false`, so a caller that passes one reads the off switch itself. The Vinaya harness does: with `logs: false` it opens no handle and passes no destination, also for a process handed its runtime directory and for an unattended process, which is also turned off by the default branch's settings.
 
@@ -241,11 +249,20 @@ The folder source keeps, for each writer, a place in each signal's files, since 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/reader/folder-source.ts contains:if (place !== undefined) places.set(writer, { traces: place, logs: place }) -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/reader/folder-source.ts contains:segment.index !== lastOf.get(segment.signal) -->
 
+A writer goes on while its files are read one after another, so each read of the folder source takes a second look before it returns. For each writer whose numbered records the first pass handed, it lists the folder again, reads on from the places just reached and takes only the lines numbered below the highest number that pass handed for the writer. A writer numbers and saves each record in one step, so every such lower number that was saved is on disk by then: a record saved meanwhile in a file already read, or in a file created after the listing, is handed in the same read, in sequence, and is not reported as lost, also at a patience of 1. A number that is in no file is still a `sequence` gap. The second look stops, in each signal's files, at the first line it does not take: one numbered at or above that highest number, one with no number of that writer, one that is not an OpenTelemetry document, or one in a file it cannot read. That line waits for the next read, and the saved position stays before it. The second look reports a missing file or an abandoned half-written line only when a line it takes moves the place past it; the next read reports the rest, so each is reported once. A read whose first pass hands no numbered record lists the folder once.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/reader/folder-source.ts contains:writerId === writer && seq !== null && seq < limit -->
+
 `narrate(record, seatNames, earlier)` returns one line, a kind and a sentence, for any record the SDK writes, and `null` for anything else. It never throws. `seatNames` maps a seat to the reading's name for it; a step's agent is read from the agent's started record among `earlier`. A value the wording does not know reads as its code. The signature is:
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:export function narrate( -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:seatNames?: SeatNames, -->
 <!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:earlier: readonly unknown[] = [] -->
+
+A started pause reads by its reason code, and the line says whether a person has to act. A pause recorded with the cause `forge-rate-limit` (`vinaya.pause.cause`, in a record of either format) says instead that GitHub's request limit is used up and that the run goes on by itself once GitHub resets it, whatever its reason code, and `reasonWaitsOn`, given that cause, answers that the loop acts. Any other cause, or none, changes nothing.
+
+<!-- VINAYA:CLAIM: packages/log-sdk/src/narration/wording.ts contains:const GITHUB_LIMIT_CAUSE = 'forge-rate-limit' -->
+<!-- VINAYA:CLAIM: packages/log-sdk/src/narration/narrate.ts contains:cause: textOf(record.attributes[A.pauseCause]) -->
 
 An `other` phase span whose `vinaya.phase.step` is a bounded code token names that step when it ends, as in `prepare-sources ended.` or `prepare-sources failed (boom).`. Other phase ends use the phase as the subject, as in `The review phase ended.` or `The other phase failed (boom).`.
 
@@ -260,7 +277,7 @@ An `other` phase span whose `vinaya.phase.step` is a bounded code token names th
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/custom.ts contains:export const CUSTOM_TEXT_MAX_LENGTH = 500 -->
 
 - **Every record is checked again** against the contract before it is sent and when it is read (§ 4, § 6).
-- **Redaction runs before writing, sending and reading.** It replaces recognized secrets and shortens a whole home directory to `~` at the start of a string or after whitespace, a quote, `=`, `:` or `(`. It ignores trailing separators in the configured home and recognizes colon-separated path lists. With home `/home/al`, `file=/home/al/work` becomes `file=~/work` and `PATH=/home/al:/usr/bin` becomes `PATH=~:/usr/bin`. A path that only shares a prefix with the home directory stays intact: `/home/alice/work` and `/home/al-backup` are not changed. Inside quotes, whitespace belongs to the name, so `file="/home/al ice/work"` stays intact; an unquoted `/home/al ice` is shortened to `~ ice`, because whitespace ends a bare path.
+- **Redaction runs before writing, sending and reading.** It replaces recognized secrets and shortens a whole home directory to `~` at the start of a string or after whitespace, a quote, `=`, `:` or `(`. It ignores trailing separators in the configured home, shortens no path when nothing is left of the home without them (a home of `/`), and recognizes colon-separated path lists. With home `/home/al`, `file=/home/al/work` becomes `file=~/work` and `PATH=/home/al:/usr/bin` becomes `PATH=~:/usr/bin`. A path that only shares a prefix with the home directory stays intact: `/home/alice/work` and `/home/al-backup` are not changed. Inside quotes, whitespace belongs to the name, so `file="/home/al ice/work"` stays intact; an unquoted `/home/al ice` is shortened to `~ ice`, because whitespace ends a bare path.
 
 <!-- VINAYA:CLAIM: packages/log-sdk/src/contract/redact.ts contains:out = out.replace(new RegExp(bare + '|' + quoted, 'g'), '$1$2~') -->
 

@@ -1,0 +1,9 @@
+import { expect, test } from 'bun:test'
+import { statisticsPeriodDays } from './filters'
+
+test('each period has its days, and all time has none', () => {
+  expect(statisticsPeriodDays('7d')).toBe(7)
+  expect(statisticsPeriodDays('30d')).toBe(30)
+  expect(statisticsPeriodDays('90d')).toBe(90)
+  expect(statisticsPeriodDays('all')).toBeNull()
+})

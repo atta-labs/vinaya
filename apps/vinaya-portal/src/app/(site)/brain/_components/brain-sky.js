@@ -1,9 +1,9 @@
-/* The Brain page's hero backdrop: the landing's universe and its fabric, with nothing standing on them. The fabric is
+/* The backdrop of where the Brain runs (HowItLearns.tsx): the landing's universe and its fabric, with nothing standing on them. The fabric is
    the landing's own sheet (field-3d.js buildField), flat, with its random ripples running through it and the pointer's
    light on it; the universe is the energy flowing above it (cosmos.js buildEnergyFlow). The view looks across the
    sheet towards its horizon, square to its grid as on the landing, so the sheet fills the lower part of the screen
    and the flow the upper part. The view holds still, unless a page turns it (`view`): at 0 it faces the other way, its
-   back to the Brain; at 1 it is the hero's own view, facing it. It walks round the universe's middle, always facing it.
+   back to the Brain; at 1 it is the plain view, facing it. It walks round the universe's middle, always facing it.
 
    Far behind it all a storm plays (brain-storm.js): the landing's brain hangs big and faint in the sky, and every few
    seconds lightning strikes the sheet on one side of the words, which ripples out from where it lands.
@@ -15,11 +15,9 @@ import * as THREE from 'three'
 import { buildEnergyFlow } from '../../_components/hero-canvas/cosmos'
 import { buildField } from '../../_components/hero-canvas/field-3d'
 import { heroColor, heroFabricAlpha, readToken } from '../../_components/hero-canvas/harness-model'
+import { FABRIC } from '../../_components/hero-spec/sky'
 import { buildBrainStorm } from './brain-storm'
 
-/* the share of the fabric's ink the landing's and the harness's heroes draw it at (hero-scene.js PORTAL_FABRIC), so
-   the three skies are one fabric */
-const FABRIC_SHARE = 0.7
 /* how fast the fabric goes dark again after a strike lights it, per second */
 const FABRIC_FADE = 1.4
 
@@ -72,12 +70,12 @@ export function startBrainSky(canvas, { reduced, view, brain, bare = false }) {
 
   const field = buildField(THREE, {
     ink: palette.ink,
-    radius: 34,
-    divisions: 272,
+    radius: FABRIC.half,
+    divisions: FABRIC.squares,
     dishDepth: 0,
-    dishR: 2.15,
+    dishR: FABRIC.dent.wide,
     coreR: 0,
-    opacity: palette.alpha * FABRIC_SHARE,
+    opacity: palette.alpha * FABRIC.share,
     horizonFade: 1,
     surface: palette.bg,
     flashHex: palette.card,
@@ -88,7 +86,7 @@ export function startBrainSky(canvas, { reduced, view, brain, bare = false }) {
   /* a bare sky (a phone under the places) shows the energy alone: no fabric, no Brain */
   field.mesh.visible = !bare
   scene.add(field.mesh)
-  let fabric = palette.alpha * FABRIC_SHARE
+  let fabric = palette.alpha * FABRIC.share
   let struckAt = -1e6
   field.setOpacity(0)
   const flow = buildEnergyFlow(THREE, { pattern: 'synapse' })
@@ -130,7 +128,7 @@ export function startBrainSky(canvas, { reduced, view, brain, bare = false }) {
   const retheme = () => {
     const next = readPalette(canvas.parentElement ?? canvas)
     if (!next) return
-    fabric = next.alpha * FABRIC_SHARE
+    fabric = next.alpha * FABRIC.share
     field.retheme({ ink: next.ink, surface: next.bg })
     flow.retheme()
     storm?.retheme({ ink: next.cloud, ring: next.ring })
@@ -218,7 +216,7 @@ export function startBrainSky(canvas, { reduced, view, brain, bare = false }) {
       if (ray.ray.intersectPlane(ground, hit)) field.setCursor(hit)
     } else field.setCursor(t < litUntil ? struck : null)
     const dist = camera.position.length()
-    field.setFade(dist * 0.8, dist * 2.7)
+    field.setFade(...FABRIC.far.map((share) => dist * share))
     flow.update(t)
     renderer.render(scene, camera)
   }

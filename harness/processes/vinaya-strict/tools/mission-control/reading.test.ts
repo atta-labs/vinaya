@@ -1532,6 +1532,76 @@ describe('the record reading — one Issue across separate vibe review and sessi
     expect(picture.tasks.map((x) => x.task)).toEqual([41])
   })
 
+  /** One vibe review run of the Issue, written as the vibe review writes its end: ready and finished, or stopped and an error. */
+  async function reviewRun(outcome: 'ready' | 'stopped', ref = ISSUE_REF): Promise<string> {
+    runCounter += 1
+    const runId = `review-${outcome}-${runCounter}`
+    const review = vibeHandle(runId, ref)
+    review.run.started({ process: 'vibe', seats: [{ seat: 'code-reviewer', model: 'opus' }] })
+    if (outcome === 'ready') {
+      review.run.ended({ outcome: 'ready' })
+      review.run.exited({ kind: 'finished', code: 0 })
+    } else {
+      review.run.ended({ outcome: 'stopped', errorType: 'review_failed' })
+      review.run.exited({ kind: 'error', code: 1, errorType: 'review_failed' })
+    }
+    await review.shutdown()
+    return runId
+  }
+
+  it('shows a task ready to merge when a review ends ready after one that ended stopped', async () => {
+    const stopped = await reviewRun('stopped')
+    const ready = await reviewRun('ready')
+    let picture = reduceAllRecords(emptyPicture(), await recordsOf(stopped, T0))
+    expect(only(picture).state).toBe('stopped_itself')
+    picture = reduceAllRecords(picture, tagged(await recordsOf(ready, T0 + 10 * MIN), 10_000))
+    expect(only(picture).state).toBe('ready_to_merge')
+  })
+
+  it('shows a task stopped itself when a review ends stopped after one that ended ready', async () => {
+    const ready = await reviewRun('ready')
+    const stopped = await reviewRun('stopped')
+    let picture = reduceAllRecords(emptyPicture(), await recordsOf(ready, T0))
+    expect(only(picture).state).toBe('ready_to_merge')
+    picture = reduceAllRecords(picture, tagged(await recordsOf(stopped, T0 + 10 * MIN), 10_000))
+    expect(only(picture).state).toBe('stopped_itself')
+  })
+
+  it('changes neither state for a review end delivered behind a newer end of the task', async () => {
+    const stoppedFirst = await reviewRun('stopped')
+    const readyNext = await reviewRun('ready')
+    let picture = reduceAllRecords(emptyPicture(), await recordsOf(stoppedFirst, T0))
+    picture = reduceAllRecords(picture, tagged(await recordsOf(readyNext, T0 + 10 * MIN), 10_000))
+    picture = reduceAllRecords(picture, tagged(await recordsOf(stoppedFirst, T0), 20_000))
+    expect(only(picture).state).toBe('ready_to_merge')
+
+    const readyFirst = await reviewRun('ready', 'acme/widgets#44')
+    const stoppedNext = await reviewRun('stopped', 'acme/widgets#44')
+    let other = reduceAllRecords(emptyPicture(), await recordsOf(readyFirst, T0))
+    other = reduceAllRecords(other, tagged(await recordsOf(stoppedNext, T0 + 10 * MIN), 10_000))
+    other = reduceAllRecords(other, tagged(await recordsOf(readyFirst, T0), 20_000))
+    expect(only(other).state).toBe('stopped_itself')
+  })
+
+  it('adds no row for a merged or a closed record of a task the picture has not seen', async () => {
+    runCounter += 1
+    const mergedId = `merged-only-${runCounter}`
+    const merged = vibeHandle(mergedId, 'acme/widgets#45')
+    merged.change.merged({ when: T0 })
+    const closedId = `closed-only-${runCounter}`
+    const closed = vibeHandle(closedId, 'acme/widgets#46')
+    closed.change.closed({ when: T0 })
+    await Promise.all([merged.shutdown(), closed.shutdown()])
+    const mergedRecords = await recordsOf(mergedId, T0)
+    const closedRecords = await recordsOf(closedId, T0)
+    expect(mergedRecords.some((e) => e.record.name === E.changeMerged)).toBe(true)
+    expect(closedRecords.some((e) => e.record.name === E.changeClosed)).toBe(true)
+    let picture = tick(emptyPicture(), T0).picture
+    picture = reduceAllRecords(picture, mergedRecords)
+    picture = reduceAllRecords(picture, tagged(closedRecords, 10_000))
+    expect(picture.tasks).toEqual([])
+  })
+
   it('still marks a silent open vibe task presumed dead', async () => {
     const t = await vibeTask()
     await t.session.shutdown()
@@ -1555,5 +1625,49 @@ describe('the record reading — runs of tasks that left the board', () => {
     expect(after['trace-left-2']).toBeUndefined()
     expect(after['trace-left-3']).toBe(1003)
     expect(after[`trace-left-${left - 1}`]).toBe(1000 + left - 1)
+  })
+})
+
+describe('the record reading — a pause for a GitHub limit', () => {
+  const WORDS = /GitHub's request limit is used up, and the run goes on by itself/
+
+  async function limitPaused(task: number, cause: 'forge-rate-limit' | 'forge-timeout', decided = false) {
+    const { runId, log } = startRun(task)
+    log.round.started({ number: 1 })
+    if (decided) log.run.stopRuleMet({ rule: 'person_stop' })
+    log.run.paused({ round: 1, why: decided ? 'developer_rate_limited' : 'infrastructure', cause })
+    if (decided) log.round.ended({ outcome: 'changes_requested' })
+    return await recordsOf(runId, T0)
+  }
+
+  it('a GitHub limit leaves the task running, not waiting for a person, and its line gives the reason', async () => {
+    for (const [number, decided] of [
+      [501, false],
+      [502, true]
+    ] as const) {
+      const events = await limitPaused(number, 'forge-rate-limit', decided)
+      const task = only(tick(reduceAllRecords(emptyPicture(), events), T0 + MIN).picture)
+      expect(task).toMatchObject({ state: 'running', whoActs: 'the loop', attentionSince: null })
+      expect(task.nowLine).toMatch(WORDS)
+      const paused = task.feed.find((entry) => WORDS.test(entry.text))
+      expect(paused?.personNeeded).toBe(false)
+      expect(task.feed.filter((entry) => entry.personNeeded || entry.kind === 'blocked')).toEqual([])
+    }
+  })
+
+  it('a GitHub limit with ten minutes of no sign of life still reads as presumed dead', async () => {
+    const events = await limitPaused(503, 'forge-rate-limit')
+    const task = only(tick(reduceAllRecords(emptyPicture(), events), T0 + PRESUMED_DEAD_AFTER_MS + MIN).picture)
+    expect(task.state).toBe('presumed_dead')
+  })
+
+  it('a pause like the one for a GitHub limit with another cause still waits for a person', async () => {
+    const events = await limitPaused(504, 'forge-timeout')
+    const task = only(tick(reduceAllRecords(emptyPicture(), events), T0 + MIN).picture)
+    expect(task).toMatchObject({ state: 'needs_you', reason: 'paused: a role or file the round needed was missing' })
+
+    const decided = await limitPaused(505, 'forge-timeout', true)
+    const stopped = only(reduceAllRecords(emptyPicture(), decided))
+    expect(stopped.feed.some((entry) => entry.text.includes('A person has to act.'))).toBe(true)
   })
 })

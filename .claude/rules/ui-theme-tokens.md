@@ -7,7 +7,7 @@ paths:
 
 # Theme variables, colours, styles and icons — Vinaya's web apps and shared packages
 
-These rules govern every web app under `apps/vinaya-*` and the two packages they share: the UI package, `@vinaya/ui`, under `packages/ui`, and the CMS package, `@vinaya/cms`, under `packages/cms`. They are one of three UI rule files, read together: `.claude/rules/ui-components.md` (components), this file (variables, colours, radii, fonts, inline styles, icons) and `.claude/rules/ui-cms-theme.md` (how the CMS theme reaches the variables). Claude Code loads them for any file under `apps/vinaya-*`, `packages/ui` or `packages/cms`; Codex is pointed at them by the app's `AGENTS.md`. The `atta-labs/ui-rules` check enforces them in CI on every pull request, whichever agent wrote the change.
+These rules govern every web app under `apps/vinaya-*` and the two packages they share: the UI package, `@vinaya/ui`, under `packages/ui`, and the CMS package, `@vinaya/cms`, under `packages/cms`. They are one of three UI rule files, read together: `.claude/rules/ui-components.md` (components), this file (variables, colours, radii, fonts, inline styles, icons) and `.claude/rules/ui-cms-theme.md` (how the CMS theme reaches the variables). Claude Code loads them for any file under `apps/vinaya-*`, `packages/ui` or `packages/cms`; Codex is pointed at them by the app's `AGENTS.md`. The `atta-labs/ui-rules` check runs on every pull request and catches part of them; `.claude/rules/ui-components.md` lists what it does not see.
 
 ## The rule
 
@@ -31,17 +31,87 @@ Each of these has a `--color-*` line in the `@theme inline` block of `packages/u
 | `--primary` / `--primary-foreground` | `primary` / `primary-foreground` | The action, the selected item, emphasis; the ink on a primary fill |
 | `--secondary` / `--secondary-foreground` | `secondary` / `secondary-foreground` | Persistent chrome (bars, strips) and its ink |
 | `--muted` / `--muted-foreground` | `muted` / `muted-foreground` | A recessed fill; the quiet ink for metadata, captions, hints |
-| `--accent` / `--accent-foreground` | `accent` / `accent-foreground` | The hover fill and the ink on it |
+| `--accent` / `--accent-foreground` | `accent` / `accent-foreground` | The hover fill and the ink on it. Not the site's accent colour: that is `ring` |
 | `--destructive` / `--destructive-foreground` | `destructive` / `destructive-foreground` | Failure and irreversible actions; the ink on a destructive fill |
 | `--success` | `success` | A positive outcome: passed, merged, complete |
 | `--warning` | `warning` | Needs attention: partial, revised, near a limit |
-| `--border` | `border` | Every default border and divider |
-| `--input` | `input` | An editable field's surface and border |
-| `--ring` | `ring` | The focus ring, and the site's accent detail in its drawn icons |
+| `--border` | `border` | Every default border and divider. Too faint to be the only sign of a control |
+| `--input` | `input` | A field's fill in the dark scheme, the edge of an outlined `Toggle`, a dashed placeholder. Too faint for a field's edge |
+| `--ring` | `ring` | The focus line, and the site's one accent: page eyebrows, the current step, the detail in drawn icons. As a `tone` it is called `accent`, darkened in the light scheme |
 | `--chart-1` … `--chart-5` | `chart-1` … `chart-5` | Categorical series in one visualization |
 | `--sidebar`, `--sidebar-foreground`, `--sidebar-primary`, `--sidebar-primary-foreground`, `--sidebar-accent`, `--sidebar-accent-foreground`, `--sidebar-border`, `--sidebar-ring` | `sidebar`, `sidebar-foreground`, … | The sidebar component only |
 
-Pair a surface with its own ink: `bg-card` with `text-card-foreground`, `bg-primary` with `text-primary-foreground`. On the page canvas, the inks are `foreground` and `muted-foreground`. A status (`success`, `warning`, `destructive`) names an outcome, never a mood; as text it is `text-success`, as a soft fill `bg-success/10 text-success border-success/40`.
+### Which colour for what
+
+Pair a surface with its own ink: `bg-card` with `text-card-foreground`, `bg-primary` with `text-primary-foreground`. A status (`success`, `warning`, `destructive`) names an outcome, never a mood. Prefer the component or prop; the class is for the rare part that has none.
+
+| You need | Use | Not |
+| --- | --- | --- |
+| Text on the page or a surface | The surface's own ink; `tone='foreground'` inside a muted parent | A faded ink (`text-foreground/40`) |
+| Quiet text: a caption, a time, a hint | `tone='muted'`, at full strength | `text-muted-foreground/70` |
+| A label above a title | `Text variant='eyebrow'`, `tone='muted'` | The accent, except for the page's own name in `ShowcaseHead` |
+| Words in the accent | `tone='accent'`, or `text-ring-ink` where there is no prop. It reads at any size; still keep small accent words to the page's own eyebrow | `text-ring` |
+| The main action | `Button`, one to a view | `ring` as a fill |
+| Any other action | `Button variant='outline'` or `'ghost'` | A second `default` button beside the first |
+| The fill under a pointer | The component's own hover; `bg-accent text-accent-foreground` in a new one | `accent` alone for a chosen item in new code: it is too close to the surface |
+| The chosen item | A `primary` fill with everything on it in `primary-foreground`; or full ink with a line under or beside it. The current page or step in a navigation list may take the accent as its ink (`text-ring-ink`), together with `aria-current`. A chosen control (a pressed toggle, a picked tab, a selected option) is marked by `primary` or the `accent` fill, never by accent ink alone. | Accent ink alone on a chosen control; muted ink left on the `primary` fill |
+| A status in words | `tone='success'` or `'destructive'`, on the page, a card, a popover or `secondary` | Either one on `muted` |
+| Waiting, in words | Plain ink beside a `Badge variant='status' tone='warning'`; or `tone='warning'`, or `text-warning-ink` where there is no prop, at any size | `text-warning`: unreadable on light |
+| A soft status fill | The tint with plain ink, as `Badge variant='status'` and `Card variant='warning'` do: `border-success/40 bg-success/12 text-foreground` | Status ink on its own tint. The one exception is `Alert` with `emphasis='strong'`, for a call to act: it uses the darkened ink on a measured tint (amber title on `bg-warning/10` 4.97 light, 7.28 dark; red title on `bg-destructive/8` 5.30 light, 4.62 dark). Do not build that pairing by hand: use the component |
+| A hard status fill | `bg-destructive text-destructive-foreground`; `bg-warning text-[var(--warning-foreground)]` | `success-foreground` on `success` in dark |
+| A divider, a card's edge | `border` | `input`, `ring` |
+| The edge of a field | `muted-foreground/70`, from the component | `input`, `border` |
+| Keyboard focus | Nothing: `globals.css` draws a solid `ring` line | A focus class of your own |
+| Series in one chart | `chart-1` to `chart-5` | A status colour |
+
+`globals.css` has four `*-ink` utilities. In the light scheme they mix the colour toward `foreground`, because the plain one is too pale there; in the dark scheme they are the plain colour.
+
+| Utility | For |
+| --- | --- |
+| `text-ring-ink`, `text-warning-ink` | Words and small signs in the accent or the warning |
+| `bg-ring-ink`, `bg-warning-ink` | A fill that carries small words in `background`, or a small mark |
+
+A drawing, a large light and the focus line keep the plain colour.
+
+### Contrast
+
+| What | At least |
+| --- | --- |
+| Text | 4.5 |
+| Text from 24px, or from 18.66px bold | 3 |
+| What a control needs to be seen: its edge or fill, its icon, its state, its focus line | 3 |
+
+A disabled control, a pure divider and decoration have no minimum. Never round up: 4.49 fails. Measure in light and in dark, on the ground the text really has; a tint counts as a ground. The theme can change in the CMS without a code change, so a pair that passed once is measured again when the theme changes.
+
+To measure, open the page, paste this in the browser's console, and call it with the ink first and then the grounds from the bottom up. Switch the colour scheme and call it again.
+
+```js
+const contrast = (ink, ...grounds) => {
+  const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })
+  const probe = document.body.appendChild(document.createElement('i'))
+  const paint = (colour) => {
+    probe.style.color = colour
+    pen.fillStyle = getComputedStyle(probe).color
+    pen.fillRect(0, 0, 1, 1)
+  }
+  const light = () => {
+    const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map((v) =>
+      v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4
+    )
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  grounds.forEach(paint)
+  const under = light()
+  paint(ink)
+  const over = light()
+  probe.remove()
+  return Math.floor(((Math.max(under, over) + 0.05) / (Math.min(under, over) + 0.05)) * 100) / 100
+}
+contrast('var(--muted-foreground)', 'var(--background)')
+contrast('var(--foreground)', 'var(--card)', 'color-mix(in oklch, var(--success) 12%, transparent)')
+```
+
+The browser paints whole steps of colour, so a result can be off by about 0.02. Treat 4.5 to 4.52 as a fail.
 
 ### Colours reached through `var()`
 
@@ -61,7 +131,7 @@ Adding a `--color-*` line to `@theme inline` for one of these is not adding a va
 
 | Variable | How code reaches it |
 | --- | --- |
-| `--font-sans`, `--font-serif`, `--font-mono` | `font-sans` (body, controls, labels), `font-serif` (headings, display), `font-mono` (technical data, code); or `Text` / `Heading`'s `family` prop |
+| `--font-sans`, `--font-serif`, `--font-mono` | `font-sans` (body, controls, labels, and headings: `Heading` sets no family), `font-serif` (the titles of dialogs and sheets, and a few set by hand), `font-mono` (technical data, code); or `Text` / `Heading`'s `family` prop. A theme may give sans and serif the same face, so never rely on seeing a difference |
 | `--radius` | `rounded-sm`, `rounded-md`, `rounded-lg`, `rounded-xl`, `rounded-2xl`, `rounded-3xl`, `rounded-4xl`, each derived from `--radius` in `@theme inline` |
 | `--tracking-normal` | Tailwind's `tracking-normal` |
 | `--spacing` | Tailwind's spacing scale (`p-4`, `gap-2`, `size-9`), which multiplies it |

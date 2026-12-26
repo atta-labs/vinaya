@@ -166,6 +166,16 @@ describe('an answer that is not a review', () => {
     expect(validatePlanReview(wrap(review({ answers: ok })), binding).ok).toBe(true)
   })
 
+  test('a passage of the document the plan was cut from is a passage of the agreed scope', () => {
+    const cut: PlanDraft = { ...draft, scopeDocument: 'A reader sees the plan whole.\nThe plan prints\nat night.' }
+    const quoted = answers().map((a) =>
+      a.question === 6 ? { ...a, evidence: [scope('The plan prints at night')] } : a
+    )
+    const answer = wrap(review({ answers: quoted, draftFingerprint: draftFingerprint(cut) }))
+    expect(validatePlanReview(answer, { ...binding, draft: cut }).ok).toBe(true)
+    expect(refusal(wrap(review({ answers: quoted }))).reason).toBe('unverified')
+  })
+
   test('evidence missing the fields of its kind is unverified', () => {
     const bad = answers().map((a, i) => (i === 0 ? { ...a, evidence: [{ ...code(), lineEnd: null }] } : a))
     expect(refusal(wrap(review({ answers: bad }))).reason).toBe('unverified')

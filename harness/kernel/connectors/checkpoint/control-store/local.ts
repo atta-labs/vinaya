@@ -128,15 +128,21 @@ export function defaultControlStoreDeps(root: () => string): ControlStoreDeps {
   }
 }
 
-/** Thrown by every write function when the epoch the caller presents is no longer current — the caller lost ownership (or never had it) and must not have its write honored. */
+/**
+ * Thrown by every write function when the epoch the caller presents is no longer current — the caller lost ownership
+ * (or never had it) and must not have its write honored. `currentEpoch` is the number of the newest ownership slot,
+ * whether or not that slot's record can be read (`currentUnreadable`).
+ */
 export class StaleEpochWriteError extends Error {
   constructor(
     readonly task: number,
     readonly attemptedEpoch: number,
-    readonly currentEpoch: number
+    readonly currentEpoch: number,
+    readonly currentUnreadable = false
   ) {
     super(
-      `control-store: refusing a write for task ${task} at epoch ${attemptedEpoch} — the current epoch is ${currentEpoch}`
+      `control-store: refusing a write for task ${task} at epoch ${attemptedEpoch} — the current epoch is ${currentEpoch}` +
+        (currentUnreadable ? ', whose ownership slot cannot be read' : '')
     )
     this.name = 'StaleEpochWriteError'
   }
@@ -187,7 +193,7 @@ function readIfExists(path: string): string | undefined {
  * (permission denied, an unreadable special file, an EIO) raw, and every one
  * of `parseWith`'s callers sits upstream of a caller that reads that record
  * BEFORE its own try/catch is in scope (`recoverLoopState` in
- * `dev-review-loop.ts`, most concretely). Left raw, such a fault escapes
+ * the driver, most concretely). Left raw, such a fault escapes
  * uncaught instead of becoming a decided pause — the same failure malformed
  * JSON would cause, through a different trigger. A real read failure is
  * "something is there but untrustworthy," the same fact `parseWith` already
@@ -834,21 +840,26 @@ type HolderLiveness = { isDead(holder: TaskLockHolder): boolean }
 
 /**
  * A holder is dead when it names this host and either no process has its pid, or the process now at its pid started
- * at another time than the holder recorded: the holder died and the system gave its pid to another process. Whenever
- * the holder cannot be told apart from the process at its pid it counts as live: a holder on another host, a holder
- * with no recorded start, a start that cannot be read now, or two starts read two different ways. The start at a
- * live holder's pid is read at most once per hold (per `token`) for the life of one checker, so a wait reads it once
- * for each hold it meets, never on every slice.
+ * at another time than the holder recorded: the holder died and the system gave its pid to another process. That
+ * includes this process's own pid, which a restarted container often hands out again under the same host name: a
+ * holder that recorded another start than this process's is a dead one, while a hold of this process's own records the
+ * start this process keeps and so always matches it. That kept value answers for this process's pid unless the caller
+ * passed a reader, which then answers for every pid. Whenever the holder cannot be told apart from the process at its
+ * pid it counts as live: a holder on another host, a holder with no recorded start, a start that cannot be read now,
+ * or two starts read two different ways. The start at a live holder's pid is read at most once per hold (per `token`)
+ * for the life of one checker, so a wait reads it once for each hold it meets, never on every slice.
  */
-function holderLiveness(readProcessStart: ProcessStartReader): HolderLiveness {
+function holderLiveness(readProcessStart?: ProcessStartReader): HolderLiveness {
+  const startAt: ProcessStartReader =
+    readProcessStart ?? ((pid) => (pid === process.pid ? readOwnProcessStart() : readLiveProcessStart(pid)))
   const startsRead = new Map<string, string | null>()
   return {
     isDead(holder) {
-      if (holder.host !== osHostname() || holder.pid === process.pid) return false
+      if (holder.host !== osHostname()) return false
       if (!isPidAlive(holder.pid)) return true
       const recorded = holder.processStart
       if (typeof recorded !== 'string') return false
-      if (!startsRead.has(holder.token)) startsRead.set(holder.token, readProcessStart(holder.pid))
+      if (!startsRead.has(holder.token)) startsRead.set(holder.token, startAt(holder.pid))
       const now = startsRead.get(holder.token)
       if (typeof now !== 'string' || startSource(now) !== startSource(recorded)) return false
       return now !== recorded
@@ -925,7 +936,7 @@ function sleepSyncMs(ms: number): void {
  */
 export function acquireTaskLock(deps: ControlStoreDeps, task: number, options: TaskLockOptions = {}): TaskLockHold {
   const waitMs = options.waitMs ?? TASK_LOCK_WAIT_MS
-  const liveness = holderLiveness(options.readProcessStart ?? readLiveProcessStart)
+  const liveness = holderLiveness(options.readProcessStart)
   const path = taskLockPath(deps.root(), task)
   const mine = newHolder(deps)
   const started = Date.now()
@@ -1107,15 +1118,21 @@ function claimEpoch(deps: ControlStoreDeps, task: number, epoch: number, ownerId
  * already validly held reports the real winner truthfully rather than
  * retrying past it (see `attemptEpochClaim`'s own doc for how that race
  * resolves); a corrupt, crash-orphaned claim is reclaimed and the same
- * epoch retried, bounded by `MAX_ACQUIRE_ATTEMPTS`. The whole claim runs
+ * epoch retried, bounded by `MAX_ACQUIRE_ATTEMPTS`. The claim never ends
+ * below an unreadable slot: the ownership check counts that slot, so a lower
+ * claim would be refused at its first write. The whole claim runs
  * under the task's lock, so it never lands between another process's
  * ownership check and the write that check guards.
  */
 export function acquireOwnership(deps: ControlStoreDeps, task: number, ownerId: string): AcquireResult {
   return withTaskLock(deps, task, () => {
+    // Kept across attempts: reclaiming the highest unreadable slot removes it from the next read, and the retry
+    // must still claim that number.
+    let highestUnreadable = 0
     for (let attempt = 0; attempt < MAX_ACQUIRE_ATTEMPTS; attempt++) {
       const current = readCurrentOwnership(deps, task)
-      const nextEpoch = current.epoch + 1
+      highestUnreadable = Math.max(highestUnreadable, ...current.corruptEpochs)
+      const nextEpoch = Math.max(current.epoch + 1, highestUnreadable)
       const claim = claimEpoch(deps, task, nextEpoch, ownerId)
       if (claim.outcome === 'won') return { acquired: true, epoch: nextEpoch, record: claim.record }
       if (claim.outcome === 'lost') {
@@ -1130,8 +1147,10 @@ export function acquireOwnership(deps: ControlStoreDeps, task: number, ownerId: 
 /** The ownership check every fenced write makes first. Its caller holds the task's lock from this check through its write, so no newer claim lands between the two. */
 function assertCurrentEpoch(deps: ControlStoreDeps, task: number, epoch: number): void {
   const current = readCurrentOwnership(deps, task)
-  if (current.record === null || current.epoch !== epoch) {
-    throw new StaleEpochWriteError(task, epoch, current.epoch)
+  // A slot that cannot be read was still claimed: its owner supersedes every lower number.
+  const newest = Math.max(current.epoch, ...current.corruptEpochs)
+  if (current.record === null || current.epoch !== epoch || newest > epoch) {
+    throw new StaleEpochWriteError(task, epoch, newest, current.corruptEpochs.includes(newest))
   }
 }
 

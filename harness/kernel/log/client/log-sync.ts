@@ -20,7 +20,7 @@ import type { LogCache, LogSource } from '../sync/contracts'
 // engine's own module.
 import { type SyncSummary, syncSource } from '../sync/engine'
 import { configProvider, type ProvidedConfig } from '../../config/loader/config-provider.js'
-import { resolveLogsHeaderValues } from '../../config/schema/config-schema.js'
+import { resolveLogsHeaderValues, resolveLogsReadHeadersFor } from '../../config/schema/config-schema.js'
 import { toEnvelope } from '../../effects/envelope.js'
 import {
   LOG_DESTINATION_ANCHOR_DEADLINE_MS,
@@ -59,8 +59,8 @@ export type LogSyncDeps = {
   resolveRepo: () => Promise<RepoRef | null>
   /** The destination this repository resolves — the sink's own attended/unattended decision, never forced (O1). */
   resolveDestination: (repo: RepoRef | null) => Promise<ResolvedLogDestination>
-  /** The working tree's raw `logs.readHeaders` (`${VAR}` references intact), or `undefined` when none is configured. */
-  readHeadersRaw: () => Record<string, string> | undefined
+  /** The working tree's raw `logs.readHeaders` (`${VAR}` references intact) for the server at `url`, or `undefined` when none applies to it. */
+  readHeadersRaw: (url: string) => Record<string, string> | undefined
   /** Substitutes `${VAR}` references in a header map from the process environment. */
   resolveHeaders: (headers: Record<string, string> | undefined) => Record<string, string> | undefined
   /** This repository's cache directory (O3) — created if missing. Never the whole runtime directory. */
@@ -163,13 +163,12 @@ export async function runLogSync(opts: SyncRunOptions, deps: LogSyncDeps = realL
 
   let readHeaders: Record<string, string> | undefined
   if (destination.kind === 'server') {
-    const raw = deps.readHeadersRaw()
+    const raw = deps.readHeadersRaw(destination.url)
     if (raw === undefined) {
       printReport(
         {
           ok: false,
-          reason:
-            "no read credential is configured — set `logs.readHeaders` in vinaya.config.json to the server's read token (referenced by variable name), so `vinaya-sync` can read events back."
+          reason: `no read credential is configured for ${destination.url} — set \`logs.readHeaders\` beside that same \`logs.url\` in vinaya.config.json to the server's read token (referenced by variable name), so \`vinaya-sync\` can read events back.`
         },
         opts.json,
         deps
@@ -250,7 +249,7 @@ export function realLogSyncDeps(): LogSyncDeps {
         repoRoot: repoRootSync()
       })
     },
-    readHeadersRaw: () => (config?.logs || undefined)?.readHeaders,
+    readHeadersRaw: (url) => resolveLogsReadHeadersFor(url, config),
     resolveHeaders: (headers) => resolveLogsHeaderValues(headers, process.env),
     cacheDir: async (repo) => {
       const dir = join(await runtimeDirForRepoAsync(repo), LOGS_CACHE_DIR_NAME)

@@ -5,9 +5,12 @@ import type { TrustAnchorFetcher } from '@harness/kernel/config/loader/config-lo
 import {
   loadTrustAnchorConfig,
   resolveFactoryMode,
+  loadTrustAnchorConfigStrict,
   resolveReleaseActor,
-  resolveTrustedPrincipals
+  resolveTrustedPrincipals,
+  type VinayaConfig
 } from '@harness/workflow/integration/config/compose'
+import { type RequiredCiPolicy, readTrustedRequiredCiPolicy } from '@harness/workflow/tools/pre-push-ready-policy'
 import {
   CHANGESET_RELEASE_BRANCH,
   isChangesetsReleasePr,
@@ -19,21 +22,24 @@ import { recordForgeWritten } from '@harness/workflow/tools/task-contract/forge/
 import { parseRulingMarker } from '@harness/workflow/tools/task-contract/ruling-ordinal'
 import { isPrincipal } from '@harness/workflow/tools/task-contract/waiver-label'
 import { unconsumedSendBackOf } from '../review-gate-input'
-import { markerComments } from '../standalone/dev-review-loop/developer-dispatch.js'
+import { markerComments } from '../driver/developer-dispatch.js'
+import { PRINCIPAL_TEST_PLAN_WAIT_CHECK_RUN_NAME } from '../principal-test-plan-wait-check-name.js'
+import { evaluateTestPlanGate } from '@harness/workflow/checks/test-plan-gate'
+import { readLiveRecord } from '@harness/workflow/tools/task-contract/live-record'
 import type { BatchTask } from './batch-record'
 import {
   FAILED_WORKFLOW_CONCLUSIONS,
   latestMechanicalWorkflowRuns,
   type RestWorkflowRun
-} from '../standalone/dev-review-loop/gate-reading.js'
+} from '../driver/gate-reading.js'
 import { type PrComment, readTaskPrFacts, type TaskPrFacts } from './pr-facts'
 
 /**
  * The batch's merge step: whether a published task's pull request may be merged now, and the merge itself.
  *
  * The decision is a pure function of one reading of the pull request. The step around it reads factory mode
- * from the default branch's configuration, reads the pull request, decides, and merges only when factory mode
- * is on and every condition holds. A reading that cannot be made or a state that is not yet settled is a wait
+ * and the named required check from the default branch's configuration, reads the pull request, decides, and
+ * merges only when factory mode is on and every condition holds. A reading that cannot be made or a state that is not yet settled is a wait
  * for the next tick, never a merge.
  */
 
@@ -91,7 +97,12 @@ export type MergeReading = {
   unconsumedSendBack: boolean
   /** A Principal ruling of any kind posted after the newest approval of either review role. */
   rulingAfterPublication: boolean
+  /** The pull request's description, read for the open items it shows. */
+  body?: string
 }
+
+/** The required check the default branch's configuration names; `null` when it names none; `unreadable` with why. */
+export type RequiredCheckReading = RequiredCiPolicy | null | { unreadable: string }
 
 export type MergeInput = {
   reading: MergeReading
@@ -99,6 +110,7 @@ export type MergeInput = {
   publishedHead: string
   expectedBranch: string
   factoryMode: boolean
+  requiredCheck: RequiredCheckReading
   /** Whether this is the changesets release pull request. */
   isReleasePr: boolean
 }
@@ -193,6 +205,59 @@ export function mergeChecksBlockers(
   return blockers
 }
 
+const FAILING_CHECK_CONCLUSIONS = new Set(['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED'])
+
+/**
+ * How the named required check stands on `head`: `success`, or the word for why it does not count (`missing`,
+ * `queued`, `running`, `skipped`, `neutral`, `cancelled`, `failed`, or the code host's own conclusion). Only the
+ * check of that name in the check suite of the newest run of the named workflow counts: another workflow may have a
+ * check of the same name, and an older run of this one may still be green. A success while that run has not completed
+ * reads `queued` or `running`, since a re-run keeps its suite.
+ */
+export function namedCheckState(
+  checks: MergeChecks,
+  workflowRuns: readonly RestWorkflowRun[],
+  head: string,
+  required: RequiredCiPolicy
+): string {
+  if (checks.head !== head) return 'missing'
+  const startedAt = (run: RestWorkflowRun): number => Date.parse(run.run_started_at ?? run.created_at ?? '') || 0
+  const newest = workflowRuns
+    .filter((run) => run.path === required.workflow)
+    .sort((a, b) => startedAt(b) - startedAt(a) || Number(b.id) - Number(a.id))[0]
+  if (newest === undefined || typeof newest.check_suite_id !== 'number') return 'missing'
+  const [check] = newestRunPerName(
+    checks.runs.filter((run) => run.name === required.check && run.checkSuiteId === newest.check_suite_id)
+  )
+  if (check === undefined) return 'missing'
+  if (check.status !== 'COMPLETED') return check.status === 'IN_PROGRESS' ? 'running' : 'queued'
+  if (check.conclusion !== 'SUCCESS') {
+    if (check.conclusion === null) return 'completed without a conclusion'
+    return FAILING_CHECK_CONCLUSIONS.has(check.conclusion) ? 'failed' : check.conclusion.toLowerCase()
+  }
+  if (newest.status !== 'completed') return newest.status === 'in_progress' ? 'running' : 'queued'
+  return 'success'
+}
+
+/**
+ * Why the named required check does not allow a merge, whether or not the code host requires it; empty when it
+ * succeeded or none is named. It stays out of `mergeChecksBlockers`, so a missing check is never work for the run.
+ */
+function requiredCheckBlockers({ reading, publishedHead, requiredCheck }: MergeInput): string[] {
+  if (requiredCheck === null) return []
+  if ('unreadable' in requiredCheck) {
+    return [
+      `the required check could not be read from the default branch's configuration (${requiredCheck.unreadable}); read again next tick`
+    ]
+  }
+  const state =
+    reading.workflowRuns === null
+      ? 'unknown'
+      : namedCheckState(reading.checks, reading.workflowRuns, publishedHead, requiredCheck)
+  if (state === 'success') return []
+  return [`the required check ${requiredCheck.check} of ${requiredCheck.workflow} is ${state}`]
+}
+
 /** The commit statuses the code host does not require that are failing or in error, each named as a warning. */
 export function mergeCommitStatusWarnings(checks: MergeChecks): string[] {
   return checks.statuses
@@ -200,8 +265,48 @@ export function mergeCommitStatusWarnings(checks: MergeChecks): string[] {
     .map((status) => `commit status ${status.context} is ${status.state.toLowerCase()} and not required`)
 }
 
+/** The body's text as one log line holds it: no control character reaches a terminal. */
+function printable(text: string): string {
+  return text.replace(/\p{Cc}/gu, ' ').trim()
+}
+
+/**
+ * The open items the pull request's body shows, read with the parsers the merge check uses: each unticked
+ * `[principal]` item due before merge, each unticked `[live]` line, and each `[live]` line recorded only at a head
+ * other than `head`, named with both heads.
+ */
+function openBodyItems(body: string, branch: string, head: string): string[] {
+  const record = readLiveRecord(body)
+  const current = new Set(record.filter((entry) => entry.head === head).map((entry) => entry.command))
+  // The one line an ambiguous record reads as names no command and no head, so it is never stale.
+  const stale = record.filter((entry) => entry.command !== '' && !current.has(entry.command))
+  const staleLines = new Set(stale.map((entry) => entry.line))
+  const unticked = evaluateTestPlanGate(body, branch)
+    .messages.map((message) => message.trim())
+    .filter((line) => /^[-*]\s+\[\s\]/.test(line) && !staleLines.has(line))
+    .map((line) => line.replace(/^[-*]\s+\[\s\]\s*/, '').replaceAll('**', ''))
+  return [
+    ...unticked.map((item) => `unticked ${item}`),
+    ...stale.map(
+      (entry) => `[live] \`${entry.command}\` was recorded at head ${entry.head}, not the current head ${head}`
+    )
+  ].map(printable)
+}
+
+/** The checks' blockers, with the red Principal wait naming what the pull request's body still holds open. */
+function namingOpenItems(blockers: string[], reading: MergeReading, head: string): string[] {
+  const wait = blockers.findIndex((blocker) =>
+    blocker.includes(`check ${PRINCIPAL_TEST_PLAN_WAIT_CHECK_RUN_NAME} is completed `)
+  )
+  if (wait === -1) return blockers
+  const items = openBodyItems(reading.body ?? '', reading.branch, head)
+  if (items.length === 0) return blockers
+  return blockers.map((blocker, at) => (at === wait ? `${blocker} (open: ${items.join(', ')})` : blocker))
+}
+
 /** Why a pull request is not mergeable yet, in the order the conditions are listed; empty when every condition holds. */
-export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeInput): string[] {
+export function mergeBlockers(input: MergeInput): string[] {
+  const { reading, publishedHead, expectedBranch } = input
   const blockers: string[] = []
   if (reading.branch !== expectedBranch)
     blockers.push(`the pull request head branch is ${reading.branch}, not ${expectedBranch}`)
@@ -219,6 +324,7 @@ export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeI
     )
   }
   blockers.push(...mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead))
+  blockers.push(...requiredCheckBlockers(input))
   if (reading.facts.gate !== 'green') blockers.push(`the review gate on the head is ${reading.facts.gate ?? 'absent'}`)
   if (reading.facts.codeReview !== 'APPROVE') {
     blockers.push(`no code review approval on the head (${reading.facts.codeReview ?? 'none'})`)
@@ -227,7 +333,7 @@ export function mergeBlockers({ reading, publishedHead, expectedBranch }: MergeI
     blockers.push(`no security review pass on the head (${reading.facts.security ?? 'none'})`)
   if (reading.unconsumedSendBack) blockers.push('a send-back ruling is not consumed yet')
   if (reading.rulingAfterPublication) blockers.push('a Principal ruling is newer than the publication')
-  return blockers
+  return namingOpenItems(blockers, reading, publishedHead)
 }
 
 /**
@@ -333,10 +439,11 @@ type PrView = {
   mergeable?: string
   mergeStateStatus?: string
   author?: { login?: string } | null
+  body?: string | null
 }
 
 const PR_FIELDS =
-  'number,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,author,statusCheckRollup,comments'
+  'number,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,author,statusCheckRollup,comments,body'
 const READ_TIMEOUT_MS = 20_000
 const READ_MAX_BUFFER = 64 * 1024 * 1024
 
@@ -409,7 +516,8 @@ export function readMergeReading(
     checks,
     workflowRuns: workflowRuns as RestWorkflowRun[] | null,
     unconsumedSendBack: unconsumedSendBackOf(comments, principals, pr, posted) !== null,
-    rulingAfterPublication: rulingFollowsPublication(comments, principals)
+    rulingAfterPublication: rulingFollowsPublication(comments, principals),
+    body: view.body ?? ''
   }
 }
 
@@ -532,7 +640,7 @@ export function fetchMergeChecks(
   }
 }
 
-function fetchWorkflowRuns(repo: BatchScope['repo'], head: string): RestWorkflowRun[] | null {
+export function fetchWorkflowRuns(repo: BatchScope['repo'], head: string): RestWorkflowRun[] | null {
   if (!/^[0-9a-f]{40}$/i.test(head)) return null
   try {
     const out = execFileSync(
@@ -592,6 +700,8 @@ export type MergeStepDeps = {
   repo: BatchScope['repo']
   /** Factory mode from the default branch's configuration. Off when the read fails. */
   readFactoryMode: () => boolean
+  /** The required check the default branch's configuration names, or `null`. Throws when it cannot be read. */
+  readRequiredCheck: () => RequiredCiPolicy | null
   readPrincipals: () => readonly string[]
   readReading: (pr: number, principals: readonly string[]) => MergeReading | null
   readPublishedHead: (branch: string) => string | null
@@ -603,14 +713,29 @@ export type MergeStepDeps = {
 }
 
 export function defaultMergeStepDeps(repo: BatchScope['repo'], trustAnchor?: TrustAnchorFetcher): MergeStepDeps {
+  type ConfigRead = { config: VinayaConfig | null } | { error: unknown }
+  const readConfig = (): ConfigRead => {
+    try {
+      return { config: loadTrustAnchorConfigStrict(trustAnchor) }
+    } catch (error) {
+      return { error }
+    }
+  }
+  // A step asks for factory mode and then for the named check: the second takes the first's read, once.
+  let held: ConfigRead | null = null
   return {
     repo,
     readFactoryMode: () => {
-      try {
-        return resolveFactoryMode(loadTrustAnchorConfig(trustAnchor, { quiet: true }))
-      } catch {
-        return false
-      }
+      held = readConfig()
+      return 'config' in held ? resolveFactoryMode(held.config) : false
+    },
+    readRequiredCheck: () => {
+      const read = held ?? readConfig()
+      held = null
+      return readTrustedRequiredCiPolicy(() => {
+        if ('error' in read) throw read.error
+        return read.config
+      })
     },
     readPrincipals: () => resolveTrustedPrincipals(),
     readReading: (pr, principals) => readMergeReading(repo, pr, principals),
@@ -651,17 +776,26 @@ export function inspectMerge(
       work: { kind: 'unknown' }
     }
   }
-  const decision = decideMerge({
+  let requiredCheck: RequiredCheckReading
+  try {
+    requiredCheck = deps.readRequiredCheck()
+  } catch (error) {
+    requiredCheck = { unreadable: error instanceof Error ? error.message : String(error) }
+  }
+  const input: MergeInput = {
     reading,
     publishedHead: publishedHead ?? '',
     expectedBranch,
     factoryMode,
+    requiredCheck,
     isReleasePr
-  })
+  }
+  const decision = decideMerge(input)
   return decision.kind === 'waiting' &&
     reading.head === publishedHead &&
     reading.facts.head === publishedHead &&
-    mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead ?? '').length === 0
+    mergeChecksBlockers(reading.checks, reading.workflowRuns, publishedHead ?? '').length === 0 &&
+    requiredCheckBlockers(input).length === 0
     ? { ...decision, checksGreen: true }
     : decision
 }

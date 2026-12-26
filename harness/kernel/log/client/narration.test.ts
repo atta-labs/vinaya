@@ -325,3 +325,30 @@ describe('reasonWaitsOn — the same table the lines read', () => {
     }
   })
 })
+
+describe('a pause for a GitHub limit, recorded in the earlier format', () => {
+  const pause = (cause?: string) =>
+    narrate({
+      ...loopEvent('paused'),
+      round: 1,
+      reason: 'principal_item',
+      reason_code: 'infrastructure',
+      ...(cause === undefined ? {} : { cause })
+    })
+
+  it('a GitHub limit says the run goes on by itself', () => {
+    expect(pause('forge-rate-limit')).toEqual({
+      kind: 'paused',
+      text: "The loop paused itself: GitHub's request limit is used up, and the run goes on by itself once GitHub resets it."
+    })
+  })
+
+  it('a GitHub limit alone changes the line: another cause and none keep the present one', () => {
+    const present = {
+      kind: 'blocked',
+      text: 'The loop paused for a person: a role or file the round needed was missing.'
+    } as const
+    expect(pause('forge-timeout')).toEqual(present)
+    expect(pause()).toEqual(present)
+  })
+})

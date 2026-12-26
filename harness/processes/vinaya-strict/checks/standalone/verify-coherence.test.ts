@@ -129,6 +129,42 @@ describe('evaluateA2ByIssue — keyed by Issue number', () => {
   })
 })
 
+describe('evaluateA2ByIssue on a fresh merge', () => {
+  const run = (minutesAgo: number) => {
+    const task = {
+      id: '1',
+      title: 'a task',
+      issue: 101,
+      projects: [],
+      dependsOn: [],
+      conflictsWith: [],
+      rationaleMarkdown: ''
+    }
+    const facts = {
+      issueState: 'closed' as const,
+      assigned: false,
+      blockedLabel: false,
+      branchExists: false,
+      prState: 'merged' as const,
+      reviewDecision: 'none' as const,
+      stateReason: 'completed' as const,
+      closedAt: null,
+      mergedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+      closedByActor: null
+    }
+    const entries = buildIssueEntries('t', false, [task], new Map([[101, facts]]))
+    return evaluateA2ByIssue(entries, async () => new Map([[101, false]]))
+  }
+
+  it('does not fail a fresh merge, one minute old', async () => {
+    expect((await run(1)).status).toBe('pass')
+  })
+
+  it('fails a merge two hours old, no longer a fresh merge', async () => {
+    expect((await run(120)).status).toBe('fail')
+  })
+})
+
 const PROVENANCE_FOR = (issue: number) =>
   `${PROVENANCE_HEADING.old} — task 1 (tranche fixture)\n- Issue:        #${issue}  (closed by merge)\n- Tier:         1`
 

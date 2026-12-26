@@ -438,7 +438,7 @@ export function FindingScene() {
   const costed = e >= HITS_DONE + 550
   return (
     <span aria-hidden='true' className={SCENE}>
-      <Caption note='Checkout v2'>Example of the planned workflow · {EXAMPLE_FINDING.runs} runs</Caption>
+      <Caption note='Checkout v2'>Planned · {EXAMPLE_FINDING.runs} runs</Caption>
       <FindingField shown={e >= HITS_DONE + 150} reduced={reduced} />
       <span className={cn(ROW, FIELD)}>
         <Field label='Evidence'>
@@ -522,7 +522,7 @@ export function ProposalScene() {
           </Text>
         }
       >
-        Example of the planned workflow · 1 proposal
+        Planned · 1 proposal
       </Caption>
       <FindingField shown={e >= 0} reduced={reduced} />
       <motion.span {...row(PROPOSAL_STEP)} className={cn(ROW, FIELD)}>
@@ -613,7 +613,7 @@ const LOG_LINES = [
   { time: '11:05:40', task: 'vinaya 907', text: 'Both approved, ready to merge', tone: 'text-success' },
   { time: '11:06:12', task: 'vinaya 897', text: 'Merged', tone: 'text-success' },
   { time: '11:06:30', task: 'vinaya 911', text: 'Plan reviewer: approved', tone: 'text-foreground' },
-  { time: '11:06:41', task: 'vinaya 903', text: 'Security wants a ruling', tone: 'text-ring' },
+  { time: '11:06:41', task: 'vinaya 903', text: 'Security wants a ruling', tone: 'text-ring-ink' },
   { time: '11:07:02', task: 'vinaya 901', text: 'No sign of life for 10 min', tone: 'text-destructive' }
 ] as const
 const LINE_AT = STEP_AT[1] + 350
@@ -673,7 +673,7 @@ function StepIndicator({ step, e }: { step: StepIndex; e: number }) {
                 i > step && 'opacity-60'
               )}
             >
-              <span className={cn('tabular-nums', i <= step && 'text-ring')}>{`0${i + 1}`}</span>
+              <span className={cn('tabular-nums', i <= step && 'text-ring-ink')}>{`0${i + 1}`}</span>
               {name}
             </Text>
           </span>
@@ -756,7 +756,7 @@ function LogStep({ e }: { e: number }) {
         </Text>
       </span>
       <FadeSwap swapKey={written} className='min-h-0 flex-1 grid-cols-[minmax(0,1fr)] content-start'>
-        <span className='flex flex-col justify-start gap-1 font-mono text-[11px] leading-none'>
+        <Text as='span' size='2xs' family='mono' leading='none' className='flex flex-col justify-start gap-1'>
           {shown.map((line) => (
             <span key={line.time} className='flex gap-2.5 whitespace-nowrap'>
               <span className='text-muted-foreground'>{line.time}</span>
@@ -764,7 +764,7 @@ function LogStep({ e }: { e: number }) {
               <span className={cn('truncate', line.tone)}>{line.text}</span>
             </span>
           ))}
-        </span>
+        </Text>
       </FadeSwap>
     </span>
   )

@@ -436,6 +436,20 @@ describe('vinaya init', () => {
     expect(out).toContain('nothing was written')
   })
 
+  it('a completed install says to commit it on a branch of its own, before branch protection; a dry run does not', async () => {
+    const dry = await captureStdout(() => runInit(['--dry-run'], makeDeps()))
+    const out = await captureStdout(() => runInit(['--yes'], makeDeps()))
+    for (const text of [
+      'on a branch of its own',
+      'once the remote has a default branch, the installed hook refuses a commit on it',
+      'git switch -c chore/install-vinaya',
+      'Merge that branch before you turn branch protection on.'
+    ]) {
+      expect(out).toContain(text)
+      expect(dry).not.toContain(text)
+    }
+  })
+
   it('dry-run output byte-matches what install then writes (content artifacts)', async () => {
     await runInit(['--yes'], makeDeps())
     for (const op of buildInitOps({
@@ -807,6 +821,46 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
       n += invocations.split(needle).length - 1
     }
     return n
+  }
+
+  /** The steps of the archivist workflow that name the Log token, each by its `name:`. */
+  function archivistStepsWithLogToken(): string[] {
+    const wf = readFileSync(join(root, ARCHIVIST_WORKFLOW_PATH), 'utf-8')
+    return wf
+      .split(/\n(?= {6}- )/)
+      .filter((step) => step.includes('VINAYA_LOG_TOKEN'))
+      .map((step) => /- (?:name|uses): (.+)/.exec(step)?.[1] ?? step)
+  }
+
+  for (const [form, prepare] of [
+    ['an adopter', () => {}],
+    ['this repository', () => vendorVinaya()]
+  ] as const) {
+    it(`${form}: the archivist workflow gives the Log token to the post-merge archive step and no other step`, async () => {
+      prepare()
+      await captureStdout(() => runInit(['--yes'], makeDeps()))
+      const wf = readFileSync(join(root, ARCHIVIST_WORKFLOW_PATH), 'utf-8')
+      expect(archivistStepsWithLogToken()).toEqual(['Run vinaya-archive'])
+      expect(wf.split('\n').filter((line) => line.includes('VINAYA_LOG_TOKEN'))).toHaveLength(1)
+      expect(wf).toContain(expr('VINAYA_LOG_TOKEN', 'secrets.VINAYA_LOG_TOKEN'))
+      const postMerge = wf.split('\n  post-merge:')[1]?.split('\n  issue-closed:')[0] ?? ''
+      expect(postMerge).toContain('VINAYA_LOG_TOKEN')
+    })
+
+    it(`${form}: only the post-merge archive step runs unattended`, async () => {
+      prepare()
+      await captureStdout(() => runInit(['--yes'], makeDeps()))
+      const wf = readFileSync(join(root, ARCHIVIST_WORKFLOW_PATH), 'utf-8')
+      const { jobs } = parse(wf) as {
+        jobs: Record<string, { steps: { name?: string; env?: Record<string, string> }[] }>
+      }
+      const unattendedSteps = Object.entries(jobs).flatMap(([job, { steps }]) =>
+        steps
+          .filter((step) => step.env?.VINAYA_UNATTENDED !== undefined)
+          .map((step) => [job, step.name, step.env?.VINAYA_UNATTENDED])
+      )
+      expect(unattendedSteps).toEqual([['post-merge', 'Run vinaya-archive', '1']])
+    })
   }
 
   it('ordinary adopter: published npx invocation everywhere, and NO build step', async () => {
@@ -2828,6 +2882,91 @@ describe('onboarding notes: correct groups and per-vendor wording (PR #279 revie
     const codeownersNote = prints.find((p) => p.message.includes('CODEOWNERS'))
     expect(branchNote?.group).toBe('Branch protection (printed, never applied)')
     expect(codeownersNote?.group).toBe('Branch protection (printed, never applied)')
+  })
+
+  const note = (word: string): string => printMessages([]).find((p) => p.message.includes(word))?.message ?? ''
+
+  const bodyOf = (text: string): unknown => JSON.parse(text.match(/<<<'(\{[\s\S]*?\})'/)?.[1] ?? 'null')
+
+  const jobName = (path: string, job: string): string | undefined => {
+    const op = opsFor([]).find((o) => o.kind === 'create-file' && o.path === path)
+    if (op?.kind !== 'create-file') throw new Error(`no generated ${path}`)
+    return (parse(op.content) as { jobs: Record<string, { name: string }> }).jobs[job]?.name
+  }
+
+  it('the branch protection command sends one nested JSON body requiring the two installed jobs', () => {
+    const text = note('branches/main/protection')
+    expect(text).toContain('--input -')
+    expect(text).not.toMatch(/ -[Ff] /)
+    expect(bodyOf(text)).toEqual({
+      required_status_checks: {
+        strict: false,
+        contexts: [jobName(CHECKS_WORKFLOW_PATH, 'vinaya-checks'), jobName(REVIEW_WORKFLOW_PATH, 'vinaya-review')]
+      },
+      required_pull_request_reviews: { required_approving_review_count: 1 },
+      enforce_admins: true,
+      restrictions: null
+    })
+  })
+
+  it('the command reaches gh whole, both from the install diff and as printed after installing', async () => {
+    // A stand-in `gh` that writes its standard input back out: what a paste of the printed text would send.
+    const bin = join(root, 'stub-bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\ncat\n', { mode: 0o755 })
+    const out = await captureStdout(() => runInit(['--yes'], makeDeps()))
+    const pastes = [...out.matchAll(/^ *gh api -X PUT [\s\S]*?\}'$/gm)].map((m) => m[0])
+    expect(pastes.length).toBe(2)
+    for (const paste of pastes) {
+      const sent = execFileSync('bash', ['-c', paste], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        encoding: 'utf-8'
+      })
+      expect(JSON.parse(sent)).toEqual(bodyOf(note('branches/main/protection')))
+    }
+  })
+
+  it('the text beside the command says when to require no approval, and why', () => {
+    const text = note('branches/main/protection').replace(/\s+/g, ' ')
+    for (const phrase of [
+      'Set required_approving_review_count to 0 when factoryMode is on, or when one account opens and merges',
+      "refuses an account's approval of its own pull request",
+      "Vinaya's reviews are comments",
+      'check still holds the merge',
+      WAIVER_LABEL_REVIEW
+    ]) {
+      expect(text).toContain(phrase)
+    }
+  })
+
+  it('the code owners advice names the key to add to the JSON and when to leave it out', () => {
+    const text = note('CODEOWNERS').replace(/\s+/g, ' ')
+    for (const phrase of [
+      'add this key to the JSON',
+      'inside "required_pull_request_reviews"',
+      '"require_code_owner_reviews": true',
+      'Leave it out in the two cases that set the number of approvals to 0 (factoryMode on, or one account'
+    ]) {
+      expect(text).toContain(phrase)
+    }
+  })
+
+  it("this repository's checks and review workflows render to the committed files", () => {
+    const repoRoot = join(import.meta.dir, '../../..')
+    // Read as plain JSON: importing the config loader would add this suite to every config change's test selection.
+    const config = JSON.parse(readFileSync(join(repoRoot, CONFIG_PATH), 'utf-8')) as { ci?: { setup?: string } }
+    const ops = buildInitOps({
+      owner: 'atta-labs',
+      repo: 'vinaya',
+      hookDir: '.husky',
+      selfHost: detectVendoredVinaya(repoRoot),
+      ciSetup: config.ci?.setup ?? null,
+      agents: new Set<AgentVendor>()
+    })
+    for (const path of [CHECKS_WORKFLOW_PATH, REVIEW_WORKFLOW_PATH]) {
+      const op = ops.find((o) => o.kind === 'create-file' && o.path === path)
+      expect(op?.kind === 'create-file' ? op.content : '').toBe(readFileSync(join(repoRoot, path), 'utf-8'))
+    }
   })
 
   it('no vendor selected: no PATH note is printed at all', () => {

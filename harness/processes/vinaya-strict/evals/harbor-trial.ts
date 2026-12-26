@@ -86,6 +86,8 @@ export interface HarborTrialOptions {
   timeoutMs: number
   /** Where the role's agent stream is appended as it arrives; absent, `STREAM_FILE` beside the record. */
   streamPath?: string
+  /** The tool bridge's copy the agent's CLI starts; absent, the bridge of this Vinaya's source. */
+  bridgePath?: string
   /**
    * Stops the role at the time limit. The command entry passes
    * `stopDescendants`; absent, the limit only marks the trial timed out.
@@ -247,7 +249,8 @@ export async function runHarborTrial(
       workingTree: options.tree,
       recordPath: options.recordPath,
       backend: options.backend as StepOneBackend,
-      streamPath
+      streamPath,
+      ...(options.bridgePath === undefined ? {} : { bridgeProgram: options.bridgePath })
     }
   }
   mkdirSync(dirname(options.recordPath), { recursive: true })
@@ -303,7 +306,7 @@ const flag = (argv: readonly string[], name: string): string | undefined => {
 }
 
 export const HARBOR_TRIAL_USAGE =
-  'usage: harbor-trial.ts --case <case.json> --tree <dir> --record <file> --usage <file> --backend standalone|engine --adapter claude-code|codex --model <exact model id> --timeout-sec <n> [--stream <file>]'
+  'usage: harbor-trial.ts --case <case.json> --tree <dir> --record <file> --usage <file> --backend standalone|engine --adapter claude-code|codex --model <exact model id> --timeout-sec <n> [--stream <file>] [--bridge <file>]'
 
 /** The command entry: exit 0 when the run recorded its trial, 1 when it is unavailable, 2 on a refused option. */
 export async function harborTrialCommand(
@@ -324,6 +327,11 @@ export async function harborTrialCommand(
     return 2
   }
   const stream = flag(argv, 'stream')
+  const bridge = flag(argv, 'bridge')
+  if (argv.includes('--bridge') && (bridge === undefined || !existsSync(bridge))) {
+    process.stderr.write(`${HARBOR_TRIAL_USAGE}\n--bridge names no file: ${bridge ?? ''}\n`)
+    return 2
+  }
   const outcome = await runHarborTrial(
     {
       casePath: values.case as string,
@@ -335,6 +343,7 @@ export async function harborTrialCommand(
       model: values.model as string,
       timeoutMs: timeoutSec * 1000,
       ...(stream === undefined ? {} : { streamPath: stream }),
+      ...(bridge === undefined ? {} : { bridgePath: bridge }),
       stopRole: stopDescendants
     },
     steps

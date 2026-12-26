@@ -13,6 +13,7 @@ import {
   CardHeader,
   CardTitle,
   Code,
+  CodeWindow,
   Table,
   TableBody,
   TableCell,
@@ -27,7 +28,7 @@ import {
 import { iconForName, iconForPage } from '../../_components/icons'
 import { type DocsPage, HARNESS_KEYS, PROCESS_KEYS, sectionId } from '../_lib/portal-docs'
 import { CopyPageButton } from './CopyPageButton'
-import { DocAccordion, DocCode, DocTabs } from './DocBlocks'
+import { DocAccordion, DocTabs } from './DocBlocks'
 import { FlowDiagram, WholeDiagramButton } from './FlowDiagrams'
 import { CommandList, ConfigKeys, PageTitle } from './PortalDoc'
 import { StickyDocHeader } from './StickyDocHeader'
@@ -205,11 +206,7 @@ function Block({ lang, body }: { lang: string; body: string }) {
   }
   // A plain code block: ```lang or ```lang:file-name
   const [, title] = lang.split(':')
-  return (
-    <DocCode code={body.replace(/\n$/, '')} title={title}>
-      <code>{body.replace(/\n$/, '')}</code>
-    </DocCode>
-  )
+  return <CodeWindow name={title} code={body.replace(/\n$/, '')} />
 }
 
 /**
@@ -262,11 +259,7 @@ const components: Components = {
     </NextLink>
   ),
   code: ({ className, children }) =>
-    className ? (
-      <code className={className}>{children}</code>
-    ) : (
-      <Code className='mx-0.5 text-[0.85em]'>{breakable(children)}</Code>
-    ),
+    className ? <code className={className}>{children}</code> : <Code className='mx-0.5'>{breakable(children)}</Code>,
   pre: ({ children }) => {
     const code = Children.toArray(children).find(isValidElement) as ReactElement<{
       className?: string

@@ -490,8 +490,6 @@ describe('an added or deleted path, with the folders the test’s own code liste
     expect(recordReach(root, { path: 'gone/x.ts', status: 'deleted', newFolder: 'gone' })?.detail).toBe(
       "a deleted path adds or removes gone in ., which the recorded run's own code listed"
     )
-    // A new folder deeper on the path still lies between the path and the listed root.
-    expect(recordReach(root, { path: 'a/new/x.ts', status: 'added', newFolder: 'a/new' })).not.toBeNull()
     // A change without the fact keeps the walk as before.
     expect(recordReach(root, { path: '.changeset/one.md', status: 'added' })).not.toBeNull()
     // The same rule holds for a convention name and a shadowed stem past an unlisted folder.
@@ -503,6 +501,48 @@ describe('an added or deleted path, with the folders the test’s own code liste
     expect(recordReach(deep, { path: 'x/y/z/f.ts', status: 'added', newFolder: 'x' })).not.toBeNull()
     expect(recordReach(deep, { path: 'x/y/z/f.ts', status: 'added', newFolder: 'x/y' })).not.toBeNull()
     expect(recordReach(deep, { path: 'x/y/z/f.ts', status: 'added', newFolder: null })).toBeNull()
+  })
+
+  it('a new folder below an unchanged name leaves the listing as it was', () => {
+    // `a` exists on both sides, so a listing of the root shows the same names.
+    const root = indexRecordedTest({ reads: [], listed: ['.'], scanned: ['.'] })
+    // A test that listed the new folder's parent saw a name appear or go.
+    const parent = indexRecordedTest({ reads: [], listed: ['a'], scanned: ['a'] })
+    for (const status of ['added', 'deleted'] as const) {
+      const change = { path: 'a/new/deeper/x.ts', status, newFolder: 'a/new' }
+      expect(recordReach(root, change)).toBeNull()
+      expect(recordReach(parent, change)?.detail).toBe(
+        `${status === 'added' ? 'an added' : 'a deleted'} path adds or removes new in a, which the recorded run's own code listed`
+      )
+    }
+    // A shadowed stem changes nothing in a listing whose names are all still there.
+    const loaded = indexRecordedTest({ reads: ['a.ts'], listed: ['.'], scanned: [] })
+    expect(recordReach(loaded, { path: 'a/new/x.ts', status: 'added', newFolder: 'a/new' })).toBeNull()
+  })
+
+  it('a read at or beneath the new folder still reaches the test', () => {
+    for (const status of ['added', 'deleted'] as const) {
+      const change = { path: 'a/new/x.ts', status, newFolder: 'a/new' }
+      // A failed lookup of the folder, or of a path beneath it, whether or not the test listed anything above.
+      for (const read of ['a/new', 'a/new/', 'a/new/other.ts', 'a/new/deeper/other.ts']) {
+        expect(recordReach(indexRecordedTest({ reads: [read], listed: [] }), change)).not.toBeNull()
+        expect(recordReach(indexRecordedTest({ reads: [read], listed: [], scanned: [] }), change)).not.toBeNull()
+        expect(recordReach(indexRecordedTest({ reads: [read], listed: ['.'], scanned: ['.'] }), change)).not.toBeNull()
+      }
+      // A sibling name that only starts alike is not beneath the new folder.
+      const sibling = indexRecordedTest({ reads: ['a/newer/x.ts', 'a/other.ts'], listed: ['.'], scanned: ['.'] })
+      expect(recordReach(sibling, change)).toBeNull()
+      // A recursive listing from above saw inside the unchanged name.
+      const deeper = { path: 'a/b/new/x.ts', status, newFolder: 'a/b/new' }
+      const everything = indexRecordedTest({ reads: [], listed: ['.'], scanned: ['./'] })
+      expect(recordReach(everything, deeper)).not.toBeNull()
+      const under = indexRecordedTest({ reads: [], listed: ['a'], scanned: ['a/'] })
+      expect(recordReach(under, deeper)).not.toBeNull()
+    }
+    const probed = indexRecordedTest({ reads: ['a/new/y.ts'], listed: [] })
+    expect(recordReach(probed, { path: 'a/new/x.ts', status: 'added', newFolder: 'a/new' })?.detail).toBe(
+      'an added path sits in the new folder a/new, which the recorded run read at or beneath'
+    )
   })
 
   it('deleting the whole tree a test listed still reaches it, whichever folder on it is gone', () => {

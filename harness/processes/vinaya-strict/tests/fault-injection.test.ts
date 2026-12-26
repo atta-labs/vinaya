@@ -13,12 +13,12 @@ import {
   readDriverLock,
   readPauseState,
   ReplayedResolutionError
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import {
   engineUsageLimitWaitMs,
   isUsageLimitPauseDetail,
   usageLimitResetFromDetail
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/round-assess'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { BRANCH, fakeDeps, makeWorld, OUTSIDE, OWN } from './live-developer-context-world'
 import { checkpointPath, engineLiveDevToolsContext, runDirectory } from '../bin/run-engine'

@@ -1,7 +1,7 @@
 /**
  * This repo's own principal-test-plan-wait check-run name
  * (`.github/workflows/vinaya-body-checks.yml`'s `vinaya-principal-test-plan-wait`
- * job) — one constant, shared by `dev-review-loop.ts`'s mechanical gate,
+ * job) — one constant, shared by the driver's mechanical gate,
  * which excludes it from the check-runs it judges for the identical reason
  * `review-gate-check-name.ts` documents on its own constant: a head whose
  * only red is a Principal's own unticked `[principal]` Test Plan box must

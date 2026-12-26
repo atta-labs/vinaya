@@ -7,7 +7,7 @@ paths:
 
 # The CMS theme — how the portal's variables get their values
 
-These rules govern every web app under `apps/vinaya-*` and the two packages they share: the UI package under `packages/ui` and the CMS package, `@vinaya/cms`, under `packages/cms`, which holds the Sanity client, the queries and the theme's renderer every app reads. They are one of three UI rule files, read together: `.claude/rules/ui-components.md` (components), `.claude/rules/ui-theme-tokens.md` (the variables UI code may use) and this file (how the CMS theme reaches those variables). Claude Code loads this file for any file under `apps/vinaya-*`, `packages/ui` or `packages/cms`; Codex is pointed at it by the app's `AGENTS.md`. The `atta-labs/ui-rules` check enforces them in CI on every pull request, whichever agent wrote the change.
+These rules govern every web app under `apps/vinaya-*` and the two packages they share: the UI package under `packages/ui` and the CMS package, `@vinaya/cms`, under `packages/cms`, which holds the Sanity client, the queries and the theme's renderer every app reads. They are one of three UI rule files, read together: `.claude/rules/ui-components.md` (components), `.claude/rules/ui-theme-tokens.md` (the variables UI code may use) and this file (how the CMS theme reaches those variables). Claude Code loads this file for any file under `apps/vinaya-*`, `packages/ui` or `packages/cms`; Codex is pointed at it by the app's `AGENTS.md`. The `atta-labs/ui-rules` check runs on every pull request and catches part of them; `.claude/rules/ui-components.md` lists what it does not see.
 
 ## Where the theme lives
 
@@ -16,7 +16,7 @@ The portal's look is data, not code. It lives in Sanity:
 - **The theme document** — a `uiTheme` in the Atta Labs Sanity project (product key `attalabs`): its `light` and `dark` colour groups, `typography` (`fontSans`, `fontSerif`, `fontMono`, `trackingNormal`), `spacing` (`radius`, `spacing`) and `shadows` (the shadow ramp). Its colour fields build on [shadcn's theming variables](https://ui.shadcn.com/docs/theming) and add the theme's own: `success`, `warning`, their foregrounds, the hover colours, the shadow colour, the header background and the gradients.
 - **The portal's config** — the `vinayaPortalConfig` singleton in the Vinaya Sanity project (product key `vinayaPortal`), whose `userInterface` names the theme to use and the default colour scheme (`dark` or `light`).
 
-Editing a colour, a font or the radius is a content change in the Sanity studio, not a code change.
+Editing a colour, a font or the radius is a content change in the Sanity studio, not a code change. No contrast check runs on it, so whoever edits a colour measures the pairs that use it, in light and in dark, as `.claude/rules/ui-theme-tokens.md` shows under Contrast.
 
 ## How the theme reaches the variables
 

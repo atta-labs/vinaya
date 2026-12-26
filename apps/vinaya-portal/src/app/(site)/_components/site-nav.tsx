@@ -1,7 +1,7 @@
-import { ChevronDown } from 'lucide-react'
+import { Hexagon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
-import { DOCS_NAV } from '../docs/_lib/portal-docs'
+import { DOCS_NAV, DOCS_PAGES } from '../docs/_lib/portal-docs'
 
 import { NamedIcon } from './icons'
 import { Badge } from '@vinaya/ui'
@@ -13,6 +13,7 @@ import {
   BRAIN_PARTS,
   DEV_REVIEW_LOOP_HREF,
   ENGINE_HREF,
+  FACTORY_HREF,
   HARNESS_HREF,
   PLAN_REVIEW_LOOP_HREF,
   brainPartHref
@@ -24,18 +25,24 @@ const DOCS_GET_STARTED = '/docs/start/get-started'
 
 /**
  * The site's one navigation, shared by every top bar: the site's own, the docs
- * shell's and the Vinaya process app's. Two menus say what Vinaya is (the Vinaya Harness, which runs the agents, and
- * Vinaya Brain, which learns from every run over the Log), then the docs; Studio, the app, is a link of its own. The bar
+ * shell's and the Vinaya process app's. Two menus come first, the two products (the Vinaya Harness, which runs the agents, and
+ * Vinaya Brain, which learns from every run over the Log). The factory follows, a plain link to the page of what they
+ * make together, then the docs; Studio, the app, is a link of its own. The bar
  * marks the active one.
  *
  * Every row carries a drawn icon of the site's own family, found by the row's name, and a line short enough to sit
  * on one line beside it.
  */
-/** A group's trigger: its name and the chevron that turns while the panel is open. */
+/** A group's trigger: its name and a small outlined hexagon, filled with the accent while pointed at or open, and for
+ * as long as the page being read is one of the menu's. */
 const group = (name: string): ReactNode => (
-  <span className='flex items-center gap-1'>
+  <span className='flex items-center gap-1.5'>
     {name}
-    <ChevronDown className='size-3.5 transition-transform duration-200' aria-hidden />
+    <span className='relative size-2.5' aria-hidden>
+      <Hexagon className='size-2.5 text-muted-foreground' />
+      {/* the filled one, over the outline: it fades in and out by opacity, in step with the name's pill */}
+      <Hexagon className='absolute inset-0 size-2.5 fill-ring text-ring opacity-0 transition-opacity duration-200 ease-out group-hover:opacity-100 group-hover:duration-100 group-data-[state=open]:duration-100 group-focus-visible:opacity-100 group-data-[state=open]:opacity-100 group-data-active:opacity-100 motion-reduce:transition-none' />
+    </span>
   </span>
 )
 
@@ -50,38 +57,36 @@ const row = (label: string, href: string, description: string, iconName = label)
 /** One menu as the footer lists it too: its name and its blocks of rows. */
 export interface SiteMenu {
   name: string
+  /** The name's short form, for the top bar; the full name stays in the menu's own heading and in the footer. */
+  short?: string
   sections: TopBarGroupSection[]
   /** How the footer lists the menu, when not as the top bar does. */
   footer?: TopBarGroupSection[]
 }
 
 /** A menu as the top bar draws it. */
-const menuLink = (
-  menu: SiteMenu,
-  panel: Pick<TopBarLinkGroup, 'sectionsLayout' | 'columns' | 'dense' | 'aside' | 'note' | 'panelClassName'> = {}
-): TopBarLinkGroup => ({
-  label: group(menu.name),
+const menuLink = (menu: SiteMenu, panelClassName: string): TopBarLinkGroup => ({
+  label: group(menu.short ?? menu.name),
+  accessibleName: menu.name,
   items: menu.sections.flatMap((section) => section.items),
   sections: menu.sections,
-  ...panel
+  panelClassName
 })
 
-const LOOP_HREF = DEV_REVIEW_LOOP_HREF
-const PLAN_REVIEW_HREF = PLAN_REVIEW_LOOP_HREF
 // Each menu is as wide as what it holds, no wider: the list and its preview; the list and its preview; two
 // columns of cards under the docs' overview.
-const HARNESS_WIDTH = 'w-[min(40rem,calc(100vw-2rem))]'
-const BRAIN_WIDTH = 'w-[min(40rem,calc(100vw-2rem))]'
+const HARNESS_WIDTH = 'w-[min(43rem,calc(100vw-2rem))]'
+const BRAIN_WIDTH = 'w-[min(43rem,calc(100vw-2rem))]'
 const DOCS_WIDTH = 'w-[min(34rem,calc(100vw-2rem))]'
 
-/** A row of the footer's map: a name behind its own small icon. The map sends each row to the docs page that
- * explains it (SiteMap.tsx), so the address here is only where a row with no docs page falls back to. */
+/** A row of the footer's map: a name of at most 20 characters, so it never takes a second line, behind its own small
+ * icon. It names the page or the section it opens. The map sends each row to the docs page that explains it
+ * (SiteMap.tsx), so the address here is only where a row with no docs page falls back to. */
 const mapRow = (label: string, fallback: string, iconName = label): TopBarGroupItem =>
   row(label, fallback, '', iconName)
 const mapBlock = (title: string, items: TopBarGroupItem[]): TopBarGroupSection => ({
   title,
   description: '',
-  layout: 'list',
   items
 })
 
@@ -93,40 +98,39 @@ const HARNESS_MAP: TopBarGroupSection[] = [
     mapRow('Simple task', '/harness#ways-of-work'),
     mapRow('Vibe issue', '/harness#ways-of-work')
   ]),
-  mapBlock('Life cycle', [
-    mapRow('Think', '/harness#three-stages', 'Thinking'),
-    mapRow('Build', '/harness#three-stages', 'Executing'),
-    mapRow('Merge', '/harness#three-stages', 'Gates'),
-    mapRow('Learn', '/harness#three-stages', 'Vinaya Brain'),
-    mapRow('How planning works', PLAN_REVIEW_HREF, 'planner-and-reviewer'),
-    mapRow('How the loop works', LOOP_HREF, 'developer-and-reviewers'),
+  mapBlock('Stages', [
+    mapRow('Define', '/harness#three-stages'),
+    mapRow('Build', '/harness#three-stages'),
+    mapRow('Merge', '/harness#three-stages')
+  ]),
+  mapBlock('How it runs', [
+    mapRow('Plan review loop', PLAN_REVIEW_LOOP_HREF, 'planner-and-reviewer'),
+    mapRow('Dev review loop', DEV_REVIEW_LOOP_HREF, 'developer-and-reviewers'),
     mapRow('Vinaya Engine', ENGINE_HREF)
   ]),
+  // the agents the docs give a page or a section of their own, after the page that names them all; a reviewer of any
+  // kind is drawn as the Harness page's team draws it
   mapBlock('Agents', [
-    mapRow('Architect and Planner', '/harness#agents'),
-    mapRow('Developer and reviewers', '/harness#agents'),
+    mapRow('Roles', '/harness#agents'),
+    mapRow('Plan reviewer', '/harness#agents', 'Reviewer'),
+    mapRow('Developer', '/harness#agents'),
+    mapRow('Reviewers', '/harness#agents', 'Reviewer'),
     mapRow('Operator', '/harness#agents'),
-    mapRow('Archivist', '/harness#agents'),
-    mapRow('The tool catalogue', '/harness#agents')
+    mapRow('Archivist', '/harness#agents')
   ]),
-  mapBlock('Capabilities', [
-    mapRow('From your CLI', '/harness#what-you-get'),
-    mapRow('From your desktop app', '/harness#what-you-get'),
-    mapRow('Sandboxed agents', '/harness#what-you-get', 'sandboxed-agents'),
-    mapRow('From your tracker', '/harness#what-you-get'),
-    mapRow('To your forge', '/harness#what-you-get'),
-    mapRow('Local or remote', '/harness#what-you-get')
+  mapBlock('Works with', [
+    mapRow('Your tracker', '/harness#what-you-get'),
+    mapRow('Your forge', '/harness#what-you-get'),
+    mapRow('Sandboxed agents', '/harness#what-you-get')
   ]),
   mapBlock('Gates', [
-    mapRow('Required checks before merge', '/harness#what-you-get'),
-    mapRow('Task scope checks', '/harness#what-you-get'),
-    mapRow('Review evidence checks', '/harness#what-you-get'),
-    mapRow('All the checks', '/harness#what-you-get')
+    mapRow('Pull request checks', '/harness#what-you-get'),
+    mapRow('Task scope', '/harness#what-you-get'),
+    mapRow('Evidence freshness', '/harness#what-you-get'),
+    mapRow('All checks', '/harness#what-you-get')
   ]),
-  mapBlock('Fully configurable', [
-    mapRow('Factory mode', '/harness#what-you-get'),
-    mapRow('The loop', '/harness#what-you-get'),
-    mapRow('Your log server', '/harness#what-you-get'),
+  mapBlock('Settings', [
+    mapRow('Vinaya keys', '/harness#what-you-get', 'Configuration'),
     mapRow('Your own checks', '/harness#what-you-get'),
     mapRow('All settings', '/harness#what-you-get')
   ])
@@ -134,20 +138,20 @@ const HARNESS_MAP: TopBarGroupSection[] = [
 
 const HARNESS_STEPS: TopBarGroupItem[] = [
   {
-    ...row('Plan review loop', PLAN_REVIEW_HREF, 'Draft, review, approve', 'planner-and-reviewer'),
+    ...row('Plan review loop', PLAN_REVIEW_LOOP_HREF, 'Draft, review, approve', 'planner-and-reviewer'),
     eyebrow: 'Plan',
     preview: {
       title: 'A doc in, approved tasks out',
-      line: 'The Planner drafts, a Reviewer judges, round after round.',
+      line: 'Drafted and judged, round after round.',
       art: <LoopPreview kind='plan' />
     }
   },
   {
-    ...row('Dev review loop', LOOP_HREF, 'Develop, review, merge', 'developer-and-reviewers'),
+    ...row('Dev review loop', DEV_REVIEW_LOOP_HREF, 'Develop, review, merge', 'developer-and-reviewers'),
     eyebrow: 'Build',
     preview: {
-      title: 'A task in, a merged PR out',
-      line: 'The Developer builds, a Reviewer judges, until it merges.',
+      title: 'A task in, a reviewed PR out',
+      line: 'Built and judged, until it is ready to merge.',
       art: <LoopPreview kind='dev' />
     }
   },
@@ -169,6 +173,7 @@ const HARNESS_STEPS: TopBarGroupItem[] = [
 
 const HARNESS: SiteMenu = {
   name: 'Vinaya Harness',
+  short: 'Harness',
   sections: [
     {
       title: 'Vinaya Harness',
@@ -179,7 +184,7 @@ const HARNESS: SiteMenu = {
         exact: true,
         preview: {
           title: 'Your agents, run under one harness',
-          line: 'Ways of work, a life cycle, agents and the gates around them.',
+          line: 'Four parts, from an issue to a merged change.',
           art: <HarnessScene />
         }
       },
@@ -195,7 +200,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     eyebrow: 'See',
     preview: {
       title: 'See every run in flight',
-      line: 'Each task, agent and review round, live in Mission Control.',
+      line: 'Each task, agent and review round, live.',
       art: <StudioScene />
     }
   },
@@ -209,20 +214,20 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
     }
   },
   {
-    ...row('Findings', brainPartHref(BRAIN_PARTS[2]), 'Planned: repeat costs'),
+    ...row('Findings', brainPartHref(BRAIN_PARTS[2]), 'Repeat costs; screen planned'),
     eyebrow: 'Learn',
     preview: {
       title: 'See what keeps costing the team',
-      line: 'Planned: a failure that repeats, with its cost and its proof. The scene is an example.',
+      line: 'The command is built. The screen is planned.',
       art: <FindingScene />
     }
   },
   {
-    ...row('Proposals', brainPartHref(BRAIN_PARTS[3]), 'Planned: approve changes'),
+    ...row('Proposals', brainPartHref(BRAIN_PARTS[3]), 'One fix each; screen planned'),
     eyebrow: 'Improve',
     preview: {
       title: 'One change per finding. You approve.',
-      line: 'Planned: nothing ships until someone approves it. The scene is an example.',
+      line: 'The command is built. The screen is planned.',
       art: <ProposalScene />
     }
   }
@@ -230,6 +235,7 @@ const BRAIN_STEPS: TopBarGroupItem[] = [
 
 const BRAIN: SiteMenu = {
   name: 'Vinaya Brain',
+  short: 'Brain',
   sections: [
     {
       title: 'Vinaya Brain',
@@ -250,10 +256,9 @@ const BRAIN: SiteMenu = {
   footer: [
     mapBlock('Vinaya Brain', BRAIN_STEPS),
     mapBlock('The Log', [
-      mapRow('The Log', '/docs/features/log', 'Log'),
       mapRow('Log SDK', '/docs/features/log/sdk'),
       mapRow('Narration', '/docs/features/log/narration', 'narration'),
-      mapRow('Events', '/docs/features/log/event-contract'),
+      mapRow('Event contract', '/docs/features/log/event-contract', 'Events'),
       mapRow('Delivery', '/docs/features/log/delivery')
     ])
   ]
@@ -261,8 +266,9 @@ const BRAIN: SiteMenu = {
 
 const DOCS_CAPTIONS: Record<(typeof DOCS_NAV)[number]['id'], string> = {
   start: 'Install and run a task',
+  factory: 'Document to merged code',
   process: 'Workflow, roles and gates',
-  brain: 'Runs and metrics; findings planned',
+  brain: 'Runs, metrics and findings',
   log: 'The record of each run',
   configuration: 'Settings and trust',
   reference: 'CLI, contracts and checks'
@@ -285,21 +291,43 @@ const DOCS_SECTIONS: TopBarGroupSection[] = [
       // the front page is the overview above; Get started leads to the setup itself
       const label = id === 'start' ? 'Get started' : title
       const to = id === 'start' ? DOCS_GET_STARTED : href
-      return { label, href: to, icon: <NamedIcon name={label} size='row' />, description: DOCS_CAPTIONS[id] }
+      return {
+        label,
+        href: to,
+        // a docs set's pages do not all sit under its entry page's address
+        pages: DOCS_PAGES.filter((page) => page.group.id === id && page.href !== DOCS_HOME).map((page) => page.href),
+        icon: <NamedIcon name={label} size='row' />,
+        description: DOCS_CAPTIONS[id]
+      }
     })
   }
 ]
 
-const DOCS: SiteMenu = { name: 'Docs', sections: DOCS_SECTIONS }
+const DOCS: SiteMenu = {
+  name: 'Docs',
+  sections: DOCS_SECTIONS
+}
 
-/** Every menu, in the bar's order: the top bar draws them as menus and the footer lists them in full. */
-export const SITE_MENUS: SiteMenu[] = [HARNESS, BRAIN, DOCS]
+/** The factory's page, by its sections. The top bar has it as a plain link, so only the footer lists these. */
+const FACTORY: SiteMenu = {
+  name: 'Vinaya Factory',
+  short: 'Factory',
+  sections: [
+    mapBlock('Vinaya Factory', [
+      mapRow('The line', `${FACTORY_HREF}#the-line`, 'factory-mode'),
+      mapRow('Limits', `${FACTORY_HREF}#limits`, 'Configuration'),
+      mapRow('Switch rules', `${FACTORY_HREF}#switches`, 'Gates'),
+      mapRow('Built and coming', `${FACTORY_HREF}#today`, 'Parts')
+    ])
+  ]
+}
+
+/** Everything the footer lists in full, in the bar's order. */
+export const SITE_MENUS: SiteMenu[] = [HARNESS, BRAIN, FACTORY, DOCS]
 
 export const SITE_LINKS: TopBarNavItem[] = [
-  menuLink(HARNESS, { panelClassName: HARNESS_WIDTH }),
-  menuLink(BRAIN, { panelClassName: BRAIN_WIDTH }),
-  menuLink(DOCS, { panelClassName: DOCS_WIDTH })
+  menuLink(HARNESS, HARNESS_WIDTH),
+  menuLink(BRAIN, BRAIN_WIDTH),
+  { label: 'Factory', href: FACTORY_HREF },
+  menuLink(DOCS, DOCS_WIDTH)
 ]
-
-/** Vinaya Brain's overview page, which leads to each of its parts' own pages, Mission Control first. */
-export const STUDIO_HREF = BRAIN_HREF

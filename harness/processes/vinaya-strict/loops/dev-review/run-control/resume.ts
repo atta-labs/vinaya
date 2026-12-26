@@ -1,13 +1,13 @@
 /**
  * The real handler behind the catalog's `task_resume` binding. It never
  * re-derives or re-consumes a decision itself: it reads the SAME durable
- * records `dev-review-loop --resume` already reads (the pause state, the
+ * records the Engine's continuation already reads (the pause state, the
  * durable `EscalationRecord`, a `ResolutionRecord` if one already exists,
  * the driver lock), requires a CURRENT Principal ruling read fresh from where
  * this pause's own comment was posted (never a caller-supplied approval — no
  * free-text approved boolean, the Operator never creates a ruling), and — once
- * every check passes — triggers the existing `vinaya dev-review-loop --resume
- * <pr>` continuation exactly as a human typing that command would. The actual
+ * every check passes — launches the Engine's continuation through the pull
+ * request (`resumeContinuation`). The actual
  * authenticated consumption (`resolveEscalation`) happens inside THAT
  * continuation, unchanged; this handler never calls it itself, so there is
  * no double-consumption risk between a peek here and the real write there.
@@ -16,9 +16,9 @@
  * recorded before any pull request existed (`pr: null` — the before-any-push
  * escalation, whose comment the loop posts on the task Issue). Its ruling is
  * read from that Issue, by the same parser under the same principal allowlist
- * a pull-request ruling is read by. And `dev-review-loop --resume` cannot
- * continue it at all — that entry derives its task from a pull request's body
- * — so for that one case this handler consumes the ruling ITSELF, as that
+ * a pull-request ruling is read by. And the pull-request continuation cannot
+ * continue it at all — it derives its task from a pull request's body — so for
+ * that one case this handler consumes the ruling ITSELF, as that
  * escalation's own resolution through the same single-consumption
  * `resolveEscalation`, and then relaunches through `vinaya task run --issue
  * <n>`, the one continuation such a pause has. The consumption comes FIRST,
@@ -75,7 +75,7 @@ import {
   fetchNewestRulingAuthor,
   fetchNewestRulingOrdinal,
   fetchRulings
-} from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/developer-dispatch.js'
 import {
   escalationIdFor,
   escalationPrOf,
@@ -92,13 +92,13 @@ import {
   rulingAuthenticatesResume,
   StaleEscalationError,
   WrongTargetResolutionError
-} from '../standalone/dev-review-loop/pause-resume.js'
-import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
+} from '../driver/pause-resume.js'
+import { runtimeDir } from '../driver/reviewer-dispatch.js'
 import { engineContinuationArgv, removedRunnerRefusal } from './task-run-engine.js'
 import { newestPublishedRound } from './task-status.js'
 import { widenSurfaceContinuationFor } from './task-run.js'
 import { ensureRunDir, runPath, runtimeDirForThisRepo, tasksExecutionRoot } from '@harness/kernel/run-paths.js'
-import { taskFromEscalationId } from '../standalone/dev-review-loop/pause-resume.js'
+import { taskFromEscalationId } from '../driver/pause-resume.js'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log.js'
 import type { TaskToolCallResult } from './handlers.js'
 import { resolveIssueForRef } from './handlers.js'
@@ -235,7 +235,7 @@ export function resumeContinuation(target: {
 }
 
 /**
- * `root` defaults to the SAME resolution `devReviewLoop` itself uses but is
+ * `root` defaults to the SAME resolution the run itself uses but is
  * overridable so a test can point the confirm-wait at a temporary tree;
  * `timeoutMs` likewise, so a fixture can drive a REAL continuation slower
  * than its own wait in a fraction of a second (`defaultTaskResumeDeps.launch`
@@ -283,7 +283,7 @@ export type TaskResumeDeps = {
   fetchNewestIssueRulingOrdinal: (issue: number) => number
   /**
    * O4: the single-consumption resolution write — used ONLY on the
-   * no-pull-request path, where no `dev-review-loop --resume` continuation
+   * no-pull-request path, where no pull-request continuation
    * exists to perform it (see this file's header). Every other path still
    * leaves the consumption entirely to that continuation, so there is still no
    * double-consumption anywhere.
@@ -464,7 +464,7 @@ export function createTaskResumeHandler(
       }
       if (escalationPr === null) {
         // O4: on this path THIS handler is what consumed the ruling (there is
-        // no `dev-review-loop --resume` continuation to do it), so an existing
+        // no pull-request continuation to do it), so an existing
         // `'resume'` resolution means this exact escalation's decision is
         // already spent. Launching again off it would be a replay — refused, in
         // `resolveEscalation`'s own single-consumption terms. A pause WITH a
@@ -548,13 +548,12 @@ export function createTaskResumeHandler(
       )
     }
 
-    // Unlike `dev-review-loop --resume`'s own bare-command allowance for a
-    // fresh `'infrastructure'` pause, the Operator's tool always requires a
+    // Unlike the Engine's own unattended retry of a fresh `'infrastructure'`
+    // pause, the Operator's tool always requires a
     // real, freshly-read Principal ruling — reconnecting the conversation
     // (or calling this tool at all) never implies resume authorization
-    // (Traps to avoid). A driver hitting an infrastructure hiccup is still
-    // resumable through `vinaya dev-review-loop --resume` directly; this is
-    // a deliberately narrower, more conservative gate for the Operator path.
+    // (Traps to avoid). A driver hitting an infrastructure hiccup still
+    // retries on its own; this is a deliberately narrower, more conservative gate for the Operator path.
     //
     // `rulings.length > 0` alone only
     // proves SOME principal ruling exists on this PR at some point in its
@@ -640,9 +639,9 @@ export function createTaskResumeHandler(
     }
 
     // O4, and ONLY for a pause with no pull request: consume the ruling as this
-    // escalation's own resolution BEFORE launching. `dev-review-loop --resume`
-    // performs this consumption itself on every other path, and still does —
-    // but it derives its task from a pull request's body, so it has no entry
+    // escalation's own resolution BEFORE launching. The pull-request
+    // continuation performs this consumption itself on every other path — but
+    // it derives its task from a pull request's body, so it has no entry
     // here, and without this step nothing would ever record that this pause's
     // ruling was spent. Consumed FIRST, never after the launch: the durable
     // resolution is what makes a second resume of the same escalation a replay

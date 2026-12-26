@@ -35,5 +35,5 @@ export function SkyBackdrop({ box, density = 1 }: { box: React.RefObject<HTMLEle
     }
   }, [box, density])
 
-  return <canvas ref={canvasRef} aria-hidden className='absolute inset-0 block size-full' />
+  return <canvas ref={canvasRef} data-sky aria-hidden className='absolute inset-0 block size-full' />
 }

@@ -250,11 +250,6 @@
     "owner": "@attalabs/harness"
   },
   {
-    "file": "harness/kernel/gates/ring2-audits/ensure-label.ts",
-    "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
-    "owner": "@attalabs/harness"
-  },
-  {
     "file": "harness/kernel/isolation/confinement.ts",
     "reason": "Kernel code that still names a role or the process; counted by the ratchet until its wording is generic.",
     "owner": "@attalabs/harness"

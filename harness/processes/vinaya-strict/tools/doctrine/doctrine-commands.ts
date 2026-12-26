@@ -106,7 +106,6 @@ export const DECLARATIONS: readonly RoleDeclaration[] = [
       search: ["rg -l -F '@attalabs/<pkg>' -g 'package.json'"],
       mention: [
         'vinaya-dispatch code-reviewer --agent <vendor>',
-        'vinaya-dev-review-loop',
         'vinaya-review-post',
         'vinaya-review-post --role code-reviewer',
         'gh pr comment',
@@ -138,7 +137,6 @@ export const DECLARATIONS: readonly RoleDeclaration[] = [
       search: none,
       mention: [
         'vinaya-dispatch security --agent <vendor>',
-        'vinaya-dev-review-loop',
         'vinaya-review-post',
         'vinaya-review-post --role security',
         'gh pr comment',

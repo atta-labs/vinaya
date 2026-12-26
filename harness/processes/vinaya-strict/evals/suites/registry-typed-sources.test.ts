@@ -16,7 +16,7 @@ import {
   ENGINE_STATES,
   ENGINE_TRANSITIONS,
   NODE_CONTRACTS
-} from '../../tests/standalone/lib/dev-review-loop/dev-review-engine-state-contract.fixture'
+} from '../../tests/driver/dev-review-engine-state-contract.fixture'
 
 const CLI = join(import.meta.dir, '../../../../../apps/cli')
 const REGISTRY_DIR = join(import.meta.dir, 'registry')

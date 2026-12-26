@@ -13,13 +13,13 @@ import {
   type AcceptedNeedsRuling,
   type PauseCommentPostResult,
   type PauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import {
   isForgeOutagePauseDetail,
   isRateLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   spendsInfrastructureRetry
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/round-assess'
 
 // The one place a pause on the Engine path is made durable. Every action whose
 // decision is `pause`, and every error that reaches the runner uncaught, comes

@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  classifyChildLiveness,
-  reconcileLaunch,
-  type ReconcileLaunchDeps
-} from './standalone/dev-review-loop/developer-dispatch'
+import { classifyChildLiveness, reconcileLaunch, type ReconcileLaunchDeps } from './driver/developer-dispatch'
 import type { LaunchRecord, ParsedLaunch, ProcessSnapshot } from './dispatch/dispatch'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -408,14 +404,14 @@ describe('reconcileLaunch (O3) — a reviewer is never resumed for continuity', 
   })
 })
 
-describe("recoverDeveloperLaunch (O2, Issue #605, code review, MAJOR) — the reap step goes through ReconcileLaunchDeps, never dispatch.ts's terminateChildWithGrace directly", () => {
+describe("the Engine's re-run recovery (O2, Issue #605, code review, MAJOR) — the reap step goes through ReconcileLaunchDeps, never dispatch.ts's terminateChildWithGrace directly", () => {
   it('reaps a genuinely orphaned child through the INJECTED terminateChild — not a hardcoded real signal', () => {
     // Proves the seam, not just the pure classifier: builds a REAL orphan
     // (a subprocess that spawns a long-lived child via `dispatchRole`, writes
     // the launch record, then exits — reparenting its child to init, exactly
-    // O2's "driver died without reaching shutdown" case) and calls
-    // `recoverDeveloperLaunch` with a `terminateChild` SPY that never sends a
-    // real signal. Before this fix, `recoverDeveloperLaunch` called
+    // O2's "driver died without reaching shutdown" case) and calls the
+    // Engine's `recoverRun` with a `terminateChild` SPY that never sends a
+    // real signal. Before this fix, the recovery called
     // `dispatch.ts`'s `terminateChildWithGrace` directly, ignoring whatever
     // `terminateChild` a test injected — so a spy here would have been
     // provably bypassed: the real process would have died anyway. This test
@@ -542,19 +538,10 @@ describe("recoverDeveloperLaunch (O2, Issue #605, code review, MAJOR) — the re
     const orphanPid = orphanPidRaw.length > 0 ? Number(orphanPidRaw) : null
 
     try {
-      const developerDispatchLib = join(
-        CLI_ROOT,
-        '..',
-        '..',
-        'harness',
-        'processes',
-        'vinaya-strict',
-        'loops',
-        'dev-review',
-        'standalone',
-        'dev-review-loop',
-        'developer-dispatch.ts'
-      )
+      const strictRoot = join(CLI_ROOT, '..', '..', 'harness', 'processes', 'vinaya-strict')
+      const runLifecycleLib = join(strictRoot, 'bin', 'run-lifecycle.ts')
+      const typesLib = join(strictRoot, 'tools', 'dev-review-policy', 'types.ts')
+      const journalHistoryLib = join(strictRoot, 'loops', 'dev-review', 'driver', 'journal-history.ts')
       const reaperScript = join(cwd, 'reap-attempt.ts')
       const resultPath = join(cwd, 'result.json')
       writeFileSync(
@@ -563,7 +550,9 @@ describe("recoverDeveloperLaunch (O2, Issue #605, code review, MAJOR) — the re
           `import { writeFileSync } from 'node:fs'`,
           `import { execFileSync } from 'node:child_process'`,
           `import { hostname } from 'node:os'`,
-          `import { recoverDeveloperLaunch } from ${JSON.stringify(developerDispatchLib)}`,
+          `import { recoverRun } from ${JSON.stringify(runLifecycleLib)}`,
+          `import { initialLoopState } from ${JSON.stringify(typesLib)}`,
+          `import { loopHistoryFromComments } from ${JSON.stringify(journalHistoryLib)}`,
           `import { readLaunchRecord, getProcessSnapshot } from ${JSON.stringify(dispatchLib)}`,
           `const before = readLaunchRecord('developer', 'claude', null, 44)`,
           `const childPid = before.status === 'ok' ? before.record.childPid : null`,
@@ -575,7 +564,15 @@ describe("recoverDeveloperLaunch (O2, Issue #605, code review, MAJOR) — the re
           '  terminateChild: (pid) => { spyCalledWith = pid },',
           '  selfPid: () => process.pid',
           '}',
-          `const out = recoverDeveloperLaunch(44, 'claude', null, {}, deps)`,
+          'const out = recoverRun({',
+          '  prNumber: () => null,',
+          `  fetchLoopHistory: () => loopHistoryFromComments([], ['principal'], () => 'unknown'),`,
+          `  loopState: () => initialLoopState({ loopId: 'l', task: 44, reviewers: [], models: {}, maxRounds: 5 }),`,
+          '  readLaunch: () => before,',
+          '  launchDeps: deps,',
+          '  heldVerdict: () => null,',
+          '  currentManifest: () => null',
+          '}).launch',
           'let stillAlive = false',
           'if (childPid !== null) {',
           `  try { execFileSync('ps', ['-p', String(childPid)], { stdio: ['ignore', 'ignore', 'ignore'] }); stillAlive = true } catch { stillAlive = false }`,

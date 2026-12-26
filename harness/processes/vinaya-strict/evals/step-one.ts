@@ -22,15 +22,12 @@ import {
   dispatchRole,
   type AgentVendor
 } from '../loops/dev-review/dispatch/dispatch'
-import { publishingInstructionLine } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
+import { publishingInstructionLine } from '../loops/dev-review/driver/driver-helpers'
 import {
   renderDeveloperDoctrineBlock,
   resolveDeveloperDoctrineText
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import {
-  joinReviewerPromptPieces,
-  roleDoctrinePieces
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+} from '../loops/dev-review/driver/developer-dispatch'
+import { joinReviewerPromptPieces, roleDoctrinePieces } from '../loops/dev-review/driver/reviewer-dispatch'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 import { startDevToolsHost } from '@harness/kernel/tools/host/dev-tools-host'
 import { devToolsSocketPath, driverDevBridgeInvocation } from '@harness/kernel/tools/dev-tools-registration'
@@ -843,6 +840,11 @@ export interface StepOneContainer {
    * output at its end.
    */
   streamPath?: string
+  /**
+   * The tool bridge the agent's CLI starts: a self-contained copy it can read
+   * where this Vinaya's source is closed to it. Absent, the source program.
+   */
+  bridgeProgram?: string
 }
 
 /**
@@ -1392,7 +1394,7 @@ async function runDeveloperTrial<T>(
     const promptPath = join(staging.root.path, 'prompt.md')
     writeFileSync(promptPath, prompt)
     const tools = await import('../executing/evals/tool-selection-suite')
-    const world = tools.createWorld({ issue: item.pullRequest }, 'developer')
+    const world = tools.createWorld({ issue: item.pullRequest, writesEvidence: true }, 'developer')
     const socketPath = devToolsSocketPath(`step-one:${item.id}:${input.adapter}:${input.attempt}`)
     toolHost = await steps.startToolHost({
       socketPath,
@@ -1572,7 +1574,7 @@ async function runDeveloperInTree(
     const promptPath = join(parent, 'prompt.md')
     writeFileSync(promptPath, prompt)
     const tools = await import('../executing/evals/tool-selection-suite')
-    const world = tools.createWorld({ issue: item.pullRequest }, 'developer')
+    const world = tools.createWorld({ issue: item.pullRequest, writesEvidence: true }, 'developer')
     const socketPath = devToolsSocketPath(`step-one:${item.id}:${input.adapter}:${input.attempt}`)
     toolHost = await steps.startToolHost({
       socketPath,
@@ -1581,7 +1583,7 @@ async function runDeveloperInTree(
       role: 'developer',
       toolGrants: vinayaToolGrantPolicy()
     })
-    const devToolsBridge = driverDevBridgeInvocation(socketPath, programFile('dev-bridge'))
+    const devToolsBridge = driverDevBridgeInvocation(socketPath, container.bridgeProgram ?? programFile('dev-bridge'))
     if (container.backend === 'engine') {
       const { developerTurnResultJsonSchema } = await import('../executing/developer/developer-turn-result')
       handle = await runEngineRoleStep({
@@ -1745,7 +1747,7 @@ async function runEngineReviewer(
       ...(context.models[input.adapter] === undefined ? {} : { model: context.models[input.adapter] }),
       timeoutMs: context.timeoutMs,
       outputSchema: reviewResultJsonSchema(item.role),
-      devToolsBridge: driverDevBridgeInvocation(socketPath, programFile('dev-bridge')),
+      devToolsBridge: driverDevBridgeInvocation(socketPath, container.bridgeProgram ?? programFile('dev-bridge')),
       ...(grantedCapabilities === undefined ? {} : { grantedCapabilities }),
       spawnFn: steps.engineSpawn,
       observeStdoutLine: streamObserver(transcript, container)
@@ -1895,9 +1897,12 @@ export type VinayaProcessRunner = (
   context: StepOneCommandContext
 ) => Promise<VinayaProcessRun>
 
-/** Each performed effect as the trial record names it: its operation is its kind, its key its idempotency key. */
+/** Each performed effect as the trial record names it: its operation is its kind; its operation and arguments, its idempotency key. */
 function recordedEffects(trace: readonly TraceCall[], counts: Readonly<Record<string, number>>) {
-  return performedEffects(trace, counts).map(({ operation, key }) => ({ kind: operation, idempotencyKey: key }))
+  return performedEffects(trace, counts).map(({ operation, key }) => ({
+    kind: operation,
+    idempotencyKey: `${operation} ${key}`
+  }))
 }
 
 /**
@@ -2273,9 +2278,7 @@ async function runAnswerCase(
   })
   try {
     const { developerTurnResultJsonSchema } = await import('../executing/developer/developer-turn-result')
-    const { readClaudeTurnOutput, readCodexTurnOutput } = await import(
-      '../loops/dev-review/standalone/dev-review-loop/turn-result'
-    )
+    const { readClaudeTurnOutput, readCodexTurnOutput } = await import('../loops/dev-review/driver/turn-result')
     const tools = await import('../executing/evals/tool-selection-suite')
     // The read-only turn the source-citation suite's live trial runs, launched
     // from its role's capabilities narrowed to what the case grants:
@@ -2285,7 +2288,7 @@ async function runAnswerCase(
       trial.adapter,
       parent,
       workspace,
-      driverDevBridgeInvocation(socketPath, programFile('dev-bridge')),
+      driverDevBridgeInvocation(socketPath, container?.bridgeProgram ?? programFile('dev-bridge')),
       developerTurnResultJsonSchema({ knownFindingIds: [], requiredSources: [...required] }),
       {
         ...(context.models['claude-code'] === undefined ? {} : { claudeModel: context.models['claude-code'] }),

@@ -115,7 +115,7 @@ import {
   type TurnResultAdapter,
   readClaudeTurnOutput,
   readCodexTurnOutput
-} from '../standalone/dev-review-loop/turn-result.js'
+} from '../driver/turn-result.js'
 import { loadConfig } from '@harness/workflow/integration/config/compose.js'
 import {
   RUN_AREA_DIRNAMES,
@@ -134,11 +134,7 @@ import {
   type ClaudeSandboxSettings
 } from '@harness/kernel/adapters/agents/claude-code/sandbox.js'
 import { resolveCodexConfinement } from '@harness/kernel/adapters/agents/codex/sandbox.js'
-import {
-  agentConfigProtectedSubpaths,
-  type OpenedAgentConfigEntry,
-  resolveOpenedAgentConfigPaths
-} from '@harness/kernel/adapters/agents/own-config-paths.js'
+import { agentConfigProtectedSubpaths } from '@harness/kernel/adapters/agents/own-config-paths.js'
 import { probeAgentSandbox, type SandboxProbePlan } from '@harness/kernel/adapters/agents/sandbox-probe.js'
 import { controllerStoreReachableBy } from '@harness/kernel/isolation/worker-boundary.js'
 import { CLAUDE_KEYCHAIN_SERVICE, containerClaudeLogin } from '@harness/kernel/adapters/agents/claude-code/auth.js'
@@ -220,6 +216,17 @@ export function plannerSeatMcpConfigFileBody(seat: PlannerSeatRegistration): str
   }
   return `${JSON.stringify(config, null, 2)}\n`
 }
+
+/**
+ * What a Claude launch turns off that the empty `--setting-sources` value does not: saved memory notes,
+ * instruction files and the claude.ai account connectors. Set on the launched process and in the settings file,
+ * so a launch whose settings file could not be written still has them.
+ */
+const CLAUDE_NO_PERSONAL_SETUP_ENV = {
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+  ENABLE_CLAUDEAI_MCP_SERVERS: 'false'
+} as const
 
 /**
  * The Claude flags registering the Planner's tool server and nothing else:
@@ -377,7 +384,7 @@ export type DispatchOpts = {
    * writes to the terminal (`writeLifecycle`) and every rendered agent-event
    * line is ALSO mirrored, plainly (no ANSI), to this path — the driver's
    * own role-prefixed stream, appended across relaunches. The caller
-   * (`dev-review-loop.ts`) resolves this once per loop run, from the same
+   * (the driver) resolves this once per loop run, from the same
    * `~/.vinaya/loops/<owner>-<repo>/<issue>.log` convention
    * `loop-log.ts` names.
    */
@@ -386,7 +393,7 @@ export type DispatchOpts = {
    * O1/O2: the child's own working
    * directory — never set before this, which meant every dispatched
    * role's shell ran from wherever THIS process's own `cwd` happened to be,
-   * not from any content this task actually names. `dev-review-loop.ts`'s
+   * not from any content this task actually names. the driver's
    * reviewer dispatch is the first caller to pass one (a per-reviewer
    * scratch copy of the round's shared, read-only candidate — see
    * `dev-review-loop/reviewer-isolation.ts`); every other caller omits it,
@@ -440,7 +447,7 @@ export type DispatchOpts = {
   /**
    * The objectives/brief/ruling/policy identity
    * this attempt is being judged against, when the caller already resolved
-   * one (`dev-review-loop.ts`'s own `ReviewInputManifest`, for a reviewer
+   * one (the driver's own `ReviewInputManifest`, for a reviewer
    * dispatch) — threaded straight into every line this call logs
    * (`meta.input_versions`). Omitted by every caller with no such identity
    * to give (the generic launcher never resolves one itself) — those lines
@@ -454,21 +461,6 @@ export type DispatchOpts = {
     policyDigest?: string | null
     pauseBoundRuling?: { rulingId: string; pauseId: string; contentDigest: string } | null
   }
-  /**
-   * The configuration directories the task's own Surface opens for this
-   * agent, relative to the worktree (`surfaceOpenedAgentConfigPaths`,
-   * `dev-review-loop.ts`) — resolved once per round from the same
-   * `resolveTaskSurface` read, and passed only for the `developer` role.
-   * Honoured only for a `developer` dispatch with a `cwd`: the driver
-   * resolves them against that worktree (`resolveOpenedAgentConfigPaths`),
-   * creating a missing `/**` directory, and grants the result to Claude as
-   * the write-access scope's `openedSubpaths` and to Codex as extra
-   * writable roots. Omitted or empty (every other caller, and a task whose
-   * Surface names none) keeps every configuration path denied. Never
-   * resolved inside this module itself: Surface is an Issue-level fact this
-   * generic launcher has no business fetching on its own.
-   */
-  agentConfigOpened?: readonly OpenedAgentConfigEntry[]
   /**
    * O2: the driver-run dev-tools MCP server's bridge invocation for THIS
    * dispatch — the bridge program run with `--socket <path>`, which the agent's own MCP client
@@ -494,7 +486,7 @@ export type DispatchOpts = {
    * (whose Planner seat lists every tool) is never loaded; Codex via a
    * `[mcp_servers.vinaya-planner-tools]` table with `disabled_tools` in a
    * `config.toml` staged for this dispatch alone. Omitted by every caller but
-   * `vibe ship`, which changes no argument and stages nothing.
+   * `vibe ship` and `build`, which changes no argument and stages nothing.
    */
   plannerSeat?: PlannerSeatRegistration
   /**
@@ -1919,7 +1911,6 @@ export type WriteAccessScope =
       allowedDir: string
       extraFiles: string[]
       protectedSubpaths: string[]
-      openedSubpaths: string[]
     }
   | { kind: 'exact-files'; paths: string[] }
 
@@ -1957,7 +1948,7 @@ export type WriteAccessScope =
  * `realpathSync(p)` throws on the whole, not-yet-existing path and falls back
  * to it RAW, unresolved. `writeAccessHookScript`'s own live comparison, below,
  * resolves the opposite way: `realpathSync(path.dirname(filePath))` (the
- * PARENT, which does exist — `dev-review-loop.ts`'s `dispatchDeveloper` calls
+ * PARENT, which does exist — the driver's `dispatchDeveloper` calls
  * `ensureRunDir` on it before this dispatch ever runs) joined with the
  * basename. A `runtimeDir` that traverses a symlinked ancestor (`/var` →
  * `/private/var`, this reference's own documented example) would make the two
@@ -1972,21 +1963,12 @@ export type WriteAccessScope =
  * DENIED for Write/Edit even though they sit inside the developer's own
  * otherwise-granted worktree. Empty (every pre-O3 caller) grants
  * `allowedDir` fully, unmodified.
- *
- * `openedSubpaths`: absolute, real directories inside `protectedSubpaths`
- * that the task's own Surface opened (`resolveOpenedAgentConfigPaths`,
- * `worker-boundary.ts`, already resolved and symlink-checked by the
- * caller). The write hook allows a protected path that lies inside one of
- * them; every other protected path stays denied. The caller resolves the
- * Surface; this function stays a generic scope builder with no opinion of
- * its own about which paths are agent configuration.
  */
 export function buildWriteAccessScope(
   role: Role,
   allowedDir: string,
   developerFiles: readonly string[] = [],
-  protectedSubpaths: readonly string[] = [],
-  openedSubpaths: readonly string[] = []
+  protectedSubpaths: readonly string[] = []
 ): WriteAccessScope | null {
   const real = (p: string): string => {
     try {
@@ -2012,8 +1994,7 @@ export function buildWriteAccessScope(
       kind: 'directory',
       allowedDir: real(allowedDir),
       extraFiles: developerFiles.map(realFile),
-      protectedSubpaths: protectedSubpaths.map(realExistingOrParent),
-      openedSubpaths: openedSubpaths.map(real)
+      protectedSubpaths: protectedSubpaths.map(realExistingOrParent)
     }
   }
   if (role === 'code-reviewer' || role === 'security') return { kind: 'exact-files', paths: [] }
@@ -2033,9 +2014,8 @@ export const WRITE_OUTSIDE_HANDOFF_FILES_DENY_REASON =
 /**
  * O3: the `directory` scope's own deny reason for
  * a path inside the worktree that is ALSO inside `scope.protectedSubpaths`
- * — the agent's own configuration paths, kept denied unless the task's
- * Surface names them as this task's own work (`buildWriteAccessScope`'s own
- * doc comment).
+ * — the agent's own configuration paths, kept denied (`buildWriteAccessScope`'s
+ * own doc comment).
  */
 export const WRITE_PROTECTED_AGENT_CONFIG_DENY_REASON =
   "Dispatched sessions cannot write or edit this agent's own configuration path — this task's Surface does not name it, so it stays protected even though it sits inside the developer's own worktree."
@@ -2082,15 +2062,8 @@ export const WRITE_PROTECTED_AGENT_CONFIG_DENY_REASON =
  * `scope.protectedSubpaths` (the agent's own configuration paths) denies
  * with its own reason (`WRITE_PROTECTED_AGENT_CONFIG_DENY_REASON`), checked
  * BEFORE the general in-worktree allow — so a `.claude/**`/`.mcp.json` path
- * this task's Surface does not name stays denied even though the rest of
- * the worktree is granted. Never affects `extraFiles` — those files are named
+ * stays denied even though the rest of the worktree is granted. Never affects `extraFiles` — those files are named
  * by the driver, never by this protection.
- *
- * **`directory` scope's own `openedSubpaths`.** Checked inside the protected
- * match, by membership: a protected path that also lies inside one of
- * `scope.openedSubpaths` (a configuration directory the task's Surface
- * opened) is not a protected match, so the in-worktree allow applies to it.
- * A path outside every opened directory keeps its protected deny.
  */
 export function writeAccessHookScript(dir: string): string {
   return [
@@ -2121,8 +2094,7 @@ export function writeAccessHookScript(dir: string): string {
     '      const inDir = underPath(real, scope.allowedDir);',
     '      const isExtraFile = Array.isArray(scope.extraFiles) && scope.extraFiles.includes(real);',
     '      protectedMatch =',
-    '        Array.isArray(scope.protectedSubpaths) && scope.protectedSubpaths.some((p) => underPath(real, p)) &&',
-    '        !(Array.isArray(scope.openedSubpaths) && scope.openedSubpaths.some((p) => underPath(real, p)));',
+    '        Array.isArray(scope.protectedSubpaths) && scope.protectedSubpaths.some((p) => underPath(real, p));',
     '      allowed = (inDir && !protectedMatch) || isExtraFile;',
     "    } else if (scope.kind === 'exact-files' && Array.isArray(scope.paths)) {",
     '      allowed = scope.paths.includes(real);',
@@ -2191,7 +2163,7 @@ export function writeAccessHookScript(dir: string): string {
  * **This call's own directory is scoped by `role`.** Keyed by task/PR scope
  * alone, `dir` would hold a single `settings.json` (and the hook scripts and
  * per-run files beside it) shared by EVERY role dispatched for the same
- * task. `dev-review-loop.ts` dispatches its code-reviewer and security roles
+ * task. the driver dispatches its code-reviewer and security roles
  * CONCURRENTLY (`Promise.all`), each calling this function with a DIFFERENT
  * `role` — whichever call's `writeFileSync` landed last would win for
  * BOTH already-spawned `claude --settings <path>` processes, since both
@@ -2237,12 +2209,7 @@ export function writeDispatchSettings(
    * grants the worktree fully, unmodified — see `buildWriteAccessScope`'s
    * own doc comment.
    */
-  agentConfigProtectedSubpaths: readonly string[] = [],
-  /**
-   * ABSOLUTE configuration directories the task's own Surface opened
-   * (`resolveOpenedAgentConfigPaths`), allowed inside the protected ones.
-   */
-  agentConfigOpenedSubpaths: readonly string[] = []
+  agentConfigProtectedSubpaths: readonly string[] = []
 ): string | null {
   try {
     const dir = join(runPath(runtimeDirForThisRepo(), scope, { area: 'hooks' }), role)
@@ -2254,8 +2221,7 @@ export function writeDispatchSettings(
       allowedDir,
       developerFiles,
       confinement,
-      agentConfigProtectedSubpaths,
-      agentConfigOpenedSubpaths
+      agentConfigProtectedSubpaths
     )
   } catch {
     return null
@@ -2276,8 +2242,7 @@ export function writeDispatchSettingsAt(
   allowedDir = '.',
   developerFiles: readonly string[] = [],
   confinement: ClaudeSandboxSettings | null = null,
-  agentConfigProtectedSubpaths: readonly string[] = [],
-  agentConfigOpenedSubpaths: readonly string[] = []
+  agentConfigProtectedSubpaths: readonly string[] = []
 ): string | null {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -2292,13 +2257,7 @@ export function writeDispatchSettingsAt(
       const sourcesPath = join(dir, `documentation-sources-${runId}.json`)
       writeFileSync(sourcesPath, JSON.stringify(documentation), { mode: 0o600 })
     }
-    const writeAccessScope = buildWriteAccessScope(
-      role,
-      allowedDir,
-      developerFiles,
-      agentConfigProtectedSubpaths,
-      agentConfigOpenedSubpaths
-    )
+    const writeAccessScope = buildWriteAccessScope(role, allowedDir, developerFiles, agentConfigProtectedSubpaths)
     const writeAccessScriptPath = join(dir, 'write-access.mjs')
     const preToolUseHooks = [
       {
@@ -2324,6 +2283,7 @@ export function writeDispatchSettingsAt(
     const settings = {
       env: {
         CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1',
+        ...CLAUDE_NO_PERSONAL_SETUP_ENV,
         // O6 (issue-706): the SAME constant as the maximum, from the SAME
         // object literal, so the two can never drift apart. Without a
         // default equal to the ceiling, a command that names no timeout of
@@ -3389,7 +3349,7 @@ function pidAliveHere(pid: number): boolean {
   }
 }
 
-/** Blocking, in-process sleep — the same `Atomics.wait` idiom `dev-review-loop/gate-reading.ts`'s own `sleepSyncMs` already uses, restated here rather than imported across that module boundary (its own doc comment: moved out of `dev-review-loop.ts` verbatim, kept self-contained). */
+/** Blocking, in-process sleep — the same `Atomics.wait` idiom `dev-review-loop/gate-reading.ts`'s own `sleepSyncMs` already uses, restated here rather than imported across that module boundary (its own doc comment: moved out of the driver verbatim, kept self-contained). */
 function sleepSyncMs(ms: number): void {
   if (ms <= 0) return
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -3858,6 +3818,9 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
       '--verbose',
       '--output-format',
       'stream-json',
+      // No setting source: nothing of the person's or the branch's settings, hooks or plugins is loaded.
+      '--setting-sources',
+      '',
       ...(model ? ['--model', model] : []),
       ...(effort ? ['--effort', effort] : [])
     ],
@@ -3868,6 +3831,8 @@ const VENDOR_TABLE: Record<AgentVendor, VendorSpec> = {
       '--verbose',
       '--output-format',
       'stream-json',
+      '--setting-sources',
+      '',
       ...(model ? ['--model', model] : []),
       ...(effort ? ['--effort', effort] : [])
     ],
@@ -4726,7 +4691,7 @@ export async function dispatchRole(
     : null
   // Round 3 Principal ruling: the driver now creates the task worktree,
   // outside any sandbox, before every Developer dispatch — round 1 included
-  // (`dev-review-loop.ts`'s `createTaskWorktree`) — so `opts.cwd` is always
+  // (the driver's `createTaskWorktree`) — so `opts.cwd` is always
   // the real worktree here, never the repo root a round-1 bootstrap used to
   // fall back to. A linked worktree's `.git` resolves into the repository's
   // git common dir, which git itself writes on an ordinary `status`/`commit`
@@ -4746,16 +4711,6 @@ export async function dispatchRole(
   // own metadata, now closed for bun's cache too, only when this dispatch
   // actually enforces Codex's own sandbox.
   const codexBunCacheDir = codexRequireIsolation ? resolveBunInstallCacheDir() : null
-  // The configuration directories this task's Surface opened, resolved
-  // against the worktree once, here in the driver, before either agent is
-  // launched: symlink-checked, a missing `/**` directory created. The same
-  // list reaches both agents — Codex as extra writable roots below, Claude as
-  // its write-access scope's `openedSubpaths` — so one Surface gives one
-  // answer whichever agent runs.
-  const agentConfigOpenedPaths =
-    role === 'developer' && opts.cwd !== undefined
-      ? resolveOpenedAgentConfigPaths(opts.cwd, opts.agentConfigOpened ?? [])
-      : []
   // A dispatch resumes a vendor session exactly when it builds the vendor's resume arguments.
   const dispatchLaunch = { agent, resumed: Boolean(opts.resumeId) }
   const vendorArgs = opts.resumeId
@@ -4770,8 +4725,7 @@ export async function dispatchRole(
             ...(codexScratchDir !== null ? [codexScratchDir] : []),
             ...(codexGitCommonDir !== null ? [codexGitCommonDir] : []),
             ...(codexGitDir !== null ? [codexGitDir] : []),
-            ...(codexBunCacheDir !== null ? [codexBunCacheDir] : []),
-            ...agentConfigOpenedPaths
+            ...(codexBunCacheDir !== null ? [codexBunCacheDir] : [])
           ],
           opts.resumeId !== undefined,
           opts.developerFiles ?? []
@@ -4900,8 +4854,7 @@ export async function dispatchRole(
           permissionAllowedDir,
           opts.developerFiles ?? [],
           claudeConfinement?.confined === true ? claudeConfinement.settings : null,
-          agentConfigProtectedSubpaths(permissionAllowedDir, agent),
-          agentConfigOpenedPaths
+          agentConfigProtectedSubpaths(permissionAllowedDir, agent)
         )
       : null
   const codexHooksPath =
@@ -5489,6 +5442,7 @@ export async function dispatchRole(
       // worker allowlist. Disable it for every child so governed `gh` effects
       // do not fail after their intended forge request has completed.
       GH_TELEMETRY: '0',
+      ...(agent === 'claude' ? CLAUDE_NO_PERSONAL_SETUP_ENV : {}),
       // This process — the one that launched this role, and so the role's own
       // driver: the `vinaya task run` / `dev-review-loop` process whose own
       // loop-log header already names this same `process.pid` (`loop-log.ts`'s

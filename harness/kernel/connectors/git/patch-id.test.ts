@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'bun:test'
-import { ownPatchAt, ownPatchIdAt, ownPatchInterdiff, patchIdAt } from './patch-id'
+import { ownPatchAt, ownPatchIdAt, ownPatchInterdiff, ownPatchReader, patchIdAt } from './patch-id'
 import { fixtureDir } from '../../conformance/unit/test-temp-fixture'
 
 // The pull request's own patch, read from real git histories: the one-line assertion both sides extend (each adds a
@@ -122,6 +122,24 @@ describe('the own patch across a merge of the default branch', () => {
     const leftMerge = repo.git('rev-parse', 'HEAD')
     expect(repo.git('merge-base', '--all', leftMerge, rightMerge).split('\n')).toHaveLength(2)
     expect(ownPatchIdAt(rightMerge, leftMerge, options)).toBeNull()
+  })
+
+  it('a reader answers as the separate reads do, and reads each commit from git once', () => {
+    const repo = repository()
+    const merged = repo.repair(BOTH.replace('"b"', '"c"'))
+    const options = { cwd: repo.dir }
+    const read: string[] = []
+    const patches = ownPatchReader(repo.tip, { ...options, fetch: (rev) => void (rev !== repo.tip && read.push(rev)) })
+    const missing = 'f'.repeat(40)
+    for (let ask = 0; ask < 3; ask++) {
+      expect(patches.patchIdOf(repo.judged)).toBe(ownPatchIdAt(repo.tip, repo.judged, options))
+      expect(patches.patchIdOf(merged)).toBe(ownPatchIdAt(repo.tip, merged, options))
+      expect(patches.patchIdOf(missing)).toBeNull()
+      expect(patches.interdiff(repo.judged, merged)).toBe(ownPatchInterdiff(repo.tip, repo.judged, merged, options))
+    }
+    expect(patches.interdiff(repo.judged, merged)).not.toBeNull()
+    expect(patches.interdiff(repo.judged, missing)).toBeNull()
+    expect(read).toEqual([repo.judged, merged, missing])
   })
 
   it('the base-branch form reads origin/<base>, fetching the commit first', () => {

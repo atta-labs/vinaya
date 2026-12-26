@@ -1,6 +1,6 @@
 # Adapters — Vinaya
 
-Summary: The adapters the Vinaya process uses for each generic adapter kind, and the GitHub vocabulary they speak: Issues and Milestones, labels that carry single facts, nine derived statuses.
+Summary: What the Vinaya process uses for each generic service and adapter, and the GitHub vocabulary they speak: Issues and Milestones, labels that carry single facts, nine derived statuses.
 Parent: Integration
 Badges: GitHub reference adapter · claude or codex · Never the forge for the Log
 
@@ -25,31 +25,32 @@ The result comes back and is reconciled, so an uncertain write is never taken as
 
 ## Vinaya's adapters
 
-| Generic adapter | Vinaya use |
+| Generic service or adapter | Vinaya use |
 | --- | --- |
-| Intent source | The reference GitHub Issues and Milestones adapter; other sources may map the same work-item contract |
-| Agent runtime | Supported runtimes (`claude`, `codex`, set in `dispatch`) through the portable runtime contract |
-| Code host | The GitHub reference adapter for revisions, checks and publications |
+| Tracker service | GitHub Issues and Milestones; Linear and Jira are planned |
+| Forge service | GitHub, for revisions, checks, branches and pull requests |
+| Agent | Claude Code or Codex, set in `dispatch` and changeable per run, each signed in with its subscription |
+| Reviewer | Fresh Code reviewer and Security agents |
 | Evidence producer | Registered checks, CI and imported observations |
-| Reviewer | Fresh Reviewer and Security agent Executions, normalized to a Review |
-| Code host and tracker effects | Perform or observe an already-authorized comment, label, branch, pull request, publication or merge |
-| Log destination | Deliver harness-emitted events without becoming control state. Never GitHub. See [Delivery](/docs/features/log/delivery). |
+| Log | The local copy and the address in `logs`. Never GitHub. See [Delivery](/docs/features/log/delivery) |
+
+Comments, labels, branches, pull requests and merges go through the two services, after the harness has authorized them.
 
 ## The GitHub vocabulary
 
 - **Tracker.** Issues and Milestones. Status is derived on demand, never stored, from Issue state, branch presence, pull request state, review decision and the blocked label.
-- **Labels carry single facts, never status:** tranche, tier, blocked, backlog, needs, waiver, type; and hot, once that lane exists.
+- **Labels carry single facts, never status:** tranche, tier, blocked, backlog, needs, waiver, type and vibe.
 - **Nine derived statuses:** backlog, todo, in-flight, in-review, changes-requested, merged, blocked, dropped, incoherent.
 
 ## Configuration
 
-The agent runtime is set under `dispatch`, and the Log destination under `logs`. See [The file and its keys](/docs/features/configuration/the-file-and-its-keys).
+The agent runtime is set under `dispatch`, and the Log under `logs`. See [The file and its keys](/docs/features/configuration/the-file-and-its-keys).
 
 ## What's next
 
 ```cards
 - [Loader](/docs/process/integration/loader) How Vinaya is loaded
-- [Adapters](/docs/dev-process/adapters) The generic adapter kinds
-- [Issue kinds](/docs/process/thinking/issue-kinds) Planned, backlog, hot
+- [Adapters](/docs/dev-process/adapters) The generic services and adapters
+- [Issue kinds](/docs/process/thinking/issue-kinds) Planned, backlog, vibe
 - [The Operator](/docs/process/executing/the-operator) The tools that drive the forge writes
 ```

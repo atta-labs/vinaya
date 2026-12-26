@@ -1,11 +1,14 @@
 import type { CMSTheme } from '@vinaya/cms'
 import type * as React from 'react'
-import { Logo, ThemeSwitch } from '../components'
+import { EngravedMark, Logo, ThemeSwitch } from '../components'
 import { NextLink } from '../lib/next-link'
 import { Footer } from './footer'
 
 /** Where the public Vinaya site lives; an app served from elsewhere links its pages from here. */
 export const VINAYA_SITE_URL = 'https://vinaya.attalabs.dev'
+
+/** The size of the mark on the site map's plate: large enough to run past the plate's edges. */
+export const VINAYA_STAMP_SIZE = 'w-118'
 
 export interface VinayaFooterProps {
   /** The CMS branding's solid logo URL, the fallback when its markup could not be inlined. */
@@ -23,13 +26,16 @@ export interface VinayaFooterProps {
   map?: React.ReactNode
   /** `card`: the footer bar as a card in a rounded frame (`Footer`'s `card` variant). Defaults to `bands`. */
   variant?: 'bands' | 'card'
-  /** The themes a visitor may switch the page to: a single nameless hexagon, unfolding into a row. */
+  /** The mark cut into the site map's plate (`Footer`'s `stamp`); the Vinaya logo, engraved, when not given. */
+  stamp?: React.ReactNode
+  /** The themes a visitor may switch the page to: a single nameless hexagon in two halves, one unfolding
+   * into the themes, the other into the surfaces. */
   themes?: CMSTheme[]
 }
 
 /**
  * The one Vinaya footer: the CMS logo lockup with "Development Intelligence", and the top bar's menus in its order
- * (the harness, the Brain, the docs) then npm. Every Vinaya web app renders this, so they show the same footer.
+ * (the harness, the Brain, the factory, the docs), then the design system and npm. Every Vinaya web app renders this, so they show the same footer.
  */
 export function VinayaFooter({
   logoUrl,
@@ -38,6 +44,7 @@ export function VinayaFooter({
   brainHref,
   map,
   variant,
+  stamp = <EngravedMark hover={false} className={VINAYA_STAMP_SIZE} />,
   themes
 }: VinayaFooterProps) {
   const external = siteUrl !== ''
@@ -46,6 +53,7 @@ export function VinayaFooter({
       product='vinaya'
       variant={variant}
       map={map}
+      stamp={stamp}
       aside={themes && themes.length > 1 ? <ThemeSwitch themes={themes} /> : undefined}
       logo={
         <NextLink href={siteUrl || '/'} variant='unstyled' className='flex items-center gap-2'>
@@ -61,7 +69,9 @@ export function VinayaFooter({
       links={[
         { label: 'Vinaya Harness', href: `${siteUrl}/harness`, external },
         { label: 'Vinaya Brain', href: brainHref },
+        { label: 'Vinaya Factory', href: `${siteUrl}/factory`, external },
         { label: 'Docs', href: `${siteUrl}/docs/start`, external },
+        { label: 'Design system', href: `${siteUrl}/design-system`, external },
         { label: 'npm', href: 'https://www.npmjs.com/package/@attalabs/vinaya', external: true }
       ]}
     />

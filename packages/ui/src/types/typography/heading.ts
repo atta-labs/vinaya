@@ -13,12 +13,13 @@ export type HeadingSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | '4x
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
 
 /**
- * Heading font-weight options. Default `'bold'`.
+ * Heading font-weight options.
  */
 export type HeadingWeight = 'normal' | 'medium' | 'semibold' | 'bold'
 
 /**
- * Typographic roles, largest first. Each carries its own size, line height and tracking.
+ * Typographic roles, largest first. Each carries its own size and line height, some a weight or
+ * tracking; a prop you write beats the role's.
  * - `display`: a page's hero line
  * - `headline`: a landing section's title
  * - `page`: a document page's title
@@ -48,10 +49,10 @@ export interface HeadingProps extends React.HTMLAttributes<HTMLHeadingElement> {
   level?: HeadingLevel
   /** Typographic role; overrides the level's default size */
   variant?: HeadingVariant
-  /** Visual size override (decouple semantics from appearance) */
+  /** Visual size; beats the role's own at every screen width, and the level's default */
   size?: HeadingSize
-  /** Font weight (overrides the default `font-bold`)
-   * @default 'bold'
+  /** Font weight; beats the role's own
+   * @default the role's weight, 'bold' without one
    */
   weight?: HeadingWeight
   /** Font family; inherited when omitted */
@@ -60,8 +61,8 @@ export interface HeadingProps extends React.HTMLAttributes<HTMLHeadingElement> {
   tone?: TypeTone
   /** Line height; the role's or size's own when omitted */
   leading?: TypeLeading
-  /** Letter spacing
-   * @default 'tight'
+  /** Letter spacing; beats the role's own
+   * @default the role's tracking, 'tight' without one
    */
   tracking?: TypeTracking
   /** Set in capitals */

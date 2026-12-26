@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { LaunchContinuityLost } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { DispatchSignInRefused, DispatchUsageLimit } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { LaunchContinuityLost } from '../loops/dev-review/driver/developer-dispatch'
+import { DispatchSignInRefused, DispatchUsageLimit } from '../loops/dev-review/driver/round-assess'
 import { pauseCauseOf } from '../executing/pause-cause'
 
 const connectionFailure = (message: string) =>

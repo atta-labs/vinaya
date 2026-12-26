@@ -117,11 +117,10 @@ describe('computeFindings', () => {
       run(id, {
         pauses: 3,
         pauseEntries: known([
-          { why: 'review', cause: 'unknown', verifiedCause: 'scope' },
-          { why: 'unknown', cause: 'scope', verifiedCause: null },
-          { why: 'unknown', cause: 'unknown', verifiedCause: null }
-        ]),
-        rulingKinds: known(['widen_surface', 'amend_brief', 'amend_brief'])
+          { why: 'review', cause: 'unknown', verifiedCause: 'scope', ruling: known('widen_surface') },
+          { why: 'unknown', cause: 'scope', verifiedCause: null, ruling: known('amend_brief') },
+          { why: 'unknown', cause: 'unknown', verifiedCause: null, ruling: known('amend_brief') }
+        ])
       })
     const result = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds))
     const pauses = result.filter((f) => f.kind === 'pause')
@@ -137,10 +136,9 @@ describe('computeFindings', () => {
         workRef: known(task),
         pauses: 2,
         pauseEntries: known([
-          { why: 'a', cause: 'scope', verifiedCause: null },
-          { why: 'b', cause: 'other', verifiedCause: null }
-        ]),
-        rulingKinds: known(['widen_surface', 'amend_brief'])
+          { why: 'a', cause: 'scope', verifiedCause: null, ruling: known('widen_surface') },
+          { why: 'b', cause: 'other', verifiedCause: null, ruling: known('amend_brief') }
+        ])
       })
     const result = findingsOf(computeFindings([r('a', 't1'), r('b', 't2'), r('c', 't3')], {}, thresholds))
     const rulings = result.filter((f) => f.kind === 'ruling')
@@ -149,6 +147,61 @@ describe('computeFindings', () => {
     expect(rulings[0]?.rate).toBe(1)
     const oneTask = findingsOf(computeFindings([r('a', 't1'), r('b', 't1'), r('c', 't1')], {}, thresholds))
     expect(oneTask.filter((f) => f.kind === 'ruling')).toEqual([])
+  })
+
+  test('a chain of repeats counts once and states its repeats', () => {
+    const entry = (raisedAgain: boolean, verifiedCause: string | null = null) => ({
+      why: 'review',
+      cause: 'scope',
+      verifiedCause,
+      raisedAgain
+    })
+    const r = (id: string) =>
+      run(id, { pauses: 3, pauseEntries: known([entry(false), entry(true, 'scope'), entry(true)]) })
+    const finding = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds)).find(
+      (f) => f.kind === 'pause'
+    )
+    expect(finding?.count).toBe(3)
+    expect(finding?.raisedAgain).toBe(6)
+    expect(finding?.detail).toBe(
+      '3 pause(s) with why review and reported cause scope in 3 run(s), raised again 6 time(s)'
+    )
+    expect(finding?.causes).toEqual({ reported: 'scope', verified: { scope: 3 }, unverified: 0 })
+    // Two runs hold two chains, under the threshold, however often each was raised again.
+    const two = findingsOf(computeFindings([r('a'), r('b')], {}, thresholds))
+    expect(two.filter((f) => f.kind === 'pause')).toEqual([])
+  })
+
+  test('a run with two pauses and one ruling gives the ruling of the right pause', () => {
+    const r = (id: string) =>
+      run(id, {
+        pauses: 2,
+        pauseEntries: known([
+          { why: 'a', cause: 'scope', verifiedCause: null, ruling: U<string | null>() },
+          { why: 'b', cause: 'other', verifiedCause: null, ruling: known('amend_brief') }
+        ]),
+        rulingKinds: known(['amend_brief'])
+      })
+    const rulings = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds)).filter(
+      (f) => f.kind === 'ruling'
+    )
+    expect(rulings.map((f) => f.key)).toEqual(['ruling:amend_brief:other'])
+    expect(rulings[0]?.denominator).toEqual(known(3))
+  })
+
+  test('a cause recorded as unknown and a cause never recorded are two findings', () => {
+    const r = (id: string) =>
+      run(id, {
+        pauses: 2,
+        pauseEntries: known([
+          { why: 'review', cause: 'unknown', verifiedCause: null },
+          { why: 'review', cause: 'unrecorded', verifiedCause: null }
+        ])
+      })
+    const pauses = findingsOf(computeFindings([r('a'), r('b'), r('c')], {}, thresholds)).filter(
+      (f) => f.kind === 'pause'
+    )
+    expect(pauses.map((f) => f.key)).toEqual(['pause:review:unknown', 'pause:review:unrecorded'])
   })
 
   test('a check not passing carries failures per run of the check', () => {
@@ -242,30 +295,75 @@ describe('computeFindings', () => {
     expect(time[0]?.threshold).toEqual({ name: 'taskMinutes', value: 120 })
   })
 
-  test('a revert, an incident or a blocking security finding is listed below every threshold', () => {
-    const blocking = run('c', {
-      findingCategories: known(['security']),
-      roundSummaries: [
-        {
-          number: 1,
-          outcome: U(),
-          filesChanged: U(),
-          linesAdded: U(),
-          linesRemoved: U(),
-          timeMs: U(),
-          verdicts: U(),
-          findings: known({ total: 1, bySeverity: { high: 1 }, blocking: 1, notBlocking: 0, bySeat: {} }),
-          confidence: U(),
-          extraTurnSpent: U(),
-          comparison: U()
-        }
-      ]
-    })
-    const out = findingsOf(
-      computeFindings([run('a', { reverts: 1 }), run('b', { incidents: 1 }), blocking, run('d')], {}, thresholds)
-    ).filter((f) => f.kind === 'severe-run')
+  const roundWith = (
+    number: number,
+    bySeat: Record<string, { total: number; blocking: number }> | null
+  ): RunSummary['roundSummaries'][number] => {
+    const seats = Object.values(bySeat ?? {})
+    const total = seats.reduce((n, s) => n + s.total, 0)
+    const blocking = seats.reduce((n, s) => n + s.blocking, 0)
+    return {
+      number,
+      outcome: U(),
+      filesChanged: U(),
+      linesAdded: U(),
+      linesRemoved: U(),
+      timeMs: U(),
+      verdicts: U(),
+      findings:
+        bySeat === null
+          ? U()
+          : known({ total, bySeverity: { high: total }, blocking, notBlocking: total - blocking, bySeat }),
+      confidence: U(),
+      extraTurnSpent: U(),
+      comparison: U()
+    }
+  }
+  const severeOf = (...runs: RunSummary[]) =>
+    findingsOf(computeFindings([...runs, run('y'), run('z')], {}, thresholds)).filter((f) => f.kind === 'severe-run')
+
+  test('a revert, an incident or a blocking finding of the security reviewer is listed below every threshold', () => {
+    const blocking = run('c', { roundSummaries: [roundWith(1, { security: { total: 1, blocking: 1 } })] })
+    const out = severeOf(run('a', { reverts: 1 }), run('b', { incidents: 1 }), blocking, run('d'))
     expect(out.map((f) => f.runIds[0])).toEqual(['a', 'b', 'c'])
     expect(out[0]?.threshold).toBeNull()
+    expect(out[2]?.count).toBe(1)
+    expect(out[2]?.detail).toBe('run c: 1 blocking security finding(s) in its rounds')
+  })
+
+  test('blocking security findings are summed over the rounds, and a round with unknown findings adds none', () => {
+    const out = severeOf(
+      run('a', {
+        reverts: 1,
+        roundSummaries: [
+          roundWith(1, { security: { total: 2, blocking: 1 }, 'code-reviewer': { total: 3, blocking: 3 } }),
+          roundWith(2, null),
+          roundWith(3, { security: { total: 1, blocking: 1 } })
+        ]
+      })
+    )
+    expect(out).toHaveLength(1)
+    expect(out[0]?.count).toBe(3)
+    expect(out[0]?.detail).toBe('run a: 1 revert(s), 2 blocking security finding(s) in its rounds')
+    expect(severeOf(run('b', { roundSummaries: [roundWith(1, null)] }))).toEqual([])
+  })
+
+  test('a blocking finding of the code reviewer alone does not make a run severe, whatever its category', () => {
+    const r = run('a', {
+      findingCategories: known(['security']),
+      roundSummaries: [roundWith(1, { 'code-reviewer': { total: 1, blocking: 1 } })]
+    })
+    expect(severeOf(r)).toEqual([])
+  })
+
+  test('a security finding that does not block does not make a run severe, even beside a blocking code finding', () => {
+    const r = run('a', {
+      findingCategories: known(['security', 'correctness']),
+      roundSummaries: [
+        roundWith(1, { security: { total: 1, blocking: 0 }, 'code-reviewer': { total: 1, blocking: 1 } })
+      ]
+    })
+    expect(severeOf(r)).toEqual([])
   })
 
   test('too few kept runs return not enough data', () => {

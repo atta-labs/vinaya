@@ -1,6 +1,6 @@
 'use client'
 
-import { FINE, Glyph, type GlyphAlign, type GlyphWeight, type IconSize, LINE, MARK } from '@vinaya/ui'
+import { FINE, Glyph, type GlyphAlign, type GlyphWeight, type IconSize, LINE, MARK, SIGNATURE } from '@vinaya/ui'
 import { motion, useReducedMotion } from 'motion/react'
 import { useId } from 'react'
 
@@ -9,11 +9,12 @@ import { useId } from 'react'
  * around the inner hexagon; inside that hexagon, and never outside it, the fusion core burns: a plasma whose edge keeps
  * moving, brighter toward its centre, all of it in the accent, with a slow pulse. Nothing else lights up. It starts
  * cold and powers on when it is shown (POWER): the housing draws itself, the coils light one by one round it, and the
- * core ignites. Under reduced motion, or `still`, it is shown on, and the plasma and the pulse hold still.
+ * core ignites. As an icon it tells that again and again (ROUND), with a long rest while everything is lit. Under
+ * reduced motion, or `still`, it is shown on, and the plasma and the pulse hold still.
  *
  * It is drawn on the shared Glyph, so its sizes and line weights are the icon family's. At the compact sizes (a menu
  * row, a sidebar label) the coils are left out, and the housing, the inner hexagon and the core igniting in it read on
- * their own. Shown large as an illustration it takes the Glyph's `light` stroke.
+ * their own. Shown large as an illustration it takes the Glyph's `light` stroke, powers on once and only breathes a little.
  */
 
 const CENTRE = 50
@@ -43,11 +44,44 @@ const COILS = INNER.map((p, k) => {
   return `M${along(p, q, 0.12)}L${along(P, Q, 0.1)}L${along(P, Q, 0.9)}L${along(p, q, 0.88)}Z`
 })
 
-/** Its power-on, in seconds: the housing drawing itself, each coil lighting a beat after the one before, the core
- * igniting after the last coil, and the whole of it. */
-export const POWER = { housing: 0.6, coil: 0.09, ignite: 1.1, on: 1.6 } as const
+/** Its power-on, in seconds: the housing drawing itself, each coil lighting (`light`) a beat after the one before, the
+ * core igniting after the last coil, and the whole of it. */
+export const POWER = { housing: 0.6, coil: 0.12, light: 0.3, ignite: 1.3, on: 1.8 } as const
 
-const PULSE = { scale: [0.95, 1.05, 0.98, 1.07, 0.95], opacity: [0.85, 1, 1, 1, 0.85] }
+/** When coil `k` starts to light. */
+const coilAt = (k: number) => POWER.housing * 0.6 + k * POWER.coil
+
+/** An icon's round, in seconds: it powers on, rests lit, and its coils sink together so it can power on again. */
+const ROUND = { sink: 5.2, end: 6.4 } as const
+
+/** A loop from what is shown at each second. The easing is given to every step by itself: the browser runs an opacity
+ * loop on its own, and would lay one easing over the whole of it. */
+const round = (seconds: readonly number[]) => ({
+  duration: ROUND.end,
+  times: seconds.map((second) => second / ROUND.end),
+  ease: seconds.slice(1).map(() => SIGNATURE),
+  repeat: Number.POSITIVE_INFINITY
+})
+
+const coilRound = (k: number) => ({
+  animate: { opacity: [0.15, 0.15, 1, 1, 0.15] },
+  transition: round([0, coilAt(k), coilAt(k) + POWER.light, ROUND.sink, ROUND.end])
+})
+
+/** The core over a round: low while the coils light, it swells as the last one does, then takes one more breath. */
+const CORE_ROUND = {
+  animate: {
+    scale: [0.7, 0.7, 1.04, 1.04, 0.8, 1.04, 1.04, 0.7],
+    opacity: [0.5, 0.5, 1, 1, 0.65, 1, 1, 0.5]
+  },
+  transition: round([0, 1.1, 2.1, 2.5, 3.6, 4.6, 4.9, ROUND.end])
+}
+
+/** The core of the large illustration, where a deep breath would be busy. */
+const CORE_LARGE = {
+  animate: { scale: [0.95, 1.05, 0.98, 1.07, 0.95], opacity: [0.85, 1, 1, 1, 0.85] },
+  transition: { duration: 4.5, ease: 'easeInOut' as const, repeat: Number.POSITIVE_INFINITY }
+}
 
 export function EngineReactor({
   className,
@@ -67,9 +101,19 @@ export function EngineReactor({
 }) {
   const reduced = Boolean(useReducedMotion()) || still
   const compact = size === 'row' || size === 'sidebar'
+  const large = stroke === 'light'
+  const core = large ? CORE_LARGE : CORE_ROUND
   const id = useId().replace(/:/g, '')
   return (
-    <Glyph size={size} weight={weight} align={align} stroke={stroke} className={className} viewBox='0 0 100 100'>
+    <Glyph
+      key={reduced ? 'still' : 'moving'}
+      size={size}
+      weight={weight}
+      align={align}
+      stroke={stroke}
+      className={className}
+      viewBox='0 0 100 100'
+    >
       <defs>
         <radialGradient id={`${id}-hot`}>
           <stop offset='0' stopColor='currentColor' className='text-ring' />
@@ -122,8 +166,11 @@ export function EngineReactor({
               d={d}
               className='fill-ring/30 stroke-ring'
               initial={reduced ? undefined : { opacity: 0.08 }}
-              animate={reduced ? undefined : { opacity: 1 }}
-              transition={{ duration: 0.25, delay: POWER.housing * 0.6 + k * POWER.coil }}
+              {...(reduced
+                ? {}
+                : large
+                  ? { animate: { opacity: 1 }, transition: { duration: POWER.light, delay: coilAt(k) } }
+                  : coilRound(k))}
             />
           ))}
       <path {...MARK} d={hexagon(17)} />
@@ -136,9 +183,8 @@ export function EngineReactor({
       >
         <motion.g
           className='origin-center [transform-box:fill-box]'
-          initial={reduced ? undefined : false}
-          animate={reduced ? undefined : PULSE}
-          transition={{ duration: 4.5, ease: 'easeInOut', repeat: Number.POSITIVE_INFINITY }}
+          initial={reduced ? undefined : { scale: core.animate.scale[0], opacity: core.animate.opacity[0] }}
+          {...(reduced ? {} : core)}
         >
           <circle
             cx={CENTRE}

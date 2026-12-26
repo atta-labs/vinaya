@@ -1,17 +1,17 @@
 'use client'
 
-import { Button as AriakitButton } from '@ariakit/react'
 import type {
   StatisticsAnswerDetail,
   StatisticsCell,
   StatisticsColumn,
   StatisticsLinks,
   StatisticsRow,
-  StatisticsRun,
-  StatisticsRunState
+  StatisticsRun
 } from '@vinaya/statistics'
-import { ArrowLeft, ArrowUpRight, CircleCheck, CirclePause, CircleX, Hand, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { useState } from 'react'
+import { Button, Heading, StatePanel, StatusMark, Text } from '../components'
+import { countText } from '../lib/format'
 import { NextLink } from '../lib/next-link'
 import { cn } from '../lib/utils'
 import { STATISTICS_TONE_INK, StatisticsCountStrip } from './parts'
@@ -29,8 +29,23 @@ const COLUMN_WIDTH: Record<StatisticsColumn['kind'], string> = {
  * lines of their own. A table of one value column keeps the key and its value on one line, unlabelled. */
 const NARROW_ROW = '@max-[700px]:grid-cols-2! @max-[700px]:gap-y-2.5 @max-[700px]:py-4'
 const NARROW_SINGLE_ROW = '@max-[700px]:grid-cols-[minmax(0,1fr)_auto]! @max-[700px]:py-3.5'
-const NARROW_LABEL =
-  '@max-[700px]:before:mb-0.5 @max-[700px]:before:block @max-[700px]:before:text-[0.65625rem] @max-[700px]:before:tracking-[0.14em] @max-[700px]:before:text-muted-foreground @max-[700px]:before:content-[attr(data-k)] @max-[700px]:text-left!'
+
+/** A value's column, spoken before it on every row; drawn over it too where the row is a block of labelled values. */
+function ColumnLabel({ label, drawn }: { label: string; drawn: boolean }) {
+  return (
+    <>
+      <Text
+        as='span'
+        size='2xs'
+        tone='muted'
+        tracking='widest'
+        className={cn('sr-only', drawn && '@max-[700px]:not-sr-only @max-[700px]:mb-0.5 @max-[700px]:block')}
+      >
+        {label}
+      </Text>{' '}
+    </>
+  )
+}
 
 function templateOf(columns: readonly StatisticsColumn[]): string {
   return [KEY_WIDTH, ...columns.map((column) => COLUMN_WIDTH[column.kind])].join(' ')
@@ -67,9 +82,9 @@ function RoundsCell({ counts, most }: { counts: readonly [number, number, number
           )}
         </span>
       ) : null}
-      <span aria-hidden className='flex-none text-xs text-muted-foreground tabular-nums'>
+      <Text as='span' aria-hidden size='xs' tone='muted' className='flex-none tabular-nums'>
         {first} · {second} · {later}
-      </span>
+      </Text>
     </span>
   )
 }
@@ -85,24 +100,34 @@ function Cell({
   single: boolean
   most: number
 }) {
-  const align = column.kind === 'end' ? 'text-right' : single ? 'text-left @max-[700px]:text-right' : 'text-left'
+  const align =
+    column.kind === 'end'
+      ? cn('text-right', !single && '@max-[700px]:text-left')
+      : single
+        ? 'text-left @max-[700px]:text-right'
+        : 'text-left'
   const wide = column.kind === 'wide' && !single ? '@max-[700px]:col-span-full' : ''
-  const label = single ? '' : NARROW_LABEL
+  const label = <ColumnLabel label={column.label} drawn={!single} />
   if (cell.kind === 'rounds') {
     return (
-      <span data-k={column.label} className={cn(label, wide)}>
+      <span className={cn('relative', wide)}>
+        {label}
         <RoundsCell counts={cell.counts} most={most} />
       </span>
     )
   }
   return (
-    <span data-k={column.label} className={cn(label, align, wide, STATISTICS_TONE_INK[cell.tone])}>
+    <span className={cn('relative', align, wide, STATISTICS_TONE_INK[cell.tone])}>
+      {label}
       {cell.text}
     </span>
   )
 }
 
-/** The per-key table: one row per key, the picked row's runs shown under it. A row is pressed to pick it. */
+/**
+ * The per-key list, laid out as a table: one row per key, the picked row's runs shown under it. Each row is a button
+ * that picks it and names every value with its column, so it is a group of buttons to assistive technology, not a table.
+ */
 function KeyTable({
   detail,
   picked,
@@ -122,50 +147,54 @@ function KeyTable({
     )
   )
   return (
-    <div role='table' aria-label={detail.tableLabel} className='overflow-x-auto px-4 pt-2 @min-[640px]:px-6'>
+    <div role='group' aria-label={detail.tableLabel} className='overflow-x-auto px-4 pt-2 @min-[640px]:px-6'>
       <div className='min-w-0 @min-[701px]:min-w-[56rem]'>
         <div
-          role='row'
-          className='grid gap-4 border-b border-border px-3 py-3.5 font-mono text-[0.6875rem] tracking-[0.16em] text-muted-foreground @max-[700px]:hidden'
+          aria-hidden
+          className='grid gap-4 border-b border-border px-3 py-3.5 @max-[700px]:hidden'
           style={{ gridTemplateColumns: template }}
         >
-          <div role='columnheader'>{detail.keyLabel}</div>
-          {detail.columns.map((column) => (
-            <div key={column.label} role='columnheader' className={column.kind === 'end' ? 'text-right' : undefined}>
+          {[{ label: detail.keyLabel, kind: 'value' as const }, ...detail.columns].map((column) => (
+            <Text
+              key={column.label}
+              as='span'
+              size='2xs'
+              family='mono'
+              tone='muted'
+              tracking='widest'
+              className={column.kind === 'end' ? 'text-right' : undefined}
+            >
               {column.label}
-            </div>
+            </Text>
           ))}
         </div>
         {detail.rows.map((row) => (
-          <AriakitButton
+          <Button
             key={row.key}
-            role='row'
+            variant='ghost'
+            size='block'
             aria-pressed={picked === row.key}
             onClick={() => onPick(row.key)}
             className={cn(
-              'grid w-full cursor-pointer items-center gap-4 border-b border-border px-3 py-3.5 text-left font-mono text-sm text-foreground outline-none transition-colors hover:bg-accent/40 focus-visible:ring-[3px] focus-visible:ring-ring/50',
-              picked === row.key && 'bg-primary/8',
+              // the list cuts at its edges, so the focus line stands inside the row
+              'grid w-full items-center gap-4 rounded-none border-b border-border px-3 py-3.5 font-mono text-foreground -outline-offset-2',
+              picked === row.key && 'bg-primary/5',
               single ? NARROW_SINGLE_ROW : NARROW_ROW
             )}
             style={{ gridTemplateColumns: template }}
           >
-            <span className={cn('font-semibold', !single && '@max-[700px]:col-span-full')}>{row.key}</span>
+            <Text as='span' size='sm' weight='semibold' className={single ? undefined : '@max-[700px]:col-span-full'}>
+              {row.key}
+            </Text>
             {row.cells.map((cell, index) => {
               const column = detail.columns[index]
               return column ? <Cell key={column.label} cell={cell} column={column} single={single} most={most} /> : null
             })}
-          </AriakitButton>
+          </Button>
         ))}
       </div>
     </div>
   )
-}
-
-const RUN_MARK: Record<StatisticsRunState, { icon: LucideIcon; label: string; ink: string }> = {
-  green: { icon: CircleCheck, label: 'Green', ink: STATISTICS_TONE_INK.success },
-  escalated: { icon: Hand, label: 'Escalated to a person', ink: STATISTICS_TONE_INK.warning },
-  paused: { icon: CirclePause, label: 'Paused', ink: STATISTICS_TONE_INK.muted },
-  stopped: { icon: CircleX, label: 'Stopped', ink: STATISTICS_TONE_INK.destructive }
 }
 
 /**
@@ -173,39 +202,43 @@ const RUN_MARK: Record<StatisticsRunState, { icon: LucideIcon; label: string; in
  * columns need about 1000px; in a narrower frame (a showcase panel, a side pane) the run's words take the first line
  * and its process, rounds and time the second, so no column is ever squeezed to nothing and wrapped word by word.
  */
-export function StatisticsRunRow({ run, href }: { run: StatisticsRun; href: string | null }) {
-  const mark = RUN_MARK[run.state]
-  const Icon = mark.icon
+function StatisticsRunRow({ run, href }: { run: StatisticsRun; href: string | null }) {
   return (
     <div
       data-slot='statistics-run'
       data-state={run.state}
       className='grid grid-cols-[1.75rem_minmax(0,1fr)_10.5rem_7rem_7rem_9.5rem] items-center gap-3.5 border-b border-border px-5 py-3 last:border-b-0 @max-[1000px]:grid-cols-[1.75rem_auto_auto_auto_minmax(0,1fr)] @max-[1000px]:gap-x-5 @max-[1000px]:gap-y-1.5 @max-[1000px]:[&>:nth-child(1)]:col-start-1 @max-[1000px]:[&>:nth-child(1)]:row-start-1 @max-[1000px]:[&>:nth-child(1)]:row-span-2 @max-[1000px]:[&>:nth-child(1)]:self-start @max-[1000px]:[&>:nth-child(2)]:col-start-2 @max-[1000px]:[&>:nth-child(2)]:col-span-4 @max-[1000px]:[&>:nth-child(2)]:row-start-1 @max-[1000px]:[&>:nth-child(n+3)]:row-start-2 @max-[1000px]:[&>:nth-child(3)]:col-start-2 @max-[1000px]:[&>:nth-child(4)]:col-start-3 @max-[1000px]:[&>:nth-child(5)]:col-start-4 @max-[1000px]:[&>:nth-child(6)]:col-start-5'
     >
-      <span role='img' aria-label={mark.label} title={mark.label} className={cn('inline-flex', mark.ink)}>
-        <Icon aria-hidden className='size-4.5' />
-      </span>
+      <StatusMark kind='run' state={run.state} iconOnly />
       <span className='flex min-w-0 flex-col gap-0.5'>
-        <span className='truncate text-[0.9375rem] font-medium text-foreground'>{run.title}</span>
-        <span className='font-mono text-xs text-muted-foreground'>
+        <Text as='span' size='md' weight='medium' tone='foreground' className='truncate'>
+          {run.title}
+        </Text>
+        <Text as='span' size='xs' family='mono' tone='muted'>
           <span className='text-foreground'>{run.repository}</span> · {run.reference}
           {run.sweptBecause === undefined ? null : (
             <span data-slot='statistics-run-swept'> · ended by the sweep: {run.sweptBecause}</span>
           )}
-        </span>
+        </Text>
       </span>
-      <span className='font-mono text-xs text-muted-foreground'>{run.process}</span>
-      <span className='font-mono text-[0.8125rem]'>{run.rounds}</span>
-      <span className='font-mono text-[0.8125rem] text-muted-foreground'>{run.time}</span>
+      <Text as='span' size='xs' family='mono' tone='muted'>
+        {run.process}
+      </Text>
+      <Text as='span' size='sm' family='mono'>
+        {run.rounds}
+      </Text>
+      <Text as='span' size='sm' family='mono' tone='muted'>
+        {run.time}
+      </Text>
       {href ? (
-        <NextLink
-          href={href}
-          variant='unstyled'
-          className='inline-flex items-center justify-end gap-1.5 font-mono text-xs text-foreground hover:text-primary'
-        >
-          Mission Control
-          <ArrowUpRight aria-hidden className='size-3.5' />
-        </NextLink>
+        <Button asChild variant='inline' className='min-h-6 justify-end gap-1.5 text-foreground'>
+          <NextLink href={href} variant='unstyled'>
+            <Text as='span' size='xs' family='mono'>
+              Mission Control
+            </Text>
+            <ArrowUpRight aria-hidden className='size-3.5' />
+          </NextLink>
+        </Button>
       ) : (
         <span />
       )}
@@ -221,11 +254,13 @@ function RunsBehind({ row, links }: { row: StatisticsRow; links: StatisticsLinks
       data-slot='statistics-runs'
       className='m-4 flex flex-col rounded-lg border border-border bg-background @min-[701px]:m-6'
     >
-      <div className='flex flex-wrap items-center gap-3 border-b border-border px-5 py-3.5 font-mono text-[0.8125rem]'>
-        <span className='font-bold tracking-[0.12em] uppercase'>Runs behind · {row.key}</span>
-        <span className='text-muted-foreground'>
-          {row.runCount} runs · showing {row.runs.length}
-        </span>
+      <div className='flex flex-wrap items-center gap-3 border-b border-border px-5 py-3.5'>
+        <Text as='span' variant='eyebrow' size='sm'>
+          Runs behind · {row.key}
+        </Text>
+        <Text as='span' size='sm' family='mono' tone='muted'>
+          {countText(row.runCount)} runs · showing {countText(row.runs.length)}
+        </Text>
       </div>
       {row.runs.length > 0 ? (
         <div className='flex flex-col'>
@@ -234,71 +269,97 @@ function RunsBehind({ row, links }: { row: StatisticsRow; links: StatisticsLinks
           ))}
         </div>
       ) : (
-        <p className='m-0 px-5 py-4 text-[0.8125rem] text-muted-foreground'>No run is listed behind this figure.</p>
+        <StatePanel size='line' state='empty' title='No run is listed behind this figure.' className='px-5 py-4' />
       )}
     </section>
   )
 }
 
 /** The way back to every answer, a link or a button, drawn the same. */
-const BACK =
-  'inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-sm font-mono text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50'
+const BACK = 'min-h-6 w-fit gap-1.5 text-muted-foreground'
+const BACK_LABEL = (
+  <>
+    <ArrowLeft aria-hidden className='size-3.5' />
+    <Text as='span' size='xs' family='mono'>
+      All answers
+    </Text>
+  </>
+)
 
 /**
  * One answer opened: the way back, its number and question, what it counts, its coverage strip, the per-key table
- * and the runs behind the picked key. `defaultPicked` names the key picked first; without it, the first row. `onBack`
+ * and the runs behind the picked key, the first row to begin with. `onBack`
  * goes back in place instead of following the board's link; `back={false}` draws no way back, for a place that keeps
  * every answer in view beside it.
  */
 export function StatisticsAnswerPage({
   detail,
   links,
-  defaultPicked,
   onBack,
   back = true,
+  onRetry,
+  retrying,
   picture = false
 }: {
   detail: StatisticsAnswerDetail
   links: StatisticsLinks
-  defaultPicked?: string
   onBack?: () => void
   back?: boolean
+  /** Reads the Log again; offered where a source of the answer was not read. */
+  onRetry?: () => void
+  /** It is being read again: the answer stays, with the button busy. */
+  retrying?: boolean
   /** Draw the question as plain text, so a picture inside a page adds no heading to its outline. */
   picture?: boolean
 }) {
-  const [picked, setPicked] = useState<string | null>(defaultPicked ?? detail.rows[0]?.key ?? null)
+  const [picked, setPicked] = useState<string | null>(detail.rows[0]?.key ?? null)
   const row = detail.rows.find((r) => r.key === picked) ?? null
-  const Title = picture ? 'p' : 'h1'
   return (
     <div data-slot='statistics-answer-page' data-answer={detail.answer.id} className='@container flex flex-1 flex-col'>
       <section className='flex flex-col gap-2.5 border-b border-border px-4 pt-5.5 pb-5 @min-[640px]:px-6'>
         {!back ? null : onBack ? (
-          <AriakitButton onClick={onBack} className={BACK}>
-            <ArrowLeft aria-hidden className='size-3.5' />
-            All answers
-          </AriakitButton>
+          <Button variant='inline' onClick={onBack} className={BACK}>
+            {BACK_LABEL}
+          </Button>
         ) : (
-          <NextLink href={links.boardHref} variant='unstyled' className={BACK}>
-            <ArrowLeft aria-hidden className='size-3.5' />
-            All answers
-          </NextLink>
+          <Button asChild variant='inline' className={BACK}>
+            <NextLink href={links.boardHref} variant='unstyled'>
+              {BACK_LABEL}
+            </NextLink>
+          </Button>
         )}
         <div className='flex flex-wrap items-baseline gap-3.5'>
-          <span className='font-mono text-xs tracking-[0.16em] text-muted-foreground'>{detail.answer.number}</span>
-          <Title className='m-0 text-[1.75rem] font-semibold text-foreground'>{detail.answer.question}</Title>
+          <Text as='span' size='xs' family='mono' tone='muted' tracking='widest'>
+            {detail.answer.number}
+          </Text>
+          <Heading
+            level={1}
+            plain={picture}
+            variant='title'
+            weight='semibold'
+            tracking='normal'
+            tone='foreground'
+            className='m-0'
+          >
+            {detail.answer.question}
+          </Heading>
         </div>
-        <p className='m-0 max-w-3xl text-sm leading-normal text-muted-foreground'>{detail.summary}</p>
+        <Text size='sm' tone='muted' leading='normal' className='m-0 max-w-3xl'>
+          {detail.summary}
+        </Text>
       </section>
       {detail.gap ? (
         <div className='border-b border-border px-4 py-4 @min-[640px]:px-6'>
-          <StatisticsGapNotice gap={detail.gap} />
+          <StatisticsGapNotice gap={detail.gap} onRetry={onRetry} retrying={retrying} />
         </div>
       ) : null}
       <StatisticsCountStrip counts={detail.coverage} label='Coverage' />
       <KeyTable detail={detail} picked={picked} onPick={setPicked} />
       {row ? <RunsBehind row={row} links={links} /> : null}
-      <footer className='mt-auto px-4 pt-1 pb-5.5 text-[0.8125rem] text-muted-foreground @min-[640px]:px-6'>
-        {detail.footnote}
+      <footer className='mt-auto px-4 pt-1 pb-5.5 @min-[640px]:px-6'>
+        <Text size='sm' tone='muted' className='m-0'>
+          {detail.footnote}
+        </Text>
       </footer>
     </div>
   )

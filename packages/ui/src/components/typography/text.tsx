@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { cn } from '../../lib/utils'
-import type { TextProps, TextSize, TextVariant } from '../../types'
+import type { TextProps, TextSize, TextSizeAt, TextVariant } from '../../types'
 import { familyClasses, leadingClasses, toneClasses, trackingClasses, weightClasses } from './type-classes'
 
 const sizeClasses: Record<TextSize, string> = {
@@ -14,21 +14,39 @@ const sizeClasses: Record<TextSize, string> = {
   '2xl': 'text-2xl'
 }
 
-const variantClasses: Record<TextVariant, string> = {
-  eyebrow: 'font-mono font-bold uppercase tracking-widest',
-  lead: 'text-lg leading-normal sm:text-xl',
-  intro: 'text-xl leading-snug sm:text-2xl',
-  title: 'text-xl leading-tight tracking-tight',
-  figure: 'text-4xl leading-none tracking-tighter sm:text-6xl',
-  stat: 'text-6xl leading-none tracking-tighter sm:text-8xl',
-  numeral: 'text-8xl font-extralight leading-none tracking-tighter sm:text-9xl'
+// written out whole for each width, so Tailwind finds them
+const smSizeClasses: Record<TextSize, string> = {
+  '2xs': 'sm:text-[0.6875rem]',
+  xs: 'sm:text-xs',
+  sm: 'sm:text-sm',
+  md: 'sm:text-base',
+  lg: 'sm:text-lg',
+  xl: 'sm:text-xl',
+  '2xl': 'sm:text-2xl'
+}
+const lgSizeClasses: Record<TextSize, string> = {
+  '2xs': 'lg:text-[0.6875rem]',
+  xs: 'lg:text-xs',
+  sm: 'lg:text-sm',
+  md: 'lg:text-base',
+  lg: 'lg:text-lg',
+  xl: 'lg:text-xl',
+  '2xl': 'lg:text-2xl'
 }
 
-/** The size a role starts from: an eyebrow is small, a role that carries its own size takes none. */
-function sizeFor(variant: TextVariant | undefined, size: TextSize | undefined): TextSize | undefined {
-  if (size) return size
-  if (!variant) return 'md'
-  return variant === 'eyebrow' ? 'xs' : undefined
+function sizeOf(size: TextSize | TextSizeAt): string {
+  if (typeof size === 'string') return sizeClasses[size]
+  return cn(sizeClasses[size.base], size.sm && smSizeClasses[size.sm], size.lg && lgSizeClasses[size.lg])
+}
+
+/** A role's own type: `size` replaces every step of the role's size, and the other props come after its `style`. */
+const roles: Record<TextVariant, { size: string; style: string }> = {
+  eyebrow: { size: sizeClasses.xs, style: 'font-mono font-bold uppercase tracking-widest' },
+  lead: { size: 'text-lg sm:text-xl', style: 'leading-normal' },
+  intro: { size: 'text-xl sm:text-2xl', style: 'leading-snug' },
+  title: { size: sizeClasses.xl, style: 'leading-tight tracking-tight' },
+  figure: { size: 'text-4xl sm:text-6xl', style: 'leading-none tracking-tighter' },
+  stat: { size: 'text-6xl sm:text-8xl', style: 'leading-none tracking-tighter' }
 }
 
 const Text = React.forwardRef<HTMLElement, TextProps>(
@@ -50,13 +68,14 @@ const Text = React.forwardRef<HTMLElement, TextProps>(
     },
     ref
   ) => {
-    const resolvedSize = sizeFor(variant, size)
+    const role = variant && roles[variant]
     return (
       <Tag
         ref={ref as any}
         className={cn(
-          variant && variantClasses[variant],
-          resolvedSize && sizeClasses[resolvedSize],
+          // a written prop beats the role: the size takes the place of the role's, the rest come after its style
+          size ? sizeOf(size) : (role?.size ?? sizeClasses.md),
+          role?.style,
           weight && weightClasses[weight],
           family && familyClasses[family],
           tone && toneClasses[tone],

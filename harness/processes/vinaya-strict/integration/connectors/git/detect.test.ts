@@ -11,7 +11,8 @@ import {
   classifyBranchProtectionError,
   customHooksPath,
   detectGitRepo,
-  ghAuthStatus
+  ghAuthStatus,
+  ghLabelGateway
 } from '@harness/kernel/connectors/git/detect.js'
 import type { LabelGateway } from '@harness/kernel/gates/ops.js'
 
@@ -298,5 +299,30 @@ describe('customHooksPath — .vinaya/hooks is not a custom path (#397 round 2)'
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+// The wanted label comes after the first 30, the most a label list holds
+// unasked; the stand-in answers a list and a read by name as `gh` does.
+describe('ghLabelGateway — whether a label exists', () => {
+  const firstPage = JSON.stringify(Array.from({ length: 30 }, (_, i) => ({ name: `label-${i}` })))
+  const script = `if [ "$1 $2" = "label list" ]; then echo '${firstPage}'; exit 0; fi
+case "$2" in
+  'repos/{owner}/{repo}/labels/vinaya%2Ftranche%3Aold') echo '{"name":"vinaya/tranche:old"}' ;;
+  *) echo "gh: Not Found (HTTP 404)" 1>&2; exit 1 ;;
+esac`
+
+  it('finds a label past the 30th and says a missing one is absent', async () => {
+    await withFakeBin('gh', script, async () => {
+      const labels = ghLabelGateway(tmpdir())
+      expect(await labels.exists('vinaya/tranche:old')).toBe(true)
+      expect(await labels.exists('vinaya/tranche:new')).toBe(false)
+    })
+  })
+
+  it('says absent after a failed read, so the create that follows fails loudly', async () => {
+    await withFakeBin('gh', 'echo "gh: Server Error (HTTP 500)" 1>&2\nexit 1', async () => {
+      expect(await ghLabelGateway(tmpdir()).exists('vinaya/tranche:old')).toBe(false)
+    })
   })
 })

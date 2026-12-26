@@ -100,6 +100,7 @@ import {
   schemaDigestFromStats,
   schemaDigestMismatch
 } from '@harness/kernel/log/client/log-schema-digest.js'
+import { resolveLogsReadHeadersFor } from '@harness/kernel/config/schema/config-schema.js'
 import { statsUrlFrom } from '@harness/kernel/log/client/log-sync-server-source.js'
 import { resolveOtlpAddress } from '@harness/kernel/log/otlp-address.js'
 import { isUnattendedProcess, repoRootSync, runtimeDirForRepoAsync } from '@harness/kernel/run-paths.js'
@@ -374,9 +375,10 @@ export async function probeLogDestinationServer(
 
 /**
  * The destination's `schema_digest`, read from its stats route — only when
- * this host holds the read credential (`logs.readHeaders`, every `${VAR}` it
- * references set). The stats route takes the read token alone, and a host that
- * holds only the ingest credential is the common case: it is never sent a
+ * this host holds the read credential (`logs.readHeaders`, set beside this
+ * same `logs.url`, every `${VAR}` it references set). The stats route takes
+ * the read token alone, and a host that holds only the ingest credential is
+ * the common case: it is never sent a
  * request it cannot authenticate, and the finding says the digest went
  * unchecked instead. A refusal or a network failure is `unread`, never a
  * mismatch — the answer that would decide it never arrived.
@@ -384,7 +386,7 @@ export async function probeLogDestinationServer(
  * Exported so a per-call-site proof can invoke this exact wiring.
  */
 export async function readLogServerDigestReal(url: string): Promise<LogServerDigestRead> {
-  const raw = (loadConfig()?.logs || undefined)?.readHeaders
+  const raw = resolveLogsReadHeadersFor(url, loadConfig())
   if (raw === undefined) return { kind: 'no-read-credential' }
   const variables = credentialVarNames([{ url, headers: raw }])
   if (logsCredentialMissing(raw, process.env)) {
@@ -1812,7 +1814,7 @@ async function diagnoseLogDestination(deps: DoctorDeps): Promise<Finding[]> {
       ok(
         'logs',
         `${accepted} Its event-schema digest was not checked: this host holds no read credential ` +
-          '(`logs.readHeaders`) for the stats route.'
+          '(`logs.readHeaders`, set beside that same `logs.url`) for the stats route.'
       )
     ])
   }

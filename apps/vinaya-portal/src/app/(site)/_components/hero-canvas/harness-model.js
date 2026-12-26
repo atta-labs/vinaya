@@ -15,6 +15,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { clamp01, easeOutCubic } from '@vinaya/ui'
+import { FABRIC } from '../hero-spec/sky'
 
 /* ── tokens ──────────────────────────────────────────────────────────────── */
 function oklchToHex(str) {
@@ -89,7 +90,7 @@ const HERO_SURFACES = [
   ['--hero-secondary', '--secondary', 0.233],
   ['--hero-muted', '--muted', 0.233]
 ]
-export function setHeroSurfaces() {
+function setHeroSurfaces() {
   if (typeof document === 'undefined') return
   for (const [name, base, floor] of HERO_SURFACES) {
     try {
@@ -116,7 +117,6 @@ const HERO_COLORS = {
     fabricInk: 'var(--foreground)'
   }
 }
-const FABRIC_ALPHA = { light: 0.12, dark: 0.12 }
 const colorScheme = () => (document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
 /* One of the hero's derived colours (`coreShade`, `coreDeep`, `fabricInk`) as a hex. */
 export function heroColor(root, role) {
@@ -127,7 +127,7 @@ export function heroColor(root, role) {
 }
 /* The fabric's hairline strength in the current scheme. */
 export function heroFabricAlpha() {
-  return FABRIC_ALPHA[colorScheme()]
+  return FABRIC.ink[colorScheme() === 'dark' ? 0 : 1]
 }
 /* A root design token as a hex colour, or null while it can't be read — an admin preview
    frame (/?preview=true) paints the theme onto <html> at runtime, after first mount.

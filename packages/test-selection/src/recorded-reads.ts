@@ -318,11 +318,16 @@ export function nameStems(name: string): string[] {
   return parts.map((_, at) => `${lead}${parts.slice(0, at + 1).join('.')}`)
 }
 
-/** Whether `folder` is among `scanned`, or beneath a folder `scanned` holds as recursively listed. */
-function scannedCovers(scanned: ReadonlySet<string>, folder: string): boolean {
-  if (scanned.has(folder) || scanned.has('./')) return true
+/** Whether `scanned` holds `folder`, or a folder above it, as recursively listed. */
+function recursivelyCovers(scanned: ReadonlySet<string>, folder: string): boolean {
+  if (scanned.has('./')) return true
   for (let at = folder; at !== '.'; at = posix.dirname(at)) if (scanned.has(`${at}/`)) return true
   return false
+}
+
+/** Whether `folder` is among `scanned`, or beneath a folder `scanned` holds as recursively listed. */
+function scannedCovers(scanned: ReadonlySet<string>, folder: string): boolean {
+  return scanned.has(folder) || recursivelyCovers(scanned, folder)
 }
 
 // ── Installed dependencies ─────────────────────────────────────────────────
@@ -357,7 +362,9 @@ export function installedPackageName(path: string, depFolder = 'node_modules'): 
 /**
  * Why `change` reaches the recorded test, or `null`: the path is among its
  * reads (`exact` says the read names the very file, not a folder holding it),
- * or it was added or deleted in a folder the test listed.
+ * it was added or deleted inside a new folder (`newFolder` names one) that the
+ * test read, or read beneath, a failed lookup included, or it was added or
+ * deleted in a folder the test listed.
  *
  * With `scanned`, an added or deleted path reaches the test through the
  * nearest folder above it that the test listed — the path's own folder, or,
@@ -372,10 +379,12 @@ export function installedPackageName(path: string, depFolder = 'node_modules'): 
  * any listed folder holding the path is enough.
  *
  * When the walk passes above the path's own folder and the change carries
- * `newFolder`, the walk goes on as above only when some folder on the path is
- * absent on the other side (`newFolder` is not `null`), the listed folder
- * itself or one above it included: a path added or deleted inside folders that
- * exist on both sides leaves the listed folder's listing as it was.
+ * `newFolder`, the walk goes on as above only when the listing changed: the
+ * name directly below the listed folder is absent on the other side, or the
+ * listed folder itself or one above it is. A name that exists on both sides
+ * leaves the listing as it was, whatever is new deeper down. A folder the
+ * test's code listed recursively, the listed one or one above it, keeps the
+ * walk whenever some folder on the path is new (`newFolder` is not `null`).
  */
 export function recordReach(
   index: RecordIndex,
@@ -392,6 +401,14 @@ export function recordReach(
   if (folder) return { detail: `the recorded run read under ${folder}`, exact: false, via: folder }
   if (change.status === 'modified') return null
   const what = change.status === 'added' ? 'an added' : 'a deleted'
+  const fresh = change.newFolder
+  // A read of the new folder, or of anything beneath it, saw whether it was there, whatever the test listed.
+  if (typeof fresh === 'string' && index.names.get(posix.dirname(fresh))?.has(posix.basename(fresh)))
+    return {
+      detail: `${what} path sits in the new folder ${fresh}, which the recorded run read at or beneath`,
+      exact: false,
+      via: fresh
+    }
   if (index.scanned === null) {
     const dir = posix.dirname(change.path)
     return index.listed.has(dir)
@@ -408,9 +425,14 @@ export function recordReach(
     name = posix.basename(dir)
     dir = posix.dirname(dir)
   }
-  // Past the path's own folder, a path whose every folder exists on both sides leaves the listed folder's listing as it
-  // was. A folder absent on the other side — below the listed one, the listed one itself, or one above it — keeps the walk.
-  if (walked && change.newFolder === null) return null
+  // Past the path's own folder, the listed folder's listing changed only when the name directly below it, the folder
+  // itself or one above it is absent on the other side. A recursive listing saw further down than that name.
+  if (walked && fresh !== undefined) {
+    if (fresh === null) return null
+    const child = dir === '.' ? name : `${dir}/${name}`
+    const listingChanged = child === fresh || child.startsWith(`${fresh}/`)
+    if (!listingChanged && !recursivelyCovers(index.scanned, dir)) return null
+  }
   const at = !walked ? `${what} path sits in ${dir}` : `${what} path adds or removes ${name} in ${dir}`
   if (scannedCovers(index.scanned, dir))
     return { detail: `${at}, which the recorded run's own code listed`, exact: false, via: dir }

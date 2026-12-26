@@ -22,6 +22,7 @@ import {
   applyRound,
   approvePlanReview,
   draftJudgedHash,
+  draftJudgedHashOutsideConflicts,
   emptyReviewState,
   laterRoundScope,
   planReviewStatus,
@@ -29,6 +30,7 @@ import {
   recordDraftCheck,
   taskHash,
   taskJudgedHash,
+  taskJudgedHashOutsideConflicts,
   writeReviewState
 } from '@harness/workflow/tools/plan-review/coordinator'
 import {
@@ -52,7 +54,8 @@ import {
   publishedIssueDrift,
   publishedRecords,
   readStoredPlanReviewStatusWithDrift,
-  renderBrief
+  renderBrief,
+  updateVibeIssue
 } from './planner-operations'
 
 const reviewedOf = (text: IssueText) => ({ parts: issueReviewedPartsHash(text), scope: issueScopeHashes(text) })
@@ -758,6 +761,222 @@ describe('editDocumentation with a stubbed forge', () => {
   })
 })
 
+describe('vibe update with a stubbed forge', () => {
+  const A = 'apps/cli/src/lib/a.ts'
+  const B = 'apps/cli/src/commands/b.ts'
+  /** A published vibe body, as the vibe ship composes it. */
+  const vibeBody = (
+    o: {
+      project?: string
+      outcomes?: string[]
+      in?: string
+      out?: string
+      account?: string
+      files?: string[]
+      tail?: string
+    } = {}
+  ) =>
+    [
+      `**Project:** ${o.project ?? 'cli'}`,
+      '',
+      '## Objectives',
+      '',
+      ...(o.outcomes ?? ['A lib reads the config.', 'The command prints it.']).map((t, i) => `O${i + 1}. ${t}`),
+      '',
+      '## Surface',
+      '',
+      `in: ${o.in ?? 'apps/cli/src/lib'}`,
+      `out: ${o.out ?? 'node_modules'}`,
+      '',
+      `**Boundary** — ${o.account ?? 'The config is read once.'} Pinned files: ${(o.files ?? [A]).map((f) => `\`${f}\``).join(', ')}.`,
+      ...(o.tail === undefined ? [] : ['', o.tail]),
+      ''
+    ].join('\n')
+  const published = vibeBody()
+  const grown = vibeBody({
+    in: 'apps/cli/src/lib, apps/cli/src/commands',
+    files: [A, B],
+    outcomes: ['A lib reads the config.', 'The command prints it.', 'The command names a missing key.']
+  })
+  const frozenComment = { body: '<!-- vinaya:brief:v1 -->\nBrief hash: abc\nold brief', url: 'u', author: 'someone' }
+
+  function vibeDeps(over: Partial<ObjectivesDeps> & { labels?: string[]; comments?: unknown[]; body?: string } = {}) {
+    const bodies: string[] = []
+    const supersedes: unknown[] = []
+    const posted: { marker: string; body: string }[] = []
+    const labels = over.labels ?? ['vinaya/vibe']
+    const forge = stubForge({
+      fetchLabels: () => ({ labels }),
+      ghWrite: (_cmd, args) => {
+        bodies.push(readFileSync(args[args.indexOf('--body-file') + 1] as string, 'utf8'))
+        return { ok: true as const, url: 'https://example.test/issues/9' }
+      }
+    })
+    const deps: ObjectivesDeps = {
+      forge,
+      requirePrincipal: () => {},
+      resolvePrincipals: () => ['someone'],
+      fetchIssue: () => ({
+        number: 9,
+        body: over.body ?? published,
+        title: 'Feat(cli): The command prints the config',
+        labels,
+        comments: (over.comments ?? [frozenComment]) as never
+      }),
+      supersede: (async (input: unknown) => {
+        supersedes.push(input)
+        return { commentUrl: 'https://example.test/brief-v2' }
+      }) as never,
+      postComment: (_kind, _ref, marker, body) => {
+        posted.push({ marker, body })
+        return 'https://example.test/record'
+      },
+      ...over
+    }
+    return { deps, bodies, supersedes, posted }
+  }
+  const input = (body: string, reason = 'the branch grew') => ({ issue: 9, body, reason })
+  const marker = '<!-- vinaya:vibe-update:v'
+
+  it('vibe update: an added folder, file and sentence give one Issue write, one superseding brief and one record', async () => {
+    const { deps, bodies, supersedes, posted } = vibeDeps()
+    const out = await updateVibeIssue(input(grown), {}, deps)
+    expect(out).toEqual({
+      ok: true,
+      written: true,
+      briefUrl: 'https://example.test/brief-v2',
+      recordUrl: 'https://example.test/record',
+      changes: {
+        addedFolders: ['apps/cli/src/commands'],
+        removedFolders: [],
+        addedFiles: [B],
+        removedFiles: [],
+        addedOutcomes: [{ id: 'O3', text: 'The command names a missing key.' }],
+        project: null
+      },
+      protectedPaths: []
+    })
+    expect(bodies).toEqual([grown])
+    expect(supersedes).toEqual([{ issue: 9, supersede: { reason: 'the branch grew' } }])
+    expect(posted).toEqual([
+      {
+        marker: `${marker}1 -->`,
+        body: [
+          'Added folders: `apps/cli/src/commands`',
+          'Removed folders: none',
+          `Added files: \`${B}\``,
+          'Removed files: none',
+          'Added outcomes:',
+          'O3. The command names a missing key.',
+          '',
+          'Reason: the branch grew'
+        ].join('\n')
+      }
+    ])
+  })
+
+  it('vibe update: numbers its record after earlier ones and records a changed Project line', async () => {
+    const earlier = { body: `${marker}1 -->\nAdded folders: none`, url: 'r1', author: 'someone' }
+    const { deps, posted } = vibeDeps({ comments: [frozenComment, earlier] })
+    const out = await updateVibeIssue(input(vibeBody({ project: 'cli, vinaya' })), {}, deps)
+    expect(out.ok && out.written).toBe(true)
+    expect(posted[0]?.marker).toBe(`${marker}2 -->`)
+    expect(posted[0]?.body).toContain('Project: **Project:** cli → **Project:** cli, vinaya')
+  })
+
+  it('vibe update: a removed folder and file are allowed and recorded', async () => {
+    const two = vibeBody({ in: 'apps/cli/src/lib, apps/cli/src/commands', files: [A, B] })
+    const { deps, posted } = vibeDeps({ body: two })
+    const out = await updateVibeIssue(input(vibeBody({ files: [A] })), {}, deps)
+    expect(out.ok && out.written && out.changes.removedFolders).toEqual(['apps/cli/src/commands'])
+    expect(posted[0]?.body).toContain(`Removed files: \`${B}\``)
+  })
+
+  it('vibe update: a body equal to the published one writes nothing and says so', async () => {
+    const { deps, bodies, supersedes, posted } = vibeDeps()
+    const out = await updateVibeIssue(input(published.replace('in: ', 'in:  ')), {}, deps)
+    expect(out.ok && !out.written && out.message).toContain('nothing was written')
+    expect([bodies, supersedes, posted]).toEqual([[], [], []])
+  })
+
+  const refused: Array<[string, string, string]> = [
+    [
+      'a reworded sentence',
+      vibeBody({ outcomes: ['A lib reads the whole config.', 'The command prints it.'] }),
+      'vibe-update-outcome-changed'
+    ],
+    ['a dropped sentence', vibeBody({ outcomes: ['A lib reads the config.'] }), 'vibe-update-outcome-changed'],
+    [
+      'a moved sentence',
+      vibeBody({ outcomes: ['The command prints it.', 'A lib reads the config.'] }),
+      'vibe-update-outcome-changed'
+    ],
+    ['a changed account', vibeBody({ account: 'The config is read twice.' }), 'vibe-update-account-changed'],
+    ['a changed out: line', vibeBody({ out: 'node_modules, dist' }), 'vibe-update-other-section'],
+    ['another section added', vibeBody({ tail: '## Test plan\n\nunit-tests-only' }), 'vibe-update-other-section']
+  ]
+  for (const [what, body, check] of refused) {
+    it(`vibe update: refuses ${what} and writes nothing`, async () => {
+      const { deps, bodies, supersedes, posted } = vibeDeps()
+      const out = await updateVibeIssue(input(body), {}, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.check).toBe(check)
+      expect([bodies, supersedes, posted]).toEqual([[], [], []])
+    })
+  }
+
+  it('vibe update: refuses a planned task, an Issue without a brief and a stranger, writing nothing', async () => {
+    const cases: Array<[Parameters<typeof vibeDeps>[0], string]> = [
+      [{ labels: ['vinaya/vibe', 'vinaya/tranche:demo'] }, 'vibe-update-not-vibe'],
+      [{ labels: ['vinaya/tranche:demo'] }, 'vibe-update-not-vibe'],
+      [{ comments: [] }, 'vibe-update-not-frozen'],
+      [{ requirePrincipal: () => refuse([finding('principal-only')]) }, 'principal-only']
+    ]
+    for (const [over, check] of cases) {
+      const { deps, bodies, supersedes, posted } = vibeDeps(over)
+      const out = await updateVibeIssue(input(grown), {}, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.check).toBe(check)
+      expect([bodies, supersedes, posted]).toEqual([[], [], []])
+    }
+  })
+
+  it('vibe update: refuses an empty or two-line reason before any read', async () => {
+    for (const reason of [' ', 'one\ntwo']) {
+      const { deps, bodies } = vibeDeps({
+        fetchIssue: () => {
+          throw new Error('unreachable')
+        }
+      })
+      const out = await updateVibeIssue(input(grown, reason), {}, deps)
+      expect(out.ok).toBe(false)
+      if (!out.ok) expect(out.findings[0]?.check).toBe('forge-args')
+      expect(bodies).toEqual([])
+    }
+  })
+
+  it('vibe update: a failed brief puts the published text back and posts no record', async () => {
+    const { deps, bodies, posted } = vibeDeps({
+      supersede: (async () => {
+        throw new Error('supersede refused')
+      }) as never
+    })
+    await expect(updateVibeIssue(input(grown), {}, deps)).rejects.toThrow('supersede refused')
+    expect(bodies).toEqual([grown, published])
+    expect(posted).toEqual([])
+  })
+
+  it('vibe update: names each protected administrative path the new Surface newly covers', async () => {
+    const { deps } = vibeDeps()
+    const out = await updateVibeIssue(
+      input(vibeBody({ in: 'apps/cli/src/lib, .github/workflows', files: [A, '.github/workflows/ci.yml'] })),
+      {},
+      deps
+    )
+    expect(out.ok && out.written && out.protectedPaths).toEqual(['.github/', '.github/workflows/ci.yml'])
+  })
+})
+
 describe('refusal capture is fail-closed', () => {
   it('turns a refusal deep in awaited work into findings, never a pass', async () => {
     const r = await captureRefusal(async () => {
@@ -941,8 +1160,14 @@ describe('publishApprovedTasks', () => {
     expect(out.tasks[0]?.url).toBe('https://example.test/issues/101')
     expect(written).toEqual(before.tasks.map((t) => publishedIssueOf(before, t)))
     // a bare `Depends-on: 1` reaches the gate with the draft's whole task list
-    expect(gated).toHaveLength(3)
+    // three judged before the first write, then each again inside its write
+    expect(gated).toHaveLength(6)
     expect(gated[1]?.draftTasks).toEqual([
+      { id: '1', issue: null },
+      { id: '2', issue: null },
+      { id: '3', issue: null }
+    ])
+    expect(gated[4]?.draftTasks).toEqual([
       { id: '1', issue: 101 },
       { id: '2', issue: null },
       { id: '3', issue: null }
@@ -1061,6 +1286,40 @@ describe('publishApprovedTasks', () => {
     cleanup()
   })
 
+  it('publishes a draft in which only conflict edges changed once the Principal approved its new fingerprint, with no further round', async () => {
+    const deps = setup()
+    // The round as the coordinator now stores it, with the hashes that leave conflict edges out.
+    const state = readReviewState(dir, TRANCHE)
+    const judged = plan()
+    writeReviewState(dir, {
+      ...state,
+      rounds: state.rounds.map((r) => ({
+        ...r,
+        judgedHashOutsideConflicts: draftJudgedHashOutsideConflicts(judged),
+        judgedTaskHashesOutsideConflicts: Object.fromEntries(
+          judged.tasks.map((t) => [String(t.number), taskJudgedHashOutsideConflicts(t)])
+        )
+      }))
+    })
+    const edited = plan()
+    edited.tasks[1]!.body = rationale('`Depends-on: 1` `Conflicts-with: 3`')
+    writePlanDraft(dir, edited)
+
+    const { forge, written } = recordingForge()
+    const before = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(before.ok).toBe(false)
+    expect(!before.ok && before.findings[0]?.message).toContain('the Principal has not approved')
+    expect(written).toEqual([])
+
+    expect(approvePlanReview(deps, { tranche: TRANCHE, fingerprint: draftFingerprint(edited) }).ok).toBe(true)
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    expect(written).toHaveLength(3)
+    expect(written[1]?.body).toContain('Conflicts-with: 3')
+    expect(readReviewState(dir, TRANCHE).rounds).toHaveLength(1)
+    cleanup()
+  })
+
   it('writes nothing when a named task is not an approved task', async () => {
     const deps = setup([1, 2])
     const { forge, written } = recordingForge()
@@ -1071,28 +1330,135 @@ describe('publishApprovedTasks', () => {
     cleanup()
   })
 
-  it('stops at a gate refusal and keeps the Issue numbers already recorded', async () => {
+  it('stops at a write the forge refuses and keeps the Issue numbers already recorded', async () => {
     const deps = setup()
-    let calls = 0
-    const { forge, written } = recordingForge({
-      validate: async () => {
-        calls += 1
-        return calls === 2
-          ? { errors: [finding('brief-shape')], blocking: true, renderSkipped: null }
-          : { errors: [], blocking: false, renderSkipped: null }
-      }
-    })
+    const { forge, written } = recordingForge()
+    const write = forge.ghWrite
+    forge.ghWrite = (cmd, args, body) =>
+      written.length === 1
+        ? { ok: false as const, errors: [finding('forge-write')], cause: new Error('gh exploded') }
+        : write(cmd, args, body)
     const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
     expect(out.ok).toBe(false)
     if (out.ok) return
-    expect(out.findings[0]?.check).toBe('brief-shape')
+    expect(out.findings).toEqual([finding('forge-write')])
     expect(out.published.map((t) => [t.task, t.issue])).toEqual([[1, 101]])
-    expect(written).toHaveLength(1)
     const stored = readPlanDraft(dir, TRANCHE) as PlanDraft
     expect(stored.tasks.map((t) => t.issue)).toEqual([101, null, null])
     const status = planReviewStatus(deps, TRANCHE)
     expect(status.ok && status.status.approved).toBe(true)
     cleanup()
+  })
+
+  describe('judges every task before the first write', () => {
+    const warning = makeCheckError('depends-on', 'unmerged', 'wait', 'warning')
+    /** A gate that refuses the tasks titled `refused`, and warns on the first task. */
+    const refusing = (refused: string[], seen: string[] = []): Partial<PlannerForge> => ({
+      validate: async (_body, title) => {
+        seen.push(title as string)
+        const name = (title as string).split(' — ')[1] as string
+        const errors = [
+          ...(name === 'First' ? [warning] : []),
+          ...(refused.includes(name) ? [finding(`refused-${name}`)] : [])
+        ]
+        return { errors, blocking: refused.includes(name), renderSkipped: null }
+      }
+    })
+
+    it('writes nothing and names each refused task with its findings', async () => {
+      const deps = setup()
+      const { forge, written } = recordingForge(refusing(['Second', 'Third']))
+      const reported: unknown[] = []
+      const io = { warning: (w: unknown) => reported.push(w) }
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, io, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      if (out.ok) return
+      expect(written).toEqual([])
+      expect(forge.posted).toEqual([])
+      expect(out.published).toEqual([])
+      expect((readPlanDraft(dir, TRANCHE) as PlanDraft).tasks.map((t) => t.issue)).toEqual([null, null, null])
+      expect(out.findings[0]?.message).toContain('task 2, 3 of "demo", so nothing was written')
+      expect(out.findings.slice(1)).toEqual([
+        { ...finding('refused-Second'), message: 'task 2 of "demo": refused-Second message' },
+        { ...finding('refused-Third'), message: 'task 3 of "demo": refused-Third message' }
+      ])
+      expect(out.warnings).toEqual([warning])
+      expect(reported).toEqual([])
+      cleanup()
+    })
+
+    it('writes the same Issues and records for an accepted plan, with one copy of a warning', async () => {
+      const deps = setup()
+      const { forge, written } = recordingForge(refusing([]))
+      const reported: unknown[] = []
+      const io = { warning: (w: unknown) => reported.push(w) }
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, io, forge, dir, deps)
+      expect(out.ok).toBe(true)
+      if (!out.ok) return
+      expect(written).toEqual(plan().tasks.map((t) => publishedIssueOf(plan(), t)))
+      expect(forge.posted.map((p) => p.issue)).toEqual([101, 102, 103])
+      expect(out.warnings).toEqual([warning])
+      expect(reported).toEqual([warning])
+      cleanup()
+    })
+
+    it('takes over a task an interrupted publication wrote without judging it', async () => {
+      const deps = setup()
+      const seen: string[] = []
+      const { forge, written, live } = recordingForge(refusing([], seen))
+      live.set(55, publishedIssueOf(plan(), plan().tasks[0] as PlanDraft['tasks'][number]))
+      let lists = 0
+      const list = forge.listOpenIssuesWithLabel
+      forge.listOpenIssuesWithLabel = (label) => {
+        lists += 1
+        return list(label)
+      }
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok && out.tasks.map((t) => [t.task, t.alreadyPublished])).toEqual([
+        [1, true],
+        [2, false],
+        [3, false]
+      ])
+      expect(written.map((w) => w.title)).toEqual(['[demo] 2 — Second', '[demo] 3 — Third'])
+      expect(seen.filter((t) => t.endsWith('First'))).toEqual([])
+      expect(seen).toHaveLength(4)
+      expect(lists).toBe(1)
+      cleanup()
+    })
+
+    it('runs the gate once for a plan with one task to write, and its refusal says nothing was written', async () => {
+      const deps = setup()
+      const seen: string[] = []
+      const { forge, written } = recordingForge(refusing(['Second'], seen))
+      const out = await publishApprovedTasks({ tranche: TRANCHE, tasks: [2] }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      if (out.ok) return
+      expect(seen).toHaveLength(1)
+      expect(written).toEqual([])
+      expect(out.findings.map((f) => f.check)).toEqual(['plan-publish', 'refused-Second'])
+      expect(out.findings[0]?.message).toContain('so nothing was written')
+      expect(out.findings[1]?.message).toContain('task 2 of "demo": ')
+      cleanup()
+    })
+
+    it('names the task, without saying nothing was written, when the gate inside a later write refuses', async () => {
+      const deps = setup()
+      let calls = 0
+      const { forge, written } = recordingForge({
+        validate: async () => {
+          calls += 1
+          const blocking = calls === 5
+          return { errors: blocking ? [finding('brief-shape')] : [], blocking, renderSkipped: null }
+        }
+      })
+      const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+      expect(out.ok).toBe(false)
+      if (out.ok) return
+      expect(written).toHaveLength(1)
+      expect(out.published.map((t) => [t.task, t.issue])).toEqual([[1, 101]])
+      expect(out.findings).toEqual([{ ...finding('brief-shape'), message: 'task 2 of "demo": brief-shape message' }])
+      cleanup()
+    })
   })
 
   it('stops when the Issue number cannot be read from the link, after recording the earlier ones', async () => {
@@ -1303,6 +1669,27 @@ describe('publishApprovedTasks', () => {
     expect(out.ok).toBe(true)
     if (out.ok) expect(out.warnings.map((w) => w.message).join(' ')).toContain('Issue #103 of task 3 differs')
     expect(forge.posted.map((p) => p.issue)).toEqual([101, 102])
+    cleanup()
+  })
+
+  it('names in its own field each task with no review record, and leaves it empty for an ordinary warning', async () => {
+    const deps = setup()
+    const ordinary = makeCheckError('depends-on', 'unmerged', 'wait', 'warning')
+    const { forge, live } = recordingForge({
+      validate: async () => ({ errors: [ordinary], blocking: false, renderSkipped: null })
+    })
+    const clean = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(clean.ok && clean.warnings.length).toBeGreaterThan(0)
+    expect(clean.ok && clean.withoutReviewRecord).toEqual([])
+    forge.posted.length = 0
+    const task3 = live.get(103) as { title: string; body: string; labels: string[] }
+    live.set(103, { ...task3, body: `${task3.body}\nedited` })
+    const out = await publishApprovedTasks({ tranche: TRANCHE }, {}, forge, dir, deps)
+    expect(out.ok).toBe(true)
+    if (out.ok) {
+      expect(out.withoutReviewRecord.map(({ task, issue }) => ({ task, issue }))).toEqual([{ task: 3, issue: 103 }])
+      expect(out.warnings).toContain(out.withoutReviewRecord[0]!.finding)
+    }
     cleanup()
   })
 

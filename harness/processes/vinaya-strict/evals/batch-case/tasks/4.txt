@@ -1,0 +1,54 @@
+**Project:** vinaya
+**Tier:** 1
+
+## Objectives
+
+O1. A new file beside the statistics filters module, named `window` and written in TypeScript, exports `statisticsWindowStart(filters, nowMs)`, which takes one `StatisticsFilters` and a time in milliseconds and returns `nowMs` less the days of its period times `86400000`, or `null` for the period `all`, getting the days from `statisticsPeriodDays`.
+
+## Surface
+
+in: packages/statistics
+out: apps
+
+## Documentation
+
+None
+
+## Planner's rationale
+
+**Boundary** — Add the one new file in the folder of `packages/statistics/src/filters.ts` and export the function from it under exactly that name. It imports `statisticsPeriodDays` from the filters module, which the first task adds; change no existing file. Pinned files: `packages/statistics/src/filters.ts`. Out: `apps/vinaya-portal`, `apps/vinaya-studio` and `packages/ui/src/statistics`, whose uses of this module need no change.
+
+**Sizing** — One objective, one pull request.
+
+**Project(s) + blast radius** — The statistics package alone; it is private and gains no dependency.
+blast-radius-ack: one review lens is enough for one added function.
+
+**Dependency rationale** — `Depends-on: 1`; `Conflicts-with: —`. Why: the function it must use is added by that task.
+
+**Traps to avoid** — Change no existing export and add no other one.
+
+**Suggested agent-class** — mid: one small function.
+
+**Stop-and-escalate** — Stop when a stop condition below holds.
+
+**Docs to keep coherent** — no-doc-surface
+
+## Check decisions
+
+`changeset-coverage`: Add no changeset, since the statistics package is private.
+`doc-claims`: Keep every claim comment true.
+`reader-resolvable-prose`: Describe behaviour, never a task or forge number.
+
+## Parts
+
+Part 1 (O1) — the start of the chosen period can be asked for
+
+## Test plan
+
+```
+bunx biome check packages/statistics → exits 0 (O1)
+```
+
+## Stop conditions
+
+- The stated name or place contradicts the code.

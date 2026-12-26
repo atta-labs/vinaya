@@ -573,7 +573,9 @@ export function routeBlocker(
         : unsupported('call repair_plan first; report only the finding it returns as a human decision')
     case 'test_failure':
       return observation === 'unsupported'
-        ? unsupported('no recorded round test blocks this head; fix the failing test in the code or the test')
+        ? unsupported(
+            'no recorded round test blocks this head; fix the failing test in the code or the test. When this turn answers a red required check whose failure your change did not cause, change nothing and report the turn completed'
+          )
         : { route: 'pause' }
     default:
       if (observation === 'unsupported')

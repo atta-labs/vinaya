@@ -1,11 +1,4 @@
-import type {
-  MissionControlState,
-  RepositoryState,
-  RoundView,
-  SeatStateName,
-  TaskView,
-  TerminalLineView
-} from '@vinaya/mission-control'
+import type { MissionControlState, RepositoryState, RoundView, SeatStateName, TaskView } from '@vinaya/mission-control'
 import { ArrowUpRight, ChevronDown, Hand } from 'lucide-react'
 import {
   ActivityGlyph,
@@ -14,20 +7,19 @@ import {
   Button,
   ChromeFrame,
   LiveList,
-  TerminalView,
   Text,
   type TextProps,
   type TypeTone,
   cn
 } from '@vinaya/ui'
 import { Fragment } from 'react'
-import s from './mission-control.module.css'
+import { Waiting } from './Waiting'
 
-/* The crops of Mission Control the pages show, all from the same sample data. The board and the terminal are the
-   app's own parts, fed that data and drawn inert; the needs-you card, the last-sign-of-life legend, the round cards
+/* The crops of Mission Control the pages show, all from the same sample data. The board is the
+   app's own, fed that data and drawn inert; the needs-you card, the last-sign-of-life legend, the round cards
    with their tokens and the connection states are drawn from the library's text, badge and window, because no part
-   the library exports draws them alone. On a wide screen the board and the terminal are drawn at the app's own size
-   and the tile around them scales and cuts them; on a phone each crop is the tile's width at full size, its content
+   the library exports draws them alone. On a wide screen the board is drawn at the app's own size
+   and the tile around it scales and cuts it; on a phone each crop is the tile's width at full size, its content
    reflowed. */
 
 /** A small round dot, in the colour of its text. */
@@ -83,7 +75,7 @@ function round(n: number, states: SeatStates): RoundView {
 }
 
 type SampleTask = Pick<TaskView, 'task' | 'title' | 'state' | 'nowLine' | 'model' | 'machine'> &
-  Partial<Pick<TaskView, 'amber' | 'attentionSince' | 'readyAt' | 'prState'>> & {
+  Partial<Pick<TaskView, 'amber' | 'attentionSince' | 'readyAt' | 'prState' | 'prStateSince'>> & {
     lastSignAgoMs: number
     rounds: SeatStates[]
   }
@@ -120,7 +112,8 @@ function sampleRepository(id: string, tasks: TaskView[]): RepositoryState {
   }
 }
 
-/** The board's sample day: one task waiting on a person, one gone silent, two at work, one ready to merge. */
+/** The board's sample day, busy: a task waiting on a person, one gone silent, one stopped, five at work, and work ready
+ * to merge or merged, in two repositories. */
 const BOARD: MissionControlState = {
   phase: 'open',
   generation: 1,
@@ -177,6 +170,61 @@ const BOARD: MissionControlState = {
         prState: 'approved',
         lastSignAgoMs: 120 * MINUTE,
         rounds: [['done', 'done', 'done']]
+      }),
+      sampleTask({
+        task: 889,
+        title: 'Rate limits per API key',
+        state: 'stopped_itself',
+        model: 'codex',
+        machine: 'mac',
+        nowLine: 'Stopped: round limit, 3 of 3',
+        prState: 'in_review',
+        lastSignAgoMs: 9 * MINUTE,
+        rounds: [
+          ['done', 'changes_requested', 'done'],
+          ['done', 'changes_requested', 'changes_requested'],
+          ['done', 'changes_requested', 'done']
+        ]
+      }),
+      sampleTask({
+        task: 896,
+        title: 'Audit log for role changes',
+        state: 'running',
+        model: 'opus',
+        machine: 'mac',
+        nowLine: 'Reviewers are reading round 3',
+        prState: 'in_review',
+        lastSignAgoMs: 6_000,
+        rounds: [
+          ['done', 'done', 'changes_requested'],
+          ['done', 'changes_requested', 'done'],
+          ['done', 'working', 'working']
+        ]
+      }),
+      sampleTask({
+        task: 911,
+        title: 'Export runs as CSV',
+        state: 'running',
+        model: 'sonnet',
+        machine: 'vps',
+        nowLine: 'Developer is working on round 1',
+        lastSignAgoMs: 21_000,
+        rounds: [['working', 'not_started', 'not_started']]
+      }),
+      sampleTask({
+        task: 897,
+        title: 'Index the events table online',
+        state: 'merged',
+        model: 'codex',
+        machine: 'vps',
+        nowLine: 'Merged',
+        prState: 'merged',
+        prStateSince: NOW - 22 * MINUTE,
+        lastSignAgoMs: 22 * MINUTE,
+        rounds: [
+          ['done', 'changes_requested', 'done'],
+          ['done', 'done', 'done']
+        ]
       })
     ]),
     [O]: sampleRepository(O, [
@@ -189,6 +237,35 @@ const BOARD: MissionControlState = {
         nowLine: 'Code review working · security passed',
         lastSignAgoMs: 12_000,
         rounds: [['done', 'working', 'done']]
+      }),
+      sampleTask({
+        task: 899,
+        title: 'Webhook retries with backoff',
+        state: 'running',
+        model: 'opus',
+        machine: 'mac',
+        nowLine: 'Round 2: the checks passed',
+        prState: 'in_review',
+        lastSignAgoMs: 33_000,
+        rounds: [
+          ['done', 'changes_requested', 'done'],
+          ['done', 'not_started', 'not_started']
+        ]
+      }),
+      sampleTask({
+        task: 905,
+        title: 'Cursor pagination on lists',
+        state: 'ready_to_merge',
+        model: 'sonnet',
+        machine: 'vps',
+        nowLine: 'Both approved · waiting for your merge',
+        readyAt: NOW - 14 * MINUTE,
+        prState: 'approved',
+        lastSignAgoMs: 14 * MINUTE,
+        rounds: [
+          ['done', 'done', 'changes_requested'],
+          ['done', 'done', 'done']
+        ]
       })
     ])
   }
@@ -234,7 +311,7 @@ function BoardHeader() {
  * screen it is the app's own table, drawn smaller and cut at the right. */
 export function BoardShot() {
   return (
-    <ChromeFrame variant='window' className={s.zoomBoard}>
+    <ChromeFrame variant='window' className='lg:zoom-90 lg:w-300'>
       <BoardHeader />
       <div inert>
         <LiveList state={BOARD} now={NOW} />
@@ -269,7 +346,7 @@ export function NeedsYouShot() {
       <div className='m-4 flex flex-col gap-2.5 rounded-lg border border-warning/50 bg-warning/8 p-4 lg:mx-6 lg:mb-6 lg:mt-4.5 lg:px-4.5'>
         <Text as='div' variant='eyebrow' size='2xs' tone='warning' className='flex items-center gap-2'>
           <Hand aria-hidden className='size-3' />
-          NEEDS YOU · WAITING 6M
+          NEEDS YOU · WAITING <Waiting from={372} />
         </Text>
         <Text as='div' size='md' leading='normal'>
           Security flagged a finding it cannot decide alone and asked for a ruling. The loop is paused until one is
@@ -412,7 +489,7 @@ export function RoundsShot({ all }: { all?: boolean }) {
               key={turn.seat.mark}
               className='grid grid-cols-[30px_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-border px-3.5 py-2 last:border-b-0'
             >
-              <ActivityGlyph mark={turn.seat.mark} seat={turn.seat.seat} state={turn.state} className={s.glyph26} />
+              <ActivityGlyph mark={turn.seat.mark} seat={turn.seat.seat} state={turn.state} className='zoom-72' />
               <div className='flex min-w-0 flex-col gap-0.5'>
                 <Text as='span' size='sm'>
                   {turn.seat.seat}
@@ -450,54 +527,7 @@ export function TokensShot() {
   )
 }
 
-/* ---------- 5 · The terminal ---------- */
-
-const MARKS = { w: 'working', d: 'done', r: 'round' } as const
-
-/** Round 2 of the waiting task, as `vinaya task status --follow` words it: newest last. */
-const LINES: { t: string; m: keyof typeof MARKS; seat: string; text: string }[] = [
-  { t: '10:49:10', m: 'w', seat: 'Developer', text: 'Running tests bun test harness/kernel/log' },
-  {
-    t: '10:49:22',
-    m: 'd',
-    seat: 'Developer',
-    text: 'Finished running tests bun test harness/kernel/log in 12.1s, no test failed'
-  },
-  { t: '10:49:23', m: 'w', seat: 'Developer', text: 'Type-checking bun run typecheck' },
-  { t: '10:49:37', m: 'd', seat: 'Developer', text: 'Finished type-checking bun run typecheck in 14.0s' },
-  { t: '10:49:38', m: 'w', seat: 'Developer', text: 'Reporting round 2 (confidence 82)' },
-  { t: '10:49:40', m: 'd', seat: 'Developer', text: 'Finished its turn.' },
-  { t: '10:49:41', m: 'r', seat: 'Loop', text: 'Round 2: local checks.' },
-  { t: '10:49:41', m: 'd', seat: 'Loop', text: 'The local checks passed.' },
-  { t: '10:49:42', m: 'r', seat: 'Loop', text: 'Round 2: review.' },
-  { t: '10:49:43', m: 'w', seat: 'Code review', text: 'Running git diff main...HEAD' },
-  { t: '10:49:43', m: 'w', seat: 'Security', text: 'Reading harness/kernel/log/retention.ts' },
-  { t: '10:49:51', m: 'w', seat: 'Code review', text: 'Reading harness/kernel/log/retention.test.ts' }
-]
-
-/** The sample lines as the terminal's own lines, timed on the sample day. */
-const TERMINAL_LINES: TerminalLineView[] = LINES.map((line, n) => ({
-  n,
-  at: Date.parse(`2026-01-01T${line.t}Z`),
-  mark: MARKS[line.m],
-  seat: line.seat,
-  round: 2,
-  words: line.text,
-  detail: null
-}))
-
-/** The task's terminal: the app's own terminal view, fed the sample lines and drawn inert. */
-export function TerminalShot() {
-  return (
-    <ChromeFrame variant='window' className={cn(s.zoomTerminal, 'p-3.5')}>
-      <div inert>
-        <TerminalView repository={V} task={903} lines={TERMINAL_LINES} leftOut={0} reading='open' embedded picture />
-      </div>
-    </ChromeFrame>
-  )
-}
-
-/* ---------- 6 · Connection states ---------- */
+/* ---------- 5 · Connection states ---------- */
 
 const LINKS: { line: string; card: string; tone: TypeTone; solid: boolean }[] = [
   {

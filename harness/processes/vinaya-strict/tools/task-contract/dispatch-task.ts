@@ -18,7 +18,7 @@
  * its predecessor and a reason, never touching the original. Every reader of
  * "the frozen brief" resolves the newest version (`@attalabs/process-vinaya`'s
  * `resolveNewestFrozenBrief`) — `dispatchTask` (below) and the review loop
- * (`dev-review-loop.ts`'s `fetchFrozenBrief`) share the same resolver.
+ * (the driver's `fetchFrozenBrief`) share the same resolver.
  *
  * Order matters: the Issue write gate and deterministic repairs run after
  * checkout freshness but before rendering. The existing-comment check then
@@ -259,7 +259,7 @@ export function fetchIssueComments(n: number): Promise<IssueComment[]> {
   return defaultOps.fetchIssueComments(n)
 }
 
-/** Same allowlist machinery every principal-authored-comment reader in this codebase shares (`dev-review-loop.ts`'s identical `principalAllowlist`); throws `PrincipalsUnresolvedError` when no list resolves. */
+/** Same allowlist machinery every principal-authored-comment reader in this codebase shares (the driver's identical `principalAllowlist`); throws `PrincipalsUnresolvedError` when no list resolves. */
 function principalAllowlist(): string[] {
   return resolveTrustedPrincipals()
 }

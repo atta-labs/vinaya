@@ -14,7 +14,7 @@ import {
   startDevToolsHost,
   startReplaceableDevToolsHost
 } from '@harness/kernel/tools/host/dev-tools-host'
-import { readPauseState } from '../../loops/dev-review/standalone/dev-review-loop/pause-resume'
+import { readPauseState } from '../../loops/dev-review/driver/pause-resume'
 import { devToolsSocketPath } from '@harness/kernel/tools/dev-tools-registration'
 import { READ_SOURCE_NOTICE } from '@harness/kernel/tools/read-source'
 import { DISPATCH_CAPABILITY_ARGUMENT, type DevToolContext } from '@harness/kernel/tools/dev-tools-server'

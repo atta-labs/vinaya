@@ -125,7 +125,7 @@ export function ApproveArt() {
           >
             <CircleDot className='size-4 shrink-0 text-success' />
             <span className='flex min-w-0 flex-1 flex-col gap-1.5'>
-              <Meta className='text-ring'>{id}</Meta>
+              <Meta className='text-ring-ink'>{id}</Meta>
               <Text as='span' size='sm' weight='medium' leading='none' className='truncate'>
                 {title}
               </Text>

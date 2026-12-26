@@ -227,7 +227,7 @@ describe('the default read lists each tranche label once per reading and retries
     return counts
   }
 
-  it('reads every active tranche label once per reading, candidates included, and no other', async () => {
+  it('reads every finished tranche label once per reading, candidates included, and no other', async () => {
     mockForge()
     const result = await resolvePriorTrancheArchival(['cli', 'sources', 'vinaya'], 'own-tranche-v1', REPO, noWaitDeps())
     expect(result).toEqual({
@@ -241,7 +241,7 @@ describe('the default read lists each tranche label once per reading and retries
     const counts = readsPerLabel()
     expect([...counts.keys()].sort()).toEqual(
       Object.keys(ISSUES)
-        .filter((label) => label !== 'vinaya/tranche:planned-v1')
+        .filter((label) => label !== 'vinaya/tranche:planned-v1' && label !== 'vinaya/tranche:label-only-v1')
         .sort()
     )
     for (const count of counts.values()) expect(count).toBe(2)
@@ -262,21 +262,75 @@ describe('the default read lists each tranche label once per reading and retries
       { name: 'vinaya/tranche:planned-v1', open: 0, total: 0 }
     ])
     mocked(ghIssueListByLabelAsync).mockImplementation(async (_o, _r, label: string) => {
-      if (label === 'vinaya/tranche:label-only-v1') throw new Error('read: connection reset by peer')
+      if (label === 'vinaya/tranche:prior-tranche-v1') throw new Error('read: connection reset by peer')
       return ISSUES[label] ?? []
     })
     const result = await resolvePriorTrancheArchival(['cli'], 'own-tranche-v1', REPO, noWaitDeps())
     expect(result.facts).toEqual([])
     expect(result.infraFailure).toContain('severity:infra')
     expect(result.infraFailure).toContain('could not read the active tranches')
-    expect(readsPerLabel().get('vinaya/tranche:label-only-v1')).toBe(2)
+    expect(readsPerLabel().get('vinaya/tranche:prior-tranche-v1')).toBe(2)
   })
 
-  it('the default deps hand back each active candidate with the Issues the index read for it', async () => {
+  it('the default deps hand back each finished candidate with the Issues the index read for it', async () => {
     mockForge()
     const tranches = await defaultPriorTrancheArchivalDeps().activeTranches('own-tranche-v1', REPO)
-    expect(tranches.map((t) => t.slug).sort()).toEqual(['label-only-v1', 'other-tranche-v1', 'prior-tranche-v1'])
+    expect(tranches.map((t) => t.slug).sort()).toEqual(['other-tranche-v1', 'prior-tranche-v1'])
     for (const t of tranches) expect(t.issues).toEqual(ISSUES[`vinaya/tranche:${t.slug}`]!)
+  })
+})
+
+describe('the default read lists only finished tranches', () => {
+  const noWaitDeps = (): PriorTrancheArchivalDeps => ({ ...defaultPriorTrancheArchivalDeps(), sleep: noWait })
+  const RUNNING = ['running-one-v1', 'running-two-v1', 'running-three-v1']
+  const FINISHED = 'finished-tranche-v1'
+
+  /** Every tranche here is kept active by an open Milestone titled with its slug and carries its own label. */
+  function mockForge(slugs: string[], failing: string | null = null) {
+    mocked(ghApiGetAllPagesAsync).mockReset()
+    mocked(ghApiGetAllPagesAsync).mockImplementation(async (path: string) =>
+      path.includes('/labels')
+        ? slugs.map((slug) => ({ name: `vinaya/tranche:${slug}` }))
+        : slugs.map((slug, n) => ({ number: n + 1, title: slug, description: 'Goal.', state: 'open' }))
+    )
+    const counts = slugs.map((slug) => ({
+      name: `vinaya/tranche:${slug}`,
+      open: slug === FINISHED ? 0 : 1,
+      total: 2
+    }))
+    // One answer for the first reading and one for the reading that confirms a blocker.
+    mocked(ghLabelIssueCountsAsync).mockResolvedValueOnce(counts)
+    if (slugs.includes(FINISHED) && failing === null) mocked(ghLabelIssueCountsAsync).mockResolvedValueOnce(counts)
+    mocked(ghIssueListByLabelAsync).mockReset()
+    mocked(ghIssueListByLabelAsync).mockImplementation(async (_o, _r, label: string) => {
+      if (label === `vinaya/tranche:${failing}`) throw new Error('read: connection reset by peer')
+      return label === `vinaya/tranche:${FINISHED}` ? allClosed(FINISHED).issues : []
+    })
+  }
+
+  const listed = () => mocked(ghIssueListByLabelAsync).mock.calls.map(([, , label]) => label)
+
+  it('reads no Issue list when every active tranche has an open Issue', async () => {
+    mockForge(RUNNING)
+    const result = await resolvePriorTrancheArchival(['cli'], 'own-tranche-v1', REPO, noWaitDeps())
+    expect(result).toEqual({ facts: [{ project: 'cli', priorTrancheSlug: null, archived: false }], infraFailure: null })
+    expect(listed()).toEqual([])
+  })
+
+  it('finds a finished tranche beside running ones and lists only its label', async () => {
+    mockForge([...RUNNING, FINISHED])
+    const result = await resolvePriorTrancheArchival(['cli'], 'own-tranche-v1', REPO, noWaitDeps())
+    expect(result).toEqual({ facts: [unarchived(FINISHED)], infraFailure: null })
+    // Once for the first reading, once for the reading that confirms it.
+    expect(listed()).toEqual([`vinaya/tranche:${FINISHED}`, `vinaya/tranche:${FINISHED}`])
+  })
+
+  it('a finished tranche’s list that fails twice is the infrastructure failure', async () => {
+    mockForge([...RUNNING, FINISHED], FINISHED)
+    const result = await resolvePriorTrancheArchival(['cli'], 'own-tranche-v1', REPO, noWaitDeps())
+    expect(result.facts).toEqual([])
+    expect(result.infraFailure).toContain('severity:infra')
+    expect(listed()).toEqual([`vinaya/tranche:${FINISHED}`, `vinaya/tranche:${FINISHED}`])
   })
 })
 

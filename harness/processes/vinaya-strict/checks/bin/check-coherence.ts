@@ -73,7 +73,7 @@ import {
   type TrancheFile,
   type TaskEntry
 } from '../coherence-checks'
-import { CHECK_SCHEMA_VERSION, emitCheckError } from '@harness/kernel/gates/checks/contract'
+import { CHECK_SCHEMA_VERSION, emitCheckError, type CheckError } from '@harness/kernel/gates/checks/contract'
 import { loadConfig, resolveGateCutovers, resolveTrustedPrincipals } from '../../integration/config/compose'
 import { warnOnUnreadPrincipals } from '../principals-refusal'
 
@@ -330,7 +330,8 @@ export async function evaluateA2(
   slug: string,
   entries: TaskEntry[],
   token: string,
-  readProvenance: ProvenanceReader
+  readProvenance: ProvenanceReader,
+  now: number = Date.now()
 ): Promise<CheckResult> {
   const candidates = entries.filter(
     (e) =>
@@ -369,7 +370,19 @@ export async function evaluateA2(
       missing
     )
   }
-  return checkA2(entries, provenanceByKey)
+  return checkA2(entries, provenanceByKey, now)
+}
+
+/** One warning for each merge whose close-out comment A2 still awaits. */
+export function pendingCloseOutWarnings(result: CheckResult): CheckError[] {
+  return (result.pendingCloseOuts ?? []).map((pending) => ({
+    schema: CHECK_SCHEMA_VERSION,
+    check: CHECK_NAME,
+    severity: 'warning',
+    message: `A2: Issue #${pending.issue}: the close-out comment is not there yet on its freshly merged pull request; it is required from ${pending.requiredFrom}.`,
+    agent_recovery_prompt:
+      'Nothing to do now: the comment is written after the merge. If it is still missing from that time on, this check fails and names the Issue.'
+  }))
 }
 
 /**
@@ -583,9 +596,9 @@ async function main(): Promise<void> {
   const token = (await resolveToken()) ?? ''
 
   if (a1Principals !== null) results.push(checkA1(enrichedEntries, a1Principals))
-  results.push(
-    await evaluateA2(slug, issueEntries, token, (nums) => fetchProvenance(nums, repo.owner, repo.repo, token))
-  )
+  const a2 = await evaluateA2(slug, issueEntries, token, (nums) => fetchProvenance(nums, repo.owner, repo.repo, token))
+  for (const warning of pendingCloseOutWarnings(a2)) emitCheckError(warning)
+  results.push(a2)
   results.push(checkA3(enrichedEntries))
   results.push(checkT1(enrichedEntries))
   results.push(checkD1(enrichedEntries, issueToEntry(issueEntries), taskToEntry(enrichedEntries, slug)))

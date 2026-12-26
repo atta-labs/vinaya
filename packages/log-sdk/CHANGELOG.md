@@ -1,5 +1,23 @@
 # @attalabs/vinaya-log-sdk
 
+## 0.50.0
+
+### Minor Changes
+
+- d4f0fe9: Add the batch writer to the Log handle, with named records for batch and task transitions, per-task outcomes and ruling counts, and batch wall time.
+- 97d7065: `log.run.paused` takes an optional `cause` and `log.run.resumed` an optional `rulingKind`, each written only when it is one of the Log's closed lists (`vinaya.pause.cause` on the pause start record and the ended span, including a pause a later process ends; `vinaya.ruling.kind` on the ended span). Findings given to `log.review.verdicts` take an optional `category`, written as `vinaya.review.finding_categories` in finding order with `unknown` for a finding that names none. The new `log.checks.judged` writes one `vinaya.tool.judged` event with the round, the tool, the checks that judged the call and, for a refused call, the refusing check and its reason.
+- c8113b7: Add the vocabulary module of closed lists (pause causes, ruling kinds, review finding categories and refusal reasons per check), the verified-pause and judged-tool events with their attributes, the ruling kind and finding categories attributes and the names of the checks a check run ran. Earlier-format `paused`, `resumed` and `verdicts_read` events may carry a cause, ruling kind and finding categories, and a new `tool_judged` event converts to `vinaya.tool.judged`.
+- 28f3725: Add the `pauseVerified` writer to the run subject of the Log handle, which records a verified pause cause as its own record beside the reported one, and write the names of every check a check run ran (`ranNames`) on the checks span.
+- efc4e83: The Log SDK declares a public entry, `@attalabs/vinaya-log-sdk/custom`, that exports the custom-event declaration contract alone: the declaration schema, its limits and patterns, and the check of an event against its declaration. Every runtime name it exports is also exported by the root entry.
+- a04cf18: The Log SDK declares seven more public entries, one for each part: `@attalabs/vinaya-log-sdk/ids`, `/writer`, `/reader`, `/narration`, `/hooks`, `/sender` and `/forge`. Each exports the names and types of its own part, and every runtime name an entry exports is also exported by the root entry, which exports the same names as before.
+
+### Patch Changes
+
+- 5dcac89: A batch merges past a failing commit status the code host does not require, and names that status as a warning in the line it writes for the merge step.
+- 0d61624: Record every infrastructure pause and name its cause: a pause decided by the ready push or the CI read now writes its `paused` event at the run's end, and the Log's list of pause causes gains `forge-unreadable`, `ci-not-finished`, `ci-setup-failed`, `evidence-not-written` and `run-setup-failed`.
+- 821bd8f: A check not-passed event can carry where the run that judged it happened, and a check run can record the forge write path as `write`. Findings count a refused pull request write apart from a failed gate.
+- a3adf36: A vibe task's review run and its forge change records now carry the same qualified Issue reference (`owner/repo#N`) while the pull request stays the change, so Mission Control shows one task. The review records its title, reviewer models, start, end and exit, including a refused or failed review. Mission Control reads a qualified Issue reference for the repository stamped on the record, keeps reading bare numbers, and keeps a merged or closed task for one hour. The lockfile resolves the CLI's Log SDK dependency at the version its manifest names.
+
 ## 0.49.0
 
 ### Minor Changes

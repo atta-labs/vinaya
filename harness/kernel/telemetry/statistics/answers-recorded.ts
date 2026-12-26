@@ -78,7 +78,13 @@ export type Samples = { readonly values: Figure<readonly number[]>; readonly run
 
 const GREEN_RULE = 'approved'
 export const ESCALATED_RULE = 'escalated'
-export const isGreen = (run: RunSummary): boolean => run.stopRule.known && run.stopRule.value === GREEN_RULE
+/**
+ * Whether a run went green: its last stop rule is the approved one, or its own records say its pull request merged.
+ * A merged run may hold no time to green or no rounds: the answers that use them report those unknown.
+ */
+export const isGreen = (run: RunSummary): boolean =>
+  (run.stopRule.known && run.stopRule.value === GREEN_RULE) ||
+  (run.pullRequestState.known && run.pullRequestState.value === 'merged')
 
 function samplesOf(
   entries: readonly { key: string; value: Figure<number> }[],
@@ -128,7 +134,7 @@ export type ModelCompletion = {
   /** A model value exactly as a seat recorded it. */
   readonly model: string
   readonly started: Counted
-  /** Runs whose stop rule is `approved`. */
+  /** Runs whose stop rule is `approved` or whose pull request merged. */
   readonly green: Counted
   /** Runs that started at least one pause; a run can be paused and green. */
   readonly paused: Counted

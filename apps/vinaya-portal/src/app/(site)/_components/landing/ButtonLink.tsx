@@ -15,8 +15,8 @@ export function ButtonLink({
   className,
   ...props
 }: ComponentProps<typeof Link> & {
-  variant?: 'default' | 'secondary' | 'outline' | 'inverse' | 'inverse-outline'
-  size?: 'default' | 'sm' | 'lg' | 'xl' | 'icon'
+  variant?: 'default' | 'secondary' | 'outline'
+  size?: 'default' | 'sm' | 'lg' | 'icon'
 }) {
   return <Link className={cn(buttonVariants({ variant, size }), className)} {...props} />
 }

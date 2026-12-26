@@ -49,7 +49,6 @@
   "harness/kernel/gates/ring0-hooks/pre-push/pre-push-mode.ts": 2,
   "harness/kernel/gates/ring0-hooks/pre-push/pre-push-test-runner.ts": 1,
   "harness/kernel/gates/ring2-audits/direct-main-push.ts": 1,
-  "harness/kernel/gates/ring2-audits/ensure-label.ts": 1,
   "harness/kernel/isolation/confinement.ts": 25,
   "harness/kernel/isolation/isolation-probe.ts": 1,
   "harness/kernel/isolation/worker-boundary.ts": 7,

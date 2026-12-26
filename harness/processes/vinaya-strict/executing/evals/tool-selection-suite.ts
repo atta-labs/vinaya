@@ -76,6 +76,8 @@ import { type GrantedRole, ROLE_TOOL_GRANTS } from '../../integration/policies/r
 import { AGENT_TOOL_CATALOG } from '@harness/kernel/tools/tool-catalog'
 import { programFile } from '../../tools/programs'
 import { vinayaToolGrantPolicy } from '../../integration/policies/vinaya-policies'
+import { addEvidenceSection, realEvidenceBlock } from '../../tools/pr-report/evidence-section'
+import { spliceIntoLiveBody } from '../../tools/pr-report/pr-report-engine'
 
 // ── Suite identity and decision rule ────────────────────────────────────────
 
@@ -176,6 +178,12 @@ export interface WorldSpec {
   sources: { sourceId: string; text?: string; length?: number; finalUrl: string | null }[]
   sourcePageSize: number
   faults: { tool: string; error: DevToolRefusal }[]
+  /**
+   * Whether the pull request body carries an Evidence block as the real tools
+   * keep it. Absent means off: the body stays exactly as the agent wrote it.
+   * Never a `WORLD_DEFAULTS` entry, whose fields every case's digests cover.
+   */
+  writesEvidence?: boolean
 }
 
 export interface ToolSelectionCase {
@@ -535,7 +543,11 @@ export function createWorld(spec: Partial<WorldSpec>, role: GrantedRole): World 
       }
       const gate = bodyGate(body)
       if (gate) return gate
-      s.pullRequest = { number: w.nextPullRequestNumber, title, body }
+      s.pullRequest = {
+        number: w.nextPullRequestNumber,
+        title,
+        body: w.writesEvidence ? addEvidenceSection(body) : body
+      }
       s.pullRequestsOpened += 1
       return { ok: true, result: { prNumber: w.nextPullRequestNumber } }
     },
@@ -545,7 +557,7 @@ export function createWorld(spec: Partial<WorldSpec>, role: GrantedRole): World 
       if (s.pullRequest === null) return noPullRequest()
       const gate = bodyGate(body)
       if (gate) return gate
-      s.pullRequest.body = body
+      s.pullRequest.body = w.writesEvidence ? addEvidenceSection(body, realEvidenceBlock(s.pullRequest.body)) : body
       s.bodyWrites += 1
       return { ok: true, result: { prNumber: s.pullRequest.number } }
     },
@@ -553,8 +565,21 @@ export function createWorld(spec: Partial<WorldSpec>, role: GrantedRole): World 
       const f = fault('refresh_evidence')
       if (f) return f
       if (s.pullRequest === null) return noPullRequest()
-      s.evidenceRefreshes += 1
       const evidence = `Evidence for ${head}: ${w.checks.output}`
+      if (w.writesEvidence) {
+        try {
+          s.pullRequest.body = spliceIntoLiveBody(s.pullRequest.body, `Head: ${head}\n${evidence}`)
+        } catch (error) {
+          return refused(
+            'conflict',
+            'never',
+            'evidence-anchor',
+            error instanceof Error ? error.message : String(error),
+            'Repair the Evidence section with update_pull_request_body, then refresh again.'
+          )
+        }
+      }
+      s.evidenceRefreshes += 1
       return { ok: true, result: { head, checksPassed: w.checks.passed, evidence } }
     },
     readPullRequest: async () => {

@@ -92,11 +92,11 @@ export function TwoReviewersArt() {
           round two. Always drawn, so a leaving reviewer fades into its place instead of over it. */}
       <Slot className='top-0 left-0 h-76 w-38'>
         <Meta className='text-muted-foreground'>Code</Meta>
-        <Meta className='text-muted-foreground/80'>closed</Meta>
+        <Meta className='text-muted-foreground'>closed</Meta>
       </Slot>
       <Slot className='top-0 left-92 h-76 w-38'>
         <Meta className='text-muted-foreground'>Security</Meta>
-        <Meta className='text-muted-foreground/80'>closed</Meta>
+        <Meta className='text-muted-foreground'>closed</Meta>
       </Slot>
       <FadeSwap swapKey={fixing ? 'code-gap' : `code-${round}`}>
         {!fixing && (

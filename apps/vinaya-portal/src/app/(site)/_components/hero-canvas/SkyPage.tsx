@@ -14,8 +14,12 @@ export function SkyPage({ children, density = 1 }: { children: ReactNode; densit
     // whatever comes next (the footer); `clip`, not `hidden`, so the sky stays pinned
     // `isolate` keeps the sky above this page's own background and below everything on it; it never takes a click
     <div ref={box} className='relative isolate overflow-clip bg-background'>
-      <div className='pointer-events-none sticky top-0 -z-10 -mb-[100dvh] h-dvh'>
-        <SkyBackdrop box={box} density={density} />
+      {/* the pinned holder takes no height, so what is inside starts at the box's top and the sky stays pinned until
+          the box's very end */}
+      <div className='pointer-events-none sticky top-0 -z-10 h-0'>
+        <div className='absolute inset-x-0 top-0 h-dvh'>
+          <SkyBackdrop box={box} density={density} />
+        </div>
       </div>
       {children}
     </div>

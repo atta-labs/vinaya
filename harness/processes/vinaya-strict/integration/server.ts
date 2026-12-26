@@ -53,6 +53,7 @@ import {
 } from '@harness/kernel/tools/host/seat-host.js'
 import { spawn, spawnSync } from 'node:child_process'
 import { dirname } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Writable } from 'node:stream'
 import { setBranchIssueFallback } from '@harness/kernel/log/log-sink.js'
@@ -327,7 +328,8 @@ export type TaskToolsMcpServer = McpServerCore
  * `readRevision` reads the checkout's revision again (called once per
  * `tools/call`, never on a timer); `runFresh` answers one call in a fresh server
  * process of the current source and resolves `null` when it cannot be started
- * or gives no answer.
+ * or gives no answer. A call that runs out of time resolves a failed outcome of
+ * its own.
  */
 export type SourceMoveGuard = {
   startRevision: string
@@ -400,43 +402,123 @@ function checkoutRoot(dir: string): string | null {
   return root.length > 0 ? root : null
 }
 
-const FRESH_PROCESS_TIMEOUT_MS = 5 * 60 * 1000
+/** How long a call may run in a fresh process. It has to stay above the time limit of the longest call, a plan review round. */
+export const FRESH_PROCESS_TIMEOUT_MS = 30 * 60 * 1000
+
+/** How long the programs of an ended call get to exit on SIGTERM before they are killed. */
+const FRESH_GROUP_KILL_GRACE_MS = 5_000
+
+/** How often an ended call's process group is checked for being gone. */
+const FRESH_GROUP_POLL_MS = 50
+
+/** The signals that end the tool server, and with it the call a fresh process is answering. */
+const ENDING_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
+
+/** Signals the process group `pid` leads; `false` when there is no such group left to signal. */
+function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    process.kill(-pid, signal)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Ends the process group `pid` leads: SIGTERM, then SIGKILL if the group still exists after the grace period. */
+async function endProcessGroup(pid: number): Promise<void> {
+  if (!signalGroup(pid, 'SIGTERM')) return
+  const deadline = Date.now() + FRESH_GROUP_KILL_GRACE_MS
+  while (signalGroup(pid, 0)) {
+    if (Date.now() >= deadline) {
+      signalGroup(pid, 'SIGKILL')
+      return
+    }
+    await sleep(FRESH_GROUP_POLL_MS)
+  }
+}
 
 /**
  * Answers one `tools/call` in a fresh server process: the same entry program,
  * started from the same checkout with the same arguments and environment, fed
  * `initialize` and the one call, and ended. Resolves the call's outcome as the
  * fresh process returned it, or `null` when it did not start or gave no answer.
+ *
+ * The fresh process leads a process group of its own, which holds every program
+ * the call starts, except one started in a group of its own (a detached run,
+ * which has to outlive its call). That group is ended when the call reaches
+ * `timeoutMs` — the outcome is then an error saying so — and when this process
+ * is sent SIGTERM, SIGINT or SIGHUP, after which it ends itself with the same
+ * signal. The signal handlers exist only while the fresh process runs.
  */
 export function runCallInFreshProcess(
   root: string,
   entry: string,
   argv: readonly string[],
-  call: { name: string; arguments: unknown }
+  call: { name: string; arguments: unknown },
+  timeoutMs: number = FRESH_PROCESS_TIMEOUT_MS
 ): Promise<McpToolOutcome | null> {
   return new Promise((resolve) => {
-    let settled = false
-    const done = (value: McpToolOutcome | null): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve(value)
-    }
     let child: ReturnType<typeof spawn>
     try {
       child = spawn(process.execPath, [entry, ...argv], {
         cwd: root,
         env: { ...process.env, [FRESH_PROCESS_ENV_VAR]: '1' },
-        stdio: ['pipe', 'pipe', 'ignore']
+        stdio: ['pipe', 'pipe', 'ignore'],
+        detached: true
       })
     } catch {
       resolve(null)
       return
     }
+
+    let settled = false
+    /** Set once the limit or a signal has decided how the call ends, so the fresh process's own close no longer does. */
+    let cutOff = false
+    let signalled = false
+    let groupEnd: Promise<void> | undefined
+    const endGroup = (): Promise<void> => {
+      cutOff = true
+      clearTimeout(timer)
+      groupEnd ??= child.pid === undefined ? Promise.resolve() : endProcessGroup(child.pid)
+      return groupEnd
+    }
+
+    const onSignal = (signal: NodeJS.Signals): void => {
+      if (signalled) return
+      signalled = true
+      void endGroup().then(() => {
+        removeSignalHandlers()
+        process.kill(process.pid, signal)
+      })
+    }
+    const handlers = ENDING_SIGNALS.map((signal) => [signal, () => onSignal(signal)] as const)
+    const removeSignalHandlers = (): void => {
+      for (const [signal, handler] of handlers) process.off(signal, handler)
+    }
+    for (const [signal, handler] of handlers) process.on(signal, handler)
+
+    const done = (value: McpToolOutcome | null): void => {
+      // A signalled server answers nothing: it is about to end.
+      if (settled || signalled) return
+      settled = true
+      clearTimeout(timer)
+      removeSignalHandlers()
+      resolve(value)
+    }
     const timer = setTimeout(() => {
-      child.kill()
-      done(null)
-    }, FRESH_PROCESS_TIMEOUT_MS)
+      void endGroup().then(() => {
+        // A program in a group of its own may still hold this pipe open.
+        child.stdout?.destroy()
+        done({
+          ok: false,
+          error: {
+            kind: 'infrastructure',
+            message: `${call.name} did not finish: the time ran out after ${Number((timeoutMs / 60_000).toFixed(2))} minutes. The call may have done part of its work, so read its state before calling it again.`
+          }
+        })
+      })
+    }, timeoutMs)
+
     let out = ''
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (chunk: string) => {
@@ -444,6 +526,7 @@ export function runCallInFreshProcess(
     })
     child.on('error', () => done(null))
     child.on('close', () => {
+      if (cutOff) return
       for (const line of out.split('\n')) {
         if (line.trim().length === 0) continue
         let msg: { id?: unknown; result?: { isError?: unknown; structuredContent?: unknown } }

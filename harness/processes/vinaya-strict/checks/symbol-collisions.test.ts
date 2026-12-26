@@ -271,9 +271,6 @@ describe('symbol-collision detection', () => {
  *   - `LABEL`          — different label values per script
  *                        (`direct-main-push` vs `dead-branch-push`). Unfixed.
  *   - `LABEL_DESCRIPTION` — different description strings per script. Unfixed.
- *   - `listLabelNames` — same intent, different `sh` backend and error
- *                        handling (throws vs `?? []` on a parse failure).
- *                        Unfixed.
  *   - `locateBody`     — byte-identical in `open-issue.ts`/`open-pr.ts`. Harmless.
  *   - `main`           — nine standalone bin entrypoints. Each `main()` is
  *                        genuinely different code with a different signature
@@ -371,7 +368,6 @@ const KNOWN_COLLISIONS = [
   'isSpecFile',
   'LABEL',
   'LABEL_DESCRIPTION',
-  'listLabelNames',
   'locateBody',
   'main',
   'MARKER',

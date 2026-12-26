@@ -23,51 +23,39 @@ const sizeClasses: Record<HeadingSize, string> = {
   '4xl': 'text-4xl'
 }
 
-const variantClasses: Record<HeadingVariant, string> = {
-  display: 'text-5xl leading-none tracking-tighter sm:text-6xl lg:text-7xl',
-  headline: 'text-4xl leading-none tracking-tighter sm:text-6xl',
-  page: 'text-4xl leading-tight sm:text-5xl',
-  title: 'text-2xl leading-tight sm:text-3xl',
-  subtitle: 'text-lg leading-snug',
-  docTitle: 'text-4xl font-semibold leading-tight',
-  docSection: 'text-2xl font-semibold leading-snug',
-  docSubsection: 'text-lg font-semibold leading-snug'
+/** A role's own type. Each part gives way to the prop that sets it: `size` replaces every step of the role's size. */
+const roles: Record<HeadingVariant, { size: string; leading: string; weight?: string; tracking?: string }> = {
+  display: { size: 'text-5xl sm:text-6xl lg:text-7xl', leading: 'leading-none', tracking: 'tracking-tighter' },
+  headline: { size: 'text-4xl sm:text-6xl', leading: 'leading-none', tracking: 'tracking-tighter' },
+  page: { size: 'text-4xl sm:text-5xl', leading: 'leading-tight' },
+  title: { size: 'text-2xl sm:text-3xl', leading: 'leading-tight' },
+  subtitle: { size: 'text-lg', leading: 'leading-snug' },
+  docTitle: { size: 'text-4xl', leading: 'leading-tight', weight: 'font-semibold' },
+  docSection: { size: 'text-2xl', leading: 'leading-snug', weight: 'font-semibold' },
+  docSubsection: { size: 'text-lg', leading: 'leading-snug', weight: 'font-semibold' }
 }
 
 const Heading = React.forwardRef<HTMLHeadingElement, HeadingProps>(
   (
-    {
-      level = 2,
-      variant,
-      size,
-      weight = 'bold',
-      family,
-      tone,
-      leading,
-      tracking = 'tight',
-      caps,
-      plain,
-      className,
-      children,
-      ...props
-    },
+    { level = 2, variant, size, weight, family, tone, leading, tracking, caps, plain, className, children, ...props },
     ref
   ) => {
     const Tag = (plain ? 'div' : `h${level}`) as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
-    const sizeClass = size ? sizeClasses[size] : variant ? undefined : defaultSizeByLevel[level]
+    const role = variant && roles[variant]
 
     return (
       <Tag
         ref={ref}
         className={cn(
-          sizeClass,
-          weightClasses[weight],
-          trackingClasses[tracking],
-          caps && 'uppercase',
-          variant && variantClasses[variant],
+          // a written prop, else the role's own, else the heading's default; the size first, since a later size would
+          // take the line height with it
+          size ? sizeClasses[size] : (role?.size ?? defaultSizeByLevel[level]),
+          leading ? leadingClasses[leading] : role?.leading,
+          weight ? weightClasses[weight] : (role?.weight ?? weightClasses.bold),
+          tracking ? trackingClasses[tracking] : (role?.tracking ?? trackingClasses.tight),
           family && familyClasses[family],
           tone && toneClasses[tone],
-          leading && leadingClasses[leading],
+          caps && 'uppercase',
           className
         )}
         {...props}

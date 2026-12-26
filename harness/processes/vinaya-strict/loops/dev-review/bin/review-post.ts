@@ -1078,7 +1078,7 @@ function checkExtraction(
  * extractor (a verdict-author-verification fix) — a non-allowlisted
  * "VERDICT:"-shaped comment must never count toward self-verification either,
  * or "self-verified: clean" would not be a faithful proxy for what the real
- * merge gate concludes at CI time. Exported so `dev-review-loop.ts`'s
+ * merge gate concludes at CI time. Exported so the driver's
  * publication self-check can apply the SAME filter rather
  * than re-deriving one — see that file's `publishRound` doc comment.
  */

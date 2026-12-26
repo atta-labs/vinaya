@@ -41,9 +41,9 @@ import { DEVELOPER_TOOL_GATES } from '../loops/dev-review/actions/developer-dev-
 import { LOG_INVENTORY } from '../executing/log-inventory'
 import { createHandoff } from '../executing/handoff'
 import { noteHandoffCause, pauseCauseOf } from '../executing/pause-cause'
-import { driverDecidedPauseEvents, isHandleEvent } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { driverDecidedPauseEvents, isHandleEvent } from '../loops/dev-review/driver/round-assess'
 import { recordedHandoff } from './handoff-fakes'
-import { writeRunLifecycleEvent } from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+import { writeRunLifecycleEvent } from '../loops/dev-review/driver/driver-lifecycle'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'
 
 const processFolder = resolve(import.meta.dir, '..')

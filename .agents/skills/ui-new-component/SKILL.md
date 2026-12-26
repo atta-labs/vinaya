@@ -4,7 +4,7 @@ description: Add a missing UI component to the shared component library, @vinaya
 ---
 # Add a component to the shared library
 
-Use this when a page or app component under `apps/vinaya-*` needs a UI component the library does not have: a select, a tooltip, a dropdown menu, a checkbox, an accordion, a hover card, a toolbar. The library is the private workspace package `@vinaya/ui`, under `packages/ui/src`, and every Vinaya web app builds from it. The component is added to the library and then imported; it is never hand-rolled in the page.
+Use this when a page or app component under `apps/vinaya-*` needs a UI component the library does not have: a checkbox, a switch, a textarea, an accordion, a hover card, a toolbar, a context menu. The library is the private workspace package `@vinaya/ui`, under `packages/ui/src`, and every Vinaya web app builds from it. The component is added to the library and then imported; it is never hand-rolled in the page.
 
 This workflow follows the three UI rule files at the repository root. Read all three first; every step below assumes them:
 
@@ -23,16 +23,16 @@ First read the `ui-use-library` skill, `.agents/skills/ui-use-library/SKILL.md`:
 
   | shadcn component | Ariakit primitive |
   | --- | --- |
-  | `Select` | `Select` (`SelectProvider`, `Select`, `SelectPopover`, `SelectItem`) |
-  | `Tooltip` | `Tooltip` (`TooltipProvider`, `TooltipAnchor`, `Tooltip`) |
-  | `DropdownMenu`, `ContextMenu` | `Menu` (`MenuProvider`, `MenuButton`, `Menu`, `MenuItem`) |
+  | `ContextMenu` | `Menu` (`MenuProvider`, `Menu`, `MenuItem`), as the library's `DropdownMenu` |
   | `Menubar` | `Menubar` |
   | `Checkbox` | `Checkbox` |
   | `Accordion` | `Disclosure` |
   | `HoverCard` | `Hovercard` |
   | `Toolbar`, `ToggleGroup` | `Toolbar` |
   | `Combobox` | `Combobox` |
-  | `Form`, `Input`, `Label` | `Form` (`FormProvider`, `Form`, `FormInput`, `FormLabel`, `FormError`) |
+  | `Form`, `Label`, a field with help and error text | `Form` (`FormProvider`, `Form`, `FormInput`, `FormLabel`, `FormError`), round the library's `Input` |
+
+  `Select`, `Tooltip`, `DropdownMenu`, `Popover`, `RadioGroup` and `Input` are in the library already. Before building on an Ariakit part, look for `@deprecated` in its type file: `Select` there gives way to `ComboboxSelect`.
 
 Read the existing component whose primitive is closest — `packages/ui/src/components/popover.tsx` for anything that opens, `tabs.tsx` for a selection with an animated indicator, `toggle.tsx` for a pressed state, `button.tsx` for variants and `motion` — and follow its shape.
 
@@ -44,10 +44,11 @@ Create `packages/ui/src/components/<shadcn-name-in-kebab-case>.tsx`:
 2. One function per shadcn part, named as shadcn names it, each rendering its Ariakit primitive.
 3. Translate shadcn's props to Ariakit's inside the component, never at the call site: `onOpenChange` to the provider's `setOpen`, `onValueChange` to `setValue`, `asChild` to `render` through `resolveRender` from `../lib/slot`. A presentational part with no behaviour renders a styled element, through `Ariakit.Role` when it takes `asChild`.
 4. Put `data-slot='<part-name>'` on each part, and style states through the `data-*` and `aria-*` attributes Ariakit sets (`aria-expanded:`, `data-active-item:`, `aria-selected:`).
-5. Style only with the variables in `.claude/rules/ui-theme-tokens.md`, through Tailwind's semantic classes: `bg-popover text-popover-foreground` for a floating surface, `hover:bg-accent hover:text-accent-foreground` for a hover fill, `focus-visible:ring-ring/50` for focus, `rounded-md` for a radius. No palette class, no literal colour, no new variable, no inline style except a runtime-computed value. The package's global stylesheet, `packages/ui/src/styles/globals.css`, already scans the package's own files with `@source`, so a class used only in the new component reaches every app's stylesheet.
-6. Animate with `motion` from `motion/react`, passed as the Ariakit element (`render={<motion.div … />}`), and honour reduced motion with `useReducedMotion()` or `<MotionConfig reducedMotion='user'>`.
+5. Style only with the variables in `.claude/rules/ui-theme-tokens.md`, through Tailwind's semantic classes: `bg-popover text-popover-foreground` for a floating surface, `hover:bg-accent hover:text-accent-foreground` for a hover fill, `rounded-md` for a radius. The focus line comes from `globals.css`: write no focus class, add `-outline-offset-2` in a box that cuts at its edge, and keep `outline-none` for a popup's own container. No palette class, no literal colour, no new variable, no inline style except a runtime-computed value. The package's global stylesheet, `packages/ui/src/styles/globals.css`, already scans the package's own files with `@source`, so a class used only in the new component reaches every app's stylesheet.
+6. Animate a popup's enter and exit with a CSS transition on `data-enter`, as `popupMotion` in `popover.tsx`; animate a moving indicator, a spring or a layout change with `motion` from `motion/react`, passed as the Ariakit element (`render={<motion.div … />}`). Give both a still for reduced motion: `motion-reduce:` classes, `useReducedMotion()` or `<MotionConfig reducedMotion='user'>`.
 7. Icons inside the component are `lucide-react` (`ChevronDownIcon`, `CheckIcon`, `XIcon`).
-8. Export each part and its `…Props` type by name at the bottom of the file.
+8. Give it every state in the table "States every control shows" in `.claude/rules/ui-components.md`, a target of at least 24 by 24px, and a way to be named (`aria-label` passes through).
+9. Export each part and its `…Props` type by name at the bottom of the file.
 
 ## 4. Add it to the library's index
 
@@ -59,6 +60,9 @@ Import it in the page from `@vinaya/ui` and pass only shadcn's props: its `varia
 
 ## 6. Check it
 
-- Run the app that uses it — for the portal, `bun run --cwd apps/vinaya-portal dev` — and open the page in both colour schemes: the component follows the theme in light and dark, works with the keyboard alone (Tab, the arrow keys, Enter, Escape), and holds still with the system's reduced-motion setting on.
+- Run the app that uses it — for the portal, `bun run --cwd apps/vinaya-portal dev` — and go through "Look at it rendered" in the `ui-design-page` skill (`.agents/skills/ui-design-page/SKILL.md`). For a component, three points matter most: it works with the keyboard alone (Tab, the arrow keys, Enter, Escape) and you can always see where the focus is; it reads in light and in dark; it holds still with the system's reduced-motion setting on.
+- Measure its text, its edge and its focus line, as `.claude/rules/ui-theme-tokens.md` shows under Contrast.
 - Search the new file for literals: `grep -nE "#[0-9a-fA-F]{3,8}\b|oklch\(|hsla?\(|rgba?\(|style=\{" packages/ui/src/components/<name>.tsx` prints nothing, apart from a `style` that carries a runtime-computed value.
-- Commit: the commit hook formats, lints and typechecks the package and the apps that import it; CI runs the `atta-labs/ui-rules` check, which enforces the three rule files in the web apps and in both shared packages.
+- Add a row for it to the table in the `ui-use-library` skill.
+- Show it on the design system, under `apps/vinaya-portal/src/app/design-system/`. A control a page uses: an entry in `CONTROLS` in `_data/controls.ts` and its rows in `SPECIMENS` in `_components/controls/specimens.tsx` (`/design-system/controls`). A piece only Vinaya has: an entry in `PRODUCT_GROUPS` in `_data/product.ts` and its specimen in `PIECES` in `_components/product/pieces.tsx` (`/design-system/product`).
+- Commit: the commit hook formats, lints and typechecks the package and the apps that import it; CI runs the `atta-labs/ui-rules` check. A green check covers colours and arbitrary values, not behaviour or looks.

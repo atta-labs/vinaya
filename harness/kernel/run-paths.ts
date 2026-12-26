@@ -306,7 +306,7 @@ export function scopeFromSegment(segment: string): RunScope {
 /**
  * Set by every driver on ITSELF, first thing, before it resolves a single
  * path — `markProcessUnattended` below is the one writer, and
- * `devReviewLoop`/`cancelDevReviewLoop`/`runTask`/`startBackgroundRun` are
+ * `cancelDevReviewLoop`/`runTask`/`startBackgroundRun` are
  * its callers. Without a writer, the driver — the one caller the
  * default-branch rule exists to protect — would be classified ATTENDED and
  * honour the working tree's `runtimeDir` unchecked.

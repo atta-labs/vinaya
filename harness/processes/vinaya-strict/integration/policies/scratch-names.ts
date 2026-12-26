@@ -8,7 +8,7 @@
  */
 
 import type { ScratchNamePolicy } from '@harness/kernel/isolation/worker-boundary.js'
-import { isReviewerScratchName } from '../../loops/dev-review/standalone/dev-review-loop/reviewer-isolation.js'
+import { isReviewerScratchName } from '../../loops/dev-review/driver/reviewer-isolation.js'
 
 export const VINAYA_SCRATCH_NAMES: ScratchNamePolicy = {
   isExemptScratchName: (name, role) => {

@@ -18,11 +18,13 @@
       "council decide",
       "eject",
       "doctrine",
+      "build",
       "batch run",
       "batch status",
       "task run",
       "task status",
       "task switch",
+      "vibe check",
       "vibe review",
       "vibe ship",
       "pr rule",
@@ -35,6 +37,7 @@
   "files": {
     "human-command": [
       "src/commands/batch.ts",
+      "src/commands/build.ts",
       "src/commands/demo.ts",
       "src/commands/doctor.ts",
       "src/commands/doctrine.ts",
@@ -53,6 +56,7 @@
       "src/commands/task-status.ts",
       "src/commands/task-switch.ts",
       "src/commands/upgrade.ts",
+      "src/commands/vibe-check.ts",
       "src/commands/vibe-review.ts",
       "src/commands/vibe-ship.ts"
     ],

@@ -4,6 +4,7 @@ import {
   bodyOutsideDocumentation,
   type IssueText,
   issueJudgedPartsHash,
+  issueJudgedPartsHashOutsideConflicts,
   issueReviewedPartsHash,
   issueScopeHashes,
   issueTextHash,
@@ -67,6 +68,24 @@ describe('issueTextHash', () => {
     expect(issueTextHash({ ...base, title: 'other' })).not.toBe(issueTextHash(base))
     expect(issueTextHash({ ...base, body: 'a\nc' })).not.toBe(issueTextHash(base))
     expect(issueTextHash({ ...base, labels: ['x'] })).not.toBe(issueTextHash(base))
+  })
+})
+
+describe('the judged-parts hashes', () => {
+  const edges = (conflicts: string, depends = '—') =>
+    text(1, { body: `**Dependency rationale** — \`Depends-on: ${depends}\`; \`Conflicts-with: ${conflicts}\`.` })
+
+  it('keeps the hash a published record stores covering the conflict edges, unchanged in value', () => {
+    expect(issueJudgedPartsHash(edges('#41'))).not.toBe(issueJudgedPartsHash(edges('—')))
+    expect(issueJudgedPartsHash(edges('#41'))).toBe(
+      'sha256:232424b2060c4245d7ef23dd2511e870e4010cc2188b4ca2e1c4acb5c651daa8'
+    )
+  })
+
+  it('leaves only the conflict edges out of the draft hash', () => {
+    const outside = issueJudgedPartsHashOutsideConflicts
+    expect(outside(edges('#41'))).toBe(outside(edges('—')))
+    expect(outside(edges('—', '2'))).not.toBe(outside(edges('—')))
   })
 })
 

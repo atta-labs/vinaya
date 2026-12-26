@@ -237,7 +237,7 @@ export type Observations =
  * ended with a dirty worktree or local commits ahead of the remote, and no
  * new head appeared on the branch even after one foreground resume asking
  * it to commit and push. Same shape as the driver-decided reasons above:
- * `devReviewLoop` detects and decides this itself (reading the worktree's
+ * the driver detects and decides this itself (reading the worktree's
  * own git status, not something `assessRound` can see from an
  * `Observations` value) — it exists only so this pause shares the same
  * vocabulary and rendering path every other pause reason already uses.

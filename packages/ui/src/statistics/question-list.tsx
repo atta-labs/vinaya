@@ -1,8 +1,8 @@
 'use client'
 
-import { Button as AriakitButton } from '@ariakit/react'
 import type { StatisticsAnswer, StatisticsAnswerId } from '@vinaya/statistics'
 import { ChevronRight } from 'lucide-react'
+import { Button, Text } from '../components'
 import { cn } from '../lib/utils'
 import { UNKNOWN_FIGURE } from './answer-card'
 import { STATISTICS_TONE_INK } from './parts'
@@ -27,45 +27,46 @@ export function StatisticsQuestionList({
         const on = picked === answer.id
         return (
           <div key={answer.id} role='listitem' className='border-b border-border last:border-b-0'>
-            <AriakitButton
+            <Button
+              variant='ghost'
+              size='block'
               aria-pressed={on}
               data-answer={answer.id}
               onClick={() => onPick(answer.id)}
               className={cn(
-                'group grid w-full cursor-pointer grid-cols-[2.25rem_minmax(0,1fr)_1rem] items-baseline gap-x-3 gap-y-1 px-4 py-3 text-left outline-none transition-colors hover:bg-accent/40 focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50',
+                // the rows touch, so the focus line stands inside its own
+                'group grid w-full grid-cols-[2.25rem_minmax(0,1fr)_1rem] items-baseline gap-x-3 gap-y-1 rounded-none px-4 py-3 -outline-offset-2',
                 '@lg:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,0.9fr)_1rem]',
-                on && 'bg-primary/8'
+                on && 'bg-primary/5'
               )}
             >
-              <span className='font-mono text-[0.6875rem] tracking-[0.12em] text-muted-foreground'>
+              <Text as='span' size='2xs' family='mono' tone='muted' tracking='widest'>
                 {answer.number}
-              </span>
-              <span
-                className={cn(
-                  'text-[0.9375rem] leading-snug',
-                  on ? 'font-semibold text-foreground' : 'text-foreground'
-                )}
-              >
+              </Text>
+              <Text as='span' size='md' weight={on ? 'semibold' : 'normal'} tone='foreground' leading='snug'>
                 {answer.question}
-              </span>
-              <span
+              </Text>
+              <Text
+                as='span'
+                size='sm'
+                family='mono'
                 className={cn(
-                  'col-start-2 row-start-2 min-w-0 font-mono @lg:truncate text-[0.8125rem] @lg:col-start-3 @lg:row-start-1',
+                  'col-start-2 row-start-2 min-w-0 @lg:truncate @lg:col-start-3 @lg:row-start-1',
                   STATISTICS_TONE_INK[answer.figure === null ? 'muted' : answer.figureTone]
                 )}
                 title={`${answer.figure ?? UNKNOWN_FIGURE} ${answer.figureLabel}`}
               >
                 {answer.figure ?? UNKNOWN_FIGURE}
                 <span className='text-muted-foreground'> {answer.figureLabel}</span>
-              </span>
+              </Text>
               <ChevronRight
                 aria-hidden
                 className={cn(
-                  'col-start-3 row-start-1 size-4 self-center text-muted-foreground transition-transform @lg:col-start-4',
-                  on ? 'text-primary' : 'group-hover:translate-x-0.5'
+                  'col-start-3 row-start-1 size-4 self-center text-muted-foreground transition-transform motion-reduce:transition-none @lg:col-start-4',
+                  on ? 'text-primary' : 'group-hover:translate-x-0.5 motion-reduce:group-hover:translate-x-0'
                 )}
               />
-            </AriakitButton>
+            </Button>
           </div>
         )
       })}

@@ -18,6 +18,7 @@ import {
   containedProgressDir,
   copyCaptureTail,
   type FileProgress,
+  firstFailingTest,
   PROGRESS_SUMMARY_INTERVAL_MS,
   ProgressReader,
   type ProgressRecord,
@@ -111,6 +112,75 @@ describe('the closed-block rule', () => {
     const tally = new TestRunTally(2)
     for (const file of closed) tally.add(file)
     expect(tally.failed).toBe(1)
+  })
+})
+
+/** What Bun prints for a hook that throws: the code frame, the error, the stack and the failure line. */
+const hookFailure = (errorLines: string[], name = '(unnamed)'): string[] => [
+  '2 |   afterAll(() => {',
+  "3 |     throw new Error('hook broke')",
+  '                                  ^',
+  ...errorLines,
+  '      at <anonymous> (/repo/tests/a.test.ts:3:35)',
+  `(fail) ${name} [0.13ms]`
+]
+
+/** The first failure a live run reports for the last file of this output. */
+function liveFailure(lines: string[]): string | null {
+  const parser = new BunProgressParser()
+  const file = [...parser.feed(`${['tests/a.test.ts:', ...lines].join('\n')}\n`), ...parser.closeOpen()].at(-1)
+  return file && file.outcome !== 'interrupted' ? file.firstFailure : null
+}
+
+/** The same output as a CI job log holds it, each line stamped. */
+const jobLog = (lines: string[]): string =>
+  ['tests/a.test.ts:', ...lines].map((line) => `2026-01-01T01:22:47.5207886Z ${line}`).join('\n')
+
+describe('an unnamed failure carries its error text', () => {
+  const output = hookFailure(['error: hook broke', 'second line of the message'])
+
+  it('in the progress line of a live run', () => {
+    const parser = new BunProgressParser()
+    const [file] = [...parser.feed(`tests/a.test.ts:\n${output.join('\n')}\n`), ...parser.closeOpen()]
+    expect(testFileLine(file as FileProgress, '1/1')).toBe(
+      'test progress: 1/1 tests/a.test.ts ✗, 0 ms — first failing test: error: hook broke'
+    )
+  })
+
+  it('in the progress line of a CI excerpt', () => {
+    expect(ciJobLine({ name: 'b', ok: false, ms: 5, firstFailure: firstFailingTest(jobLog(output)) })).toBe(
+      'CI progress: b ✗, 5 ms — first failing test: tests/a.test.ts: error: hook broke'
+    )
+  })
+
+  it('cut to a fixed length and cleaned of control characters', () => {
+    const long = hookFailure([`error: ${String.fromCharCode(27)}[31m${'x'.repeat(500)}`])
+    for (const failure of [liveFailure(long), firstFailingTest(jobLog(long))?.test ?? null]) {
+      expect(Array.from(failure ?? '')).toHaveLength(200)
+      const line = testFileLine({ file: 'a', outcome: 'fail', firstFailure: failure, ms: 1 }, null)
+      expect(line).toContain('first failing test: error:  [31mx')
+      expect(line.endsWith('x…')).toBe(true)
+    }
+  })
+
+  it('taking the last error line above the failure', () => {
+    const two = hookFailure(['error: logged earlier', 'error: hook broke'])
+    expect(liveFailure(two)).toBe('error: hook broke')
+    expect(firstFailingTest(jobLog(two))?.test).toBe('error: hook broke')
+  })
+})
+
+describe('a failure reported as Bun named it', () => {
+  it.each([
+    ['a named failure', hookFailure(['error: hook broke'], 'adds up'), 'adds up'],
+    ['a name that only ends with the placeholder', hookFailure(['error: x'], 'group > (unnamed)'), 'group > (unnamed)'],
+    ['no error line', hookFailure([]), '(unnamed)'],
+    ['an indented error line', hookFailure(['  error: quoted']), '(unnamed)'],
+    ['an error above an earlier result line', ['error: earlier', '(pass) one', ...hookFailure([])], '(unnamed)'],
+    ['an error above an earlier file header', ['error: earlier', 'tests/b.test.ts:', ...hookFailure([])], '(unnamed)']
+  ])('%s', (_case, lines, expected) => {
+    expect(liveFailure(lines)).toBe(expected)
+    expect(firstFailingTest(jobLog(lines))?.test).toBe(expected)
   })
 })
 

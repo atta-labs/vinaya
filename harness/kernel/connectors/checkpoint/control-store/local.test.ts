@@ -20,7 +20,6 @@ import {
   defaultControlStoreDeps,
   readLiveProcessStart,
   TaskLockTimeoutError,
-  mkdirNoSymlinks,
   appendTransition,
   attemptEpochClaim,
   consumeResolutionOnce,
@@ -226,7 +225,7 @@ describe('writeLoopState / readLoopState (control-store-v1 task 4, O1)', () => {
     // and from torn JSON (something readable but unparseable). Before the
     // fix, `readIfExists` rethrew this raw and `readLoopState` had no catch
     // of its own, so it escaped every caller — `recoverLoopState` in
-    // `dev-review-loop.ts` included, before that function's own try block
+    // the driver included, before that function's own try block
     // even starts — reproducing round 1's "escapes uncaught instead of a
     // decided pause" failure class through a different trigger.
     const path = join(dir, '554', 'control', 'loop-state.json')
@@ -369,6 +368,134 @@ describe('stale writes are refused inside the store', () => {
     expect(transitions.map((t) => (t.status === 'ok' ? t.value : t))).toEqual([t1, t2])
     expect(t1.seq).toBe(0)
     expect(t2.seq).toBe(1)
+  })
+})
+
+function slotPath(task: number, epoch: number): string {
+  return join(dir, String(task), 'control', 'ownership', `epoch-${String(epoch).padStart(6, '0')}.json`)
+}
+
+function filesUnder(root: string): string[] {
+  return (readdirSync(root, { recursive: true }) as string[]).sort()
+}
+
+const TORN_SLOT = '{"version":1,"kind":"ow'
+
+const fencedWrites: [string, (epoch: number) => unknown][] = [
+  [
+    'a run',
+    (epoch) => writeRun(deps, 551, epoch, { runId: 'run-a', pid: 100, host: 'box', startedAt: clock.toISOString() })
+  ],
+  [
+    'an input',
+    (epoch) =>
+      writeInput(deps, 551, epoch, {
+        runId: 'run-a',
+        source: 'fresh',
+        pr: null,
+        round: 0,
+        recordedAt: clock.toISOString()
+      })
+  ],
+  [
+    'a transition',
+    (epoch) => appendTransition(deps, 551, epoch, { from: 'active', to: 'paused', at: clock.toISOString() })
+  ],
+  [
+    'an effect',
+    (epoch) =>
+      writeEffect(deps, 551, epoch, 'round-1-summary', {
+        operation: 'pr-comment',
+        target: 'pr:600',
+        inputVersion: 1,
+        payloadDigest: 'deadbeef',
+        status: 'started',
+        recordedAt: clock.toISOString()
+      })
+  ],
+  ['an escalation', (epoch) => writeEscalation(deps, 551, epoch, escalationInput)],
+  [
+    'a resolution',
+    (epoch) =>
+      consumeResolutionOnce(deps, 551, epoch, {
+        escalationId: 'escalation-1',
+        decision: 'resume',
+        authenticatedBy: 'principal-login',
+        authenticatedFrom: '617-1',
+        consumedAt: clock.toISOString()
+      })
+  ]
+]
+
+function refusalOf(write: () => unknown): StaleEpochWriteError {
+  try {
+    write()
+  } catch (err) {
+    if (err instanceof StaleEpochWriteError) return err
+    throw err
+  }
+  throw new Error('the write was accepted')
+}
+
+function writeAll(epoch: number): void {
+  for (const [, write] of fencedWrites) write(epoch)
+}
+
+describe('a newer ownership slot that cannot be read still supersedes the older owner', () => {
+  const unreadable: [string, string][] = [
+    ['torn', TORN_SLOT],
+    ['of an unknown version', JSON.stringify({ version: 99, kind: 'ownership' })]
+  ]
+  for (const [shape, contents] of unreadable) {
+    for (const [what, write] of fencedWrites) {
+      it(`refuses ${what} from the older owner when the newer slot is ${shape}, and writes nothing`, () => {
+        acquireOwnership(deps, 551, 'run-a')
+        acquireOwnership(deps, 551, 'run-b')
+        writeFileSync(slotPath(551, 2), contents, 'utf8')
+        const before = filesUnder(dir)
+
+        const refusal = refusalOf(() => write(1))
+        expect(refusal).toMatchObject({ attemptedEpoch: 1, currentEpoch: 2, currentUnreadable: true })
+        expect(refusal.message).toContain('at epoch 1 — the current epoch is 2, whose ownership slot cannot be read')
+        expect(filesUnder(dir)).toEqual(before)
+      })
+    }
+  }
+
+  it('names the newest slot without calling it unreadable when its record can be read', () => {
+    acquireOwnership(deps, 551, 'run-a')
+    acquireOwnership(deps, 551, 'run-b')
+
+    const refusal = refusalOf(() => writeAll(1))
+    expect(refusal.message).toEndWith('at epoch 1 — the current epoch is 2')
+  })
+
+  for (const count of [1, 2]) {
+    it(`accepts the new owner's write after a claim over ${count} unreadable slot(s)`, () => {
+      acquireOwnership(deps, 551, 'run-a')
+      for (let epoch = 2; epoch <= count + 1; epoch++) writeFileSync(slotPath(551, epoch), TORN_SLOT, 'utf8')
+
+      const claim = acquireOwnership(deps, 551, 'run-b')
+      expect(claim).toMatchObject({ acquired: true, epoch: count + 1 })
+      writeAll(count + 1)
+      expect(() => writeAll(1)).toThrow(StaleEpochWriteError)
+    })
+  }
+
+  it("claims a task whose only slot is unreadable at that slot's number", () => {
+    mkdirSync(join(dir, '551', 'control', 'ownership'), { recursive: true })
+    writeFileSync(slotPath(551, 3), TORN_SLOT, 'utf8')
+
+    expect(acquireOwnership(deps, 551, 'run-a')).toMatchObject({ acquired: true, epoch: 3 })
+    writeAll(3)
+  })
+
+  it('refuses nothing for an unreadable slot older than the newest readable one', () => {
+    acquireOwnership(deps, 551, 'run-a')
+    acquireOwnership(deps, 551, 'run-b')
+    writeFileSync(slotPath(551, 1), TORN_SLOT, 'utf8')
+
+    expect(() => writeAll(2)).not.toThrow()
   })
 })
 
@@ -1199,6 +1326,73 @@ describe('the task lock, when its holder pid now belongs to another process', ()
     )
     expect((thrown as TaskLockTimeoutError).lockPath).toBe(lockPathOf(748))
   })
+})
+
+// A holder that names this process's own pid: either a hold of this process's
+// own, or one left by a dead process whose pid this process was given.
+describe('the task lock, when its holder pid is the pid of this process', () => {
+  function lockPathOf(task: number): string {
+    return join(dir, String(task), 'control', 'task.lock')
+  }
+
+  function writeLock(task: number, processStart?: string | null): string {
+    mkdirSync(join(dir, String(task), 'control'), { recursive: true, mode: 0o700 })
+    const raw = JSON.stringify({
+      pid: process.pid,
+      host: hostname(),
+      token: `t-${task}`,
+      acquiredAt: clock.toISOString(),
+      processStart
+    })
+    writeFileSync(lockPathOf(task), raw)
+    return raw
+  }
+
+  it('a lock recording another start, read the same way, is taken over and the hold names the dead holder', () => {
+    writeLock(751, 'ticks:100')
+    const hold = acquireTaskLock(deps, 751, { waitMs: 50, readProcessStart: () => 'ticks:200' })
+    expect(hold.tookOverFrom?.token).toBe('t-751')
+    expect(hold.tookOverFrom?.pid).toBe(process.pid)
+    hold.release()
+    expect(existsSync(lockPathOf(751))).toBe(false)
+  })
+
+  const liveCases: [string, number, string | null | undefined, string | null][] = [
+    ['an equal start', 752, 'ticks:100', 'ticks:100'],
+    ['an absent recorded start', 753, undefined, 'ticks:200'],
+    ['a null recorded start', 754, null, 'ticks:200'],
+    ['a start that cannot be read now', 755, 'ticks:100', null],
+    ['a start read another way', 756, 'ticks:100', 'lstart:Mon Nov 30 10:00:00 2026']
+  ]
+
+  for (const [name, task, recorded, now] of liveCases) {
+    it(`${name} counts as a live holder: the call throws and the lock file is unchanged`, () => {
+      const raw = writeLock(task, recorded)
+      expect(() => acquireTaskLock(deps, task, { waitMs: 50, readProcessStart: () => now })).toThrow(
+        TaskLockTimeoutError
+      )
+      expect(readFileSync(lockPathOf(task), 'utf8')).toBe(raw)
+    })
+  }
+
+  it('a lock this process holds is never taken over by a second request from it', () => {
+    const hold = acquireTaskLock(deps, 757)
+    const raw = readFileSync(lockPathOf(757), 'utf8')
+    expect(() => acquireTaskLock(deps, 757, { waitMs: 50 })).toThrow(TaskLockTimeoutError)
+    expect(readFileSync(lockPathOf(757), 'utf8')).toBe(raw)
+    hold.release()
+  })
+
+  // A sandbox can refuse the program that reads a start; with none read, the holder counts as live.
+  it.skipIf(readLiveProcessStart(process.pid) === null)(
+    'with no reader passed, a lock recording another start than the one of this process is taken over',
+    () => {
+      writeLock(758, `${readLiveProcessStart(process.pid)} earlier`)
+      const hold = acquireTaskLock(deps, 758, { waitMs: 50 })
+      expect(hold.tookOverFrom?.token).toBe('t-758')
+      hold.release()
+    }
+  )
 })
 
 // The live reader against real processes. Where `/proc` exists the start must

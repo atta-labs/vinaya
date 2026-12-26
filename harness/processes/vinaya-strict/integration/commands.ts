@@ -31,18 +31,57 @@ export type Command = {
 
 export const COMMANDS: readonly Command[] = [
   {
+    name: 'build',
+    needs: ['forge', 'default-branch', 'operator-seat'],
+    description: 'Turn a document into a checked and reviewed plan, then publish it and start its batch once approved',
+    flags: [
+      { flag: '--agent <claude|codex>', description: 'Vendor that plans the document and runs the batch' },
+      { flag: '--approve <fingerprint>', description: "The reviewed plan's fingerprint that the Principal approves" }
+    ],
+    details: [
+      'Run `vinaya build <document> --agent <claude|codex>` with the path of a text file: a problem, a feature idea or a spec. The checkout must be at the remote default branch’s tip, with no uncommitted change to a tracked file other than the document. The command dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner reads the code, cuts the document into the tasks of one tranche and stores the plan draft. The tranche is named after the file, with `-v1` added unless the name ends in a version.',
+      'The command then writes the document into the draft as its agreed scope, runs the whole-plan check and runs one plan review round. The reviewer reads the document itself and answers whether each item of it is assigned to exactly one task or listed as left out. A blocking finding stops the command, which prints every finding and no fingerprint. Otherwise it prints the tasks in order, what the plan leaves out and the draft’s fingerprint, and stops. Nothing is published.',
+      'Run `vinaya build --approve <fingerprint>` as a configured Principal to record the approval, publish the plan’s Issues and start the tranche’s batch in the background, as `vinaya batch run <tranche> --agent <claude|codex> --background` does, with the vendor of the first run. The approving run refuses inside an agent session Vinaya dispatched. When publishing or the batch start fails, run the same command again: no Issue is published twice. Merging is the batch’s own: with `factoryMode` on it merges each green pull request, and with it off the tasks end ready to merge.',
+      'Running the command again for the same document never plans it twice. It continues the step that stopped, or prints where the plan stands: waiting for approval with its fingerprint, published, or with its batch started. After a blocking finding, revise the stored plan with the Planner’s tools and run the command again; an unrevised plan is not reviewed a second time. A document that changed after it was planned is refused until its text is restored or saved under another file name.'
+    ],
+    status: 'shipped'
+  },
+  {
+    name: 'vibe check',
+    needs: [],
+    description: 'List every fast failure of a branch at once: changed-file lint, registered checks and type check',
+    flags: [{ flag: '--committed', description: 'Judge the last commit alone, leaving uncommitted files out' }],
+    details: [
+      'Run `vinaya vibe check` in any worktree. It commits the worktree’s content to a private commit object, built with a temporary index file: changed tracked files and untracked files git does not ignore, never a submodule. It prints which uncommitted files it included. Your files, index, branch and commits stay as they are. With `--committed` it judges the last commit alone.',
+      'The private commit is checked out in a throwaway detached worktree with its own install. There, Biome lints the files changed since the default branch, the registered checks run with `--all --local`, and `turbo typecheck --affected` runs, each to its end, so a failing step never hides a later one. A check that needs an open pull request is printed as skipped, not passed. A repository without Biome or Turbo has that step printed as skipped. The worktree is removed on every exit, a signal included.',
+      'Each step prints its measured time. No test runs: the tests run in CI. The command exits 1 when any step failed.'
+    ],
+    status: 'shipped'
+  },
+  {
     name: 'vibe ship',
     needs: ['forge'],
     description:
       'Turn a finished pair-programming branch into a planned Issue, a frozen brief and an open pull request',
     flags: [
-      { flag: '--agent <claude|codex>', description: 'Planner vendor that drafts and reviews the Issue' },
-      { flag: '--approve <fingerprint>', description: "The checked draft's fingerprint the Principal approves" }
+      {
+        flag: '--agent <claude|codex>',
+        description: 'Planner vendor that drafts the Issue, or the agent that reviews an update'
+      },
+      {
+        flag: '--adds <sentence>',
+        description: 'An outcome sentence an update adds to the Issue, given once per new behavior'
+      },
+      {
+        flag: '--approve <fingerprint>',
+        description: "The checked draft's fingerprint, or an update's, that the Principal approves"
+      }
     ],
     details: [
-      'Run `vinaya vibe ship --agent <claude|codex>` from a committed branch, in any worktree of the repository, that is ahead of the default branch. It refuses, before any Planner starts, a branch whose stored draft already records a published Issue, and names that Issue. Otherwise it dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner writes only a title that names its type, a few lines on what changed and why, and one to three outcome sentences. The command composes the rest of the light vibe Issue from the branch diff: the Project line from the registered projects of the changed paths, the Surface from the changed paths’ directories, the Boundary’s pinned files from the changed files, the `vinaya/vibe` label and the draft’s head. It stores the draft through the Planner tool server and stops as soon as the draft passes the whole-draft check with no blocking finding. A vibe Issue is a short record of the finished change, gated by that check and by the pull request’s own checks and code review, so nothing reviews its plan. The command prints the draft’s fingerprint, the Issue title and body, and the command that continues.',
-      'Run `vinaya vibe ship --approve <fingerprint>` as a configured Principal to record the approval and publish the Issue. The command freezes the brief from a throwaway detached checkout at the remote default branch tip, pushes the branch as `task/issue-<n>`, fills the evidence with `vinaya-pr-report` and opens the pull request with `vinaya-pr create`. It then marks the current session Log run with the Issue and the `vibe` workflow. No checkout of yours is switched, fast-forwarded or required to be clean.',
-      'When a step after publishing fails, the command names the step and the Issue; run `vinaya vibe ship --approve <fingerprint>` again to resume from that step without approving or publishing again. The approving run refuses inside an agent session Vinaya dispatched, so only the Principal runs it.'
+      'Run `vinaya vibe ship --agent <claude|codex>` from a committed branch, in any worktree of the repository, that is ahead of the default branch. A branch whose Issue is already published is updated instead, as the last paragraph says, and no Planner starts. Otherwise it runs the steps of `vinaya vibe check --committed` on the commit to ship and stops with every finding when one fails; an uncommitted file beside that commit changes nothing in the answer. Otherwise it dispatches a Planner on that vendor with the Planner tool server minus `plan_approve` and `plan_publish`. The Planner writes only a title that names its type, a few lines on what changed and why, and one to three outcome sentences. The command composes the rest of the light vibe Issue from the branch diff: the Project line from the registered projects of the changed paths, the Surface from the changed paths’ directories, the Boundary’s pinned files from the changed files, the `vinaya/vibe` label and the draft’s head. It stores the draft through the Planner tool server and stops as soon as the draft passes the whole-draft check with no blocking finding. A vibe Issue is a short record of the finished change, gated by that check and by the pull request’s own checks and code review, so nothing reviews its plan. The command prints the draft’s fingerprint, the Issue title and body, and the command that continues.',
+      'Run `vinaya vibe ship --approve <fingerprint>` as a configured Principal to record the approval and publish the Issue. The command freezes the brief from a throwaway detached checkout at the remote default branch tip, pushes the branch as `task/issue-<n>`, fills the evidence with `vinaya-pr-report` and opens the pull request with `vinaya-pr create`. When the default branch lets a ready push leave its tests to required CI, that push runs every check and the type check and leaves the selected tests to the required check; the Test plan and Evidence then name that check as pending on the pushed commit. Without that setting the tests run locally. It then marks the current session Log run with the Issue and the `vibe` workflow, runs the review, and ends saying whether the required checks on the pushed commit are green, red or still running, and that the pull request is not ready to merge while they are not green. No checkout of yours is switched, fast-forwarded or required to be clean.',
+      'When a step after publishing fails, the command names the step and the Issue; run `vinaya vibe ship --approve <fingerprint>` again to resume from that step without approving or publishing again. While no commit of this ship has reached the code host, for example after a refused install or a refused push, that run ships the branch’s last commit: commit the fix and run it again. A commit the Issue does not describe yet passes the fast checks first, a failing one stopping with every finding and nothing written; then the Issue’s Surface folders, pinned files and Project line follow it, its frozen brief is superseded and the record on the Issue lists what was added. The first approval covers it, except when it newly changes a protected administrative path: the command then stops before any write and continues only with `--approve` and the fingerprint it printed. Once a commit reached the code host, every later run finishes with that commit. A task branch that cannot be read, or that holds a commit the ship did not record, stops the command with nothing pushed. The approving run refuses inside an agent session Vinaya dispatched, so only the Principal runs it.',
+      'Run `vinaya vibe ship --agent <claude|codex>` again on a branch whose vibe pull request is open to update that pull request: the Issue, its frozen brief, the pushed commit, the marked parts of the pull request text and its Evidence are brought level with the branch’s last commit, and the review runs with that agent. Each `--adds <sentence>` adds one outcome sentence to the Issue; a sentence the Issue already holds adds nothing, and without `--adds` the outcomes stay. A file in a folder the first ship did not touch joins the Surface, and the command and the record on the Issue name that folder. An update asks for no approval, except when the branch newly changes a protected administrative path: it then stops before any write, names each path and prints a fingerprint, and `vinaya vibe ship --approve <fingerprint>` continues it. Each step is decided from what the code host shows, so a stopped update is finished by running the same command again without repeating a step. A branch that does not descend from the pushed commit, a closed or merged pull request, a caller who is not a configured Principal and an agent session Vinaya dispatched are refused, each with what to do. Text you wrote outside the marked parts stays, and uncommitted files neither block the update nor enter it.'
     ],
     status: 'shipped'
   },
@@ -50,9 +89,16 @@ export const COMMANDS: readonly Command[] = [
     name: 'vibe review',
     needs: ['forge'],
     description: 'Run the code and security reviewers on an open vibe pull request',
-    flags: [{ flag: '--agent <claude|codex>', description: 'Reviewer vendor for both roles' }],
+    flags: [
+      { flag: '--agent <claude|codex>', description: 'Reviewer vendor for both roles' },
+      {
+        flag: '--full',
+        description: 'Judge the whole pull request even when an approval pair covers an earlier commit'
+      }
+    ],
     details: [
       'Run `vinaya vibe review <pr> --agent <claude|codex>` on an open pull request with a `task/issue-<n>` head branch and a frozen Issue brief. Both roles judge the same pull request head using the review loop’s staged inputs and reviewer prompts.',
+      'When both newest verdicts approve an earlier commit, the reviewers judge only what is new: the change between the pull request’s own patch at that commit and at the head, with no line the default branch alone brought in, beside the two approvals; they can still read every file of the head, and their verdicts name it. That holds only when both approvals are clean under today’s policy and name one commit the head descends from, no newer scope ruling exists, they name a brief a configured Principal froze for the Issue, and every outcome they judged is still there, word for word and in the same order. An outcome added since is judged in full, and each outcome the change touches is judged again. Otherwise, and with `--full`, the whole pull request is judged. The command prints which kind of review ran and why, and after a review of the change one comment on the pull request names the commit it started from.',
       'When both reviews approve and `atta-labs/secret-scan` passes on that head, a configured Principal can publish the verdict pair. The command re-reads both comments through the merge gate. Otherwise it reports the findings or the reason it refused publication. Reviewer runs are logged against the Issue under the `vibe` workflow.'
     ],
     status: 'shipped'
@@ -99,7 +145,7 @@ export const COMMANDS: readonly Command[] = [
       }
     ],
     details: [
-      "Writes (or appends to) `.vinaya/projects.md` — the registry Vinaya Studio's tranche board resolves a project's board link against. Idempotent: re-running with the same name updates nothing.",
+      'Writes (or appends to) `.vinaya/projects.md`, the registry a task’s `**Project:**` field and the Statistics project filter are read against, and adds the project to `projects` in `vinaya.config.json`. Idempotent: re-running with the same name updates nothing.',
       'Reaches no forge and needs no GitHub remote or credentials: the registry row is a pure local file write, and it is deliberately NOT recorded in the ownership manifest, so `eject` does not reverse adopter-declared data.',
       "Creates no label. Project is a field, not a label: a task Issue declares its project in the body's `**Project:**` field, and a `project:*` label is ignored wherever one still exists."
     ],
@@ -212,16 +258,15 @@ export const COMMANDS: readonly Command[] = [
   {
     name: 'task switch',
     needs: ['forge'],
-    description:
-      "Change a task's agent or model by setting its Engine checkpoint aside, so the next `task run` is accepted",
+    description: "Change a task's agent or model and start its run again in the background",
     flags: [
       { flag: '--issue <n>', description: 'Address the task by its Issue number instead of `<tranche> <n>`' },
-      { flag: '--agent <claude|codex>', description: 'Vendor the next `task run` of the task continues on' },
-      { flag: '--model <model>', description: 'Model the next `task run` is meant to use; absent, the vendor default' }
+      { flag: '--agent <claude|codex>', description: 'Vendor the task continues on' },
+      { flag: '--model <model>', description: 'Model the task continues on' }
     ],
     details: [
-      "Refuses, changing nothing, while a driver for the task is alive, naming its pid. Otherwise moves the task's Engine checkpoint (`checkpoints.sqlite` with its `-wal` and `-shm` files) into a timestamped `switched-*` folder of the task's run directory and never deletes it; the branch, its commits and its pull request are untouched, so the next `task run` with the new agent continues the same branch on a fresh checkpoint.",
-      "Writes one driver-log line naming the from and to agent, the from and to model and the folder the checkpoint went to. A task recorded on the removed standalone runner is refused, changing nothing, saying its run cannot be continued. `task run` and `run-engine --resume` still refuse an agent other than the checkpoint's, and their refusal names this command."
+      'Refuses, changing nothing, while a run is working a turn of the task, naming its pid. A run that only waits at a pause is stopped first; if it has not exited after 30 seconds, the switch refuses. A checkpoint the Engine can continue stays where it is, and the run goes on from it with its round, findings and approvals; on another agent the Developer starts a fresh session. Only a checkpoint it cannot continue (cancelled, completed, out of rounds, unreadable or naming no agent) is moved into a timestamped `switched-*` folder of the task’s run directory, never deleted. The branch, its commits and its pull request are untouched, and the next run starts from them.',
+      'The command then starts the run itself, as `task run --background` does; if that start fails, it prints the command to run. It writes one driver-log line naming the from and to agent, the from and to model, and where the checkpoint went. A held pause is rewritten to name the new agent. `run-engine --resume` refuses an agent other than the one the held pause names, and its refusal names this command. A task recorded on the removed standalone runner is refused, changing nothing, saying its run cannot be continued.'
     ],
     status: 'shipped'
   },
@@ -263,7 +308,7 @@ export const COMMANDS: readonly Command[] = [
     details: [
       // VINAYA:CLAIM: harness/processes/vinaya-strict/tools/task-contract/verdict-extraction.ts contains:function firstFiveLines(comment: string): string {
       "Refuses before posting when the file's first line reads as an escalation (`ESCALATE:`), or when the file carries verdict grammar anywhere `extractCodeReviewVerdict`/`extractSecurityReviewVerdict` would treat as a candidate — a `VERDICT:` line past the extractor's own first-five-line window still counts, since the whole-body candidate test is what disqualifies the file, not merely a clean read.",
-      'Marker numbers (`<!-- vinaya:principal:ruling:<pr>-<k> kind=<kind> -->`) are counted on the forge at post time from `gh pr view --json comments`, never derived from a local file — two rulings racing to the same number are a known, undocumented-lock case. The command writes the marker and the kind; a file that carries its own ruling marker is refused. Only widen-surface, change-objectives, waive and a legacy ruling with no kind move the scope an approval was judged against; every other kind lets the run continue with its approval intact.'
+      'Marker numbers (`<!-- vinaya:principal:ruling:<pr>-<k> kind=<kind> -->`) are counted on the forge at post time from `gh pr view --json comments`, never derived from a local file — two rulings racing to the same number are a known, undocumented-lock case. The command writes the marker and the kind; a file that carries its own ruling marker is refused. Only send-back, widen-surface, change-objectives, waive and a legacy ruling with no kind undo earlier approvals; every other kind lets the run continue with its approval intact.'
     ],
     status: 'shipped'
   },

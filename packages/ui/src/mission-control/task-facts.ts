@@ -1,0 +1,73 @@
+import { classifyDocumentationSource } from '@attalabs/harness/issue-documentation'
+import type { RoundView, TaskView, TokensView } from '@vinaya/mission-control'
+import { elapsedBetween, elapsedSince } from '../lib/format'
+
+// What the drawer and the task page both work out from a task, once, so the two never say different things about it.
+
+/** The tracker address a task may link to: a web address that carries no user name or password. */
+export function trackerHref(address: TaskView['trackerUrl']): string | null {
+  if (!address) return null
+  const source = classifyDocumentationSource(address)
+  if (source.kind !== 'url') return null
+  try {
+    const url = new URL(source.url)
+    return url.username || url.password ? null : source.url
+  } catch {
+    return null
+  }
+}
+
+/** How long the run has gone on: to the time it ended ready, else to now; unknown for a finished run with no such time. */
+export function runningMs(task: TaskView, now: number): number | null {
+  if (task.readyAt != null) return elapsedBetween(task.startedAt, task.readyAt)
+  const ended = task.state === 'ready_to_merge' || task.state === 'merged' || task.state === 'closed'
+  return ended ? null : elapsedSince(now, task.startedAt)
+}
+
+/** How long the task has waited on a person: its finished waits and the one it is in. */
+export function waitedMs(task: TaskView, now: number): number | null {
+  const waiting = task.state !== 'running' && task.state !== 'merged' && task.state !== 'closed'
+  const open = waiting ? elapsedSince(now, task.attentionSince) : 0
+  return task.waitedMs == null || open === null ? null : task.waitedMs + open
+}
+
+export type TokenCount = { known: number | null; partial: boolean }
+
+function countOf(usage: TokensView[string] | undefined): TokenCount {
+  const { input, output, unknownTurns } = usage ?? { input: null, output: null, unknownTurns: 0 }
+  return {
+    known: input == null && output == null ? null : (input ?? 0) + (output ?? 0),
+    partial: input == null || output == null || unknownTurns > 0
+  }
+}
+
+/** A round's tokens by seat: every seat that recorded some, and every seat that started and recorded none. */
+export function roundTokens(round: RoundView): { role: string; count: TokenCount }[] {
+  const usage = new Map(Object.entries(round.tokens ?? {}))
+  const roles = new Set(usage.keys())
+  for (const { seat, state } of round.seats) {
+    if (state !== 'not_started') roles.add(seat)
+  }
+  return Array.from(roles, (role) => ({ role, count: countOf(usage.get(role)) }))
+}
+
+/** The task's tokens, those recorded without a round included; partial when any turn, seat or round misses its count. */
+export function taskTokens({ tokens, rounds }: Pick<TaskView, 'tokens' | 'rounds'>): TokenCount {
+  const total: TokenCount = {
+    known: null,
+    partial: rounds.some((round) => {
+      const rows = roundTokens(round)
+      const missed = round.seats.some(
+        ({ seat, state, endedAt }) =>
+          (endedAt != null || state === 'done' || state === 'changes_requested') && !Object.hasOwn(tokens, seat)
+      )
+      return missed || rows.length === 0 || rows.some(({ count }) => count.partial)
+    })
+  }
+  for (const usage of Object.values(tokens)) {
+    const count = countOf(usage)
+    total.partial ||= count.partial
+    if (count.known !== null) total.known = (total.known ?? 0) + count.known
+  }
+  return total
+}

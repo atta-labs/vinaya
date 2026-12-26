@@ -137,11 +137,11 @@ const INCIDENT_CHANGE_SETS: Record<string, string[]> = {
     'harness/kernel/log/log.md',
     'harness/processes/vinaya-strict/loops/dev-review/loop.md',
     'harness/processes/vinaya-strict/integration/config/compose.ts',
-    'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts',
-    'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/pause-resume.ts',
-    'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/publication.ts',
-    'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.ts',
-    'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/reviewer-isolation.ts',
+    'harness/processes/vinaya-strict/loops/dev-review/driver.ts',
+    'harness/processes/vinaya-strict/loops/dev-review/driver/pause-resume.ts',
+    'harness/processes/vinaya-strict/loops/dev-review/driver/publication.ts',
+    'harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-dispatch.ts',
+    'harness/processes/vinaya-strict/loops/dev-review/driver/reviewer-isolation.ts',
     'harness/processes/vinaya-strict/loops/dev-review/dispatch/dispatch.ts',
     'harness/kernel/effects/effects.ts',
     'harness/kernel/log/log-sink.ts',
@@ -157,8 +157,8 @@ const INCIDENT_CHANGE_SETS: Record<string, string[]> = {
     'harness/kernel/isolation/worker-boundary.ts',
     'apps/cli/tests/ci-shards/shard-2.txt',
     'apps/cli/tests/ci-shards/shard-3.txt',
-    'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/driver-integration.test.ts',
-    'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/reviewer-dispatch.test.ts',
+    'harness/processes/vinaya-strict/tests/driver/driver-integration.test.ts',
+    'harness/processes/vinaya-strict/tests/driver/reviewer-dispatch.test.ts',
     'harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-helpers.test.ts',
     'harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-child-process.test.ts',
     'harness/processes/vinaya-strict/tests/lib/dispatch/dispatch-vinaya-policy.test.ts',
@@ -710,7 +710,7 @@ describe('Issue #702, O2 — every test file the Origin’s own grep identifies 
 // never a fake filesystem — so a `log-sink.ts` change now selects that one
 // extra suite too. Same rule.
 //
-// Raised 27 → 28 (`log-portable-v1` 7): `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/pause-resume.test.ts`
+// Raised 27 → 28 (`log-portable-v1` 7): `harness/processes/vinaya-strict/tests/driver/pause-resume.test.ts`
 // newly imports `log-sink.ts` directly (`drainLogSink`, to flush its own
 // `writeEscalationRecord`/`resolveEscalation` handoff-event tests before
 // reading the real logged lines back), so a `log-sink.ts` change now selects
@@ -728,7 +728,7 @@ describe('Issue #702, O2 — every test file the Origin’s own grep identifies 
 // Principal list throws) — one new file, so a change to `config.ts` now
 // selects that one extra suite, never two. Same rule.
 //
-// Raised 32 → 33: `harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/security-scan-command.test.ts`
+// Raised 32 → 33: `harness/processes/vinaya-strict/tests/driver/security-scan-command.test.ts`
 // tests the shared scan-command resolver, which imports `config.ts` — one new
 // file, so a change to `config.ts` now selects that one extra suite, never two.
 // Same rule.

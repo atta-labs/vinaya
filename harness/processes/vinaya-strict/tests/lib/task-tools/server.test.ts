@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { fileURLToPath } from 'node:url'
+import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture.js'
 import { createLogSink, setBranchIssueFallback } from '@harness/kernel/log/log-sink.js'
 import { UnknownSeatError } from '@harness/kernel/tools/host/seat-host.js'
 import {
   createTaskToolsMcpServer,
   dispatchToolCall,
+  FRESH_PROCESS_TIMEOUT_MS,
+  runCallInFreshProcess,
   serveTaskToolsStdio,
   TASK_TOOLS_MCP_SERVER_NAME,
   type TaskToolHandlers
 } from '@harness/workflow/integration/server.js'
+import { realCoordinatorDeps } from '@harness/workflow/thinking/planner/tools/planner-operations.js'
 
 /**
  * `handleLine`'s own doc comment promises it never throws. In-process
@@ -429,6 +434,153 @@ describe('task-tools MCP server — a call after the checkout source moved', () 
     expect(message).toContain('bbb222')
     expect(message).toContain('Restart the tool server')
   })
+})
+
+/**
+ * A stand-in for the server's entry program, never the real server. Its first
+ * argument picks what it does with the call it is handed. `starts` starts three
+ * waiting programs — one in its own process group, one there that ignores
+ * SIGTERM, one in a group of its own — records their pids and never answers.
+ */
+const FRESH_ENTRY = `
+const { spawn } = require('node:child_process')
+const { renameSync, writeFileSync } = require('node:fs')
+const [mode, pidFile] = process.argv.slice(2)
+if (mode === 'silent') process.exit(0)
+if (mode === 'answer') {
+  console.log(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { structuredContent: { from: 'fresh' } } }))
+  process.exit(0)
+}
+if (mode === 'starts') {
+  const own = spawn('sleep', ['4817.31'], { stdio: 'ignore' })
+  const stubborn = spawn('sh', ['-c', "trap '' TERM; exec sleep 4817.32"], { stdio: 'ignore' })
+  const apart = spawn('sleep', ['4817.33'], { stdio: 'ignore', detached: true })
+  const pids = { server: process.ppid, own: own.pid, stubborn: stubborn.pid, apart: apart.pid }
+  writeFileSync(pidFile + '.part', JSON.stringify(pids))
+  renameSync(pidFile + '.part', pidFile)
+}
+setInterval(() => {}, 1000)
+`
+
+function freshEntry(): { dir: string; entry: string; pidFile: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'vinaya-fresh-call-'))
+  const entry = join(dir, 'entry.cjs')
+  writeFileSync(entry, FRESH_ENTRY)
+  return { dir, entry, pidFile: join(dir, 'pids.json') }
+}
+
+const FRESH_CALL = { name: 'plan_review', arguments: {} }
+
+describe('the fresh process limit', () => {
+  const run = (mode: string, timeoutMs?: number) => {
+    const { dir, entry } = freshEntry()
+    return runCallInFreshProcess(dir, entry, [mode], FRESH_CALL, timeoutMs).finally(() =>
+      rmSync(dir, { recursive: true, force: true })
+    )
+  }
+
+  it('is 30 minutes, above the time limit of a plan review round', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vinaya-fresh-limit-'))
+    try {
+      expect(FRESH_PROCESS_TIMEOUT_MS).toBe(30 * 60 * 1000)
+      expect(FRESH_PROCESS_TIMEOUT_MS).toBeGreaterThan(realCoordinatorDeps(dir).timeoutMs)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a program that never answers gives an error naming the tool, the time and the partial work', async () => {
+    const outcome = await run('hang', 600)
+    expect(outcome).toMatchObject({ ok: false, error: { kind: 'infrastructure' } })
+    const message = (outcome as { error: { message: string } }).error.message
+    expect(message).toContain('plan_review')
+    expect(message).toContain('the time ran out after 0.01 minutes')
+    expect(message).toContain('may have done part of its work')
+    expect(message).toContain('read its state before calling it again')
+    expect(message.toLowerCase()).not.toContain('restart')
+  })
+
+  it('a program that answers in time gives its answer unchanged and leaves no signal handler', async () => {
+    const before = process.listenerCount('SIGTERM')
+    expect(await run('answer')).toEqual({ ok: true, result: { from: 'fresh' } })
+    expect(process.listenerCount('SIGTERM')).toBe(before)
+  })
+
+  it('a program that ends with no answer gives null', async () => {
+    expect(await run('silent')).toBeNull()
+  })
+})
+
+describe('a fresh process ends what the call started', () => {
+  type Pids = { server: number; own: number; stubborn: number; apart: number }
+
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const until = async (condition: () => boolean): Promise<void> => {
+    const deadline = Date.now() + 10_000
+    while (!condition()) {
+      if (Date.now() > deadline) throw new Error('the condition never held')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+  }
+
+  /** Runs a calling program that hands one call to the stand-in; `during` acts on it while it runs. */
+  async function callAndCheck(timeoutMs: number | undefined, during: (pids: Pids) => void) {
+    const { dir, entry, pidFile } = freshEntry()
+    const caller = join(dir, 'caller.ts')
+    const server = fileURLToPath(new URL('../../../integration/server.ts', import.meta.url))
+    const args = [dir, entry, ['starts', pidFile], FRESH_CALL, ...(timeoutMs === undefined ? [] : [timeoutMs])]
+    writeFileSync(
+      caller,
+      `import { runCallInFreshProcess } from ${JSON.stringify(server)}
+const args = ${JSON.stringify(args)} as Parameters<typeof runCallInFreshProcess>
+console.log(JSON.stringify(await runCallInFreshProcess(...args)))
+`
+    )
+    let pids: Pids | undefined
+    try {
+      const running = spawnBudgetedAsync([process.execPath, caller], { env: stripVinayaEnv() })
+      await until(() => existsSync(pidFile))
+      pids = JSON.parse(readFileSync(pidFile, 'utf8')) as Pids
+      during(pids)
+      const result = await running
+      const { own, stubborn, apart } = pids
+      await until(() => !alive(own) && !alive(stubborn))
+      expect(alive(apart)).toBe(true)
+      return result
+    } finally {
+      for (const pid of pids === undefined ? [] : [pids.own, pids.stubborn, pids.apart]) {
+        if (alive(pid)) process.kill(pid, 'SIGKILL')
+      }
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('after the limit', async () => {
+    const result = await callAndCheck(1500, () => {})
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('the time ran out')
+  }, 30_000)
+
+  it.each([
+    ['SIGTERM', 15],
+    ['SIGINT', 2],
+    ['SIGHUP', 1]
+  ] as const)(
+    'after %s to the calling program, which then ends with that signal',
+    async (signal, number) => {
+      const result = await callAndCheck(undefined, (pids) => process.kill(pids.server, signal))
+      expect(result.status).toBe(128 + number)
+      expect(result.stdout).toBe('')
+    },
+    30_000
+  )
 })
 
 function noopHandlers(): TaskToolHandlers {

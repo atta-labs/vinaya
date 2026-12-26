@@ -4,12 +4,22 @@ import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 import { encodeExecutionRound } from '@harness/kernel/loops/runtimes/engine/checkpoint-round'
 import { describe, expect, test } from 'bun:test'
 import { recordedHandoff } from './handoff-fakes'
+import { buildForNode, nodePath } from '@harness/workflow/tests/built-copy'
 import { handoffHaltReason } from '../executing/log-events'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { testForge } from './round-fakes'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { buildReviewInputManifest, type ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import { DEFAULT_REVIEW_POLICY } from '../tools/task-contract/review-policy'
 
@@ -29,9 +39,9 @@ import {
   keepDriverLock,
   recordWatchedChangeEnded,
   type DriverLockExit
-} from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+} from '../loops/dev-review/driver/driver-lifecycle'
 import { attributeOf, createRunLifecycleWorld, eventNameOf } from './run-lifecycle-world'
-import { loopHistoryFromComments } from '../loops/dev-review/standalone/dev-review-loop/journal-history'
+import { loopHistoryFromComments } from '../loops/dev-review/driver/journal-history'
 import {
   acquireDriverLockAtomic,
   readDriverLock,
@@ -39,12 +49,16 @@ import {
   readPauseState,
   writeDriverLock,
   writePauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import {
   buildVerdictFromReview,
+  discardHeldVerdicts,
+  heldDecisionPath,
+  heldVerdictPath,
   latestHeldCleanVerdict,
+  writeHeldDecision,
   writeHeldVerdict
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+} from '../loops/dev-review/driver/reviewer-dispatch'
 import { loopLogPathFor } from '@harness/kernel/log/client/loop-log'
 import { runPath } from '@harness/kernel/run-paths'
 import { batchRecordPath, recordBatch, recordBatchCompletion } from '../loops/dev-review/run-control/batch-record'
@@ -55,12 +69,13 @@ import {
   MAX_INFRASTRUCTURE_RETRIES,
   RATE_LIMIT_FALLBACK_WAIT_MS,
   usageLimitAgentFromDetail
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/round-assess'
 import { parseReviewResult } from '../executing/code-reviewer/review-result'
 import { manifestDigest } from '../executing/code-reviewer/review-result'
 import {
   ACTION_BINDINGS,
   classifyGateResult,
+  createActions,
   createRoleLaunchers,
   dispatchReviewers,
   EXIT_OPEN_PR,
@@ -94,6 +109,7 @@ import {
   revisionMovedLine,
   roleTimeouts,
   runIdentityOfTask,
+  releaseEngineReservation,
   takeDriverLock,
   liveResumeDeps,
   RULING_FORGE_WAIT_CEILING_MS,
@@ -114,6 +130,7 @@ import {
   heldPullRequestConflictsLive,
   reentryBoundDetail,
   liveTaskInput,
+  readStartupRateLimitReset,
   runEngine,
   type EngineLifecycleOptions,
   type EngineRunOptions,
@@ -249,6 +266,7 @@ function stubRun(scenario: Scenario = {}, runtimeDir = fixtureDir('lifecycle-'))
     taskInput: { branch: 'task/issue-7' } as TaskInput,
     handoffDeps: handoff.deps,
     actions,
+    heldPullRequestConflicts: async () => false,
     sink: {
       log: (event: unknown) => events.push(event as never),
       drain: async () => void calls.push('drain')
@@ -271,6 +289,23 @@ function stubRun(scenario: Scenario = {}, runtimeDir = fixtureDir('lifecycle-'))
   }
   const trace = (path: string): RunTrace => JSON.parse(readFileSync(path, 'utf8')) as RunTrace
   return { options, calls, events, actionRuns, spawns, runtimeDir, driverLog, trace, handoff }
+}
+
+/** The calls `run` made to a `gh` first on the search path, which records each one and fails. */
+async function ghCallsDuring(run: () => Promise<void>): Promise<string> {
+  const bin = fixtureDir('lifecycle-gh-')
+  const record = join(bin, 'calls.log')
+  writeFileSync(record, '')
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "$*" >> '${record}'\nexit 1\n`, { mode: 0o755 })
+  const savedPath = process.env.PATH
+  process.env.PATH = `${bin}${delimiter}${savedPath ?? ''}`
+  try {
+    await run()
+    return readFileSync(record, 'utf8')
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH
+    else process.env.PATH = savedPath
+  }
 }
 
 /** Halts the run from inside an action, then lets the action succeed. */
@@ -456,22 +491,110 @@ describe('one Engine runner per task', () => {
       hostRepair: false
     })
   })
+})
 
-  test('the standalone loop calls the moved functions rather than carrying its own copies', () => {
-    const source = ['../dev-review-loop.ts', 'run-setup.ts', 'run-state.ts']
-      .map((file) =>
-        readFileSync(
-          join(repoRoot, 'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop', file),
-          'utf8'
-        )
+// --- one lock file, both runtimes -------------------------------------------------
+
+describe('the driver lock on Node and on Bun', () => {
+  /** A built copy of the lifecycle module, and the way to run a script against it on Node. */
+  const builtCopy = async () => {
+    const folder = fixtureDir('lifecycle-built-')
+    const module = await buildForNode(join(import.meta.dir, '../bin/run-lifecycle.ts'), folder, 'lifecycle')
+    const onNode = (body: string) => {
+      const script = join(folder, 'caller.mjs')
+      writeFileSync(
+        script,
+        `import { releaseEngineReservation, takeDriverLock } from ${JSON.stringify(module)}\n${body}`
       )
-      .join('\n')
-    for (const call of ['createDriverExitRecorder(', 'keepDriverLock(', 'seedLoopHistory('])
-      expect(source).toContain(call)
-    expect(source).not.toContain('function recordDriverExited(')
-    expect(source).not.toContain('function seedLoopHistory(')
-    expect(source).not.toContain('const DRIVER_HEARTBEAT_INTERVAL_MS')
+      return spawnSync(nodePath(), [script], { encoding: 'utf8', timeout: 30_000 })
+    }
+    return { folder, onNode }
+  }
+  const release = (root: string) =>
+    `releaseEngineReservation(${JSON.stringify(root)}, ${TASK}, 4242, 'mine')\nconsole.log('released')`
+  const lock = { pid: 4242, startedAt: 'then', token: 'mine' }
+
+  /** A process of `runtime` that holds the task's lock database for a while, then writes `marker` and lets go. */
+  const hold = async (runtime: string, folder: string, root: string) => {
+    const script = join(folder, 'holder.mjs')
+    const marker = join(folder, `let-go-${runtime === process.execPath ? 'bun' : 'node'}`)
+    writeFileSync(
+      script,
+      `import { writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+const database = new DatabaseSync(process.argv[2])
+database.exec('BEGIN IMMEDIATE')
+console.log('held')
+setTimeout(() => {
+  writeFileSync(process.argv[3], '')
+  database.exec('COMMIT')
+  database.close()
+}, 1500)
+`
+    )
+    const database = runPath(root, TASK, { area: 'control', file: 'engine-lock.sqlite' })
+    mkdirSync(dirname(database), { recursive: true })
+    const child = spawn(runtime, [script, database, marker], { stdio: ['ignore', 'pipe', 'inherit'] })
+    const ended = new Promise<void>((done) => child.on('close', () => done()))
+    await new Promise<void>((held, failed) => {
+      child.stdout.once('data', () => held())
+      child.once('close', () => failed(new Error('the holder ended before it held the lock')))
+    })
+    return { marker, ended }
+  }
+
+  test('a built copy on Node releases a lock that Bun wrote, and each runtime waits for a holder on the other', async () => {
+    const { folder, onNode } = await builtCopy()
+    const root = fixtureDir('lifecycle-shared-')
+    const supervised = {
+      pid: 4242,
+      now: () => new Date(0),
+      isPidAlive: () => false,
+      token: 'mine',
+      narrate: () => {}
+    }
+    expect(takeDriverLock(root, TASK, supervised).acquired).toBe(true)
+    const released = onNode(release(root))
+    expect({ status: released.status, out: released.stdout }).toEqual({ status: 0, out: 'released\n' })
+    expect(readDriverLock(root, TASK)).toBeNull()
+
+    writeDriverLock(root, TASK, lock)
+    const bunHolder = await hold(process.execPath, folder, root)
+    expect(onNode(release(root)).status).toBe(0)
+    expect(existsSync(bunHolder.marker)).toBe(true)
+    expect(readDriverLock(root, TASK)).toBeNull()
+    await bunHolder.ended
+
+    writeDriverLock(root, TASK, lock)
+    const nodeHolder = await hold(nodePath(), folder, root)
+    releaseEngineReservation(root, TASK, lock.pid, lock.token)
+    expect(existsSync(nodeHolder.marker)).toBe(true)
+    expect(readDriverLock(root, TASK)).toBeNull()
+    await nodeHolder.ended
+  }, 120_000)
+
+  test('work that throws leaves the lock as it was, and the database free', async () => {
+    const { onNode } = await builtCopy()
+    const root = fixtureDir('lifecycle-throws-')
+    writeDriverLock(root, TASK, lock)
+    const thrown = onNode(`try {
+  takeDriverLock(${JSON.stringify(root)}, ${TASK}, {
+    pid: 7,
+    now: () => new Date(0),
+    isPidAlive: () => false,
+    token: 'other',
+    narrate: () => {
+      throw new Error('the work failed')
+    }
   })
+} catch (error) {
+  console.log(error.message)
+}`)
+    expect({ status: thrown.status, out: thrown.stdout }).toEqual({ status: 0, out: 'the work failed\n' })
+    expect(readDriverLock(root, TASK)).toEqual(lock)
+    releaseEngineReservation(root, TASK, lock.pid, lock.token)
+    expect(readDriverLock(root, TASK)).toBeNull()
+  }, 120_000)
 })
 
 // --- re-run ----------------------------------------------------------------------
@@ -549,6 +672,16 @@ describe('re-running a task', () => {
     expect(second.driverLog()).toContain('resuming the run from its checkpoint')
     // The round the checkpoint records, never the journal's next one (2).
     expect(seededRounds).toEqual([1])
+  })
+
+  test('a run continued from its checkpoint sends no request to GitHub', async () => {
+    const control = createRunControl()
+    const first = stubRun({ control, actions: { 'harness.run-gates': () => haltThen(control, 'stop') } })
+    expect((await runEngine(first.options)).exitCode).toBe(2)
+    const second = stubRun({}, first.runtimeDir)
+    const calls = await ghCallsDuring(async () => void (await runEngine(second.options)))
+    expect(calls).toBe('')
+    expect(second.driverLog()).toContain('resuming the run from its checkpoint')
   })
 
   test('a checkpoint whose pull request is now in conflict is not resumed: a fresh run sends the Developer back', async () => {
@@ -722,8 +855,17 @@ const manifestAt = (headSha: string): ReviewInputManifest =>
     policy: DEFAULT_REVIEW_POLICY
   })
 
-/** Holds an approving pair for `round`, rendered as the Engine's own review step renders them. */
-function holdCleanPair(runtimeDir: string, round: number, manifest: ReviewInputManifest): void {
+/**
+ * Holds an approving pair for `round`, rendered as the Engine's own review step renders them, and records `decision`
+ * as the round's; `null` records none. `unmet` keeps both verdicts approving and reports every objective not met.
+ */
+function holdCleanPair(
+  runtimeDir: string,
+  round: number,
+  manifest: ReviewInputManifest,
+  { decision = 'publish', unmet = false }: { decision?: string | null; unmet?: boolean } = {}
+): Record<'reviewer' | 'security', ReturnType<typeof buildVerdictFromReview>> {
+  const held = {} as Record<'reviewer' | 'security', ReturnType<typeof buildVerdictFromReview>>
   for (const [role, reviewRole] of [
     ['reviewer', 'code-reviewer'],
     ['security', 'security-reviewer']
@@ -737,7 +879,11 @@ function holdCleanPair(runtimeDir: string, round: number, manifest: ReviewInputM
         manifestDigest: manifestDigest(manifest),
         summary: 'Fine.',
         findings: [],
-        objectiveResults: objectives.map((o) => ({ id: o.id, status: 'MET', evidence: 'It does.' }))
+        objectiveResults: objectives.map((o) => ({
+          id: o.id,
+          status: unmet ? 'NOT MET' : 'MET',
+          evidence: 'src/thing.ts:1 shows it.'
+        }))
       }
     })
     if (!parsed.ok) throw new Error(parsed.errors.join('; '))
@@ -752,7 +898,62 @@ function holdCleanPair(runtimeDir: string, round: number, manifest: ReviewInputM
       objectives
     )
     writeHeldVerdict(runtimeDir, TASK, round, role, built.rendered)
+    held[role] = built
   }
+  if (decision !== null)
+    writeHeldDecision(
+      runtimeDir,
+      TASK,
+      round,
+      { reviewer: held.reviewer.rendered, security: held.security.rendered },
+      decision
+    )
+  return held
+}
+
+/** Holds a pair for round 1 and has the Engine's own assess step judge it; returns the step's decision. */
+function judgeHeldRound(
+  runtimeDir: string,
+  manifest: ReviewInputManifest,
+  { unmet = false, redTest = false }: { unmet?: boolean; redTest?: boolean } = {}
+): string {
+  const accepted = holdCleanPair(runtimeDir, 1, manifest, { decision: null, unmet })
+  const head = manifest.headSha
+  const config = { loopId: 'l', task: TASK, reviewers: [], models: {}, maxRounds: 5 } as never
+  const stats = { baseHead: head, head, filesChanged: 1, insertions: 1, deletions: 0, wallMs: 1 }
+  const task = {
+    loopState: {
+      ...initialLoopState(config),
+      pending: { round: 1, stats, confidenceAskCount: 0, confidence: null, priorIds: new Map() }
+    },
+    reviewRound: () => 1,
+    runtimeDir,
+    issueNumber: TASK
+  } as unknown as TaskInput
+  const recorded = (value: unknown) => ({ exitCode: 0, stdout: JSON.stringify(value) })
+  const results = {
+    'dispatch-reviewers': recorded({ round: 1, attempt: 1, inputs: { manifest } }),
+    'validate-reviewer-outputs': recorded({ round: 1, next: 'hold', accepted }),
+    ...(redTest
+      ? {
+          'run-round-tests': recorded({
+            round: 1,
+            head,
+            result: {
+              head,
+              outcome: 'failed',
+              firstFailure: { test: '/repo/a.test.ts', location: '/repo/a.test.ts:12', excerpt: 'error: no' },
+              wallMs: 1
+            }
+          })
+        }
+      : {})
+  }
+  const assess = createActions(task)['vinaya.assess-round'] as NonNullable<ActionRegistry[string]>
+  const { stdout } = assess({ nodeId: 'assess-round', action: 'vinaya.assess-round', results } as never) as {
+    stdout: string
+  }
+  return (JSON.parse(stdout) as { decision: { type: string } }).decision.type
 }
 
 const noLaunch: ParsedLaunch = { status: 'absent' }
@@ -967,6 +1168,67 @@ describe('recovering a re-run', () => {
       })
     )
     expect(recovery.held).toBeNull()
+  })
+
+  describe('a held pair is an approval only when its round was judged approved', () => {
+    const manifest = manifestAt('1'.repeat(40))
+
+    test('a held pair whose round was sent back for an unmet objective is no approval', () => {
+      const { runtimeDir } = stubRun()
+      expect(judgeHeldRound(runtimeDir, manifest, { unmet: true })).toBe('dispatch_developer')
+      expect(readFileSync(heldVerdictPath(runtimeDir, TASK, 1, 'reviewer'), 'utf8')).toContain('VERDICT: APPROVE')
+      expect(readFileSync(heldVerdictPath(runtimeDir, TASK, 1, 'security'), 'utf8')).toContain('VERDICT: PASS')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
+
+    test('a held pair whose round was sent back for a red round test is no approval', () => {
+      const { runtimeDir } = stubRun()
+      expect(judgeHeldRound(runtimeDir, manifest, { redTest: true })).toBe('dispatch_developer')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
+
+    test('a held pair judged approved is recovered', () => {
+      const { runtimeDir } = stubRun()
+      expect(judgeHeldRound(runtimeDir, manifest)).toBe('publish')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toMatchObject({ round: 1, head: manifest.headSha })
+    })
+
+    test('a held pair with no record, an unreadable one or one of other texts is no approval', () => {
+      const { runtimeDir } = stubRun()
+      holdCleanPair(runtimeDir, 1, manifest, { decision: null })
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+
+      const record = heldDecisionPath(runtimeDir, TASK, 1)
+      writeFileSync(record, '{"decision":"publ')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+      rmSync(record)
+      mkdirSync(record)
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+      rmSync(record, { recursive: true })
+
+      holdCleanPair(runtimeDir, 1, manifest)
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).not.toBeNull()
+      // A later run writes over the same round's files and dies before it judges them.
+      holdCleanPair(runtimeDir, 1, manifestAt('2'.repeat(40)), { decision: null })
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
+
+    test('a record that cannot be written leaves the held round judged as before', () => {
+      const { runtimeDir } = stubRun()
+      holdCleanPair(runtimeDir, 1, manifest, { decision: null })
+      mkdirSync(heldDecisionPath(runtimeDir, TASK, 1))
+      expect(judgeHeldRound(runtimeDir, manifest)).toBe('publish')
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
+
+    test('after an approved round’s held files are removed, an older rejected round is not read', () => {
+      const { runtimeDir } = stubRun()
+      judgeHeldRound(runtimeDir, manifest, { unmet: true })
+      holdCleanPair(runtimeDir, 2, manifest)
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toMatchObject({ round: 2 })
+      discardHeldVerdicts(runtimeDir, TASK, 2)
+      expect(latestHeldCleanVerdict(runtimeDir, TASK)).toBeNull()
+    })
   })
 
   test('only the highest held round counts, and a round holding changes requested is not clean', () => {
@@ -1806,10 +2068,10 @@ describe('a watched pull request that ends is recorded on the run', () => {
 
 describe('the Engine ruling watch ends the person span an earlier process asked', () => {
   test('a ruling posted after the pause is claimed by the watch: one asked event, one whole person span, no handoff', async () => {
-    const harness = await import('./standalone/lib/dev-review-loop-harness')
-    const support = await import('./standalone/lib/person-span-support')
+    const harness = await import('./driver/dev-review-loop-harness')
+    const support = await import('./driver/person-span-support')
     const { liveResumeDeps, watchForRuling } = await import('../bin/run-lifecycle')
-    const { escalationIdFor } = await import('../loops/dev-review/standalone/dev-review-loop/pause-resume')
+    const { escalationIdFor } = await import('../loops/dev-review/driver/pause-resume')
     const world = harness.makeWorld()
     try {
       const facts = support.escalationFactsFor(world)
@@ -2292,7 +2554,7 @@ describe('the ruling watch waits out usage limits and forge rate limits', () => 
   })
 
   const detailOf = async (agent: 'claude' | 'codex', resetAtMs: number | null): Promise<string> => {
-    const { usageLimitPauseDetail } = await import('../loops/dev-review/standalone/dev-review-loop/round-assess')
+    const { usageLimitPauseDetail } = await import('../loops/dev-review/driver/round-assess')
     return usageLimitPauseDetail({ agent, resetAtMs, message: 'limit' } as never, NOW, { engine: true })
   }
 
@@ -2712,7 +2974,7 @@ describe('the leg after the ruling watch records one resume in the paused round'
   })
 
   test('a usage-limit recovery with no ruling is a resume by the driver', async () => {
-    const { usageLimitPauseDetail } = await import('../loops/dev-review/standalone/dev-review-loop/round-assess')
+    const { usageLimitPauseDetail } = await import('../loops/dev-review/driver/round-assess')
     const detail = usageLimitPauseDetail({ agent: 'claude', resetAtMs: 0, message: 'limit' } as never, 0)
     const { run, resumes } = pausedRun(watchOf(detail))
     run.options.heldPullRequestConflicts = async () => true
@@ -3395,6 +3657,117 @@ describe('the supervisor restarts a crashed Engine child from its checkpoint', (
       }
     })
   })
+
+  describe('a source copy whose tip moves during the read', () => {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim()
+    const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.test']
+
+    // A local remote one commit ahead of the loaded revision, and an environment whose `git` passes every call to the
+    // real one, then runs `move` in the remote after each of the first `moves` fetches.
+    const movingRemote = (moves: number, move?: (loaded: string) => string) => {
+      const remote = fixtureDir('engine-moving-remote-')
+      const control = fixtureDir('engine-moving-control-')
+      const bin = fixtureDir('engine-moving-git-')
+      const count = join(bin, 'fetches')
+      git(remote, 'init', '-b', 'stable')
+      const commit = (content: string) => {
+        writeFileSync(join(remote, 'README.md'), content)
+        git(remote, 'add', '.')
+        git(remote, ...identity, 'commit', '-m', content)
+        return git(remote, 'rev-parse', 'HEAD')
+      }
+      const loaded = commit('loaded')
+      commit('updated')
+      writeFileSync(count, '')
+      const realGit = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+      const onFetch = move?.(loaded) ?? `${identity.join(' ')} commit --allow-empty -m moved`
+      writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh
+"${realGit}" "$@" || exit $?
+for arg in "$@"; do
+  if [ "$arg" = fetch ]; then
+    echo >> "${count}"
+    if [ "$(wc -l < "${count}")" -le ${moves} ]; then "${realGit}" -C "${remote}" ${onFetch} >/dev/null || exit 1; fi
+  fi
+done
+`,
+        { mode: 0o755 }
+      )
+      return {
+        remote,
+        control,
+        loaded,
+        env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
+        tip: () => git(remote, 'rev-parse', 'HEAD'),
+        fetches: () => readFileSync(count, 'utf8').split('\n').length - 1
+      }
+    }
+
+    test('one move gives a clean checkout of the new commit and leaves one folder', () => {
+      const moving = movingRemote(1)
+      const first = moving.tip()
+      const copy = prepareDetachedEngineSource(moving.control, moving.remote, moving.loaded, moving.env)
+      if (!copy) throw new Error('expected a detached source checkout')
+      try {
+        expect(moving.tip()).not.toBe(first)
+        expect(copy.revision).toBe(moving.tip())
+        expect(cleanEngineRevision(copy.root)).toBe(moving.tip())
+        expect(moving.fetches()).toBe(2)
+        expect(dirname(copy.root)).toBe(moving.control)
+      } finally {
+        copy.dispose()
+      }
+      // `rmdirSync` removes only an empty folder, so the disposed copy was the one folder left.
+      rmdirSync(moving.control)
+    })
+
+    test('a move on each of five reads throws the changed-branch error and leaves no folder', () => {
+      const moving = movingRemote(100)
+      expect(() => prepareDetachedEngineSource(moving.control, moving.remote, moving.loaded, moving.env)).toThrow(
+        'the trusted default branch changed during the source read'
+      )
+      expect(moving.fetches()).toBe(5)
+      rmdirSync(moving.control)
+    })
+
+    test('a move back to the loaded revision gives no copy and leaves no folder', () => {
+      const moving = movingRemote(1, (loaded) => `reset --hard ${loaded}`)
+      expect(prepareDetachedEngineSource(moving.control, moving.remote, moving.loaded, moving.env)).toBeNull()
+      expect(moving.fetches()).toBe(1)
+      rmdirSync(moving.control)
+    })
+
+    test('a supervisor that meets one move starts its next child on the new commit and spends no restart', async () => {
+      const moving = movingRemote(1)
+      const run = fake({
+        exits: [
+          { code: ENGINE_REPLACE_EXIT, signal: null },
+          { code: 0, signal: null }
+        ]
+      })
+      let revision = moving.loaded
+      const started: string[] = []
+      const spawnChild = run.deps.spawnChild
+      run.deps.spawnChild = (retryingStartup) => {
+        started.push(revision)
+        return spawnChild(retryingStartup)
+      }
+      run.deps.prepareChild = async (replace, waitForRemote) => {
+        if (!replace) return false
+        const copy = await waitForRemote(() =>
+          prepareDetachedEngineSource(moving.control, moving.remote, moving.loaded, moving.env)
+        )
+        revision = copy?.revision ?? moving.loaded
+        copy?.dispose()
+        return true
+      }
+      expect(await superviseEngine(run.deps)).toEqual({ outcome: 'finished', exitCode: 0, restarts: 0 })
+      expect(started).toEqual([moving.loaded, moving.tip()])
+      expect(run.calls).not.toContain('record')
+    })
+  })
 })
 
 describe('the ruling watch writes the escalation record a pause raised during an outage lacks', () => {
@@ -3560,4 +3933,53 @@ describe('the ruling watch writes the escalation record a pause raised during an
       expect(run.reads).toContain(`resolution:${NATURAL}`)
     })
   }
+})
+
+describe('startup reset of a refused GraphQL budget', () => {
+  const RESET = 1_800_000_000
+  const answer = (remaining: number, reset: number): string =>
+    `HTTP/2.0 200 OK\nX-Ratelimit-Remaining: ${remaining}\nX-Ratelimit-Reset: ${reset}\n\n{}`
+
+  /** A stand-in `gh`: its GraphQL answers in turn, the last repeated; its REST budget still has calls left. */
+  function standIn(answers: string[], before = ''): { gh: string; asked: () => number } {
+    const dir = mkdtempSync(join(tmpdir(), 'startup-reset-gh-'))
+    answers.forEach((text, index) => {
+      writeFileSync(join(dir, `answer-${index + 1}`), text)
+    })
+    const gh = join(dir, 'gh')
+    writeFileSync(
+      gh,
+      `#!/bin/sh
+if [ "$2" = rate_limit ]; then echo '{"resources":{"core":{"remaining":10,"reset":${RESET}}}}'; exit 0; fi
+${before}
+echo q >> '${dir}/asked'
+n=$(grep -c q '${dir}/asked')
+[ "$n" -gt ${answers.length} ] && n=${answers.length}
+cat '${dir}'/answer-$n
+exit 1
+`,
+      { mode: 0o755 }
+    )
+    return { gh, asked: () => readFileSync(join(dir, 'asked'), 'utf8').trim().split('\n').length }
+  }
+
+  test('an answer with requests left is not used, and the next with none gives the reset', async () => {
+    const { gh, asked } = standIn([answer(4000, RESET + 60), answer(0, RESET)])
+    expect(await readStartupRateLimitReset(new AbortController().signal, gh)).toBe(RESET)
+    expect(asked()).toBe(2)
+  })
+
+  test('answers that all have requests left give no reset, after four questions', async () => {
+    const { gh, asked } = standIn([answer(4000, RESET)])
+    expect(await readStartupRateLimitReset(new AbortController().signal, gh)).toBeNull()
+    expect(asked()).toBe(4)
+  })
+
+  test('its signal stops it', async () => {
+    const { gh } = standIn([answer(0, RESET)], 'exec sleep 30')
+    const stop = new AbortController()
+    const read = readStartupRateLimitReset(stop.signal, gh)
+    setTimeout(() => stop.abort(), 100)
+    await expect(read).rejects.toThrow()
+  })
 })

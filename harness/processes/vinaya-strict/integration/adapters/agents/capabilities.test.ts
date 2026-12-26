@@ -168,12 +168,16 @@ describe('the developer before and after the capability contract', () => {
     // Intended: workspace-write no longer opens /tmp or $TMPDIR beside the named writable roots.
     const tmpClosed = 'exclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n'
     expect(codex.files['config.toml']).toContain(tmpClosed)
+    // Intended: no skill is listed, so none of the person's own reaches the role.
+    const skillsOff = '[skills]\ninclude_instructions = false\n\n'
+    expect(codex.files['config.toml']).toContain(skillsOff)
     expect(
       (codex.files['config.toml'] as string)
         .replace(credentialEnv, '')
         .replace(connectorOff, '')
         .replace('required = true\n', '')
         .replace(tmpClosed, '')
+        .replace(skillsOff, '')
     ).toBe((before.codex.files['config.toml'] as string).replace('"run_checks",', '"run_checks","repair_plan",'))
     expect(codex.files['rules/role.rules']).toBe(before.codex.files['rules/role.rules'] as string)
     // The hook's code learned flag-anywhere rules; the policy it embeds is unchanged.
@@ -232,11 +236,23 @@ describe('the developer before and after the capability contract', () => {
       '--verbose',
       '--output-format',
       'stream-json',
-      ...before.claude.launch.slice(2, 6),
+      ...before.claude.launch.slice(2, 5),
+      // Intended: no setting source is named, so nothing of the person's setup is loaded.
+      '',
       '--tools',
       offered.join(','),
       ...before.claude.launch.slice(6)
     ])
+    // Intended: saved memory notes and instruction files are turned off.
+    expect(claude.env).toEqual({
+      ...before.claude.env,
+      ENABLE_CLAUDEAI_MCP_SERVERS: 'false',
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
+      npm_config_cache: '/scratch/npm-cache',
+      TURBO_CACHE_DIR: '/scratch/turbo-cache',
+      TURBO_TELEMETRY_DISABLED: '1'
+    })
     const now = JSON.parse(claude.files['role-settings.json'] as string)
     const then = JSON.parse(before.claude.files['role-settings.json'] as string)
     expect(now.permissions.allow).toEqual(
@@ -253,7 +269,17 @@ describe('the developer before and after the capability contract', () => {
     expect(now.permissions.deny).toEqual(expect.arrayContaining(readRules))
     const deny = now.permissions.deny.filter((rule: string) => !readRules.includes(rule))
     expect([...deny].sort()).toEqual([...then.permissions.deny, ...NEWLY_DENIED].sort())
-    const { denyRead: _denyRead, ...filesystem } = now.sandbox.filesystem
+    const { denyRead: _denyRead, denyWrite, ...filesystem } = now.sandbox.filesystem
+    // Intended: the places that make git start a program are refused inside the writable roots.
+    const refused = [
+      '/wt/.vinaya/hooks',
+      '/git/config',
+      '/git/config.worktree',
+      '/git/hooks',
+      '/git/info/attributes',
+      '/wt/.git'
+    ]
+    expect(denyWrite).toEqual(refused)
     // Intended: the pre-tool hook also sees Workflow, which the background guard now denies.
     const thenHooks = JSON.parse(
       JSON.stringify(then.hooks).replace(
@@ -270,6 +296,7 @@ describe('the developer before and after the capability contract', () => {
     const policyNow = JSON.parse(embeddedPolicy(claude))
     const policyThen = JSON.parse(embeddedPolicy(before.claude))
     for (const tool of NEWLY_DENIED) policyThen.tools[tool] = 'deny'
+    policyThen.refusedPlaces = refused
     expect(policyNow).toEqual(policyThen)
   })
 

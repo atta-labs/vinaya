@@ -29,7 +29,8 @@
  *
  * Modes:
  *   (default)         Forge dispatch-readiness gate + leftover-branch
- *                      classification + a baseline capture (informational —
+ *                      classification + a baseline capture (not taken with
+ *                      `--existing-work`; informational —
  *                      the standing contract is "≤ captured baseline", never
  * "must be green"/live-fire #2).
  *   --premise [file]   Re-assert every `Premise:` pin against the current
@@ -1191,6 +1192,35 @@ function runCheckBaselineMode(baselineFile: string): void {
   process.exit(0)
 }
 
+/**
+ * Counts the findings of the whole plan and of all documents and prints them,
+ * for information only: no verdict reads them. The count lists the Issues of
+ * every tranche, so a gate run with `--existing-work` neither counts nor
+ * prints the heading.
+ */
+function printFindingBaseline(): void {
+  if (EXISTING_WORK) return
+
+  const rawCounts = currentFindingCounts()
+  const nowIso = sh('git', ['log', '-1', '--format=%cI']) || new Date(0).toISOString()
+  const capturedBaseline = captureBaseline(
+    rawCounts.map(({ tool, findingCount }) => ({ tool, findingCount })),
+    nowIso
+  )
+
+  console.log('\nbaseline (informational — captured this run, not a committed file):')
+  for (const raw of rawCounts) {
+    const captured = capturedBaseline.find((b) => b.tool === raw.tool)
+    const capturedAt = captured?.capturedAt ?? nowIso
+    console.log(
+      raw.unavailable
+        ? `  ${raw.tool}: UNAVAILABLE (no usable finding count) at ${capturedAt}`
+        : `  ${raw.tool}: ${raw.findingCount} finding(s) at ${capturedAt}`
+    )
+    if (raw.diagnostic) console.log(`    ↳ ${raw.diagnostic}`)
+  }
+}
+
 async function runGateMode(trancheSlug: string, taskId: string): Promise<void> {
   const principalAllowlist = principalsOrExit('')
   // Still needed here: computeLeftover() below compares against the local
@@ -1272,13 +1302,6 @@ async function runGateMode(trancheSlug: string, taskId: string): Promise<void> {
 
   const leftover = computeLeftover(trancheSlug, taskId)
 
-  const rawCounts = currentFindingCounts()
-  const nowIso = sh('git', ['log', '-1', '--format=%cI']) || new Date(0).toISOString()
-  const capturedBaseline = captureBaseline(
-    rawCounts.map(({ tool, findingCount }) => ({ tool, findingCount })),
-    nowIso
-  )
-
   console.log(`\nverify-dispatch: ${trancheSlug} task ${taskId}\n`)
   console.log(`dispatch-readiness: ${gateResult.ready ? 'READY' : 'NOT READY'}`)
   for (const b of gateResult.blockers) console.log(`  ✗ ${b}`)
@@ -1290,17 +1313,7 @@ async function runGateMode(trancheSlug: string, taskId: string): Promise<void> {
   )
   console.log(`  ${leftover.reason}`)
 
-  console.log('\nbaseline (informational — captured this run, not a committed file):')
-  for (const raw of rawCounts) {
-    const captured = capturedBaseline.find((b) => b.tool === raw.tool)
-    const capturedAt = captured?.capturedAt ?? nowIso
-    console.log(
-      raw.unavailable
-        ? `  ${raw.tool}: UNAVAILABLE (no usable finding count) at ${capturedAt}`
-        : `  ${raw.tool}: ${raw.findingCount} finding(s) at ${capturedAt}`
-    )
-    if (raw.diagnostic) console.log(`    ↳ ${raw.diagnostic}`)
-  }
+  printFindingBaseline()
 
   // An archival fact that could not be read fails the gate as infrastructure.
   const gateReady = gateResult.ready && archival.infraFailure === null
@@ -1397,13 +1410,6 @@ async function runGateModeForIssue(issueNumber: number): Promise<void> {
 
   const leftover = computeLeftoverForIssue(issueNumber)
 
-  const rawCounts = currentFindingCounts()
-  const nowIso = sh('git', ['log', '-1', '--format=%cI']) || new Date(0).toISOString()
-  const capturedBaseline = captureBaseline(
-    rawCounts.map(({ tool, findingCount }) => ({ tool, findingCount })),
-    nowIso
-  )
-
   console.log(`\nverify-dispatch: Issue #${issueNumber} (backlog, no tranche)\n`)
   console.log(`dispatch-readiness: ${gateResult.ready ? 'READY' : 'NOT READY'}`)
   for (const b of gateResult.blockers) console.log(`  ✗ ${b}`)
@@ -1414,17 +1420,7 @@ async function runGateModeForIssue(issueNumber: number): Promise<void> {
   )
   console.log(`  ${leftover.reason}`)
 
-  console.log('\nbaseline (informational — captured this run, not a committed file):')
-  for (const raw of rawCounts) {
-    const captured = capturedBaseline.find((b) => b.tool === raw.tool)
-    const capturedAt = captured?.capturedAt ?? nowIso
-    console.log(
-      raw.unavailable
-        ? `  ${raw.tool}: UNAVAILABLE (no usable finding count) at ${capturedAt}`
-        : `  ${raw.tool}: ${raw.findingCount} finding(s) at ${capturedAt}`
-    )
-    if (raw.diagnostic) console.log(`    ↳ ${raw.diagnostic}`)
-  }
+  printFindingBaseline()
 
   const overallReady =
     gateResult.ready && !leftoverBlocksDispatch(leftover.verdict, { existingWork: EXISTING_WORK }) && !ambiguousEdge
@@ -1441,7 +1437,7 @@ function resolvePriorTaskRaw(tranche: Tranche, taskId: string): Task | null {
 
 // ---- CLI entry point -----------------------------------------------------------
 
-/** `--existing-work`: the caller resumes this task's existing worktree (the review-loop driver), so commits already ahead of main are expected and never refuse dispatch. */
+/** `--existing-work`: the caller resumes this task's existing worktree (the review-loop driver), so commits already ahead of main are expected and never refuse dispatch, and the informational finding count is skipped. */
 const EXISTING_WORK = process.argv.includes('--existing-work')
 
 if (isEntryPoint(import.meta.url, 'verify-dispatch')) {

@@ -16,7 +16,7 @@
 
 import { programCommandLine } from '@harness/workflow/tools/programs.js'
 import { afterEach, describe, expect, it as bunIt } from 'bun:test'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { type OtelRecord, readOtlpDocument } from '@attalabs/vinaya-log-sdk/reader'
@@ -53,7 +53,6 @@ import {
 } from '@harness/workflow/bin/run-engine'
 import {
   CLI_ROOT,
-  INDEX,
   pathWithoutRealVendors,
   collectLaunchedChildren,
   killLaunchedChild,
@@ -1341,12 +1340,12 @@ describe("dispatchRole — child identity settles across the vendor's own exec h
 describe('terminateLaunchedChildOnShutdown — driver shutdown termination (O1, Issue #605)', () => {
   it("terminates the dispatched child and marks the launch record 'interrupted', leaving no orphan", () => {
     // Exercises `terminateLaunchedChildOnShutdown` directly, the way
-    // `dev-review-loop.ts`'s own SIGTERM/SIGINT handler calls it — from a
+    // the driver's own SIGTERM/SIGINT handler calls it — from a
     // dedicated script subprocess (the "two dispatches" pattern above),
     // never by importing `dispatch.ts` into THIS test process (whose
     // `GLOBAL_VINAYA_HOME` is frozen at first import from the real `HOME`).
     // A real OS signal is never sent to this test's own process here:
-    // `dev-review-loop.ts`'s handler wiring is a thin, one-line call into
+    // the driver's handler wiring is a thin, one-line call into
     // this exact function, so what needs proving is the function's own
     // behavior, not Node's signal-delivery machinery.
     const home = tempDir('vinaya-dispatch-home-')
@@ -1566,7 +1565,7 @@ describe('terminateLaunchedChildOnShutdown — driver shutdown termination (O1, 
   it("round 3 review, MAJOR/HIGH: terminates a REVIEWER's dispatched child too — the driver now calls this for every in-flight role, not developer only", () => {
     // Same mechanism, same proof — `terminateLaunchedChildOnShutdown` takes
     // `role` as a plain parameter with no developer-specific logic inside
-    // it; `dev-review-loop.ts`'s own SIGTERM/SIGINT handlers now call it for
+    // it; the driver's own SIGTERM/SIGINT handlers now call it for
     // `'code-reviewer'`/`'security'` too (both dispatched concurrently via
     // `Promise.all`, exactly as capable of being orphaned mid-round as the
     // developer's own launch).

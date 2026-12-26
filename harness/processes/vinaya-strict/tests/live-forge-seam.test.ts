@@ -40,12 +40,15 @@ export function policyReadersNamed(source: string): string[] {
 
 /**
  * The non-test files allowed to name the trusted policy readers: the readers' own module, whose pre-push ready-policy
- * entry point calls one; the engine's live run; and the pull-request report engine's default reader.
+ * entry point calls one; the engine's live run; the pull-request report engine's default reader; and the two places
+ * that judge the required check before a pull request is merged, the merge step and the closing lines of a ship.
  */
 const POLICY_READER_CALLERS: readonly string[] = [
   'tools/pre-push-ready-policy.ts',
   'bin/run-engine.ts',
-  'tools/pr-report/pr-report-engine.ts'
+  'tools/pr-report/pr-report-engine.ts',
+  'loops/dev-review/run-control/batch-merge.ts',
+  'loops/dev-review/run-control/vibe-ship.ts'
 ]
 
 describe('the live forge seam', () => {

@@ -7,13 +7,13 @@ import * as React from 'react'
 import { cn } from '../lib/utils'
 
 const toggleVariants = cva(
-  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium outline-none transition-[color,background-color,box-shadow] duration-200 ease-in-out hover:bg-muted hover:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 relative isolate aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[state=on]:text-accent-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-[color,background-color,box-shadow] duration-200 ease-in-out hover:bg-muted hover:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 relative isolate aria-invalid:border-destructive data-[state=on]:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
         default: 'bg-transparent',
         outline: 'border border-input bg-transparent hover:bg-accent/40 hover:text-accent-foreground',
-        // No fill at rest, on hover or when pressed: the content is the whole look. Keyboard focus still shows the ring.
+        // No fill at rest, on hover or when pressed: the content is the whole look.
         bare: 'bg-transparent hover:bg-transparent hover:text-current data-[state=on]:text-current',
         // A filter chip: outlined and quiet at rest, filled with the primary ink while pressed.
         chip: 'border border-input bg-transparent font-normal text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground',
@@ -21,11 +21,12 @@ const toggleVariants = cva(
         'chip-destructive':
           'border border-destructive/40 bg-transparent font-normal text-destructive hover:text-destructive data-[state=on]:border-destructive data-[state=on]:bg-destructive data-[state=on]:text-destructive-foreground',
         // A count in a bar of counts that filters what is shown: a square tab, underlined while pressed. A zero count is
-        // disabled but stays at full ink, as a reading.
-        stat: 'h-auto rounded-none border-b-2 border-b-transparent bg-transparent font-mono font-normal text-foreground hover:bg-muted hover:text-foreground disabled:opacity-100 data-[state=on]:border-b-foreground data-[state=on]:text-foreground',
-        // The same tab when its count calls for a person: filled with the warning colour.
+        // disabled but stays at full ink, as a reading. The bar cuts at its edges, so the focus line stands inside.
+        stat: '-outline-offset-2 h-auto rounded-none border-b-2 border-b-transparent bg-transparent font-mono font-normal text-foreground hover:bg-muted hover:text-foreground disabled:opacity-100 data-[state=on]:border-b-foreground data-[state=on]:text-foreground',
+        // The same tab when its count calls for a person: filled with the warning colour, too near the accent for the focus
+        // line to show on it, so a band of the page's colour stands under the line.
         'stat-alert':
-          'h-auto rounded-none border-b-2 border-b-transparent bg-warning font-mono font-normal text-[var(--warning-foreground)] hover:bg-warning/90 hover:text-[var(--warning-foreground)] data-[state=on]:border-b-foreground data-[state=on]:text-[var(--warning-foreground)]'
+          '-outline-offset-2 focus-visible:inset-ring-4 focus-visible:inset-ring-background h-auto rounded-none border-b-2 border-b-transparent bg-warning font-mono font-normal text-[var(--warning-foreground)] hover:bg-warning/90 hover:text-[var(--warning-foreground)] data-[state=on]:border-b-foreground data-[state=on]:text-[var(--warning-foreground)]'
       },
       size: {
         default: 'h-9 min-w-9 px-2',
@@ -121,4 +122,4 @@ function Toggle({
   )
 }
 
-export { Toggle, type ToggleProps, toggleVariants }
+export { Toggle, type ToggleProps }

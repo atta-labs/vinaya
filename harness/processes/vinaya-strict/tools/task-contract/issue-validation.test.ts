@@ -1,6 +1,6 @@
 import { classifyDocumentationSource, parseIssueDocumentation } from '@attalabs/harness/issue-documentation'
 import { documentationSourceId } from '@harness/kernel/tools/fetch-documentation'
-import { normalizeSourceIdentity } from '../../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { normalizeSourceIdentity } from '../../loops/dev-review/driver/turn-result'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { amendRationaleDeps } from '../../thinking/planner/tools/amend-rationale-deps'
@@ -17,6 +17,7 @@ import {
 import { objectivesOf, objectivesVersion } from './objectives'
 import { fenceShapes } from '../../tests/fixtures/fence-shapes'
 import {
+  boundaryAccount,
   boundaryPinnedFiles,
   BRIEF_SECTIONS_SINCE_ISSUE,
   checkBlastRadiusScope,
@@ -4243,6 +4244,17 @@ describe('checkNewLoopFilesCoverInvariantMap', () => {
     expect(result.errors[0]).toContain('Add `harness/processes/vinaya-strict/loops/dev-review` to `in:`')
   })
 
+  it('refuses a new file in the driver folders, and names the globs still missing', () => {
+    for (const pinned of [
+      'harness/processes/vinaya-strict/loops/dev-review/driver/fresh.ts',
+      'harness/processes/vinaya-strict/tests/driver/fresh.test.ts'
+    ]) {
+      const result = checkNewLoopFilesCoverInvariantMap(body('apps/cli/src/lib', pinned), tracked)
+      expect(result.status).toBe('fail')
+      expect(result.errors[0]).toContain('`harness/processes/vinaya-strict/fixtures`')
+    }
+  })
+
   it('passes when both are reachable, for an existing loop file, and for a non-loop file', () => {
     expect(
       checkNewLoopFilesCoverInvariantMap(
@@ -4777,6 +4789,21 @@ out: harness/kernel
     const tooMany = checkIssueBriefSections(four, null, null, null, { light: true })
     expect(tooMany.status).toBe('fail')
     expect(tooMany.errors.join(' ')).toContain('one to 3 objectives')
+  })
+
+  it('refuses four outcome sentences without an Issue number and accepts them for a published Issue', () => {
+    const four = LIGHT.replace('O1.', 'O1. One.\nO2. Two.\nO3. Three.\nO4.')
+    const draft = checkIssueBriefSections(four, null, null, null, { light: true })
+    expect(draft.status).toBe('fail')
+    expect(draft.errors.join(' ')).toContain('found 4')
+    expect(checkIssueBriefSections(four, 3148, null, null, { light: true })).toEqual({ status: 'pass', errors: [] })
+  })
+
+  it("reads the Boundary's account apart from its pinned files", () => {
+    expect(boundaryAccount(LIGHT)).toBe('The Issue gate for one fix.')
+    expect(boundaryAccount(LIGHT.replace('Pinned files:', 'Out: `packages`. Pinned files:'))).toBe(
+      'The Issue gate for one fix.'
+    )
   })
 
   it('meets none of the skipped content findings, and the same body without the light subset is refused', () => {

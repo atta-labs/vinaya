@@ -66,11 +66,8 @@ import {
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type { SpawnFn } from '@attalabs/vinaya-engine'
-import { renderDeveloperDoctrineBlock } from '../../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import {
-  joinReviewerPromptPieces,
-  roleDoctrinePieces
-} from '../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import { renderDeveloperDoctrineBlock } from '../../loops/dev-review/driver/developer-dispatch'
+import { joinReviewerPromptPieces, roleDoctrinePieces } from '../../loops/dev-review/driver/reviewer-dispatch'
 import { ENGINE_DEV_TOOLS_SERVER } from '../engine-role-step'
 import { HARBOR_TRIAL_BACKENDS, type HarborCaseFile, harborTrialCommand, runHarborTrial } from '../harbor-trial'
 import type { NeutralCase } from '@harness/kernel/evals/neutral-case'
@@ -330,6 +327,16 @@ describe('the converter', () => {
     expect(await harborTrialCommand(argv(['--timeout-sec', '']))).toBe(2)
   })
 
+  it('refuses a bridge file that is not there, with exit 2, before reading the case', async () => {
+    const argv = (bridge: string[]) => [
+      ...['--case', '/nonexistent/case.json', '--tree', '/app', '--record', '/r.json', '--usage', '/u.json'],
+      ...['--backend', 'standalone', '--adapter', 'claude-code', '--model', 'm', '--timeout-sec', '1'],
+      ...bridge
+    ]
+    expect(await harborTrialCommand(argv(['--bridge', '/nonexistent/dev-tools-bridge.js']))).toBe(2)
+    expect(await harborTrialCommand(argv(['--bridge']))).toBe(2)
+  })
+
   it('keeps the hidden-test runner output in the verifier log directory and prints it for test-stdout.txt', async () => {
     const tree = tempDir('harbor-verifier-tree-')
     writeFileSync(join(tree, 'package.json'), '{"name":"verifier-fixture","private":true}\n')
@@ -553,7 +560,7 @@ describe('the converter', () => {
   })
 
   it('writes every quarantined developer folder, with its quarantine in task.toml', () => {
-    const BROKEN_TASKS = ['pr-1268', 'pr-1277', 'pr-1299']
+    const BROKEN_TASKS = ['pr-1268', 'pr-1277', 'pr-1299', 'pr-1312']
     const developer = summary.find((s) => s.suite === suiteName('developer')) as ConvertedSuite
     expect(developer.converted.length).toBe(28)
     expect(readdirSync(join(first, developer.suite)).length).toBe(28)
@@ -565,7 +572,8 @@ describe('the converter', () => {
       'pr-1268',
       'pr-1271',
       'pr-1277',
-      'pr-1299'
+      'pr-1299',
+      'pr-1312'
     ])
     expect([...record.keys()]).toEqual([developer.suite])
     const withMetadata: string[] = []
@@ -590,7 +598,7 @@ describe('the converter', () => {
       })
       expect(walk(dir)).toEqual(expect.arrayContaining(REQUIRED_FILES))
     }
-    expect(withMetadata.sort()).toEqual(['pr-1002', 'pr-1077', 'pr-1268', 'pr-1271', 'pr-1277', 'pr-1299'])
+    expect(withMetadata.sort()).toEqual(['pr-1002', 'pr-1077', 'pr-1268', 'pr-1271', 'pr-1277', 'pr-1299', 'pr-1312'])
   })
 
   it('refuses a quarantine record with a stale digest or naming a case its suite does not hold, writing no folder', async () => {

@@ -581,7 +581,7 @@ const TONE: Record<Accent, string> = {
     'border-border group-data-[lit=true]:border-chart-5 group-data-[lit=true]:bg-chart-5/10 group-data-[lit=true]:ring-2 group-data-[lit=true]:ring-chart-5/25'
 }
 const LABEL: Record<Accent, string> = {
-  ring: 'text-ring/55 data-[lit=true]:text-ring',
+  ring: 'text-ring-ink opacity-55 data-[lit=true]:opacity-100',
   success: 'text-success/55 data-[lit=true]:text-success',
   // the PR is a grey draft until it merges
   chart: 'text-muted-foreground data-[lit=true]:text-chart-5'

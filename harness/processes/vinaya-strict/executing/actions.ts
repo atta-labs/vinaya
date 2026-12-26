@@ -15,10 +15,14 @@ import { readRateLimitReset, type RateLimitReader } from '@harness/kernel/adapte
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { globCoversPath, parseLiveTestPlanItems } from '../tools/task-contract/issue-validation'
+import {
+  surfaceNamesProtectedPath,
+  globCoversPath,
+  parseLiveTestPlanItems
+} from '../tools/task-contract/issue-validation'
 import { isProtectedAdminPath } from '../tools/task-contract/protected-paths'
 import { normalizeTouchedPath } from '@attalabs/harness/tools/host/touched-path'
-import { readLiveRecord, withLiveRecord } from '../tools/task-contract/live-record'
+import { type LiveRecordEntry, readLiveRecord, withLiveRecord } from '../tools/task-contract/live-record'
 import type { ReviewInputManifest } from '../tools/task-contract/review-input-manifest'
 import type { PostedVerdictBodies } from '../tools/review-gate'
 import type { RoleBinaryConfig, StepNodeResult } from '@attalabs/vinaya-engine'
@@ -37,7 +41,8 @@ import { processFolderFor, programForWords } from '../tools/programs'
 import { refreshPrEvidence } from './refresh-evidence'
 import { guardedSpawnSync } from '@harness/kernel/gates/checks/guarded-spawn'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
-import type { GeneratedAgentConfig, GeneratorPaths } from '@harness/kernel/isolation/policy'
+import { type GeneratedAgentConfig, type GeneratorPaths, TRACKED_HOOK_FOLDERS } from '@harness/kernel/isolation/policy'
+import type { TrialLaunch } from '@harness/kernel/isolation/trial'
 import {
   createRoleLauncher,
   type ActionContext,
@@ -54,7 +59,7 @@ import {
   findOpenPrForBranch,
   findOpenPrForBranchStrict,
   type reviewPolicyForLoop
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+} from '../loops/dev-review/driver/developer-dispatch'
 import { waitForDependencies, type DependencyWaitClock } from '../tools/task-contract/plan-repair'
 import {
   developerRoundMarker,
@@ -65,16 +70,16 @@ import {
   MAX_GATE_STALLED_TURNS,
   pollUntil,
   renderDeveloperRoundComment
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/round-assess'
 import type { PauseCause } from '@harness/kernel/log/schema'
 import { type PauseCauseFacts, pauseCauseOf } from './pause-cause'
-import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
+import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
 import {
   DeveloperTurnResultPause,
   normalizeSourceIdentity,
   PERMISSIBLE_RULING_DECISIONS,
   pauseForAcceptedResult
-} from '../loops/dev-review/standalone/dev-review-loop/turn-result'
+} from '../loops/dev-review/driver/turn-result'
 import {
   describeInactiveControls,
   enforcementControlsActive,
@@ -101,20 +106,20 @@ import {
   publishRound,
   verdictJudgmentDigest,
   type PublishInput
-} from '../loops/dev-review/standalone/dev-review-loop/publication'
+} from '../loops/dev-review/driver/publication'
 import {
   defaultInstallWorktreeDependencies,
   defaultUpdatePrBody,
   handoffFindings
-} from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
-import { defaultRunSecurityScanSubprocess } from '../loops/dev-review/standalone/dev-review-loop/git-defaults'
-import { deferredEntriesForRound } from '../loops/dev-review/standalone/dev-review-loop/driver-helpers'
+} from '../loops/dev-review/driver/developer-defaults'
+import { defaultRunSecurityScanSubprocess } from '../loops/dev-review/driver/git-defaults'
+import { deferredEntriesForRound } from '../loops/dev-review/driver/driver-helpers'
 import {
   defaultSleep,
   deriveVerdictPauseDetail,
   describeConfidencePauseDetail,
   gatePollLimits
-} from '../loops/dev-review/standalone/dev-review-loop/runtime-defaults'
+} from '../loops/dev-review/driver/runtime-defaults'
 import { loadTrustAnchorConfig } from '../integration/config/compose'
 import { runGit } from '../loops/dev-review/v2/git-read-memo'
 import {
@@ -132,8 +137,8 @@ import {
   resolveParentBranch,
   rerunFailedWorkflowJobs,
   type GatePoll
-} from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
-import { CI_PARENT_WAIT_POLL_MS, decideStop } from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
+} from '../loops/dev-review/driver/gate-reading'
+import { CI_PARENT_WAIT_POLL_MS, decideStop } from '../loops/dev-review/driver/stop-decision'
 import {
   buildManifestRecord,
   decideSecurityScan,
@@ -142,18 +147,19 @@ import {
   persistManifestRecord,
   ReviewerInfrastructureFailure,
   ReviewerResultRejected,
+  writeHeldDecision,
   writeHeldVerdict,
   type RoundVerdictParse,
   type SecurityScanOutcome,
   type SecurityScanRun
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+} from '../loops/dev-review/driver/reviewer-dispatch'
 import {
   noPushPauseDetail,
   readUnpushedWorkDetail,
   unpushedFailureMessage,
   unpushedWorkResumeDetail,
   type UnpushedWork
-} from '../loops/dev-review/standalone/dev-review-loop/unpushed-work'
+} from '../loops/dev-review/driver/unpushed-work'
 import {
   LIVE_RUN_TIMEOUT_MS,
   livePassedAtHead,
@@ -167,18 +173,15 @@ import {
   type LiveCheckoutPreparer,
   type LiveFailure,
   type LiveRunner
-} from '../loops/dev-review/standalone/dev-review-loop/live-check'
-import {
-  isGitHubConnectionFailure,
-  routeCompletionEvents
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/live-check'
+import { isGitHubConnectionFailure, routeCompletionEvents } from '../loops/dev-review/driver/round-assess'
 import {
   readinessFailedOnForgeRead,
   readinessWaitsForDependency
 } from '../loops/dev-review/run-control/start-readiness'
 export { readinessFailedOnForgeRead, readinessWaitsForDependency }
-import { resolveTrustAnchorSecurityScanCommand } from '../loops/dev-review/standalone/dev-review-loop/security-scan-command'
-import { fetchPrBody } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import { resolveTrustAnchorSecurityScanCommand } from '../loops/dev-review/driver/security-scan-command'
+import { fetchPrBody } from '../loops/dev-review/driver/developer-dispatch'
 import { runRecorder } from '@harness/kernel/log/run-recorder'
 import {
   postMarkedComment,
@@ -888,6 +891,21 @@ function refuseThrough(
   return { exitCode: 1, stdout: request.detail, refused: true }
 }
 
+/**
+ * The worktree's head, or its merge base with main, alone: what a Log line names, without the diff `worktreeStats`
+ * also reads. Unknown when git cannot say.
+ */
+export function worktreeCommit(worktreePath: string, which: 'head' | 'baseHead'): string {
+  const git = (...args: string[]) =>
+    runGit(worktreePath, args, () => execFileSync('git', args, { cwd: worktreePath, encoding: 'utf8' }).trim())
+  try {
+    const head = git('rev-parse', 'HEAD')
+    return which === 'head' ? head : git('merge-base', 'origin/main', head)
+  } catch {
+    return 'unknown'
+  }
+}
+
 /** The round's statistics at the worktree's head against its merge base with main; unknown values when git cannot say. */
 export function worktreeStats(worktreePath: string, wallMs: number): RoundStats {
   // Through the round's git read memo: every Log line reads the head and its base, so a round asks them often.
@@ -1032,7 +1050,7 @@ type Judged =
   | { ok: false; failures: string[] }
 
 /** The `in:` globs of the task's frozen brief Surface; none when the brief cannot be read, which covers no path. */
-function surfaceInOf(task: TaskInput): string[] {
+export function surfaceInOf(task: TaskInput): string[] {
   let brief = ''
   try {
     brief = task.frozenBrief?.() ?? ''
@@ -1053,7 +1071,7 @@ function namesUncoveredProtectedPath(task: TaskInput, question: string, summary:
   const bare = [...`${question}\n${summary}`.matchAll(/`([^`\s/]+)`/g)].map((m) => m[1] as string)
   return [...rulingRequestPaths(question, summary), ...bare].some((path) => {
     const normalized = normalizeTouchedPath(path)
-    return isProtectedAdminPath(normalized) && !surfaceIn.some((glob) => globCoversPath(glob, normalized))
+    return isProtectedAdminPath(normalized) && !surfaceNamesProtectedPath(surfaceIn, normalized)
   })
 }
 
@@ -1454,6 +1472,16 @@ export interface RecordedRoundTestFailure {
   budgetKilled?: string[]
   atHead?: RoundTestHeadRuns
   atBase?: RoundTestBaseRun
+  /** The file's first failing case and its error line; absent in a record that kept none, and when none was found. */
+  failedCase?: RoundTestFailedCase
+  /** Set when no failure was found for the file: `log` is the path of the run's kept log, `null` when none was kept. */
+  notFound?: { log: string | null }
+}
+
+/** A failing file's first failing case: its name with its enclosing blocks, and the line of its own error. */
+export interface RoundTestFailedCase {
+  name: string
+  error: string
 }
 
 /** What the round-test step recorded: the round and head it ran for, and the sanitized result of its run. */
@@ -1634,6 +1662,10 @@ export function failedRoundTest(results: Results): {
   atBase?: RoundTestBaseRun
   /** Set when the task's change adds or modifies the file. */
   changed?: boolean
+  /** The file's first failing case and its error line, when the record holds them. */
+  failedCase?: RoundTestFailedCase
+  /** Set when no failure was found for the file, with the path of the run's kept log or `null`. */
+  notFound?: { log: string | null }
   otherFailures: Array<{
     test: string
     location: string
@@ -1642,6 +1674,8 @@ export function failedRoundTest(results: Results): {
     atHead?: RoundTestHeadRuns
     atBase?: RoundTestBaseRun
     changed?: boolean
+    failedCase?: RoundTestFailedCase
+    notFound?: { log: string | null }
   }>
   otherFailuresOmitted: number
   /** The failing files that fail at the base commit too, each with its location: named, never blocking. */
@@ -1815,6 +1849,31 @@ export const firstFailureLine = (excerpt: string): string => {
   return line.length > MAX_ERROR_LINE_CHARS ? `${line.slice(0, MAX_ERROR_LINE_CHARS)}…` : line
 }
 
+/** The words that say no failure was found for a failing file, with where the run's log is kept, or that none was. */
+const noFailureFoundText = (notFound: { log: string | null }): string =>
+  `no failing case was found in the run's recorded result or in the file's own output; ${
+    notFound.log !== null ? `the run's kept log is ${notFound.log}` : 'no log of the run was kept'
+  }`
+
+/**
+ * What a log line or a finding says of a failing file's failure, after the file is named. With a recorded first
+ * failing case: its name (left out for a failure the runner could not name) and its error line, as recorded. With
+ * no failure found: {@link noFailureFoundText}. A result recorded with neither field is read as it always was, from
+ * its quoted failure lines ({@link firstFailureLine}).
+ */
+export const roundTestFailureLine = (failure: {
+  excerpt: string
+  failedCase?: RoundTestFailedCase
+  notFound?: { log: string | null }
+}): string => {
+  if (failure.failedCase !== undefined) {
+    const { name, error } = failure.failedCase
+    return [isUnnamedTest(name) ? '' : name, error].filter((part) => part !== '').join(': ')
+  }
+  if (failure.notFound !== undefined) return noFailureFoundText(failure.notFound)
+  return firstFailureLine(failure.excerpt)
+}
+
 /**
  * Folds a red round test into the round's verdicts: the code reviewer's `APPROVE` becomes `REQUEST CHANGES` and one
  * blocking finding names the first failing test at its `file:line`. An escalation from either reviewer is left as it
@@ -1826,13 +1885,15 @@ function foldRoundTestFailure(
     test: string
     location: string
     excerpt: string
+    failedCase?: RoundTestFailedCase
+    notFound?: { log: string | null }
     otherFailures: Array<{ test: string }>
     otherFailuresOmitted: number
     preExisting: Array<{ test: string }>
   }
 ): VerdictObservation[] {
   if (verdicts.some((verdict) => verdict.verdict === 'ESCALATE')) return verdicts
-  const line = firstFailureLine(failure.excerpt)
+  const line = roundTestFailureLine(failure)
   const omitted = failure.otherFailuresOmitted > 0 ? ` and ${failure.otherFailuresOmitted} more` : ''
   const others =
     failure.otherFailures.length > 0
@@ -1989,6 +2050,62 @@ function heldCompletionEvents(results: Results): DevReviewLoopEventInput[] {
   }
 }
 
+/**
+ * The line outcomes this run's live-check step recorded at `head`, when every one of `commands` passed there; null
+ * otherwise.
+ */
+function liveOutcomesPassedAt(results: Results, head: string, commands: readonly string[]): LiveRecordEntry[] | null {
+  const stdout = stdoutOf(results['run-live-checks'])
+  if (!stdout) return null
+  try {
+    const record = JSON.parse(stdout) as { head?: unknown; live?: unknown }
+    if (record.head !== head || !Array.isArray(record.live)) return null
+    const live = record.live as LiveRecordEntry[]
+    return commands.every((command) => live.some((entry) => entry.command === command && entry.outcome === 'passed'))
+      ? live
+      : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * What a failed `[live]` line on a carried approval still has to log: the round's own events were logged when the
+ * approval was cast, so only the last round's stop and pause, and the close this run held back.
+ */
+function carriedWithdrawalEvents(
+  loopId: string,
+  round: number,
+  atCap: boolean,
+  held: readonly DevReviewLoopEventInput[]
+): DevReviewLoopEventInput[] {
+  if (!atCap) return []
+  const event = (fields: Record<string, unknown>) =>
+    ({ kind: 'dev_review_loop', payload: {}, loop_id: loopId, round, ...fields }) as unknown as DevReviewLoopEventInput
+  return [
+    event({ event: 'stop_condition_met', condition: 'max_rounds' }),
+    event({ event: 'paused', reason: 'principal_item', reason_code: 'max_rounds' }),
+    ...held
+  ]
+}
+
+/**
+ * Whether a failed `[live]` line withdrew the approvals and no reviewers' assessment has judged the change since:
+ * then nothing carries, and the next head is reviewed in full.
+ */
+export function liveWithdrawalStands(results: Results): boolean {
+  const seqOf = (step: string): number => {
+    try {
+      const seq = (JSON.parse(stdoutOf(results[step]) ?? '') as { seq?: unknown }).seq
+      return typeof seq === 'number' ? seq : 0
+    } catch {
+      return 0
+    }
+  }
+  // Only a withdrawal's record carries a sequence number; a standing approval's does not.
+  return seqOf('run-live-checks') > seqOf('assess-round')
+}
+
 /** The live-check step's exit result asks for the Developer when it did not exit zero. */
 export function isLiveWithdrawn(examined: StepNodeResult): boolean {
   return examined.exitCode !== 0
@@ -2010,10 +2127,9 @@ function worktreeChangedPaths(worktreePath: string): readonly string[] {
   const git = (...args: string[]) =>
     runGit(worktreePath, args, () => execFileSync('git', args, { cwd: worktreePath, encoding: 'utf8' }).trim())
   const head = git('rev-parse', 'HEAD')
-  return git('diff', '--name-only', `${git('merge-base', 'origin/main', head)}...${head}`)
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
+  return git('diff', '--name-only', '--no-renames', '-z', `${git('merge-base', 'origin/main', head)}...${head}`)
+    .split('\0')
+    .filter((path) => path.length > 0)
 }
 
 // --- the decisions ------------------------------------------------------------
@@ -2285,7 +2401,7 @@ function validateDeveloperOutput(task: TaskInput, context: ActionContext): { exi
     if (correcting) {
       const rejection = new DeveloperTurnResultPause(
         'rejected',
-        // Worded as the standalone loop words it: the rejected turn and its one correction.
+        // Names the rejected turn and its one correction.
         `the Developer's turn result was rejected twice in round ${round} (attempt 1: ${(answered.failures ?? []).join('; ')}; attempt 2: ${judged.failures.join('; ')})`
       )
       return pause(rejection.pauseReason, rejection.reasonCode, rejection.message, rejection)
@@ -2795,7 +2911,7 @@ function validateReviewerOutputs(task: TaskInput, context: ActionContext): { exi
   return out(FORWARD, 'hold', { type: 'hold' })
 }
 
-/** Why a moved review input paused the round, worded as the standalone loop words each. */
+/** Why a moved review input paused the round, one wording per input. */
 function inputsChangedDetail(
   task: TaskInput,
   reason: PauseReason,
@@ -2820,6 +2936,22 @@ function inputsChangedDetail(
         String(buildManifestRecord(manifest, { repository: '', pr: 0, branch: '', round, recordedAt: '' })[field])
       return `${field} changed while the round-${round} reviewers ran (dispatched ${record(dispatched)}, now ${record(current)}); both verdicts are discarded`
     }
+  }
+}
+
+/**
+ * Records the round's decision beside its held reviews, so a run without this checkpoint reads them as an approval
+ * only for a round judged approved. A record that cannot be written is logged and never fails the round: the pair
+ * then costs a fresh review.
+ */
+function recordRoundDecision(task: TaskInput, results: Results, round: number, decision: string): void {
+  const { reviewer, security } = heldVerdictBodies(results) ?? { reviewer: null, security: null }
+  if (reviewer === null || security === null) return
+  try {
+    writeHeldDecision(task.runtimeDir, task.issueNumber, round, { reviewer, security }, decision)
+  } catch (error) {
+    const log = task.v2?.log ?? ((line: string) => process.stderr.write(`${line}\n`))
+    log(`round ${round}: the decision record beside the held reviews was not written: ${String(error)}`)
   }
 }
 
@@ -2858,6 +2990,7 @@ function assessVerdictsAction(task: TaskInput, context: ActionContext): { exitCo
     ...recordedDeferredFindings(results).filter((entry) => entry.round !== round),
     ...deferredEntriesForRound(round, verdicts)
   ]
+  recordRoundDecision(task, results, round, decision.type)
   const stdout = recordOutput(results, state, {
     decision,
     events: assessment.events,
@@ -3719,11 +3852,14 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
   'vinaya.run-live-checks': {
     adapts: [runLiveChecks, routeCompletionEvents],
     build: (task) => async (context) => {
-      const assessment = readAssessment(context.results)
-      if (assessment.decision.type !== 'publish')
+      // Carried approvals stand for the approval: no assessment of this run has to exist, and an older one may say else.
+      const carried = task.flow === 'v2' ? carriedApprovals(context.results) : null
+      const assessment = carried === null ? readAssessment(context.results) : null
+      if (assessment !== null && assessment.decision.type !== 'publish')
         throw new Error(`run-live-checks reached after a ${assessment.decision.type} decision, not a publish`)
       const readHead = task.bound?.readWorktreeHead ?? readWorktreeHead
-      const head = readHead(task.worktreePath)
+      // Carried approvals cover the head they were carried to and no other, so the lines run at that one.
+      const head = carried === null ? readHead(task.worktreePath) : carried.head
       if (head === null) throw new Error(`run-live-checks could not read the head of ${task.worktreePath}`)
       if (task.frozenBrief === undefined) throw new Error('run-live-checks has no frozen brief wired to read')
       // Fails closed: a brief that cannot be read, or whose `[live]` lines cannot be learned, stops the run.
@@ -3735,14 +3871,26 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
           `the live check could not read the frozen brief's [live] lines at ${head}: ${error instanceof Error ? error.message : String(error)}`
         )
       }
-      const failures = commands.length === 0 ? [] : await runLiveGate(task, head, commands)
+      // A pass this run already recorded at this head stands, with its outcomes: a pull request that opens later is
+      // recorded from them.
+      const passed = liveOutcomesPassedAt(context.results, head, commands)
+      const { failures, entries } =
+        commands.length === 0 || passed !== null
+          ? { failures: [], entries: passed ?? [] }
+          : await runLiveGate(task, head, commands)
       if (failures.length === 0) {
-        // The approval stands: the journal's close waits for the publish step, everything else is logged now.
-        const routed = routeCompletionEvents(assessment.events, 'publish')
+        // The approval stands: the journal's close waits for the publish step, everything else is logged now. A carried
+        // approval's round was logged when it was cast, so its held close is only handed on.
+        const routed =
+          assessment === null
+            ? { toLogNow: [], toDeferUntilPublish: heldCompletionEvents(context.results) }
+            : routeCompletionEvents(assessment.events, 'publish')
         return ok(
           JSON.stringify({
             outcome: 'publish',
             head,
+            // The outcomes at `head`, kept with the step: a pull request opened afterwards is recorded from them.
+            live: entries,
             events: routed.toLogNow,
             deferred: routed.toDeferUntilPublish
           })
@@ -3751,8 +3899,15 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
       // A failed line withdraws the approval: the round's held verdicts are never published.
       const round = task.reviewRound()
       ;(task.bound?.discardHeldVerdicts ?? discardHeldVerdicts)(task.runtimeDir, task.issueNumber, round)
-      const atCap = round >= assessment.state.config.maxRounds
-      const withdrawn = withdrawApprovedRound(assessment.events, assessment.state, atCap)
+      const state = assessment === null ? carriedLoopState(context.results, task.loopState) : assessment.state
+      const atCap = round >= state.config.maxRounds
+      const withdrawn = withdrawApprovedRound(
+        assessment === null
+          ? carriedWithdrawalEvents(state.config.loopId, round, atCap, heldCompletionEvents(context.results))
+          : assessment.events,
+        state,
+        atCap
+      )
       const routed = routeCompletionEvents(withdrawn.events, atCap ? 'pause' : 'dispatch_developer')
       const stdout = recordOutput(context.results, withdrawn.state, {
         outcome: atCap ? 'pause' : 'revise',
@@ -3770,7 +3925,7 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
         if (!task.handoff) throw new Error('run-live-checks decided a pause but no handoff is wired to make it durable')
         task.handoff.pause({
           reason: 'max_rounds',
-          detail: `max rounds: ${assessment.state.config.maxRounds} — both reviewers approved ${head}, but its \`[live]\` line(s) failed: ${failures.map((f) => `\`${f.command}\` (${f.detail})`).join(', ')}`
+          detail: `max rounds: ${state.config.maxRounds} — both reviewers approved ${head}, but its \`[live]\` line(s) failed: ${failures.map((f) => `\`${f.command}\` (${f.detail})`).join(', ')}`
         })
       } else {
         // The round advances exactly as it does for a reviewer's blocking finding.
@@ -3885,10 +4040,15 @@ export const ACTION_BINDINGS: Readonly<Record<string, Binding>> = {
 
 /**
  * Runs every `[live]` line the host can run on the approved `head`, in a fresh checkout of it, and writes
- * the outcomes to the pull request's live record. Returns the lines that failed. A line already recorded
- * passed at this head does not run again; a record that cannot be written is left for the next run.
+ * the outcomes to the live record of an open pull request. Returns the lines that failed and every line's
+ * outcome. A line already recorded passed at this head does not run again and returns no outcome. A record
+ * that cannot be written here is left: the outcomes stay with the step's result.
  */
-async function runLiveGate(task: TaskInput, head: string, commands: readonly string[]): Promise<LiveFailure[]> {
+async function runLiveGate(
+  task: TaskInput,
+  head: string,
+  commands: readonly string[]
+): Promise<{ failures: LiveFailure[]; entries: LiveRecordEntry[] }> {
   const bound = task.bound
   const pr = (bound?.findOpenPrForBranch ?? findOpenPrForBranch)(task.branch)
   const readBody = bound?.fetchPrBody ?? fetchPrBody
@@ -3899,7 +4059,7 @@ async function runLiveGate(task: TaskInput, head: string, commands: readonly str
     body = null
   }
   const previous = body === null ? [] : readLiveRecord(body)
-  if (livePassedAtHead(commands, head, previous)) return []
+  if (livePassedAtHead(commands, head, previous)) return { failures: [], entries: [] }
   const signedIn = bound?.liveVendorSignedIn ?? ((vendor) => vendorSignedIn(vendor))
   // A checkout is prepared only when some line can run here.
   const anyRunnable = commands.some((command) => liveVendorsNamed(command).every(signedIn))
@@ -3925,15 +4085,40 @@ async function runLiveGate(task: TaskInput, head: string, commands: readonly str
   }
   if (pr !== null) {
     try {
-      const current = readBody(pr.number)
-      const next = withLiveRecord(current, result.entries)
-      if (next !== current)
-        await (bound?.updatePrBody ?? defaultUpdatePrBody)({ prNumber: pr.number, body: next, repo: null })
+      await writeLiveRecord(task, pr.number, result.entries)
     } catch {
-      // The record is the driver's alone and the next run writes it.
+      // The record is the driver's alone; a later write makes it from the step's own result.
     }
   }
-  return result.failures
+  return { failures: result.failures, entries: result.entries }
+}
+
+/**
+ * Writes `entries` into the live record of pull request `prNumber`, from the body read now, changing only the
+ * record's region. An unverified line keeps the tick the body holds for the same command at the same head.
+ * Writes nothing for no entries, or when the body already holds the same record; throws when it cannot write.
+ */
+export async function writeLiveRecord(
+  task: TaskInput,
+  prNumber: number,
+  entries: readonly LiveRecordEntry[]
+): Promise<void> {
+  if (entries.length === 0) return
+  const current = (task.bound?.fetchPrBody ?? fetchPrBody)(prNumber)
+  const recorded = readLiveRecord(current)
+  const next = withLiveRecord(
+    current,
+    entries.map((entry) => {
+      if (entry.outcome !== 'unverified') return entry
+      const held = recorded.find(
+        (line) => line.command === entry.command && line.head === entry.head && line.outcome === 'unverified'
+      )
+      return held === undefined ? entry : { ...entry, ticked: held.ticked }
+    })
+  )
+  // The forge may answer with CRLF line endings; an edit that changes only those would rerun the body checks.
+  if (next.replace(/\r\n/g, '\n') === current.replace(/\r\n/g, '\n')) return
+  await (task.bound?.updatePrBody ?? defaultUpdatePrBody)({ prNumber, body: next, repo: null })
 }
 
 /**
@@ -4040,7 +4225,21 @@ export function createRoleLaunchers(options: {
   stageCodexLogin?: boolean
   /** The ceiling in milliseconds each role launches with, by role name; a role absent from it keeps the executor's own bound. */
   timeouts?: Readonly<Record<string, number>>
+  /** An evaluation trial: every role launches with the closed settings. Claude Code only. */
+  trial?: TrialLaunch
+  /** The task's Surface `in:` globs: a tracked hook folder one of them covers is left writable. */
+  surfaceIn?: readonly string[]
 }): RoleLauncher {
+  if (options.trial !== undefined && options.vendor !== 'claude-code')
+    throw new Error('an evaluation trial runs Claude Code only; no agent is started')
+  // An entry for the folder itself or one above it opens a hook folder; an entry for one file inside it does not.
+  const openHookFolders = TRACKED_HOOK_FOLDERS.filter((folder) =>
+    (options.surfaceIn ?? []).some((glob) => {
+      const named = glob.replace(/\/\*\*?$/, '').replace(/\/+$/, '')
+      // A trailing single star names direct children only, so on a folder above it opens nothing below them.
+      return folder === named || (!glob.endsWith('/*') && folder.startsWith(`${named}/`))
+    })
+  )
   const launchers: Record<string, ReturnType<typeof createRoleLauncher>> = {}
   for (const role of VINAYA_LAUNCHED_ROLES) {
     const grants = withEffort(
@@ -4056,16 +4255,30 @@ export function createRoleLaunchers(options: {
       mcpCommand: options.mcpCommands?.[role] ?? options.mcpCommand,
       variables: options.variables,
       allowUnixSockets: options.allowUnixSockets,
+      openHookFolders,
+      ...(options.trial === undefined ? {} : { trial: options.trial }),
       ...(options.devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec: options.devToolsTimeoutSec })
     }
-    const generated: GeneratedAgentConfig =
+    const generate = (): GeneratedAgentConfig =>
       options.vendor === 'claude-code' ? generateClaudeSettings(grants, paths) : generateCodexConfig(grants, paths)
-    launchers[role] = createRoleLauncher(generated, {
+    const launcher = createRoleLauncher(generate(), {
       generatedDir,
       allowedPermissions: [`${role}/grants.yaml`],
       stageCodexLogin: options.stageCodexLogin === true,
       ...(options.timeouts?.[role] === undefined ? {} : { timeoutMs: options.timeouts[role] })
     })
+    // A trial's settings name its folders by path, and an earlier turn's shell may have replaced one: the
+    // generator's folder checks run again before every dispatch, and a refusal starts no agent.
+    launchers[role] =
+      options.trial === undefined
+        ? launcher
+        : {
+            ...launcher,
+            buildArgs: (input) => {
+              generate()
+              return launcher.buildArgs(input)
+            }
+          }
   }
   return launchers
 }

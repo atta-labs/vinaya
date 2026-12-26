@@ -4,7 +4,7 @@
 
 export * from './live-list'
 export * from './motion'
-export { PERSON_NEEDED_STATES, StoryMark, TaskDrawer } from './task-drawer'
+export { type FeedMarkName, feedMarkOf, PERSON_NEEDED_STATES, StoryMark, TaskDrawer } from './task-drawer'
 export * from './task-page'
 export * from './task-terminal'
 export * from './use-mock'

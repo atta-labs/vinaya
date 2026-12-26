@@ -34,22 +34,11 @@ export { underDeclaredRoot } from '@attalabs/test-selection'
  */
 export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
   {
-    test: 'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/repository-structure.test.ts',
-    roots: [
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop/',
-      'harness/processes/vinaya-strict/fixtures/dev-review-driver-exports.json'
-    ],
-    trigger: 'listed-files'
-  },
-  {
     test: 'harness/processes/vinaya-strict/integration/conformance/unit/dev-review-engine-architecture-exit.test.ts',
     roots: [
       'harness/processes/vinaya-strict/fixtures/dev-review-engine-scenarios.json',
       'harness/processes/vinaya-strict/fixtures/dev-review-architecture-invariants.json',
       'harness/kernel/loops/runtimes/engine/dev-review-engine-capability-matrix.json',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts',
       'harness/processes/',
       'harness/processes/vinaya-strict/tools/dev-review-policy/'
     ],
@@ -79,14 +68,12 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
   // Copies every tracked and untracked file of the repository into its main-tree fixture for the writer replays.
   { test: 'harness/processes/vinaya-strict/checks/surface-scope.test.ts', roots: ['.'], trigger: 'tree-shape' },
   {
-    test: 'harness/processes/vinaya-strict/tests/standalone/conformance/dev-review-invariant-coverage.test.ts',
+    test: 'harness/processes/vinaya-strict/tests/driver/dev-review-invariant-coverage.test.ts',
     roots: [
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/dev-review-loop.ts',
+      'harness/processes/vinaya-strict/loops/dev-review/driver/',
       'harness/processes/',
       'harness/processes/vinaya-strict/tools/dev-review-policy/',
-      'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts',
-      'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop',
+      'harness/processes/vinaya-strict/tests/driver/',
       'harness/processes/vinaya-strict/tests/lib/dev-review-loop'
     ],
     trigger: 'tree-shape'
@@ -227,6 +214,7 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
     roots: ['apps/vinaya-portal/src/'],
     trigger: 'content'
   },
+  { test: 'packages/ui/src/focus.test.ts', roots: ['packages/ui/src/'], trigger: 'content' },
   {
     test: 'harness/processes/vinaya-strict/checks/docs/docs-coherence.test.ts',
     roots: ['harness/processes/vinaya-strict/checks/docs/fixtures/docs-coherence/'],
@@ -237,7 +225,6 @@ export const SCANNER_DECLARATIONS: readonly ScannerDeclaration[] = [
     roots: ['harness/processes/vinaya-strict/checks/standalone/'],
     trigger: 'content'
   },
-  { test: 'harness/processes/vinaya-strict/checks/no-binary-sources.test.ts', roots: ['.'], trigger: 'content' },
   { test: 'harness/processes/vinaya-strict/checks/retired-vocabulary.test.ts', roots: ['.'], trigger: 'content' },
   { test: 'harness/processes/vinaya-strict/tools/reader-resolvable-prose.test.ts', roots: ['.'], trigger: 'content' }
 ]

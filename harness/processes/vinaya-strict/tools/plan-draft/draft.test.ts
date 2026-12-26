@@ -128,6 +128,16 @@ describe('draftFingerprint', () => {
     }
   })
 
+  it('stores the document a plan was cut from and changes with it, and a draft with none keeps its fingerprint', () => {
+    const base = draftFingerprint(draft())
+    const cut = draft({ scopeDocument: 'Alpha, then Beta.\n' })
+    expect(parsePlanDraft(cut).ok).toBe(true)
+    expect(draftFingerprint(cut)).not.toBe(base)
+    expect(draftFingerprint(draft({ scopeDocument: 'Alpha, then Beta.\r\n' }))).toBe(draftFingerprint(cut))
+    expect(draftFingerprint(draft({ scopeDocument: 'Alpha.' }))).not.toBe(draftFingerprint(cut))
+    expect(canonicalDraft(draft())).not.toContain('scopeDocument')
+  })
+
   it('stores a head and changes with it, and a draft with no head keeps its fingerprint', () => {
     const base = draftFingerprint(draft())
     const headed = draft({ head: 'c'.repeat(40) })

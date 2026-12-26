@@ -43,7 +43,7 @@ const program = ts.createProgram({
 const checker = program.getTypeChecker()
 
 /** The standalone driver, moved out of `apps/cli/src/lib/` into the process; the commands still call it as a library. */
-const STANDALONE_DRIVER = '/harness/processes/vinaya-strict/loops/dev-review/standalone/'
+const STANDALONE_DRIVER = '/harness/processes/vinaya-strict/loops/dev-review/driver/'
 /** The run control, dispatch, task-contract, emitter, artifact and result modules, moved out of `apps/cli/src/lib/` into the process; the commands still call them as a library. */
 const MOVED_LIBRARY_FOLDERS = [
   'tools/',

@@ -33,8 +33,8 @@ import {
   type TaskToolRef
 } from '@harness/kernel/tools/catalog/task-tools'
 import { type AgentVendor, isAgentVendor } from '../dispatch/dispatch.js'
-import { cancelPausedTask, type CancelInput, type CancelResult } from '../standalone/dev-review-loop/cancel.js'
-import { runtimeDir } from '../standalone/dev-review-loop/reviewer-dispatch.js'
+import { cancelPausedTask, type CancelInput, type CancelResult } from '../driver/cancel.js'
+import { runtimeDir } from '../driver/reviewer-dispatch.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import {
   CodeHostBudgetsSpentError,
@@ -42,7 +42,7 @@ import {
   fetchNewestIssueRulingOrdinal,
   fetchNewestRulingOrdinal,
   fetchRulings
-} from '../standalone/dev-review-loop/developer-dispatch.js'
+} from '../driver/developer-dispatch.js'
 import { appendRoleLine, loopLogPathFor } from '@harness/kernel/log/client/loop-log.js'
 import {
   escalationIdFor,
@@ -56,7 +56,7 @@ import {
   ReplayedResolutionError,
   StaleEscalationError,
   WrongTargetResolutionError
-} from '../standalone/dev-review-loop/pause-resume.js'
+} from '../driver/pause-resume.js'
 import { type CommandRecord, type RecordScope, writeCommand } from '@harness/kernel/log/outside-log.js'
 import { type RecordedRunner, readTaskRunner } from './task-run-engine.js'
 import { resolveIssueForRef, type TaskToolCallResult } from './handlers.js'

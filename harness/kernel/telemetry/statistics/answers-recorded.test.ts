@@ -387,6 +387,59 @@ describe('Question 10', () => {
   })
 })
 
+describe('a run that merged', () => {
+  const merged = (id: string, extra: Partial<RunSummary> = {}): RunSummary =>
+    run(id, { stopRule: U('no stop rule recorded'), pullRequestState: known('merged'), ...extra })
+
+  test('counts green with no stop rule, and with a stop by a person as its last rule', () => {
+    const [model] = completionByModel([merged('a'), merged('b', { stopRule: known('stopped_by_person') })]).models
+    expect(model?.green).toEqual({ count: 2, runIds: ['a', 'b'] })
+  })
+
+  test('an approved run whose pull request closed unmerged stays green; neither approved nor merged is not', () => {
+    const [model] = completionByModel([
+      run('a', { pullRequestState: known('closed') }),
+      run('b', { stopRule: U(), pullRequestState: known('closed') }),
+      run('c', { stopRule: known('max'), pullRequestState: known('open') }),
+      run('d', { stopRule: U() })
+    ]).models
+    expect(model?.green).toEqual({ count: 1, runIds: ['a'] })
+  })
+
+  test('with no rounds or time to green, is unknown with a reason in the figures by round and by time', () => {
+    const answer = completionByModel([
+      merged('a', { rounds: U('no round count recorded'), timeToGreenMs: U('no time to green recorded') })
+    ])
+    expect(answer.models[0]?.green.count).toBe(1)
+    expect(answer.models[0]?.roundsToGreen).toEqual([])
+    expect(answer.models[0]?.timeToGreenMs.values.known).toBe(false)
+    expect(answer.coverage.unknowns).toEqual([
+      { figure: 'm-cheap.roundsToGreen, run a', reason: 'no round count recorded' },
+      { figure: 'm-cheap.timeToGreenMs, run a', reason: 'no time to green recorded' }
+    ])
+  })
+
+  test('by change size, one with no rounds or no time to green is an unknown, never zero', () => {
+    const answer = changeSizeBands([
+      ...['a', 'b', 'c', 'd'].map((id) => merged(id, { roundSummaries: [round(1, { filesChanged: known(6) })] })),
+      merged('e', {
+        timeToGreenMs: U('no time to green recorded'),
+        roundSummaries: [round(1, { filesChanged: known(6) })]
+      }),
+      merged('f', { rounds: U('no round count recorded') })
+    ])
+    const band = answer.bands[1]
+    if (band?.sample !== 'sufficient') throw new Error('band is thin')
+    expect(band.runs.runIds).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(band.timeToGreenMs).toEqual({ values: known([4000, 4000, 4000, 4000]), runIds: ['a', 'b', 'c', 'd'] })
+    expect(answer.coverage.unknowns).toContainEqual({ figure: 'run f.greenRound', reason: 'no round count recorded' })
+    expect(answer.coverage.unknowns).toContainEqual({
+      figure: '4 to 10.timeToGreenMs, run e',
+      reason: 'no time to green recorded'
+    })
+  })
+})
+
 describe('the confidence comparison', () => {
   test('answers per run and round from round two, unknown where not recorded', () => {
     const answer = confidenceComparison([

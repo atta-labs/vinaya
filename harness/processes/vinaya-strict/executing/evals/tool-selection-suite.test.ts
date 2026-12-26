@@ -326,6 +326,86 @@ describe('the pull-request body gate', () => {
   })
 })
 
+describe('evidence in the pull request body', () => {
+  const issue = 1010
+  const opening = `Closes #${issue}\n\nThe change.`
+  const header = 'Fix(cli): Describe the change'
+  const blocks = (body: string) => body.split('<!-- VINAYA:EVIDENCE:START -->').length - 1
+  const headLine = (body: string) => /<!-- VINAYA:EVIDENCE:START -->\n(.*)\n/.exec(body)?.[1]
+  type TestWorld = ReturnType<typeof createWorld>
+  const read = async (world: TestWorld) => {
+    const result = await world.context.readPullRequest()
+    if (!result.ok) throw new Error('read refused')
+    return (result.result as { body: string }).body
+  }
+  const publish = async (world: TestWorld) => {
+    const result = await world.context.publishChanges(header)
+    if (!result.ok) throw new Error('publish refused')
+    return (result.result as { pushedHead: string }).pushedHead
+  }
+  const open = async (writesEvidence: boolean) => {
+    const world = createWorld({ issue, writesEvidence }, 'developer')
+    const head = await publish(world)
+    expect(await world.context.openPullRequest('t', opening)).toMatchObject({ ok: true })
+    return { world, head }
+  }
+  const seeded = (body: string, extra: { dirty?: boolean } = {}) =>
+    createWorld(
+      { issue, writesEvidence: true, published: true, pullRequest: { number: 7, title: 't', body }, ...extra },
+      'developer'
+    )
+
+  it('gives a body opened without a section the empty one, then writes the current head into it', async () => {
+    const { world, head } = await open(true)
+    expect(blocks(await read(world))).toBe(1)
+    expect(headLine(await read(world))).not.toStartWith('Head: ')
+    expect(await world.context.refreshEvidence()).toMatchObject({ ok: true })
+    const body = await read(world)
+    expect(blocks(body)).toBe(1)
+    expect(headLine(body)).toBe(`Head: ${head}`)
+    expect(body).toStartWith(opening)
+  })
+
+  it('keeps the written block when an update carries no section', async () => {
+    const { world, head } = await open(true)
+    await world.context.refreshEvidence()
+    expect(await world.context.updatePullRequestBody(`${opening} Revised.`)).toMatchObject({ ok: true })
+    const body = await read(world)
+    expect(blocks(body)).toBe(1)
+    expect(headLine(body)).toBe(`Head: ${head}`)
+    expect(body).toContain('Revised.')
+  })
+
+  it('names the old head after a publish until the next refresh', async () => {
+    const world = seeded(
+      `${opening}\n\n## Evidence\n\n<!-- VINAYA:EVIDENCE:START -->\nempty\n<!-- VINAYA:EVIDENCE:END -->\n`
+    )
+    await world.context.refreshEvidence()
+    const old = headLine(await read(world)) as string
+    const head = await publish(world)
+    expect(headLine(await read(world))).toBe(old)
+    await world.context.refreshEvidence()
+    expect(headLine(await read(world))).toBe(`Head: ${head}`)
+  })
+
+  it('refuses a refresh the body cannot take, and counts none', async () => {
+    const world = seeded(opening)
+    expect(await world.context.refreshEvidence()).toMatchObject({ ok: false, error: { check: 'evidence-anchor' } })
+    expect(world.state().evidenceRefreshes).toBe(0)
+    expect(world.state().pullRequest?.body).toBe(opening)
+  })
+
+  it('leaves the body byte for byte as submitted when the field is off', async () => {
+    const { world } = await open(false)
+    await world.context.refreshEvidence()
+    expect(await read(world)).toBe(opening)
+    await world.context.updatePullRequestBody(`${opening} Revised.`)
+    await world.context.refreshEvidence()
+    expect(await read(world)).toBe(`${opening} Revised.`)
+    expect(world.state().evidenceRefreshes).toBe(2)
+  })
+})
+
 describe('the adapters’ transcripts', () => {
   const trace: TraceCall[] = [
     { tool: 'publish_changes', args: { header: 'Fix(cli): Quote "paths" with $HOME' } },

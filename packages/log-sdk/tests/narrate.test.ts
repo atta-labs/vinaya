@@ -160,3 +160,27 @@ test('a record with no wording gives null and a value that is no record never th
   expect(narrate(record(E.roundStarted, { [A.roundNumber]: 1 }), null as never, null as never)?.kind).toBe('starting')
   expect(NARRATION_KINDS).toContain('blocked')
 })
+
+const LIMIT_LINE = {
+  kind: 'paused',
+  text: "The loop paused itself: GitHub's request limit is used up, and the run goes on by itself once GitHub resets it."
+} as const
+
+test('a pause recorded with the cause of a GitHub limit says the run goes on by itself', () => {
+  const limited = { [A.pauseWhy]: 'infrastructure', [A.pauseCause]: 'forge-rate-limit' }
+  expect(narrate(record(E.pauseStarted, limited))).toEqual(LIMIT_LINE)
+  expect(narrate(record(E.pauseStarted, { [A.pauseCause]: 'forge-rate-limit' }))).toEqual(LIMIT_LINE)
+  expect(reasonWaitsOn('infrastructure', null, 'forge-rate-limit')).toBe('loop')
+})
+
+test('a GitHub limit is the one cause that changes a pause line: another cause and none keep the present line', () => {
+  const present = {
+    kind: 'blocked',
+    text: 'The loop paused for a person: a role or file the round needed was missing.'
+  } as const
+  expect(narrate(record(E.pauseStarted, { [A.pauseWhy]: 'infrastructure' }))).toEqual(present)
+  expect(narrate(record(E.pauseStarted, { [A.pauseWhy]: 'infrastructure', [A.pauseCause]: 'forge-timeout' }))).toEqual(
+    present
+  )
+  expect(reasonWaitsOn('infrastructure', null, 'forge-timeout')).toBe('person')
+})

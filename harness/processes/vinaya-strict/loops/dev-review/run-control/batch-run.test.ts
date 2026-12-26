@@ -15,6 +15,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { buildForNode, nodePath } from '@harness/workflow/tests/built-copy'
 import {
   BATCH_COPY_PREFIX,
   BATCH_HANDOVER_EXIT,
@@ -836,5 +837,62 @@ process.exit(exitCode)
     writeFileSync(join(out, 'exit'), '0')
     await until('every process to end', () => all.every((pid) => !alive(pid)))
     expect(copies()).toHaveLength(1)
+  }, 120_000)
+})
+
+describe('the batch source of a built copy', () => {
+  test('a copy built below a Git repository has no source and writes no source line', async () => {
+    const fixture = sourceFixture()
+    // The layout of an installed package: the folder the source file's parent count ends in is the customer's repository.
+    const packageDir = join(fixture.checkout, 'apps/shop/node_modules/@attalabs/vinaya')
+    const entry = join(scratch, 'entry.ts')
+    const exported = (names: string, file: string) =>
+      `export { ${names} } from ${JSON.stringify(join(import.meta.dir, file))}\n`
+    writeFileSync(
+      entry,
+      exported('defaultBatchSource', 'batch-run') +
+        exported('createBatchController, runBatchProcess', 'batch-controller') +
+        exported('recordBatch', 'batch-record')
+    )
+    await buildForNode(entry, packageDir, 'batch')
+    fixture.advanceRemote()
+    const driver = join(packageDir, 'driver.mjs')
+    writeFileSync(
+      driver,
+      `import { createBatchController, defaultBatchSource, recordBatch, runBatchProcess } from './dist/batch.js'
+const repo = ${JSON.stringify(repo)}
+const runtimeDir = ${JSON.stringify(runtimeDir)}
+const source = defaultBatchSource({ tranche: 'published-plan', agent: 'claude' }, { capacity: 1 })
+const batch = recordBatch(runtimeDir, repo, { tranche: 'published-plan', agent: 'claude', capacity: 1 }, [
+  { id: '1', issue: 101, dependsOn: [], conflictsWith: [] }
+])
+const lines = []
+const stop = new AbortController()
+let reads = 0
+const controller = createBatchController(batch, {
+  runtimeDir,
+  repo,
+  readForge: async (_, tasks) => {
+    if (++reads >= 4) stop.abort()
+    return new Map(tasks.map((task) => [task.id, { pullRequest: 'none', remoteBranch: false }]))
+  },
+  readOutsideMerged: async () => false,
+  readRun: () => (${JSON.stringify(running)}),
+  launchedProcessAlive: () => false,
+  engineRunInFlight: () => false,
+  startHandler: async () => { throw new Error('no task starts in this test') },
+  sleep: async () => {},
+  intervalMs: 10,
+  log: (line) => lines.push(line),
+  ...(source ? { source } : {})
+})
+await runBatchProcess(controller, stop.signal)
+console.log(JSON.stringify({ hasSource: source !== undefined, reads, lines: lines.filter((l) => l.includes('loop source')) }))
+`
+    )
+    const out = execFileSync(nodePath(), [driver], { cwd: packageDir, encoding: 'utf8', stdio: 'pipe' })
+    const result = JSON.parse(out.trim().split('\n').at(-1) as string)
+    expect(result).toMatchObject({ hasSource: false, lines: [] })
+    expect(result.reads).toBeGreaterThanOrEqual(4)
   }, 120_000)
 })

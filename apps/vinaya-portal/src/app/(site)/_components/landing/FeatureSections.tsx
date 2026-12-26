@@ -18,18 +18,19 @@ const REPORT_FIGURES = improveStats.map((stat) => ({
 }))
 const TIME_SPLIT = timeSplit
 
-/** The Improver's three proposals from Checkout v2, each fading in once `on` reaches it. Home and /self-improvement.
+/** The Improver's three proposals from Checkout v2, each fading in once `on` reaches it. Shown in the
+ * hero presentation's Learn section (SectionVisuals.tsx).
  * Each row reads from what the Improver found to the change it proposes, with the change's status on the right; on a
  * narrow card the finding and status share the first line and the change sits under them. */
 export function ImproverProposals({ on }: { on: (from: number) => boolean }) {
   return (
     <Card variant='flat' className='@container flex flex-col overflow-hidden rounded-2xl'>
-      <div className='flex items-start justify-between gap-3 px-4 pt-4 pb-3.5 @md:gap-4 @md:px-6 @md:pt-[22px] @md:pb-[18px]'>
+      <div className='flex items-start justify-between gap-3 px-4 pt-4 pb-3.5 @md:gap-4 @md:px-6 @md:pt-5.5 @md:pb-4.5'>
         <div className='flex flex-col gap-1'>
           <Text as='span' size='sm' tone='muted'>
             Example of the planned workflow, from Checkout v2<span className='@md:hidden'> · 3 proposals</span>
           </Text>
-          <Heading level={3} weight='medium' className='text-lg tracking-tight @md:text-[1.375rem]'>
+          <Heading level={3} size='lg' weight='medium' className='@md:text-2xl'>
             The Improver
           </Heading>
         </div>
@@ -51,7 +52,7 @@ export function ImproverProposals({ on }: { on: (from: number) => boolean }) {
               className={cn(
                 FADE,
                 shown(on(0.4 + i * 0.12)),
-                'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3.5 gap-y-2 border-t border-border px-4 py-3 @md:grid-cols-[minmax(0,11rem)_1.25rem_minmax(0,1fr)_auto] @md:px-6 @md:py-[18px]'
+                'grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3.5 gap-y-2 border-t border-border px-4 py-3 @md:grid-cols-[minmax(0,11rem)_1.25rem_minmax(0,1fr)_auto] @md:px-6 @md:py-4.5'
               )}
             >
               <span className='col-start-1 row-start-1 flex flex-col gap-1'>
@@ -64,12 +65,12 @@ export function ImproverProposals({ on }: { on: (from: number) => boolean }) {
                 </Text>
               </span>
               <ArrowRight
-                className='mt-[18px] hidden size-5 text-muted-foreground @md:col-start-2 @md:row-start-1 @md:block'
+                className='mt-4.5 hidden size-5 text-muted-foreground @md:col-start-2 @md:row-start-1 @md:block'
                 strokeWidth={1.8}
                 aria-hidden
               />
               <span className='col-span-2 row-start-2 flex min-w-0 flex-col gap-1.5 @md:col-span-1 @md:col-start-3 @md:row-start-1'>
-                <Text as='span' weight='medium' leading='snug' className='text-[0.9375rem]'>
+                <Text as='span' weight='medium' leading='normal'>
                   {proposal.title}
                 </Text>
                 <span className='flex flex-wrap items-center gap-2'>
@@ -108,12 +109,12 @@ export function MilestoneReport({ at }: { at: (ms: number) => boolean }) {
   const [headline, ...tiles] = REPORT_FIGURES
   return (
     <Card variant='flat' className='@container flex flex-col overflow-hidden rounded-2xl'>
-      <div className='flex items-start justify-between gap-3 px-4 pt-4 pb-3.5 @md:gap-4 @md:px-6 @md:pt-[22px] @md:pb-[18px]'>
+      <div className='flex items-start justify-between gap-3 px-4 pt-4 pb-3.5 @md:gap-4 @md:px-6 @md:pt-5.5 @md:pb-4.5'>
         <div className='flex flex-col gap-1'>
           <Text as='span' size='sm' tone='muted'>
             Milestone report
           </Text>
-          <Heading level={3} weight='medium' className='text-lg tracking-tight @md:text-[1.375rem]'>
+          <Heading level={3} size='lg' weight='medium' className='@md:text-2xl'>
             Checkout v2
           </Heading>
         </div>
@@ -126,7 +127,7 @@ export function MilestoneReport({ at }: { at: (ms: number) => boolean }) {
           52 of 52 tasks merged
         </Badge>
       </div>
-      <div className='flex flex-col gap-3 border-t border-border px-4 pt-3.5 pb-4 @md:grid @md:grid-cols-2 @md:gap-6 @md:px-6 @md:pt-5 @md:pb-[22px]'>
+      <div className='flex flex-col gap-3 border-t border-border px-4 pt-3.5 pb-4 @md:grid @md:grid-cols-2 @md:gap-6 @md:px-6 @md:pt-5 @md:pb-5.5'>
         {headline ? (
           <div
             className={cn(
@@ -143,7 +144,7 @@ export function MilestoneReport({ at }: { at: (ms: number) => boolean }) {
                 {headline.note}
               </Text>
             </span>
-            <Figure value={headline.value} className='text-3xl @md:order-2 @md:text-[2.75rem]' />
+            <Figure value={headline.value} size='headline' className='@md:order-2' />
           </div>
         ) : null}
         <div className={cn(FADE, shown(at(12400)), 'flex flex-col justify-end gap-2.5')}>
@@ -166,7 +167,7 @@ export function MilestoneReport({ at }: { at: (ms: number) => boolean }) {
           <Text as='span' size='sm' className='flex gap-4'>
             {TIME_SPLIT.map((part, i) => (
               <span key={part.label} className='inline-flex items-center gap-1.5'>
-                <i className={cn('size-2 rounded-[2px]', i === 0 ? 'bg-foreground' : 'bg-ring')} />
+                <i className={cn('size-2', i === 0 ? 'bg-foreground' : 'bg-ring')} />
                 {part.label} <span className='font-medium tabular-nums'>{part.share}%</span>
               </span>
             ))}
@@ -187,7 +188,7 @@ export function MilestoneReport({ at }: { at: (ms: number) => boolean }) {
               <Text as='span' size='xs' tone='muted' leading='snug' className='@md:text-sm'>
                 {sentence(figure.label)}
               </Text>
-              <Figure value={figure.value} className='text-lg @md:text-[1.75rem]' />
+              <Figure value={figure.value} size='tile' />
             </span>
             {figure.parts ? (
               <span className='flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-foreground/10' aria-hidden>
@@ -210,7 +211,7 @@ export function MilestoneReport({ at }: { at: (ms: number) => boolean }) {
                 {figure.flag}
               </Badge>
             ) : null}
-            <Text as='span' size='sm' tone='muted' leading='snug' className='hidden text-[0.8125rem] @md:inline'>
+            <Text as='span' size='sm' tone='muted' leading='normal' className='hidden @md:inline'>
               <Counted text={figure.note} />
             </Text>
           </div>
@@ -225,14 +226,23 @@ const STATUS_PILL = 'pointer-events-none font-sans font-medium'
 const PART_TONE = { foreground: 'bg-foreground', destructive: 'bg-destructive', warning: 'bg-warning' } as const
 const sentence = (label: string) => label.charAt(0).toUpperCase() + label.slice(1)
 
+/** A figure's two sizes: the number's, and its unit's at about half of it, each on the narrow and the wide card. */
+const FIGURE = {
+  headline: { number: 'text-3xl @md:text-5xl @md:leading-13', unit: 'sm', unitWide: '@md:text-2xl' },
+  tile: { number: 'text-lg @md:text-3xl @md:leading-11', unit: '2xs', unitWide: '@md:text-sm' }
+} as const
+
 /** A figure: its number in ink, whatever follows its first space ("min", "of 52") smaller and muted. */
-function Figure({ value, className }: { value: string; className?: string }) {
+function Figure({ value, size, className }: { value: string; size: keyof typeof FIGURE; className?: string }) {
   const space = value.indexOf(' ')
+  const { number, unit, unitWide } = FIGURE[size]
   return (
-    <span className={cn('font-medium leading-none tracking-tight tabular-nums', className)}>
+    <span className={cn('font-medium tracking-tight tabular-nums', number, className)}>
       {space < 0 ? value : value.slice(0, space)}
       {space < 0 ? null : (
-        <span className='ml-1.5 text-[0.5em] tracking-normal text-muted-foreground'>{value.slice(space + 1)}</span>
+        <Text as='span' size={unit} tone='muted' leading='none' tracking='normal' className={cn('ml-1.5', unitWide)}>
+          {value.slice(space + 1)}
+        </Text>
       )}
     </span>
   )

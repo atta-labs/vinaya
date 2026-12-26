@@ -51,7 +51,7 @@ import {
   topLevelSectionText
 } from '@attalabs/harness/issue-documentation'
 import { normalizeTouchedPath } from '@attalabs/harness/tools/host/touched-path'
-import { isProtectedAdminPath } from './protected-paths'
+import { isAgentSettingsFolder, isProtectedAdminPath } from './protected-paths'
 import { isValidCitedFilePath } from '../quoted-command'
 import { locateTestPlanSection } from './test-plan-section'
 import { stripObjectiveIdSpans } from './test-plan-proof'
@@ -425,6 +425,18 @@ export function globCoversPath(glob: string, path: string): boolean {
 }
 
 /**
+ * Whether an `in:` glob names a protected path. A folder that holds agent settings is named only by an entry for
+ * that folder itself or one above it: an entry for something inside it never allows replacing the whole folder.
+ */
+export function surfaceNamesProtectedPath(surfaceIn: readonly string[], normalizedPath: string): boolean {
+  if (!isAgentSettingsFolder(normalizedPath)) return surfaceIn.some((glob) => globCoversPath(glob, normalizedPath))
+  return surfaceIn.some((glob) => {
+    const folder = glob.replace(/\/\*\*?$/, '').replace(/\/+$/, '')
+    return normalizedPath === folder || normalizedPath.startsWith(`${folder}/`)
+  })
+}
+
+/**
  * **O1 — a declared Surface glob must resolve.** Every `## Surface` `in:`
  * glob must either match a real tracked file or contain a file pinned by the
  * Boundary. The latter permits a task to create a new directory while still
@@ -601,7 +613,7 @@ export function checkSurfaceScope(
   for (const path of changedFiles) {
     if (!isProtectedAdminPath(path)) continue
     const normalized = normalizeTouchedPath(path)
-    if (!surface.in.some((glob) => globCoversPath(glob, normalized))) {
+    if (!surfaceNamesProtectedPath(surface.in, normalized)) {
       return { ok: false, violation: { path, reason: 'protected' } }
     }
   }
@@ -1321,11 +1333,13 @@ export function checkIssueBriefSections(
 ): IssueSectionResult {
   if (options.light === true) {
     // A light vibe record carries its Surface and one to three objectives; Parts, Test plan, Stop conditions and Documentation are not asked of it.
+    // The limit of three holds while the record has no Issue number yet: an update of a published record may
+    // add outcome sentences past it.
     const lightErrors: string[] = []
     const lightSurface = parseIssueSurface(body)
     if (!lightSurface.ok) lightErrors.push(...lightSurface.errors.map((e) => `issue-validation Surface: ${e}`))
     const lightObjectives = objectivesOf(body)
-    if (lightObjectives.ok && lightObjectives.objectives.length > MAX_LIGHT_OBJECTIVES) {
+    if (issueNumber === null && lightObjectives.ok && lightObjectives.objectives.length > MAX_LIGHT_OBJECTIVES) {
       lightErrors.push(
         `issue-validation objectives: a light vibe Issue carries one to ${MAX_LIGHT_OBJECTIVES} objectives, found ${lightObjectives.objectives.length}.`
       )
@@ -3363,6 +3377,22 @@ export function checkSchemaAndConfigSplit(body: string, schemaFiles: readonly st
  * needs the same list to resolve each file's importers from the tree, and two
  * parsers for "what did the Boundary pin" would drift.
  */
+/**
+ * The Boundary's account: its prose without the field's label and before its
+ * `Pinned files:` and `Out:` clauses, with each run of whitespace folded to
+ * one space. Read with the same field reader as `boundaryPinnedFiles`, so the
+ * two split one Boundary the same way.
+ */
+export function boundaryAccount(body: string): string {
+  const boundary = rationaleFieldText(PATH_TEXT(body), 'Boundary').replace(
+    /^\s*(?:\*\*Boundary\*\*|#{1,4}\s+Boundary)\s*[—–:-]?\s*/i,
+    ''
+  )
+  const starts = [boundary.search(/\bPinned files\s*:/i), boundary.search(/\bOut\s*:/i)].filter((i) => i !== -1)
+  const prose = starts.length === 0 ? boundary : boundary.slice(0, Math.min(...starts))
+  return prose.replace(/\s+/g, ' ').trim()
+}
+
 export function boundaryPinnedFiles(body: string): string[] {
   const boundary = rationaleFieldText(PATH_TEXT(body), 'Boundary')
   const excluded = new Set(namedPathsIn(boundaryOutText(body)))
@@ -3677,17 +3707,17 @@ function isCliTestPath(path: string): boolean {
   return !segments.includes('node_modules') && !segments.includes('dist')
 }
 
-/** A standalone review-loop module or loop test file, located the way the invariant map's own test discovers them (by directory listing). */
+/** A review-loop driver module or loop test file, located the way the invariant map's own test discovers them (by directory listing). */
 function isLoopSurfacePath(path: string): boolean {
   if (!path.endsWith('.ts')) return false
-  if (
-    path === 'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.ts' ||
-    path === 'apps/cli/src/lib/dev-review-loop.ts'
-  )
-    return true
-  if (path === 'harness/processes/vinaya-strict/loops/dev-review/standalone/bin/dev-review-loop.test.ts') return true
+  if (path === 'apps/cli/src/lib/dev-review-loop.ts') return true
   const direct = (dir: string): boolean => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/')
-  if (direct('apps/cli/src/lib/dev-review-loop') || direct('harness/processes/vinaya-strict/tools/dev-review-policy'))
+  if (
+    direct('apps/cli/src/lib/dev-review-loop') ||
+    direct('harness/processes/vinaya-strict/loops/dev-review/driver') ||
+    direct('harness/processes/vinaya-strict/tests/driver') ||
+    direct('harness/processes/vinaya-strict/tools/dev-review-policy')
+  )
     return true
   if (direct('apps/cli/tests/lib/dev-review-loop')) return true
   return direct('apps/cli/tests/lib') && path.slice('apps/cli/tests/lib/'.length).startsWith('dev-review-loop')

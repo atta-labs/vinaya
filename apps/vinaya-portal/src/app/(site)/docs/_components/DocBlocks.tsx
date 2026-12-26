@@ -1,10 +1,8 @@
 'use client'
 
-import { Check, ChevronDown, Copy } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import type { ReactNode } from 'react'
 import {
-  Button,
-  CodeBlock,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -19,7 +17,7 @@ export function DocTabs({ panels }: { panels: { label: string; body: ReactNode }
   const first = panels[0]?.label
   return (
     <Tabs defaultValue={first} className='my-2'>
-      <TabsList>
+      <TabsList aria-label={panels.map((p) => p.label).join(' or ')}>
         {panels.map((p) => (
           <TabsTrigger key={p.label} value={p.label}>
             {p.label}
@@ -53,32 +51,6 @@ export function DocAccordion({ items }: { items: { title: string; body: ReactNod
           </CollapsibleContent>
         </Collapsible>
       ))}
-    </div>
-  )
-}
-
-/** A code block with an optional file name and a copy control. */
-export function DocCode({ code, title, children }: { code: string; title?: string; children: ReactNode }) {
-  const [copied, setCopied] = useState(false)
-  const copy = () => {
-    void navigator.clipboard.writeText(code).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    })
-  }
-  return (
-    <div className='group relative overflow-hidden rounded-lg border border-border bg-muted'>
-      {title && <div className='border-b border-border px-4 py-2 font-mono text-xs text-muted-foreground'>{title}</div>}
-      <Button
-        variant='ghost'
-        size='icon-sm'
-        onClick={copy}
-        aria-label={copied ? 'Copied' : 'Copy code'}
-        className='absolute right-2 bottom-2 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100'
-      >
-        {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-      </Button>
-      <CodeBlock className='my-0 rounded-none bg-transparent leading-6'>{children}</CodeBlock>
     </div>
   )
 }

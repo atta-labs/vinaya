@@ -12,16 +12,11 @@ import type { SpawnedProcessLike } from '@attalabs/vinaya-engine'
 import { loadProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import { keepLogLocal, QUIET_FORGE_GATES, SCENARIO_ENV_KEYS, testForge, useRuntimeDir } from './round-fakes'
 import type { ActionRegistry } from '@harness/kernel/loops/runtimes/engine/run-process'
-import {
-  clearDriverLock,
-  pauseMarker,
-  readPauseState,
-  writePauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { controlStoreRootFor, heldVerdictPath } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
-import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
-import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-isolation'
-import { readUnpushedWorkDetail } from '../loops/dev-review/standalone/dev-review-loop/unpushed-work'
+import { clearDriverLock, pauseMarker, readPauseState, writePauseState } from '../loops/dev-review/driver/pause-resume'
+import { controlStoreRootFor, heldVerdictPath } from '../loops/dev-review/driver/reviewer-dispatch'
+import { MAX_INFRASTRUCTURE_RETRIES } from '../loops/dev-review/driver/round-assess'
+import { cleanupAllReviewerIsolationArtifacts } from '../loops/dev-review/driver/reviewer-isolation'
+import { readUnpushedWorkDetail } from '../loops/dev-review/driver/unpushed-work'
 import { engineDeveloperOperations } from '../loops/dev-review/actions/engine-developer-operations'
 import {
   liveTaskInput,
@@ -43,10 +38,7 @@ import {
   type TaskInput
 } from '../executing/actions'
 import { initialLoopState } from '../tools/dev-review-policy/types'
-import {
-  engineRateLimitPauseDetail,
-  FORGE_OUTAGE_PAUSE_DETAIL
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { engineRateLimitPauseDetail, FORGE_OUTAGE_PAUSE_DETAIL } from '../loops/dev-review/driver/round-assess'
 import {
   isInBriefQuestionRejection,
   isWidenNotNeededRejection,
@@ -62,6 +54,7 @@ import {
   UNSUPPORTED_BLOCKER_MARK,
   validateDeveloperTurnResult
 } from '../executing/developer/developer-turn-result'
+import { uncausedRedCheckSentence } from '../loops/dev-review/v2/v2-actions'
 import type { DeveloperPromptFacts } from '../executing/developer-prompt'
 import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 
@@ -72,6 +65,27 @@ import { liveHandoffDeps, type HandoffDeps } from '../executing/handoff'
 
 const PROCESS = loadProcess(resolve(import.meta.dir, '..'), { flow: 'v1' })
 const AGENTS: readonly Agent[] = ['claude', 'codex']
+
+test('a red required check names the way out for a failure the change did not cause', () => {
+  const sentence = uncausedRedCheckSentence()
+  expect(sentence).toContain('change nothing and report the turn completed')
+  expect(sentence).toContain('the loop then asks the code host for at most one rerun of the failed jobs')
+  expect(sentence).toContain('still red afterwards stops the run')
+
+  // Each of the four red-check send-backs carries it.
+  const source = readFileSync(join(import.meta.dir, '../loops/dev-review/v2/v2-actions.ts'), 'utf8')
+  const sendBacks = source.split('\n').filter((line) => line.includes('publish the fix with publish_changes'))
+  expect(sendBacks).toHaveLength(4)
+  for (const line of sendBacks) expect(line).toContain('${uncausedRedCheckSentence()}')
+
+  const route = routeBlocker('test_failure', 'unsupported', { capped: false, repairTried: false })
+  const failure = route.route === 'refuse' ? route.failure : ''
+  expect(failure).toStartWith('blocker.kind: test_failure ')
+  expect(failure).toContain(UNSUPPORTED_BLOCKER_MARK)
+  expect(failure).toContain(
+    'When this turn answers a red required check whose failure your change did not cause, change nothing and report the turn completed'
+  )
+})
 const TASK = 7
 const BRANCH = 'task/issue-7'
 const PR = 70
@@ -1485,6 +1499,12 @@ describe('a widen-only request through the controller acceptance', () => {
 
   test('a protected path the Surface does not cover is an escalation', async () => {
     const judged = await judge(ask('Need `vinaya.config.json` changed', ['widen_surface']))
+    expect(judged.decision).not.toBe('correction')
+    expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
+  })
+
+  test('agent settings: a request to widen that names .mcp.json pauses for a person', async () => {
+    const judged = await judge(ask('Need `.mcp.json` changed', ['widen_surface']))
     expect(judged.decision).not.toBe('correction')
     expect(judged.paused[0]).toMatchObject({ reason: 'escalation' })
   })

@@ -57,7 +57,11 @@ import {
 } from '../tools/task-contract/forge/forge-write'
 import { readIssueComments } from '@harness/kernel/adapters/code-host/github/forge-read'
 import {
+  GRAPHQL_RESET_MAX_QUESTIONS,
+  GRAPHQL_RESET_QUESTION_ARGS,
+  GRAPHQL_RESET_QUESTION_TIMEOUT_MS,
   rateLimitBudget,
+  readGraphqlResetAnswer,
   readRateLimitReset,
   type RateLimitReader
 } from '@harness/kernel/adapters/code-host/github/github-rate-limit'
@@ -73,7 +77,8 @@ import {
   type RunOutcome,
   type SpawnedProcessLike,
   type SpawnFn,
-  type StepNodeResult
+  type StepNodeResult,
+  type RunIdentity
 } from '@attalabs/vinaya-engine'
 import { sessionIdOf } from '@harness/kernel/adapters/agents/structured-result'
 import { loadProcess, type LoadedProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
@@ -95,7 +100,7 @@ import {
   isUsageLimitPauseDetail,
   MAX_INFRASTRUCTURE_RETRIES,
   usageLimitPauseDetail
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/round-assess'
 import {
   mirrorExecutionRoundOnCommit,
   readEffectiveResumedStateFrom
@@ -136,6 +141,7 @@ import {
   fetchFailingCheckRuns,
   fetchMergeableState,
   fetchPrState,
+  type PrOpenState,
   fetchSettledCiConclusion,
   MAX_AUTOMATIC_CONFLICT_REENTRIES,
   readWorktreeHead,
@@ -145,7 +151,7 @@ import {
   rerunFailedWorkflowJobs,
   resolveHead,
   resolveParentBranch
-} from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
+} from '../loops/dev-review/driver/gate-reading'
 import {
   beginAgentTurn,
   clearGitReadMemo,
@@ -165,8 +171,8 @@ import {
   type IssueStartRead,
   issueStartWithLabels,
   developerBranchFor
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { publishRound } from '../loops/dev-review/standalone/dev-review-loop/publication'
+} from '../loops/dev-review/driver/developer-dispatch'
+import { publishRound } from '../loops/dev-review/driver/publication'
 import {
   createWorkerBoundary,
   startTurnWriteAttribution,
@@ -230,6 +236,8 @@ import {
   currentRunGeneration,
   ENGINE_REPLACE_EXIT,
   ENGINE_STARTUP_RATE_LIMIT_EXIT,
+  readEnginePublishedWatch,
+  writeEnginePublishedWatch,
   type EngineContinuation,
   type EngineReentry,
   liveResumeDeps,
@@ -276,21 +284,23 @@ import {
   recordWatchedChangeEnded,
   taskRunId,
   writeRunLifecycleEvent
-} from '../loops/dev-review/standalone/dev-review-loop/driver-lifecycle'
+} from '../loops/dev-review/driver/driver-lifecycle'
 import {
   clearDriverLock,
   escalationIdFor,
   escalationPrOf,
   isDriverPidAlive,
+  isHostRepairPause,
   readDriverLock,
   readResolutionRecord,
+  answersPause,
   PAUSE_REASON_PROFILE,
   pauseStatePath,
   readPauseState,
   writeEscalationRecord,
   writePauseState,
   type PauseState
-} from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
+} from '../loops/dev-review/driver/pause-resume'
 import { formatAgentLine } from '@harness/kernel/adapters/agents/agent-line'
 import { formatStageLine, type Stage, type StageChange } from '../tools/follow-view'
 import { defaultTaskSweepAsyncDeps, sweepModernTasksAsync } from '../loops/dev-review/run-control/task-sweep'
@@ -311,7 +321,7 @@ import {
 } from '@harness/kernel/adapters/agents/agent-stream'
 import { CLI_ENTRY_ENV } from '../tools/cli-entry'
 import { cliEntryFor, processFolderFor, programFile, programSourceIn } from '../tools/programs'
-import { pollMergeableState } from '../loops/dev-review/standalone/dev-review-loop/gate-reading'
+import { pollMergeableState } from '../loops/dev-review/driver/gate-reading'
 import { developerTurnResultJsonSchema } from '../executing/developer/developer-turn-result'
 import {
   getProcessSnapshot,
@@ -365,10 +375,7 @@ import {
   type EngineDeveloperOperations,
   engineDeveloperOperations
 } from '../loops/dev-review/actions/engine-developer-operations'
-import {
-  pushBranchClassified,
-  worktreeCheckEnv
-} from '../loops/dev-review/standalone/dev-review-loop/developer-defaults'
+import { pushBranchClassified, worktreeCheckEnv } from '../loops/dev-review/driver/developer-defaults'
 import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import {
   checkTaskDispatchReadiness,
@@ -389,15 +396,15 @@ import {
   resolveIssueObjectives,
   reviewPolicyForLoop,
   freshDispatchLogLine
-} from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
-import { principalAllowlist } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+} from '../loops/dev-review/driver/developer-dispatch'
+import { principalAllowlist } from '../loops/dev-review/driver/developer-dispatch'
 import {
   ENGINE_FORGE_RETRY_MAX_ATTEMPTS,
   classifyDriverError,
   decideStop,
   uncaughtErrorDetail
-} from '../loops/dev-review/standalone/dev-review-loop/stop-decision'
-import { fetchLoopHistory } from '../loops/dev-review/standalone/dev-review-loop/journal-history'
+} from '../loops/dev-review/driver/stop-decision'
+import { fetchLoopHistory } from '../loops/dev-review/driver/journal-history'
 import { readSecretScan, type SecretScanResult } from '../loops/dev-review/bin/review-post'
 import {
   buildVerdictFromReview,
@@ -406,17 +413,28 @@ import {
   heldVerdictPath,
   latestHeldCleanVerdict,
   persistManifestRecord
-} from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
-import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
+} from '../loops/dev-review/driver/reviewer-dispatch'
+import { RUNTIME_DIR_ENV_KEY, resetRuntimeDirCache, runPath, runtimeDirForRepoAsync } from '@harness/kernel/run-paths'
 import { defaultMergeStepDeps, stepMerge } from '../loops/dev-review/run-control/batch-merge'
 import {
   defaultGitWorktreeUntrackedPaths,
   defaultPatchIdOf,
   ownChangesRangeBase
-} from '../loops/dev-review/standalone/dev-review-loop/git-defaults'
+} from '../loops/dev-review/driver/git-defaults'
 import { parseReviewResult, type ReviewResult } from '../executing/code-reviewer/review-result'
-import type { ReviewerPromptFacts } from '../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch'
+import type { ReviewerPromptFacts } from '../loops/dev-review/driver/reviewer-dispatch'
 import { agentEnvAllowlist } from '@harness/kernel/adapters/agents/launch-env'
+import {
+  bindTrialToRun,
+  frozenTrialIssue,
+  makeTrialFolder,
+  readTrialSetting,
+  startTrial,
+  TRIAL_SETTING_ENV,
+  type TrialIssue,
+  type TrialLaunch,
+  type TrialStart
+} from '@harness/kernel/isolation/trial'
 import { grantVariables } from '@harness/kernel/adapters/agents/variables'
 import { ghPullRequestView } from '../executing/pull-request-env'
 import {
@@ -451,8 +469,9 @@ import {
   type BoundFunctions,
   defaultRefreshPrEvidence,
   createRoleLaunchers,
+  surfaceInOf,
   sandboxProbePlanFor,
-  worktreeStats,
+  worktreeCommit,
   type HeldVerdictRole,
   type ReviewRoundInputs,
   type TaskInput,
@@ -466,6 +485,7 @@ import { CORPUS_REL } from '../integration/conformance/unit/refresh-loop-baselin
 import { trustedlyGenerated } from '../tools/task-contract/generated-output'
 import { readTrustedReadyTestsPolicy, readTrustedRequiredCiPolicy } from '../tools/pre-push-ready-policy'
 import {
+  beginStoragePushes,
   endReadyDeferral,
   endStoragePushes,
   liveV2Functions,
@@ -483,7 +503,7 @@ import {
   type MidRunPlanRepairDeps,
   type ToolPlanRepair
 } from '../loops/dev-review/v2/flow-v2-live'
-import { readUnpushedWorkDetail, type UnpushedWork } from '../loops/dev-review/standalone/dev-review-loop/unpushed-work'
+import { readUnpushedWorkDetail, type UnpushedWork } from '../loops/dev-review/driver/unpushed-work'
 import { hookRoutingRepairLine, repairLocalGateControl } from '@harness/kernel/gates/local-gate-control'
 import {
   createShadowRecorder,
@@ -1754,7 +1774,74 @@ export interface LogSinkLike {
   runId?: string
 }
 
+/** An evaluation trial's values, worked out before the run starts. */
+export interface EngineTrial {
+  start: TrialStart
+  /** `owner/repo` of the trial's Issue. */
+  repository: string
+  issue: TrialIssue
+}
+
+/** Makes the trial's folder under the run directory and the values each role's launch is narrowed with. */
+export function prepareTrialLaunch(trial: EngineTrial, runtimeDir: string, task: number): TrialLaunch {
+  const runDir = runDirectory(runtimeDir, task)
+  const scratch = join(runDir, 'scratch')
+  mkdirSync(scratch, { recursive: true })
+  const rounds = runPath(runtimeDir, task, { area: 'rounds' })
+  mkdirSync(rounds, { recursive: true })
+  return {
+    ...trial.start,
+    folder: makeTrialFolder({
+      folder: trialFolderOf(runDir),
+      repository: trial.repository,
+      issue: trial.issue,
+      programs: trial.start.programs,
+      scratch: realpathSync(scratch)
+    }),
+    scratchRoot: join(runDir, 'trial-scratch'),
+    reviewCopies: { root: rounds, names: { 'code-reviewer': 'reviewer', 'security-reviewer': 'security' } }
+  }
+}
+
+const trialFolderOf = (runDir: string): string => join(runDir, 'trial')
+
+/**
+ * Refuses a start whose trial setting differs from the one the task's run began with. `record` marks a new
+ * trial, and is passed only where the run records its flow: a start that fails earlier leaves nothing behind.
+ */
+export function bindTrialRun(runtimeDir: string, task: number, asked: boolean, record = false): void {
+  bindTrialToRun({
+    record,
+    marker: join(runDirectory(runtimeDir, task), 'trial-run'),
+    asked,
+    started: recordedRunFlow(runtimeDir, task) !== undefined
+  })
+}
+
+/** The Issue as the trial froze it at its first start; read from the forge only while no copy exists. */
+export function trialIssueOf(
+  runtimeDir: string,
+  task: number,
+  repository: string,
+  read: (task: number, repository: string) => TrialIssue = readTrialIssue
+): TrialIssue {
+  return frozenTrialIssue(trialFolderOf(runDirectory(runtimeDir, task)))?.issue ?? read(task, repository)
+}
+
+function readTrialIssue(task: number, repository: string): TrialIssue {
+  const fields = 'number,title,state,body,labels,milestone,comments,url'
+  return JSON.parse(
+    execFileSync('gh', ['issue', 'view', String(task), '--repo', repository, '--json', fields], {
+      encoding: 'utf8',
+      maxBuffer: REVIEW_DIFF_MAX_BUFFER,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  ) as TrialIssue
+}
+
 export interface EngineRunOptions {
+  /** Present only for an evaluation trial. */
+  trial?: EngineTrial
   args: EngineArgs
   process: LoadedProcess
   /** The repository the task runs in. */
@@ -1784,7 +1871,7 @@ export interface EngineRunOptions {
   /** The Developer's prompt facts, read each time its step starts; absent leaves the prompt as the Flow renders it. */
   developerFacts?: () => Promise<DeveloperPromptFacts>
   /** Told when the Developer step starts, so the live context records the head and base that turn publishes against. */
-  beginDeveloperTurn?: () => Promise<void | { conflictFiles: string[] | null }>
+  beginDeveloperTurn?: () => Promise<void | DeveloperTurnStart>
   /** Called when a newer ruling resumes the halted run, so the next Developer turn carries the rulings' text. */
   onRulingResume?: () => void
   /** Reads the kind of the ruling that resumed the run, for the Log; the real pause, resolution and forge reads unless a test supplies its own. */
@@ -1828,7 +1915,7 @@ export interface EngineRunOptions {
   sweepTasks?: (task: number, runtimeDir: string, log: (line: string, mark: 'done' | 'failed') => void) => Promise<void>
 }
 
-/** The live start-of-run sweep: the standalone loop's own `sweepModernTasksAsync`, over this run's runtime directory with its own task excluded. */
+/** The live start-of-run sweep: `sweepModernTasksAsync`, over this run's runtime directory with its own task excluded. */
 export async function liveSweepTasks(
   task: number,
   runtimeDir: string,
@@ -1868,6 +1955,8 @@ export interface EngineLifecycleOptions {
   handleSignals?: boolean
   /** After a halt that left a pause, waits for a newer ruling or a cancel and continues the run on a ruling; absent ends the runner at the halt. */
   watch?: RulingWatch
+  /** Set on a run a supervisor started, with a source checkout or without: what its start told it. */
+  supervised?: SupervisedChildStart
   /** Source and lock supplied by the self-hosted v2 supervisor. */
   source?: {
     token: string
@@ -1977,6 +2066,26 @@ export function pauseStillHeld(
   }
 }
 
+/**
+ * Marks a held pause the run is about to go past with no answer of its own on record, so `task switch` reads its
+ * driver as working a turn and not as waiting. An answer that cannot be read is left to the switch, which refuses on it.
+ */
+function markPauseContinued(
+  runtimeDir: string,
+  task: number,
+  readResolution: (task: number, escalationId: string) => { consumedAt?: string } | null = readResolutionRecord
+): void {
+  const held = readPauseState(runtimeDir, task)
+  if (held === null) return
+  try {
+    const answer = readResolution(task, held.escalationId ?? escalationIdFor(held.task, held.round, held.head))
+    if (answer !== null && answersPause(held, answer)) return
+  } catch {
+    return
+  }
+  writePauseState(runtimeDir, { ...held, continuedAt: new Date().toISOString() })
+}
+
 export async function runEngine(options: EngineRunOptions): Promise<EngineRunResult> {
   const saved = { task: process.env.VINAYA_TASK, host: process.env.VINAYA_HOST, pr: process.env.VINAYA_PR }
   process.env.VINAYA_TASK = String(options.args.task)
@@ -2067,10 +2176,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
   const producers = createVinayaLogProducers({
     loopId: options.loopId,
     task: args.task,
-    baseHead: () => (options.taskInput ? worktreeStats(options.taskInput.worktreePath, 0).baseHead : null),
+    baseHead: () => (options.taskInput ? worktreeCommit(options.taskInput.worktreePath, 'baseHead') : null),
     flow: options.process.flowKey,
     reviewRound: options.taskInput?.reviewRound,
-    head: () => (options.taskInput ? worktreeStats(options.taskInput.worktreePath, 0).head : null)
+    head: () => (options.taskInput ? worktreeCommit(options.taskInput.worktreePath, 'head') : null)
   })
   const logPath = loopLogPathFor(null, args.task, options.runtimeDir)
   // The translator's rows and the runner's own reach the sink through this one wrapper, each narrated once.
@@ -2194,7 +2303,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           stopWatching.abort()
         })
 
-  // A pull request any step finds is the run's from then on: its later Log events name it, as standalone's do.
+  // A pull request any step finds is the run's from then on: its later Log events name it.
   const notePullRequest = (pr: number): void => {
     prNumber = pr
     process.env.VINAYA_PR = String(pr)
@@ -2338,7 +2447,14 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         readObject: realSourceProviderDeps(options.taskInput.worktreePath).readObject
       })(readInput)
     })
-    const contexts = { developer: options.devToolsContext, 'code-reviewer': reviewerContext, security: reviewerContext }
+    // A trial reaches no web page, so the driver tool that fetches one refuses whoever asks.
+    const developerContext: DevToolContext = options.trial
+      ? {
+          ...options.devToolsContext,
+          fetchDocumentation: async () => refusal('fetch_documentation', 'an evaluation trial reaches no web page')
+        }
+      : options.devToolsContext
+    const contexts = { developer: developerContext, 'code-reviewer': reviewerContext, security: reviewerContext }
     const roleHosts = ROLE_HOST_BRIDGES.map((bridge) => ({ ...bridge, context: contexts[bridge.role] }))
     // Each agent step's role host, replaced at that step's dispatch boundary when its socket file is gone.
     const roleHostsByStep: Record<string, { role: string; host: ReplaceableDevToolsHost }> = {}
@@ -2414,8 +2530,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     } catch {
       devToolsTimeoutSec = undefined
     }
+    const trial = options.trial && prepareTrialLaunch(options.trial, options.runtimeDir, args.task)
     const generateRoleLaunchers = () =>
       createRoleLaunchers({
+        ...(trial === undefined ? {} : { trial }),
         vendor: vendorOf(args.agent),
         generatedRoot: join(runDir, 'generated'),
         variables: options.taskInput?.worktreePath
@@ -2427,7 +2545,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         allowUnixSockets: options.allowUnixSockets === true,
         ...(devToolsTimeoutSec === undefined ? {} : { devToolsTimeoutSec }),
         stageCodexLogin: true,
-        timeouts: roleTimeouts(lifecycle.dispatchConfig)
+        timeouts: roleTimeouts(lifecycle.dispatchConfig),
+        // Read at each generation: a continued run may dispatch from the first one.
+        surfaceIn: options.taskInput ? surfaceInOf(options.taskInput) : []
       })
     const roles: Record<string, RoleLauncher[string]> = { ...generateRoleLaunchers() }
     // Each Developer launch carries the turn schema the standalone loop builds per turn: the task's current
@@ -2576,6 +2696,15 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         error: new DispatchUsageLimit(limit, 'an agent step')
       })
       return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
+    }
+    // A conflict the Developer's sandbox may not write, found as the Developer step starts: that step starts no agent,
+    // and the leg pauses for a ruling rather than failing into a pause that retries by itself.
+    let unwritableFiles: string[] | null = null
+    const unwritableConflictPause = (files: readonly string[]): LegOutcome => {
+      const detail = unwritableConflictDetail(files, options.taskInput?.branch ?? '', args.agent)
+      narrate(detail)
+      handoff.pause({ reason: 'escalation', detail })
+      return { reason: 'paused', haltReason: handoffHaltReason('escalation') }
     }
     // Each role launch's tokens: recorded for the verdict's Tokens line, and written to the Log as the standalone does.
     const onLaunchUsage = (launch: LaunchUsage): void => {
@@ -2742,12 +2871,33 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     // A supervised child that no ruling, reset or explicit resume continues answers, once, to a pause its
     // predecessor held: it returns to that pause before any checkpoint step runs.
     let heldPauseChecked = false
+    const supervised: SupervisedChildStart | undefined =
+      lifecycle.supervised ??
+      (lifecycle.source
+        ? { ...(lifecycle.source.resumeBy === undefined ? {} : { resumeBy: lifecycle.source.resumeBy }) }
+        : undefined)
+    /** The newest run's completed checkpoint, or null when the run has not completed or cannot be read. */
+    const completedCheckpoint = async (): Promise<string | null> => {
+      try {
+        return await completedCheckpointOf(saver, identity)
+      } catch {
+        return null
+      }
+    }
+    // A record no run waits in: a host repair is continued by the ordinary start and never waited out, and a pause
+    // the run already went past before it completed leaves only the watch of its pull request.
+    const pauseLeftBehind = async (held: PauseState, start: SupervisedChildStart): Promise<boolean> => {
+      const wentPast = held.continuedAt !== undefined
+      if (isHostRepairPause(held.reason) && (start.replacement === false || wentPast)) return true
+      return wentPast && (await completedCheckpoint()) !== null
+    }
     const runLeg = async (): Promise<void> => {
       outcome = null
       error = undefined
       halts.close(haltClock())
       pausedFor = undefined
       usageLimit = null
+      unwritableFiles = null
       if (refusedFile !== null) {
         refuseCheckpoint(refusedFile)
         translator.endLeg(legOutcome as LegOutcome)
@@ -2755,7 +2905,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       }
       if (!heldPauseChecked) {
         heldPauseChecked = true
-        if (lifecycle.source && legResume === null) {
+        if (supervised && supervised.resumeBy === undefined && legResume === null) {
           const raw = readPauseState(options.runtimeDir, args.task)
           const held =
             raw !== null && !pauseStillHeld(options.runtimeDir, args.task, lifecycle.watch?.deps.readResolution)
@@ -2780,7 +2930,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             translator.endLeg(legOutcome)
             return
           }
-          if (held !== null) {
+          if (held !== null && !(await pauseLeftBehind(held, supervised))) {
+            // A predecessor may have gone past this pause and crashed: this child waits in it again.
+            if (held.continuedAt !== undefined) writePauseState(options.runtimeDir, { ...held, continuedAt: undefined })
             narrate(
               `the task holds its ${held.reason} pause (escalation ${held.escalationId ?? escalationIdFor(held.task, held.round, held.head)}); the run returns to it before any step runs`
             )
@@ -2792,6 +2944,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           }
         }
       }
+      markPauseContinued(options.runtimeDir, args.task, lifecycle.watch?.deps.readResolution)
       let choice = await chooseStart(saver, identity)
       if (choice.kind === 'refused') {
         refuseCheckpoint(choice.refusal)
@@ -2994,6 +3147,10 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                     // Each Developer turn records the head it starts from and its launch, as the standalone loop does
                     // at each dispatch. `develop` is an agent step, so the action wrapper below never sees it.
                     const begun = await options.beginDeveloperTurn?.()
+                    if (begun?.unwritableFiles) {
+                      unwritableFiles = begun.unwritableFiles
+                      throw new Error('the merge conflicts in files the Developer may not write')
+                    }
                     const facts = await developerFacts()
                     // Prompt preparation refreshes the manifest on every turn, including after a checkpoint resume.
                     // Use it for both the launch schema and validation, even when the brief changed during the pause.
@@ -3005,7 +3162,12 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
                     }
                     // A conflict turn already leads with its recorded conflict: the pre-turn merge adds no second one.
                     return withDefaultMergeConflict(
-                      developerPrompt(rendered, facts, results, context),
+                      developerPrompt(
+                        rendered,
+                        { ...facts, openMergeFiles: begun?.openMergeFiles ?? null },
+                        results,
+                        context
+                      ),
                       developerTurnKind(results) === 'conflict' ? null : (begun?.conflictFiles ?? null)
                     )
                   },
@@ -3078,7 +3240,11 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         legOutcome = outcome as unknown as LegOutcome
         // The read is the closure's write, which the compiler's flow analysis does not follow.
         const limited = usageLimit as UsageLimit | null
-        if (limited !== null) {
+        const unwritable = unwritableFiles as string[] | null
+        if (unwritable !== null) {
+          error = undefined
+          legOutcome = { ...legOutcome, ...unwritableConflictPause(unwritable) }
+        } else if (limited !== null) {
           error = undefined
           legOutcome = { ...legOutcome, ...usageLimitPause(limited) }
         } else if (outcome.reason === 'failed') {
@@ -3100,8 +3266,23 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       }
       if (legOutcome?.reason === 'paused' && pausedFor !== undefined) halts.open(haltClock())
       if (lifecycle.publishedWatch && legOutcome?.reason === 'completed' && signalled === null) {
-        const published = prNumber > 0 ? prNumber : openPullRequest()
+        const checkpointId = supervised ? await completedCheckpoint() : null
+        const watched = checkpointId === null ? null : readEnginePublishedWatch(options.runtimeDir, args.task)
+        // A replacement watches the pull request its predecessor recorded, so a failed lookup never ends the run.
+        const recorded = watched !== null && watched.checkpointId === checkpointId ? watched.pr : null
+        const published = prNumber > 0 ? prNumber : (recorded ?? openPullRequest())
         if (published === null) break
+        notePullRequest(published)
+        // Recorded before the first read: the supervisor reads this pull request's state if this child is lost.
+        if (checkpointId !== null) {
+          try {
+            writeEnginePublishedWatch(options.runtimeDir, args.task, { checkpointId, pr: published })
+          } catch (thrown) {
+            narrate(
+              `the watched pull request could not be recorded: ${thrown instanceof Error ? thrown.message : String(thrown)}`
+            )
+          }
+        }
         narrate(`watching PR #${published} after its publication, until it is merged or closed`)
         narrateStage({ round: stageRound(), stage: 'waiting_merge' })
         const read = await watchPublishedPullRequest(published, lifecycle.publishedWatch, stopWatching.signal, narrate)
@@ -3548,6 +3729,21 @@ export function readResumeRulingKind(
   }
 }
 
+/** What the start of a Developer turn found when it merged the default branch. */
+export type DeveloperTurnStart = {
+  /** The files of a conflicting merge that was aborted. */
+  conflictFiles: string[] | null
+  /** The files still in conflict in a merge left open for the Developer; an empty list when none is left. */
+  openMergeFiles?: string[]
+  /** Conflicting files the Developer's sandbox may not write: no agent starts, and the run pauses for the Principal. */
+  unwritableFiles?: string[]
+}
+
+/** The pause detail of a conflict inside the running agent's own configuration paths. */
+export function unwritableConflictDetail(files: readonly string[], branch: string, agent: string): string {
+  return `Merging the default branch into \`${branch}\` conflicts in ${files.map((file) => `\`${file}\``).join(', ')}, inside the ${agent} agent's own configuration paths. The Developer's sandbox may not write ${files.length === 1 ? 'that file' : 'those files'}, so the Developer cannot resolve the conflict and no turn was started. A person has to merge the default branch in the task's worktree, resolve the conflict, and commit there; then resume the run, and the next turn finds nothing to merge.`
+}
+
 /**
  * The Developer's live dev-tool context for this Engine run: the module the standalone loop builds its own
  * from, bound to this run's task, worktree and publication state. `beginTurn` records the head and base a
@@ -3577,7 +3773,7 @@ export function engineLiveDevToolsContext(input: {
   generatedOutputs?: GeneratedOutputControl
 }): {
   context: DevToolContext
-  beginTurn: () => Promise<{ conflictFiles: string[] | null }>
+  beginTurn: () => Promise<DeveloperTurnStart>
   /** Closes this turn's launch record, completed, with the Developer's vendor session bound. */
   completeTurn: (resumeId: string | null) => void
   state: LivePublicationState
@@ -3597,7 +3793,8 @@ export function engineLiveDevToolsContext(input: {
     worktree: input.worktreePath,
     runtimeRoot: input.runtimeDir,
     loopLogPath: loopLogPathFor(null, input.task, input.runtimeDir),
-    state
+    state,
+    agent: input.agent
   }
   let attribution: TurnWriteAttribution
   const generatedOutputs =
@@ -3677,7 +3874,7 @@ export function engineLiveDevToolsContext(input: {
     })
     launchRunId = null
   }
-  const beginTurn = async (): Promise<{ conflictFiles: string[] | null }> => {
+  const beginTurn = async (): Promise<DeveloperTurnStart> => {
     // The Broker authenticates this turn's pushes against a Developer launch record; the Engine's executor
     // spawns the agent itself, so the runner writes that record here.
     launchRunId = (input.recordLaunch ?? recordRunnerDeveloperLaunch)({
@@ -3689,18 +3886,27 @@ export function engineLiveDevToolsContext(input: {
     const head = input.enginePublication ? deps.readWorktreeHead(input.worktreePath) : null
     if (head !== null) await settlePublication(head)
     // The default branch is merged in before the head is read, so the base check sees the merge as the turn's
-    // starting point; a conflicting merge is aborted and its files lead the turn's prompt.
+    // starting point; a conflicting merge is aborted and its files lead the turn's prompt, except one the
+    // Developer's sandbox cannot start, which stays open.
     const merge = mergeMovedDefaultBranchReport(scope)
+    // No agent starts on a conflict it may not write: the launch record is closed and the runner pauses.
+    if (merge.unwritableFiles) {
+      completeTurn(null)
+      return { conflictFiles: null, unwritableFiles: merge.unwritableFiles }
+    }
     // A merge that changed a dependency input leaves the install stale, and an install that failed stays owed to
     // the resumed run. A failure throws here, before any agent starts, and pauses the leg for the infrastructure.
     // The owed record is written in the control directory before the turn's write attribution begins.
-    installDependenciesOwedAfterMerge(scope, merge.dependencyInputsChanged)
+    installDependenciesOwedAfterMerge(scope, merge.dependencyInputsChanged, merge.openMerge?.files)
     turn = buildTurnContext()
     state.turnPreHead = deps.readWorktreeHead(input.worktreePath)
     state.turnPublicationRefusal = null
     state.turnPublicationAttempted = false
     await resolvePublicationBase(scope, state.turnPreHead)
-    return { conflictFiles: merge.conflictFiles }
+    return {
+      conflictFiles: merge.conflictFiles,
+      ...(merge.openMerge ? { openMergeFiles: merge.openMerge.files } : {})
+    }
   }
   // Every Developer tool call the driver serves starts from an empty git read memo and reads around it: the agent
   // commits in the worktree beside it.
@@ -4891,6 +5097,9 @@ export function selfHostedSourceOrigin(
   return origin
 }
 
+/** The storage-push marker a version 2 publication sets, for a caller that binds its own publication transport. */
+export { beginStoragePushes, endStoragePushes }
+
 /** Bind repository identity across executions and rebuild the transport from the current controller. */
 export async function bindPublicationGit(
   repoRoot: string,
@@ -5062,7 +5271,9 @@ async function runLive(
     rulingsOwed?: boolean
     revision?: string
     source?: EngineLifecycleOptions['source']
+    supervised?: SupervisedChildStart
     publicationOrigin?: string
+    trial?: TrialStart
   } = {}
 ): Promise<number> {
   if (loaded.flowKey === 'v2') {
@@ -5076,6 +5287,7 @@ async function runLive(
   // Developer turn consumes `rulings.owed`; a driver started to continue after a ruling owes the same re-run.
   const roundTestsRerun = { owed: opts.rulingsOwed === true }
   refuseRemovedRunnersTask(runtimeDir, args.task)
+  bindTrialRun(runtimeDir, args.task, opts.trial !== undefined, true)
   recordRunFlow(runtimeDir, args.task, loaded.flowKey)
   configureEngineLogEnvironment()
   setEngineLogIdentity(loaded, args.agent)
@@ -5322,6 +5534,7 @@ async function runLive(
     sweepTasks: liveSweepTasks,
     lifecycle: {
       ...(opts.source ? { source: opts.source } : {}),
+      ...(opts.supervised ? { supervised: opts.supervised } : {}),
       dispatchConfig: loadConfig()?.dispatch,
       recovery: liveRecovery({ args, runtimeDir, taskInput }),
       // The same control store the push's effect records are written to.
@@ -5365,6 +5578,14 @@ async function runLive(
       }
     },
     devToolsContext,
+    ...(opts.trial === undefined
+      ? {}
+      : {
+          trial: (() => {
+            if (!repository) throw new Error('an evaluation trial needs the repository its Issue lives in')
+            return { start: opts.trial, repository, issue: trialIssueOf(runtimeDir, args.task, repository) }
+          })()
+        }),
     onRulingResume: () => {
       rulings.owed = true
       roundTestsRerun.owed = true
@@ -5555,23 +5776,53 @@ export function targetRepoRoot(cwd: string = process.cwd()): string {
   return sh('git', ['rev-parse', '--show-toplevel'], cwd).trim()
 }
 
-/** Whether the task's newest checkpoint records a completed run; an unreadable checkpoint reads as not completed. */
-export async function checkpointCompleted(runtimeDir: string, task: number): Promise<boolean> {
+/** The id of `identity`'s checkpoint when it records a completed run, else null. */
+async function completedCheckpointOf(saver: SqliteCheckpointer, identity: RunIdentity): Promise<string | null> {
+  if ((await readRunOutcome(saver, identity))?.reason !== 'completed') return null
+  return (await readEffectiveResumedStateFrom(saver, identity.threadId))?.checkpointId ?? null
+}
+
+/** The task's newest checkpoint id when it records a completed run; an unreadable checkpoint reads as not completed. */
+async function newestCompletedCheckpoint(runtimeDir: string, task: number): Promise<string | null> {
   const file = checkpointPath(runDirectory(runtimeDir, task))
-  if (!existsSync(file)) return false
+  if (!existsSync(file)) return null
   let saver: SqliteCheckpointer
   try {
     saver = new SqliteCheckpointer({ path: file, revision: 'unknown' })
   } catch {
-    return false
+    return null
   }
   try {
-    const identity = runIdentityOfTask(task, currentRunGeneration(saver, task))
-    return (await readRunOutcome(saver, identity))?.reason === 'completed'
+    return await completedCheckpointOf(saver, runIdentityOfTask(task, currentRunGeneration(saver, task)))
   } catch {
-    return false
+    return null
   } finally {
     saver.close()
+  }
+}
+
+/** Whether the task's newest checkpoint records a completed run; an unreadable checkpoint reads as not completed. */
+export async function checkpointCompleted(runtimeDir: string, task: number): Promise<boolean> {
+  return (await newestCompletedCheckpoint(runtimeDir, task)) !== null
+}
+
+/**
+ * Whether the task's run completed and the pull request its child watched is merged or closed, so a lost child leaves
+ * nothing to do. No record, a record of another run, or a state that cannot be read counts as not finished.
+ */
+export async function publishedRunFinished(
+  runtimeDir: string,
+  task: number,
+  readState: (pr: number) => PrOpenState
+): Promise<boolean> {
+  const checkpointId = await newestCompletedCheckpoint(runtimeDir, task)
+  if (checkpointId === null) return false
+  const watched = readEnginePublishedWatch(runtimeDir, task)
+  if (watched === null || watched.checkpointId !== checkpointId) return false
+  try {
+    return readState(watched.pr) !== 'OPEN'
+  } catch {
+    return false
   }
 }
 
@@ -5586,6 +5837,21 @@ const ENGINE_SOURCE_SUPERVISOR_ENV = 'VINAYA_ENGINE_SOURCE_SUPERVISOR'
 const ENGINE_TARGET_ROOT_ENV = 'VINAYA_ENGINE_TARGET_ROOT'
 const ENGINE_SOURCE_ORIGIN_ENV = 'VINAYA_ENGINE_SOURCE_ORIGIN'
 const ENGINE_DRIVER_RESUME_ENV = 'VINAYA_ENGINE_DRIVER_RESUME'
+const ENGINE_REPLACEMENT_ENV = 'VINAYA_ENGINE_REPLACEMENT'
+
+/** What a supervised child is told by its start: what continues it, if anything, and whether it replaces a child. */
+export interface SupervisedChildStart {
+  resumeBy?: EngineContinuation['by']
+  replacement?: boolean
+}
+
+/** Read from the environment the supervisor gave this process; a process no supervisor started has none. */
+export function supervisedChildOf(env: NodeJS.ProcessEnv): SupervisedChildStart | undefined {
+  if (env[ENGINE_CHILD_ENV] !== '1') return undefined
+  const resumeBy =
+    env[ENGINE_RULINGS_OWED_ENV] === '1' ? 'principal' : env[ENGINE_DRIVER_RESUME_ENV] === '1' ? 'driver' : undefined
+  return { ...(resumeBy === undefined ? {} : { resumeBy }), replacement: env[ENGINE_REPLACEMENT_ENV] === '1' }
+}
 
 /** Register the child before any live setup can write shared task state. */
 export async function withReservedEngineChild<T>(
@@ -5678,10 +5944,29 @@ export function childArgv(args: EngineArgs): string[] {
 
 const execFileAsync = promisify(execFile)
 
-async function readStartupRateLimitReset(signal: AbortSignal): Promise<number | null> {
-  const { stdout } = await execFileAsync('gh', ['api', 'rate_limit'], { signal, timeout: 30_000 })
-  const read = (): string => stdout
-  return readRateLimitReset('GraphQL', read) ?? readRateLimitReset('REST', read)
+/**
+ * The reset a child refused at startup waits for. The refused budget is not known here, so a GraphQL budget with no
+ * request left is looked for first, in the headers of GraphQL answers, then a spent REST budget. The signal stops
+ * either read, which then rejects. `gh` names the command run, so a test can give a stand-in.
+ */
+export async function readStartupRateLimitReset(signal: AbortSignal, gh = 'gh'): Promise<number | null> {
+  for (let asked = 0; asked < GRAPHQL_RESET_MAX_QUESTIONS; asked += 1) {
+    let response: string
+    try {
+      const options = { signal, timeout: GRAPHQL_RESET_QUESTION_TIMEOUT_MS }
+      response = (await execFileAsync(gh, [...GRAPHQL_RESET_QUESTION_ARGS], options)).stdout
+    } catch (error) {
+      if (signal.aborted) throw error
+      // A refused request makes `gh` exit with an error while the answer is still on its standard output.
+      const stdout = (error as { stdout?: unknown }).stdout
+      response = typeof stdout === 'string' ? stdout : ''
+    }
+    const answer = readGraphqlResetAnswer(response)
+    if (answer.kind === 'spent') return answer.reset
+    if (answer.kind === 'unreadable') break
+  }
+  const { stdout } = await execFileAsync(gh, ['api', 'rate_limit'], { signal, timeout: 30_000 })
+  return readRateLimitReset('REST', () => stdout)
 }
 
 /**
@@ -5696,6 +5981,8 @@ export async function superviseLive(
     rulingsOwed?: boolean
     resumeBy?: EngineContinuation['by']
     scriptPath?: string
+    /** The pull request state read behind a lost child of a completed run; absent, the forge's. */
+    fetchPrState?: (pr: number) => PrOpenState
     source?: { root: string; origin: string; targetRoot?: string; transportEnv?: NodeJS.ProcessEnv }
   } = {}
 ): Promise<number> {
@@ -5722,6 +6009,7 @@ export async function superviseLive(
     }
   })
   let first = true
+  let replacement = false
   let by: EngineContinuation['by'] | undefined
   let revision: string | undefined
   let detached = null as DetachedEngineSource | null
@@ -5793,7 +6081,10 @@ export async function superviseLive(
       sourceWait: { signal: shutdown.signal },
       startupRateLimit: { readReset: readStartupRateLimitReset, signal: shutdown.signal },
       spawnChild: (retryingStartup): SupervisedChild => {
-        if (!retryingStartup) by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
+        if (!retryingStartup) {
+          by = first ? (opts.resumeBy ?? (opts.rulingsOwed ? 'principal' : undefined)) : undefined
+          replacement = !first
+        }
         first = false
         const script =
           detached && source ? join(detached.root, relative(source.root, resolve(initialScript))) : initialScript
@@ -5817,6 +6108,7 @@ export async function superviseLive(
             [ENGINE_STARTUP_RATE_LIMIT_ENV]: String(ENGINE_STARTUP_RATE_LIMIT_EXIT),
             [ENGINE_RULINGS_OWED_ENV]: by === 'principal' ? '1' : '',
             [ENGINE_DRIVER_RESUME_ENV]: by === 'driver' ? '1' : '',
+            [ENGINE_REPLACEMENT_ENV]: replacement ? '1' : '',
             [ENGINE_SOURCE_REVISION_ENV]: revision ?? '',
             [ENGINE_SOURCE_LOCK_ENV]: source ? token : '',
             [ENGINE_SOURCE_SUPERVISOR_ENV]: source ? String(reservation.pid) : '',
@@ -5863,8 +6155,9 @@ export async function superviseLive(
           clearDriverLock(runtimeDir, args.task)
         }
       },
+      watchingPublished: () => checkpointCompleted(runtimeDir, args.task),
       completed: async () =>
-        (await checkpointCompleted(runtimeDir, args.task)) &&
+        (await publishedRunFinished(runtimeDir, args.task, opts.fetchPrState ?? fetchPrState)) &&
         !(source && (await recordExplicitContinuation(runtimeDir, args.task, undefined))),
       heldPause: () => pauseStillHeld(runtimeDir, args.task),
       cancelled: () => {
@@ -5899,7 +6192,23 @@ export async function superviseLive(
   }
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+export interface EngineHost {
+  env: NodeJS.ProcessEnv
+  platform: string
+}
+
+export async function main(
+  argv: readonly string[],
+  host: EngineHost = { env: process.env, platform: process.platform }
+): Promise<number> {
+  // The trial setting is read once, here, and every refusal comes before any agent can start.
+  const trialAsked = readTrialSetting(host.env[TRIAL_SETTING_ENV])
+  const trialFor = (agent: Agent): { trial?: TrialStart } =>
+    trialAsked ? { trial: startTrial({ agent, platform: host.platform, path: host.env.PATH ?? '' }) } : {}
+  if (trialAsked) {
+    const named = argv.includes('--resume') ? parseResumeArgs(argv).agent : parseArgs(argv).agent
+    if (named !== undefined) trialFor(named)
+  }
   // This process hosts the CLI's code without being the CLI: commands it runs as the CLI start the install's entry.
   // The install's entry: this checkout's source entry, or the package's `dist/index.js` when this runner is built.
   process.env[CLI_ENTRY_ENV] = cliEntryFor()
@@ -5927,13 +6236,18 @@ export async function main(argv: readonly string[]): Promise<number> {
         outcome: null,
         exitCode: await (async () => {
           const continued = withLoadedFlow(resolved, processFolder)
+          const resumedTrial = trialFor(continued.args.agent)
+          bindTrialRun(runtimeDir, continued.args.task, trialAsked)
           if (continued.loaded.flowKey === 'v2' && process.env[ENGINE_CHILD_ENV] !== '1')
             return superviseLive(continued.args, runtimeDir, {
               rulingsOwed: by === 'principal',
               resumeBy: by,
               source: sourceFor(runtimeDir, continued.args.task)
             })
-          return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, { rulingsOwed: true })
+          return runLive(continued.args, continued.loaded, repoRoot, runtimeDir, {
+            rulingsOwed: true,
+            ...resumedTrial
+          })
         })(),
         tracePath: ''
       })
@@ -5951,6 +6265,8 @@ export async function main(argv: readonly string[]): Promise<number> {
   const flow = continuationFlow(runtimeDir, parsed.task, parsed.flow)
   const { args, loaded } = withLoadedFlow<EngineArgs>({ ...parsed, ...(flow ? { flow } : {}) }, processFolder)
   const runDir = runDirectory(runtimeDir, args.task)
+  const trial = trialFor(args.agent)
+  if (trialAsked && args.shadow !== undefined) throw new Error('an evaluation trial has no shadow run')
   if (args.dryRun) {
     const lines = await dryRunLines({
       process: loaded,
@@ -5961,6 +6277,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     for (const line of lines) process.stdout.write(`${line}\n`)
     return 0
   }
+  bindTrialRun(runtimeDir, args.task, trialAsked)
   if (args.shadow !== undefined) return runShadowLive({ ...args, shadow: args.shadow }, loaded, repoRoot, runtimeDir)
   if (loaded.flowKey === 'v2' && !isChild)
     return superviseLive(args, runtimeDir, { source: sourceFor(runtimeDir, args.task) })
@@ -5972,12 +6289,8 @@ export async function main(argv: readonly string[]): Promise<number> {
     const revision = cleanEngineRevision(sourceRoot)
     if (revision !== process.env[ENGINE_SOURCE_REVISION_ENV])
       throw new Error('Engine source refresh failed: the child did not load the revision prepared by its supervisor')
-    const by =
-      process.env[ENGINE_RULINGS_OWED_ENV] === '1'
-        ? 'principal'
-        : process.env[ENGINE_DRIVER_RESUME_ENV] === '1'
-          ? 'driver'
-          : undefined
+    const supervised = supervisedChildOf(process.env)
+    const by = supervised?.resumeBy
     return withReservedEngineChild(runtimeDir, args.task, supervisor, token, async () => {
       const origin = process.env[ENGINE_SOURCE_ORIGIN_ENV]
       if (!origin || !publicationRepository(origin))
@@ -5987,6 +6300,8 @@ export async function main(argv: readonly string[]): Promise<number> {
         revision,
         publicationOrigin: origin,
         rulingsOwed: by === 'principal',
+        ...(supervised === undefined ? {} : { supervised }),
+        ...trial,
         source: {
           token,
           supervisor,
@@ -5996,13 +6311,12 @@ export async function main(argv: readonly string[]): Promise<number> {
       })
     })
   }
-  return runLive(
-    args,
-    loaded,
-    repoRoot,
-    runtimeDir,
-    isChild && process.env[ENGINE_RULINGS_OWED_ENV] === '1' ? { rulingsOwed: true } : {}
-  )
+  const supervised = supervisedChildOf(process.env)
+  return runLive(args, loaded, repoRoot, runtimeDir, {
+    ...(isChild && process.env[ENGINE_RULINGS_OWED_ENV] === '1' ? { rulingsOwed: true } : {}),
+    ...(supervised === undefined ? {} : { supervised }),
+    ...trial
+  })
 }
 
 export function engineRejectionExitCode(error: unknown, env: NodeJS.ProcessEnv): number {

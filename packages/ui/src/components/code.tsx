@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { ScrollBox } from '../lib/scroll-box'
 import { cn } from '../lib/utils'
 
 function Code({ className, ...props }: React.ComponentProps<'code'>) {
@@ -11,9 +12,11 @@ function Code({ className, ...props }: React.ComponentProps<'code'>) {
   )
 }
 
-function CodeBlock({ className, ...props }: React.ComponentProps<'pre'>) {
+/** Code on its own, as text: it scrolls sideways inside itself. A file, with its name, is a `CodeWindow`. */
+function CodeBlock({ className, ...props }: React.ComponentPropsWithoutRef<'pre'>) {
   return (
-    <pre
+    <ScrollBox
+      as='pre'
       data-slot='code-block'
       className={cn('my-4 overflow-x-auto rounded-md bg-muted p-4 font-mono text-sm text-foreground', className)}
       {...props}

@@ -13,8 +13,8 @@ import {
   type ProcessAction,
   type ProcessRunOptions
 } from '@harness/kernel/loops/runtimes/engine/run-process'
-import { isHostRepairPause, readPauseState } from '../loops/dev-review/standalone/dev-review-loop/pause-resume'
-import { DispatchSandboxRefused } from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+import { isHostRepairPause, readPauseState } from '../loops/dev-review/driver/pause-resume'
+import { DispatchSandboxRefused } from '../loops/dev-review/driver/round-assess'
 import type { EnforcementControl } from '@harness/kernel/gates/enforcement-controls'
 import type { PreparedSource, RequiredSourceManifest } from '@harness/kernel/source-manifest'
 import { sourceReceiptsPath } from '@harness/kernel/source-manifest'

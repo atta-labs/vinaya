@@ -25,8 +25,8 @@ import {
   checkPublicationPreconditions,
   type PublicationCheckInput,
   validateCommitHeader
-} from '../standalone/dev-review-loop/developer-publication.js'
-import { isGitHubOutageText } from '../standalone/dev-review-loop/round-assess.js'
+} from '../driver/developer-publication.js'
+import { isGitHubOutageText } from '../driver/round-assess.js'
 import {
   devToolError,
   type DevPullRequestView,

@@ -245,6 +245,32 @@ describe('long import ratchet', () => {
     expect(compareLongImportsToBase(root, base).failures).toEqual([])
   })
 
+  describe('a moved file whose specifier changes with its folder', () => {
+    const moved = 'src/deep/folder/sub/example.ts'
+    const body = `export const description = '${'stable file content '.repeat(12)}';`
+
+    function moveWith(headSpecifier: string): string {
+      write(file, `${longImport}\n${body}\n`)
+      list(exception(file))
+      const base = commit('record a long import')
+      rmSync(join(root, file))
+      write(moved, `import '${headSpecifier}'\n${body}\n`)
+      list(exception(moved, headSpecifier))
+      commit('move the file one folder deeper')
+      return base
+    }
+
+    test('passes when the import still reaches the same target', () => {
+      const base = moveWith('../../../../target.js')
+      expect(compareLongImportsToBase(root, base).failures).toEqual([])
+    })
+
+    test('refuses when the import reaches another target', () => {
+      const base = moveWith('../../../../other.js')
+      expect(compareLongImportsToBase(root, base).failures).toContainEqual(expect.stringContaining('does not allow it'))
+    })
+  })
+
   test('escapes control characters in diagnostics', () => {
     const oldFile = 'src/deep/folder/old\nname.ts'
     const renamed = 'src/deep/folder/new\rname.ts'

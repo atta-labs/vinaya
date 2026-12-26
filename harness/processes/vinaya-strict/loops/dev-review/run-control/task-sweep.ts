@@ -1,6 +1,6 @@
 /**
- * `vinaya task sweep` (`commands/task-sweep.ts`) and the start-of-run calls of
- * the standalone driver (`dev-review-loop.ts`) and of the Engine runner
+ * `vinaya task sweep` (`commands/task-sweep.ts`) and the start-of-run call of
+ * the Engine runner
  * (`bin/run-engine.ts`, with its own runtime directory) — the one function that decides
  * whether a task's folder under `<runtimeDir>/tasks-execution/` still
  * earns its place on disk, and removes it when it doesn't.
@@ -37,8 +37,8 @@ import {
   developerBranchFor as realDeveloperBranchFor,
   fetchPrBody as realFetchPrBody,
   taskFromPrBody as realTaskFromPrBody
-} from '../standalone/dev-review-loop/developer-dispatch.js'
-import { isDriverPidAlive as realIsDriverPidAlive } from '../standalone/dev-review-loop/pause-resume.js'
+} from '../driver/developer-dispatch.js'
+import { isDriverPidAlive as realIsDriverPidAlive } from '../driver/pause-resume.js'
 import { GLOBAL_VINAYA_HOME } from '@harness/workflow/integration/config/compose.js'
 import {
   DRIVER_LOCK_FILENAME,
@@ -386,7 +386,7 @@ function describeScope(scope: RunScope): string {
   return `PR #${scope.pr}`
 }
 
-/** O1/O2 — the entire sweep of the current, unified layout: every folder under `tasksExecutionRoot`, classified and removed iff `finished`. `excludeScope` is the driver's own guard against sweeping the very task it is about to run (`dev-review-loop.ts`) — never dropped by a standalone `task sweep` invocation, which has none. */
+/** O1/O2 — the entire sweep of the current, unified layout: every folder under `tasksExecutionRoot`, classified and removed iff `finished`. `excludeScope` is the driver's own guard against sweeping the very task it is about to run (the driver) — never dropped by a standalone `task sweep` invocation, which has none. */
 export function sweepModernTasks(deps: TaskSweepDeps = defaultTaskSweepDeps, excludeScope?: RunScope): SweepReport {
   const root = deps.runtimeDir()
   let names: string[]
@@ -435,7 +435,7 @@ function scopesEqual(a: RunScope, b: RunScope): boolean {
 }
 
 // --- async lookups + concurrent modern-layout sweep -------------------------
-// The driver's own start-of-run call (`dev-review-loop.ts`) never uses the
+// The driver's own start-of-run call (the driver) never uses the
 // synchronous `classifyTaskFolder`/`sweepModernTasks` above: each folder
 // there costs several sequential, blocking `gh` calls, and a driver running
 // them one after another for every folder under `tasksExecutionRoot` starves
@@ -1424,7 +1424,7 @@ function buildLegacyEntryUnder(
 
 export type TaskSweepResult = { modern: SweepReport; legacy: LegacyReport }
 
-/** The ONE function `commands/task-sweep.ts` calls, and the ONE function the driver calls at the start of every run (`dev-review-loop.ts`) — never both halves reached separately by a caller composing them itself. */
+/** The ONE function `commands/task-sweep.ts` calls, and the ONE function the driver calls at the start of every run (the driver) — never both halves reached separately by a caller composing them itself. */
 export function runTaskSweep(
   options: { includeLegacy: boolean },
   deps: TaskSweepDeps = defaultTaskSweepDeps,

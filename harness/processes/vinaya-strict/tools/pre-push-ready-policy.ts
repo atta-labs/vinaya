@@ -16,6 +16,11 @@
  * ends. A marker whose driver is gone, whose identity no longer matches, that has expired, that names another branch
  * or head, or whose pull request is not the branch's one open pull request grants nothing: the push runs its tests.
  *
+ * `vinaya vibe ship` writes a third kind, `ship`, around the one push it makes: it names the ship command's own
+ * process, its `task/issue-<n>` branch and the exact commit it pushes, and it is valid whether or not a pull request
+ * is open. It is never a ready push (no reviewer approved anything): it defers only an ordinary (`default`) push, of
+ * that branch and that commit, while the ship command that wrote it still runs.
+ *
  * As the generated hook's entrypoint (self-hosted only) it prints `deferred` or `local` on STDOUT, and exits 1 with
  * the reason on STDERR when the push must be refused. A deferred push writes `READY_TESTS_DEFERRED_RECORD`, the
  * head- and run-bound structured result the driver and `vinaya pr report` read; it never writes a test-cache entry.
@@ -52,14 +57,23 @@ export const READY_TESTS_DEFERRED_LINE = 'vinaya pre-push: tests deferred to req
 /** How long a marker stays valid: the ready push's default deadline plus slack. */
 export const DEFERRAL_MARKER_TTL_MS = 30 * 60 * 1000
 
-/** The marker the driver writes for one publish. */
+/** Who asked for a deferral: the loop's ready push, its repair push, or the one push of `vinaya vibe ship`. */
+export type DeferralKind = 'ready' | 'repair' | 'ship'
+
+/** The kinds a marker and a deferred-tests record may name. */
+const DEFERRAL_KINDS: readonly string[] = ['ready', 'repair', 'ship'] satisfies readonly DeferralKind[]
+
+/** The branch shape a ship pushes: `task/issue-<n>`. */
+const SHIP_BRANCH = /^task\/issue-\d+$/
+
+/** The marker the driver (or the ship command) writes for one publish. */
 export type DeferralMarker = {
   version: 1
-  kind: 'ready' | 'repair'
+  kind: DeferralKind
   runId: string
   branch: string
   driver: ProcessIdentity
-  /** The approved head the ready push tests (`ready` only). */
+  /** The commit the push sends: the approved head (`ready`) or the shipped commit (`ship`). */
   head?: string
   /** The run's own open pull request (`repair` only). */
   pr?: number
@@ -69,7 +83,7 @@ export type DeferralMarker = {
 /** What a deferred push records: the head, the run and the required CI it owes. */
 export type DeferredTestsRecord = {
   version: 1
-  kind: 'ready' | 'repair'
+  kind: DeferralKind
   head: string
   branch: string
   runId: string
@@ -142,13 +156,13 @@ export function parseDeferralMarker(text: string | null): DeferralMarker | null 
   if (!text) return null
   try {
     const value = JSON.parse(text) as Partial<DeferralMarker>
-    if (value.version !== 1 || (value.kind !== 'ready' && value.kind !== 'repair')) return null
+    if (value.version !== 1 || typeof value.kind !== 'string' || !DEFERRAL_KINDS.includes(value.kind)) return null
     if (typeof value.runId !== 'string' || value.runId === '') return null
     if (typeof value.branch !== 'string' || value.branch === '') return null
     const driver = value.driver
     if (!driver || !Number.isInteger(driver.pid) || driver.pid <= 0 || typeof driver.startTime !== 'string') return null
     if (typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt))) return null
-    if (value.kind === 'ready' && (typeof value.head !== 'string' || !/^[0-9a-f]{40}$/.test(value.head))) return null
+    if (value.kind !== 'repair' && (typeof value.head !== 'string' || !/^[0-9a-f]{40}$/.test(value.head))) return null
     if (value.kind === 'repair' && (!Number.isInteger(value.pr) || (value.pr as number) <= 0)) return null
     return value as DeferralMarker
   } catch {
@@ -164,7 +178,7 @@ export function parseDeferredTestsRecord(
   if (!text) return null
   try {
     const value = JSON.parse(text) as Partial<DeferredTestsRecord>
-    if (value.version !== 1 || (value.kind !== 'ready' && value.kind !== 'repair')) return null
+    if (value.version !== 1 || typeof value.kind !== 'string' || !DEFERRAL_KINDS.includes(value.kind)) return null
     if (value.head !== expect.head) return null
     if (expect.runId !== undefined && value.runId !== expect.runId) return null
     if (typeof value.workflow !== 'string' || typeof value.check !== 'string') return null
@@ -220,6 +234,14 @@ export function resolveReadyTestsDeferral(input: {
   if (marker.kind === 'ready') {
     if (input.pushMode !== 'ready')
       return { defer: false, reason: 'a ready marker on a push that is not the ready push' }
+    if (marker.head !== input.pushedHead)
+      return { defer: false, reason: `the marker names ${marker.head}, not the pushed head ${input.pushedHead}` }
+  } else if (marker.kind === 'ship') {
+    // A ship is not a ready push: no reviewer approved it, so its marker defers only an ordinary push.
+    if (input.pushMode !== 'default')
+      return { defer: false, reason: `a ship marker on a ${input.pushMode ?? 'unnamed'} push` }
+    if (!SHIP_BRANCH.test(input.branch))
+      return { defer: false, reason: `a ship marker on ${input.branch}, which is not a task/issue-<n> branch` }
     if (marker.head !== input.pushedHead)
       return { defer: false, reason: `the marker names ${marker.head}, not the pushed head ${input.pushedHead}` }
   } else {

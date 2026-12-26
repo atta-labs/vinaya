@@ -161,7 +161,7 @@ export type ConfigIsolatedFixture = {
  *
  * **That configuration DECLARES its own `logs.folder`; an empty one is not
  * isolation.** The walk is only half of the resolution. An UNATTENDED caller
- * — and `cancelDevReviewLoop`, `devReviewLoop` and `runTask` all classify
+ * — and `cancelDevReviewLoop` and `runTask` both classify
  * their own process that way — whose local configuration declares no `logs`
  * setting at all still honours the DEFAULT BRANCH's own declared destination
  * (`resolveLogDestinationFrom`, `harness/kernel/log/log-sink.ts`), read over

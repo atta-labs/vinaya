@@ -33,7 +33,7 @@ const FILE_LEVEL_TESTS_PATH = join(REPO_ROOT, 'scripts', 'test-suites', 'file-le
 /** The folders whose every `.ts` file is read, helpers included: the CLI's tests and the process tests moved from it. */
 const WHOLE_FOLDERS = [
   'apps/cli/tests/',
-  'harness/processes/vinaya-strict/tests/standalone/',
+  'harness/processes/vinaya-strict/tests/driver/',
   'harness/processes/vinaya-strict/tests/commands/',
   'harness/processes/vinaya-strict/tests/lib/'
 ]

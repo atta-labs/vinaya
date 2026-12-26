@@ -14,7 +14,7 @@
 // one mechanical reason: `lib/brief-assembly.ts` needs the brief invocation
 // below, and importing `artifacts.ts` from there closes an import cycle through
 // the task-tools server (`artifacts.ts` -> `task-tools/adapters.ts` ->
-// `task-tools/server.ts` -> the handlers -> `dev-review-loop.ts` ->
+// `task-tools/server.ts` -> the handlers -> the driver ->
 // `brief-assembly.ts`), which fails at module-evaluation time — a real
 // `ReferenceError: Cannot access 'AGENT_VENDOR_NAMES' before initialization`,
 // caught by the pre-push suite — rather than at typecheck. This module imports

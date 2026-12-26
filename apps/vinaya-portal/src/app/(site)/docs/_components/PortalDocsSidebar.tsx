@@ -29,8 +29,8 @@ function PageItem({ page, pathname }: { page: DocsPage; pathname: string }) {
         className={cn(
           'h-auto min-h-8 rounded-md px-2.5 py-1.5 font-sans text-sm font-normal',
           isActive
-            ? 'bg-ring/10 font-medium text-ring data-[active]:bg-ring/10 data-[active]:text-ring'
-            : 'text-sidebar-foreground/65 hover:text-sidebar-foreground'
+            ? 'bg-ring/10 font-medium text-ring-ink data-[active]:bg-ring/10 data-[active]:text-ring-ink'
+            : 'text-muted-foreground hover:text-sidebar-foreground'
         )}
       >
         {/* Only the section headings carry icons; a page link never does, so what can be clicked reads apart from
@@ -50,8 +50,8 @@ function PageItem({ page, pathname }: { page: DocsPage; pathname: string }) {
                   className={cn(
                     'h-auto min-h-7 rounded-md py-1 pr-1 pl-2.5 font-sans text-xs font-normal',
                     childActive
-                      ? 'bg-ring/10 font-medium text-ring data-[active]:bg-ring/10 data-[active]:text-ring'
-                      : 'text-sidebar-foreground/60 hover:text-sidebar-foreground'
+                      ? 'bg-ring/10 font-medium text-ring-ink data-[active]:bg-ring/10 data-[active]:text-ring-ink'
+                      : 'text-muted-foreground hover:text-sidebar-foreground'
                   )}
                 >
                   {child.title}
@@ -93,7 +93,7 @@ export function PortalDocsSidebar() {
             >
               {active.title}
             </Text>
-            <Text as='span' size='xs' family='sans' className='truncate text-sidebar-foreground/60'>
+            <Text as='span' size='xs' family='sans' tone='muted' className='truncate'>
               {active.line}
             </Text>
           </span>
@@ -148,7 +148,7 @@ export function PortalDocsSidebar() {
                       'h-auto min-h-8 gap-2 rounded-md px-2.5 py-1.5',
                       current
                         ? 'text-sidebar-foreground data-[active]:bg-sidebar-accent/60'
-                        : 'text-sidebar-foreground/65 hover:text-sidebar-foreground'
+                        : 'text-muted-foreground hover:text-sidebar-foreground'
                     )}
                   >
                     {Icon ? <Icon size='sidebar' still /> : null}

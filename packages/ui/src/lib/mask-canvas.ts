@@ -4,7 +4,7 @@
 const FULL = 255
 
 /** A gradient's stops as `[offset, alpha]` pairs, offsets 0…1 ascending. */
-export type AlphaStops = readonly (readonly [number, number])[]
+type AlphaStops = readonly (readonly [number, number])[]
 
 /** The alpha at `t` along piecewise-linear stops, clamped to the end stops. */
 export function alphaAt(stops: AlphaStops, t: number): number {
@@ -37,24 +37,6 @@ export function coverageMask(width: number, height: number, coverage: (x: number
       image.data[i + 2] = FULL
       image.data[i + 3] = Math.round(Math.min(1, Math.max(0, coverage(x + 0.5, y + 0.5))) * FULL)
     }
-  }
-  ctx.putImageData(image, 0, 0)
-  return canvas
-}
-
-/** A mask drawn with `draw`: the shapes keep their antialiased alpha and lose the context's colour. */
-export function drawnMask(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void) {
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx) return canvas
-  draw(ctx)
-  const image = ctx.getImageData(0, 0, width, height)
-  for (let i = 0; i < image.data.length; i += 4) {
-    image.data[i] = FULL
-    image.data[i + 1] = FULL
-    image.data[i + 2] = FULL
   }
   ctx.putImageData(image, 0, 0)
   return canvas

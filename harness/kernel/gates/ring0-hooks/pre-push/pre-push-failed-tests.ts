@@ -200,6 +200,29 @@ export type SelectionNote = SelectionNoteBase &
       }
   )
 
+/** One failing test case as its runner's own report gives it: its full name and its own error. */
+export type FailedCase = {
+  /** The case's name with its enclosing blocks, outermost first; `(unnamed)` for a failure outside any case. */
+  name: string
+  /** The case's own error, with its stack when the report holds one. */
+  error: string
+}
+
+/** The most failing cases one file keeps in a recorded result; the rest are counted. */
+export const MAX_RECORDED_FAILED_CASES = 10
+
+/** The most characters one failing case's error keeps in a recorded result. */
+export const MAX_RECORDED_CASE_ERROR_CHARS = 1_200
+
+/** One failing test file's cases in a recorded result: sanitized, at most {@link MAX_RECORDED_FAILED_CASES} of them. */
+export type FailedFileCases = {
+  /** The failing test file, as an absolute path, as {@link LastPushResult.failed} names it. */
+  file: string
+  cases: FailedCase[]
+  /** How many more failing cases the report named than `cases` keeps; absent when it keeps them all. */
+  omitted?: number
+}
+
 /** The last push's summary: what ran and what failed. */
 export type LastPushResult = {
   version: 1
@@ -217,6 +240,11 @@ export type LastPushResult = {
   native?: NativeCompletion
   /** Absolute paths of the scheduled files no runner reported executed; {@link failed} names them too. */
   unreported?: string[]
+  /**
+   * Each failing file's failing cases with their own errors, read from the report the file's runner wrote; absent
+   * when the run passed, when no report named a failing case, and in a result an older run adapter recorded.
+   */
+  failures?: FailedFileCases[]
 }
 
 /** Emitted by the supervisor only after Bun exits normally, never after a signal or native crash. */

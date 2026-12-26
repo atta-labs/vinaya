@@ -333,6 +333,26 @@ export const loadTrustAnchorConfig: (
 export const loadTrustAnchorConfigOrThrow: (fetcher?: TrustAnchorFetcher) => VinayaConfig | null =
   loader.loadTrustAnchorConfigOrThrow
 
+/**
+ * `loadTrustAnchorConfigOrThrow` for a caller that must not mistake a file it cannot use for one that says nothing:
+ * `null` when the default branch has no configuration file; a file that is present but is not readable as JSON or
+ * does not satisfy the schema throws, naming why. Prints nothing.
+ */
+export function loadTrustAnchorConfigStrict(
+  fetcher: TrustAnchorFetcher = loader.fetchTrustAnchorConfig
+): VinayaConfig | null {
+  let content = ''
+  // The loader's own read decides what a missing file and a failed read are; the content it saw is parsed here.
+  loader.loadTrustAnchorConfigOrThrow(() => {
+    content = fetcher()
+    return ''
+  })
+  const problems: string[] = []
+  const config = loader.parseTrustAnchorContent(content, (why) => problems.push(why))
+  if (problems.length > 0) throw new Error(`the default branch's configuration cannot be used: ${problems.join('; ')}`)
+  return config
+}
+
 /** `loadTrustAnchorConfig` for a caller that must never block the event loop. */
 export const loadTrustAnchorConfigAsync: (
   fetcher?: () => Promise<string>,

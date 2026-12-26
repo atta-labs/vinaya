@@ -1,6 +1,6 @@
 'use client'
 
-import { TaskPageView as SharedTaskPageView, type TaskPageViewProps } from '@vinaya/ui'
+import { boardStatus, TaskPageView as SharedTaskPageView, type TaskPageViewProps } from '@vinaya/ui'
 import { useSearchParams } from 'next/navigation'
 import { useMemo } from 'react'
 import { hrefWithRepository, REPOSITORY_PARAM } from '@/ui/header/screens'
@@ -10,8 +10,11 @@ import { endpointFetch, useStudioRoutes } from '@/ui/mission-control/links'
 type TaskAddress = { repository: string; taskNumber: number }
 
 export function TaskPage({ repository, taskNumber }: TaskAddress) {
-  const { state, now } = useSharedMissionControl()
-  const task = state.repositories[repository]?.tasks[taskNumber]
+  const { state, now, retry } = useSharedMissionControl()
+  const known = state.repositories[repository]
+  const task = known?.tasks[taskNumber]
+  // The standing of this task's own repository; of the whole connection while Studio has not named it.
+  const status = boardStatus(known ? { ...state, repositories: { [repository]: known } } : state)
   return (
     <TaskPageView
       key={`${repository}#${taskNumber}`}
@@ -19,6 +22,8 @@ export function TaskPage({ repository, taskNumber }: TaskAddress) {
       taskNumber={taskNumber}
       task={task}
       now={now}
+      status={status}
+      onRetry={state.phase === 'failed' ? retry : undefined}
     />
   )
 }

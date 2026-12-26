@@ -2,18 +2,38 @@
 
 import './hero-core.css'
 
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useServerInsertedHTML } from 'next/navigation'
 import { Heading } from '@vinaya/ui'
 import { useHeroLockupNodes } from '../hero-lockup-context'
+import { FactoryCopy } from './FactoryCopy'
+import { drawFirstStars, ENTRANCE_MS, FIRST_STARS, playEntrance } from './first-stars'
+import type { LedScene } from './FactoryOpening'
 import { HeroArrival } from './HeroArrival'
 import { HeroPortalCopy } from './HeroPortalCopy'
-import { type HeroTimeline, SELF_PLAYING_TIMELINE } from './hero-timeline'
+import {
+  type HeroTimeline,
+  heroOpening,
+  NAMED_OPENINGS,
+  opensAtOnce,
+  RETRACT_TIMELINE,
+  SELF_PLAYING_TIMELINE
+} from './hero-timeline'
 import { dockImmediately, resetLockup } from './lockup-flip'
 
 /* The scene's chunk (and `three` with it) starts downloading as soon as this module runs on the
    client, not after hydration's effects, so main and the fabric are ready as early as they can be.
    Still a dynamic import, so `three` stays out of the SSR module graph. */
 const heroScene = typeof window === 'undefined' ? null : import('./hero-scene')
+
+/* the homepage's default opening (hero-timeline.ts FACTORY_TIMELINE), fetched only where it plays */
+const factoryOpening = () => import('./FactoryOpening')
+const FactoryOpening = lazy(() => factoryOpening().then((m) => ({ default: m.FactoryOpening })))
+/* a page that loads there fetches it, and its scene, along with the hero's own, not one after another once React is up */
+if (typeof window !== 'undefined' && window.location.pathname === '/') {
+  factoryOpening()
+  import('./factory-scene')
+}
 
 /* The lockup waits for the scene's first painted frame, so main, the fabric and the wordmark all
    appear in the same frame. If the scene never paints (no WebGL, an unreadable theme), the lockup
@@ -22,7 +42,12 @@ const LOCKUP_FALLBACK_MS = 2500
 /* the longest the intro holds the page still, should the scene never reach the mark */
 const INTRO_LOCK_MAX_MS = 15000
 
-function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactNode }) {
+/* The homepage's own render has the default opening's words (FactoryCopy.tsx) and needs no script for them. An opening
+   asked for by name has the hero's older ones, but the render cannot read the address: this marks <html> before
+   anything is painted, so hero-core.css keeps the default's words out of sight until the older ones take their place. */
+const NAMED_WORDS = `if(${JSON.stringify(NAMED_OPENINGS)}.includes(new URLSearchParams(location.search).get('opening')))document.documentElement.dataset.heroWords='named'`
+
+function EmblemInner({ timeline }: { timeline: HeroTimeline }) {
   const skyUnder = timeline.skyUnder
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -33,6 +58,45 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
   /* set by the lockup's layout effect, called by the scene's first frame (whichever comes second runs it) */
   const revealLockup = useRef<(() => void) | null>(null)
   const sceneShown = useRef(false)
+  const marked = useRef(false)
+  useServerInsertedHTML(() => {
+    if (marked.current || !opensAtOnce(timeline)) return null
+    marked.current = true
+    return <script>{`${NAMED_WORDS};${FIRST_STARS}`}</script>
+  })
+  /* the homepage's words are the default opening's until the address is read, before the browser paints this render */
+  const home = opensAtOnce(timeline)
+  const [named, setNamed] = useState(false)
+  const older = !home || named
+  useLayoutEffect(() => {
+    if (!home || heroOpening(timeline).factory) return
+    const page = document.documentElement
+    page.dataset.heroWords = 'named'
+    setNamed(true)
+    return () => {
+      delete page.dataset.heroWords
+    }
+  }, [home, timeline])
+  /* the stars are in the page from its own render (first-stars.ts); on a visit from another page they are
+     drawn here, and wherever the window changes before the scene has taken over */
+  useLayoutEffect(() => {
+    if (!home || heroOpening(timeline).factory === undefined) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const draw = () => {
+      if (heroViewportRef.current?.dataset.heroFactory === undefined) drawFirstStars()
+    }
+    draw()
+    /* a page that opened here has had its entrance from its own render; the bar says so (TopBarChromeHost.tsx) */
+    if (!document.querySelector('[data-bar-enters]')) playEntrance(ENTRANCE_MS)
+    window.addEventListener('resize', draw)
+    return () => window.removeEventListener('resize', draw)
+  }, [home, timeline])
+  /* set once the default opening is to play: it plays over the hero's own scene and leads its clock until it gives way */
+  const [factory, setFactory] = useState<{
+    timeline: HeroTimeline
+    scene: Promise<LedScene>
+    shown: () => void
+  } | null>(null)
 
   // Mounts the hero scene from a dynamic import so `three` stays out of
   // the SSR module graph (the `/life-cycle` precedent). `cancelled` guards the async
@@ -47,15 +111,37 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
       if (veilRef.current) veilRef.current.dataset.on = 'on'
       revealLockup.current?.()
     }
-    const fallback = window.setTimeout(shown, LOCKUP_FALLBACK_MS)
+    /* the opening the page's address asks for (hero-timeline.ts heroOpening): the homepage's factory opening, or another
+       by name; every other page's timeline as it is */
+    const opening = heroOpening(timeline)
+    /* the factory opening leads the hero's scene, and with less motion asked for shows its end at once */
+    const before = opening.factory !== undefined
+    const fallback = window.setTimeout(before ? () => revealLockup.current?.() : shown, LOCKUP_FALLBACK_MS)
+    /* an opening that stands assembled from its first frame fades its scene in fast, so the harness reads at once;
+       the build-first one fades in slowly, as it always did */
+    if (fadeRef.current) {
+      if (opening.openingAtOnce) fadeRef.current.dataset.opening = 'at-once'
+      else delete fadeRef.current.dataset.opening
+    }
+    let lead: ((scene: LedScene) => void) | undefined
+    if (before) {
+      setFactory({
+        timeline: opening,
+        scene: new Promise((resolve) => {
+          lead = resolve
+        }),
+        shown
+      })
+    }
     heroScene?.then(({ mountHeroScene }) => {
       if (cancelled || !canvasRef.current) return
       scene = mountHeroScene({
         canvas: canvasRef.current,
         root: rootRef.current,
         frameShiftRem: timeline.frameShiftRem,
-        timeline,
-        onFirstFrame: shown
+        timeline: before ? RETRACT_TIMELINE : opening,
+        led: lead,
+        onFirstFrame: before ? undefined : shown
       })
     })
     return () => {
@@ -74,7 +160,10 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
     const hero = heroViewportRef.current
     const track = hero?.parentElement
     if (!skyUnder || !canvas || !hero || !track) return
+    let near = true
     const fade = () => {
+      // off screen the scene is faded out already: nothing to measure
+      if (!near) return
       const screen = Math.max(1, hero.clientHeight)
       const pinned = Math.max(0, track.clientHeight / screen - 1)
       const left = -track.getBoundingClientRect().top / screen
@@ -86,9 +175,17 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
       canvas.style.opacity = String(1 - gone * gone * (3 - 2 * gone))
     }
     fade()
+    const watch = new IntersectionObserver((entries) => {
+      const now = entries.some((e) => e.isIntersecting)
+      if (now) near = true
+      fade() // once more on the way out, so the last step of a fast scroll is not missed
+      near = now
+    })
+    watch.observe(track)
     document.addEventListener('scroll', fade, { capture: true, passive: true })
     window.addEventListener('resize', fade)
     return () => {
+      watch.disconnect()
       document.removeEventListener('scroll', fade, { capture: true })
       window.removeEventListener('resize', fade)
       canvas.style.opacity = ''
@@ -102,7 +199,15 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
      position), and never later than INTRO_LOCK_MAX_MS, whatever the scene does. */
   useEffect(() => {
     const hero = heroViewportRef.current
-    if (!hero?.hasAttribute('data-hero-hold')) return
+    if (!hero) return
+    /* the homepage's openings stand assembled from the first frame and never hold the page, so its render leaves the
+       hold out; only the build-first opening, asked for by name (`?opening=original`), takes it, from here */
+    if (heroOpening(timeline).openingAtOnce) {
+      hero.removeAttribute('data-hero-hold')
+      return
+    }
+    if (skyUnder && opensAtOnce(timeline)) hero.setAttribute('data-hero-hold', '')
+    if (!hero.hasAttribute('data-hero-hold')) return
     const release = () => {
       hero.removeAttribute('data-hero-hold')
       watch.disconnect()
@@ -123,7 +228,7 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
       watch.disconnect()
       window.clearTimeout(cap)
     }
-  }, [])
+  }, [timeline])
 
   // The hero renders no wordmark of its own: the lockup sits in the top bar from the start, docked here before paint
   // (a layout effect) and revealed with the scene's first painted frame, so main, the fabric and the lockup arrive in
@@ -132,15 +237,11 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
   useLayoutEffect(() => {
     const { lockup, word, desc, mark, bar } = getLockupNodes()
     const hero = heroViewportRef.current
-    if (!hero || !lockup || !word) return
+    if (!hero || !lockup) return
 
     const reveal = () => {
       revealLockup.current = null
       lockup.style.opacity = '1'
-      for (const el of lockup.querySelectorAll<HTMLElement>('[data-letter]')) {
-        el.style.opacity = '1'
-        el.style.transform = 'translateY(0)'
-      }
     }
     dockImmediately({ lockup, desc, mark, bar })
     if (sceneShown.current) reveal()
@@ -157,19 +258,40 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
         <div
           ref={heroViewportRef}
           data-hero-viewport
-          data-hero-hold={skyUnder ? '' : undefined}
+          data-hero-hold={skyUnder && !opensAtOnce(timeline) ? '' : undefined}
           className={`sticky top-0 h-dvh w-full overflow-hidden ${skyUnder ? '' : 'bg-background'}`}
         >
           {/* Covers the whole viewport box from y = 0, so the fabric runs under the transparent top bar to the very
               top edge. The image's downward nudge is the timeline's `frameShiftRem`, applied inside the render. */}
+          {/* the first stars, under the scene, which has the same ones and fades in over them. Drawn by a script in the page's
+              own render, before React knows of it, hence the attributes it did not write */}
+          {home && !named ? (
+            <canvas
+              data-stars
+              aria-hidden
+              suppressHydrationWarning
+              className='pointer-events-none absolute inset-0 block size-full'
+            />
+          ) : null}
           {/* the whole scene fades in once its first frame is painted, never popping in */}
           <div
             ref={fadeRef}
             data-on='off'
-            className='absolute inset-0 z-0 opacity-0 transition-opacity duration-1600 ease-out data-[on=on]:opacity-100 motion-reduce:opacity-100'
+            data-opening={opensAtOnce(timeline) ? 'at-once' : undefined}
+            className='absolute inset-0 z-0 opacity-0 transition-opacity duration-1600 ease-out data-[on=on]:opacity-100 data-[opening=at-once]:duration-300 motion-reduce:opacity-100'
           >
-            <canvas ref={canvasRef} className='absolute inset-0 block h-full w-full' />
+            <canvas ref={canvasRef} aria-hidden className='absolute inset-0 block h-full w-full' />
           </div>
+          {factory ? (
+            <Suspense>
+              <FactoryOpening
+                hero={canvasRef}
+                scene={factory.scene}
+                timeline={factory.timeline}
+                onFirstFrame={factory.shown}
+              />
+            </Suspense>
+          ) : null}
 
           {/* a timeline whose harness stands built from the first frame brings it in with one fade: a veil of the
               page's own background over the middle of the scene, lifted once the scene has painted, so the stars
@@ -182,7 +304,14 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
             />
           ) : null}
 
-          {copy ?? (
+          {home && !named ? (
+            <>
+              <FactoryCopy />
+              {/* the top bar's way over the hero, without the older words */}
+              <HeroPortalCopy timeline={timeline} words={false} />
+            </>
+          ) : null}
+          {older ? (
             <>
               {/* the heading the scene keeps the shield under (hero-scene.js reads its last line); never shown */}
               <div
@@ -207,7 +336,7 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
               {/* the other side: the products, readable, once the dive has crossed the tunnel */}
               <HeroArrival />
             </>
-          )}
+          ) : null}
         </div>
       </div>
     </div>
@@ -223,22 +352,15 @@ function EmblemInner({ timeline, copy }: { timeline: HeroTimeline; copy?: ReactN
 // `SiteContentPad` (`(site)/_components/SiteContentPad.tsx`) skips its `pt-14` on the
 // landing route specifically so this section starts at the true page top, y=0 — the
 // canvas paints under the fixed, transparent TopBarChromeHost.
-//
-// `copy` puts a page's own words over the scene in place of the landing's (HeroPortalCopy); the scene keeps its
-// shield under the copy's element marked `data-hero-h1b`, when it has one.
 export function VinayaHeroEmblem({
-  timeline = SELF_PLAYING_TIMELINE,
-  copy
+  timeline = SELF_PLAYING_TIMELINE
 }: {
-  /** The landing still passes this; the hero is always the one scene now. */
-  portal?: boolean
   /* the hero's timeline (hero-timeline.ts); the landing's when not given */
   timeline?: HeroTimeline
-  copy?: ReactNode
 }) {
   return (
     <section id='hero' className={timeline.skyUnder ? 'relative w-full' : 'relative w-full bg-background'}>
-      <EmblemInner timeline={timeline} copy={copy} />
+      <EmblemInner timeline={timeline} />
     </section>
   )
 }

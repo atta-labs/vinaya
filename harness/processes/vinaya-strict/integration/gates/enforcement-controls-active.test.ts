@@ -16,7 +16,7 @@ import {
   repairLocalGateControl
 } from '@harness/kernel/gates/local-gate-control.js'
 import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
-import { checkTaskDispatchReadiness } from '../../loops/dev-review/standalone/dev-review-loop/developer-dispatch.js'
+import { checkTaskDispatchReadiness } from '../../loops/dev-review/driver/developer-dispatch.js'
 
 const roots: string[] = []
 afterEach(() => {

@@ -24,12 +24,16 @@ A run counts under a process only when its records name that workflow: a Vinaya 
 ## States
 
 - **Reading** — placeholders where the cards go, while the Log is read. The first read of a Log server can take over a minute; later reads come from the kept summaries.
-- **Empty** — no run to answer from. It names the process and the period ("No finished Superpowers runs in the last 30 days"); for Superpowers or GSD it says that a run counts only when its run start names that workflow, not only the agent that ran it. It links to how a workflow connects to the Log.
+- **Empty** — every source was read, and there is no run to answer from. It names the process and the period ("No finished Superpowers runs in the last 30 days"); for Superpowers or GSD it says that a run counts only when its run start names that workflow, not only the agent that ran it. It links to how a workflow connects to the Log.
+- **Could not be read** — no source was reached. It reads "Statistics could not be read", names each source and what came of it, and says that whether there are finished runs is not known. It shows no answer and no count, and never the Empty words.
+- **Partly read** — a source was not reached, and the ones that were read hold no run to answer from. It reads "No finished run in what was read", and says that the missing source may hold runs that would be counted. It shows no count either.
 - **A source not reached** — a warning naming the source and what was read instead; the answers from the sources that were read stay.
+
+On the board, the last three offer **Try again**, which reads the Log again.
 
 ## One answer opened
 
-At `/statistics/<answer>`, where `<answer>` is `q1` to `q10` or `confidence`; any other is not found. It keeps the board's filters. From the top: a way back to every answer, the number and question, one sentence on what it counts, the coverage strip, a table with one row per key, and the runs behind the picked key.
+At `/statistics/<answer>`, where `<answer>` is `q1` to `q10` or `confidence`; any other is not found. It keeps the board's filters. From the top: a way back to every answer, the number and question, one sentence on what it counts, the coverage strip, a table with one row per key, and the runs behind the picked key. An answer that could not be read, or has no run behind it, shows the board's state in its place.
 
 - **The table.** Each answer names its own columns. Q1's are started, green, paused, escalated, the rounds each green run took (as one bar split into round 1, round 2, and round 3 or later, with the counts) and the median time to green. Pressing a row picks it. The table lays itself out by its own width: below 700px a row becomes a block of labelled values two to a line, and a table of one value column keeps each key and its value on one line.
 - **Runs behind.** The picked key's runs: each run's state (green, escalated, paused, stopped), its title, repository and work reference, process and version, rounds and time, and a link to its Mission Control task page. A run the sweep ended says so, with the sweep's reason, and is never shown as paused.

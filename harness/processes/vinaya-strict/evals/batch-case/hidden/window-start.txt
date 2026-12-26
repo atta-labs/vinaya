@@ -1,0 +1,13 @@
+import { expect, test } from 'bun:test'
+import { statisticsPeriodDays } from './filters'
+import { statisticsWindowStart } from './window'
+
+test('the window starts the days of the period before now, and all time has no start', () => {
+  const now = 1_000 * 86_400_000
+  for (const period of ['7d', '30d', '90d'] as const) {
+    const filters = { repository: null, period, process: 'gsd' } as const
+    expect(statisticsWindowStart(filters, now)).toBe(now - (statisticsPeriodDays(period) as number) * 86_400_000)
+  }
+  expect(statisticsWindowStart({ repository: null, period: '7d', process: 'gsd' }, now)).toBe(993 * 86_400_000)
+  expect(statisticsWindowStart({ repository: null, period: 'all', process: 'gsd' }, now)).toBeNull()
+})

@@ -2,7 +2,7 @@
  * This repo's own review-gate check-run name
  * (`.github/workflows/vinaya-review.yml`) — one constant, two call sites.
  * `check-review-gate.ts` excludes it from the mechanical checks it judges
- * (a check must never judge its own status); `dev-review-loop.ts`'s
+ * (a check must never judge its own status); the driver's
  * mechanical gate excludes it for the identical reason —
  * a head with green CI and no verdicts yet must read
  * as green, never red, because the review gate itself has not posted a

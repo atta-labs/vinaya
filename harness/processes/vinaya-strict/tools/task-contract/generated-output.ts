@@ -105,6 +105,24 @@ export function refreshLoopBaseline(corpusText: string, root: string): string {
 }
 
 /**
+ * True when two corpus texts differ in more than their layout and the digests of `baseline.loopSurface`. The
+ * generator writes only those digests: which files are listed, and everything outside the list, is written by hand.
+ * An edited text that is not a corpus is no such edit.
+ */
+function corpusHandEdited(before: string, after: string): boolean {
+  const content = (text: string): string => {
+    const corpus = JSON.parse(text) as { baseline: { loopSurface: { sha256: string }[] } }
+    for (const entry of corpus.baseline.loopSurface) entry.sha256 = ''
+    return JSON.stringify(corpus)
+  }
+  try {
+    return content(before) !== content(after)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Controller-generated output. A review-loop run's controller may commit the
  * output of a built-in deterministic generator as its own commit, and the
  * Surface checks accept that commit's paths only by rerunning the generator.
@@ -1248,6 +1266,9 @@ export type RestoreGeneratedOutputsOutcome = { ok: true; restored: string[] } | 
  * branch's last generated commit left there (a path the controller already regenerated is not a Developer edit).
  * The put-back is a new ordinary commit on the branch, never a history rewrite, and carries no generated-output
  * trailer, so it earns no exemption itself and the generated commit's verification is unchanged.
+ *
+ * The scenario corpus is part hand-written: an edit that changes more than its digests and layout stays, the Surface judges it
+ * like any other change, and the generator refreshes the digests over it.
  */
 export function restoreGeneratedOutputs(input: RestoreGeneratedOutputsInput): RestoreGeneratedOutputsOutcome {
   const history = input.history ?? createGitHistory(input.worktree)
@@ -1278,6 +1299,16 @@ export function restoreGeneratedOutputs(input: RestoreGeneratedOutputsInput): Re
         listed(git(['diff', '--name-only', '-z', source, '--', path])) ||
         listed(git(['ls-files', '--others', '--exclude-standard', '-z', '--', path]))
       if (!differs) continue
+      if (path === CORPUS_REL) {
+        const before = history.bytes(source, path)
+        const edited = join(input.worktree, path)
+        if (
+          before !== null &&
+          existsSync(edited) &&
+          corpusHandEdited(before.toString('utf8'), readFileSync(edited, 'utf8'))
+        )
+          continue
+      }
       if (history.entry(source, path) !== null) {
         git(['restore', `--source=${source}`, '--staged', '--worktree', '--', path])
       } else {

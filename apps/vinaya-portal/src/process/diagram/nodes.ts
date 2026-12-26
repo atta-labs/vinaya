@@ -1,12 +1,10 @@
 import type { Brand } from '../components/BrandIcon'
-import type { FlowKey, Stage, Tone } from '../types'
+import type { FlowKey, Tone } from '../types'
 
 /**
  * The process diagram as data. Layout is a grid, not coordinates: every card
- * is a `DiagramCard`, every stage label a `DiagramBand`, every arrow a
- * `Connector` measured from the rendered cards. Each node says which flows it
- * belongs to and at which stage it becomes current; `./moment.ts` turns that
- * into a visual state.
+ * is a `DiagramCard`, every stage a `DiagramContainer`, every arrow measured
+ * from the rendered cards. Each node says which flows it belongs to.
  */
 export type DiagramTone = Tone | 'neutral'
 
@@ -27,10 +25,8 @@ export type DiagramNode = {
   lines?: string[]
   /** Small mono label on the right of the title. */
   tag?: string
-  /** Flows this node takes part in. `all` = every flow. Empty = never (covered). */
+  /** Flows this node takes part in. `all` = every flow. Empty = drawn only with the whole process. */
   flows: FlowKey[] | 'all'
-  /** Stage at which the node is current; `always` for the observed column. */
-  at: Stage | 'always'
   dashed?: boolean
   /** A brand mark before the title. */
   icon?: Brand
@@ -51,11 +47,18 @@ export type DiagramEdge = {
   fromSide?: Side
   toSide?: Side
   tone?: Tone
-  flows?: FlowKey[] | 'all'
+  flows: FlowKey[] | 'all'
   dashed?: boolean
   /** `straight`: one diagonal line between the anchors instead of an orthogonal route. */
   shape?: 'route' | 'straight'
 }
+
+/** What a diagram draws: one flow's part of the process, or every flow. */
+export type Drawn = FlowKey | 'all'
+
+/** Whether a node or an arrow is part of what is drawn; the whole process draws them all. */
+export const shows = (part: { flows: FlowKey[] | 'all' }, drawn: Drawn) =>
+  drawn === 'all' || part.flows === 'all' || part.flows.includes(drawn)
 
 const N = (n: DiagramNode) => n
 const planned: FlowKey[] = ['feature', 'medium', 'backlog']
@@ -71,8 +74,7 @@ export const nodes: Record<string, DiagramNode> = {
       'Project = the specced feature',
       'Teams own Issues; Cycles time-box them'
     ],
-    flows: ['feature'],
-    at: 'upstream'
+    flows: ['feature']
   }),
   jira: N({
     id: 'jira',
@@ -84,42 +86,37 @@ export const nodes: Record<string, DiagramNode> = {
       'Epic = the specced feature · Release (Fix version)',
       'Jira Project = container, like a Linear Team · Sprints'
     ],
-    flows: ['feature'],
-    at: 'upstream'
+    flows: ['feature']
   }),
   need: N({
     id: 'need',
     tone: 'product',
     title: 'Engineering need',
     lines: ['No product project behind it:', 'tech debt, orchestration fixes,', 'bugs found while working'],
-    flows: ['medium', 'backlog', 'hot'],
-    at: 'upstream'
+    flows: ['medium', 'backlog', 'hot']
   }),
 
   architect: N({
     id: 'architect',
     tone: 'think',
     title: 'Architect',
-    lines: ['Execution Milestone: code direction', '+ tranche intents (drafts)', '#⎇ milestone integration branch'],
-    flows: ['feature'],
-    at: 'architect'
+    lines: ['Execution Milestone: code direction', '+ tranche intents (drafts)', '#A GITHUB MILESTONE'],
+    flows: ['feature']
   }),
   'planner-tranche': N({
     id: 'planner-tranche',
     tone: 'think',
     title: 'Planner · per tranche',
-    lines: ['Reads real specs + real code,', 'materialises intent into tasks', '#⎇ tranche branch → milestone branch'],
+    lines: ['Reads real specs + real code,', 'materialises intent into tasks', '#⎇ every task lands on main'],
     flows: ['feature'],
-    at: 'planner',
     mock: { kind: 'tasks', label: 'TR-02', tag: 'planned', items: ['#418', '#419', '#420', '#421'] }
   }),
   'planner-standalone': N({
     id: 'planner-standalone',
     tone: 'think',
     title: 'Planner · standalone tranche',
-    lines: ['Multi-task internal need,', 'no Milestone above it', '#⎇ optional tranche branch'],
+    lines: ['Multi-task internal need,', 'no Milestone above it', '#⎇ every task lands on main'],
     flows: ['medium'],
-    at: 'planner',
     mock: { kind: 'tasks', label: 'TR-07', tag: 'planned', items: ['#610', '#611', '#612', '#613'] }
   }),
   'planner-backlog': N({
@@ -128,18 +125,16 @@ export const nodes: Record<string, DiagramNode> = {
     title: 'Planner · backlog Issue',
     lines: ['One-off found while working;', 'or added to an open tranche', '#lighter planning, no tranche'],
     flows: ['backlog'],
-    at: 'planner',
     mock: { kind: 'issue', n: '#1000', tag: 'backlog', title: 'Resume refuses kept work' }
   }),
   'hot-issue': N({
     id: 'hot-issue',
     tone: 'hot',
-    title: 'Hot Issue',
-    lines: ['No planner. Issue opened hot,', 'light brief', '#same gates, still recorded'],
+    title: 'Vibe Issue',
+    lines: ['Written last, from the finished', 'change; light brief', '#same gates, still recorded'],
     flows: ['hot'],
-    at: 'architect',
     dashed: true,
-    mock: { kind: 'issue', n: '#1001', tag: 'hot', title: 'Fix flaky CLI test now' }
+    mock: { kind: 'issue', n: '#1001', tag: 'vibe', title: 'Fix flaky CLI test' }
   }),
   'planned-bar': N({
     id: 'planned-bar',
@@ -147,7 +142,6 @@ export const nodes: Record<string, DiagramNode> = {
     title:
       'Planned tasks: each an Issue with a brief (Surface, objectives, test plan) — the contract the loop executes',
     flows: planned,
-    at: 'planner',
     dashed: true,
     compact: true
   }),
@@ -157,33 +151,29 @@ export const nodes: Record<string, DiagramNode> = {
     tone: 'exec',
     title: 'Developer–Review Loop',
     tag: 'DRIVEN BY THE OPERATOR',
-    flows: planned,
-    at: 'loop'
+    flows: planned
   }),
   driver: N({
     id: 'driver',
     tone: 'exec',
-    title: 'dev-review-loop.ts',
+    title: 'The controller',
     tag: 'sends the work, reads the result, decides the next step',
     lines: ['#MULTI-AGENT ORCHESTRATION · THE DRIVER'],
-    flows: planned,
-    at: 'loop'
+    flows: planned
   }),
   developer: N({
     id: 'developer',
     tone: 'exec',
     title: 'Developer agent',
     lines: ['implements the brief'],
-    flows: planned,
-    at: 'loop'
+    flows: planned
   }),
   reviewers: N({
     id: 'reviewers',
     tone: 'exec',
     title: 'Reviewer agents',
     lines: ['judge it against its Surface and objectives'],
-    flows: planned,
-    at: 'loop'
+    flows: planned
   }),
   engine: N({
     id: 'engine',
@@ -192,7 +182,6 @@ export const nodes: Record<string, DiagramNode> = {
     title: 'Vinaya Engine · LangGraph runtime',
     tag: 'CHECKPOINTS · HALT AND RESUME · RECOVERY',
     flows: planned,
-    at: 'loop',
     compact: true
   }),
   'rt-claude': N({
@@ -202,7 +191,6 @@ export const nodes: Record<string, DiagramNode> = {
     title: 'Claude Code',
     tag: 'SANDBOXED',
     flows: 'all',
-    at: 'loop',
     compact: true
   }),
   'rt-codex': N({
@@ -212,7 +200,6 @@ export const nodes: Record<string, DiagramNode> = {
     title: 'Codex',
     tag: 'SANDBOXED',
     flows: 'all',
-    at: 'loop',
     compact: true
   }),
   'rt-mac': N({
@@ -222,7 +209,6 @@ export const nodes: Record<string, DiagramNode> = {
     title: 'macOS',
     tag: 'sandbox: Seatbelt',
     flows: 'all',
-    at: 'loop',
     compact: true
   }),
   'rt-linux': N({
@@ -232,24 +218,22 @@ export const nodes: Record<string, DiagramNode> = {
     title: 'Linux / Unix',
     tag: 'sandbox: seccomp',
     flows: 'all',
-    at: 'loop',
     compact: true
   }),
   'hot-mode': N({
     id: 'hot-mode',
     tone: 'hot',
-    title: 'Hot Mode',
+    title: 'Vibe issue',
     tag: 'DEV + ONE AGENT',
     lines: [
-      '#DIRECT CHAT · LIGHT BRIEF · DEV DRIVES',
-      '#ANY CHAT SURFACE',
-      'CLI · desktop app · IDE',
+      '#DIRECT CHAT · ISSUE WRITTEN LAST · DEV DRIVES',
+      '#CLAUDE CODE OR CODEX',
+      'Then vinaya vibe ship: Issue, PR, review.',
       'No loop, no engine.',
       "Sandbox is the agent's own setting.",
-      'The gates still apply.'
+      'Same gates, same two reviewers.'
     ],
     flows: ['hot'],
-    at: 'loop',
     dashed: true,
     mock: { kind: 'chat' }
   }),
@@ -260,8 +244,7 @@ export const nodes: Record<string, DiagramNode> = {
     tone: 'exec',
     title: 'Ring 0 · commit + push hooks',
     lines: ['last door before GitHub'],
-    flows: 'all',
-    at: 'loop'
+    flows: 'all'
   }),
   ring1: N({
     id: 'ring1',
@@ -269,8 +252,7 @@ export const nodes: Record<string, DiagramNode> = {
     tone: 'exec',
     title: 'Ring 1 · CI on the PR',
     lines: ['same checks, merge blocked while red'],
-    flows: 'all',
-    at: 'loop'
+    flows: 'all'
   }),
   ring2: N({
     id: 'ring2',
@@ -278,8 +260,7 @@ export const nodes: Record<string, DiagramNode> = {
     tone: 'exec',
     title: 'Ring 2 · audits',
     lines: ['after merge, always on'],
-    flows: 'all',
-    at: 'loop'
+    flows: 'all'
   }),
 
   replan: N({
@@ -292,8 +273,7 @@ export const nodes: Record<string, DiagramNode> = {
       'Nothing runs on a stale brief.',
       '#↻ BACK TO THINKING → EXECUTING'
     ],
-    flows: [],
-    at: 'loop'
+    flows: []
   }),
   recover: N({
     id: 'recover',
@@ -303,11 +283,10 @@ export const nodes: Record<string, DiagramNode> = {
       'Execution stops at an explicit pause',
       'that names who must act.',
       'A ruling is posted; the loop resumes',
-      'from the record, not from memory.',
+      'from its checkpoint.',
       '#↻ BACK TO EXECUTING'
     ],
-    flows: [],
-    at: 'loop'
+    flows: []
   }),
   merge: N({
     id: 'merge',
@@ -316,11 +295,11 @@ export const nodes: Record<string, DiagramNode> = {
     lines: [
       'Gates green on the pull request.',
       'Required reviews report.',
-      'The Principal merges. Nobody else does.',
+      'The Principal merges, or Vinaya',
+      'when the merge switch is on.',
       '#MERGED → ARCHIVE · REFUSED → EXECUTE / REPLAN'
     ],
-    flows: 'all',
-    at: 'merge'
+    flows: 'all'
   }),
 
   archivist: N({
@@ -328,32 +307,28 @@ export const nodes: Record<string, DiagramNode> = {
     tone: 'exec',
     title: 'Archivist',
     lines: ['Closes each task on merge', 'Records what shipped and why'],
-    flows: 'all',
-    at: 'archive'
+    flows: 'all'
   }),
   'tranche-archivist': N({
     id: 'tranche-archivist',
     tone: 'exec',
     title: 'Tranche Archivist',
     lines: ['Closes the tranche when its last task lands'],
-    flows: ['feature', 'medium'],
-    at: 'archive'
+    flows: ['feature', 'medium']
   }),
   'milestone-close': N({
     id: 'milestone-close',
     tone: 'exec',
     title: 'Milestone close',
     lines: ['When its tranches have closed'],
-    flows: ['feature'],
-    at: 'archive'
+    flows: ['feature']
   }),
   record: N({
     id: 'record',
     tone: 'exec',
     title: 'Retrospective record',
     lines: ['What shipped and why'],
-    flows: 'all',
-    at: 'archive'
+    flows: 'all'
   }),
 
   stats: N({
@@ -362,16 +337,14 @@ export const nodes: Record<string, DiagramNode> = {
     title: 'Report: what the Log says',
     lines: ['Written from every run of the deploy. Example figures.'],
     flows: 'all',
-    at: 'improve',
     mock: { kind: 'stats' }
   }),
   improver: N({
     id: 'improver',
     tone: 'hot',
-    title: 'Improver',
-    lines: ['Reads the report, proposes what to change', '#BACK TO LINEAR / JIRA · THE PRINCIPAL APPROVES'],
+    title: 'Council',
+    lines: ['Takes one finding, proposes one change', '#A PERSON DECIDES · THEN PLANNED LIKE ANY WORK'],
     flows: 'all',
-    at: 'improve',
     mock: { kind: 'proposals' }
   }),
 
@@ -381,24 +354,22 @@ export const nodes: Record<string, DiagramNode> = {
     tone: 'log',
     title: 'The Log',
     lines: [
-      'Every plan, loop round, gate, review, hot commit and archive.',
+      'Every plan, loop round, gate, review, vibe issue and archive.',
       'Typed, attributed, live, from the first Issue.',
-      '#{logServer} · CONFIGURABLE'
+      '#Any log server · CONFIGURABLE'
     ],
     flows: 'all',
-    at: 'always',
     mock: { kind: 'events' }
   }),
   studio: N({
     id: 'studio',
     tone: 'log',
-    title: 'Studio · Mission Control',
+    title: 'Vinaya Brain · Mission Control',
     lines: [
-      'Reads the Log live. Every loop, every round, every hot commit.',
-      '#NOTHING RUNS UNRECORDED · PLANNED, BACKLOG AND HOT ALIKE'
+      'Reads the Log live. Every loop, every round, every vibe issue.',
+      '#NOTHING RUNS UNRECORDED · PLANNED, BACKLOG AND VIBE ALIKE'
     ],
     flows: 'all',
-    at: 'always',
     mock: { kind: 'loops' }
   })
 }
@@ -417,12 +388,12 @@ export const bands = {
   },
   gates: {
     id: 'gates',
-    label: 'GATES · at every step, the doors to GitHub · same for planned and hot · cannot be skipped',
+    label: 'GATES · at every step, the doors to GitHub · same for planned and vibe · cannot be skipped',
     tone: 'exec'
   },
   closure: { id: 'closure', label: 'BEFORE CLOSURE · REPLAN, RECOVER, MERGE', tone: 'exec' },
   stage3: { id: 'stage3', label: 'RETROSPECTING · on every merge, automatic', tone: 'exec' },
-  stage4: { id: 'stage4', label: 'STAGE 4 · SELF-IMPROVEMENT · the Log teaches the process', tone: 'hot' },
+  stage4: { id: 'stage4', label: 'VINAYA BRAIN · LEARN AND PROPOSE · the Log teaches the process', tone: 'hot' },
   observe: { id: 'observe', label: 'OBSERVABILITY & AUDITABILITY', tone: 'log' }
 } satisfies Record<string, DiagramBand>
 
@@ -446,18 +417,6 @@ const observe = (id: string, from: string, flows: DiagramEdge['flows'] = 'all'):
   tone: 'log',
   dashed: true
 })
-
-/** Containers that edges can connect: each stage frame, by band id, with the stage it is current at. */
-export const stageAt: Record<string, Stage | 'always'> = {
-  product: 'upstream',
-  stage1: 'planner',
-  stage2: 'loop',
-  gates: 'loop',
-  closure: 'merge',
-  stage3: 'archive',
-  stage4: 'improve',
-  observe: 'always'
-}
 
 export const edges: DiagramEdge[] = [
   // between stages: container to container, so no arrow crosses a label

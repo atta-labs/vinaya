@@ -1,0 +1,60 @@
+{
+  "tranche": "batch-case",
+  "baseCommit": "ddc29871c88313f2a2720b618bb5af30595f3cb8",
+  "tasks": [
+    {
+      "number": 1,
+      "title": "[batch-case] 1 — Feat(statistics): A period has a number of days",
+      "dependsOn": [],
+      "objective": "The statistics filters module exports `statisticsPeriodDays(period)`, which takes one `StatisticsPeriod` and returns `7` for `7d`, `30` for `30d`, `90` for `90d`, and `null` for `all`.",
+      "text": "tasks/1.txt",
+      "solution": {
+        "packages/statistics/src/filters.ts": "files/period-days.txt"
+      },
+      "hiddenTest": {
+        "path": "packages/statistics/src/period-days.test.ts",
+        "file": "hidden/period-days.txt"
+      }
+    },
+    {
+      "number": 2,
+      "title": "[batch-case] 2 — Feat(statistics): The chosen filters read as one line",
+      "dependsOn": [],
+      "objective": "The statistics filters module exports `statisticsFiltersLabel(filters)`, which takes one `StatisticsFilters` and returns the label of its period from `STATISTICS_PERIOD_LABELS`, a comma and a space, then the label of its process from `STATISTICS_PROCESS_LABELS`, as in `Last 30 days, Vinaya strict`; a chosen project adds a comma, a space, the word `project`, a space and its name, as in `Last 7 days, GSD, project web`, while an absent or `null` project adds nothing.",
+      "text": "tasks/2.txt",
+      "solution": {
+        "packages/statistics/src/filters.ts": "files/filters-label.txt"
+      },
+      "hiddenTest": {
+        "path": "packages/statistics/src/filters-label.test.ts",
+        "file": "hidden/filters-label.txt"
+      }
+    },
+    {
+      "number": 3,
+      "title": "[batch-case] 3 — Feat(statistics): A number of days has a period",
+      "dependsOn": [],
+      "objective": "The statistics filters module exports `statisticsPeriodForDays(days)`, which takes a number of days and returns the `StatisticsPeriod` that reaches back that far: `7d` for `7`, `30d` for `30`, `90d` for `90`, and `null` for any other number.",
+      "text": "tasks/3.txt",
+      "solution": null,
+      "hiddenTest": null
+    },
+    {
+      "number": 4,
+      "title": "[batch-case] 4 — Feat(statistics): The chosen period has a start time",
+      "dependsOn": [1],
+      "objective": "A new file beside the statistics filters module, named `window` and written in TypeScript, exports `statisticsWindowStart(filters, nowMs)`, which takes one `StatisticsFilters` and a time in milliseconds and returns `nowMs` less the days of its period times `86400000`, or `null` for the period `all`, getting the days from `statisticsPeriodDays`.",
+      "text": "tasks/4.txt",
+      "solution": {
+        "packages/statistics/src/window.ts": "files/window.txt"
+      },
+      "hiddenTest": {
+        "path": "packages/statistics/src/window-start.test.ts",
+        "file": "hidden/window-start.txt"
+      }
+    }
+  ],
+  "resolved": {
+    "packages/statistics/src/filters.ts": "files/resolved-filters.txt"
+  }
+}

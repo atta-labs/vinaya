@@ -4,6 +4,7 @@ import * as Ariakit from '@ariakit/react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { CheckIcon, ChevronDownIcon } from 'lucide-react'
 import type * as React from 'react'
+import { LAYER } from '../lib/layers'
 import { cn } from '../lib/utils'
 import { popupMotion } from './popover'
 
@@ -45,7 +46,7 @@ function Select<V extends string | string[]>({
 }
 
 const selectTriggerVariants = cva(
-  "inline-flex w-fit cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent text-sm outline-none transition-[color,box-shadow,background-color] hover:bg-accent/40 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-expanded:bg-accent/40 dark:bg-input/30 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg]:text-muted-foreground",
+  "inline-flex w-fit cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md border border-muted-foreground/70 bg-transparent text-sm transition-colors hover:bg-accent/40 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-expanded:bg-accent/40 dark:bg-input/30 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg]:text-muted-foreground",
   {
     variants: {
       variant: {
@@ -123,7 +124,8 @@ function SelectContent({ className, sideOffset = 4, ...props }: SelectContentPro
       gutter={sideOffset}
       data-side={currentPlacement?.split('-')[0]}
       className={cn(
-        'z-50 max-h-(--popover-available-height) min-w-(--popover-anchor-width) overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground outline-none',
+        LAYER.popup,
+        'max-h-(--popover-available-height) min-w-(--popover-anchor-width) overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground outline-none',
         popupMotion,
         className
       )}
@@ -158,7 +160,7 @@ function SelectItem({ className, children, value, ...props }: SelectItemProps) {
       data-slot='select-item'
       value={value}
       className={cn(
-        'relative flex w-full cursor-default select-none items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-none',
+        'relative flex w-full cursor-default select-none items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm -outline-offset-2',
         'data-active-item:bg-accent data-active-item:text-accent-foreground aria-disabled:pointer-events-none aria-disabled:opacity-50',
         multiple && 'pr-2',
         className
@@ -170,7 +172,7 @@ function SelectItem({ className, children, value, ...props }: SelectItemProps) {
         // the smallest radius step would round it into a circle.
         <span
           aria-hidden
-          className='flex size-4 shrink-0 items-center justify-center rounded-none border border-input'
+          className='flex size-4 shrink-0 items-center justify-center rounded-none border border-muted-foreground/70'
           data-slot='select-item-box'
         >
           <Ariakit.SelectItemCheck className='flex size-4 items-center justify-center rounded-none bg-primary text-primary-foreground'>
@@ -213,7 +215,6 @@ export {
   SelectSeparator,
   SelectTrigger,
   type SelectTriggerProps,
-  selectTriggerVariants,
   SelectValue,
   type SelectValueProps
 }

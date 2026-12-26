@@ -400,7 +400,7 @@ describe('the workflow the plan drives', () => {
     name?: string
     needs?: string | string[]
     if?: string
-    steps?: { name?: string; run?: string }[]
+    steps?: { name?: string; if?: string; run?: string; env?: Record<string, string> }[]
     outputs?: Record<string, string>
   }
   const workflow = parse(readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
@@ -417,7 +417,9 @@ describe('the workflow the plan drives', () => {
         'sandbox-conformance',
         'test-cli',
         'test-cli-config-anchor',
-        'test-shared-packages'
+        'test-repository',
+        'test-shared-packages',
+        'test-types-packages'
       ].sort()
     )
     // The read recorder's shards and their merge run on a push only, and nothing but the merge, the required check
@@ -433,11 +435,111 @@ describe('the workflow the plan drives', () => {
     }
     expect(workflow.jobs.build?.name).toBe('Build, lint & typecheck')
     expect(workflow.jobs.build?.needs).toBeUndefined()
-    for (const job of ['test-cli', 'test-shared-packages', 'test-cli-config-anchor', 'sandbox-conformance'])
+    for (const job of [
+      'test-repository',
+      'test-types-packages',
+      'test-cli',
+      'test-shared-packages',
+      'test-cli-config-anchor',
+      'sandbox-conformance'
+    ])
       expect(workflow.jobs[job]?.needs).toBe('build')
     expect(workflow.jobs['sandbox-conformance']?.name).toBe('Sandbox conformance (Linux)')
     expect(workflow.jobs.aggregate?.name).toBe('Vinaya CI')
   })
+
+  it('the moved steps run beside the shards, and the first job keeps only what the others wait for', () => {
+    const names = (job: string) => (workflow.jobs[job]?.steps ?? []).map((s) => s.name)
+    const moved = {
+      'test-repository': ['Check the test inventory and run the repository suite'],
+      'test-types-packages': ['Typecheck', 'Check every published package against its compatibility snapshot']
+    }
+    for (const [job, steps] of Object.entries(moved)) {
+      expect(workflow.jobs[job]?.needs).toBe('build')
+      expect(workflow.jobs[job]?.if).toBeUndefined()
+      for (const step of steps) {
+        expect(names(job)).toContain(step)
+        expect(names('build')).not.toContain(step)
+      }
+    }
+    expect(workflow.jobs['test-repository']?.name).toBe('Test (repository suite)')
+    expect(workflow.jobs['test-types-packages']?.name).toBe('Test (types and packages)')
+    for (const kept of [
+      "Build this pull request's CI plan",
+      'Lint and format',
+      'Build the Vinaya CLI',
+      'vinaya doctor — managed files match their generator',
+      'Test the architecture ratchet against the base'
+    ])
+      expect(names('build')).toContain(kept)
+  })
+
+  it("the typecheck job takes the plan's packages, and refuses a plan for another tree", () => {
+    const plan = buildCiPlan({
+      repoRoot: REPO_ROOT,
+      event: 'pull_request',
+      base: BASE,
+      approvedHead: BASE,
+      testedTree: BASE,
+      guard: PLAN
+    })
+    const step = workflow.jobs['test-types-packages']?.steps?.find((s) => s.name === 'Typecheck')
+    expect(step?.if).toBeUndefined()
+    // Each value reaches the shell through the environment, from the plan step's own output.
+    const wired = {
+      CI_PLAN_TESTED: 'plan_tested',
+      TYPECHECK_SCOPE: 'typecheck_scope',
+      TYPECHECK_PACKAGES: 'typecheck_packages'
+    }
+    for (const [variable, output] of Object.entries(wired)) {
+      expect(step?.env?.[variable]).toBe(`\${{ needs.build.outputs.${output} }}`)
+      expect(workflow.jobs.build?.outputs?.[output]).toBe(`\${{ steps.plan.outputs.${output} }}`)
+    }
+    expect(step?.run).not.toContain('${{')
+
+    const run = (scope: string, items: string[], tree = plan.testedTree) => {
+      const written = githubOutputs({
+        ...plan,
+        steps: { ...(plan as any).steps, typecheck: { scope, items, reason: 'fixture' } }
+      } as CiPlan)
+      const output = (key: string) => new RegExp(`^${key}<<(\\S+)\n([\\s\\S]*?)\n\\1$`, 'm').exec(written)?.[2] ?? ''
+      const dir = mkdtempSync(join(tmpdir(), 'typecheck-step-'))
+      try {
+        const calls = join(dir, 'calls')
+        writeFileSync(calls, '')
+        writeFileSync(join(dir, 'bunx'), '#!/bin/sh\necho "$*" >> "$CALLS"\n', { mode: 0o755 })
+        writeFileSync(join(dir, 'git'), '#!/bin/sh\necho "$CHECKED_OUT"\n', { mode: 0o755 })
+        const env: Record<string, string> = {
+          ...(stripVinayaEnv() as Record<string, string>),
+          PATH: `${dir}:/usr/bin:/bin`,
+          CALLS: calls,
+          CHECKED_OUT: plan.testedTree,
+          CI_PLAN_TESTED: tree,
+          TYPECHECK_SCOPE: output('typecheck_scope'),
+          TYPECHECK_PACKAGES: output('typecheck_packages')
+        }
+        const result = spawnSyncBudgeted('bash', ['-e', '-c', step?.run ?? 'exit 99'], {
+          cwd: dir,
+          encoding: 'utf8',
+          env
+        })
+        return { status: result.status, calls: readFileSync(calls, 'utf8') }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    expect(run('some', ['@scope/one', '@scope/two'])).toEqual({
+      status: 0,
+      calls: 'turbo typecheck --filter=@scope/one --filter=@scope/two\n'
+    })
+    expect(run('all', [])).toEqual({ status: 0, calls: 'turbo typecheck\n' })
+    expect(run('skip', [])).toEqual({ status: 0, calls: '' })
+    for (const scope of ['some', 'all', 'skip']) {
+      expect(run(scope, ['@scope/one'], 'f'.repeat(40))).toEqual({ status: 1, calls: '' })
+      expect(run(scope, ['@scope/one'], '')).toEqual({ status: 1, calls: '' })
+    }
+  }, 60_000)
 
   it('names every governance step the plan records, and runs the one sandbox test the plan decides on', () => {
     const steps = Object.entries(workflow.jobs).flatMap(([job, j]) => (j.steps ?? []).map((s) => `${job}:${s.name}`))

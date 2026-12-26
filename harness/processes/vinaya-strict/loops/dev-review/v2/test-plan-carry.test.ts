@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   carriedPass,
@@ -8,6 +10,7 @@ import {
   namedTestLines,
   passCarries,
   repositorySelectionBetween,
+  runNamedTest,
   testPlanTargets
 } from './test-plan-carry'
 
@@ -115,6 +118,47 @@ describe('the named tests of a brief', () => {
     expect(isMissingNamedTest(true, { status: 0, output: '1 pass' })).toBe(false)
     expect(missingNamedTests(brief, REPO_ROOT, () => ({ status: 1, output: '1 fail' }), 1000)).toEqual([])
   })
+})
+
+describe("the short environment of the branch's own programs", () => {
+  // An invented name: the test preload already clears the known credential names, so a real one would prove nothing.
+  const HELD = 'ACME_INVENTED_HELD_VALUE'
+  const before = process.env[HELD]
+  let folder = ''
+  beforeAll(() => {
+    folder = mkdtempSync(join(tmpdir(), 'named-tests-env-'))
+    process.env[HELD] = 'held-by-the-parent'
+  })
+  afterAll(() => {
+    if (before === undefined) delete process.env[HELD]
+    else process.env[HELD] = before
+    rmSync(folder, { recursive: true, force: true })
+  })
+
+  /** Source that writes what its process reads of the invented variable to `file`. */
+  const record = (file: string) =>
+    `require('node:fs').writeFileSync(${JSON.stringify(file)}, String(process.env.${HELD}))`
+
+  it('a named test runs under the short environment and is found', () => {
+    writeFileSync(
+      join(folder, 'named.test.ts'),
+      `import { it } from 'bun:test'\nit('reads the variable', () => {\n  ${record('named.txt')}\n})\n`
+    )
+    const brief = "## 9. Test Plan\n\n```\nbun test named.test.ts -t 'reads the variable'\n```\n"
+    expect(missingNamedTests(brief, folder, runNamedTest, 60_000)).toEqual([])
+    expect(readFileSync(join(folder, 'named.txt'), 'utf8')).toBe('undefined')
+  }, 120_000)
+
+  it('the selection runs under the short environment and is read', () => {
+    const suites = join(folder, 'scripts', 'test-suites')
+    mkdirSync(suites, { recursive: true })
+    writeFileSync(
+      join(suites, 'repository-selection.ts'),
+      `${record('selection.txt')}\nprocess.stdout.write(JSON.stringify({ required: [{ test: 'a.test.ts' }] }))\n`
+    )
+    expect(repositorySelectionBetween(folder, 'aaaa', 'bbbb')).toEqual({ tests: ['a.test.ts'], fallbacks: [] })
+    expect(readFileSync(join(folder, 'selection.txt'), 'utf8')).toBe('undefined')
+  }, 120_000)
 })
 
 it("reads the repository's own selection from its command line", () => {

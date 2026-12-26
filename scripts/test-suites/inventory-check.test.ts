@@ -102,7 +102,7 @@ describe('the committed inventory validates against this repository', () => {
         'harness/processes/vinaya-strict/integration/test-preload.ts'
       ],
       [
-        'harness/processes/vinaya-strict/checks/no-binary-sources.test.ts',
+        'harness/processes/vinaya-strict/checks/registry-gates.test.ts',
         'process-vinaya',
         'bun',
         'harness/processes/vinaya-strict',
@@ -927,7 +927,7 @@ describe("this repository's doctrine readers come from the doctrine map, with no
     const readers = impact.readers.map((r) => r.test)
     for (const kept of [
       'harness/processes/vinaya-strict/executing/developer/developer-doctrine-shape.test.ts',
-      'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts',
+      'harness/processes/vinaya-strict/tests/driver/developer-publication.test.ts',
       'apps/cli/tests/doctrine.test.ts',
       'scripts/package-compat/package-compat.test.ts',
       'harness/processes/vinaya-strict/checks/retired-vocabulary.test.ts'
@@ -941,25 +941,23 @@ describe("this repository's doctrine readers come from the doctrine map, with no
   test('a template edit reaches the template readers and not the review loop’s role readers', () => {
     const readers = edit(template).readers.map((r) => r.test)
     expect(readers).toContain('harness/processes/vinaya-strict/tests/lib/forge-write.test.ts')
-    expect(readers).not.toContain(
-      'harness/processes/vinaya-strict/tests/standalone/lib/dev-review-loop/inproc-1.test.ts'
-    )
+    expect(readers).not.toContain('harness/processes/vinaya-strict/tests/driver/developer-publication.test.ts')
   })
 })
 
-// ── The build job's step ───────────────────────────────────────────────────
+// ── The repository-suite job's step ────────────────────────────────────────────────
 
-describe('the build job runs the inventory check and the repository suite, and either failure fails it', () => {
+describe('the repository-suite job runs the inventory check and the suite, and either failure fails it', () => {
   type Step = { name?: string; if?: string; run?: string }
   const workflow = parse(readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
     jobs: Record<string, { if?: string; steps: Step[] }>
   }
-  const step = workflow.jobs.build?.steps.find(
+  const step = workflow.jobs['test-repository']?.steps.find(
     (s) => s.name === 'Check the test inventory and run the repository suite'
   )
 
   test('the step is unconditional, in an unconditional job, and lists exactly the inventory repository suite', () => {
-    expect(workflow.jobs.build?.if).toBeUndefined()
+    expect(workflow.jobs['test-repository']?.if).toBeUndefined()
     expect(step).toBeDefined()
     expect(step?.if).toBeUndefined()
     const listed = (step?.run ?? '')
@@ -1013,7 +1011,7 @@ describe('the build job runs the inventory check and the repository suite, and e
   })
 })
 
-describe('the package-compatibility suite is a dedicated root suite the build job runs on every pull request', () => {
+describe('the package-compatibility suite is a dedicated root suite CI runs on every pull request', () => {
   const inventory = readTestInventory(REPO_ROOT).head
   const suite = inventory.suites.find((s) => s.id === 'package-compat')
 

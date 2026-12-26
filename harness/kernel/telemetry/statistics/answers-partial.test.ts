@@ -275,4 +275,20 @@ describe('Question 9', () => {
     expect(p1?.unmetObjectives).toEqual({ known: false, reason: 'verdicts record no objectives' })
     expect(answer.coverage.unknowns.some((u) => u.figure === 'run r4.processVersion')).toBe(true)
   })
+
+  test('a run green only by its merge with unknown rounds is an unknown rounds-to-green figure', () => {
+    const answer = outcomesByInstructionVersion([
+      run('r1', {
+        processVersion: known('p1'),
+        stopRule: U('no stop rule recorded'),
+        pullRequestState: known('merged'),
+        rounds: U('no round count recorded')
+      })
+    ])
+    expect(answer.versions[0]?.roundsToGreen).toEqual([])
+    expect(answer.coverage.unknowns).toContainEqual({
+      figure: 'version p1.roundsToGreen, run r1',
+      reason: 'no round count recorded'
+    })
+  })
 })

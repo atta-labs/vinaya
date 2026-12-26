@@ -1,6 +1,6 @@
 {
   "name": "@attalabs/vinaya",
-  "version": "0.49.0",
+  "version": "0.50.0",
   "description": "Vinaya \u2014 deterministic checks every AI coding agent must satisfy before merge.",
   "type": "module",
   "license": "FSL-1.1-ALv2",
@@ -30,7 +30,6 @@
     "vinaya-review-post": "dist/programs/review-post.js",
     "vinaya-review-status": "dist/programs/review-status.js",
     "vinaya-dispatch": "dist/programs/dispatch.js",
-    "vinaya-dev-review-loop": "dist/programs/dev-review-loop.js",
     "vinaya-task-brief": "dist/programs/task-brief.js",
     "vinaya-task-sweep": "dist/programs/task-sweep.js",
     "vinaya-task-tools-serve": "dist/programs/task-tools-serve.js",
@@ -91,7 +90,7 @@
     "verify-published-lifecycle": "bun scripts/verify-published-lifecycle.ts"
   },
   "dependencies": {
-    "@attalabs/vinaya-log-sdk": "0.49.0",
+    "@attalabs/vinaya-log-sdk": "0.50.0",
     "gray-matter": "^4.0.3",
     "safe-regex2": "5.1.1",
     "zod": "3.25.76"

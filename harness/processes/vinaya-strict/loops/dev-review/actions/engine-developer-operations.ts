@@ -9,9 +9,9 @@ import type { DevPullRequestView } from '@harness/kernel/tools/dev-tools-server.
 import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { validatePrBodyForCreate } from '@harness/workflow/tools/pull-request/bin/pr.js'
 import type { AgentVendor } from '../dispatch/dispatch.js'
-import { fetchIssueTitle, fetchPrBody, findOpenPrForBranch } from '../standalone/dev-review-loop/developer-dispatch.js'
-import { readWorktreeHead, resolveHead } from '../standalone/dev-review-loop/gate-reading.js'
-import { readUnpushedWorkDetail } from '../standalone/dev-review-loop/unpushed-work.js'
+import { fetchIssueTitle, fetchPrBody, findOpenPrForBranch } from '../driver/developer-dispatch.js'
+import { readWorktreeHead, resolveHead } from '../driver/gate-reading.js'
+import { readUnpushedWorkDetail } from '../driver/unpushed-work.js'
 import {
   type CommitWorktreeResult,
   defaultClassifyAgainstDefaultTip,
@@ -30,7 +30,7 @@ import {
   type MergeDefaultTipResult,
   type MergedDefaultCommit,
   type RebaseOntoTipResult
-} from '../standalone/dev-review-loop/git-defaults.js'
+} from '../driver/git-defaults.js'
 import {
   defaultBuildVendoredCliIfMissing,
   defaultCommitWorktree,
@@ -42,7 +42,7 @@ import {
   defaultRefreshPrEvidence,
   defaultRunWorktreeChecks,
   defaultUpdatePrBody
-} from '../standalone/dev-review-loop/developer-defaults.js'
+} from '../driver/developer-defaults.js'
 
 /** One governed push of the task branch: what it carries and who asks for it. */
 export type PushTaskBranchInput = {
@@ -105,17 +105,24 @@ export type EngineDeveloperOperations = {
   /** Rebases the worktree's own commits onto `tip`; a conflict is aborted. */
   rebaseOntoDefaultTip: (worktreePath: string, tip: string, remoteUrl: string | null) => RebaseOntoTipResult
   /** Merges the default branch's `tip` into the worktree's branch; a conflict is aborted. */
-  mergeDefaultTip: (worktreePath: string, tip: string, remoteUrl: string | null) => MergeDefaultTipResult
+  mergeDefaultTip: (
+    worktreePath: string,
+    tip: string,
+    remoteUrl: string | null,
+    agent?: string
+  ) => MergeDefaultTipResult
   /** Installs the worktree's own dependencies; a worktree with no `bun.lock` is a no-op, and a failure throws. */
   installWorktreeDependencies: (worktreePath: string) => void
   /** Pushes the task branch through the Broker's governed `branch-push` operation. */
   pushTaskBranch: (
     input: PushTaskBranchInput
-  ) => { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean }
+  ) => { ok: true } | { ok: false; refusal: string; hook: boolean; outage?: boolean; protectedPath?: boolean }
   /** Pushes the task branch with `--force-with-lease` against `expectedRemoteHead` through the Broker's `branch-lease-push` operation. */
   pushTaskBranchWithLease: (
     input: PushTaskBranchInput & { expectedRemoteHead: string }
-  ) => { ok: true } | { ok: false; refusal: string; hook: boolean; lease: boolean; outage?: boolean }
+  ) =>
+    | { ok: true }
+    | { ok: false; refusal: string; hook: boolean; lease: boolean; outage?: boolean; protectedPath?: boolean }
   /** Moves the worktree's branch back to `head`; `false` when the head is not back at `head` afterwards. */
   restoreWorktreeHead: (worktreePath: string, head: string) => boolean
   /** The body gates `vinaya pr create` runs. */

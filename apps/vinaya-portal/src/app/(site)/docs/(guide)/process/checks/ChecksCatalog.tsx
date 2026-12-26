@@ -70,7 +70,7 @@ export function ChecksCatalog() {
             <TableRow key={c.name}>
               <TableCell>
                 <NextLink variant='unstyled' href={c.href}>
-                  <Code className='text-[0.85em] underline-offset-4 hover:underline'>{c.name}</Code>
+                  <Code className='text-xs underline-offset-4 hover:underline'>{c.name}</Code>
                 </NextLink>
               </TableCell>
               <TableCell className='whitespace-normal'>{c.refuses.replace(/`/g, '')}</TableCell>

@@ -14,7 +14,7 @@ import {
   ReplayedResolutionError,
   resolveEscalation,
   writePauseState
-} from '@harness/workflow/loops/dev-review/standalone/dev-review-loop/pause-resume.js'
+} from '@harness/workflow/loops/dev-review/driver/pause-resume.js'
 import { tasksExecutionRoot } from '@harness/kernel/run-paths.js'
 import { createTaskCancelHandler } from '@harness/workflow/loops/dev-review/run-control/cancel.js'
 import {

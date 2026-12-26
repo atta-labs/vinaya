@@ -1730,6 +1730,29 @@ describe('vinaya doctor — the log destination works (Issue #793)', () => {
       expect(calls).toHaveLength(0)
     })
 
+    it('asks the default branch’s older server nothing when the working tree names only the collector', async () => {
+      const local = {
+        logs: {
+          otlp: { url: 'https://collector.example.test' },
+          readHeaders: { authorization: 'Bearer ${DOCTOR_TEST_READ_TOKEN}' }
+        }
+      }
+      const { destination } = logDestinationTargetFrom({
+        localConfig: local as VinayaConfig,
+        trustAnchorConfig: { logs: { url: READ_URL } } as VinayaConfig,
+        unattended: true,
+        env: {},
+        defaultFolder: join(root, 'logs')
+      })
+      expect(destination).toMatchObject({ kind: 'server', url: READ_URL })
+      writeFileSync(join(root, 'vinaya.config.json'), JSON.stringify(local))
+      process.chdir(root)
+      answer(200)
+      const read = await readLogServerDigestReal(READ_URL)
+      expect(calls).toEqual([])
+      expect(read).toEqual({ kind: 'no-read-credential' })
+    })
+
     it('reads an accepted answer as the digest', async () => {
       configure({ authorization: 'Bearer ${DOCTOR_TEST_READ_TOKEN}' })
       answer(200, JSON.stringify({ schema_digest: 'sha256:abc' }))

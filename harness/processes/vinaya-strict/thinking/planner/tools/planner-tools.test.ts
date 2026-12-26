@@ -404,7 +404,8 @@ describe('the plan review tools', () => {
       publishPlan: async () => ({
         ok: true,
         tasks: [{ task: 1, issue: 41, url: 'https://example.test/issues/41', alreadyPublished: false }],
-        warnings: []
+        warnings: [],
+        withoutReviewRecord: []
       })
     })
     const r = await call(ops, 'plan_publish', { tranche: 'sample-plan', tasks: [1] })
@@ -412,9 +413,28 @@ describe('the plan review tools', () => {
     if (r.ok) {
       expect(r.result).toEqual({
         tasks: [{ task: 1, issue: 41, url: 'https://example.test/issues/41', alreadyPublished: false }],
-        warnings: []
+        warnings: [],
+        withoutReviewRecord: []
       })
     }
+  })
+
+  it('plan_publish succeeds for a task with no review record, and names it in a field of its own', async () => {
+    const differing = finding('plan-publish')
+    const ops = stubOps({
+      publishPlan: async () => ({
+        ok: true,
+        tasks: [{ task: 1, issue: 41, url: null, alreadyPublished: true }],
+        warnings: [differing],
+        withoutReviewRecord: [{ task: 1, issue: 41, finding: differing }]
+      })
+    })
+    const r = await call(ops, 'plan_publish', { tranche: 'sample-plan' })
+    const expected = { check: 'plan-publish', message: 'plan-publish message', recovery: 'plan-publish recovery' }
+    expect(r.ok && r.result).toMatchObject({
+      warnings: [expected],
+      withoutReviewRecord: [{ task: 1, issue: 41, ...expected }]
+    })
   })
 
   it('plan_publish refuses with the findings, and names the Issues written before a refusal', async () => {

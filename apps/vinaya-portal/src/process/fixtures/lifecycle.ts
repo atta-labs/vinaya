@@ -1,25 +1,8 @@
 /**
- * Complex work's two ends, as data: the product Projects it starts from and what
- * the Log teaches once it is done. The diagram's Self-improvement cards
- * (`StatRow`, `ProposalList`) and the life-cycle animation's last altitudes
- * render these same values, so the two can never disagree.
+ * Complex work's last end, as data: what the Log teaches once it is done. The diagram's Self-improvement cards
+ * (`diagram/mocks.tsx`), the menu's previews and the milestone report (`FeatureSections.tsx`) render these same
+ * values, so they can never disagree.
  */
-
-/** The products the deploy touches: fixed parts of the system, each with its mark. */
-export type Product = 'phone' | 'monitor' | 'cloud' | 'server' | 'database' | 'dashboard'
-
-/**
- * The Projects product defined in the tracker for the one target, before Vinaya:
- * features to deliver, each touching one or more products (their marks).
- */
-export const checkoutProjects: { name: string; products: Product[] }[] = [
-  { name: 'Never charge twice', products: ['cloud', 'server'] },
-  { name: 'Ledger and receipts', products: ['database', 'server'] },
-  { name: 'Fraud checks at the edge', products: ['cloud'] },
-  { name: 'One-tap pay on mobile', products: ['phone', 'server'] },
-  { name: 'Checkout on desktop', products: ['monitor', 'server'] },
-  { name: 'Refunds in the admin', products: ['dashboard', 'database'] }
-]
 
 /** A share of a figure drawn as a bar under it, in percent of the bar, in a theme colour. */
 export type StatPart = { share: number; tone: 'foreground' | 'destructive' | 'warning' }

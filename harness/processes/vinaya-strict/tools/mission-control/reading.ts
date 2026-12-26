@@ -23,6 +23,7 @@ import {
   CHANGE_LEAVES_AFTER_MS,
   committedTerminalEnd,
   FEED_CAP,
+  GITHUB_LIMIT_PAUSE_CAUSE,
   type FeedLine,
   type FindingCounts,
   PERSON_NEEDED_PAUSE_CODES,
@@ -44,6 +45,34 @@ import {
 } from './picture'
 
 type Fields = Record<string, unknown>
+
+/** The story's own words for a pause with that cause, from the Log's narration. */
+const GITHUB_LIMIT_LINE = narrateRecord({
+  kind: 'event',
+  name: E.pauseStarted,
+  startTime: null,
+  time: '0',
+  attributes: { [A.pauseCause]: GITHUB_LIMIT_PAUSE_CAUSE }
+})?.text
+
+/** The story's words for the stop a decided pause records just before itself. */
+const PERSON_STOP_LINE = narrateRecord({
+  kind: 'event',
+  name: E.stopRuleMet,
+  startTime: null,
+  time: '0',
+  attributes: { [A.rule]: 'person_stop' }
+})?.text
+
+/**
+ * The story with this record's line added. A pause for a GitHub limit takes out the stop for a person recorded just
+ * before it, because the run goes on by itself.
+ */
+function storyWith(feed: readonly FeedLine[], entry: FeedLine, narratable: NarratableRecord): FeedLine[] {
+  const limit = narratable.name === E.pauseStarted && narratable.attributes[A.pauseCause] === GITHUB_LIMIT_PAUSE_CAUSE
+  const kept = limit && feed.at(-1)?.text === PERSON_STOP_LINE ? feed.slice(0, -1) : feed
+  return [...kept, entry].slice(-FEED_CAP)
+}
 
 const PRINCIPAL = 'the Principal'
 const LOOP = 'the loop'
@@ -75,6 +104,17 @@ function fieldsOf(value: unknown): Fields | null {
 
 type Standing = Pick<TaskPicture, 'state' | 'amber' | 'reason' | 'decision'>
 
+/** Who a pause waits on: a recorded cause the loop waits out comes before the reason code. */
+function pauseWaitsOn(code: string | null, reason: string | null, cause?: string): 'person' | 'loop' | null {
+  if (cause === GITHUB_LIMIT_PAUSE_CAUSE) return reasonWaitsOn(code, reason, cause)
+  return code !== null && PERSON_NEEDED_PAUSE_CODES.includes(code) ? 'person' : reasonWaitsOn(code, reason)
+}
+
+/** A record's pause cause when it is the known one the reading acts on; any other value is left out. */
+function knownCause(value: unknown): typeof GITHUB_LIMIT_PAUSE_CAUSE | undefined {
+  return value === GITHUB_LIMIT_PAUSE_CAUSE ? value : undefined
+}
+
 /** The one state a task is in at `now`, from its signals and its last sign. `now` `null` (no tick yet) reads as no silence at all. */
 export function standingOf(task: TaskPicture, now: number | null): Standing {
   const { pause, handoff, stop, endedReady, exit, change } = task.signals
@@ -82,10 +122,7 @@ export function standingOf(task: TaskPicture, now: number | null): Standing {
   if (change) return { state: change.state, amber: false, reason: null, decision: null }
   if (handoff) return { state: 'needs_you', amber: false, reason: reasonSentence(handoff.class), decision: null }
   if (pause) {
-    const waitsOn =
-      pause.code !== null && PERSON_NEEDED_PAUSE_CODES.includes(pause.code)
-        ? 'person'
-        : reasonWaitsOn(pause.code, pause.reason)
+    const waitsOn = pauseWaitsOn(pause.code, pause.reason, pause.cause)
     const recorded = pause.code ?? pause.reason
     if (waitsOn === 'person') {
       return { state: 'needs_you', amber: false, reason: reasonSentence(recorded), decision: null }
@@ -196,8 +233,12 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
       return standing.reason !== null && Object.values(REASON_SENTENCES).includes(standing.reason)
         ? `${capital(standing.reason)}.`
         : `Stopped: ${standing.reason ?? standing.decision}.`
-    case 'running':
-      return standing.amber ? 'No sign of life for five minutes or more.' : (latest ?? 'Running.')
+    case 'running': {
+      if (standing.amber) return 'No sign of life for five minutes or more.'
+      // The round's end can be recorded after the pause, so a run waiting out a GitHub limit keeps the pause's line.
+      const waiting = task.signals.pause?.cause === GITHUB_LIMIT_PAUSE_CAUSE
+      return (waiting ? GITHUB_LIMIT_LINE : latest) ?? 'Running.'
+    }
     case 'needs_you':
       return latest ?? 'Waiting for a person.'
     case 'stopped_itself':
@@ -543,11 +584,18 @@ export function tick(
     }
     tasks.push(next)
   }
+  // A held end-only task leaves an hour after its end record too, keeping its loops like any task that left.
+  let loops = picture.loops
+  let endOnly: Picture['endOnly']
+  for (const [key, held] of Object.entries(picture.endOnly ?? {})) {
+    if (hasLeft(held, now)) loops = withLoops(loops, held.loopIds, held.task)
+    else endOnly = { ...endOnly, [key]: held }
+  }
   // A task that left keeps its loops, so a later record of the same run is known as the run of a task that left and is
   // not read into a fresh task (`reduceRecord`). The runs of tasks that left are kept up to a fixed count, the oldest
   // dropped first, so a server that runs for months holds a bounded map.
   return {
-    picture: { ...picture, now, tasks: ordered(tasks), loops: boundedLoops(picture.loops, tasks) },
+    picture: withEndOnly({ ...picture, now, tasks: ordered(tasks), loops: boundedLoops(loops, tasks) }, endOnly),
     changed: changed.sort((a, b) => a - b),
     removed: removed.sort((a, b) => a - b)
   }
@@ -912,8 +960,11 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     // Only a reason the narration's table or the loop's own person-needed codes know is kept; free text is not.
     const recorded = text(a[A.pauseWhy])
     const why = recorded !== null && knownCode(recorded) !== null ? recorded : 'paused'
+    const cause = knownCause(a[A.pauseCause])
     if (!late) {
-      signals.pause = { code: why, reason: why }
+      signals.pause = { code: why, reason: why, ...(cause === undefined ? {} : { cause }) }
+      // A decided pause records a stop for a person just before it, and the run goes on by itself.
+      if (cause === GITHUB_LIMIT_PAUSE_CAUSE && signals.stop?.condition === 'principal_stop') signals.stop = null
       markEnd()
     }
   } else if (isSpanOf(record, S.pause)) {
@@ -942,6 +993,15 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     signals.exit = { reason, lastDecision: safeWord(a[A.errorType]) ?? reason }
     if (reason === 'finished') signals.endedReady = true
     markEnd()
+  } else if (isSpanOf(record, S.run) && isVibeRecord(record)) {
+    // A vibe task is reviewed by separate review runs, none of which writes a round: the newest review's end replaces
+    // what an earlier review's end set, and an end delivered behind a newer end of the task changes nothing.
+    const outcome = a[A.runOutcome]
+    if (!late && (outcome === 'ready' || outcome === 'stopped')) {
+      signals.endedReady = outcome === 'ready'
+      signals.stop = outcome === 'stopped' ? { condition: 'stopped' } : null
+      markEnd()
+    }
   } else if (isSpanOf(record, S.run)) {
     if (a[A.runOutcome] === 'ready') {
       signals.endedReady = true
@@ -1057,7 +1117,12 @@ export function permittedNarratable(record: OtelRecord): NarratableRecord | null
       // A reason the narration's table does not know is not shown: the pause is told bare.
       const why = text(a[A.pauseWhy])
       const known = why !== null && (reasonWaitsOn(why) !== null || PERSON_NEEDED_PAUSE_CODES.includes(why))
-      return keep({ ...roundAttributes, ...(known ? { [A.pauseWhy]: why } : {}) })
+      const cause = knownCause(a[A.pauseCause])
+      return keep({
+        ...roundAttributes,
+        ...(known ? { [A.pauseWhy]: why } : {}),
+        ...(cause === undefined ? {} : { [A.pauseCause]: cause })
+      })
     }
     case E.stopRuleMet:
       return keep(
@@ -1099,7 +1164,7 @@ function personNeededByRecord(record: OtelRecord, narratable: NarratableRecord):
   if (isSpanOf(record, S.round)) return a[A.roundOutcome] === 'escalated'
   if (record.name === E.pauseStarted) {
     const why = text(a[A.pauseWhy])
-    return why !== null && (PERSON_NEEDED_PAUSE_CODES.includes(why) || reasonWaitsOn(why, why) === 'person')
+    return pauseWaitsOn(why, why, knownCause(a[A.pauseCause])) === 'person'
   }
   if (record.name === E.stopRuleMet) {
     const rule = text(a[A.rule])
@@ -1164,7 +1229,7 @@ function addStory(task: TaskPicture, record: OtelRecord, event: RecordEvent): Ta
     // The command as the task stood when this record was read: kept with the entry, never refreshed from a later one.
     command: whoAndCommand(task, standingOf(task, null).state).command
   }
-  return { ...task, feed: [...task.feed, entry].slice(-FEED_CAP) }
+  return { ...task, feed: storyWith(task.feed, entry, narratable) }
 }
 
 /**
@@ -1227,7 +1292,12 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   if (known === undefined && record.traceId !== '' && read.loops[record.traceId] === id) {
     return read
   }
-  let task = known ?? newTask(id, event.receivedAt)
+  // A merged or closed record alone adds no row: a task the picture holds no other record of would have no title, no
+  // rounds and no pull request. It is held off the board, its end read, until another record of the task arrives.
+  const held = known === undefined ? read.endOnly?.[String(id)] : undefined
+  const endRecord = record.name === E.changeMerged || record.name === E.changeClosed
+  const holdsEndOnly = known === undefined && endRecord
+  let task = known ?? held ?? newTask(id, event.receivedAt)
   // A run started on another trace begins the task over. A vibe task's review and session runs are traces of one task,
   // so a start of either joins what the other recorded (its pull request, its merge) and never begins it over.
   if (
@@ -1249,12 +1319,37 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   task = addStory(task, record, event)
   task = addTerminal(task, event)
 
-  const loops =
-    record.traceId !== '' && read.loops[record.traceId] !== id ? { ...read.loops, [record.traceId]: id } : read.loops
-  const others = read.tasks.filter((t) => t.task !== id)
   const settled = settle(task, read.now)
-  const kept = hasLeft(settled, read.now) ? others : [...others, settled]
-  return { ...read, loops, tasks: ordered(kept) }
+  const left = hasLeft(settled, read.now)
+  const endOnly = withoutHeld(read.endOnly, id)
+  if (holdsEndOnly && !left) return { ...read, endOnly: { ...endOnly, [String(id)]: settled } }
+  // The record's run belongs to the task; a task that was held also keeps the runs its held end was read on.
+  const loops = withLoops(read.loops, held === undefined ? [record.traceId] : task.loopIds, id)
+  const others = read.tasks.filter((t) => t.task !== id)
+  const kept = left ? others : [...others, settled]
+  return withEndOnly({ ...read, loops, tasks: ordered(kept) }, endOnly)
+}
+
+/** The picture holding the end-only tasks given; with no `endOnly` key at all when there are none. */
+function withEndOnly(picture: Picture, endOnly: Picture['endOnly']): Picture {
+  const { endOnly: _previous, ...rest } = picture
+  return endOnly === undefined ? rest : { ...rest, endOnly }
+}
+
+/** The held end-only tasks without one task; absent when none is left. */
+function withoutHeld(endOnly: Picture['endOnly'], id: number): Picture['endOnly'] {
+  if (endOnly === undefined || !(String(id) in endOnly)) return endOnly
+  const { [String(id)]: _gone, ...rest } = endOnly
+  return Object.keys(rest).length > 0 ? rest : undefined
+}
+
+/** The loops map with each of the runs given belonging to the task; the same map when it already says so. */
+function withLoops(loops: Picture['loops'], traces: readonly string[], id: number): Picture['loops'] {
+  const missing = traces.filter((trace) => trace !== '' && loops[trace] !== id)
+  if (missing.length === 0) return loops
+  const next = { ...loops }
+  for (const trace of missing) next[trace] = id
+  return next
 }
 
 /** Reads records in the order given; the same records in the same order always give the same picture. */

@@ -46,7 +46,7 @@ import {
   requiredSourcePieces,
   type ReviewerPromptFacts,
   reviewerSourceFacts
-} from '../../loops/dev-review/standalone/dev-review-loop/reviewer-dispatch.js'
+} from '../../loops/dev-review/driver/reviewer-dispatch.js'
 import { vinayaToolGrantPolicy } from '../policies/vinaya-policies.js'
 
 const tempDirs: string[] = []

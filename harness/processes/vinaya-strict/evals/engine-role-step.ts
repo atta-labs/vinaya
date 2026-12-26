@@ -38,7 +38,7 @@ import {
 import { SqliteCheckpointer } from '@harness/kernel/loops/runtimes/engine/sqlite-checkpointer'
 import type { LoadedProcess } from '@harness/kernel/dev-process-socket/loader/load-process'
 import type { DispatchHandle } from '../loops/dev-review/dispatch/dispatch'
-import { readClaudeTurnOutput, readCodexTurnOutput } from '../loops/dev-review/standalone/dev-review-loop/turn-result'
+import { readClaudeTurnOutput, readCodexTurnOutput } from '../loops/dev-review/driver/turn-result'
 import { DEV_TOOLS_MCP_SERVER_NAME } from '@harness/kernel/tools/dev-tools-names'
 import type { BridgeInvocation } from '@harness/kernel/tools/dev-tools-registration'
 import { containerClaudeLogin } from '@harness/kernel/adapters/agents/claude-code/auth.js'

@@ -5,7 +5,7 @@
  * take an explicit `root`, so these run in-process against a plain temp
  * directory rather than a subprocess with a faked `$HOME` (unlike
  * `dev-review-loop.test.ts`'s own driver-lock tests, which must use a
- * subprocess because `dev-review-loop.ts` reads `outboxRoot()` — a module-
+ * subprocess because the driver reads `outboxRoot()` — a module-
  * level constant frozen at first import — internally).
  *
  * The forge-reading half (`listOpenTaskIssues`, `hasFrozenBrief`,
@@ -845,7 +845,7 @@ describe('deriveLoopState', () => {
   })
 
   // `#548` v3, O2: a dead lock with no decided pause/publish is what an
-  // uncaught error mid-loop leaves behind — `dev-review-loop.ts`'s own
+  // uncaught error mid-loop leaves behind — the driver's own
   // `recordDriverExited` appends exactly this line shape to the role log.
   it('reports exited, naming the reason and last decision, when the lock is dead and the role log carries a driver_exited trace', () => {
     const root = tempDir()

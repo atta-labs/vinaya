@@ -96,12 +96,6 @@ export const PROGRAMS: ReadonlyMap<string, Program> = new Map([
   program('dispatch', `${P}/loops/dev-review/dispatch/bin/dispatch.ts`, 'dist/programs/dispatch.js', [
     words('dispatch')
   ]),
-  program(
-    'dev-review-loop',
-    `${P}/loops/dev-review/standalone/bin/dev-review-loop.ts`,
-    'dist/programs/dev-review-loop.js',
-    [words('dev-review-loop')]
-  ),
   program('task-brief', `${P}/tools/task-contract/bin/task-brief.ts`, 'dist/programs/task-brief.js', [
     words('task', 'brief')
   ]),

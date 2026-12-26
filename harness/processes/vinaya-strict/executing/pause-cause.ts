@@ -1,11 +1,11 @@
 import type { PauseCause } from '@attalabs/vinaya-log-sdk/contract'
-import { LaunchContinuityLost } from '../loops/dev-review/standalone/dev-review-loop/developer-dispatch'
+import { LaunchContinuityLost } from '../loops/dev-review/driver/developer-dispatch'
 import {
   DispatchSignInRefused,
   DispatchUsageLimit,
   isGitHubConnectionFailure,
   isGitHubRateLimitError
-} from '../loops/dev-review/standalone/dev-review-loop/round-assess'
+} from '../loops/dev-review/driver/round-assess'
 
 /** The typed facts an infrastructure pause site holds; each one is a value the Engine already decided, never text. */
 export interface PauseCauseFacts {

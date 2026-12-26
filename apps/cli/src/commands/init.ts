@@ -234,6 +234,12 @@ export async function runInit(args: string[], deps: InitDeps): Promise<number> {
   }
 
   process.stdout.write('\nVinaya installed.\n')
+  process.stdout.write(
+    'Commit the install on a branch of its own: once the remote has a default branch, the installed hook refuses a commit on it.\n' +
+      'Make the branch with:\n' +
+      '  git switch -c chore/install-vinaya\n' +
+      'Merge that branch before you turn branch protection on.\n'
+  )
   return 0
 }
 

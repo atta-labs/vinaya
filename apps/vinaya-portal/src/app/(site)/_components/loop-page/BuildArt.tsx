@@ -90,7 +90,7 @@ export function BuildArt() {
         {/* the code, typed one line at a time, with the cursor on the line being written */}
         {CODE.map(([indent, tokens], i) => (
           <span key={TOPS[i]} className={cn('absolute inset-x-4 flex h-4 items-center gap-4', TOPS[i])}>
-            <Meta className='w-4 text-right text-muted-foreground/70'>{i + 1}</Meta>
+            <Meta className='w-4 text-right text-muted-foreground'>{i + 1}</Meta>
             <span className={cn('flex items-center gap-2', indent)}>
               {tokens.map(([w, c], k) => (
                 <motion.span

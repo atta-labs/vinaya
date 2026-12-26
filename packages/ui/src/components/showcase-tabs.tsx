@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { useState } from 'react'
 import { cn } from '../lib/utils'
 import { Frame } from './frame'
-import { type ShowcaseColor, ShowcasePanel } from './showcase'
+import { SHOWCASE_FOOT, ShowcasePanel } from './showcase'
 import { Heading } from './typography/heading'
 import { Text } from './typography/text'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './tabs'
@@ -31,14 +31,15 @@ export type ShowcaseTabsLayout = 'words-left' | 'words-right'
  * or the right, so the sections of a page differ. One picture shows at a time, the first to begin with.
  */
 export function ShowcaseTabs({
-  colors,
   tabs,
   footer,
   layout = 'words-right',
+  label = tabs.map((tab) => tab.label).join(', '),
   className
 }: {
-  colors: [ShowcaseColor, ...ShowcaseColor[]]
   tabs: readonly ShowcaseTab[]
+  /** What the row of tabs is, for assistive technology; the section's own title says it best. Their labels when absent. */
+  label?: string
   footer?: ReactNode
   layout?: ShowcaseTabsLayout
   className?: string
@@ -48,17 +49,20 @@ export function ShowcaseTabs({
   const count = (at: number) => `${String(at + 1).padStart(2, '0')} / ${String(tabs.length).padStart(2, '0')}`
   return (
     <Tabs value={String(picked)} onValueChange={(value) => setPicked(Number(value))} className={className}>
-      <ShowcasePanel colors={colors} height='h-auto' floor light={right ? 'right' : 'left'}>
-        {/* On a wide screen the tabs and the picture's window are tiles on the panel's band: the panel's own frame is
-            the band round the edge, and this one fills the gaps between them, as thick. */}
+      <ShowcasePanel height='h-auto' floor light={right ? 'right' : 'left'}>
+        {/* the gaps show the panel's own surface; the tabs and the picture's window stand on it as cards */}
         <Frame
           className={cn(
-            'grid max-lg:gap-5 max-lg:rounded-none max-lg:bg-transparent max-lg:p-0 lg:items-end lg:gap-4 lg:rounded-none lg:p-0',
+            'grid gap-5 rounded-none bg-transparent p-0 lg:items-end lg:gap-6 lg:px-6 lg:pt-6',
+            'lg:[&_[data-slot=chrome-frame]]:shadow-lg lg:[&_[role=tab]]:border lg:[&_[role=tab]]:border-border lg:[&_[role=tab]]:shadow-md',
             right ? 'lg:grid-cols-[minmax(0,1fr)_--spacing(75)]' : 'lg:grid-cols-[--spacing(75)_minmax(0,1fr)]'
           )}
         >
           <div className={cn('flex min-w-0 flex-col gap-5 lg:gap-3 lg:self-stretch', right && 'lg:order-2')}>
-            <TabsList className='justify-center-safe overflow-x-auto px-3 pt-4 [scrollbar-width:none] lg:flex-col lg:items-stretch lg:gap-3 lg:overflow-visible lg:border-b-0 lg:p-0'>
+            <TabsList
+              aria-label={label}
+              className='justify-center-safe overflow-x-auto px-3 pt-4 [scrollbar-width:none] lg:flex-col lg:items-stretch lg:gap-3 lg:overflow-visible lg:border-b-0 lg:p-0'
+            >
               {tabs.map((item, at) => (
                 <TabsTrigger
                   key={item.label}
@@ -87,7 +91,8 @@ export function ShowcaseTabs({
           </div>
           <div className='grid min-w-0 overflow-x-clip px-3 lg:px-0'>
             {tabs.map((item, at) => (
-              <TabsContent key={item.label} value={String(at)} className='mt-0'>
+              // below a wide screen the picked tab's words follow the picture, so it stands on no edge there
+              <TabsContent key={item.label} value={String(at)} className={cn('mt-0', SHOWCASE_FOOT.lg)}>
                 {item.picture}
               </TabsContent>
             ))}

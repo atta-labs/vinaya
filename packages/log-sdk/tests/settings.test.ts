@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,6 +35,32 @@ test('reads the optional OTLP address independently of the live destination', ()
   }
   const invalid = root({ 'log.config.json': { logs: { otlp: { headers: otlp.headers } } } })
   expect(resolveSettings({ repoRoot: invalid })).toMatchObject({ ok: false })
+})
+
+describe('logs.readHeaders requires an address to read from', () => {
+  const otlp = { url: 'https://collector.example' }
+  const readHeaders = { authorization: 'Bearer ${READ_TOKEN}' }
+  const cases: [string, Record<string, unknown>, boolean][] = [
+    ['otlp and readHeaders are accepted', { otlp, readHeaders }, true],
+    ['url and readHeaders are accepted', { url: 'https://legacy.example', readHeaders }, true],
+    ['folder, otlp and readHeaders are accepted', { folder: '/logs', otlp, readHeaders }, true],
+    ['readHeaders alone is refused', { readHeaders }, false],
+    ['folder and readHeaders are refused', { folder: '/logs', readHeaders }, false]
+  ]
+  for (const [name, logs, accepted] of cases) {
+    test(name, () => {
+      for (const filename of ['log.config.json', 'vinaya.config.json']) {
+        const repoRoot = root({ [filename]: { logs } })
+        if (accepted) {
+          expect(settingsOf(repoRoot).logs).toEqual(logs)
+          continue
+        }
+        const r = resolveSettings({ repoRoot })
+        expect(r.ok).toBe(false)
+        if (!r.ok) expect(r.error.message).toEndWith('logs: readHeaders requires otlp or url')
+      }
+    })
+  }
 })
 
 test('passed values win, then log.config.json, then vinaya.config.json', () => {

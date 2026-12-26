@@ -30,9 +30,9 @@ describe('ChromeFrame', () => {
     expect(classes).not.toContain('block')
   })
 
-  test('the panel variant keeps its own frame, with no border or radius', () => {
-    const classes = classesOf(renderToStaticMarkup(<ChromeFrame variant='panel' />))
-    expect(classes).toEqual(expect.arrayContaining(['flex', 'h-full', 'bg-card']))
+  test('the bar variant runs edge to edge, with one line under it and no radius', () => {
+    const classes = classesOf(renderToStaticMarkup(<ChromeFrame variant='bar' />))
+    expect(classes).toEqual(expect.arrayContaining(['flex', 'w-full', 'bg-card', 'border-b']))
     expect(classes).not.toContain('rounded-lg')
     expect(classes).not.toContain('border')
   })

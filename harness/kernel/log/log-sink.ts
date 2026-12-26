@@ -1003,7 +1003,7 @@ export function drainLogSpool(
  * destination) the local retry queue it appends to before every drain.
  * Mirrors `log()`'s own destination resolution exactly, so a caller that
  * needs to poll for its own line landing (`dispatch.ts`'s `dispatchRole`,
- * `dev-review-loop.ts`'s `logEvents`) watches the SAME file `log()` actually
+ * the driver's `logEvents`) watches the SAME file `log()` actually
  * writes to, whichever destination is configured. Not memoized — callers
  * that need this call it once per process, not once per event. Takes the
  * same required branch-to-Issue reader a sink does, and is refused without
@@ -1688,7 +1688,7 @@ export function createLogSink(overrides: LogSinkOverrides): LogSink {
   // inside `log()`'s `.then()`. The real `deps.env()` IS `process.env` itself
   // (one shared, mutable object across the whole process), and this module's
   // own callers set VINAYA_TASK/VINAYA_RUN for the duration of a single
-  // `log()` call, then restore them (`dev-review-loop.ts`'s
+  // `log()` call, then restore them (the driver's
   // `cancelDevReviewLoop`) — safe in a one-task-
   // per-process CLI, but the multi-tenant `vinaya task-tools serve` MCP
   // server (`task-tools/server.ts`) dispatches calls for DIFFERENT tasks
@@ -2092,7 +2092,7 @@ export function resetDefaultLogSinkContext(): void {
  * The current process's own `run_id` — fixed once, for the process lifetime,
  * when this module loads (`VINAYA_RUN_ID` or a fresh `randomUUID()`), and
  * the `run_id` the default sink is built with.
- * `dev-review-loop.ts`'s `cancelDevReviewLoop` reads this to tell its OWN
+ * the driver's `cancelDevReviewLoop` reads this to tell its OWN
  * fire-and-forget `log()` call apart from a concurrent, unrelated process
  * appending to the same outbox file at the same moment (a code-review
  * finding) — a bare "did the file grow" signal cannot make that distinction

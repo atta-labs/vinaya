@@ -2,36 +2,26 @@
 
 import { createContext, type ReactNode, use, useEffect, useMemo, useState } from 'react'
 import { ArcherContainer, ArcherElement } from 'react-archer'
-import { cn } from '@vinaya/ui'
-import type { Tone } from '../types'
-import { edgeVisible, type Moment, type NodeState, nodeState, stageState } from './moment'
-import { bandById, type DiagramEdge, type DiagramTone, edges, nodes, stageAt } from './nodes'
+import { bandById, type DiagramTone, type Drawn, edges, nodes, shows } from './nodes'
 
 /**
- * Arrows on react-archer. The diagram provides the moment through context;
+ * Arrows on react-archer. The diagram provides what it draws through context;
  * every card and stage frame wraps itself in `Linked`, which derives its
  * outgoing relations from the edge list: anchors from the edge's sides, line
- * style from its shape, tone and state as classes, arrowhead colour from the
- * theme token resolved at mount.
+ * style from its shape, arrowhead colour from the theme token resolved at mount.
  */
 type RelationType = NonNullable<React.ComponentProps<typeof ArcherElement>['relations']>[number]
 
-const MomentContext = createContext<Moment | null>(null)
+/** What the diagram draws, for the arrows and for the cards that show a flow's own run. */
+export const DrawnContext = createContext<Drawn>('all')
 /** True inside a `DiagramFrame`: only there can an element carry arrows. */
 const FrameContext = createContext(false)
 
-/** The moment alone, for parts of a diagram that sit outside its arrow frame (the observability column). */
-export function MomentProvider({ moment, children }: { moment: Moment; children: ReactNode }) {
-  return <MomentContext value={moment}>{children}</MomentContext>
-}
-
 export function DiagramFrame({
-  moment,
   className,
   children,
   zoom = 1
 }: {
-  moment: Moment
   className?: string
   children: ReactNode
   /** The CSS zoom the frame is drawn at: react-archer measures in screen pixels, so its arrow layer takes the inverse. */
@@ -54,44 +44,20 @@ export function DiagramFrame({
     }
   }, [])
   return (
-    <MomentContext value={moment}>
-      <FrameContext value={true}>
-        <ArcherContainer
-          className='relative'
-          strokeColor='currentColor'
-          strokeWidth={1.4}
-          offset={2}
-          endShape={{ arrow: { arrowLength: 5, arrowThickness: 5 } }}
-          svgContainerStyle={zoom === 1 ? { zIndex: 1 } : { zIndex: 1, zoom: 1 / zoom }}
-        >
-          {/* react-archer renders its own inner wrapper; the layout lives on this element, not on the container */}
-          <div className={className}>{children}</div>
-        </ArcherContainer>
-      </FrameContext>
-    </MomentContext>
+    <FrameContext value={true}>
+      <ArcherContainer
+        className='relative'
+        strokeColor='currentColor'
+        strokeWidth={1.4}
+        offset={2}
+        endShape={{ arrow: { arrowLength: 5, arrowThickness: 5 } }}
+        svgContainerStyle={zoom === 1 ? { zIndex: 1 } : { zIndex: 1, zoom: 1 / zoom }}
+      >
+        {/* react-archer renders its own inner wrapper; the layout lives on this element, not on the container */}
+        <div className={className}>{children}</div>
+      </ArcherContainer>
+    </FrameContext>
   )
-}
-
-export function useMoment(): Moment | null {
-  return use(MomentContext)
-}
-
-/** State of any endpoint: a card by its node, a stage frame by the stage it is current at. */
-function endpointState(id: string, m: Moment): NodeState {
-  const node = nodes[id]
-  if (node) return nodeState(node, m)
-  const at = stageAt[id]
-  if (!at || at === 'always') return 'always'
-  return stageState(at, m)
-}
-
-function edgeState(e: DiagramEdge, m: Moment): NodeState {
-  const a = endpointState(e.from, m)
-  const b = endpointState(e.to, m)
-  if (a === 'impossible' || b === 'impossible') return 'impossible'
-  if (a === 'future' || b === 'future') return 'future'
-  if (a === 'now' || b === 'now') return 'now'
-  return 'done'
 }
 
 /** An arrow's colour, the same as the frames it joins: the ring at 70% for every stage arrow (no stage hue), muted for
@@ -116,33 +82,30 @@ function useResolvedTones(): Record<string, string> {
   return map
 }
 
-/** Relations leaving `id` at the moment, ready for `ArcherElement`. */
+/** Relations leaving `id` in what is drawn, ready for `ArcherElement`. */
 function useRelations(id: string): RelationType[] {
-  const moment = useMoment()
+  const drawn = use(DrawnContext)
   const tones = useResolvedTones()
   return useMemo(() => {
-    if (!moment) return []
     const out: RelationType[] = []
     for (const e of edges) {
-      if (e.from !== id || !edgeVisible(e, moment)) continue
-      const state = edgeState(e, moment)
-      if (state === 'impossible') continue
+      if (e.from !== id || !shows(e, drawn)) continue
       const tone: DiagramTone = e.tone ?? nodes[e.to]?.tone ?? bandById[e.to]?.tone ?? 'neutral'
       out.push({
         targetId: e.to,
         sourceAnchor: e.fromSide ?? 'bottom',
         targetAnchor: e.toSide ?? 'top',
-        className: cn('diagram-edge', `edge-${state}`, e.dashed && 'edge-dashed'),
+        className: 'diagram-edge',
         style: {
           strokeColor: tones[tone],
-          strokeWidth: state === 'now' ? 2 : 1.4,
+          strokeWidth: 1.4,
           strokeDasharray: e.dashed ? '4 4' : undefined,
           lineStyle: e.shape === 'straight' ? 'straight' : e.dashed ? 'angle' : 'curve'
         }
       })
     }
     return out
-  }, [id, moment, tones])
+  }, [id, drawn, tones])
 }
 
 /** Wraps one element that arrows can leave from or land on. Outside a `DiagramFrame` it is transparent. */
@@ -156,5 +119,3 @@ export function Linked({ id, children }: { id: string; children: React.ReactElem
     </ArcherElement>
   )
 }
-
-export type { Tone }

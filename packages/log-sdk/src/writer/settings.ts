@@ -47,7 +47,9 @@ const logsObject = z
     message: 'logs: set at most one of folder/url'
   })
   .refine((v) => v.headers === undefined || v.url !== undefined, { message: 'logs: headers requires url' })
-  .refine((v) => v.readHeaders === undefined || v.url !== undefined, { message: 'logs: readHeaders requires url' })
+  .refine((v) => v.readHeaders === undefined || v.url !== undefined || v.otlp !== undefined, {
+    message: 'logs: readHeaders requires otlp or url'
+  })
 
 const logsSchema = logsObject.or(z.literal(false))
 const runtimeDirSchema = absolutePath('runtimeDir')
