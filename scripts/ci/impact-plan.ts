@@ -15,7 +15,7 @@
  *   on every default-branch push), which decides each test it holds a valid
  *   record for; the plan names every test left to static selection and why;
  * - the mandatory duties of `governance-obligations.ts`;
- * - the task prerequisites of the build job's own steps: which packages to
+ * - the task prerequisites of the workflow's own steps: which packages to
  *   typecheck, from the manifests' workspace dependencies and every relative
  *   import that crosses a package's folder, and which files to lint;
  * - which conditional jobs run: the root-configuration probe when the root
@@ -508,7 +508,12 @@ export function planJobs(input: {
   return {
     build: {
       required: true,
-      reason: 'every run: the plan, lint, typecheck, the CLI doctor runs, doctor, the ratchet and the inventory gate'
+      reason: 'every run: the plan, lint, the command-line build, doctor and the ratchet'
+    },
+    'test-repository': { required: true, reason: `every run: the inventory gate; ${each}` },
+    'test-types-packages': {
+      required: true,
+      reason: 'every run: the planned packages typecheck, and every published package is checked for compatibility'
     },
     'test-cli': { required: true, reason: each },
     'test-shared-packages': { required: true, reason: each },
@@ -775,6 +780,7 @@ export function githubOutputs(plan: CiPlan): string {
     guard_verdict: plan.guard.verdict,
     lint_scope: plan.steps.lint.scope,
     typecheck_scope: plan.steps.typecheck.scope,
+    typecheck_packages: plan.steps.typecheck.items.join(' '),
     config_changed: String(plan.jobs['test-cli-config-anchor'].required),
     sandbox: String(plan.jobs['sandbox-conformance'].required),
     sandbox_reason: plan.jobs['sandbox-conformance'].reason,

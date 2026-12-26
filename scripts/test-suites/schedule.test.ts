@@ -113,8 +113,8 @@ describe('the full schedule of this repository', () => {
     const workflow = parse(readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
       jobs: Record<string, { steps: { name?: string; if?: string; run?: string }[] }>
     }
-    const listedBy = (name: string) => {
-      const step = workflow.jobs.build?.steps.find((s) => s.name === name)
+    const listedBy = (job: string, name: string) => {
+      const step = workflow.jobs[job]?.steps.find((s) => s.name === name)
       expect(step?.if).toBeUndefined()
       const listed = (step?.run ?? '')
         .split('\n')
@@ -125,8 +125,11 @@ describe('the full schedule of this repository', () => {
       expect(listed?.every((path) => path.startsWith('./'))).toBe(true)
       return (listed ?? []).map((path) => path.slice(2)).sort()
     }
-    const repository = listedBy('Check the test inventory and run the repository suite')
-    const compatibility = listedBy('Check every published package against its compatibility snapshot')
+    const repository = listedBy('test-repository', 'Check the test inventory and run the repository suite')
+    const compatibility = listedBy(
+      'test-types-packages',
+      'Check every published package against its compatibility snapshot'
+    )
     expect(repository).toEqual(ofKind('repository'))
     expect(compatibility).toEqual(ofKind('compatibility'))
     expect([...repository, ...compatibility].sort()).toEqual(build)
