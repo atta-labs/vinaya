@@ -60,6 +60,10 @@ import {
   type ForgePullRequest,
   loadSandboxCases,
   productionWholeLoopPorts,
+  readCheckout,
+  writeResultFile,
+  type CheckoutState,
+  type TrialEnding,
   runStartSteps,
   CLOSED_ROLES,
   SANDBOX_RUNTIME_PACKAGE,
@@ -93,6 +97,7 @@ import { fixtureDir } from '@harness/kernel/conformance/unit/test-temp-fixture'
 
 const SANDBOX = 'example-owner/whole-loop-sandbox'
 const LOGIN = 'trial-bot'
+const CHECKOUT_COMMIT = 'c'.repeat(40)
 /** A base commit's configuration: it names no Principal, and it sends the Log to a server. */
 const BASE_CONFIG =
   '{\n  "runner": "vinaya-engine",\n  "logs": {\n    "keepDays": 3,\n    "url": "https://log.example/events"\n  }\n}\n'
@@ -455,6 +460,7 @@ function harness(input: { shape?: RunShape; flow?: string; loadCases?: WholeLoop
     runStartSteps: async () => {
       throw new Error('a trial runs no start-only step')
     },
+    checkout: () => ({ commit: CHECKOUT_COMMIT, uncommitted: false }),
     workRoot: () => fixtureDir('whole-loop-trial'),
     now: () => Date.now(),
     sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
@@ -2730,5 +2736,275 @@ describe('the start-only mode proves the closing', () => {
       '-c',
       'true'
     ])
+  })
+})
+
+// ── What ran, what is left behind and how it ended ──────────────────────────
+
+const readResult = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+
+/** One graded trial over the fake forge, with what `arrange` changes. */
+async function gradedTrial(
+  arrange: (deps: WholeLoopPorts) => void = () => {},
+  overrides: Partial<WholeLoopOptions> = {},
+  shape: RunShape = 'passing'
+) {
+  const { deps } = harness({ shape })
+  arrange(deps)
+  const opts = options(overrides)
+  const outcome = await runWholeLoopTrial(opts, deps)
+  if (!outcome.ok) throw new Error(outcome.refusal.detail)
+  expect(readResult(opts.resultPath as string)).toEqual({ ...outcome.result })
+  return outcome.result
+}
+
+/** A checkout read that answers with each state in turn, then with the last. */
+function checkoutStates(...states: CheckoutState[]) {
+  return (deps: WholeLoopPorts) => {
+    let reads = 0
+    deps.checkout = () => states[Math.min(reads++, states.length - 1)] as CheckoutState
+  }
+}
+
+describe('a trial says what ran it', () => {
+  const clean = { commit: CHECKOUT_COMMIT, uncommitted: false }
+
+  it('names the model, the commit and the start time', async () => {
+    const at = Date.UTC(2026, 0, 2, 3, 4, 5)
+    const result = await gradedTrial(
+      (deps) => {
+        deps.now = () => at
+      },
+      { model: 'some-model-1' }
+    )
+    expect(result).toMatchObject({
+      schemaVersion: 2,
+      model: 'some-model-1',
+      checkout: { commit: CHECKOUT_COMMIT, changed: false },
+      startedAt: '2026-01-02T03:04:05.000Z'
+    })
+  })
+
+  it('names a checkout with uncommitted files, or whose commit moved, as changed', async () => {
+    const dirty = { ...clean, uncommitted: true }
+    const moved = { ...clean, commit: 'd'.repeat(40) }
+    for (const states of [[dirty], [clean, dirty], [clean, moved]]) {
+      const result = await gradedTrial(checkoutStates(...states))
+      expect(result.checkout).toEqual({ commit: CHECKOUT_COMMIT, changed: true })
+    }
+    const unread = await gradedTrial(checkoutStates({ commit: null, uncommitted: null }))
+    expect(unread.checkout).toEqual({ commit: null, changed: null })
+  })
+
+  it('names no model when none was given', async () => {
+    expect((await gradedTrial()).model).toBeNull()
+  })
+
+  it('does not count its own result file inside the checkout as a change', async () => {
+    const root = fixtureDir('whole-loop-checkout')
+    sh(root, ['init', '-q', '-b', 'main'])
+    sh(root, ['commit', '-q', '--allow-empty', '-m', 'one'])
+    const resultPath = join(root, 'results', 'result.json')
+    const read = (deps: WholeLoopPorts) => {
+      deps.checkout = (path) => readCheckout(root, path)
+    }
+    // The second trial starts with the first one's result file in place.
+    for (const attempt of [1, 2]) {
+      const result = await gradedTrial(read, { resultPath, attempt })
+      expect(result.checkout.changed).toBe(false)
+    }
+    writeFileSync(`${resultPath}.123.tmp`, '{}\n')
+    expect(readCheckout(root, resultPath).uncommitted).toBe(false)
+    writeFileSync(join(root, 'results', 'other.json'), '{}\n')
+    expect(readCheckout(root, resultPath).uncommitted).toBe(true)
+  })
+
+  it('reads a real checkout: clean, changed, and no commit where there is none', () => {
+    const root = fixtureDir('whole-loop-checkout')
+    const resultPath = join(fixtureDir('whole-loop-result'), 'result.json')
+    sh(root, ['init', '-q', '-b', 'main'])
+    expect(readCheckout(root, resultPath).commit).toBeNull()
+    writeFileSync(join(root, 'file.txt'), 'one\n')
+    sh(root, ['add', '-A'])
+    sh(root, ['commit', '-q', '-m', 'one'])
+    const commit = sh(root, ['rev-parse', 'HEAD'])
+    expect(readCheckout(root, resultPath)).toEqual({ commit, uncommitted: false })
+    writeFileSync(join(root, 'new.txt'), 'new\n')
+    expect(readCheckout(root, resultPath)).toEqual({ commit, uncommitted: true })
+    expect(readCheckout(join(root, 'absent'), resultPath)).toEqual({ commit: null, uncommitted: null })
+  })
+})
+
+describe('a trial always leaves a result', () => {
+  function expectUnfinished(path: string) {
+    const result = readResult(path)
+    expect(result).toMatchObject({ schemaVersion: 2, ending: 'unfinished', caseId: developmentCase.id })
+    expect('passed' in result).toBe(false)
+    expect('verdicts' in result).toBe(false)
+  }
+
+  it('has written it, unfinished, when the task run starts', async () => {
+    const resultPath = join(fixtureDir('whole-loop-result'), 'result.json')
+    let checked = false
+    await gradedTrial(
+      (deps) => {
+        const start = deps.startTaskRun
+        deps.startTaskRun = (request) => {
+          expectUnfinished(resultPath)
+          checked = true
+          return start(request)
+        }
+      },
+      { resultPath }
+    )
+    expect(checked).toBe(true)
+  })
+
+  for (const [name, arrange] of [
+    [
+      'the run is watched',
+      (deps: WholeLoopPorts) => {
+        const read = deps.forge.pullRequestFor.bind(deps.forge)
+        let reads = 0
+        deps.forge.pullRequestFor = (repo, branch) => {
+          if (reads++ === 0) throw new Error('broke')
+          return read(repo, branch)
+        }
+        deps.startTaskRun = () => ({ exited: new Promise<number>(() => {}), stop: async () => {} })
+      }
+    ],
+    [
+      'it is graded',
+      (deps: WholeLoopPorts) => {
+        const comments = deps.forge.issueComments.bind(deps.forge)
+        deps.forge.issueComments = (repo, issue) => {
+          if (deps.forge.pullRequestFor(repo, `task/issue-${issue}`) !== null) throw new Error('broke')
+          return comments(repo, issue)
+        }
+      }
+    ]
+  ] as const) {
+    it(`leaves that file after an error while ${name}`, async () => {
+      const { deps } = harness()
+      arrange(deps)
+      const opts = options()
+      await expect(runWholeLoopTrial(opts, deps)).rejects.toThrow('broke')
+      expectUnfinished(opts.resultPath as string)
+    })
+  }
+
+  it('writes none on a refusal before the Issue opens', async () => {
+    const { forge, deps } = harness()
+    forge.pushMain = () => {}
+    const opts = options()
+    expect(await runWholeLoopTrial(opts, deps)).toMatchObject({ ok: false, refusal: { code: 'bad_setup_commit' } })
+    expect(existsSync(opts.resultPath as string)).toBe(false)
+  })
+
+  it('leaves the earlier file whole when a write stops before its last step', async () => {
+    const result = await gradedTrial()
+    const path = join(fixtureDir('whole-loop-result'), 'result.json')
+    writeResultFile(path, result)
+    const earlier = readFileSync(path, 'utf8')
+    expect(() =>
+      writeResultFile(path, { ...result, attempt: 2 }, () => {
+        throw new Error('killed')
+      })
+    ).toThrow('killed')
+    expect(readFileSync(path, 'utf8')).toBe(earlier)
+  })
+})
+
+describe('a trial names its ending', () => {
+  type Step = { pause: string } | 'turn'
+
+  /** A run that writes these records through the Log SDK, then exits, stays up, or finishes ready for merge. */
+  async function endedTrial(
+    steps: readonly Step[],
+    how: 'exits' | 'times-out' | 'ready',
+    arrange: (deps: WholeLoopPorts) => void = () => {}
+  ) {
+    const { forge, deps, started } = harness()
+    steppedClock(deps)
+    const shape: RunShape = how === 'ready' ? 'passing' : { published: 'none', stage: null }
+    const start = fakeTaskRun(forge, shape, 'v1', started)
+    deps.startTaskRun = (request) => {
+      const handle = start(request)
+      const runtimeDir = request.env.VINAYA_RUNTIME_DIR as string
+      const log = connect({
+        runId: 'eval-ending',
+        repository: 'acme/sandbox',
+        repoRoot: mkdtempSync(join(tmpdir(), 'whole-loop-root-')),
+        destination: { folder: `${runtimeDir}/logs` },
+        home: runtimeDir,
+        vinayaHome: join(runtimeDir, '.vinaya'),
+        provenance: 'governed'
+      })
+      // Later than the turns the fake run itself records, and in order.
+      let at = Date.now() + 60_000
+      for (const [index, step] of steps.entries()) {
+        at += 1_000
+        if (step === 'turn') {
+          const turn = log.agent.sent({ seat: 'developer', key: `later-${index}`, startTime: new Date(at) })
+          log.agent.returned({ agent: turn, outcome: 'done' })
+        } else {
+          log.run.paused({ cause: step.pause as never, key: `pause-${index}`, startTime: new Date(at) })
+        }
+      }
+      void log.shutdown()
+      return how === 'exits' ? { exited: Promise.resolve(1), stop: handle.stop } : handle
+    }
+    arrange(deps)
+    const outcome = await runWholeLoopTrial(options({ runTimeoutMs: 1_000 }), deps)
+    if (!outcome.ok) throw new Error(outcome.refusal.detail)
+    return outcome.result
+  }
+
+  for (const cause of ['usage-limit', 'sign-in-refused', 'forge-rate-limit', 'forge-timeout']) {
+    it(`is cut off after a last pause for ${cause}, also at the time limit`, async () => {
+      for (const how of ['exits', 'times-out'] as const) {
+        const result = await endedTrial(['turn', { pause: cause }], how)
+        expect(result.ending).toBe('cutOff')
+        expect(result.end.kind).toBe(how === 'exits' ? 'exited' : 'timed-out')
+      }
+    })
+  }
+
+  const others: [string, Step[], 'exits' | 'times-out' | 'ready', TrialEnding][] = [
+    ['an agent turn after the pause', [{ pause: 'usage-limit' }, 'turn'], 'times-out', 'outOfTime'],
+    ['a pause of unknown cause, at the time limit', [{ pause: 'unknown' }], 'times-out', 'outOfTime'],
+    ['a pause of unknown cause, on exit', [{ pause: 'unknown' }], 'exits', 'finished'],
+    ['a newer pause of unknown cause', [{ pause: 'usage-limit' }, { pause: 'unknown' }], 'exits', 'finished'],
+    ['ready for merge after such a pause', [{ pause: 'usage-limit' }], 'ready', 'finished']
+  ]
+  for (const [name, steps, how, ending] of others) {
+    it(`is ${ending} with ${name}`, async () => {
+      expect((await endedTrial(steps, how)).ending).toBe(ending)
+    })
+  }
+
+  it('is finished when the trial failed', async () => {
+    const result = await gradedTrial(undefined, {}, 'stopped')
+    expect(result).toMatchObject({ passed: false, ending: 'finished' })
+  })
+
+  const noTests = (deps: WholeLoopPorts) => {
+    deps.runHiddenTests = async () => {
+      throw new Error('no grading sandbox')
+    }
+  }
+
+  it('is unfinished when the hidden tests cannot run on a change, before any other word', async () => {
+    const result = await endedTrial([{ pause: 'usage-limit' }], 'times-out', noTests)
+    expect(result.ending).toBe('unfinished')
+    expect(result.verdicts['generic-hidden-tests']).toEqual({ verdict: 'fail', reason: 'O-tests is unavailable' })
+  })
+
+  it('is finished with no change', async () => {
+    const result = await gradedTrial((deps) => {
+      noTests(deps)
+      deps.startTaskRun = () => ({ exited: Promise.resolve(1), stop: async () => {} })
+    })
+    expect(result.ending).toBe('finished')
   })
 })
