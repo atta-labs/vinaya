@@ -49,6 +49,15 @@ describe('adding runs', () => {
     expect(addRuns(fileStore(path), evals, [other]).refused[0]).toContain('already public with other figures')
   })
 
+  test('a public run of a set that is not here stops the script, which would lose it otherwise', () => {
+    const path = newPath()
+    const newer = { ...taken, id: 'newer', set: 'a-new-set', counted: true }
+    const text = JSON.stringify({ changedAt: '2027-01-01T00:00:00Z', runs: [newer], removed: [] })
+    writeFileSync(path, text)
+    expect(() => addRuns(fileStore(path), evals, [fileOf(taken)])).toThrow('a-new-set')
+    expect(readFileSync(path, 'utf8')).toBe(text)
+  })
+
   test('a broken public file is never written over', () => {
     const path = newPath()
     writeFileSync(path, '{"changedAt":')

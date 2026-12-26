@@ -764,8 +764,12 @@ describe('Issue #702, O2 — every test file the Origin’s own grep identifies 
 //
 // Raised 44 → 45: `harness/kernel/log/with-deadline.test.ts` builds `withDeadline` from `log-sink.ts` directly — one new file, so a
 // change to the sink selects that one extra suite. Same rule.
+//
+// Raised 45 → 46: `harness/processes/vinaya-strict/evals/batch-run.test.ts` reads the batch configuration with the
+// product's own `VinayaConfigSchema`, importing `compose.ts` directly — one new file, so a change to it selects that
+// one extra suite. Same rule.
 describe('selectAffectedTestFiles depth: "one" — reference change-set ceilings (Issue #707, O1)', () => {
-  it('a change to the log sink (log-sink.ts/config.ts/run-paths.ts) selects at most 45 files', () => {
+  it('a change to the log sink (log-sink.ts/config.ts/run-paths.ts) selects at most 46 files', () => {
     const changed = [
       join(REPO_ROOT, 'harness/kernel/log/log-sink.ts'),
       join(REPO_ROOT, 'harness/processes/vinaya-strict/integration/config/compose.ts'),
@@ -774,7 +778,7 @@ describe('selectAffectedTestFiles depth: "one" — reference change-set ceilings
     const { selected } = selectOnRealRepo(changed, { depth: 'one' })
     // Runner selection and disabled-recording suites directly consume these modules too, and so does the
     // standalone and Engine Log replay, which records both runners through the sink's own overrides.
-    expect(selected.length).toBeLessThanOrEqual(45)
+    expect(selected.length).toBeLessThanOrEqual(46)
   }, 120_000)
 
   it('a change to a widely imported export of the shared core package selects at most 25 files', () => {

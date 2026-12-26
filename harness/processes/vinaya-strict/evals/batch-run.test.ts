@@ -18,6 +18,7 @@ import { judgePlanReviewRecord } from '../tools/plan-review/record'
 import { PLAN_REVIEW_QUESTION_VERSION } from '../tools/plan-review/result'
 import { checkedTrancheSnapshot } from '../tools/task-contract/forge/derive-from-forge'
 import { checkForgeTitle } from '../tools/task-contract/brief-validation'
+import { VinayaConfigSchema } from '../integration/config/compose'
 import { liveStartTime } from '../bin/run-lifecycle'
 import { buildIssueEntries, checkA2, provenanceKey } from '../checks/coherence-checks'
 import { PROVENANCE_HEADING } from '../tools/legacy-markers'
@@ -828,6 +829,32 @@ describe('the batch configuration’s Log destination keeps its shape', () => {
     expect(readHeaders).toBeDefined()
     expect(made).toContain(readHeaders?.text as string)
     expect(made).not.toContain(new URL(original.url).host)
+  })
+})
+
+describe('the batch configuration’s test settings', () => {
+  it('drops every setting that waits for a workflow and keeps the others as written', () => {
+    const alwaysRun = '"alwaysRun": [ "a.test.ts",   "b.test.ts" ]'
+    const advisoryWorkflows = '"advisoryWorkflows": [".github/workflows/extra.yml"]'
+    const ci = '"workflow": ".github/workflows/ci.yml", "check": "Vinaya CI"'
+    const text = `{
+  "prePush": {
+    ${alwaysRun},
+    "readyTests": { "mode": "ci", ${ci} },
+    "requiredCi": { ${ci} },
+    "roundTests": "change",
+    ${advisoryWorkflows}
+  }
+}
+`
+    expect(VinayaConfigSchema.safeParse(JSON.parse(text)).success).toBe(true)
+
+    const made = batchConfiguration(text, LOGIN)
+
+    expect(VinayaConfigSchema.safeParse(JSON.parse(made)).error).toBeUndefined()
+    expect(Object.keys(JSON.parse(made).prePush)).toEqual(['alwaysRun', 'advisoryWorkflows'])
+    expect(made).toContain(alwaysRun)
+    expect(made).toContain(advisoryWorkflows)
   })
 })
 
