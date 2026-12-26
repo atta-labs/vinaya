@@ -1564,6 +1564,8 @@ export async function runRoundTestsLive(input: {
   progress?: ProgressContext | null
   /** The install command a round install and a base install run, for a test; `bun install --frozen-lockfile --ignore-scripts` when absent. */
   installArgv?: string[]
+  /** Asks the adapter for a review round's smaller plan, naming these test files to it; absent for the whole one. */
+  reviewRound?: { named: readonly string[] }
 }): Promise<RoundTestsResult> {
   const now = input.now ?? (() => Date.now())
   const log = input.log ?? (() => {})
@@ -1656,6 +1658,11 @@ export async function runRoundTestsLive(input: {
       ...(cancelled ? { stoppedBy: 'cancel' as const } : {})
     })
   }
+}
+
+/** What a round's result says of a smaller plan: the test files run (or only planned), those left out, and who runs all. */
+export function smallRoundWords(files: number, leftOut: number, ran: boolean): string {
+  return `a review round's smaller plan: ${files} test file(s) ${ran ? 'ran' : 'planned'}, ${leftOut} left out; the required check runs every test`
 }
 
 /** The install a round test run and a base run make: the installer's own command, run by the round's own bun. */
@@ -1807,12 +1814,15 @@ async function runRoundTestsLocked(
       }
     }
     // The adapter's plan: one selected file per line on stdout, a refusal otherwise.
-    const select = await child([process.execPath, REPOSITORY_LOCAL_RUN, 'select'], 'round-tests select')
+    const roundNamed = input.reviewRound?.named ?? []
+    const roundArgs = input.reviewRound ? ['--review-round', ...roundNamed.flatMap((file) => ['--named', file])] : []
+    const select = await child([process.execPath, REPOSITORY_LOCAL_RUN, 'select', ...roundArgs], 'round-tests select')
     const selectStop = stopped(select)
     if (selectStop) return selectStop
     if (select.status !== 0)
       return done('unavailable', {
-        detail: `the adapter planned no tests (${select.signal ?? `exit ${select.status}`}): ${(select.stderr || select.stdout || select.error?.message || 'no output').trim().split('\n')[0]}`
+        detail: `the adapter planned no tests (${select.signal ?? `exit ${select.status}`}): ${(select.stderr || select.stdout || select.error?.message || 'no output').trim().split('\n')[0]}`,
+        ...(roundNamed.length > 0 ? { namedRefused: true } : {})
       })
     const selectedCount = select.stdout.split('\n').filter((line) => line.trim() !== '').length
     // The adapter reads the capture file back to record the run, so its output goes to the file, as the hook does.
@@ -1874,20 +1884,29 @@ async function runRoundTestsLocked(
       record.mode === 'ready' &&
       Date.parse(record.recordedAt) >= startedAt - 1000
     if (!recorded) return done('unavailable', { detail: 'the run recorded no result for this head' })
+    // What the run recorded, never what was asked: an older adapter ignores the option and runs the whole selection.
+    const small = record.selection?.reviewRound
+    const conclude: typeof done = (outcome, extra = {}) => {
+      if (!small) return done(outcome, extra)
+      // First in the detail: the reviewers' section cuts it.
+      const words = smallRoundWords(record.selection?.selected.length ?? 0, small.leftOut, outcome !== 'unavailable')
+      return done(outcome, { ...extra, detail: extra.detail ? `${words}; ${extra.detail}` : words })
+    }
     // One count for both outcome lines: the selection the run recorded, the plan's own lines when it recorded none.
     const fileCount = record.selection?.selected.length ?? selectedCount
     if (record.outcome === 'passed') {
       if (!(record.selection?.native && record.native?.completed === true))
-        return done('unavailable', { detail: 'the run recorded a pass, but no complete native test result' })
-      if (record.selection.selected.length === 0) return done('none', { detail: 'the plan selected no tests' })
-      const passed = done('passed')
+        return conclude('unavailable', { detail: 'the run recorded a pass, but no complete native test result' })
+      if (record.selection.selected.length === 0) return conclude('none', { detail: 'the plan selected no tests' })
+      const passed = conclude('passed')
       ctx.log(`round tests passed: ${fileCount} selected test file(s); wall time ${passed.wallMs} ms`)
       return passed
     }
     const unreported = new Set(record.unreported ?? [])
     const named = record.failed === 'all' ? [] : record.failed.filter((file) => !unreported.has(file))
     const first = named[0]
-    if (first === undefined) return done('unavailable', { detail: 'a runner failed without naming its failing tests' })
+    if (first === undefined)
+      return conclude('unavailable', { detail: 'a runner failed without naming its failing tests' })
     let output = ''
     try {
       output = readFileSync(capture, 'utf8').slice(-ROUND_TEST_CAPTURE_CHARS)
@@ -1960,7 +1979,7 @@ async function runRoundTestsLocked(
       const names = (failure.names ?? []).length === 0 && headCases !== undefined ? headCases : failure.names
       return { ...failure, ...run, ...(names !== undefined ? { names } : {}) }
     }
-    const failedResult = done('failed', {
+    const failedResult = conclude('failed', {
       ...(otherFailures.length > 0 ? { otherFailures: otherFailures.map(withBase) } : {}),
       ...(otherFailuresOmitted > 0 ? { otherFailuresOmitted } : {}),
       firstFailure: withBase(firstFailure),
@@ -2790,6 +2809,8 @@ export function liveV2Functions(input: {
   readyTestsPolicy?: () => ReadyTestsPolicy
   /** The default branch's required-CI descriptor, owed wherever the tests run; throws when the trusted read fails. */
   requiredCiPolicy?: () => RequiredCiPolicy | null
+  /** The default branch's `prePush.roundTests`; throws when the trusted read fails. */
+  roundTestsSetting?: () => 'change' | 'selection'
   /** The repository root the loop baseline is read from (this repository's own scenario corpus). */
   baselineRoot?: string
   /** Told as the driver's run of the approved explicit Test Plan commands starts, when there is one to run. */
@@ -2837,10 +2858,11 @@ export function liveV2Functions(input: {
         ...(input.log ? { log: input.log } : {})
       }),
     ...(input.verifyReadyHead ? { verifyReadyHead: input.verifyReadyHead } : {}),
-    runRoundTests: ({ head, signal }) =>
+    runRoundTests: ({ head, signal, reviewRound }) =>
       runRoundTestsLive({
         worktreePath: input.worktreePath,
         head,
+        ...(reviewRound ? { reviewRound } : {}),
         ...(signal ? { signal } : {}),
         ...(input.readyPushDeadlineMs ? { deadlineMs: input.readyPushDeadlineMs() } : {}),
         ...(input.startDeadline ? { startDeadline: input.startDeadline } : {}),
@@ -2869,6 +2891,7 @@ export function liveV2Functions(input: {
     readUnconsumedSendBack: (pr) => readUnconsumedSendBack(pr),
     ...(input.readyTestsPolicy ? { readyTestsPolicy: input.readyTestsPolicy } : {}),
     ...(input.requiredCiPolicy ? { requiredCiPolicy: input.requiredCiPolicy } : {}),
+    ...(input.roundTestsSetting ? { roundTestsSetting: input.roundTestsSetting } : {}),
     checkReadyBaseline: () => checkReadyBaseline(input.baselineRoot ?? input.worktreePath),
     ...(input.readyPushDeadlineMs ? { readyDeadlineMs: input.readyPushDeadlineMs } : {}),
     runExplicitCommands: ({ head, body, commands, signal, deadlineAt, runWholeSuites }) => {

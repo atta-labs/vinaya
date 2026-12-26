@@ -39,7 +39,15 @@ import {
   extractAgentCommandLines,
   resolveCommandTimeoutMs
 } from '@harness/workflow/tools/pr-report/pr-report-engine'
-import { missingNamedTests, runNamedTest, type NamedTestLine, type NamedTestRun } from './test-plan-carry'
+import {
+  filesNamedByLog,
+  isTestFilePath,
+  missingNamedTests,
+  runNamedTest,
+  testPlanFiles,
+  type NamedTestLine,
+  type NamedTestRun
+} from './test-plan-carry'
 import {
   type CiProgress,
   type ClassifiedFailure,
@@ -244,6 +252,8 @@ export interface RoundTestsResult {
   detail?: string
   /** What stopped the run's process group before it ended on its own. */
   stoppedBy?: 'cancel' | 'deadline'
+  /** Set when a review round's selection with named test files planned nothing: it may be asked again without them. */
+  namedRefused?: boolean
   /**
    * The commit the round's base ref resolved to, read once for the round: the base its tests were selected against
    * and the commit its failing files were run again at. Absent when the ref could not be resolved.
@@ -306,7 +316,14 @@ export interface V2Functions {
   /** Fresh read of the controller repository's task ref after the approved gates finish. */
   verifyReadyHead?: () => string | null
   /** Runs the repository's selected tests on `head` as a supervised job, one at a time on a host; never throws. */
-  runRoundTests?: (input: { head: string; signal?: AbortSignal }) => Promise<RoundTestsResult> | RoundTestsResult
+  runRoundTests?: (input: {
+    head: string
+    signal?: AbortSignal
+    /** Asks for a review round's smaller plan, with these test files named to it; absent for the whole selection. */
+    reviewRound?: { named: readonly string[] }
+  }) => Promise<RoundTestsResult> | RoundTestsResult
+  /** The default branch's `prePush.roundTests`; throws when the trusted read fails. Absent: the whole selection. */
+  roundTestsSetting?: () => 'change' | 'selection'
   /**
    * Whether a ruling resumed the paused run since the round-test step last read this, cleared by the read: the
    * round-test step consumes it, and runs the tests again instead of reusing the result recorded before the pause.
@@ -536,6 +553,46 @@ function namedTestsMissing(task: TaskInput, fns: V2Functions): NamedTestLine[] {
   return missingNamedTests(brief, task.worktreePath, fns.runNamedTest ?? runNamedTest, resolveCommandTimeoutMs())
 }
 
+/** The newest red-check send-back the run recorded, or null. */
+function newestRedCheckSendBack(results: Results): SendBack | null {
+  let newest: { seq: number; sendBack: SendBack } | null = null
+  for (const step of ['read-ci-once', 'reconcile-external-state'] as const) {
+    const result = results[step]
+    try {
+      const record = JSON.parse(result && 'stdout' in result ? String(result.stdout) : '') as {
+        seq?: number
+        sendBack?: SendBack | null
+      } | null
+      if (record?.sendBack?.kind !== 'ci-red' || typeof record.seq !== 'number') continue
+      if (newest === null || record.seq > newest.seq) newest = { seq: record.seq, sendBack: record.sendBack }
+    } catch {
+      // An unreadable record holds no send-back.
+    }
+  }
+  return newest?.sendBack ?? null
+}
+
+/**
+ * The test files a review round names to its plan, all tracked at `head`: those the frozen brief's Test Plan names,
+ * then those the last red required check reported as failed, read from the lines its send-back recorded. A source
+ * that cannot be read names nothing.
+ */
+function roundNamedTests(task: TaskInput, results: Results, head: string): string[] {
+  const listed = gitIn(task.worktreePath, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', head])
+  if (listed.status !== 0) return []
+  const tracked = listed.stdout.split('\0').filter(isTestFilePath)
+  let brief = ''
+  try {
+    brief = task.frozenBrief?.() ?? ''
+  } catch {
+    // The round still runs its plan; only the brief's files go unnamed.
+  }
+  const known = new Set(tracked)
+  const red = newestRedCheckSendBack(results)
+  const failed = red !== null && 'detail' in red ? filesNamedByLog(String(red.detail), tracked) : []
+  return [...new Set([...testPlanFiles(brief).filter((file) => known.has(file)), ...failed])]
+}
+
 /**
  * The round's selected tests, run beside both reviewers on the head the round's reviewers were dispatched against.
  * The step records one result per round and head and exits zero for every outcome, so a red test never fails the
@@ -617,9 +674,27 @@ export async function runRoundTestsStep(
         result: { outcome: 'none', detail: 'no round-test function is wired for this run' }
       } satisfies RecordedRoundTests)
     )
+  // Only the default branch's own setting asks for a round's smaller plan; a read that fails asks for none.
+  let smallRound = false
+  try {
+    smallRound = fns.roundTestsSetting?.() === 'change'
+  } catch (error) {
+    fns.log?.(
+      `round tests: the default branch's round-tests setting could not be read, so the round runs the whole selection: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  const request = { head, ...(context.signal ? { signal: context.signal } : {}) }
   let ran: RoundTestsResult
   try {
-    ran = await fns.runRoundTests({ head, ...(context.signal ? { signal: context.signal } : {}) })
+    const named = smallRound ? roundNamedTests(task, context.results, head) : []
+    ran = await fns.runRoundTests(smallRound ? { ...request, reviewRound: { named } } : request)
+    // The adapter refuses the whole selection for one named file its inventory does not hold.
+    if (ran.namedRefused) {
+      fns.log?.(
+        `round tests: the selection with ${named.length} named test file(s) planned nothing (${ran.detail ?? 'no reason given'}); asking once more without them`
+      )
+      ran = await fns.runRoundTests({ ...request, reviewRound: { named: [] } })
+    }
   } catch (error) {
     return record(
       {
