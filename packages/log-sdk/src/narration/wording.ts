@@ -225,6 +225,12 @@ export function roundEndedLine(detail: {
   }
 }
 
+/** How a review run that posted no verdicts ended, by the error its exit names. The cause itself is not recorded. */
+const REVIEW_ENDINGS: Readonly<Record<string, string | undefined>> = {
+  review_refused: 'The review ended without both approvals.',
+  review_failed: 'The review stopped before it was complete. Why is not recorded.'
+}
+
 export function driverExitedLine(detail: {
   reason: unknown
   exitCode: number | null
@@ -238,11 +244,14 @@ export function driverExitedLine(detail: {
       return { kind: 'paused', text: `The driver stopped because the loop paused${exitWords}.` }
     case 'reexec':
       return { kind: 'information', text: 'The driver restarted itself on updated code.' }
-    case 'error':
+    case 'error': {
+      const plain = REVIEW_ENDINGS[detail.errorClass ?? '']
+      if (plain !== undefined) return { kind: 'failed', text: plain }
       return {
         kind: 'failed',
         text: `The driver stopped on an error${detail.errorClass ? ` (${detail.errorClass})` : ''}${exitWords}.`
       }
+    }
     case 'signal':
       return { kind: 'failed', text: `The driver was stopped by a signal${exitWords}.` }
     default: {

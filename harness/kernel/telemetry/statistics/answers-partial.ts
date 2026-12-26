@@ -250,7 +250,7 @@ const checksRecorded = (run: RunSummary): boolean => run.checks.known || run.fai
 // ---------------------------------------------------------------------------
 // Question 5 — does the product catch anything?
 
-const EMPTY_LISTS_REASON = "the comparison's lists stay empty while review reports carry no finding state"
+const EMPTY_LISTS_REASON = 'no findings comparison lists one, and a run of an older version could not list any'
 const NO_ESCAPE_REASON = 'nothing in the harness records a revert or an incident yet'
 
 export type CatchesAnswer = {

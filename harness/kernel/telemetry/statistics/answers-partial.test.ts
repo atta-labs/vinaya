@@ -159,7 +159,7 @@ describe('Question 5', () => {
     ])
     expect(answer.findingsResolved).toEqual({
       known: false,
-      reason: "the comparison's lists stay empty while review reports carry no finding state"
+      reason: 'no findings comparison lists one, and a run of an older version could not list any'
     })
     expect(answer.escapes).toEqual({
       known: false,
@@ -252,7 +252,7 @@ describe('Question 8', () => {
     const answer = recurringFindings([run('r1')])
     expect(answer.findings).toEqual({
       known: false,
-      reason: "the comparison's lists stay empty while review reports carry no finding state"
+      reason: 'no findings comparison lists one, and a run of an older version could not list any'
     })
     expect(answer.sameFindingStops).toEqual({ count: 0, runIds: [] })
   })

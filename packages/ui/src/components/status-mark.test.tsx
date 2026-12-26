@@ -20,7 +20,7 @@ const entryOf = ({ kind, state }: StatusMarkProps) => statusOf(kind, state)
 
 describe('the status table', () => {
   test('gives every state a word, a colour role the theme has and a drawing', () => {
-    expect(ALL.length).toBe(8 + 5 + 3 + 4 + 3 + 6)
+    expect(ALL.length).toBe(8 + 5 + 3 + 4 + 3 + 7)
     for (const props of ALL) {
       const { word, name, role, drawing } = entryOf(props)
       expect(word).toMatch(/^[A-Z]/)

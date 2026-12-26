@@ -145,6 +145,8 @@ export interface TopBarProps {
    */
   chromeClassName?: string
   links?: TopBarNavItem[]
+  /** Plain links at the bar's right end, before the colour-scheme switch; the phone sheet lists them first, in sight. */
+  actions?: TopBarLink[]
 }
 
 // ─── Shared helpers ────────────────────────────────────────────────────────────
@@ -531,7 +533,7 @@ function rowIcon(icon: ReactNode): ReactNode {
   return menuIcon(icon, 'row')
 }
 
-export function TopBar({ logo, chromeClassName, links = [] }: TopBarProps) {
+export function TopBar({ logo, chromeClassName, links = [], actions = [] }: TopBarProps) {
   const pathname = usePathname()
   const [mobileMenuOpen, setMobileMenuOpen] = useAutoCloseMobileSheet()
   const rowRef = useRef<HTMLDivElement>(null)
@@ -547,6 +549,19 @@ export function TopBar({ logo, chromeClassName, links = [] }: TopBarProps) {
     return !href.includes('#') && (pathname === href || (!exact && pathname.startsWith(`${href}/`)))
   }
 
+  const barLink = (item: TopBarLink) => (
+    <NextLink
+      key={navItemKey(item)}
+      variant='nav'
+      active={isActive(item)}
+      href={item.href}
+      className='whitespace-nowrap text-sm'
+      {...(item.external ? { target: '_blank', rel: 'noreferrer' } : {})}
+    >
+      {linkRowContent(item.icon, item.label)}
+    </NextLink>
+  )
+
   // Desktop nav links: absolutely centred in the bar.
   const desktopLinks = (
     // it runs the bar's full height, so the way down from a name meets the open menu's surface at once
@@ -555,19 +570,7 @@ export function TopBar({ logo, chromeClassName, links = [] }: TopBarProps) {
         if (isTopBarGroup(item)) {
           return <DesktopNavGroup key={navItemKey(item)} item={item} isActive={isActive} rowRef={rowRef} />
         }
-        const { href, label, external, icon } = item
-        return (
-          <NextLink
-            key={navItemKey(item)}
-            variant='nav'
-            active={isActive(item)}
-            href={href}
-            className='whitespace-nowrap text-sm'
-            {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
-          >
-            {linkRowContent(icon, label)}
-          </NextLink>
-        )
+        return barLink(item)
       })}
     </div>
   )
@@ -585,13 +588,14 @@ export function TopBar({ logo, chromeClassName, links = [] }: TopBarProps) {
         {desktopLinks}
 
         <div className='hidden flex-1 items-center justify-end gap-3 lg:flex'>
+          {actions.map(barLink)}
           <ColorSchemeToggle />
         </div>
 
         {/* Mobile actions */}
         <div className='ml-auto flex items-center gap-2 lg:hidden'>
           <ColorSchemeToggle />
-          {links.length > 0 && (
+          {links.length + actions.length > 0 && (
             <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
               <SheetTrigger render={<Button variant='outline' size='icon' aria-label='Open menu' />}>
                 <Menu className='h-4 w-4' />
@@ -616,7 +620,7 @@ export function TopBar({ logo, chromeClassName, links = [] }: TopBarProps) {
                   {/* Top-aligned: `justify-center` on the scroll container would clip the first row above
                       `scrollTop: 0`. */}
                   <div className='pt-4 [&>*:last-child]:border-b-0'>
-                    {links.map((item) => {
+                    {[...actions, ...links].map((item) => {
                       if (isTopBarGroup(item)) {
                         return <SheetNavGroup key={navItemKey(item)} item={item} isActive={isActive} />
                       }

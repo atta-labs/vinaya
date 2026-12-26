@@ -7,17 +7,17 @@ import type { LiveFailure } from './wire'
 const KEY = Symbol.for('vinaya.portal.live-reading')
 const store = globalThis as { [KEY]?: LiveReading }
 
-/** The one reading of this server instance. Both routes hold the same one, though each is bundled on its own. */
+/** The one reading of this server instance. Every live route holds the same one, though each is bundled on its own. */
 export function liveReading(): LiveReading {
   store[KEY] ??= createLiveReading({ env: process.env, fetchImpl: recordsFetch })
   return store[KEY]
 }
 
-/** For the CDN: one answer serves everyone for two seconds, then is served on while the next one is fetched. */
-const SHARED_CACHE = 'public, max-age=0, s-maxage=2, stale-while-revalidate=10'
-
-export function liveAnswer(body: object): Response {
-  return Response.json(body, { headers: { 'cache-control': SHARED_CACHE } })
+/** For the CDN: one answer serves everyone for `fresh` seconds, then is served on while the next one is fetched. */
+export function liveAnswer(body: object, { fresh, stale } = { fresh: 2, stale: 10 }): Response {
+  return Response.json(body, {
+    headers: { 'cache-control': `public, max-age=0, s-maxage=${fresh}, stale-while-revalidate=${stale}` }
+  })
 }
 
 /** A failure names its kind and when to ask again; nothing of the Log server or this server's settings. */

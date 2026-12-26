@@ -138,6 +138,9 @@ test("the driver's exit and a conflict re-entry read in plain words", () => {
     kind: 'failed',
     text: 'The driver stopped on an error (crash) (exit code 2).'
   })
+  const review = (error: string) => record(E.exited, { [A.exitKind]: 'error', [A.exitCode]: 1, [A.errorType]: error })
+  expect(narrate(review('review_refused'))?.text).toBe('The review ended without both approvals.')
+  expect(narrate(review('review_failed'))?.text).toBe('The review stopped before it was complete. Why is not recorded.')
   expect(narrate(record(E.changeConflicted, { [A.change]: '42' }))?.text).toContain(
     'Pull request #42 fell into conflict'
   )

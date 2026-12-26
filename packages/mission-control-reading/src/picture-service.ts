@@ -282,7 +282,7 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
     return clock()
   }
 
-  /** Reads one record into the repository's picture. Returns the task it changed, if any. */
+  /** Reads one record into the repository's picture. Returns the task it changed on the board, if any. */
   function apply(repo: RepoState, record: OtelRecord, phase: Phase): number | null {
     if (repo.exhausted !== null) return null
     const key = identityOf(record)
@@ -295,7 +295,8 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
       return null
     }
     const sequence = repo.sequence + 1
-    const after = reduceRecord(repo.picture, {
+    const before = repo.picture
+    const after = reduceRecord(before, {
       position: sequence,
       receivedAt: receivedAtFor(repo, record, phase),
       record
@@ -317,7 +318,9 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
     repo.seen.add(key)
     repo.applied += 1
     if (id !== null && record.name === E.runStarted) repo.startSeen.add(id)
-    return id
+    // A task the reading holds off the board changed nothing a listener can show.
+    const shown = (picture: Picture): boolean => picture.tasks.some((t) => t.task === id)
+    return shown(after) || shown(before) ? id : null
   }
 
   /** Declares what a read could not hand: unreadable records and gaps in a writer's records. */
@@ -329,13 +332,13 @@ export function createPictureService(options: PictureServiceOptions): PictureSer
         repo.unreadable += 1
         repo.limits.set('unreadable-records', {
           kind: 'unreadable-records',
-          detail: `${repo.unreadable} record(s) could not be read and were skipped, never guessed.`
+          detail: `${repo.unreadable} ${repo.unreadable === 1 ? 'record' : 'records'} could not be read, so a task may miss some of its steps.`
         })
       } else {
         repo.gapCount += 1
         repo.limits.set('source-gap', {
           kind: 'source-gap',
-          detail: `${repo.gapCount} gap(s) in the records read; the latest: ${gap.detail}.`
+          detail: `Some records never arrived (${repo.gapCount} ${repo.gapCount === 1 ? 'gap' : 'gaps'}), so a task may miss some of its steps.`
         })
       }
     }

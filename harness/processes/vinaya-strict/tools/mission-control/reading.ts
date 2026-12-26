@@ -9,15 +9,16 @@
  * translation the shell follower shares (`../record-lines.ts`), which gives
  * each task its terminal lines apart from its story.
  *
- * It reads only the Log. A task enters the picture with any record of a run
- * that names its task.
+ * It reads only the Log. A task enters the picture with a record of a run that
+ * names its task; one known only from its end, or only from an agent session's
+ * own records, is held off the board (`Picture.held`).
  */
 
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
 import { identityOf, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { type NarratableRecord, narrate as narrateRecord, type SeatNames } from '@attalabs/vinaya-log-sdk/narration'
 import { reasonWaitsOn } from '@harness/kernel/log/client/narration'
-import { emptyRecordMemory, isStage, rememberAgent, translateRecord } from '../record-lines'
+import { emptyRecordMemory, isStage, rememberAgent, type Stage, translateRecord } from '../record-lines'
 import {
   AMBER_AFTER_MS,
   CHANGE_LEAVES_AFTER_MS,
@@ -217,15 +218,36 @@ export function reasonSentence(code: string | null): string | null {
 
 const capital = (sentence: string): string => `${sentence[0]?.toUpperCase() ?? ''}${sentence.slice(1)}`
 
-function nowLineOf(task: TaskPicture, standing: Standing): string {
-  let latest: string | null = null
-  for (let i = task.feed.length - 1; i >= 0; i -= 1) {
-    const entry = task.feed[i]
-    if (entry && entry.position !== null) {
-      latest = entry.text
-      break
-    }
+/** The stages whose own words say more than the story's latest line, which was recorded before the stage began. */
+const STAGE_LINES: Partial<Record<Stage, string>> = {
+  local_checks: 'The local checks are running.',
+  focused_checks: 'The focused checks are running.',
+  required_ci: 'Waiting for the required checks on GitHub.'
+}
+
+/**
+ * What a running task is at, by the stage the loop recorded, when the story's latest line is older news; else `null`.
+ * In review, once every reviewer's turn has ended, the round is still open and the Log does not say what the loop is
+ * doing: the round's tests are recorded when they end, never when they start. The line says that much and no more.
+ */
+function stageLineOf(task: TaskPicture, latestPosition: number | null): string | null {
+  const stage = task.terminalStage
+  if (stage === null) return null
+  if (stage.stage === 'review') {
+    const round = task.rounds.find((r) => r.n === stage.round)
+    const reviewers = round?.seats.filter((s) => s.seat !== DEVELOPER_SEAT) ?? []
+    const open = round !== undefined && round.endedAt === null && round.reviewers.length === 0
+    return open && reviewers.length > 0 && reviewers.every((s) => s.state === 'done' || s.state === 'no_verdict')
+      ? `Round ${stage.round}: the reviewers have finished, and the round is still open.`
+      : null
   }
+  const newer = latestPosition === null || stage.position > latestPosition
+  return newer ? (STAGE_LINES[stage.stage] ?? null) : null
+}
+
+function nowLineOf(task: TaskPicture, standing: Standing): string {
+  const newest = task.feed.filter((entry) => entry.position !== null).at(-1)
+  const latest = newest?.text ?? null
   switch (standing.state) {
     case 'presumed_dead':
       return 'No sign of life for ten minutes or more, and no exit recorded.'
@@ -237,14 +259,17 @@ function nowLineOf(task: TaskPicture, standing: Standing): string {
       if (standing.amber) return 'No sign of life for five minutes or more.'
       // The round's end can be recorded after the pause, so a run waiting out a GitHub limit keeps the pause's line.
       const waiting = task.signals.pause?.cause === GITHUB_LIMIT_PAUSE_CAUSE
-      return (waiting ? GITHUB_LIMIT_LINE : latest) ?? 'Running.'
+      return (waiting ? GITHUB_LIMIT_LINE : (stageLineOf(task, newest?.position ?? null) ?? latest)) ?? 'Running.'
     }
     case 'needs_you':
       return latest ?? 'Waiting for a person.'
     case 'stopped_itself':
       return latest ?? (standing.reason === null ? 'Stopped.' : `${capital(standing.reason)}.`)
     case 'ready_to_merge':
-      return latest ?? 'Ready to merge.'
+      // Approved, while its run still waits for the required checks: the line says so.
+      return (
+        (task.signals.exit === null ? stageLineOf(task, newest?.position ?? null) : null) ?? latest ?? 'Ready to merge.'
+      )
     case 'merged':
       return latest ?? 'Merged.'
     case 'closed':
@@ -542,6 +567,9 @@ function addSilence(task: TaskPicture, timeZone?: string): TaskPicture {
 /** The most runs of tasks that left the picture it remembers, so their late records stay away. */
 export const LEFT_RUNS_KEPT = 500
 
+/** The most tasks known only from an agent session's own records it holds off the board, the longest silent dropped first. */
+export const HELD_SESSION_TASKS_KEPT = 100
+
 /** Every run of a task on the board, and the latest `LEFT_RUNS_KEPT` runs of tasks that left it. */
 function boundedLoops(loops: Picture['loops'], tasks: readonly { task: number }[]): Picture['loops'] {
   const onBoard = new Set(tasks.map((t) => t.task))
@@ -584,18 +612,18 @@ export function tick(
     }
     tasks.push(next)
   }
-  // A held end-only task leaves an hour after its end record too, keeping its loops like any task that left.
+  // A task held with its end leaves an hour after that record too, keeping its loops like any task that left.
   let loops = picture.loops
-  let endOnly: Picture['endOnly']
-  for (const [key, held] of Object.entries(picture.endOnly ?? {})) {
-    if (hasLeft(held, now)) loops = withLoops(loops, held.loopIds, held.task)
-    else endOnly = { ...endOnly, [key]: held }
+  let held: Picture['held']
+  for (const [key, task] of Object.entries(picture.held ?? {})) {
+    if (hasLeft(task, now)) loops = withLoops(loops, task.loopIds, task.task)
+    else held = { ...held, [key]: task }
   }
   // A task that left keeps its loops, so a later record of the same run is known as the run of a task that left and is
   // not read into a fresh task (`reduceRecord`). The runs of tasks that left are kept up to a fixed count, the oldest
   // dropped first, so a server that runs for months holds a bounded map.
   return {
-    picture: withEndOnly({ ...picture, now, tasks: ordered(tasks), loops: boundedLoops(loops, tasks) }, endOnly),
+    picture: withHeld({ ...picture, now, tasks: ordered(tasks), loops: boundedLoops(loops, tasks) }, held),
     changed: changed.sort((a, b) => a - b),
     removed: removed.sort((a, b) => a - b)
   }
@@ -684,6 +712,18 @@ function isVibeRecord(record: OtelRecord): boolean {
   return record.resource[A.flowId] === 'vibe' || record.attributes[A.workflowName] === 'vibe'
 }
 
+/** The names the log SDK's session hooks write under: Claude Code's and Codex's own, one for each host. */
+const SESSION_WRITERS: ReadonlySet<unknown> = new Set(['claude-code', 'codex'])
+
+/**
+ * Whether an agent session's own hooks wrote the record: its start and end, its agents' turns, their steps. A session
+ * marked with a task keeps that mark after the task is merged, so such a record says a chat goes on, not that the task
+ * does. A review run, a loop run and the forge sync write under other names, so their records are never one of these.
+ */
+function isSessionRecord(record: OtelRecord): boolean {
+  return SESSION_WRITERS.has(record.resource[A.serviceName])
+}
+
 function changeNumber(value: unknown): number | null {
   const raw = typeof value === 'number' ? String(value) : text(value)
   return raw !== null && /^\d+$/.test(raw) && Number(raw) > 0 ? Number(raw) : null
@@ -710,6 +750,11 @@ function withSeat(
 }
 
 /** A seat's state when its turn ended: an error is no word back, an escalation needs a person, anything else is done. */
+/** The round with each reviewer that finished without a verdict read as done: its run says every reviewer approved. */
+function withApprovals(round: RoundPicture): RoundPicture {
+  return { ...round, seats: round.seats.map((s) => (s.state === 'no_verdict' ? { ...s, state: 'done' } : s)) }
+}
+
 function seatStateAfterTurn(record: OtelRecord): { seat: SeatState; agent: RoundPicture['agents'][string] } {
   if (record.attributes[A.errorType] !== undefined) return { seat: 'no_word', agent: 'failed' }
   if (record.attributes[A.agentOutcome] === 'escalation') return { seat: 'needs_you', agent: 'escalated' }
@@ -915,7 +960,9 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
         next = withRound(next, round, (r) => {
           // A reviewer's verdict, read before its turn ended, is its seat's state: a finished turn never overwrites it.
           const verdictRead = after.seat === 'done' && r.reviewers.some((v) => v.role === role)
-          const state = verdictRead ? (r.seats.find((s) => s.seat === role)?.state ?? after.seat) : after.seat
+          // A reviewer that finished has approved nothing until its verdict is read.
+          const finished = after.seat === 'done' && role !== DEVELOPER_SEAT ? 'no_verdict' : after.seat
+          const state = verdictRead ? (r.seats.find((s) => s.seat === role)?.state ?? finished) : finished
           const seatNow = r.seats.find((s) => s.seat === role)
           // The turn's end is the span's end; its start stays the started record's, else the span's own start.
           const times = {
@@ -1000,6 +1047,8 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     if (!late && (outcome === 'ready' || outcome === 'stopped')) {
       signals.endedReady = outcome === 'ready'
       signals.stop = outcome === 'stopped' ? { condition: 'stopped' } : null
+      // A vibe review writes no verdict record; it ends ready only once both approvals are posted.
+      if (outcome === 'ready') next = { ...next, rounds: next.rounds.map(withApprovals) }
       markEnd()
     }
   } else if (isSpanOf(record, S.run)) {
@@ -1014,6 +1063,9 @@ function readOtelRecord(task: TaskPicture, record: OtelRecord, event: RecordEven
     next = { ...withPr(next, changeNumber(a[A.change])), prUrl: text(a[A.changeLink]) }
   } else if (record.name === E.changeConflicted) {
     if (!late) signals.endedReady = false
+  } else if (record.name === E.stageChanged) {
+    // An approved run sent back to its developer, such as by a failed required check, is at work again and not ready.
+    if (!late && a[A.stageTo] === 'develop') signals.endedReady = false
   } else if (record.name === E.changeMerged || record.name === E.changeClosed) {
     signals.change = {
       state: record.name === E.changeMerged ? 'merged' : 'closed',
@@ -1292,11 +1344,13 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
   if (known === undefined && record.traceId !== '' && read.loops[record.traceId] === id) {
     return read
   }
-  // A merged or closed record alone adds no row: a task the picture holds no other record of would have no title, no
-  // rounds and no pull request. It is held off the board, its end read, until another record of the task arrives.
-  const held = known === undefined ? read.endOnly?.[String(id)] : undefined
+  // Two kinds of task add no row, since it would have no title, no rounds and no pull request: one the picture holds
+  // only a merged or closed record of, and one it holds only an agent session's own records of. Each is held off the
+  // board, all of it read, until a record that is not of its kind arrives.
+  const held = known === undefined ? read.held?.[String(id)] : undefined
+  const heldEnded = held === undefined ? null : held.signals.change !== null
   const endRecord = record.name === E.changeMerged || record.name === E.changeClosed
-  const holdsEndOnly = known === undefined && endRecord
+  const holds = known === undefined && (endRecord ? heldEnded !== false : isSessionRecord(record) && heldEnded !== true)
   let task = known ?? held ?? newTask(id, event.receivedAt)
   // A run started on another trace begins the task over. A vibe task's review and session runs are traces of one task,
   // so a start of either joins what the other recorded (its pull request, its merge) and never begins it over.
@@ -1321,26 +1375,35 @@ export function reduceRecord(picture: Picture, event: RecordEvent): Picture {
 
   const settled = settle(task, read.now)
   const left = hasLeft(settled, read.now)
-  const endOnly = withoutHeld(read.endOnly, id)
-  if (holdsEndOnly && !left) return { ...read, endOnly: { ...endOnly, [String(id)]: settled } }
+  const others = withoutHeld(read.held, id)
+  if (holds && !left) return { ...read, held: boundedHeld({ ...others, [String(id)]: settled }) }
   // The record's run belongs to the task; a task that was held also keeps the runs its held end was read on.
   const loops = withLoops(read.loops, held === undefined ? [record.traceId] : task.loopIds, id)
-  const others = read.tasks.filter((t) => t.task !== id)
-  const kept = left ? others : [...others, settled]
-  return withEndOnly({ ...read, loops, tasks: ordered(kept) }, endOnly)
+  const rest = read.tasks.filter((t) => t.task !== id)
+  const kept = left ? rest : [...rest, settled]
+  return withHeld({ ...read, loops, tasks: ordered(kept) }, others)
 }
 
-/** The picture holding the end-only tasks given; with no `endOnly` key at all when there are none. */
-function withEndOnly(picture: Picture, endOnly: Picture['endOnly']): Picture {
-  const { endOnly: _previous, ...rest } = picture
-  return endOnly === undefined ? rest : { ...rest, endOnly }
+/** The picture holding the off-board tasks given; with no `held` key at all when there are none. */
+function withHeld(picture: Picture, held: Picture['held']): Picture {
+  const { held: _previous, ...rest } = picture
+  return held === undefined ? rest : { ...rest, held }
 }
 
-/** The held end-only tasks without one task; absent when none is left. */
-function withoutHeld(endOnly: Picture['endOnly'], id: number): Picture['endOnly'] {
-  if (endOnly === undefined || !(String(id) in endOnly)) return endOnly
-  const { [String(id)]: _gone, ...rest } = endOnly
+/** The held tasks without one task; absent when none is left. */
+function withoutHeld(held: Picture['held'], id: number): Picture['held'] {
+  if (held === undefined || !(String(id) in held)) return held
+  const { [String(id)]: _gone, ...rest } = held
   return Object.keys(rest).length > 0 ? rest : undefined
+}
+
+/** The held tasks, those known only from session records kept to the newest `HELD_SESSION_TASKS_KEPT` by last sign. */
+function boundedHeld(held: Record<string, TaskPicture>): Record<string, TaskPicture> {
+  const sessions = Object.entries(held).filter(([, task]) => task.signals.change === null)
+  if (sessions.length <= HELD_SESSION_TASKS_KEPT) return held
+  sessions.sort(([, a], [, b]) => a.lastSign - b.lastSign)
+  const dropped = new Set(sessions.slice(0, sessions.length - HELD_SESSION_TASKS_KEPT).map(([key]) => key))
+  return Object.fromEntries(Object.entries(held).filter(([key]) => !dropped.has(key)))
 }
 
 /** The loops map with each of the runs given belonging to the task; the same map when it already says so. */

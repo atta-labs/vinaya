@@ -16,6 +16,7 @@
     "@vinaya/cms": "workspace:*",
     "@vinaya/mission-control": "workspace:*",
     "@vinaya/mission-control-reading": "workspace:*",
+    "@vinaya/statistics-reading": "workspace:*",
     "@vinaya/ui": "workspace:*",
     "lucide-react": "^1.7.0",
     "motion": "^12.38.0",

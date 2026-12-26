@@ -1,10 +1,12 @@
 import type { MissionControlState, RepositoryState } from '@vinaya/mission-control'
-import { boardStatus, type Pulse, pulseOf } from '@vinaya/ui'
+import type { Pulse } from '@vinaya/ui'
 import { type Standing, sinceText } from './standing'
+import { type LiveState, liveStatusOf } from './status'
 import { LIVE_REPOSITORY_ID, type LivePicture } from './wire'
 
 /* The live picture as the Brain's own components take it. How the reading stands is said in the source states Studio
-   already has, so the board, its badge and the header's dot say it here as they do there. */
+   already has, so the board and its badge say it here as they do there. The header's dot is this site's own: it follows
+   the rule of the "Live" link that leads here. */
 
 type SourceStatus = RepositoryState['status']
 
@@ -52,14 +54,22 @@ export function boardState(picture: LivePicture | null, standing: Standing, time
   }
 }
 
-/** The header's dot: the board's own standing, in words a visitor reads out once, not at every second. */
-export function livePulse(state: MissionControlState, standing: Standing): Pulse {
+/** The dot for each answer of the "Live" link's rule. */
+const PULSES: Record<LiveState, Pulse> = {
+  live: { tone: 'live', text: 'live' },
+  quiet: { tone: 'idle', text: 'the Log is quiet' },
+  down: { tone: 'down', text: 'not receiving from the Log' }
+}
+
+/**
+ * The header's dot, by the rule of the "Live" link's hexagon, so the two agree. Records the reading leaves out do not
+ * colour it: the board says that above its rows. Its words stay the same from second to second, to be read out once.
+ */
+export function livePulse(picture: LivePicture | null, standing: Standing, now: number): Pulse {
   if (standing === 'loading') return { tone: 'idle', text: 'connecting' }
-  if (standing === 'offline') return { tone: 'down', text: 'offline' }
   if (standing === 'unavailable') return { tone: 'down', text: 'not available' }
-  const status = boardStatus(state)
-  const { tone } = pulseOf(state, status)
-  return { tone, text: tone === 'live' ? 'live' : status.label.toLowerCase() }
+  if (standing === 'offline' || picture === null) return { tone: 'down', text: 'offline' }
+  return PULSES[liveStatusOf(picture, now).state]
 }
 
 /** The dot's hover title: its words, and how old the picture on screen is. */

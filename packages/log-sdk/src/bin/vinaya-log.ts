@@ -102,7 +102,7 @@ function startForgeSync(repoRoot: string, runId: string): void {
     child.on('error', () => {})
     child.unref()
   } catch {
-    // The sync is tried again at the next turn's end and by `vinaya-log forge sync`.
+    // The sync is tried again at a later hook and by `vinaya-log forge sync`.
   }
 }
 
@@ -176,7 +176,7 @@ export async function main(argv: string[]): Promise<number> {
       } else if (argv[1] === 'codex' && argv.length === 2) {
         outcome = await recordCodexHook(await stdin(8 * 1024 * 1024), () => located(process.cwd()))
       }
-      if (outcome !== undefined && where !== undefined) startForgeSync(where.repoRoot, outcome.turnEnded)
+      if (outcome !== undefined && where !== undefined) startForgeSync(where.repoRoot, outcome.syncRun)
     } catch (error) {
       // Recording is optional and stdout is the coding agent's hook protocol, so the hook still succeeds;
       // one line on standard error says why nothing was recorded.

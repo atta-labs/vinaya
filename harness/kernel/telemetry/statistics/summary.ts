@@ -102,7 +102,7 @@ export type NotPassed = {
  * read differently: collecting reads every stored summary of an older version again, whole, from the Log server.
  * A summary stored before versions were kept has none and counts as older than every version.
  */
-export const SUMMARY_VERSION = 10
+export const SUMMARY_VERSION = 13
 
 /** The version a stored summary was built with: none recorded reads as zero, older than every version. */
 export const summaryVersionOf = (summary: RunSummary): number =>
@@ -170,6 +170,8 @@ export type RunSummary = {
   /** Present when no runner wrote the run's end and the sweep closed it: the rule it closed it by. */
   readonly sweptBecause?: string
   readonly outcome: Figure<string>
+  /** The error word the run's last exit names (`error.type`, such as `review_failed`); absent when it names none. */
+  readonly exitError?: string
   readonly stopRule: Figure<string>
   readonly rounds: Figure<number>
   readonly totalMs: Figure<number>
@@ -196,6 +198,8 @@ export type RunSummary = {
   readonly phaseTimeMs: Figure<Readonly<Record<string, TimeTotal>>>
   /** The process the run start names (`vinaya.process.name`): the process for a Vinaya run, the host for a hook run. */
   readonly processName: Figure<string>
+  /** Present when a test file wrote the run (`service.name` names one): the file. Such a run is no work of the repository. */
+  readonly testFile?: string
   readonly processVersion: Figure<string>
   readonly flowVersion: Figure<string>
   readonly processDigest: Figure<string>
@@ -377,6 +381,17 @@ function summarizeSeats(
   const codingAgents = new Set<string>(
     [...spans, ...startedOnly].map((r) => str(r.attributes, A.codingAgent)).filter((v): v is string => v !== null)
   )
+  const namedIn = (value: string | null | undefined): string[] =>
+    (value ?? '')
+      .split(',')
+      .map((m) => m.trim())
+      .filter((m) => m !== '' && !codingAgents.has(m))
+  const exact = new Map<string, string>()
+  for (const span of spans) {
+    const asked = str(span.attributes, A.requestModel)
+    const [reported, ...more] = namedIn(str(span.attributes, A.responseModel))
+    if (asked !== null && reported !== undefined && more.length === 0) exact.set(asked, reported)
+  }
   const seats: SeatSummary[] = []
   const all: Interval[] = []
   for (const seat of [...seatNames].sort()) {
@@ -393,14 +408,18 @@ function summarizeSeats(
     let unknownUsage = 0
     let usageLimited = 0
     let unknownCost = 0
-    // What the agent reported, else what it was asked to run, else the run start.
+    // Per turn, what the agent reported, else what it was asked to run; the run start only when no turn names one.
+    // A turn that reported none (cut off, or an agent that reports no model) still ran on the model it was asked for,
+    // whatever the seat's other turns reported. One turn may report several models, comma-separated.
     // A value equal to a coding agent this run's agent spans record is a vendor, not a model.
+    // A name asked for (`opus`) that another turn of the run reported as one exact model is that model.
     const own = [...mine, ...startedOnly.filter((r) => seatOfAgent(r) === seat)]
-    const reported = own.map((r) => str(r.attributes, A.responseModel)).filter((v): v is string => v !== null)
-    const requested = own.map((r) => str(r.attributes, A.requestModel)).filter((v): v is string => v !== null)
-    const fromStartList = fromStart === undefined ? [] : [fromStart]
-    const tiers = [reported, requested, fromStartList].map((tier) => tier.filter((m) => !codingAgents.has(m)))
-    const models = new Set<string>(tiers.find((tier) => tier.length > 0) ?? [])
+    const ofTurns = own.flatMap((r) => {
+      const reported = namedIn(str(r.attributes, A.responseModel))
+      if (reported.length > 0) return reported
+      return namedIn(str(r.attributes, A.requestModel)).map((asked) => exact.get(asked) ?? asked)
+    })
+    const models = new Set<string>(ofTurns.length > 0 ? ofTurns : namedIn(fromStart))
     for (const span of mine) {
       const interval = intervalOf(span)
       if (interval === null) unfinished += 1
@@ -421,9 +440,13 @@ function summarizeSeats(
       }
       const text = (key: string): string | null =>
         str(span.attributes, key) ?? extra.map((e) => str(e.attributes, key)).find((v) => v != null) ?? null
-      const input = read(A.usageInputTokens).value
+      const recordedInput = read(A.usageInputTokens).value
       const output = read(A.usageOutputTokens).value
       const cache = read(A.usageCacheReadInputTokens).value
+      // Input includes the cache read, so an input below its own cache read was written by a writer that left the
+      // cache read out: it is added back, and every turn's input then means the same.
+      const input =
+        recordedInput !== null && cache !== null && recordedInput < cache ? recordedInput + cache : recordedInput
       const cost = read(A.usageCost).value
       const usageReason = text(A.usageUnknownReason)
       if (input === null && output === null && cache === null) {
@@ -909,6 +932,8 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
   })
   const phaseSpans = records.filter((r) => isSpan(r, S.phase))
 
+  const writer = str(records.find((r) => r.name === E.runStarted)?.resource ?? {}, A.serviceName)
+  const testFile = writer !== null && /\.test\.[cm]?[jt]sx?$/.test(writer) ? writer : null
   const resourceOf = (key: string): string | null => {
     for (const r of [anchor, ...records]) {
       const value = str(r.resource, key) ?? str(r.attributes, key)
@@ -943,6 +968,12 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
   const swept =
     finished && str(spanAttrs, A.actor) === 'sweep' ? (str(spanAttrs, A.reason) ?? 'no rule recorded') : null
 
+  const lastExit = records
+    .filter((r) => isEvent(r, E.exited))
+    .sort(byTime)
+    .at(-1)
+  const exitError = lastExit === undefined ? null : str(lastExit.attributes, A.errorType)
+
   return {
     runId: figureOf(own(A.runId), 'no run id recorded'),
     traceId: anchor.traceId,
@@ -952,6 +983,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
     finished,
     ...(swept === null ? {} : { sweptBecause: swept }),
     outcome: ended(str(spanAttrs, A.runOutcome), 'no run outcome recorded'),
+    ...(exitError === null ? {} : { exitError }),
     stopRule:
       stop === undefined
         ? unknown('no stop rule recorded')
@@ -1004,6 +1036,7 @@ export function summarizeRun(records: readonly OtelRecord[]): RunSummary | null 
         ? unknown('no phase span recorded')
         : known(totals(phaseSpans, (r) => str(r.attributes, A.phaseName) ?? 'unrecorded')),
     processName: figureOf(own(A.processName), 'no process name recorded'),
+    ...(testFile === null ? {} : { testFile }),
     processVersion: figureOf(own(A.processVersion) ?? resourceOf(A.processVersion), 'no process version recorded'),
     flowVersion: figureOf(resourceOf(A.flowVersion), 'no flow version recorded'),
     processDigest: figureOf(resourceOf(A.processDigest), 'no process digest recorded'),

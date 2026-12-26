@@ -10,6 +10,9 @@ Statistics is the Studio screen that says what the Log adds up to. It answers te
 - A cause. Answers describe what the Log recorded; they never say one choice caused another. Every Statistics screen ends with that line.
 - A half-counted figure. While runs are still being read, no figure shows.
 - A run that has not ended, or one that names no task, plan task or phase. Both are counted as left out, never used.
+- Vibe issues, the work a person and an agent do together in a chat session, among the answers. Their review runs are counted beside the coverage and stand behind none of the answers; they have a part of their own (see Vibe issues below). A run a test file wrote into the Log is left out and counted beside them. Merged work that recorded no run is in no count, and the page says so.
+- The time answer's whole is each run's start to its own end, pauses and the wait for the merge included; a run the sweep closed is left out of it. Its pauses are read over the runs that paused, with their number, since most runs never pause.
+- Runs that did not go green because a later run of the same task took over are named as such on the first card.
 
 ## The board
 
@@ -20,6 +23,14 @@ At `/statistics`. From the top:
 - **Answer cards.** One card per question, three to a row when the board is over 1100px wide, two from 700px, one below; the widths are the board's own, not the screen's. A card shows its number and question, the figure and what it counts, one bar per key (a model, a seat, a check, a version, a change size), the unknown figures grouped by reason, each with how many runs (or, for a seat's figure, seats) it touches, its coverage and an **Open** link. The parts of the cards in one row line up.
 
 A run counts under a process only when its records name that workflow: a Vinaya run by its process name `vinaya`, or, in a summary kept before the name was summarized, by its process version. A Superpowers run records the process name `superpowers` and a GSD run `gsd`, so those two filters find their runs; a run with any other name, or with neither a name nor a version, counts under no process.
+
+## Vibe issues
+
+A part under the answer cards, drawn only for Vinaya strict with no project chosen and only when a vibe issue was first reviewed in the period. An issue belongs to the period of its first review and keeps every review it had. Six cards, `V1` to `V6`, which open nothing: how many issues were approved, reviews per issue, how the reviews ended, the time from the first review to the merge, the reviewers' tokens, and the reviewers' models. They read the run each review records; a merge is joined by the Issue number a merge record names, and only the live page reads those records: elsewhere the card says so.
+
+A review ends with both approvals, with a reviewer who did not approve or did not finish (`review_refused`), or because the review itself stopped (any other error); why it stopped is not recorded. A median of an even count is the lower of the two middle values, as everywhere on the page.
+
+Under the cards, "Not recorded yet" names what the Log does not hold of this work, with the reason: the findings, the time before the pull request, work never shipped, the chat session's own tokens, time and model, the number of sessions, failed checks, and the area changed.
 
 ## States
 
@@ -42,7 +53,7 @@ At `/statistics/<answer>`, where `<answer>` is `q1` to `q10` or `confidence`; an
 
 Studio counts nothing itself. It reads each repository's Log the way `vinaya stats` does ([`harness/kernel/telemetry/statistics.md`](../../../harness/kernel/telemetry/statistics.md)): `collectSummaries` reads the same Log source Mission Control follows (the log server's records route, or the repository's local Log folder), summarises each run once into the repository's statistics store under `<runtimeDir>/statistics`, and the eleven questions are answered by `STATISTICS_QUESTIONS` over those summaries. A finished run whose files did not change is not read again.
 
-The server's translator (`src/server/statistics/present.ts`) turns those answers into the picture the components draw: it filters the runs by period and process, writes every figure and every unknown reason in plain words, and lists the runs behind each key. It is a pure function of the summaries, the filters and the clock.
+The translator (`presentStatisticsPicture` and `presentStatisticsDetail`, in the shared package `@vinaya/statistics-reading`; `src/server/statistics/present.ts` re-exports it) turns those answers into the picture the components draw: it filters the runs by period and process, writes every figure and every unknown reason in plain words, and lists the runs behind each key. It is a pure function of the summaries, the filters and the clock.
 
 - **Freshness.** A repository's summaries are kept for 15 seconds; a request inside that window reuses them, and a read that failed is never kept.
 - **Credentials.** A Log server is read with the repository's `logs.readHeaders`, resolved on the server; a missing credential is reported by name, never by value, and never leaves the server.
@@ -58,4 +69,5 @@ The board, the opened answer, the states and a short list of every question (`St
 Statistics' data with no React in it — the filters, the picture, the reply the endpoint sends, fixed page links, and a fixed copy of real answers — is its own package, `@vinaya/statistics`.
 
 - **Demo.** At `/demo/statistics`, the real board on the demo Log (see [`studio.md`](studio.md)), each answer opened at `/demo/statistics/<answer>`: the same pages, endpoint, collect, answers and translation as a real repository, at the demo's endpoint, `/api/demo/statistics`. Only the Log is made up.
-- **The snapshot.** A copy of the real answers from Vinaya's own Log, taken with this server's translator: every period and process picture, and every answer opened over the last 30 days with the first five runs behind each key. The public site's Statistics page shows it. It is generated, never written by hand, and says the date it was taken.
+- **The live page.** The public site shows the board and the opened answers of Vinaya's own repository at `/live/statistics`, with the same translator. Its server has no checkout and no lasting disk, so it summarizes the runs from the Log server's records route in memory (`createLogRuns`, in `@vinaya/statistics-reading`). It has no project registry: a run is counted under the projects it recorded itself. Its workflow is Vinaya strict alone.
+- **The snapshot.** A copy of the real answers from Vinaya's own Log, taken with the same translator: every period and process picture, and every answer opened over the last 30 days with the first five runs behind each key. The public site's Statistics page shows it. It is generated, never written by hand, and says the date it was taken.

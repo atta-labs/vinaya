@@ -1,7 +1,7 @@
 'use client'
 
 import { STATISTICS_PROCESS_LABELS, STATISTICS_PROCESSES, type StatisticsProcess } from '@vinaya/statistics'
-import { ChevronDown, Menu } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Menu } from 'lucide-react'
 import {
   Button,
   DropdownMenu,
@@ -30,6 +30,8 @@ export const NO_REPOSITORY_YET = 'No repository yet'
 export type BrainScreen = { label: string; href: string; active: boolean }
 
 export type BrainHeaderProps = {
+  /** A quiet link out of the Brain, before its mark, for an app that is part of a larger site; absent, none shows. */
+  back?: { href: string; label: string }
   /** Where the mark leads: the screen the Brain opens on. */
   homeHref: string
   /** The screens, in the order the tabs show them. */
@@ -59,6 +61,7 @@ export type BrainHeaderProps = {
  * Brain never mixes either.
  */
 export function BrainHeader({
+  back,
   homeHref,
   screens,
   repositories,
@@ -72,6 +75,8 @@ export function BrainHeader({
   paused,
   onPause
 }: BrainHeaderProps) {
+  // Where there is one workflow to pick, a narrow header leaves its name to the menu, so the repository's can be read.
+  const onlyWorkflow = workflows.length === 1 && 'max-sm:hidden'
   const repositoryFilter = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -79,10 +84,10 @@ export function BrainHeader({
           <span className='min-w-0 truncate' data-header-field='repository-filter'>
             {chosen ?? NO_REPOSITORY_YET}
           </span>
-          <span aria-hidden className='text-muted-foreground'>
+          <span aria-hidden className={cn('text-muted-foreground', onlyWorkflow)}>
             ·
           </span>
-          <span className='min-w-0 truncate' data-header-field='workflow-filter'>
+          <span className={cn('min-w-0 truncate', onlyWorkflow)} data-header-field='workflow-filter'>
             {STATISTICS_PROCESS_LABELS[workflow]}
           </span>
           <ChevronDown aria-hidden />
@@ -132,6 +137,20 @@ export function BrainHeader({
     )
   return (
     <header className='flex items-center gap-x-4 border-b border-border [background:var(--header-background)] px-4 py-3 font-mono sm:gap-x-6 sm:px-6 sm:py-3.5'>
+      {/* The way out reads as a step before the Brain, a line between them; narrow, its arrow stands alone. */}
+      {back && (
+        <NextLink
+          href={back.href}
+          variant='nav'
+          aria-label={`Back to ${back.label}`}
+          title={`Back to ${back.label}`}
+          className='flex min-h-6 min-w-6 shrink-0 items-center gap-2 text-sm sm:border-r sm:border-border sm:pr-6'
+          data-header-field='back'
+        >
+          <ArrowLeft aria-hidden className='size-4' />
+          <span className='hidden sm:inline'>{back.label}</span>
+        </NextLink>
+      )}
       {/* Vinaya Brain's own mark, no words: it leads home, and its name is read out to assistive technology. */}
       <NextLink
         href={homeHref}

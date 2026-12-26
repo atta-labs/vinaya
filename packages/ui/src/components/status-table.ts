@@ -99,7 +99,8 @@ export const STATUS_TABLE: { readonly [K in StatusKind]: Readonly<Record<StatusS
     done: { word: 'Done', role: 'success', drawing: 'the agent’s icon' },
     changes_requested: { word: 'Changes requested', role: 'destructive', drawing: 'the agent’s icon, dashed' },
     needs_you: { word: 'Needs a person', role: 'warning', drawing: 'the agent’s icon' },
-    no_word: { word: 'No word back', role: 'muted-foreground', drawing: 'the agent’s icon, dashed' }
+    no_word: { word: 'No word back', role: 'muted-foreground', drawing: 'the agent’s icon, dashed' },
+    no_verdict: { word: 'Finished, no verdict recorded', role: 'muted-foreground', drawing: 'the agent’s icon' }
   }
 }
 

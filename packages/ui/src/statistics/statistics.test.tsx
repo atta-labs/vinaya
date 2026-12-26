@@ -41,6 +41,33 @@ describe('the board', () => {
   })
 })
 
+describe('the vibe issues', () => {
+  const picture = demoStatisticsPicture(DEFAULT_STATISTICS_FILTERS)
+  if (picture.kind !== 'answers') throw new Error('the demo has no answers')
+  const [answer] = picture.answers
+  if (!answer) throw new Error('the demo has no first answer')
+  const vibe = {
+    coverage: '2 issues · 3 reviews',
+    cards: [{ ...answer, id: 'vibe-v1', number: 'V1', question: 'How many vibe issues are approved?' }],
+    notRecorded: [{ what: 'Area changed', why: 'a review names no files' }]
+  }
+
+  test('stand in a part of their own after the answers, with what is not recorded, and open nothing', () => {
+    const markup = renderToStaticMarkup(<StatisticsBoard picture={{ ...picture, vibe }} links={links} />)
+    const part = markup.slice(markup.indexOf('data-slot="statistics-vibe"'))
+    expect(markup.indexOf('data-slot="statistics-vibe"')).toBeGreaterThan(
+      markup.indexOf('data-slot="statistics-answer-grid"')
+    )
+    expect(part).toContain('How many vibe issues are approved?')
+    expect(part).toContain('NOT RECORDED')
+    expect(part).not.toContain('aria-label="Open V1"')
+  })
+
+  test('are not drawn when the picture has none', () => {
+    expect(renderToStaticMarkup(<StatisticsBoard picture={picture} links={links} />)).not.toContain('Vibe issues')
+  })
+})
+
 describe('a board with no answer to show', () => {
   const gap = (...reached: boolean[]): StatisticsGap => ({
     title: 'Log server not reached.',

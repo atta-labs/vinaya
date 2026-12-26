@@ -11,7 +11,14 @@ import { STATUS_TABLE, statusOf } from './status-table'
 import { Text } from './typography/text'
 
 /** What the glyph's seat is doing, in the order a round moves through them. */
-export type ActivityGlyphState = 'not_started' | 'working' | 'done' | 'changes_requested' | 'needs_you' | 'no_word'
+export type ActivityGlyphState =
+  | 'not_started'
+  | 'working'
+  | 'done'
+  | 'changes_requested'
+  | 'needs_you'
+  | 'no_word'
+  | 'no_verdict'
 
 /** The agent icon a seat is drawn with, by its registry name, or a plain mark for a seat with no icon of its own. */
 export type ActivityGlyphMark = 'developer' | 'reviewer' | 'security-reviewer' | 'dot'
@@ -23,7 +30,8 @@ export const ACTIVITY_GLYPH_STATE_LABELS: Record<ActivityGlyphState, string> = {
   done: STATUS_TABLE.seat.done.word.toLowerCase(),
   changes_requested: STATUS_TABLE.seat.changes_requested.word.toLowerCase(),
   needs_you: STATUS_TABLE.seat.needs_you.word.toLowerCase(),
-  no_word: STATUS_TABLE.seat.no_word.word.toLowerCase()
+  no_word: STATUS_TABLE.seat.no_word.word.toLowerCase(),
+  no_verdict: STATUS_TABLE.seat.no_verdict.word.toLowerCase()
 }
 
 /** The states whose icon is dashed: the line is a second cue where the colour alone could be confused. */

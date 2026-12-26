@@ -1,4 +1,4 @@
-import type { StatisticsAnswer, StatisticsAnswerId } from '@vinaya/statistics'
+import type { StatisticsAnswer, StatisticsAnswerId, StatisticsCard } from '@vinaya/statistics'
 import { ChevronRight } from 'lucide-react'
 import { Button, Heading, Stat, Text } from '../components'
 import { NextLink } from '../lib/next-link'
@@ -30,7 +30,7 @@ export function StatisticsAnswerCard({
   onOpen,
   picture = false
 }: {
-  answer: StatisticsAnswer
+  answer: StatisticsAnswer | StatisticsCard
   href?: string
   onOpen?: () => void
   /** Draw the question as plain text, so a picture inside a page adds no heading to its outline. */

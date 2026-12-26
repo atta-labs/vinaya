@@ -15,7 +15,7 @@ import {
   TERMINAL_CAP,
   TICK_INTERVAL_MS
 } from './picture-service.ts'
-import { terminalPage } from './projection.ts'
+import { repositoryView, terminalPage } from './projection.ts'
 import type { StudioRepository } from '../repositories.ts'
 
 // ---------------------------------------------------------------------------
@@ -229,6 +229,42 @@ describe('a repository with logs.otlp follows the records route', () => {
     expect(b.events.some((e) => e.type === 'changed' && e.tasks.includes(9))).toBe(true)
   })
 
+  test('a task known only from a session’s own records is in no event and nothing the page receives until its work is recorded', async () => {
+    const folder = logFolder()
+    await writeRun(folder, 7)
+    const route = recordsRoute(documentsOf(folder.repoDir))
+    const b = boot([serverRepository()], serverSource(route))
+    await b.service.start()
+    b.events.length = 0
+    const chat = connect({
+      runId: 'chat-9',
+      repository: 'acme/widgets',
+      repoRoot: join(folder.root, 'repo'),
+      runtimeDir: join(folder.root, 'runtime'),
+      destination: { folder: folder.logs },
+      workRef: '9',
+      workflow: 'vibe',
+      processName: 'claude-code'
+    })
+    chat.agent.sent({ seat: 'main', model: 'opus' })
+    chat.agent.returned({ outcome: 'done' })
+    await chat.shutdown()
+    const before = route.documents.length
+    route.documents = [...route.documents, ...documentsOf(folder.repoDir).filter((d) => !route.documents.includes(d))]
+    expect(route.documents.length).toBeGreaterThan(before)
+    await b.service.poll()
+    expect(b.snapshot().diagnostics.applied).toBe(route.documents.length)
+    expect(tasksOf(b)).toEqual([7])
+    expect(b.events.filter((e) => e.type === 'changed')).toEqual([])
+    expect(repositoryView('r', b.snapshot()).tasks.map((t) => t.task)).toEqual([7])
+
+    await writeRun(folder, 9)
+    route.documents = [...route.documents, ...documentsOf(folder.repoDir).filter((d) => !route.documents.includes(d))]
+    await b.service.poll()
+    expect(tasksOf(b)).toEqual([7, 9])
+    expect(b.events.some((e) => e.type === 'changed' && e.tasks.includes(9))).toBe(true)
+  })
+
   test('opening starts at the newest position less the stretch and states that older records are not shown', async () => {
     const folder = logFolder()
     await writeRun(folder, 1)
@@ -244,7 +280,7 @@ describe('a repository with logs.otlp follows the records route', () => {
     expect(b.snapshot().coverage.limits).toEqual([
       {
         kind: 'opening-limited',
-        detail: `opened on the ${stretch} newest records, from position ${all.length - stretch} of ${all.length}; older records are not shown.`
+        detail: `This page reads the newest ${stretch} records of the Log. A task with no record among them, such as one paused long ago, is not shown.`
       }
     ])
     expect(DEFAULT_STRETCH).toBe(5_000)

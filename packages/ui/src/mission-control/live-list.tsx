@@ -87,9 +87,13 @@ export function seatMark(seat: string): ActivityGlyphMark {
 
 const TASK_WORD = 'Task'
 
-/** The recorded title, or the word "Task" for a run that recorded none. */
-function titleOf(task: TaskView): string {
-  return task.title ?? TASK_WORD
+/** A planned task's title: its group and number, and maybe a change type, before the sentence a person reads. */
+const TITLE_PREFIX = /^\[[^\]]+\]\s+\d+\s+[—–-]\s+(?=\S)/
+const CHANGE_TYPE = /^[A-Za-z]+(?:\([^)]*\))?!?:\s+(?=\S)/
+
+/** The recorded title without the code name in front of it, so the sentence comes first; else the word "Task". */
+export function taskSentence(title: string | null): string {
+  return title === null ? TASK_WORD : title.replace(TITLE_PREFIX, '').replace(CHANGE_TYPE, '')
 }
 
 /** Whether a merged or closed row has outlived its hour, against the page's clock. Only the change's own time counts. */
@@ -152,8 +156,14 @@ function describe(kind: BoardStatusKind, repos: RepositoryState[]): BoardStatus 
       return { kind, label: 'Live', detail: 'Following the Log.' }
     case 'disconnected':
       return { kind, label: 'Disconnected', detail: `The picture below may be out of date.${why}` }
-    case 'source-limited':
-      return { kind, label: 'Source-limited', detail: 'Live, but the Log source cannot vouch for everything.' }
+    case 'source-limited': {
+      const limits = [...new Set(repos.flatMap((r) => r.coverage.limits.map((l) => l.detail)))]
+      return {
+        kind,
+        label: 'Not everything is shown',
+        detail: limits.length > 0 ? limits.join(' ') : 'The Log was not read to its newest record.'
+      }
+    }
     case 'credential-failure':
       return { kind, label: 'Credential refused', detail: `The Log refused the read credential.${why}` }
     case 'empty':
@@ -257,7 +267,7 @@ function RecordedTask({
   selected: boolean
   onOpen: (button: HTMLButtonElement) => void
 }) {
-  const title = titleOf(task)
+  const title = taskSentence(task.title)
   const { group, milestone } = task
   const sources = task.sources ?? []
   const label = `${repository} · #${task.task} · ${task.model ?? 'model unknown'} · ${task.machine ?? 'machine unknown'}`
@@ -268,7 +278,7 @@ function RecordedTask({
       <Button
         variant='link'
         size='block'
-        title={title}
+        title={task.title ?? title}
         data-cell='title'
         aria-haspopup='dialog'
         aria-expanded={selected}
@@ -346,7 +356,7 @@ function emptyWords(status: BoardStatus, aged: boolean): { title: string; text?:
     case 'credential-failure':
       return { title: 'The Log refused the read credential; no tasks received.' }
     case 'source-limited':
-      return { title: 'No tasks received, and the Log source cannot vouch that there are none.' }
+      return { title: 'No tasks received, but not everything was read.' }
     case 'live':
     case 'empty':
       return {
@@ -371,7 +381,7 @@ function emptyFeedText(status: BoardStatus): string {
     case 'credential-failure':
       return 'The Log refused the read credential; no lines received.'
     case 'source-limited':
-      return 'No lines received, and the Log source cannot vouch that there are none.'
+      return 'No lines received, but not everything was read.'
   }
 }
 
@@ -445,7 +455,7 @@ export function pulseOf(state: MissionControlState, status: BoardStatus): Pulse 
     case 'catching-up':
       return { tone: 'working', text: `catching up · ${last}` }
     case 'source-limited':
-      return { tone: 'working', text: `source-limited · ${last}` }
+      return { tone: 'working', text: `partly read · ${last}` }
     case 'credential-failure':
       return { tone: 'down', text: `credential refused · ${last}` }
     case 'disconnected':
@@ -1122,7 +1132,7 @@ export function LiveList({
           className='border-b border-border px-4 py-3.5 lg:px-6'
           reconnect={reconnect}
           detail={
-            repos.length === 0 ? undefined : (
+            repos.length < 2 ? undefined : (
               <span className='flex flex-wrap gap-x-7 gap-y-1.5'>
                 {repos.map((repo) => {
                   const standing = standingOf(repo)

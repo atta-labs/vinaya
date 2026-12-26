@@ -41,6 +41,20 @@ const linesOf = (root: ParentNode) => [...root.querySelectorAll('[data-terminal-
 const cell = (el: Element, name: string) => el.querySelector(`[data-cell="${name}"]`)?.textContent ?? null
 
 describe('the terminal lines', () => {
+  it('put a line that arrived late at its own time, and keep the arrival order within one moment', () => {
+    const html = renderToStaticMarkup(
+      createElement(TerminalView, {
+        repository: 'acme/widgets',
+        task: 7,
+        reading: 'open',
+        leftOut: 0,
+        lines: [line(1), line(5), line(6, { at: T0 + 5000 }), line(7, { at: T0 + 2000 }), line(8, { at: 0 })]
+      })
+    )
+    const rows = linesOf(new JSDOM(html).window.document)
+    expect(rows.map((r) => r.getAttribute('data-terminal-line'))).toEqual(['6', '5', '8', '7', '1'])
+  })
+
   it('render newest first with time, mark, seat, round and words, and a failed step’s error line beneath', () => {
     const html = renderToStaticMarkup(
       createElement(TerminalView, {

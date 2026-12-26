@@ -33,6 +33,9 @@
       "@attalabs/vinaya-log-sdk/catalogue": [
         "../../packages/log-sdk/src/contract/catalogue.ts"
       ],
+      "@attalabs/vinaya-log-sdk/contract": [
+        "../../packages/log-sdk/src/contract-entry.ts"
+      ],
       "@attalabs/vinaya-log-sdk/ids": [
         "../../packages/log-sdk/src/contract/ids.ts"
       ],

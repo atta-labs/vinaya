@@ -1,3 +1,4 @@
+import { TaskPageView as LibraryTaskPage } from '@vinaya/ui'
 import { VINAYA_LOG_ROLES } from '@harness/workflow/integration/log/log-roles'
 import { currentSeatTitle, EARLIER_SEAT_TITLES, SEAT_TITLES, TERMINAL_SEATS } from '@vinaya/mission-control'
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
@@ -204,6 +205,21 @@ test('shows the breadcrumb, recorded links, task state, facts and waiting instru
   expect(root.textContent).toContain(
     `Vinaya Brain only reads. Run it from a checkout of ${REPOSITORY}; this page moves on when the loop picks it up.`
   )
+})
+
+test('without a terminal reader it has no terminal, and its rounds show the same facts with nothing to press', async () => {
+  const container = document.getElementById('root') as HTMLElement
+  root = createRoot(container)
+  await act(async () =>
+    root.render(
+      <LibraryTaskPage repository={REPOSITORY} taskNumber={17} task={waitingTask} now={NOW} backHref='/live' />
+    )
+  )
+  expect(container.querySelector('[aria-label="Terminal"]')).toBeNull()
+  expect(container.textContent).not.toContain('Click an agent')
+  expect(container.querySelectorAll('[data-seat-row]')).toHaveLength(4)
+  expect(container.querySelector('[data-seat-row] button')).toBeNull()
+  expect(container.textContent).toContain('confidence 91')
 })
 
 test('says why it has no task to show, and says the connection dropped while it holds one', async () => {

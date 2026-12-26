@@ -1,3 +1,4 @@
+import { TERMINAL_IS_PUBLIC } from '@/lib/live/public-terminal'
 import { liveAnswer, liveFailure, liveReading, liveRefusal } from '@/lib/live/server'
 import { WHOLE_NUMBER } from '@/lib/live/wire'
 
@@ -8,6 +9,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 export async function GET(request: Request) {
+  if (!TERMINAL_IS_PUBLIC) return liveRefusal(404, 'this page has no terminal')
   const query = new URL(request.url).searchParams
   const task = query.get('task') ?? ''
   const after = query.get('after') ?? '0'

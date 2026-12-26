@@ -18,7 +18,7 @@ import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E } from '../contract/catalogue.js
 import { createFolderSource } from '../reader/folder-source.js'
 import type { OtelRecord } from '../reader/records.js'
 import { createReader } from '../reader/source.js'
-import { sessionMarkOf } from '../hooks/core.js'
+import { clearSessionMark, sessionMarkOf } from '../hooks/core.js'
 import { connect, type LogHandle } from '../writer/connect.js'
 
 /**
@@ -389,6 +389,38 @@ const VIBE_WORKFLOW = 'vibe'
 /** The Issue a validated `task/issue-<n>` head branch names. */
 const TASK_BRANCH = /^task\/issue-([1-9]\d*)$/
 
+/** The Issue number a mark's work reference names in this repository; `undefined` for any other reference. */
+function issueOfMark(repository: string, workRef: string): string | undefined {
+  const match = /^(?:([^#\s]+)#|#)?([1-9]\d*)$/.exec(workRef)
+  if (match === null) return undefined
+  return match[1] !== undefined && match[1].toLowerCase() !== repository.toLowerCase() ? undefined : match[2]
+}
+
+/**
+ * Takes a vibe mark off the run once its Issue's work ended: the Issue's task branch (`task/issue-<n>`) has a merged
+ * or closed pull request in this repository and no open one. It is asked by the Issue the mark names, not by the pull
+ * request the run is linked to, which can be an earlier Issue's. Only a forge that answered ends a mark.
+ */
+async function endMark(gh: Gh, folder: string, repository: string, runId: string): Promise<void> {
+  const mark = sessionMarkOf(folder, runId)
+  if (mark === undefined || mark.workflow !== VIBE_WORKFLOW) return
+  const issue = issueOfMark(repository, mark.workRef)
+  if (issue === undefined) return
+  const branch = `task/issue-${issue}`
+  const found = readJson(
+    gh,
+    ['pr', 'list', '--repo', repository, '--head', branch, '--state', 'all', '--limit', '20', '--json', PR_FIELDS],
+    z.array(pullRequest)
+  )
+  const own = (found ?? []).filter((pr) => pr.isCrossRepository !== true)
+  if (own.length === 0 || own.some((pr) => pr.state === 'OPEN')) return
+  try {
+    await clearSessionMark(folder, runId, mark)
+  } catch {
+    // A state file held or unreadable now is tried again by the next sync.
+  }
+}
+
 /**
  * The work reference the run's forge records carry. A task's records carry the qualified Issue (`owner/repo#N`), taken
  * from the session mark when it is a vibe mark naming an Issue of this repository, else from the validated
@@ -408,10 +440,8 @@ export function workRefOfPullRequest(
   const inRepository = pr.url.toLowerCase().startsWith(`https://github.com/${own}/pull/`)
   let marked: string | undefined
   if (mark !== undefined) {
-    const match = /^(?:([^#\s]+)#|#)?([1-9]\d*)$/.exec(mark.workRef)
-    if (match === null) return REFUSED
-    if (match[1] !== undefined && match[1].toLowerCase() !== own) return REFUSED
-    marked = match[2]
+    marked = issueOfMark(repository, mark.workRef)
+    if (marked === undefined) return REFUSED
   }
   if (marked !== undefined && branch !== undefined && marked !== branch) return REFUSED
   const issue = marked ?? (inRepository ? branch : undefined)
@@ -476,6 +506,7 @@ function takeLock(path: string): (() => void) | undefined {
  * and failing checks for each head commit, conflicts and their recovery, its merge or close, the merge as the run's
  * approval, and a later revert of the merge. A run is linked to its pull request by the branches its hooks recorded
  * (`vinaya.change.saved`), or else by the commits it recorded on them; each fact is written once, remembered in the folder's `.forge-sync` state.
+ * A session run marked with a vibe Issue loses the mark once that Issue's pull request was merged or closed.
  */
 export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
   const { folder, repository } = options
@@ -512,6 +543,8 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
       } catch {}
       return forge(args)
     }
+    // Whether the linked pull request's facts are still to be written: they carry the mark, so it stays until then.
+    let owed = false
     try {
       const statePath = join(stateDir, `${runId}.json`)
       const state = loadState(statePath)
@@ -544,6 +577,7 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
           }
         }
       }
+      owed = state.pr !== undefined || pr !== undefined
       if (pr === undefined) continue
 
       const wrote: string[] = []
@@ -552,7 +586,10 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
       const mark = sessionMarkOf(folder, runId)
       const workRef = workRefOfPullRequest(repository, pr, mark)
       // Ambiguous or contradictory task attribution writes nothing: the Issue is never guessed.
-      if (workRef === REFUSED) continue
+      if (workRef === REFUSED) {
+        owed = false
+        continue
+      }
       const log = open(
         runId,
         workRef,
@@ -628,8 +665,10 @@ export async function syncForge(options: SyncOptions): Promise<RunSync[]> {
       }
       // A write that failed is tried again by the next sync: the state moves only with the records.
       if (!failed) saveState(statePath, state)
+      owed = failed
       results.push({ runId, pr: pr.number, wrote: failed ? [] : wrote })
     } finally {
+      if (!owed) await endMark(gh, folder, repository, runId)
       release()
     }
   }

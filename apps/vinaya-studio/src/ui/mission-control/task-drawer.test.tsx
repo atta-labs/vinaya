@@ -274,6 +274,28 @@ test('shows the total wait only when the current wait can be aged or there is no
   }
 })
 
+test('draws the story newest first, each length on its own entry, and leaves the data oldest first', async () => {
+  const entry = (id: string, at: number, lengthMs: number | null): TaskView['story'][number] => ({
+    id,
+    at,
+    kind: 'done',
+    text: `${id} finished`,
+    personNeeded: false,
+    command: null,
+    lengthMs
+  })
+  const story = [
+    entry('oldest', NOW - 3 * MIN, 4_000),
+    entry('middle', NOW - 2 * MIN, null),
+    entry('newest', NOW - MIN, 9_000)
+  ]
+  const dialog = await show({ story })
+  const lines = Array.from(dialog.querySelectorAll('[data-story-line]'))
+  expect(lines.map((line) => line.getAttribute('data-story-line'))).toEqual(['newest', 'middle', 'oldest'])
+  expect(lines.map((line) => line.querySelector('[title="Duration"]')?.textContent)).toEqual(['9s', '', '4s'])
+  expect(story.map((line) => line.id)).toEqual(['oldest', 'middle', 'newest'])
+})
+
 test('shows story lengths, per-seat review results and known or partial usage', async () => {
   const findings = { blocking: 1, nonBlocking: 2, unclassified: 0, severities: { high: 2, low: 1 } }
   const flagged = { blocking: 1, nonBlocking: 0, unclassified: 0, severities: { flagged: 1 } }

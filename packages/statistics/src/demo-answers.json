@@ -12,7 +12,9 @@
         "read": 54,
         "used": 53,
         "unfinished": 1,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -90,7 +92,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "27%",
-          "figureLabel": "of 228 verdicts asked for changes",
+          "figureLabel": "of 228 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -126,7 +128,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "6.5M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -154,7 +156,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 76 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -165,27 +167,27 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "10m 15s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "8m 57s",
-              "share": 0.9405263388360993,
+              "share": 0.5901255597988845,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "checks",
               "value": "34s",
-              "share": 0.05947366116390069,
+              "share": 0.03731626232931286,
               "tone": "primary",
               "state": "known"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "5m 39s · 9 of 53 runs paused",
+              "share": 0.3725581778718026,
               "tone": "muted",
               "state": "known"
             }
@@ -199,7 +201,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": "84",
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "foreground",
           "bars": [
             {
@@ -210,7 +212,7 @@
               "state": "known"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "59",
               "share": 0.7023809523809523,
               "tone": "success",
@@ -281,7 +283,7 @@
             }
           ],
           "note": null,
-          "coverage": "53 runs ran checks · 1946 ran, 1921 passed"
+          "coverage": "53 runs ran checks · 1,946 ran, 1,921 passed"
         },
         {
           "id": "q7",
@@ -339,7 +341,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "0 runs stopped on it",
+              "value": "0 runs ended on it",
               "share": 0,
               "tone": "destructive",
               "state": "known"
@@ -355,7 +357,7 @@
           "unknowns": [
             {
               "what": "Recurring findings",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             }
           ],
           "note": null,
@@ -428,7 +430,7 @@
           "number": "Q11",
           "question": "Does stated confidence predict review outcome?",
           "figure": "70%",
-          "figureLabel": "of confident rounds were approved",
+          "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 10%",
           "figureTone": "foreground",
           "bars": [
             {
@@ -470,7 +472,9 @@
         "read": 4,
         "used": 4,
         "unfinished": 0,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -548,7 +552,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "60%",
-          "figureLabel": "of 10 verdicts asked for changes",
+          "figureLabel": "of 10 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -577,7 +581,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "5.2M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -598,7 +602,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 4 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -609,13 +613,13 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "6m 49s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "6m 27s",
-              "share": 1,
+              "share": 0.29587326249372053,
               "tone": "primary",
               "state": "known"
             },
@@ -627,9 +631,9 @@
               "state": "unknown"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "15m 21s · 1 of 4 runs paused",
+              "share": 0.7041267375062794,
               "tone": "muted",
               "state": "known"
             }
@@ -652,7 +656,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": null,
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "muted",
           "bars": [
             {
@@ -663,7 +667,7 @@
               "state": "unknown"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "unknown",
               "share": null,
               "tone": "muted",
@@ -679,8 +683,8 @@
           ],
           "unknowns": [
             {
-              "what": "Findings resolved",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "what": "Findings gone a round later",
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             },
             {
               "what": "Escapes",
@@ -742,7 +746,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "0 runs stopped on it",
+              "value": "0 runs ended on it",
               "share": 0,
               "tone": "destructive",
               "state": "known"
@@ -758,7 +762,7 @@
           "unknowns": [
             {
               "what": "Recurring findings",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             }
           ],
           "note": null,
@@ -819,7 +823,12 @@
               "state": "too-few"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Size of 4 green runs",
+              "why": "the green round recorded no count of changed files"
+            }
+          ],
           "note": {
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
@@ -873,7 +882,9 @@
         "read": 2,
         "used": 2,
         "unfinished": 0,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -951,7 +962,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "20%",
-          "figureLabel": "of 5 verdicts asked for changes",
+          "figureLabel": "of 5 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -980,7 +991,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "7.4M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -1001,7 +1012,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 2 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -1012,7 +1023,7 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "14m 59s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -1030,11 +1041,11 @@
               "state": "unknown"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "unknown",
+              "share": null,
               "tone": "muted",
-              "state": "known"
+              "state": "unknown"
             }
           ],
           "unknowns": [
@@ -1055,7 +1066,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": null,
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "muted",
           "bars": [
             {
@@ -1066,7 +1077,7 @@
               "state": "unknown"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "unknown",
               "share": null,
               "tone": "muted",
@@ -1082,8 +1093,8 @@
           ],
           "unknowns": [
             {
-              "what": "Findings resolved",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "what": "Findings gone a round later",
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             },
             {
               "what": "Escapes",
@@ -1145,7 +1156,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "0 runs stopped on it",
+              "value": "0 runs ended on it",
               "share": 0,
               "tone": "destructive",
               "state": "known"
@@ -1161,7 +1172,7 @@
           "unknowns": [
             {
               "what": "Recurring findings",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             }
           ],
           "note": null,
@@ -1222,7 +1233,12 @@
               "state": "too-few"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Size of 2 green runs",
+              "why": "the green round recorded no count of changed files"
+            }
+          ],
           "note": {
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
@@ -1276,7 +1292,9 @@
         "read": 186,
         "used": 185,
         "unfinished": 1,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -1353,7 +1371,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "28%",
-          "figureLabel": "of 784 verdicts asked for changes",
+          "figureLabel": "of 784 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -1389,7 +1407,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "8.4M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -1417,7 +1435,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 264 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -1428,27 +1446,27 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "11m 27s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "10m 22s",
-              "share": 0.9328671014166854,
+              "share": 0.5071409128176206,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "checks",
               "value": "45s",
-              "share": 0.06713289858331459,
+              "share": 0.036495916102016766,
               "tone": "primary",
               "state": "known"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "9m 20s · 22 of 185 runs paused",
+              "share": 0.45636317108036256,
               "tone": "muted",
               "state": "known"
             }
@@ -1462,7 +1480,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": "304",
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "foreground",
           "bars": [
             {
@@ -1473,7 +1491,7 @@
               "state": "known"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "186",
               "share": 0.6058631921824105,
               "tone": "success",
@@ -1539,7 +1557,7 @@
             }
           ],
           "note": null,
-          "coverage": "185 runs ran checks · 7140 ran, 7022 passed"
+          "coverage": "185 runs ran checks · 7,140 ran, 7,022 passed"
         },
         {
           "id": "q7",
@@ -1597,7 +1615,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "3 runs stopped on it",
+              "value": "3 runs ended on it",
               "share": 0.016216216216216217,
               "tone": "destructive",
               "state": "known"
@@ -1623,13 +1641,6 @@
           "figureTone": "foreground",
           "bars": [
             {
-              "label": "0.47.1",
-              "value": "33 runs · 1 round",
-              "share": 0.39285714285714285,
-              "tone": "primary",
-              "state": "known"
-            },
-            {
               "label": "0.48.0",
               "value": "84 runs · 1 round",
               "share": 1,
@@ -1640,6 +1651,13 @@
               "label": "0.49.2",
               "value": "68 runs · 2 rounds",
               "share": 0.8095238095238095,
+              "tone": "primary",
+              "state": "known"
+            },
+            {
+              "label": "0.47.1",
+              "value": "33 runs · 1 round",
+              "share": 0.39285714285714285,
               "tone": "primary",
               "state": "known"
             }
@@ -1692,7 +1710,7 @@
           "number": "Q11",
           "question": "Does stated confidence predict review outcome?",
           "figure": "62%",
-          "figureLabel": "of confident rounds were approved",
+          "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 19%",
           "figureTone": "foreground",
           "bars": [
             {
@@ -1734,7 +1752,9 @@
         "read": 18,
         "used": 18,
         "unfinished": 0,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -1812,7 +1832,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "42%",
-          "figureLabel": "of 38 verdicts asked for changes",
+          "figureLabel": "of 38 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -1841,7 +1861,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "7.6M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -1862,7 +1882,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 17 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -1873,13 +1893,13 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "13m 30s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "12m 12s",
-              "share": 1,
+              "share": 0.5070423999539772,
               "tone": "primary",
               "state": "known"
             },
@@ -1891,9 +1911,9 @@
               "state": "unknown"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "11m 51s · 3 of 18 runs paused",
+              "share": 0.49295760004602285,
               "tone": "muted",
               "state": "known"
             }
@@ -1916,7 +1936,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": null,
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "muted",
           "bars": [
             {
@@ -1927,7 +1947,7 @@
               "state": "unknown"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "unknown",
               "share": null,
               "tone": "muted",
@@ -1943,8 +1963,8 @@
           ],
           "unknowns": [
             {
-              "what": "Findings resolved",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "what": "Findings gone a round later",
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             },
             {
               "what": "Escapes",
@@ -2006,7 +2026,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "0 runs stopped on it",
+              "value": "0 runs ended on it",
               "share": 0,
               "tone": "destructive",
               "state": "known"
@@ -2022,7 +2042,7 @@
           "unknowns": [
             {
               "what": "Recurring findings",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             }
           ],
           "note": null,
@@ -2083,7 +2103,12 @@
               "state": "too-few"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Size of 17 green runs",
+              "why": "the green round recorded no count of changed files"
+            }
+          ],
           "note": {
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
@@ -2137,7 +2162,9 @@
         "read": 11,
         "used": 11,
         "unfinished": 0,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -2215,7 +2242,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "54%",
-          "figureLabel": "of 35 verdicts asked for changes",
+          "figureLabel": "of 35 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -2244,7 +2271,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "7.4M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -2265,7 +2292,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 6 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -2276,13 +2303,13 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "17m 32s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "13m 45s",
-              "share": 1,
+              "share": 0.7996909118584943,
               "tone": "primary",
               "state": "known"
             },
@@ -2294,9 +2321,9 @@
               "state": "unknown"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "3m 27s · 1 of 11 runs paused",
+              "share": 0.20030908814150575,
               "tone": "muted",
               "state": "known"
             }
@@ -2319,7 +2346,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": null,
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "muted",
           "bars": [
             {
@@ -2330,7 +2357,7 @@
               "state": "unknown"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "unknown",
               "share": null,
               "tone": "muted",
@@ -2346,8 +2373,8 @@
           ],
           "unknowns": [
             {
-              "what": "Findings resolved",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "what": "Findings gone a round later",
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             },
             {
               "what": "Escapes",
@@ -2409,7 +2436,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "0 runs stopped on it",
+              "value": "0 runs ended on it",
               "share": 0,
               "tone": "destructive",
               "state": "known"
@@ -2425,7 +2452,7 @@
           "unknowns": [
             {
               "what": "Recurring findings",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             }
           ],
           "note": null,
@@ -2486,7 +2513,12 @@
               "state": "too-few"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Size of 7 green runs",
+              "why": "the green round recorded no count of changed files"
+            }
+          ],
           "note": {
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
@@ -2540,7 +2572,9 @@
         "read": 371,
         "used": 370,
         "unfinished": 1,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -2617,7 +2651,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "30%",
-          "figureLabel": "of 1626 verdicts asked for changes",
+          "figureLabel": "of 1,626 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -2646,14 +2680,14 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · 1626 verdicts"
+          "coverage": "370 runs · 1,626 verdicts"
         },
         {
           "id": "q3",
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "9.2M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -2681,7 +2715,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 520 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -2692,27 +2726,27 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "12m 14s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "10m 53s",
-              "share": 0.9320767059737648,
+              "share": 0.5260907806152598,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "checks",
               "value": "48s",
-              "share": 0.0679232940262352,
+              "share": 0.03833785196776251,
               "tone": "primary",
               "state": "known"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "9m 00s · 45 of 370 runs paused",
+              "share": 0.43557136741697766,
               "tone": "muted",
               "state": "known"
             }
@@ -2726,7 +2760,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": "654",
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "foreground",
           "bars": [
             {
@@ -2737,7 +2771,7 @@
               "state": "known"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "389",
               "share": 0.5876132930513596,
               "tone": "success",
@@ -2803,7 +2837,7 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs ran checks · 15092 ran, 14827 passed"
+          "coverage": "370 runs ran checks · 15,092 ran, 14,827 passed"
         },
         {
           "id": "q7",
@@ -2861,7 +2895,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "8 runs stopped on it",
+              "value": "8 runs ended on it",
               "share": 0.021621621621621623,
               "tone": "destructive",
               "state": "known"
@@ -2894,16 +2928,16 @@
               "state": "known"
             },
             {
-              "label": "0.47.1",
-              "value": "79 runs · 1 round",
-              "share": 0.5683453237410072,
+              "label": "0.48.0",
+              "value": "84 runs · 1 round",
+              "share": 0.60431654676259,
               "tone": "primary",
               "state": "known"
             },
             {
-              "label": "0.48.0",
-              "value": "84 runs · 1 round",
-              "share": 0.60431654676259,
+              "label": "0.47.1",
+              "value": "79 runs · 1 round",
+              "share": 0.5683453237410072,
               "tone": "primary",
               "state": "known"
             },
@@ -2963,7 +2997,7 @@
           "number": "Q11",
           "question": "Does stated confidence predict review outcome?",
           "figure": "59%",
-          "figureLabel": "of confident rounds were approved",
+          "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 13%",
           "figureTone": "foreground",
           "bars": [
             {
@@ -3005,7 +3039,9 @@
         "read": 54,
         "used": 54,
         "unfinished": 0,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -3083,7 +3119,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "43%",
-          "figureLabel": "of 127 verdicts asked for changes",
+          "figureLabel": "of 127 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -3112,7 +3148,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "7.7M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -3133,7 +3169,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 50 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -3144,13 +3180,13 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "12m 26s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "11m 38s",
-              "share": 1,
+              "share": 0.48766478230879384,
               "tone": "primary",
               "state": "known"
             },
@@ -3162,9 +3198,9 @@
               "state": "unknown"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "12m 13s · 5 of 54 runs paused",
+              "share": 0.5123352176912062,
               "tone": "muted",
               "state": "known"
             }
@@ -3187,7 +3223,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": null,
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "muted",
           "bars": [
             {
@@ -3198,7 +3234,7 @@
               "state": "unknown"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "unknown",
               "share": null,
               "tone": "muted",
@@ -3214,8 +3250,8 @@
           ],
           "unknowns": [
             {
-              "what": "Findings resolved",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "what": "Findings gone a round later",
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             },
             {
               "what": "Escapes",
@@ -3277,7 +3313,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "0 runs stopped on it",
+              "value": "0 runs ended on it",
               "share": 0,
               "tone": "destructive",
               "state": "known"
@@ -3293,7 +3329,7 @@
           "unknowns": [
             {
               "what": "Recurring findings",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             }
           ],
           "note": null,
@@ -3361,7 +3397,12 @@
               "state": "too-few"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Size of 48 green runs",
+              "why": "the green round recorded no count of changed files"
+            }
+          ],
           "note": {
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
@@ -3415,7 +3456,9 @@
         "read": 30,
         "used": 30,
         "unfinished": 0,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -3493,7 +3536,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "47%",
-          "figureLabel": "of 74 verdicts asked for changes",
+          "figureLabel": "of 74 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -3522,7 +3565,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "7.4M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -3543,7 +3586,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 26 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -3554,13 +3597,13 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "14m 59s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "13m 17s",
-              "share": 1,
+              "share": 0.7941167677798416,
               "tone": "primary",
               "state": "known"
             },
@@ -3572,9 +3615,9 @@
               "state": "unknown"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "3m 27s · 2 of 30 runs paused",
+              "share": 0.20588323222015834,
               "tone": "muted",
               "state": "known"
             }
@@ -3597,7 +3640,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": null,
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "muted",
           "bars": [
             {
@@ -3608,7 +3651,7 @@
               "state": "unknown"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "unknown",
               "share": null,
               "tone": "muted",
@@ -3624,8 +3667,8 @@
           ],
           "unknowns": [
             {
-              "what": "Findings resolved",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "what": "Findings gone a round later",
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             },
             {
               "what": "Escapes",
@@ -3687,7 +3730,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "0 runs stopped on it",
+              "value": "0 runs ended on it",
               "share": 0,
               "tone": "destructive",
               "state": "known"
@@ -3703,7 +3746,7 @@
           "unknowns": [
             {
               "what": "Recurring findings",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             }
           ],
           "note": null,
@@ -3771,7 +3814,12 @@
               "state": "too-few"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Size of 26 green runs",
+              "why": "the green round recorded no count of changed files"
+            }
+          ],
           "note": {
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
@@ -3825,7 +3873,9 @@
         "read": 371,
         "used": 370,
         "unfinished": 1,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -3902,7 +3952,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "30%",
-          "figureLabel": "of 1626 verdicts asked for changes",
+          "figureLabel": "of 1,626 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -3931,14 +3981,14 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs · 1626 verdicts"
+          "coverage": "370 runs · 1,626 verdicts"
         },
         {
           "id": "q3",
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "9.2M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -3966,7 +4016,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 520 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -3977,27 +4027,27 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "12m 14s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "10m 53s",
-              "share": 0.9320767059737648,
+              "share": 0.5260907806152598,
               "tone": "primary",
               "state": "known"
             },
             {
               "label": "checks",
               "value": "48s",
-              "share": 0.0679232940262352,
+              "share": 0.03833785196776251,
               "tone": "primary",
               "state": "known"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "9m 00s · 45 of 370 runs paused",
+              "share": 0.43557136741697766,
               "tone": "muted",
               "state": "known"
             }
@@ -4011,7 +4061,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": "654",
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "foreground",
           "bars": [
             {
@@ -4022,7 +4072,7 @@
               "state": "known"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "389",
               "share": 0.5876132930513596,
               "tone": "success",
@@ -4088,7 +4138,7 @@
             }
           ],
           "note": null,
-          "coverage": "370 runs ran checks · 15092 ran, 14827 passed"
+          "coverage": "370 runs ran checks · 15,092 ran, 14,827 passed"
         },
         {
           "id": "q7",
@@ -4146,7 +4196,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "8 runs stopped on it",
+              "value": "8 runs ended on it",
               "share": 0.021621621621621623,
               "tone": "destructive",
               "state": "known"
@@ -4179,16 +4229,16 @@
               "state": "known"
             },
             {
-              "label": "0.47.1",
-              "value": "79 runs · 1 round",
-              "share": 0.5683453237410072,
+              "label": "0.48.0",
+              "value": "84 runs · 1 round",
+              "share": 0.60431654676259,
               "tone": "primary",
               "state": "known"
             },
             {
-              "label": "0.48.0",
-              "value": "84 runs · 1 round",
-              "share": 0.60431654676259,
+              "label": "0.47.1",
+              "value": "79 runs · 1 round",
+              "share": 0.5683453237410072,
               "tone": "primary",
               "state": "known"
             },
@@ -4248,7 +4298,7 @@
           "number": "Q11",
           "question": "Does stated confidence predict review outcome?",
           "figure": "59%",
-          "figureLabel": "of confident rounds were approved",
+          "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 13%",
           "figureTone": "foreground",
           "bars": [
             {
@@ -4290,7 +4340,9 @@
         "read": 54,
         "used": 54,
         "unfinished": 0,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -4368,7 +4420,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "43%",
-          "figureLabel": "of 127 verdicts asked for changes",
+          "figureLabel": "of 127 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -4397,7 +4449,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "7.7M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -4418,7 +4470,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 50 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -4429,13 +4481,13 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "12m 26s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "11m 38s",
-              "share": 1,
+              "share": 0.48766478230879384,
               "tone": "primary",
               "state": "known"
             },
@@ -4447,9 +4499,9 @@
               "state": "unknown"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "12m 13s · 5 of 54 runs paused",
+              "share": 0.5123352176912062,
               "tone": "muted",
               "state": "known"
             }
@@ -4472,7 +4524,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": null,
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "muted",
           "bars": [
             {
@@ -4483,7 +4535,7 @@
               "state": "unknown"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "unknown",
               "share": null,
               "tone": "muted",
@@ -4499,8 +4551,8 @@
           ],
           "unknowns": [
             {
-              "what": "Findings resolved",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "what": "Findings gone a round later",
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             },
             {
               "what": "Escapes",
@@ -4562,7 +4614,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "0 runs stopped on it",
+              "value": "0 runs ended on it",
               "share": 0,
               "tone": "destructive",
               "state": "known"
@@ -4578,7 +4630,7 @@
           "unknowns": [
             {
               "what": "Recurring findings",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             }
           ],
           "note": null,
@@ -4646,7 +4698,12 @@
               "state": "too-few"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Size of 48 green runs",
+              "why": "the green round recorded no count of changed files"
+            }
+          ],
           "note": {
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
@@ -4700,7 +4757,9 @@
         "read": 30,
         "used": 30,
         "unfinished": 0,
-        "noWorkReference": 0
+        "noWorkReference": 0,
+        "tests": 0,
+        "vibe": 0
       },
       "counts": [
         {
@@ -4778,7 +4837,7 @@
           "number": "Q2",
           "question": "How often do reviewers ask for changes?",
           "figure": "47%",
-          "figureLabel": "of 74 verdicts asked for changes",
+          "figureLabel": "of 74 final round verdicts asked for changes",
           "figureTone": "foreground",
           "bars": [
             {
@@ -4807,7 +4866,7 @@
           "number": "Q3",
           "question": "What does a unit of work cost?",
           "figure": "7.4M",
-          "figureLabel": "tokens for the median task, all seats",
+          "figureLabel": "tokens for the median task, all seats, cache reads included",
           "figureTone": "foreground",
           "bars": [
             {
@@ -4828,7 +4887,7 @@
           "unknowns": [
             {
               "what": "Cost in money for 26 seats",
-              "why": "their agents report tokens, not price"
+              "why": "some of their turns recorded no price"
             }
           ],
           "note": null,
@@ -4839,13 +4898,13 @@
           "number": "Q4",
           "question": "Where does the time go?",
           "figure": "14m 59s",
-          "figureLabel": "median task, start to ready",
+          "figureLabel": "median run, start to end, pauses and merge wait included",
           "figureTone": "foreground",
           "bars": [
             {
               "label": "agents working",
               "value": "13m 17s",
-              "share": 1,
+              "share": 0.7941167677798416,
               "tone": "primary",
               "state": "known"
             },
@@ -4857,9 +4916,9 @@
               "state": "unknown"
             },
             {
-              "label": "waiting",
-              "value": "0s",
-              "share": 0,
+              "label": "paused",
+              "value": "3m 27s · 2 of 30 runs paused",
+              "share": 0.20588323222015834,
               "tone": "muted",
               "state": "known"
             }
@@ -4882,7 +4941,7 @@
           "number": "Q5",
           "question": "Does the product catch anything?",
           "figure": null,
-          "figureLabel": "check failures and findings fixed",
+          "figureLabel": "failed checks, and findings gone a round later",
           "figureTone": "muted",
           "bars": [
             {
@@ -4893,7 +4952,7 @@
               "state": "unknown"
             },
             {
-              "label": "findings resolved",
+              "label": "findings gone a round later",
               "value": "unknown",
               "share": null,
               "tone": "muted",
@@ -4909,8 +4968,8 @@
           ],
           "unknowns": [
             {
-              "what": "Findings resolved",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "what": "Findings gone a round later",
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             },
             {
               "what": "Escapes",
@@ -4972,7 +5031,7 @@
           "bars": [
             {
               "label": "same finding stop",
-              "value": "0 runs stopped on it",
+              "value": "0 runs ended on it",
               "share": 0,
               "tone": "destructive",
               "state": "known"
@@ -4988,7 +5047,7 @@
           "unknowns": [
             {
               "what": "Recurring findings",
-              "why": "the comparison's lists stay empty while review reports carry no finding state"
+              "why": "no findings comparison lists one, and a run of an older version could not list any"
             }
           ],
           "note": null,
@@ -5056,7 +5115,12 @@
               "state": "too-few"
             }
           ],
-          "unknowns": [],
+          "unknowns": [
+            {
+              "what": "Size of 26 green runs",
+              "why": "the green round recorded no count of changed files"
+            }
+          ],
           "note": {
             "lead": "Too few runs",
             "text": "a band needs 5 runs before it gets a figure"
@@ -5580,7 +5644,7 @@
         "number": "Q2",
         "question": "How often do reviewers ask for changes?",
         "figure": "28%",
-        "figureLabel": "of 784 verdicts asked for changes",
+        "figureLabel": "of 784 final round verdicts asked for changes",
         "figureTone": "foreground",
         "bars": [
           {
@@ -5611,7 +5675,7 @@
         "note": null,
         "coverage": "185 runs · 784 verdicts"
       },
-      "summary": "Each review seat’s verdicts, and how many asked for changes. A seat is named as the run recorded it; findings that name no seat are counted apart.",
+      "summary": "Each review seat’s last verdict in each round, and how many asked for changes. A verdict replaced later in its round, and a review repeated after its round closed, are not counted. A seat is named as the run recorded it; findings that name no seat are counted apart.",
       "coverage": [
         {
           "value": "186",
@@ -5797,7 +5861,7 @@
         "number": "Q3",
         "question": "What does a unit of work cost?",
         "figure": "8.4M",
-        "figureLabel": "tokens for the median task, all seats",
+        "figureLabel": "tokens for the median task, all seats, cache reads included",
         "figureTone": "foreground",
         "bars": [
           {
@@ -5825,13 +5889,13 @@
         "unknowns": [
           {
             "what": "Cost in money for 264 seats",
-            "why": "their agents report tokens, not price"
+            "why": "some of their turns recorded no price"
           }
         ],
         "note": null,
         "coverage": "185 runs · 185 of 185 tasks recorded every seat"
       },
-      "summary": "Tokens per task and seat (input, output and cache reads), added over the task’s runs. A task’s total counts only when every seat recorded its usage.",
+      "summary": "Tokens per task and seat (input, with its cache reads, and output), added over the task’s runs. A task’s total counts only when every seat recorded its usage.",
       "coverage": [
         {
           "value": "186",
@@ -6085,27 +6149,27 @@
         "number": "Q4",
         "question": "Where does the time go?",
         "figure": "11m 27s",
-        "figureLabel": "median task, start to ready",
+        "figureLabel": "median run, start to end, pauses and merge wait included",
         "figureTone": "foreground",
         "bars": [
           {
             "label": "agents working",
             "value": "10m 22s",
-            "share": 0.9328671014166854,
+            "share": 0.5071409128176206,
             "tone": "primary",
             "state": "known"
           },
           {
             "label": "checks",
             "value": "45s",
-            "share": 0.06713289858331459,
+            "share": 0.036495916102016766,
             "tone": "primary",
             "state": "known"
           },
           {
-            "label": "waiting",
-            "value": "0s",
-            "share": 0,
+            "label": "paused",
+            "value": "9m 20s · 22 of 185 runs paused",
+            "share": 0.45636317108036256,
             "tone": "muted",
             "state": "known"
           }
@@ -6114,7 +6178,7 @@
         "note": null,
         "coverage": "185 runs · overlapping agents counted once"
       },
-      "summary": "The median run’s time: agents working (overlapping seats counted once), checks running, and waiting on a person.",
+      "summary": "The middle value of each part on its own, so the parts do not add up to the whole: agents working (overlapping seats counted once), checks running, and pauses, over the runs that paused. A run that never wrote its own end is left out of the whole.",
       "coverage": [
         {
           "value": "186",
@@ -6291,70 +6355,70 @@
           ]
         },
         {
-          "key": "waiting",
+          "key": "paused",
           "cells": [
             {
               "kind": "text",
-              "text": "0s",
+              "text": "9m 20s · 22 of 185 runs paused",
               "tone": "foreground"
             }
           ],
-          "runCount": 185,
+          "runCount": 22,
           "runs": [
             {
-              "id": "demo-0214-2412",
+              "id": "demo-0193-2428",
               "state": "green",
-              "title": "Task #2412",
+              "title": "Task #2428",
               "repository": "atta-labs/vinaya",
-              "reference": "#2412",
-              "taskNumber": 2412,
+              "reference": "#2428",
+              "taskNumber": 2428,
               "process": "vinaya strict 0.47.1",
               "rounds": "2 rounds",
-              "time": "14m 19s"
+              "time": "36m 48s"
             },
             {
-              "id": "demo-0213-2413",
+              "id": "demo-0189-2432",
               "state": "green",
-              "title": "Task #2413",
+              "title": "Task #2432",
               "repository": "atta-labs/vinaya",
-              "reference": "#2413",
-              "taskNumber": 2413,
+              "reference": "#2432",
+              "taskNumber": 2432,
               "process": "vinaya strict 0.47.1",
               "rounds": "3 rounds",
-              "time": "21m 15s"
+              "time": "28m 53s"
             },
             {
-              "id": "demo-0211-2414",
-              "state": "green",
-              "title": "Task #2414",
+              "id": "demo-0186-2434",
+              "state": "paused",
+              "title": "Task #2434",
               "repository": "atta-labs/vinaya",
-              "reference": "#2414",
-              "taskNumber": 2414,
+              "reference": "#2434",
+              "taskNumber": 2434,
               "process": "vinaya strict 0.47.1",
-              "rounds": "1 round",
-              "time": "14m 36s"
+              "rounds": "6 rounds",
+              "time": "30m 58s"
             },
             {
-              "id": "demo-0209-2415",
+              "id": "demo-0185-2435",
               "state": "green",
-              "title": "Task #2415",
+              "title": "Task #2435",
               "repository": "atta-labs/vinaya",
-              "reference": "#2415",
-              "taskNumber": 2415,
+              "reference": "#2435",
+              "taskNumber": 2435,
               "process": "vinaya strict 0.47.1",
-              "rounds": "1 round",
-              "time": "4m 29s"
+              "rounds": "2 rounds",
+              "time": "26m 49s"
             },
             {
-              "id": "demo-0208-2416",
+              "id": "demo-0181-2439",
               "state": "green",
-              "title": "Task #2416",
+              "title": "Task #2439",
               "repository": "atta-labs/vinaya",
-              "reference": "#2416",
-              "taskNumber": 2416,
+              "reference": "#2439",
+              "taskNumber": 2439,
               "process": "vinaya strict 0.47.1",
-              "rounds": "1 round",
-              "time": "7m 04s"
+              "rounds": "4 rounds",
+              "time": "1h 02m"
             }
           ]
         }
@@ -6368,7 +6432,7 @@
         "number": "Q5",
         "question": "Does the product catch anything?",
         "figure": "304",
-        "figureLabel": "check failures and findings fixed",
+        "figureLabel": "failed checks, and findings gone a round later",
         "figureTone": "foreground",
         "bars": [
           {
@@ -6379,7 +6443,7 @@
             "state": "known"
           },
           {
-            "label": "findings resolved",
+            "label": "findings gone a round later",
             "value": "186",
             "share": 0.6058631921824105,
             "tone": "success",
@@ -6397,7 +6461,7 @@
         "note": null,
         "coverage": "185 runs"
       },
-      "summary": "What the runs caught before merge (check failures, findings resolved) and what escaped after it.",
+      "summary": "What the runs caught before merge, and what escaped after it. A finding counts once the next review round no longer raises it, which does not prove the change fixed it.",
       "coverage": [
         {
           "value": "186",
@@ -6506,7 +6570,7 @@
           ]
         },
         {
-          "key": "findings resolved",
+          "key": "findings gone a round later",
           "cells": [
             {
               "kind": "text",
@@ -6694,9 +6758,9 @@
           }
         ],
         "note": null,
-        "coverage": "185 runs ran checks · 7140 ran, 7022 passed"
+        "coverage": "185 runs ran checks · 7,140 ran, 7,022 passed"
       },
-      "summary": "Check failures by check, as each run’s checks recorded them, and how many checks ran and passed.",
+      "summary": "Failures by check, as each run’s checks recorded them, and how many checks ran and passed. A check that was cancelled, timed out or gave no answer is not a failure.",
       "coverage": [
         {
           "value": "186",
@@ -7386,7 +7450,7 @@
         "bars": [
           {
             "label": "same finding stop",
-            "value": "3 runs stopped on it",
+            "value": "3 runs ended on it",
             "share": 0.016216216216216217,
             "tone": "destructive",
             "state": "known"
@@ -7403,7 +7467,7 @@
         "note": null,
         "coverage": "185 runs"
       },
-      "summary": "Findings a later round raised again, and the runs that stopped because the same finding came back.",
+      "summary": "Findings a later round raised again, and the runs whose last stop was the same finding coming back.",
       "coverage": [
         {
           "value": "186",
@@ -7448,7 +7512,7 @@
           "cells": [
             {
               "kind": "text",
-              "text": "3 runs stopped on it",
+              "text": "3 runs ended on it",
               "tone": "foreground"
             }
           ],
@@ -7571,13 +7635,6 @@
         "figureTone": "foreground",
         "bars": [
           {
-            "label": "0.47.1",
-            "value": "33 runs · 1 round",
-            "share": 0.39285714285714285,
-            "tone": "primary",
-            "state": "known"
-          },
-          {
             "label": "0.48.0",
             "value": "84 runs · 1 round",
             "share": 1,
@@ -7588,6 +7645,13 @@
             "label": "0.49.2",
             "value": "68 runs · 2 rounds",
             "share": 0.8095238095238095,
+            "tone": "primary",
+            "state": "known"
+          },
+          {
+            "label": "0.47.1",
+            "value": "33 runs · 1 round",
+            "share": 0.39285714285714285,
             "tone": "primary",
             "state": "known"
           }
@@ -7601,7 +7665,7 @@
         "note": null,
         "coverage": "185 runs · median rounds to green"
       },
-      "summary": "Runs by the process version they ran, with the median round each went green in.",
+      "summary": "Runs by the process version they started on, most runs first, with the median round each went green in.",
       "coverage": [
         {
           "value": "186",
@@ -7641,74 +7705,6 @@
         }
       ],
       "rows": [
-        {
-          "key": "0.47.1",
-          "cells": [
-            {
-              "kind": "text",
-              "text": "33 runs · 1 round",
-              "tone": "foreground"
-            }
-          ],
-          "runCount": 33,
-          "runs": [
-            {
-              "id": "demo-0175-2444",
-              "state": "paused",
-              "title": "Task #2444",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2444",
-              "taskNumber": 2444,
-              "process": "vinaya strict 0.47.1",
-              "rounds": "6 rounds",
-              "time": "55m 33s"
-            },
-            {
-              "id": "demo-0176-2443",
-              "state": "green",
-              "title": "Task #2443",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2443",
-              "taskNumber": 2443,
-              "process": "vinaya strict 0.47.1",
-              "rounds": "1 round",
-              "time": "9m 40s"
-            },
-            {
-              "id": "demo-0177-2442",
-              "state": "green",
-              "title": "Task #2442",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2442",
-              "taskNumber": 2442,
-              "process": "vinaya strict 0.47.1",
-              "rounds": "1 round",
-              "time": "11m 35s"
-            },
-            {
-              "id": "demo-0178-2441",
-              "state": "green",
-              "title": "Task #2441",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2441",
-              "taskNumber": 2441,
-              "process": "vinaya strict 0.47.1",
-              "rounds": "1 round",
-              "time": "7m 38s"
-            },
-            {
-              "id": "demo-0179-2440",
-              "state": "paused",
-              "title": "Task #2440",
-              "repository": "atta-labs/vinaya",
-              "reference": "#2440",
-              "taskNumber": 2440,
-              "process": "vinaya strict 0.47.1",
-              "rounds": "6 rounds",
-              "time": "1h 32m"
-            }
-          ]
-        },
         {
           "key": "0.48.0",
           "cells": [
@@ -7842,6 +7838,74 @@
               "process": "vinaya strict 0.49.2",
               "rounds": "2 rounds",
               "time": "6m 40s"
+            }
+          ]
+        },
+        {
+          "key": "0.47.1",
+          "cells": [
+            {
+              "kind": "text",
+              "text": "33 runs · 1 round",
+              "tone": "foreground"
+            }
+          ],
+          "runCount": 33,
+          "runs": [
+            {
+              "id": "demo-0175-2444",
+              "state": "paused",
+              "title": "Task #2444",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2444",
+              "taskNumber": 2444,
+              "process": "vinaya strict 0.47.1",
+              "rounds": "6 rounds",
+              "time": "55m 33s"
+            },
+            {
+              "id": "demo-0176-2443",
+              "state": "green",
+              "title": "Task #2443",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2443",
+              "taskNumber": 2443,
+              "process": "vinaya strict 0.47.1",
+              "rounds": "1 round",
+              "time": "9m 40s"
+            },
+            {
+              "id": "demo-0177-2442",
+              "state": "green",
+              "title": "Task #2442",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2442",
+              "taskNumber": 2442,
+              "process": "vinaya strict 0.47.1",
+              "rounds": "1 round",
+              "time": "11m 35s"
+            },
+            {
+              "id": "demo-0178-2441",
+              "state": "green",
+              "title": "Task #2441",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2441",
+              "taskNumber": 2441,
+              "process": "vinaya strict 0.47.1",
+              "rounds": "1 round",
+              "time": "7m 38s"
+            },
+            {
+              "id": "demo-0179-2440",
+              "state": "paused",
+              "title": "Task #2440",
+              "repository": "atta-labs/vinaya",
+              "reference": "#2440",
+              "taskNumber": 2440,
+              "process": "vinaya strict 0.47.1",
+              "rounds": "6 rounds",
+              "time": "1h 32m"
             }
           ]
         }
@@ -8138,7 +8202,7 @@
         "number": "Q11",
         "question": "Does stated confidence predict review outcome?",
         "figure": "62%",
-        "figureLabel": "of confident rounds were approved",
+        "figureLabel": "of rounds with confidence 80 or more were approved; under 80, 19%",
         "figureTone": "foreground",
         "bars": [
           {

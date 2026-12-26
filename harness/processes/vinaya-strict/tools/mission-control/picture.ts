@@ -40,7 +40,15 @@ export const FEED_CAP = 200
 export const TERMINAL_CAP = 5_000
 
 /** What one seat is doing in one round, as the board's glyphs show it. */
-export const SEAT_STATES = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
+export const SEAT_STATES = [
+  'not_started',
+  'working',
+  'done',
+  'changes_requested',
+  'needs_you',
+  'no_word',
+  'no_verdict'
+] as const
 export type SeatState = (typeof SEAT_STATES)[number]
 
 /**
@@ -396,12 +404,13 @@ export type Picture = {
   /** Which task each loop belongs to. */
   loops: Record<string, number>
   /**
-   * Tasks the picture holds only a merged or closed record of, by task number: kept off the board, since such a row
-   * would have no title, no rounds and no pull request, until another record of the task arrives and the task joins
-   * `tasks` with its end already read. One leaves an hour after its end record like any merged or closed task. Absent
-   * while none is held; never part of what the page receives.
+   * Tasks the picture holds off the board, by task number, with everything read of them so far. One kind has only a
+   * merged or closed record, the other only an agent session's own records: a row of either would have no title, no
+   * rounds and no pull request. A task joins `tasks` with all of it once a record that is not of its kind arrives. One
+   * held with an end leaves an hour after it like any merged or closed task; of the session kind the newest
+   * `HELD_SESSION_TASKS_KEPT` are kept. Absent while none is held; never part of what the page receives.
    */
-  endOnly?: Record<string, TaskPicture>
+  held?: Record<string, TaskPicture>
 }
 
 export function emptyPicture(): Picture {

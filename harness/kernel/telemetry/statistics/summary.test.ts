@@ -113,6 +113,16 @@ describe('summarizeRun: the run', () => {
     expect(summary?.processDigest).toEqual({ known: true, value: 'sha256:abc' })
   })
 
+  test('names the error of the last exit, and nothing when it names none', () => {
+    expect(summarizeRun(baseRun())?.exitError).toBeUndefined()
+    const exits = [
+      ...baseRun(),
+      event(E.exited, 395, { [A.errorType]: 'review_failed' }),
+      event(E.exited, 380, { [A.errorType]: 'earlier' })
+    ]
+    expect(summarizeRun(exits)?.exitError).toBe('review_failed')
+  })
+
   test('the workflow is the latest name any record carries, else the flow id, else vinaya-loop, else session', () => {
     const marked = [...baseRun(), event(E.stopRuleMet, 390, { [A.workflowName]: 'vibe' })]
     expect(summarizeRun(marked)?.workflow).toBe('vibe')
@@ -462,8 +472,8 @@ describe('summarizeRun: the evidence of pauses, rulings, finding categories and 
     } else throw new Error('expected judged')
   })
 
-  test('the summary version is 10', () => {
-    expect(SUMMARY_VERSION).toBe(10)
+  test('the summary version is 12', () => {
+    expect(SUMMARY_VERSION).toBe(13)
   })
 })
 
@@ -541,6 +551,39 @@ describe('summarizeRun: seats', () => {
   const agent = (seat: string, start: number, end: number, attrs: Attrs = {}) =>
     span(`${S.agent} ${seat}`, start, end, { [A.agentName]: seat, ...attrs }, RUN)
 
+  test('a short name asked for reads as the exact model another turn reported for it', () => {
+    const turn = (seat: string, from: number, attrs: Attrs) => agent(seat, from, from + 10, attrs)
+    const records = [
+      ...baseRun(),
+      turn('seat-a', 110, { [A.requestModel]: 'short', [A.responseModel]: 'exact-short-1' }),
+      turn('seat-b', 130, { [A.requestModel]: 'short' }),
+      turn('seat-b', 150, { [A.requestModel]: 'other' })
+    ]
+    const summary = summarizeRun(records)
+    expect(summary?.seats.find((s) => s.seat === 'seat-b')?.models).toEqual(['exact-short-1', 'other'])
+  })
+
+  test('a run a test file wrote names the file, and any other run names none', () => {
+    const wrote = (name: string) =>
+      summarizeRun(baseRun().map((r) => ({ ...r, resource: { ...r.resource, [A.serviceName]: name } })))?.testFile
+    expect(wrote('run-engine.test.ts')).toBe('run-engine.test.ts')
+    expect(wrote('vinaya')).toBeUndefined()
+    expect(wrote('latest.ts')).toBeUndefined()
+  })
+
+  test('an input recorded without its cache read has it added back, and one that includes it is kept', () => {
+    const turn = (from: number, input: number, cache: number) =>
+      agent('seat-a', from, from + 10, {
+        [A.usageInputTokens]: input,
+        [A.usageOutputTokens]: 1,
+        [A.usageCacheReadInputTokens]: cache
+      })
+    const records = [...baseRun(), turn(110, 5, 100), turn(130, 120, 100), turn(150, 7, 0)]
+    const seat = summarizeRun(records)?.seats.find((s) => s.seat === 'seat-a')
+    expect(seat?.inputTokens).toEqual({ known: true, value: 105 + 120 + 7 })
+    expect(seat?.cacheReadTokens).toEqual({ known: true, value: 200 })
+  })
+
   test('a seat sums its agent time, tokens and cost, and lists its models and intervals', () => {
     const records = [
       ...baseRun(),
@@ -612,6 +655,19 @@ describe('summarizeRun: seats', () => {
         agent('seat-a', 120, 130, { [A.codingAgent]: 'claude', [A.responseModel]: 'sonnet' })
       ])
     ).toEqual(['claude-sonnet-5-5', 'sonnet'])
+    // A turn that reported no model counts under the one it was asked for, beside what the other turns reported.
+    expect(
+      seatA([
+        ...named('claude'),
+        agent('seat-a', 110, 120, { [A.requestModel]: 'model-x' }),
+        agent('seat-a', 120, 130, { [A.requestModel]: 'sonnet', [A.responseModel]: 'claude-sonnet-5-5' })
+      ])
+    ).toEqual(['claude-sonnet-5-5', 'model-x'])
+    // One turn that used two models reports both in one value.
+    expect(seatA([...named('claude'), agent('seat-a', 110, 120, { [A.responseModel]: 'model-x,model-y' })])).toEqual([
+      'model-x',
+      'model-y'
+    ])
   })
 
   test('a seat with no usage reads unknown, with a count and each distinct reason', () => {

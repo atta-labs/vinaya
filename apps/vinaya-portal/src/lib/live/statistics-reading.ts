@@ -1,0 +1,142 @@
+import type { StatisticsAnswerId, StatisticsFilters, StatisticsReply } from '@vinaya/statistics'
+import {
+  createLogRuns,
+  type LogRuns,
+  presentStatisticsDetail,
+  presentStatisticsPicture,
+  type Remember,
+  type RunsFetch,
+  type StatisticsReadSources
+} from '@vinaya/statistics-reading'
+import { LOG_SERVER_VARIABLE, READ_TOKEN_VARIABLE, recordsBase } from './log-reading'
+import { sinceText } from './standing'
+import { LIVE_REPOSITORY_ID, type LiveFailure } from './wire'
+
+/* The live page's Statistics: every run of the one repository's Log, summarized once per server instance and answered
+   with Studio's own translation. The first read of the whole Log takes minutes, so a request waits a bounded time and
+   is then told how far the reading has come; it is never handed figures from half the runs. It keeps no timer and
+   writes no file. The repository, its records route and the workflow are fixed on this server. */
+
+/** Figures read less than this long ago are served as they are, and the Log is not read again. */
+export const STATISTICS_FRESH_MS = 60_000
+/** Older figures are still served at once while the Log is read again; past this age a request waits for new ones. */
+export const STATISTICS_OLD_MS = 5 * 60_000
+/** The least time between two tries while the Log cannot be read. */
+const RETRY_MS = 3_000
+/** The longest one request waits for the reading, which goes on for the next one. */
+const STATISTICS_WAIT_MS = 20_000
+
+/** What a request may choose. Mission Control and the header show one workflow here, so these figures are of that one. */
+export type LiveStatisticsQuery = {
+  period: StatisticsFilters['period']
+  project: string | null
+  answer: StatisticsAnswerId | null
+}
+
+export type LiveStatistics = {
+  /** The board's picture, or one answer opened; the picture too when the answer has no run behind it or is not read yet. */
+  read(query: LiveStatisticsQuery): Promise<LiveStatisticsReply | LiveFailure>
+  /** Resolves once the reading under way, if any, has ended. */
+  settled(): Promise<void>
+}
+
+/** `settled` says whether the figures are whole and fresh, so that everyone may be served the same answer for a while. */
+export type LiveStatisticsReply = { reply: StatisticsReply; settled: boolean }
+
+export type LiveStatisticsOptions = {
+  env: Record<string, string | undefined>
+  fetchImpl: RunsFetch
+  remember?: Remember
+  clock?: () => number
+  waitMs?: number
+}
+
+export function createLiveStatistics({
+  env,
+  fetchImpl,
+  remember,
+  clock = Date.now,
+  waitMs = STATISTICS_WAIT_MS
+}: LiveStatisticsOptions): LiveStatistics {
+  let runs: LogRuns | null = null
+  /** When every run was last read; 0 before the first time. */
+  let readAt = 0
+  let triedAt = Number.NEGATIVE_INFINITY
+  let failed = false
+  let busy: Promise<void> | null = null
+
+  function open(token: string): LogRuns {
+    return createLogRuns({
+      recordsUrl: `${recordsBase(env[LOG_SERVER_VARIABLE])}/records`,
+      headers: { authorization: `Bearer ${token}` },
+      fetchImpl,
+      ...(remember ? { remember } : {})
+    })
+  }
+
+  async function follow(reading: LogRuns): Promise<void> {
+    try {
+      await reading.refresh()
+      readAt = clock()
+      failed = false
+    } catch {
+      // The upstream's words name this server's settings; a visitor is told only that the Log was not reached.
+      failed = true
+    } finally {
+      triedAt = clock()
+      busy = null
+    }
+  }
+
+  async function wait(): Promise<void> {
+    if (busy === null) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const patience = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, waitMs)
+    })
+    await Promise.race([busy, patience])
+    clearTimeout(timer)
+  }
+
+  function sources(now: number): StatisticsReadSources {
+    const kept = { name: 'Runs already read', reached: true, detail: `read ${sinceText(now, readAt)} ago` }
+    return {
+      repositoryOf: () => LIVE_REPOSITORY_ID,
+      // The project registry is a file of a checkout, which this server does not have: a run is counted under the
+      // projects it recorded itself, and one that recorded none is in "All projects" alone.
+      registry: [],
+      merges: runs?.merges() ?? [],
+      sources: failed ? [kept, { name: 'Log server', reached: false, detail: 'not reached' }] : [kept]
+    }
+  }
+
+  return {
+    async read({ period, project, answer }) {
+      const token = env[READ_TOKEN_VARIABLE]
+      if (!token) return 'not-configured'
+      runs ??= open(token)
+      if (busy === null && clock() - triedAt >= (failed ? RETRY_MS : STATISTICS_FRESH_MS)) busy = follow(runs)
+      if (readAt === 0 || clock() - readAt >= STATISTICS_OLD_MS) await wait()
+      const filters: StatisticsFilters = {
+        repository: LIVE_REPOSITORY_ID,
+        period,
+        process: 'vinaya-strict',
+        ...(project ? { project } : {})
+      }
+      if (readAt === 0) {
+        if (busy === null) return 'unreachable'
+        const picture = { kind: 'reading', filters, progress: runs.progress() } as const
+        return { reply: { kind: 'picture', picture }, settled: false }
+      }
+      const now = clock()
+      const read = [runs.summaries(), filters, now, sources(now)] as const
+      const detail = answer === null ? null : presentStatisticsDetail(answer, ...read)
+      const reply: StatisticsReply =
+        detail === null ? { kind: 'picture', picture: presentStatisticsPicture(...read) } : { kind: 'detail', detail }
+      return { reply, settled: !failed && busy === null }
+    },
+    settled: async () => {
+      await busy
+    }
+  }
+}

@@ -54,7 +54,15 @@ export const TASK_STATE_NAMES = [
 export type TaskStateName = (typeof TASK_STATE_NAMES)[number]
 
 /** What a seat of a round is doing, as the board's glyphs show it. */
-export const SEAT_STATE_NAMES = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
+export const SEAT_STATE_NAMES = [
+  'not_started',
+  'working',
+  'done',
+  'changes_requested',
+  'needs_you',
+  'no_word',
+  'no_verdict'
+] as const
 export type SeatStateName = (typeof SEAT_STATE_NAMES)[number]
 
 /** Where a task's pull request stands: in review, approved by every reviewer, merged, or closed without merging. */

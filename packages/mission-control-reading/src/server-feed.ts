@@ -217,7 +217,7 @@ export function createServerFeed(options: ServerFeedOptions): RecordFeed {
           ? [
               {
                 kind: 'opening-limited',
-                detail: `opened on the ${head - start} newest records, from position ${start} of ${head}; older records are not shown.`
+                detail: `This page reads the newest ${(head - start).toLocaleString('en-US')} records of the Log. A task with no record among them, such as one paused long ago, is not shown.`
               }
             ]
           : []

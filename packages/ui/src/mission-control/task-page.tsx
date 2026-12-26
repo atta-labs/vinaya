@@ -48,7 +48,7 @@ import {
 import { NextLink } from '../lib/next-link'
 import { KeepPlace } from '../lib/keep-place'
 import { cn } from '../lib/utils'
-import { type BoardStatus, ConnectionNotice, seatMark } from './live-list'
+import { type BoardStatus, ConnectionNotice, seatMark, taskSentence } from './live-list'
 import { useMotion } from './motion'
 import { PERSON_NEEDED_STATES } from './task-drawer'
 import { roundTokens, runningMs, taskTokens, type TokenCount, trackerHref, waitedMs } from './task-facts'
@@ -60,8 +60,9 @@ export type TaskPageViewProps = {
   taskNumber: number
   task: TaskView | undefined
   now: number
-  /** Where the terminal reads the task's lines: Studio's endpoint, or the mock's own lines on a landing page. */
-  read: TerminalFetch
+  /** Where the terminal reads the task's lines: Studio's endpoint, or the mock's own lines on a landing page. Without it the page has
+   *  no terminal, and its rounds' seats press nothing. */
+  read?: TerminalFetch
   /** Where the breadcrumb's "Mission Control" leads: the board the page was opened from. */
   backHref: string
   /**
@@ -190,6 +191,9 @@ function verdictCounts(reviewer: ReviewerView): string | null {
   return line === '' ? null : line
 }
 
+/** One seat's row in a round, pressed or not. */
+const SEAT_ROW = 'grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-1 px-2 py-1.5'
+
 function RoundCard({
   round,
   runStartedAt,
@@ -199,7 +203,7 @@ function RoundCard({
   round: RoundView
   runStartedAt: TaskView['startedAt']
   timeZone: TaskView['timeZone']
-  onChoose: (turn: TerminalTurn) => void
+  onChoose?: (turn: TerminalTurn) => void
 }) {
   const { paused } = useMotion()
   return (
@@ -224,58 +228,67 @@ function RoundCard({
         const title = seatTitle(seat)
         const reviewer = round.reviewers.find((reviewer) => reviewer.role === seat)
         const counts = reviewer ? verdictCounts(reviewer) : null
+        const facts = (
+          <>
+            <span className='row-span-3 self-start'>
+              <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} animated={!paused} />
+            </span>
+            <Text as='span' size='sm' className='truncate'>
+              {title}
+            </Text>
+            {reviewer ? (
+              <StatusMark
+                kind='verdict'
+                state={reviewer.outcome}
+                size='sm'
+                className='font-mono whitespace-nowrap'
+                data-verdict={reviewer.outcome}
+              />
+            ) : (
+              <span />
+            )}
+            <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
+              {clockText(startedAt ?? null, timeZone)} → {clockText(endedAt ?? null, timeZone)} ·{' '}
+              {durationText(elapsedBetween(startedAt, endedAt))}
+            </Text>
+            <Text
+              as='span'
+              size='xs'
+              family='mono'
+              tone='muted'
+              className='col-span-2 min-h-lh truncate'
+              data-seat-detail
+              {...(reviewer ? { 'data-verdict-counts': '' } : {})}
+            >
+              {seat === 'developer' ? `confidence ${confidenceText(round)}` : (counts ?? '')}
+            </Text>
+          </>
+        )
         // Every seat row is one fixed grid of three lines: the name and the verdict, the times at the row's full width,
         // and the seat's detail (the developer's confidence, a reviewer's counts), kept even when empty, so every row has
         // one height and the rows of every round card line up with each other.
         return (
           <div key={seat} className='border-b border-border px-1.5 py-1 last:border-b-0' data-seat-row={seat}>
-            <Button
-              variant='ghost'
-              size='block'
-              className='grid w-full grid-cols-[28px_minmax(0,1fr)_auto] items-baseline gap-x-2.5 gap-y-1 px-2 py-1.5'
-              aria-label={`Show ${title} in round ${round.n} in the terminal (${ACTIVITY_GLYPH_STATE_LABELS[state]})`}
-              onClick={() => {
-                onChoose({
-                  seat: title,
-                  round: round.n,
-                  startedAt: startedAt ?? runStartedAt ?? null,
-                  endedAt: endedAt ?? null
-                })
-              }}
-            >
-              <span className='row-span-3 self-start'>
-                <ActivityGlyph mark={seatMark(seat)} state={state} seat={title} animated={!paused} />
-              </span>
-              <Text as='span' size='sm' className='truncate'>
-                {title}
-              </Text>
-              {reviewer ? (
-                <StatusMark
-                  kind='verdict'
-                  state={reviewer.outcome}
-                  size='sm'
-                  className='font-mono whitespace-nowrap'
-                  data-verdict={reviewer.outcome}
-                />
-              ) : (
-                <span />
-              )}
-              <Text as='span' size='xs' family='mono' tone='muted' className='col-span-2 truncate'>
-                {clockText(startedAt ?? null, timeZone)} → {clockText(endedAt ?? null, timeZone)} ·{' '}
-                {durationText(elapsedBetween(startedAt, endedAt))}
-              </Text>
-              <Text
-                as='span'
-                size='xs'
-                family='mono'
-                tone='muted'
-                className='col-span-2 min-h-lh truncate'
-                data-seat-detail
-                {...(reviewer ? { 'data-verdict-counts': '' } : {})}
+            {onChoose ? (
+              <Button
+                variant='ghost'
+                size='block'
+                className={SEAT_ROW}
+                aria-label={`Show ${title} in round ${round.n} in the terminal (${ACTIVITY_GLYPH_STATE_LABELS[state]})`}
+                onClick={() => {
+                  onChoose({
+                    seat: title,
+                    round: round.n,
+                    startedAt: startedAt ?? runStartedAt ?? null,
+                    endedAt: endedAt ?? null
+                  })
+                }}
               >
-                {seat === 'developer' ? `confidence ${confidenceText(round)}` : (counts ?? '')}
-              </Text>
-            </Button>
+                {facts}
+              </Button>
+            ) : (
+              <div className={SEAT_ROW}>{facts}</div>
+            )}
           </div>
         )
       })}
@@ -284,14 +297,14 @@ function RoundCard({
 }
 
 /** The run's rounds: drawn again when the task changes, not when the clock ticks. */
-const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoose: (turn: TerminalTurn) => void }) {
+const Rounds = memo(function Rounds({ task, onChoose }: { task: TaskView; onChoose?: (turn: TerminalTurn) => void }) {
   const latest = task.rounds.at(-1)?.n ?? 0
   const unreached = Math.max(0, (task.roundLimit ?? latest) - latest)
   return (
     <section aria-label='Rounds' className='flex flex-col gap-3'>
       <div className='flex flex-wrap items-baseline gap-3.5'>
         <SectionHeading>Rounds</SectionHeading>
-        {task.rounds.length > 0 ? (
+        {task.rounds.length > 0 && onChoose ? (
           <Text as='span' size='xs' tone='muted'>
             Click an agent: the terminal jumps to its turn.
           </Text>
@@ -471,7 +484,7 @@ function MissingTask({ status, reconnect }: { status: BoardStatus; reconnect: Re
     case 'source-limited':
       return (
         <StatePanel state='partial' level={level} title='This task is not in what was read'>
-          The Log source cannot vouch for everything, so the task may exist all the same.
+          {status.detail} The task may exist all the same.
         </StatePanel>
       )
     case 'live':
@@ -524,7 +537,7 @@ function TaskPageBody({
         </Text>
         <div className='flex flex-wrap items-center gap-x-4.5 gap-y-2'>
           <PageHeading level={1} variant='title' family='serif' weight='medium' className='wrap-anywhere'>
-            {task?.title ?? `Task ${taskNumber}`}
+            {task?.title ? taskSentence(task.title) : `Task ${taskNumber}`}
           </PageHeading>
           {task && <StatusMark kind='task' state={task.state} animated={!paused} data-task-state-badge='' />}
         </div>
@@ -546,19 +559,21 @@ function TaskPageBody({
         className={cn('grid items-start gap-7 px-4 pt-6 pb-7 sm:px-7', task && 'lg:grid-cols-[minmax(0,1fr)_340px]')}
       >
         <div className='flex min-w-0 flex-col gap-7'>
-          {task && <Rounds task={task} onChoose={setScrollToTurn} />}
-          <section aria-label='Terminal' className='flex flex-col gap-3'>
-            <SectionHeading>Terminal</SectionHeading>
-            <TaskTerminal
-              repository={repository}
-              task={taskNumber}
-              read={read}
-              embedded
-              picture={picture}
-              scrollToTurn={scrollToTurn}
-              timeZone={task?.timeZone}
-            />
-          </section>
+          {task && <Rounds task={task} onChoose={read ? setScrollToTurn : undefined} />}
+          {read ? (
+            <section aria-label='Terminal' className='flex flex-col gap-3'>
+              <SectionHeading>Terminal</SectionHeading>
+              <TaskTerminal
+                repository={repository}
+                task={taskNumber}
+                read={read}
+                embedded
+                picture={picture}
+                scrollToTurn={scrollToTurn}
+                timeZone={task?.timeZone}
+              />
+            </section>
+          ) : null}
         </div>
         {task && <SidePanels repository={repository} task={task} now={now} />}
       </div>

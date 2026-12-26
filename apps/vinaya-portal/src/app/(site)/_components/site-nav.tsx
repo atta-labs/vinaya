@@ -1,11 +1,12 @@
 import { Hexagon } from 'lucide-react'
 import type { ReactNode } from 'react'
-import type { TopBarGroupItem, TopBarGroupSection, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
+import type { TopBarGroupItem, TopBarGroupSection, TopBarLink, TopBarLinkGroup, TopBarNavItem } from '@/ui/topbar'
 import { DOCS_NAV, DOCS_PAGES } from '../docs/_lib/portal-docs'
 
 import { NamedIcon } from './icons'
 import { Badge } from '@vinaya/ui'
 import { EngineScene, HarnessScene } from './harness-previews'
+import { LiveLabel } from './LiveMark'
 import { LoopPreview } from './LoopPanel'
 import { BrainLearnsScene, FindingScene, ProposalScene, StudioScene, TelemetryScene } from './menu-previews'
 import {
@@ -331,3 +332,6 @@ export const SITE_LINKS: TopBarNavItem[] = [
   { label: 'Factory', href: FACTORY_HREF },
   menuLink(DOCS, DOCS_WIDTH)
 ]
+
+/** The links at the bar's right end: Vinaya Brain itself, running on Vinaya's own Log. */
+export const SITE_ACTIONS: TopBarLink[] = [{ label: <LiveLabel />, href: '/live' }]

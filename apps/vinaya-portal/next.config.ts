@@ -21,6 +21,7 @@ const config: NextConfig = {
     '@vinaya/mission-control',
     '@vinaya/mission-control-reading',
     '@vinaya/statistics',
+    '@vinaya/statistics-reading',
     '@vinaya/ui'
   ],
   // The live page's server code reads the Log through the Log SDK's sources, so no build of the SDK has to exist first.

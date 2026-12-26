@@ -19,6 +19,7 @@ export function LiveHeader() {
   const motion = useMotion()
   return (
     <BrainHeader
+      back={{ href: '/', label: 'Vinaya' }}
       homeHref='/live'
       screens={liveScreens(usePathname())}
       repositories={picture ? [{ name: LIVE_REPOSITORY_ID, tasks: picture.repository.tasks.length }] : []}

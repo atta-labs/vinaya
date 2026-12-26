@@ -26,6 +26,7 @@ import {
   StatisticsReading,
   statisticsBoardState
 } from './states'
+import { StatisticsVibePart } from './vibe-part'
 
 /** The line under every Statistics screen: answers describe, they never claim a cause. */
 const STATISTICS_DESCRIBE_ONLY = 'Answers describe what the Log recorded; they never say one choice caused another.'
@@ -154,6 +155,17 @@ function StatisticsCoverageLine({ coverage }: { coverage: StatisticsCoverage }) 
       <span title='Finished, but named no task, plan task or phase'>
         {countText(coverage.noWorkReference)} with no work reference, left out
       </span>
+      {coverage.vibe ? (
+        <span title='Work a person and an agent do together in a chat session, reviewed outside the loop'>
+          {countText(coverage.vibe)} review {coverage.vibe === 1 ? 'run' : 'runs'} of vibe issues, counted apart
+        </span>
+      ) : null}
+      {coverage.tests ? (
+        <span title='Runs a test file wrote into the Log while it was tested'>
+          {countText(coverage.tests)} test {coverage.tests === 1 ? 'run' : 'runs'}, left out
+        </span>
+      ) : null}
+      <span>Merged work that recorded no run cannot be counted</span>
     </Text>
   )
 }
@@ -267,6 +279,7 @@ export function StatisticsBoard({
             onOpenAnswer={onOpenAnswer}
             asPicture={asPicture}
           />
+          {picture.vibe ? <StatisticsVibePart vibe={picture.vibe} asPicture={asPicture} /> : null}
         </>
       ) : null}
       <footer className='mt-auto border-t border-border px-4 pt-3.5 pb-5 min-[640px]:px-6'>

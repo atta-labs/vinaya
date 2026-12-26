@@ -6,7 +6,7 @@ import {
   type TerminalPageView
 } from '@vinaya/mission-control'
 
-/* What the live page's two routes answer, and how the browser reads it: Mission Control's own wire format, with the few
+/* What the live page's Mission Control routes answer, and how the browser reads it: Mission Control's own wire format, with the few
    facts a public page adds. Nothing here reaches the Log. */
 
 /** The one repository the live page shows. Fixed here: no request, route or setting names another. */
@@ -15,6 +15,7 @@ export const LIVE_REPOSITORY_ID = `${LIVE_REPOSITORY.owner}/${LIVE_REPOSITORY.re
 
 export const LIVE_PICTURE_ROUTE = '/api/live/mission-control'
 export const LIVE_TERMINAL_ROUTE = '/api/live/terminal'
+export const LIVE_STATISTICS_ROUTE = '/api/live/statistics'
 
 /** A task or a cursor in a terminal request: a whole number, no longer than any the Log can hold. */
 export const WHOLE_NUMBER = /^\d{1,15}$/

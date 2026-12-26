@@ -18,6 +18,7 @@ import {
   type LivePictureReply,
   type LiveTerminalReply
 } from './wire'
+import { withoutHomeName } from './home-name'
 
 /* The live page's one way to the Log. It holds a single Mission Control picture of a single repository per server
    instance, read with Studio's own reading, and brings it up to date when a request finds it old. It keeps no timer, so
@@ -204,7 +205,17 @@ export function createLiveReading({
       if (typeof reading === 'string') return reading
       const snapshot = snapshotOf(reading)
       const found = [...(snapshot?.picture.tasks ?? []), ...(snapshot?.left ?? [])].find((t) => t.task === task)
-      return found ? { ...terminalPage(found, after, ''), reading: reading.id } : 'not-found'
+      if (!found) return 'not-found'
+      const page = terminalPage(found, after, '')
+      return {
+        ...page,
+        lines: page.lines.map((line) => ({
+          ...line,
+          words: withoutHomeName(line.words),
+          detail: line.detail === null ? null : withoutHomeName(line.detail)
+        })),
+        reading: reading.id
+      }
     }
   }
 }

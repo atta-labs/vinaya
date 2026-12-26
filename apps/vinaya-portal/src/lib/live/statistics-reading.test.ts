@@ -1,0 +1,209 @@
+import { afterAll, describe, expect, it, mock } from 'bun:test'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { connect } from '@attalabs/vinaya-log-sdk'
+import type { StatisticsPicture } from '@vinaya/statistics'
+import type { RunsFetch } from '@vinaya/statistics-reading'
+import { StatisticsBoard } from '@vinaya/ui'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { LOG_SERVER_VARIABLE, READ_TOKEN_VARIABLE } from './log-reading'
+import {
+  createLiveStatistics,
+  type LiveStatisticsQuery,
+  STATISTICS_FRESH_MS,
+  STATISTICS_OLD_MS
+} from './statistics-reading'
+
+/* The live page's Statistics, over a records route that answers from records the Log SDK's own writer wrote. */
+
+const TOKEN = 'read-token-value-5c21'
+const RECORDS = 'https://log.example/v1/repos/atta-labs/vinaya/otlp/records'
+const BOARD: LiveStatisticsQuery = { period: '30d', project: null, answer: null }
+
+const scratch = mkdtempSync(join(tmpdir(), 'portal-statistics-'))
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+
+/** One finished run of Vinaya strict, as a records route stores it. */
+async function finishedRun(): Promise<string[]> {
+  mkdirSync(join(scratch, 'repo'), { recursive: true })
+  const log = connect({
+    runId: 'run-41',
+    // The writer of a real run; left to its default it names this test file, whose runs the page leaves out.
+    processName: 'vinaya',
+    repository: 'atta-labs/vinaya',
+    repoRoot: join(scratch, 'repo'),
+    runtimeDir: join(scratch, 'runtime'),
+    destination: { folder: join(scratch, 'logs') },
+    workRef: '41'
+  })
+  log.run.started({ process: 'vinaya-strict', roundLimit: 5, seats: [{ seat: 'developer', model: 'opus' }] })
+  log.round.started({ number: 1 })
+  log.run.ended({ outcome: 'ready', rounds: 1 })
+  await log.shutdown()
+  const folder = join(scratch, 'logs', 'atta-labs-vinaya')
+  return readdirSync(folder)
+    .filter((file) => file.endsWith('.jsonl'))
+    .flatMap((file) => readFileSync(join(folder, file), 'utf8').split('\n'))
+    .filter(Boolean)
+}
+
+const stored = await finishedRun()
+
+function harness(options: { records?: string[]; env?: Record<string, string | undefined>; waitMs?: number } = {}) {
+  const records = options.records ?? stored
+  const asked: { url: string; headers: Record<string, string>; redirect: string }[] = []
+  const state = { now: Date.now(), status: 200, hold: null as Promise<void> | null }
+  const fetchImpl: RunsFetch = async (url, init) => {
+    asked.push({ url, ...init })
+    if (state.hold) await state.hold
+    const query = new URL(url).searchParams
+    const after = Number(query.get('after'))
+    const page = records.slice(after, after + Number(query.get('limit')))
+    return new Response(page.map((record) => `{"record":${record}}\n`).join(''), {
+      status: state.status,
+      headers: { 'vinaya-log-next-after': String(after + page.length), 'vinaya-log-last-seq': String(records.length) }
+    })
+  }
+  const statistics = createLiveStatistics({
+    env: options.env ?? { [LOG_SERVER_VARIABLE]: 'https://log.example', [READ_TOKEN_VARIABLE]: TOKEN },
+    fetchImpl,
+    clock: () => state.now,
+    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs })
+  })
+  const picture = async (query: Partial<LiveStatisticsQuery> = {}): Promise<StatisticsPicture> => {
+    const read = await statistics.read({ ...BOARD, ...query })
+    if (typeof read === 'string' || read.reply.kind !== 'picture') throw new Error('no picture')
+    return read.reply.picture
+  }
+  return { statistics, state, asked, picture }
+}
+
+/** The state the shared board draws a picture in. */
+const stateOf = (picture: StatisticsPicture) =>
+  /data-slot="statistics-board" data-state="(\w+)"/.exec(
+    renderToStaticMarkup(
+      createElement(StatisticsBoard, {
+        picture,
+        links: { answerHref: (id) => id, boardHref: '/', runHref: () => null, connectHref: '/' }
+      })
+    )
+  )?.[1]
+
+describe('the live Statistics', () => {
+  it('answers from the runs of the one repository, asked for with the read token and no redirect', async () => {
+    const { statistics, picture, asked } = harness()
+    const board = await picture()
+    expect(board.filters).toEqual({ repository: 'atta-labs/vinaya', period: '30d', process: 'vinaya-strict' })
+    expect(board.kind === 'answers' ? board.coverage.used : null).toBe(1)
+    expect(stateOf(board)).toBe('answers')
+    const opened = await statistics.read({ ...BOARD, answer: 'q1' })
+    expect(typeof opened === 'string' ? opened : opened.reply.kind).toBe('detail')
+    for (const { url, headers, redirect } of asked) {
+      expect(url.split('?')[0]).toBe(RECORDS)
+      expect(headers).toEqual({ authorization: `Bearer ${TOKEN}` })
+      expect(redirect).toBe('error')
+    }
+  })
+
+  it('reads the Log once for everyone who asks while the figures are fresh', async () => {
+    const { statistics, asked, state } = harness()
+    await Promise.all([statistics.read(BOARD), statistics.read({ ...BOARD, period: 'all' })])
+    const opened = asked.length
+    state.now += STATISTICS_FRESH_MS - 1
+    await statistics.read(BOARD)
+    expect(asked.length).toBe(opened)
+    state.now += 1
+    await statistics.read(BOARD)
+    await statistics.settled()
+    expect(asked.length).toBe(opened + 1)
+  })
+
+  it('serves the figures it has at once while it reads again, and waits for new ones when those are old', async () => {
+    const { statistics, state } = harness({ waitMs: 60_000 })
+    await statistics.read(BOARD)
+    let release = () => {}
+    state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    state.now += STATISTICS_FRESH_MS
+    expect(await statistics.read(BOARD)).toMatchObject({ settled: false, reply: { picture: { kind: 'answers' } } })
+    state.now += STATISTICS_OLD_MS
+    const waiting = statistics.read(BOARD)
+    const first = await Promise.race([waiting, new Promise((resolve) => setTimeout(resolve, 20, 'still waiting'))])
+    expect(first).toBe('still waiting')
+    release()
+    expect(await waiting).toMatchObject({ settled: true })
+  })
+
+  it('says it is still reading while the first read runs, and gives no figure and nothing to share', async () => {
+    const { statistics, state, picture } = harness({ waitMs: 1 })
+    let release = () => {}
+    state.hold = new Promise((resolve) => {
+      release = resolve
+    })
+    const waiting = await statistics.read(BOARD)
+    expect(waiting).toMatchObject({ settled: false, reply: { kind: 'picture', picture: { kind: 'reading' } } })
+    release()
+    await statistics.settled()
+    expect((await picture()).kind).toBe('answers')
+  })
+
+  it('tells a missing token, an unreachable Log and a Log with no runs apart', async () => {
+    const closed = harness({ env: {} })
+    expect(await closed.statistics.read(BOARD)).toBe('not-configured')
+    expect(closed.asked).toEqual([])
+
+    const down = harness()
+    down.state.status = 503
+    expect(await down.statistics.read(BOARD)).toBe('unreachable')
+
+    expect(stateOf(await harness({ records: [] }).picture())).toBe('empty')
+  })
+
+  it('keeps the figures it has when the Log stops answering, and names the gap without the server’s words', async () => {
+    const { statistics, state } = harness()
+    await statistics.read(BOARD)
+    state.status = 503
+    state.now += STATISTICS_OLD_MS
+    const read = await statistics.read(BOARD)
+    const text = JSON.stringify(read)
+    expect(read).toMatchObject({ settled: false, reply: { picture: { kind: 'answers' } } })
+    expect(text).toContain('Log server not reached.')
+    for (const secret of [TOKEN, READ_TOKEN_VARIABLE, 'log.example', '503']) expect(text).not.toContain(secret)
+  })
+})
+
+describe('the route', () => {
+  it('answers GET only, reads the one records route whatever a request names, and refuses an unknown answer', async () => {
+    mock.module('server-only', () => ({}))
+    mock.module('next/cache', () => ({ unstable_cache: (make: unknown) => make }))
+    mock.module('next/server', () => ({ after: () => {} }))
+    const asked: string[] = []
+    const real = globalThis.fetch
+    globalThis.fetch = (async (url: string) => {
+      asked.push(url)
+      return new Response('', { headers: { 'vinaya-log-next-after': '0', 'vinaya-log-last-seq': '0' } })
+    }) as unknown as typeof fetch
+    process.env[READ_TOKEN_VARIABLE] = TOKEN
+    try {
+      const route = await import('@/app/api/live/statistics/route')
+      expect(Object.keys(route).sort()).toEqual(['GET', 'maxDuration'])
+      const get = (query: string) => route.GET(new Request(`https://site.example/api/live/statistics?${query}`))
+      const named = await get('repository=other/private&process=gsd&url=https://log.example/other')
+      expect(named.status).toBe(200)
+      expect((await named.json()).picture.filters).toEqual({
+        repository: 'atta-labs/vinaya',
+        period: '30d',
+        process: 'vinaya-strict'
+      })
+      expect(asked.length).toBeGreaterThan(0)
+      for (const url of asked) expect(new URL(url).pathname).toBe('/v1/repos/atta-labs/vinaya/otlp/records')
+      expect((await get('answer=q99')).status).toBe(404)
+    } finally {
+      globalThis.fetch = real
+      delete process.env[READ_TOKEN_VARIABLE]
+    }
+  })
+})

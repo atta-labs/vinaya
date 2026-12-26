@@ -143,8 +143,11 @@ const events = new Set([
 
 type Location = { repoRoot: string; repository?: string; folder?: string }
 
-/** What a hook leaves for the caller: the run whose turn ended on a recorded branch, for the forge sync. */
-export type HookOutcome = { turnEnded: string } | undefined
+/**
+ * What a hook leaves for the caller: the run to start the forge sync for, because its turn ended on a recorded branch
+ * or it is marked with work and the forge is due to be asked if that work ended.
+ */
+export type HookOutcome = { syncRun: string } | undefined
 
 export async function recordClaudeCodeHook(input: string, location: () => Location): Promise<HookOutcome> {
   const hook = object(JSON.parse(input))
@@ -201,7 +204,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         transcript: (offset, progress) => transcriptUsage(text(hook.transcript_path), deadline, offset, progress)
       }
     )
-    return branch === undefined ? undefined : { turnEnded: runId }
+    return branch === undefined ? undefined : { syncRun: runId }
   }
   if (event === 'SubagentStart') {
     await withHookSession(runId, directory, host, (session) => session.startAgent(agentId, seat), { agentId })
@@ -228,7 +231,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
   }
   if (event === 'Stop' || event === 'StopFailure') {
     const checked = agentId === undefined ? checkedOut(directory.repoRoot) : undefined
-    let branch: string | undefined
+    let sync = false
     await withHookSession(
       runId,
       directory,
@@ -238,11 +241,11 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
         if (agentId !== undefined) return
         session.gsdScan(directory.repoRoot)
         session.noteBranch(checked)
-        branch = session.branch
+        sync = session.markCheckDue() || session.branch !== undefined
       },
       { agentId, ...transcript, ...(agentId === undefined ? { live: true } : {}) }
     )
-    return branch === undefined ? undefined : { turnEnded: runId }
+    return sync ? { syncRun: runId } : undefined
   }
   if (event === 'PostToolBatch') {
     if (!Array.isArray(hook.tool_calls)) return
@@ -262,6 +265,7 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
   const callId = name(hook.tool_use_id)
   const toolInput = object(hook.tool_input)
   if (tool === undefined || callId === undefined || toolInput === undefined) return
+  let sync = false
   await withHookSession(
     runId,
     directory,
@@ -291,7 +295,9 @@ export async function recordClaudeCodeHook(input: string, location: () => Locati
           duration !== undefined && duration >= 0 ? duration : undefined
         )
       }
+      sync = session.markCheckDue()
     },
     { agentId, ...transcript }
   )
+  return sync ? { syncRun: runId } : undefined
 }

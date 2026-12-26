@@ -66,6 +66,21 @@ export type StatisticsAnswer = {
   readonly coverage: string
 }
 
+/** One card outside the numbered questions, drawn as an answer's is and opening nothing. */
+export type StatisticsCard = Omit<StatisticsAnswer, 'id'> & { readonly id: string }
+
+/**
+ * Vibe issues: work a person and an agent do together in a chat session, reviewed outside the loop. Measured apart; no
+ * figure here is part of an answer, and none of the answers' runs is part of a figure here.
+ */
+export type StatisticsVibe = {
+  /** What the cards were built from, in one line. */
+  readonly coverage: string
+  readonly cards: readonly StatisticsCard[]
+  /** What the Log does not hold of this work yet, and why. */
+  readonly notRecorded: readonly StatisticsUnknown[]
+}
+
 /** One count in a strip: `24 RUNS USED`. */
 export type StatisticsCount = {
   readonly value: string
@@ -83,6 +98,10 @@ export type StatisticsCoverage = {
   readonly unfinished: number
   /** Finished, but named no task, plan task or phase. */
   readonly noWorkReference: number
+  /** Review runs of paired work in the period, which are no runs of the loop and stand behind no figure. */
+  readonly vibe?: number
+  /** Runs of the period a test file wrote into the Log: no work of the repository, and behind no figure. */
+  readonly tests?: number
 }
 
 /** One Log source a picture read from, and whether it was reached. */
@@ -127,6 +146,8 @@ export type StatisticsPicture =
       /** The strip of every answer at a glance. */
       readonly counts: readonly StatisticsCount[]
       readonly answers: readonly StatisticsAnswer[]
+      /** The vibe issues of the period, apart from the answers; absent when none was reviewed or another process or a project is chosen. */
+      readonly vibe?: StatisticsVibe
       readonly gap: StatisticsGap | null
     }
 

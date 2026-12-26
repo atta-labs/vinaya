@@ -4,6 +4,7 @@ import { MotionProvider, type Pulse } from '@vinaya/ui'
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import type { MissionControlLinks, MissionControlState } from '@vinaya/mission-control'
 import { boardState, livePulse } from '@/lib/live/board'
+import { TERMINAL_IS_PUBLIC } from '@/lib/live/public-terminal'
 import { type LiveReads, NO_READS, nextReadIn, type Standing, standingOf } from '@/lib/live/standing'
 import { createTerminalReader } from '@/lib/live/terminal-reader'
 import { LIVE_PICTURE_ROUTE, type LiveFailure, type LivePicture, parseLivePicture } from '@/lib/live/wire'
@@ -11,19 +12,23 @@ import { LIVE_PICTURE_ROUTE, type LiveFailure, type LivePicture, parseLivePictur
 type Live = {
   picture: LivePicture | null
   standing: Standing
-  /** The picture as the board draws it, and the header's dot over it. */
+  /** The picture as the board draws it. */
   state: MissionControlState
+  /** The header's dot, by the same rule as the site's "Live" link. */
   pulse: Pulse
   now: number
 }
 
 /** The live Brain as it stands for a picture; the visitor's own time zone is read only once there is one. */
-function liveOf(picture: LivePicture | null, standing: Standing): Omit<Live, 'now'> {
-  const state = boardState(picture, standing, picture ? visitorTimeZone() : undefined)
-  return { picture, standing, state, pulse: livePulse(state, standing) }
+function liveOf(picture: LivePicture | null, standing: Standing): Omit<Live, 'now' | 'pulse'> {
+  return { picture, standing, state: boardState(picture, standing, picture ? visitorTimeZone() : undefined) }
 }
 
-const LiveContext = createContext<Live>({ ...liveOf(null, 'loading'), now: 0 })
+const LiveContext = createContext<Live>({
+  ...liveOf(null, 'loading'),
+  pulse: livePulse(null, 'loading', 0),
+  now: 0
+})
 
 /** The live picture and how it stands, under a `LiveProvider`. */
 export function useLive(): Live {
@@ -33,7 +38,7 @@ export function useLive(): Live {
 /** Where the board's rows lead and where their terminals read. One object, so an open terminal keeps its reader. */
 export const LIVE_LINKS: MissionControlLinks = {
   taskHref: (_repository, task) => `/live/task/${task}`,
-  readTerminal: (_repository, task) => createTerminalReader(task)
+  ...(TERMINAL_IS_PUBLIC ? { readTerminal: (_repository: string, task: number) => createTerminalReader(task) } : {})
 }
 
 async function readPicture(): Promise<LivePicture | LiveFailure> {
@@ -100,7 +105,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const now = useNow()
   const standing = standingOf(reads, now)
   const shown = useMemo(() => liveOf(reads.picture, standing), [reads.picture, standing])
-  const live = useMemo(() => ({ ...shown, now }), [shown, now])
+  const live = useMemo(() => ({ ...shown, pulse: livePulse(shown.picture, shown.standing, now), now }), [shown, now])
   return (
     <LiveContext.Provider value={live}>
       <MotionProvider>{children}</MotionProvider>

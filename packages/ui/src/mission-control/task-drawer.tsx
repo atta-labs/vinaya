@@ -39,6 +39,7 @@ import { ArrowRight, ArrowUpRight, Check, ChevronRight, Hand, TriangleAlert, X }
 import { type RefObject, useMemo } from 'react'
 import type { ReviewerView, StoryEntryView, TaskStateName, TaskView } from '@vinaya/mission-control'
 import { isPullRequestUrl, type MissionControlLinks } from '@vinaya/mission-control'
+import { taskSentence } from './live-list'
 import { useMotion } from './motion'
 import { runningMs, taskTokens, trackerHref as trackerHrefOf, waitedMs } from './task-facts'
 import { TaskTerminal } from './task-terminal'
@@ -88,12 +89,17 @@ const STORY_INK: Record<FeedMarkName, string> = {
   person: toneClasses.warning
 }
 
+/**
+ * The task's story, newest entry first, like the board's feed and the terminal. Entries arrive oldest first and only
+ * the drawing turns them round; each length belongs to its own entry, so it stays on that entry's line.
+ */
 function Story({ entries, timeZone }: { entries: StoryEntryView[]; timeZone?: string | null }) {
   if (entries.length === 0) return <StatePanel size='line' state='empty' title='No story entries recorded.' />
+  const newestFirst = entries.slice().reverse()
 
   return (
     <div className='flex flex-col font-mono text-sm' data-story=''>
-      {entries.map((entry) => {
+      {newestFirst.map((entry) => {
         const mark = feedMarkOf(entry)
         return (
           <div
@@ -301,7 +307,7 @@ export function TaskDrawer({ repository, task, now, open, onClose, finalFocus, l
                 · {task.model ?? 'model unknown'}
               </span>
               <SheetTitle className='wrap-anywhere font-sans text-xl font-medium leading-snug'>
-                {task.title ?? 'Task'}
+                {taskSentence(task.title)}
               </SheetTitle>
               <Standing task={task} />
             </div>

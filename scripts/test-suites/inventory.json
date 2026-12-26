@@ -60,6 +60,14 @@
       "preload": null
     },
     {
+      "id": "statistics-reading",
+      "owner": "@vinaya/statistics-reading",
+      "kind": "workspace",
+      "dir": "packages/statistics-reading",
+      "runner": "bun",
+      "preload": null
+    },
+    {
       "id": "test-selection",
       "owner": "@attalabs/test-selection",
       "kind": "workspace",
@@ -199,6 +207,7 @@
             "cms",
             "ui",
             "mission-control-reading",
+            "statistics-reading",
             "test-selection",
             "log-sdk",
             "vinaya-engine",

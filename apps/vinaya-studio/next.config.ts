@@ -17,6 +17,7 @@ const config: NextConfig = {
     '@vinaya/mission-control',
     '@vinaya/mission-control-reading',
     '@vinaya/statistics',
+    '@vinaya/statistics-reading',
     '@vinaya/ui'
   ]
 }

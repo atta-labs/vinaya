@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'bun:test'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import type { TaskView, TerminalLineView } from '@vinaya/mission-control'
-import { BrainHeader, boardStatus, LiveList, ScreenPlaceholder } from '@vinaya/ui'
+import { BrainHeader, boardStatus, LiveList } from '@vinaya/ui'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { boardState, livePulse, pulseText } from './board'
-import { LIVE_PLACEHOLDERS, liveScreens } from './screens'
+import { liveScreens } from './screens'
 import { nextReadIn, NO_READS, sinceText, STALE_MS, standingOf } from './standing'
+import { ACTIVE_MS, liveStatusOf } from './status'
 import { createTerminalReader } from './terminal-reader'
 import { LIVE_REPOSITORY_ID, type LivePicture } from './wire'
 
@@ -59,20 +60,33 @@ describe('sinceText', () => {
 describe('the live Brain, standing by standing', () => {
   const said = (held: LivePicture | null, standing: Parameters<typeof boardState>[1]) => {
     const state = boardState(held, standing, 'UTC')
-    const pulse = livePulse(state, standing)
+    const pulse = livePulse(held, standing, NOW)
     const board = renderToStaticMarkup(createElement(LiveList, { state, now: NOW }))
     return { status: boardStatus(state).kind, pulse, title: pulseText(pulse, standing, held, NOW + 4_000), board }
   }
 
-  it('says source-limited in Studio’s own badge while the reading leaves records out, and live when it does not', () => {
-    const limited = said(picture([], LIMITED), 'live')
+  it('says source-limited in Studio’s own badge while the reading leaves records out, and never in the dot', () => {
+    const limited = said({ ...picture([], LIMITED), finished: [{ lastSign: NOW }] as TaskView[] }, 'live')
     expect(limited.status).toBe('source-limited')
     expect(limited.board).toContain('data-board-badge="source-limited"')
-    expect(limited.pulse.tone).toBe('working')
-    expect(limited.title).toBe('source-limited · updated 4s ago')
-    const whole = said(picture([]), 'live')
-    expect(whole.pulse).toEqual({ tone: 'live', text: 'live' })
-    expect(whole.board).not.toContain('data-board-part="status"')
+    expect(limited.pulse).toEqual({ tone: 'live', text: 'live' })
+    expect(limited.title).toBe('live · updated 4s ago')
+    expect(said(picture([]), 'live').board).not.toContain('data-board-part="status"')
+  })
+
+  it('lights the dot by the rule of the site’s “Live” link, for every answer that rule has', () => {
+    const notLive = picture([{ lastSign: NOW }])
+    notLive.repository = { ...notLive.repository, status: { live: false, connection: 'reconnecting', reason: null } }
+    for (const [held, state, tone, text] of [
+      [picture([{ lastSign: NOW - ACTIVE_MS + 1 }]), 'live', 'live', 'live'],
+      [{ ...picture([]), finished: [{ lastSign: NOW }] as TaskView[] }, 'live', 'live', 'live'],
+      [picture([{ lastSign: NOW - ACTIVE_MS }]), 'quiet', 'idle', 'the Log is quiet'],
+      [picture([]), 'quiet', 'idle', 'the Log is quiet'],
+      [notLive, 'down', 'down', 'not receiving from the Log']
+    ] as const) {
+      expect(liveStatusOf(held, NOW).state).toBe(state)
+      expect(livePulse(held, 'live', NOW)).toEqual({ tone, text })
+    }
   })
 
   it('is never live without a picture that is, and never shows a task it was not given', () => {
@@ -93,12 +107,10 @@ describe('the live Brain, standing by standing', () => {
 })
 
 describe('the live Brain’s screens', () => {
-  it('has the Brain’s four tabs, with a task’s page on Mission Control', () => {
+  it('has a tab for each screen it shows and for no other, with inner pages on their own screen’s tab', () => {
     expect(liveScreens('/live').map(({ label, href, active }) => [label, href, active])).toEqual([
       ['Mission Control', '/live', true],
-      ['Statistics', '/live/statistics', false],
-      ['Findings', '/live/findings', false],
-      ['Proposals', '/live/proposals', false]
+      ['Statistics', '/live/statistics', false]
     ])
     const activeOn = (path: string) =>
       liveScreens(path)
@@ -106,15 +118,14 @@ describe('the live Brain’s screens', () => {
         .map((screen) => screen.label)
     expect(activeOn('/live/task/7')).toEqual(['Mission Control'])
     expect(activeOn('/live/statistics')).toEqual(['Statistics'])
+    expect(activeOn('/live/statistics/q1')).toEqual(['Statistics'])
   })
 
-  it('says on every other tab why there is nothing there', () => {
-    const lines = LIVE_PLACEHOLDERS.map(({ label, line }) =>
-      renderToStaticMarkup(createElement(ScreenPlaceholder, { name: label }, line))
-    )
-    expect(lines[0]).toContain('Statistics is not on this page yet.')
-    expect(lines[1]).toContain('Findings is not built yet.')
-    expect(lines[2]).toContain('Proposals is not built yet.')
+  it('has a page behind every tab, and none at an address without a tab', () => {
+    const app = new URL('../../app/', import.meta.url)
+    for (const { href } of liveScreens('/live')) expect(existsSync(new URL(`.${href}/page.tsx`, app))).toBe(true)
+    const inner = readdirSync(new URL('live/', app)).filter((name) => !/^_|\.tsx$/.test(name))
+    expect(inner.sort()).toEqual(['statistics', 'task'])
   })
 
   it('stands outside the site’s own bar and footer', () => {

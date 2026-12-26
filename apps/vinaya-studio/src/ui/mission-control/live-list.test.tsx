@@ -213,8 +213,16 @@ describe('seat glyphs', () => {
     expect(out).toContain('>accessibility</span>')
   })
 
-  it('tells all six states apart by tint, line and wash, and by a text equivalent', () => {
-    const states = ['not_started', 'working', 'done', 'changes_requested', 'needs_you', 'no_word'] as const
+  it('tells all seven states apart by tint, line and wash, and by a text equivalent', () => {
+    const states = [
+      'not_started',
+      'working',
+      'done',
+      'changes_requested',
+      'needs_you',
+      'no_word',
+      'no_verdict'
+    ] as const
     const out = html(
       stateOf([
         repo('widgets', [
@@ -230,12 +238,20 @@ describe('seat glyphs', () => {
       ])
     )
     const glyphs = out.match(/<span[^>]*data-glyph=""[^>]*>/g) ?? []
-    expect(glyphs).toHaveLength(6)
+    expect(glyphs).toHaveLength(7)
     // no ring around the agent icon: the state is its tint, its line and its wash, and the words on hover
     expect(out).not.toContain('data-ring')
     const signature = glyphs.map((g) => g.match(/class="([^"]*)"/)?.[1] ?? '')
-    expect(new Set(signature).size).toBe(6)
-    for (const label of ['not started', 'working', 'done', 'changes requested', 'needs a person', 'no word back']) {
+    expect(new Set(signature).size).toBe(7)
+    for (const label of [
+      'not started',
+      'working',
+      'done',
+      'changes requested',
+      'needs a person',
+      'no word back',
+      'finished, no verdict recorded'
+    ]) {
       expect(out).toContain(`aria-label="developer: ${label}"`)
     }
   })

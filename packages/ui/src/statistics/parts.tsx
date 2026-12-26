@@ -93,7 +93,7 @@ export function StatisticsBarList({ bars }: { bars: readonly StatisticsBar[] }) 
 }
 
 /** The pill that marks a figure the Log cannot give: dashed, labelled, never a zero. */
-function StatisticsUnknownPill() {
+function StatisticsUnknownPill({ word }: { word: string }) {
   return (
     <Text
       as='span'
@@ -104,16 +104,16 @@ function StatisticsUnknownPill() {
       data-slot='statistics-unknown-pill'
       className='whitespace-nowrap rounded-sm border border-dashed border-input px-1.5 py-0.5'
     >
-      UNKNOWN
+      {word}
     </Text>
   )
 }
 
 /** One unknown figure: the pill, what is unknown, and why. */
-export function StatisticsUnknownRow({ unknown }: { unknown: StatisticsUnknown }) {
+export function StatisticsUnknownRow({ unknown, word = 'UNKNOWN' }: { unknown: StatisticsUnknown; word?: string }) {
   return (
     <div data-slot='statistics-unknown' className='grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2.5'>
-      <StatisticsUnknownPill />
+      <StatisticsUnknownPill word={word} />
       <Text as='span' size='xs' tone='muted' leading='snug'>
         <span className='text-foreground'>{unknown.what}</span> · {unknown.why}
       </Text>

@@ -126,6 +126,21 @@ function RecordDetails({ line }: { line: TerminalLineView }) {
   )
 }
 
+/**
+ * `lines` by their own time, oldest first. They arrive in the order the server read them, and a line about an earlier
+ * moment can arrive late. Lines of one moment, and a line with no readable time, keep the place they arrived in.
+ */
+function byTime(lines: readonly TerminalLineView[]): TerminalLineView[] {
+  let last = 0
+  return lines
+    .map((line) => {
+      if (line.at > 0) last = line.at
+      return { line, at: last }
+    })
+    .sort((a, b) => a.at - b.at)
+    .map(({ line }) => line)
+}
+
 export function TerminalView({
   repository,
   task,
@@ -169,7 +184,7 @@ export function TerminalView({
     })
     return { rounds: [...rounds].sort((a, b) => a - b), failures, visible }
   }, [lines, seats, round, failuresOnly, needle])
-  const newestFirst = useMemo(() => visible.slice().reverse(), [visible])
+  const newestFirst = useMemo(() => byTime(visible).reverse(), [visible])
 
   useLayoutEffect(() => {
     const el = viewport.current

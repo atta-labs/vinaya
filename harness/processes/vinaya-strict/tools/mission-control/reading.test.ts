@@ -622,7 +622,7 @@ describe('the record reading — O3, seats', () => {
       { seat: 'developer', state: 'not_started' },
       { seat: 'code-reviewer', state: 'not_started' },
       { seat: 'security', state: 'not_started' },
-      { seat: 'accessibility', state: 'done' }
+      { seat: 'accessibility', state: 'no_verdict' }
     ])
   })
 
@@ -1273,6 +1273,7 @@ describe('the reading is bundlable', () => {
 describe('the records are the only reading', () => {
   it('the earlier event lines are not read: no line reading is exported and no stored-line type is imported', () => {
     expect(Object.keys(reading).sort()).toEqual([
+      'HELD_SESSION_TASKS_KEPT',
       'LEFT_RUNS_KEPT',
       'permittedNarratable',
       'reasonSentence',
@@ -1549,6 +1550,25 @@ describe('the record reading — one Issue across separate vibe review and sessi
     return runId
   }
 
+  it('calls a reviewer done only when its review ended ready: a finished turn is no approval', async () => {
+    const seatAfter = async (outcome: 'ready' | 'stopped') => {
+      runCounter += 1
+      const runId = `review-turn-${outcome}-${runCounter}`
+      const review = vibeHandle(runId, `acme/widgets#${50 + runCounter}`)
+      review.run.started({ process: 'vibe', seats: [{ seat: 'code-reviewer', model: 'opus' }] })
+      turn(review, 'code-reviewer', 1)
+      review.run.ended(outcome === 'ready' ? { outcome } : { outcome, errorType: 'review_refused' })
+      if (outcome === 'stopped') review.run.exited({ kind: 'error', code: 1, errorType: 'review_refused' })
+      await review.shutdown()
+      return only(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)))
+    }
+    const refused = await seatAfter('stopped')
+    expect(refused.rounds[0]?.seats.find((s) => s.seat === 'code-reviewer')?.state).toBe('no_verdict')
+    expect(refused.nowLine).toBe('The review ended without both approvals.')
+    const ready = await seatAfter('ready')
+    expect(ready.rounds[0]?.seats.find((s) => s.seat === 'code-reviewer')?.state).toBe('done')
+  })
+
   it('shows a task ready to merge when a review ends ready after one that ended stopped', async () => {
     const stopped = await reviewRun('stopped')
     const ready = await reviewRun('ready')
@@ -1600,6 +1620,137 @@ describe('the record reading — one Issue across separate vibe review and sessi
     picture = reduceAllRecords(picture, mergedRecords)
     picture = reduceAllRecords(picture, tagged(closedRecords, 10_000))
     expect(picture.tasks).toEqual([])
+  })
+
+  /**
+   * The records a marked session's hooks write: an agent's turn with one step in it, under the host's own name. `more`
+   * writes on the same trace, still under that name.
+   */
+  async function sessionRecords(ref: string, host = 'claude-code', startAt = T0, more?: (log: LogHandle) => void) {
+    runCounter += 1
+    const runId = `chat-${runCounter}`
+    const log = connect({
+      runId,
+      repository: 'acme/widgets',
+      repoRoot,
+      runtimeDir: join(logRoot, 'runtime'),
+      destination: { folder: join(logRoot, 'logs') },
+      workRef: ref,
+      workflow: 'vibe',
+      processName: host,
+      onError: (error) => writeErrors.push(error)
+    })
+    log.run.started({ process: host })
+    log.agent.sent({ seat: 'main', model: 'opus' })
+    const step = log.agent.stepStarted({ tool: 'Read', callId: `c-${runCounter}`, kind: 'reading', target: 'src/a.ts' })
+    log.agent.stepEnded(step)
+    log.agent.returned({ outcome: 'done' })
+    more?.(log)
+    await log.shutdown()
+    return await recordsOf(runId, startAt)
+  }
+
+  it('adds no row for a task known only from a session’s own records, however long it goes on or falls silent', async () => {
+    for (const host of ['claude-code', 'codex']) {
+      const events = await sessionRecords('acme/widgets#47', host, T0, (log) => {
+        log.change.saved({ branch: 'other-work', commit: 'a'.repeat(40) })
+        log.run.ended({})
+      })
+      const names = events.map((e) => e.record.name.split(' ')[0])
+      expect(names).toContain(E.runStarted)
+      expect(names).toContain(E.stepStarted)
+      expect(names).toContain(E.changeSaved)
+      expect(names).toContain(S.agent)
+      expect(names).toContain(S.run)
+      let picture = tick(emptyPicture(), T0).picture
+      for (const event of events) {
+        picture = reduceRecord(picture, event)
+        expect(picture.tasks).toEqual([])
+      }
+      expect(picture.loops).toEqual({})
+      const silent = tick(picture, T0 + PRESUMED_DEAD_AFTER_MS + MIN)
+      expect(silent.picture.tasks).toEqual([])
+      expect(silent.changed).toEqual([])
+      expect(silent.removed).toEqual([])
+      expect(Object.keys(silent.picture.held ?? {})).toEqual(['47'])
+    }
+  })
+
+  it('brings a held session’s task onto the board, its story and last sign with it, once its work is recorded', async () => {
+    const chat = await sessionRecords('acme/widgets#48')
+    const later = T0 + 5 * MIN
+    runCounter += 1
+    const opened = vibeHandle(`opened-${runCounter}`, 'acme/widgets#48')
+    opened.change.opened({ change: '12', link: 'https://github.com/acme/widgets/pull/12' })
+    await opened.shutdown()
+    const pull = await recordsOf(`opened-${runCounter}`, later)
+    const review = await recordsOf(await reviewRun('ready', 'acme/widgets#48'), later)
+    runCounter += 1
+    const merge = vibeHandle(`merge-${runCounter}`, 'acme/widgets#48')
+    merge.change.merged({ when: later })
+    await merge.shutdown()
+    const merged = await recordsOf(`merge-${runCounter}`, later)
+
+    const held = reduceAllRecords(tick(emptyPicture(), T0).picture, chat)
+    expect(held.tasks).toEqual([])
+    for (const [work, state] of [
+      [pull, 'running'],
+      [review, 'ready_to_merge'],
+      [merged, 'merged']
+    ] as const) {
+      const picture = reduceAllRecords(held, tagged(work, 10_000))
+      const task = only(picture)
+      expect(task.state).toBe(state)
+      expect(picture.held).toBeUndefined()
+      expect(task.lastSign).toBe(later + (work.length - 1) * 1000)
+      // What the session recorded before is there: its story, its model and its run.
+      expect(task.feed.filter((line) => (line.position ?? 0) < 10_000).map((line) => line.text)).toEqual(
+        held.held?.['48']?.feed.map((line) => line.text) as string[]
+      )
+      expect(task.feed.some((line) => (line.position ?? 0) < 10_000)).toBe(true)
+      expect(task.models.main).toBe('opus')
+      expect(picture.loops[chat[0]?.record.traceId as string]).toBe(48)
+      // The session goes on: its records are read into the row it is now part of.
+      const on = await sessionRecords('acme/widgets#48', 'claude-code', later + MIN)
+      expect(only(reduceAllRecords(picture, tagged(on, 20_000))).lastSign).toBeGreaterThan(later + MIN)
+    }
+  })
+
+  it('shows a merged task when a session’s records follow a lone merge, and never a second time', async () => {
+    runCounter += 1
+    const merge = vibeHandle(`merge-first-${runCounter}`, 'acme/widgets#49')
+    merge.change.merged({ when: T0 })
+    await merge.shutdown()
+    const merged = await recordsOf(`merge-first-${runCounter}`)
+    const chat = await sessionRecords('acme/widgets#49', 'claude-code', T0 + MIN)
+    let picture = tick(emptyPicture(), T0).picture
+    picture = reduceAllRecords(picture, merged)
+    expect(picture.tasks).toEqual([])
+    picture = reduceAllRecords(picture, tagged(chat, 10_000))
+    expect(only(picture).state).toBe('merged')
+    picture = tick(picture, T0 + CHANGE_LEAVES_AFTER_MS).picture
+    picture = reduceAllRecords(picture, tagged(chat, 20_000))
+    expect(picture.tasks).toEqual([])
+    expect(picture.held).toBeUndefined()
+  })
+
+  it('holds a bounded number of tasks known only from sessions, the longest silent dropped first', async () => {
+    const [event] = await sessionRecords('acme/widgets#1')
+    if (!event) throw new Error('the session recorded nothing')
+    const over = reading.HELD_SESSION_TASKS_KEPT + 2
+    let picture = emptyPicture()
+    for (let i = 1; i <= over; i++) {
+      const record = {
+        ...event.record,
+        traceId: `chat-trace-${i}`,
+        attributes: { ...event.record.attributes, [A.workRef]: `acme/widgets#${i}` }
+      }
+      picture = reduceRecord(picture, { position: i, receivedAt: T0 + i, record })
+    }
+    expect(picture.tasks).toEqual([])
+    expect(Object.keys(picture.held ?? {})).toHaveLength(reading.HELD_SESSION_TASKS_KEPT)
+    expect(picture.held?.['2']).toBeUndefined()
+    expect(picture.held?.['3']?.lastSign).toBe(T0 + 3)
   })
 
   it('still marks a silent open vibe task presumed dead', async () => {
@@ -1669,5 +1820,55 @@ describe('the record reading — a pause for a GitHub limit', () => {
     const decided = await limitPaused(505, 'forge-timeout', true)
     const stopped = only(reduceAllRecords(emptyPicture(), decided))
     expect(stopped.feed.some((entry) => entry.text.includes('A person has to act.'))).toBe(true)
+  })
+})
+
+describe('the record reading — the Now line of a running task', () => {
+  const nowLine = async (write: (log: ReturnType<typeof startRun>['log']) => void) => {
+    const { runId, log } = startRun(601, { governed: true })
+    log.round.started({ number: 1 })
+    write(log)
+    return only(tick(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)), T0 + MIN).picture).nowLine
+  }
+
+  it('says that the reviewers have finished while the round is still open, and does not guess at what follows', async () => {
+    const line = await nowLine((log) => {
+      log.run.stageChanged({ to: 'review', round: 1 })
+      turn(log, 'code-reviewer', 1)
+      turn(log, 'security', 1)
+    })
+    expect(line).toBe('Round 1: the reviewers have finished, and the round is still open.')
+  })
+
+  it('keeps the latest story line while a reviewer still works', async () => {
+    const line = await nowLine((log) => {
+      log.run.stageChanged({ to: 'review', round: 1 })
+      turn(log, 'security', 1, 'open')
+      turn(log, 'code-reviewer', 1)
+    })
+    expect(line).toBe('The code-reviewer finished its turn.')
+  })
+
+  it('an approved run sent back by a failed required check runs again, and is no longer ready to merge', async () => {
+    const { runId, log } = startRun(602, { governed: true })
+    log.round.started({ number: 1 })
+    log.run.stopRuleMet({ rule: 'approved' })
+    log.run.stageChanged({ to: 'required_ci', round: 1 })
+    const approved = await recordsOf(runId, T0)
+    const waiting = only(tick(reduceAllRecords(emptyPicture(), approved), T0 + MIN).picture)
+    expect(waiting).toMatchObject({ state: 'ready_to_merge', nowLine: 'Waiting for the required checks on GitHub.' })
+    log.run.stageChanged({ to: 'develop', round: 1 })
+    turn(log, 'developer', 1, 'open')
+    const back = only(tick(reduceAllRecords(emptyPicture(), await recordsOf(runId, T0)), T0 + MIN).picture)
+    expect(back.state).toBe('running')
+    expect(back.readyAt).toBeNull()
+  })
+
+  it('names the checks once the loop records their stage after the latest story line', async () => {
+    const line = await nowLine((log) => {
+      turn(log, 'developer', 1)
+      log.run.stageChanged({ to: 'local_checks', round: 1 })
+    })
+    expect(line).toBe('The local checks are running.')
   })
 })
