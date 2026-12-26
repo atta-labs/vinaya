@@ -101,6 +101,8 @@ interface Launch {
 }
 
 interface Scenario {
+  /** When set, the open pull request reads conflicting, in the files this answers at each read. */
+  conflictFiles?: () => string[]
   /** The gate results in turn; the last repeats. */
   gates?: Array<{ code: number; output: string }>
   policy?: Partial<ReviewPolicy>
@@ -347,6 +349,12 @@ async function run(agent: Agent, scenario: Scenario = {}): Promise<Observed> {
     fetchSourceRevision: () => 'revision',
     fetchCiConclusion: () => 'green',
     ...QUIET_FORGE_GATES,
+    ...(scenario.conflictFiles
+      ? {
+          fetchMergeableState: () => (world.prOpen ? 'CONFLICTING' : 'MERGEABLE'),
+          fetchConflictingFiles: scenario.conflictFiles
+        }
+      : {}),
     fetchIssueRulingsAfterBrief: () => [],
     fetchRulings: () => [],
     fetchLoopHistory: () => ({
@@ -1075,6 +1083,36 @@ for (const agent of AGENTS) {
       expect(observed.outcome).toBe('completed')
       expect(observed.spawns.developer).toBe(3)
       expect(observed.spawns['code-reviewer']).toBe(1)
+    })
+  })
+
+  describe(`a stalled turn names its cause (${agent})`, () => {
+    const causes = (observed: Observed) =>
+      observed.rawEvents.filter((event) => event.event === 'paused').map((event) => event.cause)
+    const changesNothingAfterFirst = (attempt: number, world: World) =>
+      attempt === 1 ? { output: confident(90), act: () => world.commit(true) } : { output: confident(90) }
+
+    test('a Developer that changed nothing gives developer-stalled, with the same pause text', async () => {
+      const observed = await run(agent, { gates: [{ code: 1, output: '' }], developer: changesNothingAfterFirst })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(causes(observed)).toEqual(['developer-stalled'])
+      expect(readPauseState(observed.world.runtimeDir, TASK)?.detail).toBe(
+        `head ${observed.world.remote} unchanged after dispatch; no named failure for this head — the developer pushed nothing for the gate to judge`
+      )
+    })
+
+    test('a conflict that stays gives conflict-unresolved, with the same pause text', async () => {
+      // A different file at each read, so the two stalls are never one repeated failure.
+      let reads = 0
+      const observed = await run(agent, {
+        conflictFiles: () => [`file-${'abcdefgh'[reads++]}.ts`],
+        developer: changesNothingAfterFirst
+      })
+      expect(observed.outcome).toBe('pause:infrastructure')
+      expect(causes(observed)).toEqual(['conflict-unresolved'])
+      expect(readPauseState(observed.world.runtimeDir, TASK)?.detail).toMatch(
+        /^head [0-9a-f]{40} unchanged after dispatch; conflict never resolved \(file\(s\): file-[a-h]\.ts\)$/
+      )
     })
   })
 

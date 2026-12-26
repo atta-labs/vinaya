@@ -132,6 +132,7 @@ import {
   type Handoff,
   type HandoffDeps
 } from '../executing/handoff'
+import { pauseCauseOf } from '../executing/pause-cause'
 import {
   ciRedReentryBoundDetail,
   conflictReentryBoundDetail,
@@ -1553,6 +1554,33 @@ export function endLaunchTurn(launch: LaunchUsage, limit: UsageLimit | null): vo
   })
 }
 
+/** The agent step each launch role's process runs in. */
+const AGENT_STEP_OF_LAUNCH_ROLE: Record<LaunchUsage['role'], string> = {
+  developer: 'develop',
+  reviewer: 'code-review',
+  security: 'security-review'
+}
+
+/** Each step function, unchanged except that `note` is told the value it throws before the throw goes on. */
+function notingThrown<A extends unknown[], R>(
+  steps: Readonly<Record<string, (...args: A) => R | Promise<R>>>,
+  note: (thrown: unknown) => void
+): Record<string, (...args: A) => Promise<R>> {
+  return Object.fromEntries(
+    Object.entries(steps).map(([name, step]) => [
+      name,
+      async (...args: A) => {
+        try {
+          return await step(...args)
+        } catch (thrown) {
+          note(thrown)
+          throw thrown
+        }
+      }
+    ])
+  )
+}
+
 /**
  * The runner's Log sink, each event narrated into the driver log right after it is emitted, with the events
  * narrated before it as context: what the standalone loop's `logEvents` does after each event it writes. The
@@ -2413,7 +2441,13 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         .read()
         .flatMap((halt) => (halt.endedAt === undefined ? [] : [{ startedAt: halt.startedAt, endedAt: halt.endedAt }]))
   /** An error the run could not absorb is a pause for the infrastructure, never a failed run. */
-  const handOffError = (message: string): LegOutcome => {
+  const handOffError = (thrown: unknown, facts: { error?: unknown; agentCrashed?: boolean } = {}): LegOutcome => {
+    const message = thrown instanceof Error ? thrown.message : String(thrown)
+    // The cause is read from the error's own type, which the plain error below no longer has.
+    const cause = pauseCauseOf({
+      error: facts.error ?? thrown,
+      ...(facts.agentCrashed ? { siteCause: 'agent-launch-failed' as const } : {})
+    })
     const round = taskForHandoff?.reviewRound?.() ?? 1
     const error = new Error(message)
     const errorClass = classifyDriverError(error)
@@ -2439,10 +2473,17 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     handoff.pause({
       reason: stop.type === 'pause' ? stop.reason : 'infrastructure',
       detail: stop.type === 'pause' ? stop.detail : uncaughtErrorDetail(round, message),
-      error
+      error,
+      cause
     })
     return { reason: 'paused', haltReason: handoffHaltReason('infrastructure') }
   }
+
+  // What the leg's steps reported behind a failure, for that leg only: the first value a step threw, the first step
+  // that failed, and the agent steps whose newest process ended with a failing exit code.
+  let stepThrew: unknown
+  let failedStep: string | null = null
+  const crashedSteps = new Set<string>()
 
   const hosts: Array<Pick<DevToolsHost, 'close'>> = []
   let checkpointer: SqliteCheckpointer | undefined
@@ -2729,6 +2770,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     const onLaunchUsage = (launch: LaunchUsage): void => {
       options.taskInput?.recordUsage?.(launch.role, launch.reading.usage)
       endLaunchTurn(launch, usageLimit)
+      const step = AGENT_STEP_OF_LAUNCH_ROLE[launch.role]
+      if (launch.exitCode !== null && launch.exitCode !== 0) crashedSteps.add(step)
+      else crashedSteps.delete(step)
     }
     // Each launch's agent turn opens where its process is spawned, on the run's Log handle.
     // A reviewer launch's turn records the versions of the manifest its round was dispatched against.
@@ -2917,6 +2961,9 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
       pausedFor = undefined
       usageLimit = null
       unwritableFiles = null
+      stepThrew = undefined
+      failedStep = null
+      crashedSteps.clear()
       if (refusedFile !== null) {
         refuseCheckpoint(refusedFile)
         translator.endLeg(legOutcome as LegOutcome)
@@ -3143,7 +3190,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
           process: runProcess(),
           question: `Task ${args.task}`,
           bindings: {
-            actions,
+            actions: notingThrown(actions, (thrown) => (stepThrew ??= thrown)),
             decisions: { ...(await import('../executing/actions')).decisions, ...V2_DECISIONS },
             roles
           },
@@ -3159,55 +3206,58 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
             ]
           }),
           agentRedispatch: toolHostRedispatch(roleHostsByStep),
-          stepPrompts: withToolHostBoundaries(
-            developerFacts
-              ? {
-                  develop: async (rendered, results, context) => {
-                    // Each Developer turn records the head it starts from and its launch, as the standalone loop does
-                    // at each dispatch. `develop` is an agent step, so the action wrapper below never sees it.
-                    const begun = await options.beginDeveloperTurn?.()
-                    if (begun?.unwritableFiles) {
-                      unwritableFiles = begun.unwritableFiles
-                      throw new Error('the merge conflicts in files the Developer may not write')
-                    }
-                    const facts = await developerFacts()
-                    // Prompt preparation refreshes the manifest on every turn, including after a checkpoint resume.
-                    // Use it for both the launch schema and validation, even when the brief changed during the pause.
-                    if (options.taskInput?.developerContext) {
-                      options.taskInput.developerContext = {
-                        ...options.taskInput.developerContext,
-                        requiredSources: requiredSourceTexts()
+          stepPrompts: notingThrown(
+            withToolHostBoundaries(
+              developerFacts
+                ? {
+                    develop: async (rendered, results, context) => {
+                      // Each Developer turn records the head it starts from and its launch, as the standalone loop does
+                      // at each dispatch. `develop` is an agent step, so the action wrapper below never sees it.
+                      const begun = await options.beginDeveloperTurn?.()
+                      if (begun?.unwritableFiles) {
+                        unwritableFiles = begun.unwritableFiles
+                        throw new Error('the merge conflicts in files the Developer may not write')
                       }
-                    }
-                    // A conflict turn already leads with its recorded conflict: the pre-turn merge adds no second one.
-                    const built = developerPromptWithRulings(
-                      rendered,
-                      {
-                        ...facts,
-                        openMergeFiles: begun?.openMergeFiles ?? null,
-                        givenRulings: readDeveloperRulings(options.runtimeDir, args.task).given
-                      },
-                      results,
-                      context
-                    )
-                    holdDeveloperRulings(options.runtimeDir, args.task, built.heldRulings)
-                    return withDefaultMergeConflict(
-                      built.prompt,
-                      developerTurnKind(results) === 'conflict' ? null : (begun?.conflictFiles ?? null)
-                    )
-                  },
-                  ...(options.taskInput?.reviewerPrompt
-                    ? {
-                        'code-review': async (_rendered, results) =>
-                          options.taskInput.reviewerPrompt!('reviewer', results),
-                        'security-review': async (_rendered, results) =>
-                          options.taskInput.reviewerPrompt!('security', results)
+                      const facts = await developerFacts()
+                      // Prompt preparation refreshes the manifest on every turn, including after a checkpoint resume.
+                      // Use it for both the launch schema and validation, even when the brief changed during the pause.
+                      if (options.taskInput?.developerContext) {
+                        options.taskInput.developerContext = {
+                          ...options.taskInput.developerContext,
+                          requiredSources: requiredSourceTexts()
+                        }
                       }
-                    : {})
-                }
-              : {},
-            roleHostsByStep,
-            narrate
+                      // A conflict turn already leads with its recorded conflict: the pre-turn merge adds no second one.
+                      const built = developerPromptWithRulings(
+                        rendered,
+                        {
+                          ...facts,
+                          openMergeFiles: begun?.openMergeFiles ?? null,
+                          givenRulings: readDeveloperRulings(options.runtimeDir, args.task).given
+                        },
+                        results,
+                        context
+                      )
+                      holdDeveloperRulings(options.runtimeDir, args.task, built.heldRulings)
+                      return withDefaultMergeConflict(
+                        built.prompt,
+                        developerTurnKind(results) === 'conflict' ? null : (begun?.conflictFiles ?? null)
+                      )
+                    },
+                    ...(options.taskInput?.reviewerPrompt
+                      ? {
+                          'code-review': async (_rendered, results) =>
+                            options.taskInput.reviewerPrompt!('reviewer', results),
+                          'security-review': async (_rendered, results) =>
+                            options.taskInput.reviewerPrompt!('security', results)
+                        }
+                      : {})
+                  }
+                : {},
+              roleHostsByStep,
+              narrate
+            ),
+            (thrown) => (stepThrew ??= thrown)
           ),
           spawnFn: tolerateReviewerExit(
             withReviewerWorkingDirectory(
@@ -3254,6 +3304,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
               const stage = V2_NODE_STAGES[lifecycleEvent.nodeId]
               if (stage !== undefined) narrateStage({ round: stageRound(), stage })
             }
+            if (lifecycleEvent.type === 'node:failed') failedStep ??= lifecycleEvent.nodeId
             options.observe?.(lifecycleEvent)
             trace.onEvent(lifecycleEvent)
             translator.onEvent(lifecycleEvent)
@@ -3275,7 +3326,8 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         } else if (outcome.reason === 'failed') {
           // A step that threw is handed off like any other pause, keeping what the checkpoint holds.
           error = outcome.error
-          legOutcome = { ...legOutcome, ...handOffError(outcome.error) }
+          const agentCrashed = failedStep !== null && crashedSteps.has(failedStep)
+          legOutcome = { ...legOutcome, ...handOffError(outcome.error, { error: stepThrew, agentCrashed }) }
         }
       }
       translator.endLeg(legOutcome as LegOutcome)
@@ -3286,7 +3338,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
         await runLeg()
       } catch (thrown) {
         error = thrown instanceof Error ? thrown.message : String(thrown)
-        legOutcome = handOffError(error)
+        legOutcome = handOffError(thrown)
         translator.endLeg(legOutcome)
       }
       if (legOutcome?.reason === 'paused' && pausedFor !== undefined) halts.open(haltClock())
@@ -3432,7 +3484,7 @@ async function runEngineLegs(options: EngineRunOptions): Promise<EngineRunResult
     }
   } catch (thrown) {
     error = thrown instanceof Error ? thrown.message : String(thrown)
-    legOutcome = handOffError(error)
+    legOutcome = handOffError(thrown)
     translator.endLeg(legOutcome)
   } finally {
     stopSignals()
