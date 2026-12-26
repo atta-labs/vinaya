@@ -3,10 +3,12 @@
 // trace and fail every planted wrong one, and its deterministic regression
 // subset runs here on both adapters' transcript formats. The held-out file is
 // never read by any test: every read goes through a spy that refuses it.
-import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it } from 'bun:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { validateGraderIdentity, validateSuiteRevision } from '@harness/kernel/evals/contracts'
+import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import type { Resampling } from '@harness/kernel/evals/estimators'
 import { ROLE_TOOL_GRANTS } from '../../integration/policies/roles'
 import { READ_SOURCE_TOOL } from '@harness/kernel/tools/read-source'
@@ -561,4 +563,187 @@ describe('the registry rows (O5)', () => {
       expect(row?.grader.detail).toContain(STATE_GRADER.id)
     }
   })
+})
+
+// Live runs against stand-ins: a shell script on `PATH` under the agent's name,
+// and the program started with a checkout and a time of the test's own.
+
+const COMMIT = 'c'.repeat(40)
+const AT = Date.parse('2026-12-27T09:00:00.000Z')
+const MODELS = { 'claude-code': 'claude-sonnet-5-6', codex: 'gpt-5.4-codex' } as const
+const scratch: string[] = []
+afterEach(() => {
+  for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true })
+})
+
+/** What the stand-in does on each of its calls, the last one for every later call. */
+type Mode = 'ok' | 'slow' | 'limit' | 'fail' | 'stop'
+
+const ANSWER = {
+  'claude-code': `echo '{"type":"result","is_error":false,"usage":{"output_tokens":7}}'`,
+  codex: `echo '{"type":"turn.completed","usage":{"output_tokens":7}}'`
+}
+const LIMIT = {
+  'claude-code': `echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}'
+    echo '{"type":"result","is_error":true,"result":"limit"}'`,
+  codex: `echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}'`
+}
+
+/** One case an agent that calls nothing passes, then one it fails. */
+async function twoCases(): Promise<ToolSelectionCase[]> {
+  const graded = await Promise.all(
+    cases.map(async (c) => {
+      const { trace, state } = await grade(c, [])
+      return { c, passes: trace.verdict === 'pass' && state.verdict === 'pass' }
+    })
+  )
+  return [true, false].map((wanted) => graded.find((g) => g.passes === wanted)?.c as ToolSelectionCase)
+}
+
+interface LiveRun {
+  trials?: number
+  split?: string
+  mode?: string
+  adapterFlag?: string
+  model?: string | null
+}
+
+async function liveRun(adapter: 'claude-code' | 'codex', modes: Mode[], options: LiveRun = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'tool-tries-'))
+  scratch.push(root)
+  const chosen = await twoCases()
+  const narrowed: CaseFile = {
+    ...file,
+    cases: chosen,
+    splits: {
+      ...file.splits,
+      development: { ids: chosen.map((c) => c.id), digest: developmentDigest(chosen) }
+    }
+  }
+  const casesFile = join(root, 'cases.json')
+  writeFileSync(casesFile, JSON.stringify(narrowed))
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  const calls = join(root, 'calls')
+  const program = join(bin, adapter === 'codex' ? 'codex' : 'claude')
+  writeFileSync(
+    program,
+    `#!/bin/sh
+echo call >> '${calls}'
+call=$(($(wc -l < '${calls}')))
+set -- ${modes.join(' ')}
+while [ $# -gt 1 ] && [ $call -gt 1 ]; do shift; call=$((call - 1)); done
+case $1 in
+  ok) ${ANSWER[adapter]} ;;
+  slow) exec sleep 30 ;;
+  limit) ${LIMIT[adapter]}
+    exit 1 ;;
+  fail) exit 1 ;;
+  stop) kill -9 $PPID ;;
+esac
+`
+  )
+  chmodSync(program, 0o755)
+  const driver = join(root, 'driver.ts')
+  writeFileSync(
+    driver,
+    `import { readFileSync } from 'node:fs'
+import { CASES_PATH, main } from ${JSON.stringify(join(import.meta.dir, 'tool-selection-suite.ts'))}
+process.exit(await main(process.argv.slice(2), {
+  checkout: () => ({ commit: '${COMMIT}', uncommitted: false }),
+  now: () => ${AT},
+  read: (path) => readFileSync(path === CASES_PATH ? ${JSON.stringify(casesFile)} : path, 'utf8')
+}))
+`
+  )
+  const tries = join(root, 'tries.json')
+  const out = join(root, 'out.json')
+  const model = options.model === undefined ? MODELS[adapter] : options.model
+  const ran = await spawnBudgetedAsync(
+    [
+      process.execPath,
+      driver,
+      'run',
+      ...['--split', options.split ?? 'development', '--mode', options.mode ?? 'live'],
+      ...['--adapter', options.adapterFlag ?? adapter, '--trials', String(options.trials ?? 1)],
+      ...['--bootstrap', 'percentile', '--seed', '7', '--resamples', '100', '--confidence', '0.95'],
+      ...['--timeout-sec', '3', '--out', out, '--tries-out', tries],
+      ...(model === null ? [] : [adapter === 'codex' ? '--codex-model' : '--claude-model', model])
+    ],
+    { env: { ...stripVinayaEnv(), PATH: `${bin}:${process.env.PATH}`, HOME: root, CODEX_HOME: join(root, 'none') } },
+    60_000
+  )
+  const saved = () => JSON.parse(readFileSync(tries, 'utf8'))
+  return { ...ran, chosen, saved, wrote: existsSync(tries), wroteOut: existsSync(out), started: existsSync(calls) }
+}
+
+describe('a live run saves each try', () => {
+  for (const adapter of ADAPTERS) {
+    it(`holds every try of a ${adapter} run, with the model and the commit`, async () => {
+      const ran = await liveRun(adapter, ['ok'], { trials: 2 })
+      const row = (index: number, attempt: number) => ({
+        caseId: ran.chosen[index]?.id,
+        attempt,
+        startedAt: new Date(AT).toISOString(),
+        ending: 'finished',
+        right: index === 0,
+        outputTokens: 7
+      })
+      expect(ran.saved()).toEqual({
+        schemaVersion: 1,
+        suite: 'tools',
+        split: 'development',
+        model: MODELS[adapter],
+        checkout: { commit: COMMIT, changed: false },
+        tries: [row(0, 1), row(0, 2), row(1, 1), row(1, 2)]
+      })
+      expect(ran.stdout).toContain('2 tasks × 2 trials per adapter')
+      expect(ran.status).toBe(1)
+      expect(ran.wroteOut).toBe(true)
+    }, 90_000)
+  }
+
+  it('leaves the two tries it had when it is stopped in its third', async () => {
+    const ran = await liveRun('claude-code', ['ok', 'ok', 'stop'], { trials: 2 })
+    expect(ran.status).not.toBe(0)
+    expect(ran.saved().tries).toHaveLength(2)
+  }, 90_000)
+
+  for (const [what, options, reason] of [
+    ['replay', { mode: 'replay' }, '--tries-out goes with --mode live only'],
+    ['the held-out split', { split: 'held-out' }, '--tries-out takes the development split only'],
+    ['both agents at once', { adapterFlag: 'both' }, '--tries-out takes one adapter'],
+    ['a missing model', { model: null }, 'needs an exact model'],
+    ['a model alias', { model: 'sonnet' }, 'needs an exact model']
+  ] as const) {
+    it(`refuses the flag with ${what} before any try`, async () => {
+      const ran = await liveRun('claude-code', ['ok'], options)
+      expect(ran.status).toBe(2)
+      expect(ran.stderr).toContain(reason)
+      expect([ran.wrote, ran.started]).toEqual([false, false])
+    }, 90_000)
+  }
+})
+
+describe('a stopped try is not a failed one', () => {
+  for (const adapter of ADAPTERS) {
+    for (const [mode, expected] of [
+      ['slow', { ending: 'outOfTime', right: false, outputTokens: null }],
+      ['limit', { ending: 'cutOff', right: false }],
+      ['fail', { error: 'agentFailed', right: false, outputTokens: null }]
+    ] as const) {
+      it(`${adapter}: a ${mode} stand-in is saved as such, and a finished wrong try as finished`, async () => {
+        // The second case is the one an agent that calls nothing fails.
+        const ran = await liveRun(adapter, [mode, 'ok'])
+        const [stopped, finished] = ran.saved().tries
+        expect(stopped).toMatchObject(expected)
+        expect(stopped.ending).toBe('ending' in expected ? expected.ending : undefined)
+        expect(finished).toMatchObject({ ending: 'finished', right: false })
+        expect(ran.status).toBe(2)
+        expect(ran.stdout).toBe('')
+        expect(ran.stderr).toContain('1 tries did not finish, so no rate is read')
+        expect(ran.wroteOut).toBe(false)
+      }, 90_000)
+    }
+  }
 })

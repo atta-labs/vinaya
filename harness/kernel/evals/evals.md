@@ -444,7 +444,7 @@ The tests run the local steps for real over a small local repository, with the r
 
 ## Recording and finishing a run
 
-A run is one model, on one commit of Vinaya, over the cases of one set or some of them. `harness/processes/vinaya-strict/evals/eval-run.ts` records its plan before the first try and decides by fixed rules at the end whether it counts. It covers sets of review, developer and whole-loop cases. It starts no agent and spends nothing: a session starts the tries with the Harbor and whole-loop programs above, each paid run approved as before. It publishes nothing and judges no set that counts named bugs.
+A run is one model, on one commit of Vinaya, over the cases of one set or some of them. `harness/processes/vinaya-strict/evals/eval-run.ts` records its plan before the first try and decides by fixed rules at the end whether it counts. It covers sets of review, developer, whole-loop, tool-selection and source-citation cases. It starts no agent and spends nothing: a session starts the tries with the Harbor and whole-loop programs above and with the live runs of the tool-selection and source-citation suites below, each paid run approved as before. It publishes nothing and judges no set that counts named bugs.
 
 ```sh
 bun harness/processes/vinaya-strict/evals/eval-run.ts start --folder <dir> --set <set.json> --id <run id> --model <exact id> --tries <n> [--case <id>]... [--repeats]
@@ -462,10 +462,12 @@ Keep the folder outside the Vinaya checkout: a file of the run inside it is an u
 | `run` | The record `start` writes |
 | `harbor/` | Harbor's jobs, one folder each (`--jobs-dir <dir>/harbor`) |
 | `whole-loop/` | Whole-loop results, one file for each trial (`--result <dir>/whole-loop/<name>.json`) |
+| `tools/` | Tries files of the tool-selection suite (`--tries-out <dir>/tools/<name>.json`) |
+| `citation/` | Tries files of the source-citation suite (`--tries-out <dir>/citation/<name>.json`) |
 | an archive of Vinaya | The `--archive` the tasks were converted with and `--ak archive=` names, by its absolute path |
 | `log` | One line for each `finish` |
 
-Both `harbor/` and `whole-loop/` are read whole, and nobody names the tries that count.
+`harbor/`, `whole-loop/`, `tools/` and `citation/` are read whole, and nobody names the tries that count. A `.tmp` file in `tools/` or `citation/`, which a killed program leaves beside its tries file, is not read.
 
 ### The set file
 
@@ -495,6 +497,8 @@ A grade without verdicts was refused, which is no failure of the agent. Anything
 
 A whole-loop result of version 2 says its own ending: `finished`, `cutOff`, `outOfTime` or `unfinished` (the hidden tests could not be run on its change, or it was never graded). A finished result whose verdicts hold an `unknown` shows no ending.
 
+A try of a tries file says its own ending, `finished`, `outOfTime` or `cutOff` (see "The tries file of a live run"). One with no ending shows none. A set of tool-selection or source-citation cases has the scoring `passed` and cases of the kind `task` only, so a case's right tries count under `passed`.
+
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:const HARBOR_CANCELLED = 'CancelledError' -->
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:const HARBOR_AGENT_TIMEOUT = 'AgentTimeoutError' -->
 
@@ -508,11 +512,12 @@ The run counts only when every planned case has exactly its planned number of tr
 - a job names no archive of Vinaya, or its archive is missing (a path that is not absolute among this), lies outside the run's folder, was written after the start of the first try that used it, or is of another commit (`git get-tar-commit-id`);
 - a whole-loop result is not of version 2, is of the held-out split, ran another commit, or does not show an unchanged checkout (an `unfinished` result over a clean checkout does not know yet, and is accepted);
 - a case has fewer or more tries that count than planned;
+- a tries file cannot be read, is not of version 1 of the program its folder names, is not of the development split, ran another commit, or does not show an unchanged checkout;
 - the hand-over folder holds another file under the run's id.
 
 A try with no `result.json` is taken to have started when its job was made (`created_at` in the job's lock file). Each `finish` adds one line to `log`: the time, then `counted` or `local:` and one reason. A reason names folders and case ids, never anything a case, a check or an agent wrote.
 
-The rules see what the folder holds. A try removed together with every trace of it, such as a whole job folder, a trial Harbor retried, or a result file a later trial wrote over, cannot be seen: give each job and each whole-loop trial its own name, and leave retries off.
+The rules see what the folder holds. A try removed together with every trace of it, such as a whole job folder, a trial Harbor retried, or a result file a later trial wrote over, cannot be seen: give each job, each whole-loop trial and each tries file its own name, and leave retries off.
 
 ### The run file
 
@@ -537,13 +542,13 @@ A run that counts leaves `<hand-over>/<run id>.json`, written beside its place a
 - `startedAt` is the record's time. `repeats: true` is there only when `start` was given `--repeats`.
 - `cases` has one entry for each planned case, by its id. `tries` (the finished tries) and `unfinished` are always there; `outOfTime` and `cutOff` only above `0`.
 - In a `passed` set, `passed` counts the right tries. In a `blocked` set, `blocked` counts the right tries of a case with a bug, and `falseAlarms` the wrong tries of a `clean` case.
-- `outputTokens` is the sum over the tries that finished or ran out of time, or `null` when one of them does not say. A container try's figure is every `modelUsage` entry's `outputTokens` in the last `result` line of its stream, since the usage file leaves out what a summary of a full context cost; a whole-loop try's is its result's.
+- `outputTokens` is the sum over the tries that finished or ran out of time, or `null` when one of them does not say. A container try's figure is every `modelUsage` entry's `outputTokens` in the last `result` line of its stream, since the usage file leaves out what a summary of a full context cost; a whole-loop try's and a saved try's is the one its file holds.
 
 The file is built from these fields alone and holds no text of a case, a check or an agent.
 
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/evals/eval-run.ts contains:export function finishRun(options: FinishOptions, deps: EvalRunDeps = PRODUCTION_DEPS): FinishOutcome { -->
 
-`harness/processes/vinaya-strict/evals/eval-run.test.ts` proves the record and its refusals, each ending, each rule and the handed-over file over job folders and results written by hand and a throwaway checkout, with no model and no container.
+`harness/processes/vinaya-strict/evals/eval-run.test.ts` proves the record and its refusals, each ending, each rule and the handed-over file over job folders, results and tries files written by hand and a throwaway checkout, with no model and no container.
 
 ## The batch case and the stand-in agent
 
@@ -737,14 +742,34 @@ bun harness/processes/vinaya-strict/executing/evals/tool-selection-suite.ts admi
 bun harness/processes/vinaya-strict/executing/evals/tool-selection-suite.ts run --split <development|held-out> --mode <replay|live>
   --adapter <claude-code|codex|both> --trials <n> --bootstrap <percentile|basic> --seed <n>
   --resamples <n> --confidence <x> [--approve-held-out <sha256>] [--claude-model <m>]
-  [--codex-model <m>] [--timeout-sec <n>] [--out <file>]
+  [--codex-model <m>] [--timeout-sec <n>] [--out <file>] [--tries-out <file>]
 ```
 
 `admit` replays every reference trace on both adapters and prints only counts and the ids of refused cases; it runs no agent. `run` takes every resampling input explicitly, since the evaluation program freezes them in a later milestone. It prints, per adapter, each tool's success rate against the floor with its successes, trials and task count, and the run's cost — the spend Claude Code reports, the input and output tokens each CLI reports, and wall time — and exits 0 only when every tool meets the floor on every named adapter. `--out` writes the whole result, the validated `Report` included.
 
 - **`replay`** is the deterministic regression subset, `tool-catalog.l4`, run in continuous integration by `harness/processes/vinaya-strict/executing/evals/tool-selection-suite.test.ts`: each development case's reference trace is written in each adapter's transcript format — Claude Code's `stream-json` `tool_use` blocks, Codex's `exec --json` items — read back by that adapter's transcript reader, executed through the real dispatcher against a fresh world, and graded.
 
-- **`live`** is the live suite, `tool-catalog.l5`. Each trial starts a fresh world behind the driver-run tool host, registered through the same channel a dispatch uses (Claude Code's `--strict-mcp-config`, a staged Codex home), serving the role only its granted tools, and runs the real CLI on the operator's subscription login in an empty workspace of its own. The trace is read from the CLI's own transcript, so an attempt the CLI denied still counts. Live runs need that login and are left to the Principal.
+- **`live`** is the live suite, `tool-catalog.l5`. Each trial starts a fresh world behind the driver-run tool host, registered through the same channel a dispatch uses (Claude Code's `--strict-mcp-config`, a staged Codex home), serving the role only its granted tools, and runs the real CLI on the operator's subscription login in an empty workspace of its own. The trace is read from the CLI's own transcript, so an attempt the CLI denied still counts. Live runs need that login and are left to the Principal. `--tries-out` saves each try of a live run as "The tries file of a live run" below says.
+
+#### The tries file of a live run
+
+`--tries-out <file>` makes a live run of this suite, or a run of the source-citation suite, save each try in one JSON file as soon as it ends: `schemaVersion`, the `suite` (`tools` or `citation`), the `split`, the exact `model`, the `checkout` (its commit, and `changed`: whether it held uncommitted files or its commit moved, `null` when unknown) and the `tries`. A try holds its `caseId`, its `attempt`, `startedAt`, whether it was `right`, its `outputTokens` (`null` when the agent's output does not say) and its ending. The whole file is written beside its place after each try and renamed over it, so a run that breaks off keeps the tries it had. Keep it outside the checkout: a file inside it is an uncommitted file.
+
+The flag takes the development split and one agent, with its exact model (`--claude-model claude-<family>-<version>`, or `--codex-model`). It refuses, before any try, `--mode replay`, the held-out split (so no held-out id reaches a file), `--adapter both`, a missing model, a Claude alias and a file that is already there.
+
+The first that fits decides a try's ending:
+
+| Saved as | What happened |
+|---|---|
+| `cutOff` | A usage limit in the agent's own output, read by `detectUsageLimit` with its exit code |
+| `outOfTime` | The time limit stopped the agent's program |
+| no `ending`, an `error` kind | The program exited with an error and gave no answer (no `result` line from Claude Code, no completed turn from Codex), or the try threw |
+| `finished` | Anything else; an answer the grader refuses is a finished try that was wrong |
+
+When any try did not finish, the run goes on, prints no rate, writes no `--out` report and exits `2`: the floor cannot be read from fewer tries. Without the flag both programs behave as they did: a tool try a limit stopped is graded on what it did, and a source-citation try that runs past its time limit ends the run.
+
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/evals/tool-selection-suite.ts contains:export function openTries( -->
+<!-- VINAYA:CLAIM: harness/processes/vinaya-strict/executing/evals/tool-selection-suite.ts contains:export function agentStop( -->
 
 The decision rule is the evaluation program's §10 absolute floor: a success rate of at least 0.95 for every tool, on each adapter, on the held-out split; no margin applies.
 
@@ -761,11 +786,13 @@ The decision rule is an absolute source-requiring-task floor of at least 0.95 pa
 
 `source-citation-cases.json` contains the development cases and a split record that pins both splits by digest. The record exposes only the held-out index; held-out content lives in `source-citation-held-out.json`. Development loading never opens that file. A held-out run must present the pinned digest before the file is opened, and the bytes and public index are then verified before any case runs. Prompt, tool-description and grader development uses only the development split.
 
-The deterministic continuous-integration subset plants each evidence failure directly into the production contracts and proves the grader rejects it; it does not launch or impersonate either adapter. An approved live run launches the selected real CLI for every case and trial, records its reported usage and wall time, and uses:
+The deterministic continuous-integration subset plants each evidence failure directly into the production contracts and proves the grader rejects it; it does not launch either adapter. The tests of the tries file in both suites' test files run each program against a shell script on `PATH` that stands in for `claude` or `codex`, with no model. An approved live run launches the selected real CLI for every case and trial, records its reported usage and wall time, and uses:
 
 ```text
 bun harness/processes/vinaya-strict/executing/evals/source-citation-suite.ts run --split held-out --approve-held-out <sha256> --adapter <claude-code|codex|both> --trials <n> [--claude-model <m>] [--codex-model <m>] [--timeout-sec <n>]
 ```
+
+A development run takes `--split development` with no approval, and with `--tries-out <file>` saves each try as "The tries file of a live run" above says.
 
 ## Developer capability suite
 

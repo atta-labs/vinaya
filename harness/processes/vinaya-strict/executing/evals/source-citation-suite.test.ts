@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it } from 'bun:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
+import { spawnBudgetedAsync, stripVinayaEnv } from '@harness/kernel/conformance/unit/process-fixture'
 import { parseDeveloperTurnResult, semanticErrors, type DeveloperTurnResult } from '../developer/developer-turn-result'
 import { manifestDigest, sha256Digest, type SourceDeliveryReceipt } from '@harness/kernel/source-manifest'
 import {
@@ -294,4 +297,194 @@ describe('source citation report', () => {
     expect(report.adapters[0]!.sourceRequiringRate).toBe(0)
     expect(report.floorHolds).toBe(false)
   })
+})
+
+// Live runs against stand-ins: a shell script on `PATH` under the agent's name,
+// and the program started with a checkout and a time of the test's own.
+
+const COMMIT = 'c'.repeat(40)
+const AT = Date.parse('2026-12-27T09:00:00.000Z')
+const MODELS = { 'claude-code': 'claude-sonnet-5-6', codex: 'gpt-5.4-codex' } as const
+const scratch: string[] = []
+afterEach(() => {
+  for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true })
+})
+
+/** What the stand-in does on each of its calls, the last one for every later call. */
+type Mode = 'ok' | 'slow' | 'limit' | 'fail' | 'stop'
+
+/** An accepted result that cites nothing: right for the source-free case alone. */
+const RESULT = { turnResult: completed([]) }
+const ANSWER = {
+  'claude-code': `echo '${JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    session_id: 'session-1',
+    structured_output: RESULT,
+    usage: { output_tokens: 7 }
+  })}'`,
+  codex: `echo '${JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(RESULT) } })}'
+    echo '{"type":"turn.completed","usage":{"output_tokens":7}}'`
+}
+const LIMIT = {
+  'claude-code': `echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}'
+    echo '{"type":"result","is_error":true,"result":"limit"}'`,
+  codex: `echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit."}}'`
+}
+
+interface LiveRun {
+  trials?: number
+  split?: string
+  adapterFlag?: string
+  model?: string | null
+  withoutFlag?: boolean
+}
+
+async function liveRun(adapter: 'claude-code' | 'codex', modes: Mode[], options: LiveRun = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'citation-tries-'))
+  scratch.push(root)
+  const file = loadCaseFile()
+  const chosen = ['no-source-balance', 'correct-citation'].map(
+    (wanted) => file.cases.find((value) => value.class === wanted) as SourceCitationCase
+  )
+  const casesFile = join(root, 'cases.json')
+  writeFileSync(
+    casesFile,
+    JSON.stringify({
+      ...file,
+      cases: chosen,
+      splits: {
+        ...file.splits,
+        development: { ids: chosen.map((value) => value.id), digest: developmentDigest(chosen) }
+      }
+    })
+  )
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  const calls = join(root, 'calls')
+  const program = join(bin, adapter === 'codex' ? 'codex' : 'claude')
+  writeFileSync(
+    program,
+    `#!/bin/sh
+cat > /dev/null
+echo call >> '${calls}'
+call=$(($(wc -l < '${calls}')))
+set -- ${modes.join(' ')}
+while [ $# -gt 1 ] && [ $call -gt 1 ]; do shift; call=$((call - 1)); done
+case $1 in
+  ok) ${ANSWER[adapter]} ;;
+  slow) exec sleep 30 ;;
+  limit) ${LIMIT[adapter]}
+    exit 1 ;;
+  fail) exit 1 ;;
+  stop) kill -9 $PPID ;;
+esac
+`
+  )
+  chmodSync(program, 0o755)
+  const driver = join(root, 'driver.ts')
+  writeFileSync(
+    driver,
+    `import { readFileSync } from 'node:fs'
+import { CASES_PATH, main } from ${JSON.stringify(join(import.meta.dir, 'source-citation-suite.ts'))}
+process.exit(await main(process.argv.slice(2), {
+  checkout: () => ({ commit: '${COMMIT}', uncommitted: false }),
+  now: () => ${AT},
+  read: (path) => readFileSync(path === CASES_PATH ? ${JSON.stringify(casesFile)} : path, 'utf8')
+}))
+`
+  )
+  const tries = join(root, 'tries.json')
+  const model = options.model === undefined ? MODELS[adapter] : options.model
+  const ran = await spawnBudgetedAsync(
+    [
+      process.execPath,
+      driver,
+      'run',
+      ...['--split', options.split ?? 'development', '--adapter', options.adapterFlag ?? adapter],
+      ...['--trials', String(options.trials ?? 1), '--timeout-sec', '3'],
+      ...(options.withoutFlag ? [] : ['--tries-out', tries]),
+      ...(model === null ? [] : [adapter === 'codex' ? '--codex-model' : '--claude-model', model])
+    ],
+    { env: { ...stripVinayaEnv(), PATH: `${bin}:${process.env.PATH}`, HOME: root, CODEX_HOME: join(root, 'none') } },
+    60_000
+  )
+  const saved = () => JSON.parse(readFileSync(tries, 'utf8'))
+  const started = existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').length : 0
+  return { ...ran, chosen, saved, wrote: existsSync(tries), started }
+}
+
+describe('a live run saves each try', () => {
+  for (const adapter of ADAPTERS) {
+    it(`holds every try of a ${adapter} run, with the model and the commit`, async () => {
+      const ran = await liveRun(adapter, ['ok'], { trials: 2 })
+      const row = (index: number, attempt: number) => ({
+        caseId: ran.chosen[index]?.id,
+        attempt,
+        startedAt: new Date(AT).toISOString(),
+        ending: 'finished',
+        right: index === 0,
+        outputTokens: 7
+      })
+      expect(ran.saved()).toEqual({
+        schemaVersion: 1,
+        suite: 'citation',
+        split: 'development',
+        model: MODELS[adapter],
+        checkout: { commit: COMMIT, changed: false },
+        tries: [row(0, 1), row(0, 2), row(1, 1), row(1, 2)]
+      })
+      expect(ran.stdout).toContain('2 tasks × 2 trials per adapter')
+      expect(ran.status).toBe(1)
+    }, 90_000)
+  }
+
+  it('leaves the two tries it had when it is stopped in its third', async () => {
+    const ran = await liveRun('claude-code', ['ok', 'ok', 'stop'], { trials: 2 })
+    expect(ran.status).not.toBe(0)
+    expect(ran.saved().tries).toHaveLength(2)
+  }, 90_000)
+
+  for (const [what, options, reason] of [
+    ['the held-out split', { split: 'held-out' }, '--tries-out takes the development split only'],
+    ['both agents at once', { adapterFlag: 'both' }, '--tries-out takes one adapter'],
+    ['a missing model', { model: null }, 'needs an exact model'],
+    ['a model alias', { model: 'sonnet' }, 'needs an exact model']
+  ] as const) {
+    it(`refuses the flag with ${what} before any try`, async () => {
+      const ran = await liveRun('claude-code', ['ok'], options)
+      expect(ran.status).toBe(2)
+      expect(ran.stderr).toContain(reason)
+      expect([ran.wrote, ran.started]).toEqual([false, 0])
+    }, 90_000)
+  }
+})
+
+describe('a stopped try is not a failed one', () => {
+  for (const adapter of ADAPTERS) {
+    for (const [mode, expected] of [
+      ['slow', { ending: 'outOfTime', right: false, outputTokens: null }],
+      ['limit', { ending: 'cutOff', right: false }],
+      ['fail', { error: 'agentFailed', right: false, outputTokens: null }]
+    ] as const) {
+      it(`${adapter}: a ${mode} stand-in is saved as such, and the run goes on without a rate`, async () => {
+        // The second case cites nothing, so its finished try is wrong.
+        const ran = await liveRun(adapter, [mode, 'ok'])
+        const [stopped, finished] = ran.saved().tries
+        expect(stopped).toMatchObject(expected)
+        expect(stopped.ending).toBe('ending' in expected ? expected.ending : undefined)
+        expect(finished).toMatchObject({ ending: 'finished', right: false })
+        expect(ran.status).toBe(2)
+        expect(ran.stdout).toBe('')
+        expect(ran.stderr).toContain('1 tries did not finish, so no rate is read')
+      }, 90_000)
+    }
+  }
+
+  it('ends the run at the first broken try without the flag', async () => {
+    const ran = await liveRun('claude-code', ['slow', 'ok'], { withoutFlag: true })
+    expect(ran.status).not.toBe(0)
+    expect(ran.stderr).toContain('subprocess killed by SIGKILL after exceeding its 3000ms budget')
+    expect(ran.started).toBe(1)
+  }, 90_000)
 })
