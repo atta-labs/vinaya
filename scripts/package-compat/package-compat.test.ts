@@ -441,12 +441,24 @@ describe('a difference fails naming the package, the subpath and the difference'
 describe('continuous integration runs this suite on every pull request', () => {
   const STEP = 'Check every published package against its compatibility snapshot'
   const workflow = parse(readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
-    jobs: Record<string, { if?: unknown; steps: Array<{ name?: string; if?: unknown; run?: string }> }>
+    jobs: Record<
+      string,
+      {
+        if?: unknown
+        steps: Array<{ name?: string; if?: unknown; run?: string; uses?: string; with?: Record<string, unknown> }>
+      }
+    >
   }
 
-  test('the build job, which carries no condition, runs it in a step that carries none either', () => {
-    expect(workflow.jobs.build?.if).toBeUndefined()
-    const step = workflow.jobs.build?.steps.find((s) => s.name === STEP)
+  test('a job that carries no condition runs it, after setting up Node 22, in a step that carries none either', () => {
+    const job = workflow.jobs['test-types-packages']
+    expect(job?.if).toBeUndefined()
+    const steps = job?.steps ?? []
+    const node = steps.findIndex((s) => s.uses?.startsWith('actions/setup-node@'))
+    expect(node).toBeGreaterThan(-1)
+    expect(steps[node]?.with?.['node-version']).toBe(22)
+    expect(node).toBeLessThan(steps.findIndex((s) => s.name === STEP))
+    const step = steps.find((s) => s.name === STEP)
     expect(step).toBeDefined()
     expect(step?.if).toBeUndefined()
     expect(step?.run?.trim()).toBe('bun test ./scripts/package-compat/package-compat.test.ts')

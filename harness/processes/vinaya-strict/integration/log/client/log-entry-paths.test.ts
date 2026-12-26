@@ -95,11 +95,13 @@ const workflowWithoutProducers = [
   'workflow:ci.yml:build:Build the Vinaya CLI',
   "workflow:ci.yml:build:Arm this checkout's git hooks routing",
   'workflow:ci.yml:build:Lint and format',
-  'workflow:ci.yml:build:Typecheck',
   'workflow:ci.yml:build:Docs-only skip report',
   'workflow:ci.yml:build:Test the architecture ratchet against the base',
-  'workflow:ci.yml:build:Check the test inventory and run the repository suite',
-  'workflow:ci.yml:build:Check every published package against its compatibility snapshot',
+  'workflow:ci.yml:test-repository:Install dependencies',
+  'workflow:ci.yml:test-repository:Check the test inventory and run the repository suite',
+  'workflow:ci.yml:test-types-packages:Install dependencies',
+  'workflow:ci.yml:test-types-packages:Typecheck',
+  'workflow:ci.yml:test-types-packages:Check every published package against its compatibility snapshot',
   'workflow:ci.yml:test-shared-packages:Install dependencies',
   'workflow:ci.yml:test-shared-packages:Test the packages the pull request affects',
   'workflow:ci.yml:test-shared-packages:Test',
@@ -150,6 +152,8 @@ const workflowWithoutProducers = [
   'workflow:vinaya-review.yml:vinaya-review:Require a verdict or waiver before building',
   'workflow:vinaya-review.yml:vinaya-review:Build the trusted Vinaya CLI',
   "workflow:ci.yml:build:Report this job's GitHub token budget",
+  "workflow:ci.yml:test-repository:Report this job's GitHub token budget",
+  "workflow:ci.yml:test-types-packages:Report this job's GitHub token budget",
   "workflow:ci.yml:test-shared-packages:Report this job's GitHub token budget",
   "workflow:ci.yml:test-cli:Report this job's GitHub token budget",
   "workflow:ci.yml:test-cli-config-anchor:Report this job's GitHub token budget",
@@ -163,7 +167,11 @@ const workflowWithoutProducers = [
   "workflow:sandbox-conformance-macos.yml:sandbox-conformance-macos:Print the limits of this job's GitHub reads",
   "workflow:ci.yml:build:Print this job's GitHub quota use (start)",
   "workflow:ci.yml:build:Print this job's GitHub quota use (end)",
+  "workflow:ci.yml:test-repository:Print this job's GitHub quota use (start)",
+  "workflow:ci.yml:test-types-packages:Print this job's GitHub quota use (start)",
   "workflow:ci.yml:test-shared-packages:Print this job's GitHub quota use (start)",
+  "workflow:ci.yml:test-repository:Print this job's GitHub quota use (end)",
+  "workflow:ci.yml:test-types-packages:Print this job's GitHub quota use (end)",
   "workflow:ci.yml:test-shared-packages:Print this job's GitHub quota use (end)",
   "workflow:ci.yml:test-cli:Print this job's GitHub quota use (start)",
   "workflow:ci.yml:test-cli:Print this job's GitHub quota use (end)",
@@ -438,7 +446,7 @@ describe('log entry-path producer inventory', () => {
 
   it("keeps today's no-producer list explicit and shrinking", () => {
     const noProducer = inventory.filter((row) => row.noProducer)
-    expect(noProducer).toHaveLength(135)
+    expect(noProducer).toHaveLength(143)
     expect(noProducer.every((row) => row.noProducer!.trim().length > 0)).toBe(true)
   })
 })

@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parse } from 'yaml'
 import {
   BUDGET_STEP,
   type CiJob,
@@ -224,6 +227,38 @@ describe('the strict required-CI read', () => {
 
   test('jobs that cannot be read are unreadable, never green', () => {
     expect(judge(run(), null).state).toBe('unreadable')
+  })
+})
+
+describe("the workflow's own repository-suite and types-and-packages jobs", () => {
+  const root = join(import.meta.dir, '..', '..', '..', '..', '..', '..')
+  const workflow = parse(readFileSync(join(root, WORKFLOW), 'utf8')) as { jobs: Record<string, { name: string }> }
+
+  test('the moved jobs count as mandatory test jobs, with the queue and the running-time limits', () => {
+    const built = job(workflow.jobs.build?.name ?? '', { completed_at: iso(30_000) })
+    for (const key of ['test-repository', 'test-types-packages']) {
+      const name = workflow.jobs[key]?.name ?? ''
+      const queued = job(name, {
+        status: 'queued',
+        conclusion: null,
+        runner_id: null,
+        started_at: null,
+        completed_at: null
+      })
+      expect(judge(run(), [built, queued], T0 + 30_000 + QUEUE_BOUND_MS - 1).state).toBe('pending')
+      expect(judge(run(), [built, queued], T0 + 30_000 + QUEUE_BOUND_MS)).toMatchObject({
+        state: 'stalled',
+        bound: 'queue',
+        job: name
+      })
+      const running = job(name, { status: 'in_progress', conclusion: null, completed_at: null })
+      expect(judge(run(), [built, running], T0 + 1000 + EXECUTION_CEILING_MS - 1).state).toBe('pending')
+      expect(judge(run(), [built, running], T0 + 1000 + EXECUTION_CEILING_MS)).toMatchObject({
+        state: 'stalled',
+        bound: 'execution',
+        job: name
+      })
+    }
   })
 })
 
