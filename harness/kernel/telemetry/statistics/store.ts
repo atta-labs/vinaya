@@ -6,11 +6,12 @@
  * files older than `logs.keepDays`. Nothing here deletes a summary: they stay
  * until a person removes the folder. Beside each summary read from the local
  * copy it keeps that run's folder print, so a finished run is read again only
- * when its files changed.
+ * when its files changed. Batch summaries are kept apart from the run summaries.
  */
 
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { type BatchFact, type BatchSummary, summarizeBatchFacts } from './batch-summary'
 import type { RunSummary } from './summary'
 
 /** The folder name, under the repository's runtime folder, that holds the store. */
@@ -68,12 +69,35 @@ export type StatisticsStore = {
   traceIds(): Promise<string[]>
   position(): Promise<StoredPosition | null>
   savePosition(position: StoredPosition): Promise<void>
+  /** The stored summary of a batch, or `null` when none is stored or it cannot be read. */
+  batch(traceId: string): Promise<BatchSummary | null>
+  putBatch(summary: BatchSummary): Promise<void>
+  /** Every batch summary that can be read. */
+  batches(): Promise<BatchSummary[]>
+  /** Whether the local copy was once collected with batches read: a print saved before that says nothing of a batch. */
+  batchesCollected(): Promise<boolean>
+  markBatchesCollected(): Promise<void>
 }
 
 const TRACE_ID = /^[0-9a-f]{32}$/
 const SUMMARIES = 'summaries'
 const FOLDER_PRINTS = 'folder-prints'
 const POSITION = 'position.json'
+const BATCHES = 'batches'
+const BATCHES_COLLECTED = 'batches-collected'
+
+const isBatchFact = (value: unknown): value is BatchFact => {
+  if (typeof value !== 'object' || value === null) return false
+  const fact = value as Partial<BatchFact>
+  return (
+    typeof fact.eventId === 'string' &&
+    typeof fact.at === 'string' &&
+    typeof fact.name === 'string' &&
+    typeof fact.batchId === 'string' &&
+    Array.isArray(fact.holds) &&
+    Array.isArray(fact.outcomes)
+  )
+}
 
 async function writeWhole(path: string, text: string): Promise<void> {
   const temporary = `${path}.${process.pid}.${Date.now()}.tmp`
@@ -98,6 +122,32 @@ export function createStatisticsStore(dir: string): StatisticsStore {
   }
   const fileOf = (traceId: string): string => join(summaries, `${checked(traceId)}.json`)
   const printOf = (traceId: string): string => join(prints, `${checked(traceId)}.json`)
+
+  const batchesDir = join(dir, BATCHES)
+  const batchOf = (traceId: string): string => join(batchesDir, `${checked(traceId)}.json`)
+
+  async function traceIdsIn(folder: string): Promise<string[]> {
+    try {
+      return (await readdir(folder))
+        .filter((name) => name.endsWith('.json'))
+        .map((name) => name.slice(0, -'.json'.length))
+        .filter((name) => TRACE_ID.test(name))
+        .sort()
+    } catch {
+      return []
+    }
+  }
+
+  async function batch(traceId: string): Promise<BatchSummary | null> {
+    const stored = await readText(batchOf(traceId))
+    if (stored === null) return null
+    try {
+      const { facts } = JSON.parse(stored) as { facts?: unknown }
+      return Array.isArray(facts) && facts.every(isBatchFact) ? summarizeBatchFacts(traceId, facts) : null
+    } catch {
+      return null
+    }
+  }
 
   async function get(traceId: string): Promise<RunSummary | null> {
     const text = await readText(fileOf(traceId))
@@ -144,17 +194,7 @@ export function createStatisticsStore(dir: string): StatisticsStore {
       await mkdir(prints, { recursive: true, mode: 0o700 })
       await writeWhole(path, `${JSON.stringify(print)}\n`)
     },
-    async traceIds() {
-      try {
-        return (await readdir(summaries))
-          .filter((name) => name.endsWith('.json'))
-          .map((name) => name.slice(0, -'.json'.length))
-          .filter((name) => TRACE_ID.test(name))
-          .sort()
-      } catch {
-        return []
-      }
-    },
+    traceIds: () => traceIdsIn(summaries),
     async position() {
       const text = await readText(join(dir, POSITION))
       if (text === null) return null
@@ -193,6 +233,26 @@ export function createStatisticsStore(dir: string): StatisticsStore {
     async savePosition(position) {
       await mkdir(dir, { recursive: true, mode: 0o700 })
       await writeWhole(join(dir, POSITION), `${JSON.stringify(position)}\n`)
+    },
+    batch,
+    async putBatch(summary) {
+      await mkdir(batchesDir, { recursive: true, mode: 0o700 })
+      await writeWhole(batchOf(summary.traceId), `${JSON.stringify(summary)}\n`)
+    },
+    async batches() {
+      const found: BatchSummary[] = []
+      for (const traceId of await traceIdsIn(batchesDir)) {
+        const summary = await batch(traceId)
+        if (summary !== null) found.push(summary)
+      }
+      return found
+    },
+    async batchesCollected() {
+      return (await readText(join(dir, BATCHES_COLLECTED))) !== null
+    },
+    async markBatchesCollected() {
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      await writeWhole(join(dir, BATCHES_COLLECTED), '')
     }
   }
 }

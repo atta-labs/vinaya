@@ -26,7 +26,7 @@ export const PRODUCT_GROUPS = [
       {
         id: 'bento',
         name: 'Bento',
-        line: 'The cards of the landing and of the Brain’s part pages',
+        line: 'Six product cards on the landing, and the picture tiles of the Brain’s part pages',
         wide: true
       },
       {
@@ -95,10 +95,10 @@ export const PRODUCT_GROUPS = [
       {
         id: 'station-tile',
         name: 'Station tile',
-        line: 'One station on a line of stages, on the landing and the factory page'
+        line: 'One station on a line of stages, on the Harness page and the factory page'
       },
       { id: 'station-line', name: 'Station line', line: 'A round of review, with its one way back', wide: true },
-      { id: 'flow-link', name: 'Flow link', line: 'Joins two windows in the pictures of the landing and the Brain' },
+      { id: 'flow-link', name: 'Flow link', line: 'Joins two windows of one picture, sparks running along it' },
       { id: 'small-picture', name: 'Small picture', line: 'One moment of a loop, on the pages of the two loops' },
       { id: 'loop-mark', name: 'Loop mark', line: 'Over the name of each loop’s page' },
       { id: 'hexagon-tile', name: 'Hexagon tile', line: 'In the switch for theme and surface' },
@@ -136,6 +136,32 @@ export const PRODUCT_GROUPS = [
         id: 'screen-states',
         name: 'Screen states',
         line: 'In Statistics and Mission Control, where the content would be',
+        wide: true
+      }
+    ]
+  },
+  {
+    id: 'data',
+    name: 'Data',
+    line: 'Results that are read, compared and opened.',
+    pieces: [
+      { id: 'tables', name: 'Tables', line: 'Which table to take, by what it has to show', wide: true },
+      {
+        id: 'score-badge',
+        name: 'Score badge',
+        line: 'Right out of tries, or the state that stands in its place',
+        wide: true
+      },
+      {
+        id: 'row-that-opens',
+        name: 'Row that opens',
+        line: 'A table row that shows more in place, one at a time',
+        wide: true
+      },
+      {
+        id: 'comparison-table',
+        name: 'Comparison table',
+        line: 'The same things compared across columns, in named groups',
         wide: true
       }
     ]

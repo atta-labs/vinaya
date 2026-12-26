@@ -218,8 +218,36 @@ export function isGuardedPath(path: string, closure: ReadonlySet<string>): boole
   return GUARDED_BASENAME.test(posix.basename(path))
 }
 
-/** The verdict for a change: full when it touches a guarded input, or when the closure could not be read whole. */
+/** The repository configuration, as the base holds it. */
+const REPOSITORY_CONFIG = 'vinaya.config.json'
+
+const UNREADABLE_CONFIG = `the base guard could not read ${REPOSITORY_CONFIG} at the base`
+
+/**
+ * Why the base's configuration asks for a full run, or `null`. With `prePush.roundTests` set to `change`, review
+ * rounds run fewer tests, so this run is where every test runs. Read with this guard's own small reading; a
+ * configuration the base holds that does not parse is a full run too, and a base with none has no setting.
+ */
+function roundTestsReason(read: BaseReader): string | null {
+  const text = read(REPOSITORY_CONFIG)
+  if (text === null) return null
+  try {
+    const config = JSON.parse(text) as { prePush?: { roundTests?: unknown } } | null
+    return config?.prePush?.roundTests === 'change'
+      ? 'the base sets prePush.roundTests to change, so every test runs'
+      : null
+  } catch {
+    return UNREADABLE_CONFIG
+  }
+}
+
+/**
+ * The verdict for a change: full when the base's configuration asks for it, when it touches a guarded input, or when
+ * the closure could not be read whole.
+ */
 export function guardVerdict(changed: readonly string[], read: BaseReader): GuardVerdict {
+  const configured = roundTestsReason(read)
+  if (configured) return { verdict: 'full', reason: configured, guarded: [] }
   const { files, unresolved } = guardedClosure(read)
   if (unresolved.length > 0)
     return {
@@ -278,6 +306,9 @@ export function guardRepository(repoRoot: string, base: string, head: string): G
       return null
     }
   }
+  // A configuration the base lists but git cannot show is unreadable, never absent.
+  if (listed.has(REPOSITORY_CONFIG) && read(REPOSITORY_CONFIG) === null)
+    return { verdict: 'full', reason: UNREADABLE_CONFIG, guarded: [] }
   return guardVerdict(changed, read)
 }
 

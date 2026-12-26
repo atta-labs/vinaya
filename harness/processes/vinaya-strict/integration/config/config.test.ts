@@ -30,6 +30,7 @@ import {
   resolveScopeBoundary,
   resolveReviewPolicy,
   resolveReviewRoundLimit,
+  resolveRoundTests,
   resolveSecurityScanCommand,
   resolveTrustedPrincipals,
   trustAnchorRepo,
@@ -143,10 +144,10 @@ describe('config', () => {
     expect(parsed.success && parsed.data.batch?.maxCapacity).toBe(3)
   })
 
-  // Temporary: this repository allows four plan review rounds while the limit
-  // counts every round a plan ever spent, approving rounds included. Once the
-  // limit counts only the rounds since the last approval, remove
-  // `planning.reviewRoundLimit` from vinaya.config.json together with this test.
+  // Temporary: this repository set four while the limit counted every round a
+  // plan ever spent. The number now means rounds in a row without progress, so
+  // `planning.reviewRoundLimit` is due to be removed from vinaya.config.json
+  // together with this test.
   it("this repo's own vinaya.config.json parses and resolves planning.reviewRoundLimit to 4", () => {
     const raw = JSON.parse(
       readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
@@ -2010,6 +2011,42 @@ describe('decisionRecords.path', () => {
     } finally {
       process.chdir(cwd)
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('prePush.roundTests', () => {
+  const readyTests = { mode: 'ci', workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' }
+
+  it('accepts the value change beside the hand-over to the required check, and reads it', () => {
+    const parsed = VinayaConfigSchema.safeParse({ prePush: { readyTests, roundTests: 'change' } })
+    expect(parsed.success).toBe(true)
+    if (parsed.success) expect(resolveRoundTests(parsed.data)).toBe('change')
+  })
+
+  it('refuses it without prePush.readyTests, naming both keys; a required check alone is not the hand-over', () => {
+    const requiredCi = { workflow: readyTests.workflow, check: readyTests.check }
+    for (const prePush of [{ roundTests: 'change' }, { roundTests: 'change', requiredCi }]) {
+      const parsed = VinayaConfigSchema.safeParse({ prePush })
+      expect(parsed.success).toBe(false)
+      if (!parsed.success) {
+        expect(parsed.error.issues[0]?.path).toEqual(['prePush', 'roundTests'])
+        expect(parsed.error.issues[0]?.message).toContain('prePush.readyTests')
+      }
+    }
+  })
+
+  it('refuses any other value', () => {
+    for (const roundTests of ['selection', 'all', '', true, null])
+      expect(VinayaConfigSchema.safeParse({ prePush: { readyTests, roundTests } }).success).toBe(false)
+  })
+
+  it('reads an absent setting as the round that runs today', () => {
+    expect(resolveRoundTests(null)).toBe('selection')
+    for (const config of [{}, { prePush: {} }, { prePush: { readyTests } }]) {
+      const parsed = VinayaConfigSchema.safeParse(config)
+      expect(parsed.success).toBe(true)
+      if (parsed.success) expect(resolveRoundTests(parsed.data)).toBe('selection')
     }
   })
 })

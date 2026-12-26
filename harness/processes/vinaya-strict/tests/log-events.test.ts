@@ -139,7 +139,7 @@ describe('the log inventory', () => {
         event: 'tool_judged',
         round: 2,
         tool: 'publish_changes',
-        judged_by: ['commit-header', 'publication-preconditions']
+        judged_by: ['commit-header', 'inner-repository', 'publication-preconditions']
       })
       expect('refused_by' in judged || 'refusal_reason' in judged).toBe(false)
     })
@@ -151,7 +151,7 @@ describe('the log inventory', () => {
         refusal_reason: 'too-long'
       })
       expect(event({ ok: false, check: 'publication-preconditions' })).toMatchObject({
-        judged_by: ['commit-header', 'publication-preconditions'],
+        judged_by: ['commit-header', 'inner-repository', 'publication-preconditions'],
         refused_by: 'publication-preconditions'
       })
       expect('refusal_reason' in event({ ok: false, check: 'publication-preconditions' })).toBe(false)

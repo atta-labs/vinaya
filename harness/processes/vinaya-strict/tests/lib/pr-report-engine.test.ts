@@ -46,6 +46,15 @@ import {
   type TestRunCacheRecord,
   testRunCacheKey
 } from '../../tools/pr-report/pr-report-engine'
+import {
+  askToLookInside,
+  DUMMY_ENV_KEY,
+  DUMMY_ENV_VALUE,
+  fixtureGit,
+  INNER_FORMS,
+  innerRepository
+} from '../inner-repository-fixture'
+import { lookupGreenRun } from '../../tools/pr-report/pr-report-engine'
 import { parseDeferredTestsRecord, readyCiPlanCommand } from '../../tools/pre-push-ready-policy'
 import {
   isNativeRunCommand,
@@ -801,5 +810,37 @@ describe('replaceEvidenceBlock across the two marker spellings', () => {
   it('appends a current-spelling region to a body that has none', async () => {
     const { replaceEvidenceBlock } = await import('../../tools/pr-report/pr-report-engine')
     expect(replaceEvidenceBlock('## Summary\n', 'fresh')).toContain(`<!-- ${REGION_PREFIX.current}:EVIDENCE:START -->`)
+  })
+})
+
+describe.each(INNER_FORMS)('a read of a hostile worktree by the test receipts (inner .git %s)', (form) => {
+  it('records and looks up a receipt without starting the program a plain git status starts', async () => {
+    const hold = mkdtempSync(join(tmpdir(), 'hostile-receipt-'))
+    const root = join(hold, 'repo')
+    const saved = process.env[DUMMY_ENV_KEY]
+    try {
+      const inner = innerRepository(join(root, 'sub'), join(hold, 'held'), { form })
+      fixtureGit(root, 'init', '-q', '-b', 'main')
+      askToLookInside(root, 'sub')
+      fixtureGit(root, 'add', '.gitmodules', 'sub')
+      fixtureGit(root, 'commit', '-q', '-m', 'base')
+      inner.arm()
+      process.env[DUMMY_ENV_KEY] = DUMMY_ENV_VALUE
+      const records = new Map<string, TestRunCacheRecord>()
+      const cache = {
+        get: (key: string) => records.get(key),
+        set: (key: string, value: TestRunCacheRecord) => void records.set(key, value)
+      }
+      const command = 'bun test a.test.ts'
+      expect(await recordGreenTestRun(command, '1 pass', root, 'pre-push', cache)).toBe(true)
+      expect((await lookupGreenRun(command, root, cache))?.exitCode).toBe(0)
+      expect(inner.starts()).toEqual([])
+      fixtureGit(root, 'status', '--porcelain')
+      expect(inner.starts()[0]).toStartWith(`${DUMMY_ENV_VALUE}|`)
+    } finally {
+      if (saved === undefined) delete process.env[DUMMY_ENV_KEY]
+      else process.env[DUMMY_ENV_KEY] = saved
+      rmSync(hold, { recursive: true, force: true })
+    }
   })
 })

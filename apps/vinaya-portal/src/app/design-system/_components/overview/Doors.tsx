@@ -1,10 +1,12 @@
 'use client'
 
-import { Button, Input, ShowcaseGrid, ShowcaseTile, ShowcaseTilePicture, StatusMark, Toggle } from '@vinaya/ui'
-import { CONTROLS_HREF, LOOK_HREF, PRODUCT_HREF } from '../../_data/nav'
+import { Button, Input, ShowcaseGrid, ShowcaseTile, ShowcaseTilePicture, StatusMark, Text, Toggle } from '@vinaya/ui'
+import { KEPT } from '../../_data/kept'
+import { CONTROLS_HREF, GUIDANCE_HREF, LOOK_HREF, PRODUCT_HREF } from '../../_data/nav'
 import { StationTile, STATIONS } from '@/app/(site)/_components/hero-canvas/product-showcase/HarnessShot'
 import { MATERIALS } from '../look/material-samples'
 import { MaterialPlate } from '../look/MaterialPlate'
+import { Fact, Rows } from '../page-parts'
 
 const Look = () => (
   <div className='grid grid-cols-3 gap-3'>
@@ -44,27 +46,48 @@ const Controls = () => (
   </div>
 )
 
+const KEPT_SHOWN = KEPT.filter(({ id }) => ['kept-rules', 'kept-check', 'kept-tests'].includes(id))
+
+/** Three of the groups, each with the name of its first file. */
+const Guidance = () => (
+  <Rows>
+    {KEPT_SHOWN.map(({ id, name, keepers }) => (
+      <li key={id} className='flex items-baseline justify-between gap-4 py-2.5'>
+        <Text as='span' size='sm' weight='medium' tone='foreground'>
+          {name}
+        </Text>
+        <Fact>{keepers[0]?.paths[0]?.split('/').at(-1)}</Fact>
+      </li>
+    ))}
+  </Rows>
+)
+
 const DOORS = [
-  { title: 'Look', href: LOOK_HREF, size: 'full', line: 'Material, colour, type and what moves.', Picture: Look },
+  { title: 'Look', href: LOOK_HREF, line: 'Material, colour, type and what moves.', Picture: Look },
   {
     title: 'Product',
     href: PRODUCT_HREF,
-    size: 'md',
     line: 'Bento cards, panels, the Harness line, the Brain’s board.',
     Picture: Product
   },
-  { title: 'Controls', href: CONTROLS_HREF, size: 'md', line: 'The few a page uses, on one sheet.', Picture: Controls }
+  { title: 'Controls', href: CONTROLS_HREF, line: 'The few a page uses, on one sheet.', Picture: Controls },
+  {
+    title: 'Guidance',
+    href: GUIDANCE_HREF,
+    line: 'The rules, skills, checks and tests that keep it.',
+    Picture: Guidance
+  }
 ] as const
 
-/** The three pages, each a tile with a small picture of what stands there. The whole tile is one link, so nothing in its
- * picture can be pressed. */
+/** The other pages, two to a row, each a tile with a small picture of what stands there. The whole tile is one link, so
+ * nothing in its picture can be pressed. */
 export function Doors() {
   return (
     <ShowcaseGrid alive>
-      {DOORS.map(({ title, href, size, line, Picture }) => (
+      {DOORS.map(({ title, href, line, Picture }) => (
         <ShowcaseTile
           key={title}
-          size={size}
+          size='md'
           compact
           title={title}
           href={href}

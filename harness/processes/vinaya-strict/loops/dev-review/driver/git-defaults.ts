@@ -19,7 +19,7 @@ import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { firstErrorLine, openMergeFilesInConflict } from '../actions/live-developer-context.js'
 import { agentOwnConfigSubpaths } from '@harness/kernel/adapters/agents/own-config-paths.js'
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync, readlinkSync, renameSync } from 'node:fs'
 
 export function defaultGitIsAncestor(ancestor: string, descendant: string): boolean {
   try {
@@ -235,32 +235,39 @@ export function defaultReadWorktreeBranch(worktreePath: string): string | null {
 }
 
 /**
+ * A git listing of the worktree's paths, as the NUL-separated names. Throws when git cannot give it: a listing that
+ * could not be read is no empty listing, and the protected-path check reads these. The buffer holds far more names
+ * than the default megabyte, which a branch can fill. A worktree folder that is not there holds no path.
+ */
+function gitPathListing(worktreePath: string, args: readonly string[]): string[] {
+  if (!existsSync(worktreePath)) return []
+  return execFileSync('git', ['-C', worktreePath, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 256 * 1024 * 1024
+  })
+    .split('\0')
+    .filter((path) => path.length > 0)
+}
+
+/**
+ * The arguments of a diff that lists names. Where one side is the worktree, git otherwise runs `git status` inside
+ * every nested repository the index records, under that repository's own configuration; `dirty` stops that and still
+ * lists a changed commit pointer.
+ */
+const NAME_DIFF = ['diff', '--name-only', '--no-renames', '--ignore-submodules=dirty', '-z'] as const
+
+/**
  * O7: every path the worktree changed since `base`, committed and uncommitted. A moved file lists its old name as
  * well as its new one (`--no-renames`), and no name is quoted (`-z`): the protected-path check reads this list.
- * Best-effort: `[]` on any failure.
+ * Throws when git cannot list them.
  */
 export function defaultGitWorktreeChangedPaths(worktreePath: string, base: string): string[] {
-  try {
-    const raw = execFileSync('git', ['-C', worktreePath, 'diff', '--name-only', '--no-renames', '-z', base], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    return raw.split('\0').filter((path) => path.length > 0)
-  } catch {
-    return []
-  }
+  return gitPathListing(worktreePath, [...NAME_DIFF, base])
 }
 
 export function defaultGitWorktreeUntrackedPaths(worktreePath: string): string[] {
-  try {
-    const raw = execFileSync('git', ['-C', worktreePath, 'ls-files', '--others', '--exclude-standard', '-z'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe']
-    })
-    return raw.split('\0').filter((path) => path.length > 0)
-  } catch {
-    return []
-  }
+  return gitPathListing(worktreePath, ['ls-files', '--others', '--exclude-standard', '-z'])
 }
 
 export function gitOk(worktreePath: string, args: string[]): string | null {
@@ -312,10 +319,7 @@ export function defaultReadMergedDefaultCommit(
   const head = defaultReadDefaultBranchTip(remoteUrl)
   if (!remoteUrl || head === null) return null
   if (!ensureDefaultTipObject(worktreePath, head, remoteUrl)) return null
-  const changed = (...revisions: string[]): string[] =>
-    (gitOk(worktreePath, ['diff', '--name-only', '--no-renames', '-z', ...revisions]) ?? '')
-      .split('\0')
-      .filter((path) => path.length > 0)
+  const changed = (...revisions: string[]): string[] => gitPathListing(worktreePath, [...NAME_DIFF, ...revisions])
   const vetted = (sha: string): MergedDefaultCommit | null => {
     if (gitOk(worktreePath, ['merge-base', '--is-ancestor', sha, head]) === null) return null
     const advanced = new Set(changed(sha, head))
@@ -370,7 +374,8 @@ export function defaultReadDefaultBranchTip(remoteUrl: string | null): string | 
 export function ensureDefaultTipObject(worktreePath: string, tip: string, remoteUrl: string | null): boolean {
   if (gitOk(worktreePath, ['cat-file', '-e', `${tip}^{commit}`]) !== null) return true
   if (!remoteUrl) return false
-  gitOk(worktreePath, ['fetch', '-q', remoteUrl, 'refs/heads/main'])
+  // `--no-recurse-submodules`: a `.gitmodules` of the worktree can otherwise send this fetch into a repository inside it.
+  gitOk(worktreePath, ['fetch', '-q', '--no-recurse-submodules', remoteUrl, 'refs/heads/main'])
   return gitOk(worktreePath, ['cat-file', '-e', `${tip}^{commit}`]) !== null
 }
 
@@ -396,6 +401,217 @@ export function treeEntriesAt(
 }
 
 /**
+ * Makes every git read of this process follow the history the commits themselves record. A graft file, a replacement
+ * ref or a commit graph in the shared git folder, each the Developer's to write, can otherwise give a commit another
+ * parent, so a task's own commit reads as the default branch's. Set once, for the whole process, because the reads
+ * that trust ancestry are many and some answers are memoized.
+ */
+function readHistoryAsWritten(): void {
+  // A path that cannot exist: git reads no grafts there, and prints no deprecation hint as it would for an empty file.
+  process.env.GIT_GRAFT_FILE = '/dev/null/grafts'
+  process.env.GIT_NO_REPLACE_OBJECTS = '1'
+  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0)
+  process.env[`GIT_CONFIG_KEY_${count}`] = 'core.commitGraph'
+  process.env[`GIT_CONFIG_VALUE_${count}`] = 'false'
+  process.env.GIT_CONFIG_COUNT = String(count + 1)
+}
+readHistoryAsWritten()
+
+/**
+ * Runs `run` with git hooks and `core.fsmonitor` off for every git command it starts: a read that refreshes the index
+ * would otherwise run the worktree's `post-index-change` hook with this process's whole environment. `run` must be
+ * synchronous, since the settings stand in `process.env` only until it returns.
+ */
+export function withBranchProgramsOff<T>(run: () => T): T {
+  const count = process.env.GIT_CONFIG_COUNT
+  const first = Number(count ?? 0)
+  const settings = [
+    ['core.hooksPath', '/dev/null'],
+    ['core.fsmonitor', 'false']
+  ] as const
+  const added: string[] = []
+  for (const [offset, [key, value]] of settings.entries()) {
+    process.env[`GIT_CONFIG_KEY_${first + offset}`] = key
+    process.env[`GIT_CONFIG_VALUE_${first + offset}`] = value
+    added.push(`GIT_CONFIG_KEY_${first + offset}`, `GIT_CONFIG_VALUE_${first + offset}`)
+  }
+  process.env.GIT_CONFIG_COUNT = String(first + settings.length)
+  try {
+    return run()
+  } finally {
+    for (const name of added) delete process.env[name]
+    if (count === undefined) delete process.env.GIT_CONFIG_COUNT
+    else process.env.GIT_CONFIG_COUNT = count
+  }
+}
+
+/**
+ * Writes the worktree's index again from the entries it lists, so nothing it remembers about the files is believed.
+ * A mark that tells git to skip a file, or file times written to match an edit, would otherwise hide that edit from
+ * every listing and leave it out of the commit. Entries keep their content and merge stages. A file a sparse checkout
+ * left out stays marked. Does nothing where there is no index; throws when one is there and cannot be rewritten.
+ */
+export function rebuildWorktreeIndex(worktreePath: string): void {
+  const named = gitOk(worktreePath, ['rev-parse', '--git-path', 'index'])
+  if (named === null) return
+  const index = resolve(worktreePath, named)
+  if (!existsSync(index)) return
+  const git = (args: string[], options: { input?: string; index?: string } = {}): string =>
+    execFileSync('git', ['-C', worktreePath, ...args], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      ...(options.input === undefined ? {} : { input: options.input }),
+      ...(options.index ? { env: { ...process.env, GIT_INDEX_FILE: options.index } } : {})
+    })
+  const entries = git(['ls-files', '-s', '-z'])
+  if (entries === '') return
+  const sparse = gitOk(worktreePath, ['config', '--bool', 'core.sparseCheckout']) === 'true'
+  const leftOut = sparse
+    ? git(['ls-files', '-t', '-z'])
+        .split('\0')
+        .filter((entry) => entry.startsWith('S '))
+        .map((entry) => entry.slice(2))
+        .filter((path) => !existsSync(join(worktreePath, path)))
+    : []
+  const rebuilt = `${index}.vinaya-rebuild`
+  rmSync(rebuilt, { force: true })
+  git(['update-index', '-z', '--index-info'], { input: entries, index: rebuilt })
+  if (leftOut.length > 0)
+    git(['update-index', '--skip-worktree', '-z', '--stdin'], { input: `${leftOut.join('\0')}\0`, index: rebuilt })
+  git(['update-index', '-q', '--unmerged', '--refresh'], { index: rebuilt })
+  renameSync(rebuilt, index)
+  clearGitReadMemo('index rebuild')
+}
+
+/**
+ * The paths the worktree holds otherwise than the last commit: changed, staged or not, and untracked. `null` when git
+ * cannot answer.
+ */
+export function uncommittedPaths(worktreePath: string): string[] | null {
+  try {
+    return [...defaultGitWorktreeChangedPaths(worktreePath, 'HEAD'), ...defaultGitWorktreeUntrackedPaths(worktreePath)]
+  } catch {
+    return null
+  }
+}
+
+/** The repositories of their own a worktree holds, by the folder git lists for each. */
+export type InnerRepositories = {
+  /** Those the index records as a commit, committed or staged, whose folder holds a git folder or file. */
+  indexed: string[]
+  /** Those not yet added, which git lists as one untracked folder. */
+  untracked: string[]
+  /**
+   * Those of either kind whose folder name is not valid UTF-8. No argument of a git command can carry such a name, so
+   * the name here is only for a message.
+   */
+  unnameable: string[]
+}
+
+/**
+ * Lists the repositories inside the worktree without looking into any of them: `ls-files` starts nothing there. An
+ * entry of the index whose folder holds no repository is none. Throws when git cannot list them. `git` carries the
+ * arguments before the subcommand, and `env` the environment, of a caller that has its own.
+ */
+export function innerRepositories(
+  worktreePath: string,
+  options: { git?: readonly string[]; env?: NodeJS.ProcessEnv } = {}
+): InnerRepositories {
+  if (!existsSync(worktreePath)) return { indexed: [], untracked: [], unnameable: [] }
+  // Read as latin1, one character a byte: decoding as UTF-8 would alter a name that is not, and lose its folder.
+  const listing = (args: string[]): string[] =>
+    execFileSync('git', [...(options.git ?? []), '-C', worktreePath, ...args], {
+      encoding: 'latin1',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 256 * 1024 * 1024,
+      ...(options.env ? { env: options.env } : {})
+    })
+      .split('\0')
+      .filter((entry) => entry.length > 0)
+  const gitlinks = listing(['ls-files', '-s', '-z'])
+    .filter((entry) => entry.startsWith('160000 '))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1))
+  const found: InnerRepositories = { indexed: [], untracked: [], unnameable: [] }
+  const sort = (listed: string, kind: 'indexed' | 'untracked'): void => {
+    const bytes = Buffer.from(listed, 'latin1')
+    const path = bytes.toString('utf8')
+    const nameable = Buffer.from(path, 'utf8').equals(bytes)
+    if (kind === 'indexed' && !holdsRepository(worktreePath, nameable ? path : bytes)) return
+    found[nameable ? kind : 'unnameable'].push(path)
+  }
+  for (const listed of new Set(gitlinks)) sort(listed, 'indexed')
+  for (const listed of listing(['ls-files', '--others', '--exclude-standard', '-z']))
+    if (listed.endsWith('/')) sort(listed.slice(0, -1), 'untracked')
+  return found
+}
+
+/**
+ * Whether the worktree's `path` is a folder of its own that holds a `.git`, reached through no link. A name given as
+ * bytes is not checked for a linked folder above it, so it counts wherever a `.git` answers under it.
+ */
+function holdsRepository(worktreePath: string, path: string | Buffer): boolean {
+  if (typeof path === 'string' && hasForeignParent(worktreePath, path)) return false
+  const under = (rest: string): string | Buffer =>
+    typeof path === 'string'
+      ? join(worktreePath, path, rest)
+      : Buffer.concat([Buffer.from(`${worktreePath}/`), path, Buffer.from(`/${rest}`)])
+  try {
+    if (!lstatSync(under('')).isDirectory()) return false
+    lstatSync(under('.git'))
+    return true
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false
+    throw err
+  }
+}
+
+/** Whether a folder above `path` in the worktree is a link or no folder, so that reading `path` reads something else. */
+function hasForeignParent(worktreePath: string, path: string): boolean {
+  const parts = path.split('/').slice(0, -1)
+  return parts.some((_, depth) => {
+    try {
+      return !lstatSync(join(worktreePath, ...parts.slice(0, depth + 1))).isDirectory()
+    } catch (err) {
+      return (err as { code?: string }).code !== 'ENOENT'
+    }
+  })
+}
+
+/**
+ * The `<mode> <object>` git would record for the worktree's `path`: `null` when absent, `undefined` when unreadable or
+ * reached through a folder that is a link.
+ */
+function worktreeEntry(worktreePath: string, path: string): string | null | undefined {
+  if (hasForeignParent(worktreePath, path)) return undefined
+  const file = join(worktreePath, path)
+  const hash = (args: string[], input?: string): string =>
+    execFileSync('git', ['-C', worktreePath, 'hash-object', ...args], {
+      encoding: 'utf8',
+      ...(input === undefined ? {} : { input }),
+      stdio: ['pipe', 'pipe', 'pipe']
+    }).trim()
+  try {
+    const stat = lstatSync(file)
+    if (stat.isSymbolicLink()) return `120000 ${hash(['--stdin'], readlinkSync(file))}`
+    if (!stat.isFile()) return undefined
+    return `${stat.mode & 0o100 ? '100755' : '100644'} ${hash(['--', path])}`
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    return code === 'ENOENT' || code === 'ENOTDIR' ? null : undefined
+  }
+}
+
+/** The paths among `paths` the worktree holds exactly as `commit` does, absence included. None when git cannot answer. */
+export function worktreePathsAsAt(worktreePath: string, commit: string, paths: readonly string[]): string[] {
+  if (paths.length === 0) return []
+  const entries = treeEntriesAt(worktreePath, commit, paths)
+  if (entries === null) return []
+  return paths.filter((path) => worktreeEntry(worktreePath, path) === (entries.get(path) ?? null))
+}
+
+/**
  * Sorts `paths` by their content at `head`, at the default branch's `tip`, and
  * at the merge base of the two: equal to the tip is `sameAsTip`; equal to the
  * merge base and not the tip is `mainDrift` (the default branch moved the path
@@ -412,6 +628,8 @@ export function defaultClassifyAgainstDefaultTip(
   const classified: DefaultTipClassification = { sameAsTip: [], mainDrift: [], taskChanged: [] }
   if (paths.length === 0) return classified
   if (!ensureDefaultTipObject(worktreePath, tip, remoteUrl)) return null
+  // A shallow file cuts parents off commits and can move the merge base, so nothing is sorted as drift under one.
+  if (gitOk(worktreePath, ['rev-parse', '--is-shallow-repository']) !== 'false') return null
   const base = gitOk(worktreePath, ['merge-base', head, tip])
   if (!base) return null
   const atHead = treeEntriesAt(worktreePath, head, paths)
@@ -463,7 +681,9 @@ function inAgentConfig(paths: readonly string[], agent: string | undefined): str
 
 /** The paths git counts as unmerged, as their raw names: `-z`, so git quotes and escapes none of them. */
 function unmergedPaths(worktreePath: string): string[] {
-  return (gitOk(worktreePath, ['diff', '--name-only', '-z', '--diff-filter=U']) ?? '').split('\0').filter(Boolean)
+  return (gitOk(worktreePath, ['diff', '--name-only', '-z', '--diff-filter=U', '--ignore-submodules=dirty']) ?? '')
+    .split('\0')
+    .filter(Boolean)
 }
 
 /** The merge the worktree is stopped in, as it stands: nothing is started, aborted or committed. */
@@ -488,6 +708,70 @@ function openMergeResult(
     reason: `a merge of ${mergedTip} is open`,
     ...(unwritable.length > 0 ? { unwritableFiles: unwritable } : { openMerge: { oldHead, mergedTip, started } })
   }
+}
+
+/**
+ * The environment of a merge or a rebase that keeps git out of every repository inside the worktree. Both take a
+ * `git stash create` on the way, which looks into one a `.gitmodules` asks it to, and no flag reaches that. A setting
+ * that names the submodule outranks the file, so each name git can read there (the worktree's file, the index's, the
+ * head's, the incoming commit's, and that of each commit a rebase replays) is told `dirty`; `diff.ignoreSubmodules`
+ * covers a repository no file names. `null` when the names cannot all be told to git: one that is not valid UTF-8
+ * cannot be set in an environment from here, and a listing cut short may hold more.
+ */
+function innerRepositoriesShutEnv(worktreePath: string, incoming: string): NodeJS.ProcessEnv | null {
+  const names = new Set<string>()
+  const sources = [
+    ['--file', join(worktreePath, '.gitmodules')],
+    ['--blob', ':.gitmodules'],
+    ['--blob', 'HEAD:.gitmodules'],
+    ['--blob', `${incoming}:.gitmodules`]
+  ]
+  // A rebase that stops leaves the file as a commit of the branch wrote it, under a name no other source may hold.
+  const replayed = gitOk(worktreePath, [
+    'log',
+    '--full-history',
+    '--format=%H',
+    `${incoming}..HEAD`,
+    '--',
+    '.gitmodules'
+  ])
+  for (const commit of (replayed ?? '').split('\n').filter(Boolean)) sources.push(['--blob', `${commit}:.gitmodules`])
+  for (const source of sources) {
+    const listed = spawnSync('git', ['-C', worktreePath, 'config', ...source, '--name-only', '-z', '--list'], {
+      // One character a byte, so a name that is not UTF-8 is seen as it is rather than replaced.
+      encoding: 'latin1',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    if (listed.error) return null
+    // A source that is not there lists nothing; one git stops reading part way still lists what it read.
+    for (const key of listed.stdout.split('\0')) {
+      const end = key.lastIndexOf('.')
+      if (!key.startsWith('submodule.') || end <= 'submodule.'.length) continue
+      const bytes = Buffer.from(key.slice('submodule.'.length, end), 'latin1')
+      const name = bytes.toString('utf8')
+      if (!Buffer.from(name, 'utf8').equals(bytes)) return null
+      names.add(name)
+    }
+  }
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_EDITOR: 'true' }
+  const first = Number(env.GIT_CONFIG_COUNT ?? 0)
+  const keys = ['diff.ignoreSubmodules', ...[...names].map((name) => `submodule.${name}.ignore`)]
+  for (const [offset, key] of keys.entries()) {
+    env[`GIT_CONFIG_KEY_${first + offset}`] = key
+    env[`GIT_CONFIG_VALUE_${first + offset}`] = 'dirty'
+  }
+  env.GIT_CONFIG_COUNT = String(first + keys.length)
+  return env
+}
+
+const UNSHUT_SUBMODULE_NAME =
+  'a `.gitmodules` of the worktree or of the branch names a submodule that git cannot be told to stay out of (a name that is not valid UTF-8, or too much to list)'
+
+/** Undoes a merge or a rebase that stopped; the caller reads the head and the state to learn whether it worked. */
+function abortStopped(worktreePath: string, operation: 'merge' | 'rebase', env: NodeJS.ProcessEnv): void {
+  spawnSync('git', ['-C', worktreePath, operation, '--abort'], { env, stdio: 'ignore' })
+  clearGitReadMemo(`git ${operation}`)
 }
 
 /** Whether the worktree is stopped inside a merge. */
@@ -529,12 +813,14 @@ export function defaultMergeDefaultTip(
     return refuse(`the default branch tip ${tip} could not be fetched`)
   if (gitOk(worktreePath, ['merge-base', '--is-ancestor', tip, oldHead]) !== null)
     return { ok: true, merged: false, head: oldHead }
-  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no'])
+  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'])
   if (dirty === null) return refuse('the worktree status could not be read')
   if (dirty.length > 0) return refuse('the worktree has uncommitted tracked changes')
+  const env = innerRepositoriesShutEnv(worktreePath, tip)
+  if (env === null) return refuse(UNSHUT_SUBMODULE_NAME)
   const merged = spawnSync('git', ['-C', worktreePath, 'merge', '--no-edit', '--no-ff', '--no-autostash', tip], {
     encoding: 'utf8',
-    env: { ...process.env, GIT_EDITOR: 'true' },
+    env,
     stdio: ['ignore', 'pipe', 'pipe']
   })
   clearGitReadMemo('git merge')
@@ -550,7 +836,7 @@ export function defaultMergeDefaultTip(
     if (inAgentConfig((changed ?? '').split('\0').filter(Boolean), agent).length > 0)
       return openMergeResult(worktreePath, agent, oldHead, true)
   }
-  if (mergeInProgress(worktreePath)) gitOk(worktreePath, ['merge', '--abort'])
+  if (mergeInProgress(worktreePath)) abortStopped(worktreePath, 'merge', env)
   const after = gitOk(worktreePath, ['rev-parse', 'HEAD'])
   if (after !== oldHead || mergeInProgress(worktreePath)) {
     return refuse(
@@ -589,7 +875,7 @@ export function defaultRebaseOntoDefaultTip(
   })
   const oldHead = gitOk(worktreePath, ['rev-parse', 'HEAD'])
   if (!oldHead) return refuse('the worktree head could not be read')
-  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no'])
+  const dirty = gitOk(worktreePath, ['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'])
   if (dirty === null) return refuse('the worktree status could not be read')
   if (dirty.length > 0) return refuse('the worktree has uncommitted tracked changes')
   if (!ensureDefaultTipObject(worktreePath, tip, remoteUrl))
@@ -601,12 +887,14 @@ export function defaultRebaseOntoDefaultTip(
   if (merges.length > 0) {
     return refuse(`the branch's own commits since ${base} include a merge commit, which a rebase would drop`)
   }
+  const env = innerRepositoriesShutEnv(worktreePath, tip)
+  if (env === null) return refuse(UNSHUT_SUBMODULE_NAME)
   const rebased = spawnSync(
     'git',
     ['-C', worktreePath, '-c', 'rebase.updateRefs=false', 'rebase', '--no-autostash', tip],
     {
       encoding: 'utf8',
-      env: { ...process.env, GIT_EDITOR: 'true' },
+      env,
       stdio: ['ignore', 'pipe', 'pipe']
     }
   )
@@ -615,11 +903,13 @@ export function defaultRebaseOntoDefaultTip(
     const head = gitOk(worktreePath, ['rev-parse', 'HEAD'])
     if (head) return { ok: true, head }
   }
-  const conflictFiles = (gitOk(worktreePath, ['diff', '--name-only', '--diff-filter=U']) ?? '')
+  const conflictFiles = (
+    gitOk(worktreePath, ['diff', '--name-only', '--diff-filter=U', '--ignore-submodules=dirty']) ?? ''
+  )
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-  if (rebaseInProgress(worktreePath)) gitOk(worktreePath, ['rebase', '--abort'])
+  if (rebaseInProgress(worktreePath)) abortStopped(worktreePath, 'rebase', env)
   const after = gitOk(worktreePath, ['rev-parse', 'HEAD'])
   if (after !== oldHead || rebaseInProgress(worktreePath)) {
     return refuse(
@@ -688,7 +978,7 @@ export function ownChangesRangeBase(worktreePath: string, pushedBase: string | n
 export function defaultGitWorktreeDiffText(worktreePath: string, base: string): string | null {
   let text: string | null
   try {
-    text = execFileSync('git', ['-C', worktreePath, 'diff', '--unified=0', base], {
+    text = execFileSync('git', ['-C', worktreePath, 'diff', '--unified=0', '--ignore-submodules=dirty', base], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 64 * 1024 * 1024

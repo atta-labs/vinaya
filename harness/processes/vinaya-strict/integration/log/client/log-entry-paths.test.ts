@@ -114,6 +114,7 @@ const workflowWithoutProducers = [
   'workflow:ci.yml:sandbox-conformance:Install dependencies',
   'workflow:ci.yml:sandbox-conformance:Install the Linux sandbox tools',
   "workflow:ci.yml:sandbox-conformance:Install the checks' own tools",
+  'workflow:ci.yml:sandbox-conformance:Point the runner at its usual resolver',
   'workflow:ci.yml:sandbox-conformance:Run the suite under both sandboxes',
   'workflow:ci.yml:record-reads:Install dependencies',
   'workflow:ci.yml:record-reads:Install the tracer',
@@ -446,7 +447,7 @@ describe('log entry-path producer inventory', () => {
 
   it("keeps today's no-producer list explicit and shrinking", () => {
     const noProducer = inventory.filter((row) => row.noProducer)
-    expect(noProducer).toHaveLength(143)
+    expect(noProducer).toHaveLength(144)
     expect(noProducer.every((row) => row.noProducer!.trim().length > 0)).toBe(true)
   })
 })

@@ -419,6 +419,52 @@ describe('the plan review tools', () => {
     }
   })
 
+  it('plan_publish carries the renewed records as declared, and has no such field when none was renewed', async () => {
+    const answer = async (renewedRecords?: { task: number; issue: number; changedRelated: number[] }[]) => {
+      const ops = stubOps({
+        publishPlan: async () => ({
+          ok: true,
+          tasks: [],
+          warnings: [],
+          withoutReviewRecord: [],
+          ...(renewedRecords === undefined ? {} : { renewedRecords })
+        })
+      })
+      const r = await call(ops, 'plan_publish', { tranche: 'sample-plan' })
+      if (!r.ok) throw new Error('expected success')
+      return r.result as Record<string, unknown>
+    }
+    type Shape = { properties: Record<string, unknown>; required: string[] }
+    const schema = PLANNER_TOOL_ENTRIES.find((e) => e.name === 'plan_publish')?.outputSchema as unknown as Shape
+    const declared = schema.properties.renewedRecords as { items: Shape }
+    const renewed = [{ task: 2, issue: 42, changedRelated: [41] }]
+
+    const result = await answer(renewed)
+    expect(result.renewedRecords).toEqual(renewed)
+    expect(Object.keys(result).filter((k) => !(k in schema.properties))).toEqual([])
+    expect(Object.keys(renewed[0] as object)).toEqual(declared.items.required)
+    expect(Object.keys(declared.items.properties)).toEqual(declared.items.required)
+    expect(schema.required).not.toContain('renewedRecords')
+    expect('renewedRecords' in (await answer())).toBe(false)
+  })
+
+  it('plan_publish names the renewed records of a refused publication', async () => {
+    const ops = stubOps({
+      publishPlan: async () => ({
+        ok: false,
+        findings: [finding('plan-publish')],
+        warnings: [],
+        published: [],
+        renewedRecords: [{ task: 2, issue: 42, changedRelated: [41, 43] }]
+      })
+    })
+    const findings = refusalFindings(await call(ops, 'plan_publish', { tranche: 'sample-plan' }))
+    expect(findings.map((f) => f.message)).toEqual([
+      'plan-publish message',
+      'review records renewed before the refusal: task 2 on Issue #42, after a change to #41, #43'
+    ])
+  })
+
   it('plan_publish succeeds for a task with no review record, and names it in a field of its own', async () => {
     const differing = finding('plan-publish')
     const ops = stubOps({

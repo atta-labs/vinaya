@@ -64,7 +64,14 @@ budgets each round 8 GiB: rounds testing at once = max(1, min(floor(logical
 processors / N), floor(total memory / 8 GiB))), so the test processes of every
 round together stay within the host's logical processors (a 12-processor,
 36 GB machine runs three rounds of four files; a host with fewer processors
-than N runs one round, at as many files as it has processors). The 8 GiB per
+than N runs one round, at as many files as it has processors). Those figures
+follow from the memory the computer has; a round also looks at what is
+available. It takes a slot only while at least a tenth of the total plus 2 GiB
+(or a quarter of the total where that is less) is available, after counting
+2 GiB for each file of a slot taken less than two minutes ago, and it runs one
+file for each 2 GiB above that tenth, at least one and never more than the
+figure above. Until then it waits, holding no slot; when the available memory
+is not known it takes its slot without this check. The 8 GiB per
 round comes from one round at four files measured whole — the summed resident
 memory of its process tree, test runners and the children they start — at
 7378 MiB, since a few tests and their child processes use 2 to 5 GiB each. The
@@ -98,7 +105,9 @@ file that never started stays unconfirmed for the next push. The literal reposit
 `file-level-tests.json` is the one committed list of tests that selection must
 keep at file level. It is a JSON object whose keys are list names; each list is
 an object that maps a repository-relative path to the reason the file is on it.
-It holds two lists. `outside-call` names the test files that still run with the
+It holds four lists: the two that keep a test at file level, `outside-call` and
+`real-sandbox`, and the two of a review round's plan, `review-round` and
+`review-round-left-out`. `outside-call` names the test files that still run with the
 real GitHub CLI. Every other scheduled runner finds `gh-guard/gh` first on its
 `PATH`: the scheduler copies it into a directory of its own per runner and
 prepends that directory to the runner's starting `PATH`, never replacing it, so
@@ -126,6 +135,36 @@ only shrinks, and every entry must give a non-empty reason. `inventory.json`
 declares the file as a `semantic` input (`file-level-tests`) of every test that
 reads it, so a change to it selects them. A test that reads it later must be
 added to that input's readers.
+
+A review round's plan is the smaller form of the local plan, made with
+`local-run.ts select --review-round`, with one `--named <test file>` for each
+further file the caller wants in it. The selection runs as for a push, but
+always over the whole branch, compared with its merge base and never with an
+earlier passing or refused run, whose records speak for whole selections. Of the
+tests it planned, the round keeps only the test files the branch changed or
+added; the test files in the folder of a changed file whose name starts with
+that file's name; the tests every push runs whatever changed; the tests on the
+`review-round` list; and the named files. A named path that is no test of the
+inventory is refused. A list entry only keeps a test the selection picked: it
+never adds one. The selection note carries `reviewRound.leftOut`, the number of
+tests left out; the number that runs is the length of its `selected`. A note
+without that field is a whole plan, and `select` without the option makes one.
+
+A run of a round's plan proves nothing about the tests it left out. `run` reads
+the form from the note: it writes the last result, and neither writes nor clears
+the passing or the failed-tests record, and files no receipt. Each single file
+it ran and passed may still be reused, as after any run.
+
+Every test declared as reading the repository tree (`SCANNER_DECLARATIONS` in
+`verification-scanner-policy.ts`) is on exactly one of the two round lists, with
+a reason; `pre-push-scanner-triggers.test.ts` fails for one on neither. Choose
+for a new rule test this way: put it on `review-round` when it checks a rule an
+ordinary change can break and runs quickly enough for every round, and on
+`review-round-left-out` when it takes minutes or mostly tests behaviour; say
+why. A rule test that is not declared as reading the tree is listed on
+`review-round` by hand. A test that compares the tree with a stored copy and is
+on no list is found by the required check, which runs every test while
+`prePush.roundTests` is set: that costs time, not safety.
 
 Sandbox controller probes write their verdict directly to the inherited stdout
 file descriptor before exiting. On Linux, newer Bun's `process.stdout.write`

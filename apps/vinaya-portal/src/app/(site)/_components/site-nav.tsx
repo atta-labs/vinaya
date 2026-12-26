@@ -14,6 +14,7 @@ import {
   BRAIN_PARTS,
   DEV_REVIEW_LOOP_HREF,
   ENGINE_HREF,
+  EVALS_HREF,
   FACTORY_HREF,
   HARNESS_HREF,
   PLAN_REVIEW_LOOP_HREF,
@@ -28,7 +29,7 @@ const DOCS_GET_STARTED = '/docs/start/get-started'
  * The site's one navigation, shared by every top bar: the site's own, the docs
  * shell's and the Vinaya process app's. Two menus come first, the two products (the Vinaya Harness, which runs the agents, and
  * Vinaya Brain, which learns from every run over the Log). The factory follows, a plain link to the page of what they
- * make together, then the docs; Studio, the app, is a link of its own. The bar
+ * make together, then the docs. The evals stand apart, at the bar's right end; Studio, the app, is a link of its own. The bar
  * marks the active one.
  *
  * Every row carries a drawn icon of the site's own family, found by the row's name, and a line short enough to sit
@@ -333,5 +334,11 @@ export const SITE_LINKS: TopBarNavItem[] = [
   menuLink(DOCS, DOCS_WIDTH)
 ]
 
-/** The links at the bar's right end: Vinaya Brain itself, running on Vinaya's own Log. */
-export const SITE_ACTIONS: TopBarLink[] = [{ label: <LiveLabel />, href: '/live' }]
+/**
+ * The links at the bar's right end, before the color scheme switch: the evals, then Vinaya Brain itself, running on
+ * Vinaya's own Log. The footer's bar has the evals too, not its map.
+ */
+export const SITE_ACTIONS: TopBarLink[] = [
+  { label: 'Evals', href: EVALS_HREF },
+  { label: <LiveLabel />, href: '/live' }
+]

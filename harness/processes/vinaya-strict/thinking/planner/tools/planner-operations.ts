@@ -465,6 +465,9 @@ const CHECK_STALE_RECORD = 'plan-review-record'
 /** The tools that bring a task's review record current again, in the order they run. */
 const RECORD_REPAIR_TOOLS = '`plan_draft_from_issues`, `plan_review_start`, `plan_approve` and `plan_publish`'
 
+/** How a record that only a related task's text made stale is brought current: without a review first. */
+const RELATED_RECORD_RECOVERY = `Bring it current again with \`plan_publish\`, on the host that stores the plan: while the review and the Principal still approve the plan and that task's own Issue equals the text \`plan_draft_preview\` shows, it posts a new record without a new review. For a plan that is not stored here or is no longer approved, or a task whose own Issue differs from that text, also by an edit that left its record current, bring it through a new review with ${RECORD_REPAIR_TOOLS}.`
+
 /**
  * Warnings for an edit that would turn a published task's current review record
  * stale: the edited task's own, and that of each related task its record names
@@ -551,7 +554,7 @@ function staleRecordWarnings(
         out.push(
           warn(
             `this edit makes the review record of related Issue #${r.issue} stale: it changes ${after.changed.map(describeRecordChange).join('; ')}. No new run of that task can start until its review record is current again.`,
-            `Bring it current again with ${RECORD_REPAIR_TOOLS}.`
+            RELATED_RECORD_RECOVERY
           )
         )
       }
@@ -1838,14 +1841,26 @@ export type PublishedTask = { task: number; issue: number; url: string | null; a
 /** A published task that got no review record because its Issue is not the approved text, with the warning that says so. */
 export type TaskWithoutReviewRecord = { task: number; issue: number; finding: CheckError }
 
+/** A published task whose record only a related task's text had made stale, and that got a new one: `changedRelated` names those Issues. */
+export type RenewedRecord = { task: number; issue: number; changedRelated: number[] }
+
 export type PublishOutcome =
-  | { ok: true; tasks: PublishedTask[]; warnings: CheckError[]; withoutReviewRecord: TaskWithoutReviewRecord[] }
+  | {
+      ok: true
+      tasks: PublishedTask[]
+      warnings: CheckError[]
+      withoutReviewRecord: TaskWithoutReviewRecord[]
+      /** Present only when a record was renewed. */
+      renewedRecords?: RenewedRecord[]
+    }
   | {
       ok: false
       findings: CheckError[]
       warnings: CheckError[]
       /** The tasks written before the refusal; their Issue numbers stay recorded in the stored draft. */
       published: PublishedTask[]
+      /** The records renewed before the refusal; present only when there is one. */
+      renewedRecords?: RenewedRecord[]
     }
 
 /** The number the forge gave a written Issue, read from the link it returned; `null` when the link carries none. */
@@ -1913,7 +1928,8 @@ function relatedIssuesByTask(draft: PlanDraft): Map<number, number[]> {
  * trusted principals that cannot be read stop the posting, naming what. Each
  * record names every related task's hash outside its `## Documentation`
  * section too, so a later change only inside that section leaves the record
- * current and only the changed task's own record goes stale.
+ * current and only the changed task's own record goes stale. A new record posted
+ * where only related tasks' text had made the old one stale is added to `renewed`.
  */
 function postPlanReviewRecords(
   draft: PlanDraft,
@@ -1921,7 +1937,8 @@ function postPlanReviewRecords(
   fingerprint: string,
   forge: PlannerForge,
   warnings: CheckError[],
-  withoutRecord: TaskWithoutReviewRecord[]
+  withoutRecord: TaskWithoutReviewRecord[],
+  renewed: RenewedRecord[]
 ): CheckError[] | null {
   const stopped = (message: string, recovery: string) => [makeCheckError(CHECK_PUBLISH, message, recovery)]
   const retry = 'Check the forge connection, then call `plan_publish` again; it posts the records still missing.'
@@ -2021,6 +2038,12 @@ function postPlanReviewRecords(
         `the review record of task ${task.number} could not be posted on Issue #${issue}, so nothing more was posted: ${errorText(err)}`,
         retry
       )
+    }
+    if (sameRelated && current.state === 'stale') {
+      const changedRelated = current.changed.flatMap((c) => (c.kind === 'related' ? [c.issue] : []))
+      if (changedRelated.length === current.changed.length) {
+        renewed.push({ task: task.number, issue, changedRelated })
+      }
     }
   }
   return null
@@ -2357,16 +2380,19 @@ export async function publishApprovedTasks(
   // A vibe draft's record names the fingerprint its whole-draft check passed at, standing in for the review
   // round, so its first brief freezes without a hand-posted record; an edit to the Issue later makes it stale.
   const withoutReviewRecord: TaskWithoutReviewRecord[] = []
+  const renewed: RenewedRecord[] = []
   const recordFindings = postPlanReviewRecords(
     draft,
     approved,
     status.fingerprint,
     forge,
     warnings,
-    withoutReviewRecord
+    withoutReviewRecord,
+    renewed
   )
-  if (recordFindings !== null) return stopAt(recordFindings)
-  return { ok: true, tasks: published, warnings, withoutReviewRecord }
+  const renewedRecords = renewed.length === 0 ? {} : { renewedRecords: renewed }
+  if (recordFindings !== null) return { ok: false, findings: recordFindings, warnings, published, ...renewedRecords }
+  return { ok: true, tasks: published, warnings, withoutReviewRecord, ...renewedRecords }
 }
 
 // --- the plan review -------------------------------------------------------------
@@ -2603,7 +2629,7 @@ export function readStoredPlanReviewStatusWithDrift(
   return { ok: true, status: { ...outcome.status, drift, records } }
 }
 
-/** Records the Principal's decision at the round limit. */
+/** Records the Principal's decision once review has stopped. */
 export function decideStoredPlanReview(
   input: { tranche: string; fingerprint: string; choice: DecisionChoice },
   deps: Pick<CoordinatorDeps, 'runtimeDir' | 'readDraft' | 'roundLimit'> = realCoordinatorDeps()

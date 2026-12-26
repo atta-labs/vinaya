@@ -6,6 +6,7 @@ import { ArrowDown } from 'lucide-react'
 import { Button, clamp01, Heading, TerminalCommand, Text } from '@vinaya/ui'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import { ButtonLink } from '../landing/ButtonLink'
+import { GITHUB } from '@/lib/github'
 import { DOCS_NAV } from '../../docs/_lib/portal-docs'
 import { LetterText } from './LetterText'
 import { type HeroTimeline, heroOpening, LANDING_TIMELINE, opensAtOnce } from './hero-timeline'
@@ -53,8 +54,7 @@ const LETTER_FLICKER = 11
 const FIRST_SPREAD = 0.45
 const FIRST_IN = 0.4
 const INSTALL_AT = 0.55
-/* where the hero sends a visitor: the code, then the docs */
-export const GITHUB = 'https://github.com/atta-labs/vinaya'
+/* where the hero sends a visitor after the code: the docs */
 export const DOCS_HOME = DOCS_NAV.find((group) => group.id === 'start')?.href ?? '/docs'
 /* a line lights over this share of the viewport's height as it rises from the bottom */
 const LINE_LIGHT = 0.3

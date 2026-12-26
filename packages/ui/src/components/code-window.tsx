@@ -183,6 +183,7 @@ export function CodeWindow(props: CodeWindowProps) {
             setPicked(next)
             onValueChange?.(next)
           }}
+          change='swap'
           className='flex min-h-0 flex-1 flex-col'
         >
           {bar(
@@ -203,7 +204,7 @@ export function CodeWindow(props: CodeWindowProps) {
             <TabsContent
               key={each.name}
               value={each.name}
-              // the file opened takes the place of the one before at once, never laid over it
+              // the file opened stands there at once, with no fade of its own
               className='mt-0 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-none transition-none duration-0'
             >
               <FilePage file={each} {...look} />

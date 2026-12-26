@@ -1,9 +1,42 @@
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
 import {
   boundedPushOutput,
+  defaultBuildVendoredCliIfMissing,
+  defaultCommitWorktree,
   pullRequestAddressFromCreateOutput,
   pullRequestAddressOfOutcome
 } from '@harness/workflow/loops/dev-review/driver/developer-defaults.js'
+import {
+  createGeneratedOutputControl,
+  openMergeFilesInConflict
+} from '../../loops/dev-review/actions/live-developer-context.js'
+import {
+  defaultGitWorktreeChangedPaths,
+  defaultGitWorktreeDiffText,
+  ensureDefaultTipObject,
+  defaultMergeDefaultTip,
+  defaultRebaseOntoDefaultTip,
+  uncommittedPaths
+} from '../../loops/dev-review/driver/git-defaults.js'
+import { readUnpushedWorkDetail } from '../../loops/dev-review/driver/unpushed-work.js'
+import { worktreeHasUncommittedAsync } from '../../loops/dev-review/run-control/task-sweep.js'
+import { runReadyGateLive } from '../../loops/dev-review/v2/flow-v2-live.js'
+import { CORPUS_REL } from '../../integration/conformance/unit/refresh-loop-baseline'
+import { FIXTURE_LOOP_FILE, makeGeneratedOutputRepo } from '../../tools/task-contract/generated-output-fixture'
+import {
+  askToLookInside,
+  DUMMY_ENV_KEY,
+  DUMMY_ENV_VALUE,
+  fixtureGit,
+  INNER_FORMS,
+  type InnerForm,
+  type InnerRepository,
+  innerRepository
+} from '../inner-repository-fixture'
 
 const address = 'https://github.com/atta-labs/vinaya/pull/12'
 
@@ -56,5 +89,297 @@ describe('boundedPushOutput findings', () => {
     expect(lines[4]).toBe('(fail) suite > a test')
     expect(lines[5]).toBe('error: expect(received).toEqual(expected)')
     expect(lines.length).toBeLessThanOrEqual(40)
+  })
+})
+
+describe("the controller's commit and build run with a short environment", () => {
+  const CREDENTIALS = ['GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'VINAYA_LOG_TOKEN']
+  const INLINE_OFF = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false' }
+
+  function withParentEnv(added: Record<string, string>, run: () => void): void {
+    const saved = { ...process.env }
+    for (const key of Object.keys(process.env)) if (key.startsWith('GIT_CONFIG_')) delete process.env[key]
+    Object.assign(process.env, added)
+    try {
+      run()
+    } finally {
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key]
+      Object.assign(process.env, saved)
+    }
+  }
+
+  for (const [name, inline] of [
+    ['turned off in the parent GIT_CONFIG_ variables', INLINE_OFF],
+    ['with no GIT_CONFIG_ variable set', {}]
+  ] as const) {
+    test(`short environment: no credential reaches the hook or the build, fsmonitor ${name}`, () => {
+      const root = mkdtempSync(join(tmpdir(), 'commit-env-'))
+      const worktree = join(root, 'repo')
+      const out = (file: string) => join(root, file)
+      const script = (path: string, body: string) => {
+        writeFileSync(path, `#!/bin/sh\n${body}\n`)
+        chmodSync(path, 0o755)
+      }
+      try {
+        mkdirSync(join(worktree, 'apps', 'cli'), { recursive: true })
+        mkdirSync(join(worktree, 'hooks'))
+        const git = (...args: string[]) =>
+          execFileSync('git', ['-C', worktree, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+        git('init', '-q')
+        writeFileSync(join(worktree, 'package.json'), JSON.stringify({ workspaces: ['apps/*'] }))
+        writeFileSync(
+          join(worktree, 'apps', 'cli', 'package.json'),
+          JSON.stringify({
+            name: '@attalabs/vinaya',
+            bin: './dist/index.js',
+            scripts: { build: `env > '${out('build-env')}'` }
+          })
+        )
+        script(join(worktree, 'hooks', 'pre-commit'), `env > '${out('hook-env')}'\ngit status >/dev/null`)
+        script(out('fsmonitor'), `echo started >> '${out('fsmonitor-started')}'`)
+        git('config', 'user.name', 'Configured Name')
+        git('config', 'user.email', 'configured@example.invalid')
+        git('config', 'commit.gpgsign', 'false')
+        git('config', 'core.hooksPath', 'hooks')
+        git('config', 'core.fsmonitor', out('fsmonitor'))
+        const credentials = Object.fromEntries(CREDENTIALS.map((key) => [key, 'invented-value']))
+        withParentEnv({ ...credentials, ...inline, VINAYA_TASK: '8' }, () => {
+          defaultBuildVendoredCliIfMissing(worktree)
+          expect(defaultCommitWorktree(worktree, 'Chore: a commit').ok).toBe(true)
+        })
+        for (const file of ['hook-env', 'build-env']) {
+          const names = readFileSync(out(file), 'utf8')
+            .split('\n')
+            .map((line) => line.split('=')[0])
+          for (const key of CREDENTIALS) expect(names).not.toContain(key)
+          expect(names).toContain('PATH')
+          expect(names).toContain('VINAYA_TASK')
+        }
+        expect(existsSync(out('fsmonitor-started'))).toBe(false)
+        expect(git('-c', 'core.fsmonitor=false', 'log', '-1', '--format=%an <%ae>').trim()).toBe(
+          'Configured Name <configured@example.invalid>'
+        )
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    })
+  }
+})
+
+type Hostile = { root: string; inner: InnerRepository; base: string; tip: string }
+
+/** A task branch and a default branch that moved, both recording an inner repository that names a program. */
+async function inHostileWorktree(form: InnerForm, run: (hostile: Hostile) => unknown): Promise<void> {
+  const hold = mkdtempSync(join(tmpdir(), 'hostile-worktree-'))
+  const root = join(hold, 'repo')
+  const saved = process.env[DUMMY_ENV_KEY]
+  try {
+    mkdirSync(root)
+    fixtureGit(root, 'init', '-q', '-b', 'main')
+    fixtureGit(root, 'config', 'user.name', 'Configured Name')
+    fixtureGit(root, 'config', 'user.email', 'configured@example.invalid')
+    const inner = innerRepository(join(root, 'sub'), join(hold, 'held'), { form })
+    askToLookInside(root, 'sub')
+    writeFileSync(join(root, 'a.txt'), 'a\n')
+    fixtureGit(root, 'add', '.gitmodules', 'a.txt', 'sub')
+    fixtureGit(root, 'commit', '-q', '-m', 'base')
+    const base = fixtureGit(root, 'rev-parse', 'HEAD')
+    writeFileSync(join(root, 'main.txt'), 'main\n')
+    fixtureGit(root, 'add', 'main.txt')
+    fixtureGit(root, 'commit', '-q', '-m', 'main moves')
+    const tip = fixtureGit(root, 'rev-parse', 'HEAD')
+    fixtureGit(root, 'checkout', '-q', '-b', 'task/t/1', base)
+    writeFileSync(join(root, 'task.txt'), 'task\n')
+    fixtureGit(root, 'add', 'task.txt')
+    fixtureGit(root, 'commit', '-q', '-m', 'task')
+    inner.arm()
+    process.env[DUMMY_ENV_KEY] = DUMMY_ENV_VALUE
+    await run({ root, inner, base, tip })
+  } finally {
+    if (saved === undefined) delete process.env[DUMMY_ENV_KEY]
+    else process.env[DUMMY_ENV_KEY] = saved
+    rmSync(hold, { recursive: true, force: true })
+  }
+}
+
+describe.each(INNER_FORMS)('a read of a hostile worktree (inner .git %s)', (form) => {
+  const quiet = (name: string, run: (hostile: Hostile) => unknown) =>
+    test(`${name} starts no program of the inner repository`, async () => {
+      await inHostileWorktree(form, async (hostile) => {
+        await run(hostile)
+        expect(hostile.inner.starts()).toEqual([])
+      })
+    })
+
+  test('a plain git status does start it, and it sees the environment', async () => {
+    await inHostileWorktree(form, ({ root, inner }) => {
+      fixtureGit(root, 'status', '--porcelain')
+      expect(inner.starts()[0]).toStartWith(`${DUMMY_ENV_VALUE}|`)
+    })
+  })
+
+  quiet('the list of changed paths', ({ root, base }) => {
+    expect(defaultGitWorktreeChangedPaths(root, base)).toEqual(['task.txt'])
+  })
+
+  quiet('the list of uncommitted paths', ({ root }) => {
+    writeFileSync(join(root, 'a.txt'), 'edited\n')
+    expect(uncommittedPaths(root)).toEqual(['a.txt'])
+  })
+
+  quiet('the list of unmerged paths', ({ root, inner }) => {
+    writeFileSync(join(root, 'main.txt'), 'other\n')
+    fixtureGit(root, 'add', 'main.txt')
+    fixtureGit(root, 'commit', '-q', '-m', 'conflicting')
+    expect(() => fixtureGit(root, 'merge', '--no-edit', 'main')).toThrow()
+    inner.forget()
+    expect(openMergeFilesInConflict(root)).toEqual(['main.txt'])
+    expect(defaultMergeDefaultTip(root, 'main', null)).toMatchObject({ ok: false, conflictFiles: ['main.txt'] })
+  })
+
+  quiet('a merge and a rebase that stop and are undone', ({ root, inner, tip }) => {
+    writeFileSync(join(root, 'main.txt'), 'other\n')
+    fixtureGit(root, 'add', 'main.txt')
+    fixtureGit(root, 'commit', '-q', '-m', 'conflicting')
+    inner.forget()
+    expect(defaultMergeDefaultTip(root, tip, null)).toMatchObject({ ok: false, conflictFiles: ['main.txt'] })
+    expect(defaultRebaseOntoDefaultTip(root, tip, null)).toMatchObject({ ok: false, conflictFiles: ['main.txt'] })
+  })
+
+  quiet('the fetch of a default branch tip that is not there yet', ({ root, inner }) => {
+    const remote = join(root, '..', 'remote')
+    fixtureGit(root, 'clone', '-q', '--branch', 'main', root, remote)
+    writeFileSync(join(remote, 'later.txt'), 'later\n')
+    fixtureGit(remote, 'add', 'later.txt')
+    fixtureGit(remote, 'commit', '-q', '-m', 'later')
+    const later = fixtureGit(remote, 'rev-parse', 'HEAD')
+    writeFileSync(
+      join(root, '.gitmodules'),
+      '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tfetchRecurseSubmodules = true\n'
+    )
+    inner.armFetch()
+    inner.forget()
+    expect(ensureDefaultTipObject(root, later, remote)).toBe(true)
+    expect(inner.starts()).toEqual([])
+    // A plain fetch in the same worktree does go inside and start it.
+    try {
+      fixtureGit(root, 'fetch', '-q', remote, 'refs/heads/main')
+    } catch {}
+    expect(inner.starts().length).toBeGreaterThan(0)
+    inner.forget()
+  })
+
+  quiet('a rebase that stops at a commit naming the repository otherwise, undone', ({ root, inner, tip }) => {
+    const usual = readFileSync(join(root, '.gitmodules'), 'utf8')
+    writeFileSync(join(root, '.gitmodules'), usual.replace('[submodule "sub"]', '[submodule "other"]'))
+    writeFileSync(join(root, 'main.txt'), 'other\n')
+    fixtureGit(root, 'add', '.gitmodules', 'main.txt')
+    fixtureGit(root, 'commit', '-q', '-m', 'renamed')
+    writeFileSync(join(root, '.gitmodules'), usual)
+    fixtureGit(root, 'add', '.gitmodules')
+    fixtureGit(root, 'commit', '-q', '-m', 'named back')
+    inner.forget()
+    expect(defaultRebaseOntoDefaultTip(root, tip, null)).toMatchObject({ ok: false, conflictFiles: ['main.txt'] })
+  })
+
+  quiet('a merge and a rebase under a submodule name that is not UTF-8, both refused', ({ root, inner, tip }) => {
+    writeFileSync(
+      join(root, '.gitmodules'),
+      Buffer.from('[submodule "\xff"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n', 'latin1')
+    )
+    fixtureGit(root, 'add', '.gitmodules')
+    fixtureGit(root, 'commit', '-q', '-m', 'renamed')
+    const head = fixtureGit(root, 'rev-parse', 'HEAD')
+    inner.forget()
+    const refused = { ok: false, reason: expect.stringContaining('not valid UTF-8') }
+    expect(defaultMergeDefaultTip(root, tip, null)).toMatchObject(refused)
+    expect(defaultRebaseOntoDefaultTip(root, tip, null)).toMatchObject(refused)
+    expect(fixtureGit(root, 'rev-parse', 'HEAD')).toBe(head)
+  })
+
+  quiet('the diff text', ({ root, base }) => {
+    expect(defaultGitWorktreeDiffText(root, base)).toContain('+task')
+  })
+
+  quiet('the unpushed work', ({ root }) => {
+    writeFileSync(join(root, 'a.txt'), 'edited\n')
+    expect(readUnpushedWorkDetail(root).dirtyFiles).toEqual(['a.txt'])
+  })
+
+  quiet('the update from the default branch by merge', ({ root, tip }) => {
+    expect(defaultMergeDefaultTip(root, tip, null)).toMatchObject({ ok: true, merged: true })
+  })
+
+  quiet('the update from the default branch by rebase', ({ root, tip }) => {
+    expect(defaultRebaseOntoDefaultTip(root, tip, null)).toMatchObject({ ok: true })
+  })
+
+  quiet("the drift check before a round's tests", async ({ root }) => {
+    const result = await runReadyGateLive({
+      worktreePath: root,
+      branch: 'task/t/1',
+      head: '0'.repeat(40),
+      remoteHead: null
+    })
+    expect(result.output).toContain('not the approved head')
+  })
+
+  quiet('the check before a worktree is swept', async ({ root, inner }) => {
+    expect(await worktreeHasUncommittedAsync(root)).toBe(false)
+    inner.commit('y')
+    inner.forget()
+    expect(await worktreeHasUncommittedAsync(root)).toBe(true)
+  })
+
+  test('the check of generated files starts no program of the inner repository', () => {
+    const hold = mkdtempSync(join(tmpdir(), 'hostile-generated-'))
+    const repo = makeGeneratedOutputRepo({ 'loop-scenario-baseline': [CORPUS_REL] })
+    try {
+      const inner = innerRepository(join(repo.root, 'sub'), join(hold, 'held'), { form })
+      askToLookInside(repo.root, 'sub')
+      repo.write(FIXTURE_LOOP_FILE, 'export const a = 2\n')
+      repo.commit('Feat(engine): change the loop', FIXTURE_LOOP_FILE, '.gitmodules', 'sub')
+      inner.arm()
+      const control = createGeneratedOutputControl({
+        worktree: repo.root,
+        runtimeRoot: join(hold, 'runtime'),
+        task: 8,
+        trustedRefs: () => ['origin/main']
+      })
+      const made = control.produce(repo.git('rev-parse', 'HEAD').trim())
+      expect(made).toMatchObject({ ok: true })
+      expect([...control.verify(repo.git('rev-parse', 'HEAD').trim())]).toEqual([CORPUS_REL])
+      // The generated commit is checked before the fixture's own git runs, which may look inside.
+      expect(inner.starts().filter((line) => !/user\.name(=|'=')t'/.test(line))).toEqual([])
+    } finally {
+      repo.cleanup()
+      rmSync(hold, { recursive: true, force: true })
+    }
+  })
+})
+
+describe.each(INNER_FORMS)('an inner repository of the default branch (inner .git %s)', (form) => {
+  test('its new commit is staged by name, a file changed only inside it is not, and no program starts', async () => {
+    await inHostileWorktree(form, ({ root, inner }) => {
+      const moved = inner.commit('y')
+      writeFileSync(join(inner.dir, 'only-inside'), 'not committed\n')
+      writeFileSync(join(root, 'a.txt'), 'edited\n')
+      inner.forget()
+      expect(defaultCommitWorktree(root, 'Chore: move it').ok).toBe(true)
+      expect(inner.starts()).toEqual([])
+      expect(defaultGitWorktreeChangedPaths(root, 'HEAD~1').sort()).toEqual(['a.txt', 'sub'])
+      expect(fixtureGit(root, 'rev-parse', 'HEAD:sub')).toBe(moved)
+    })
+  })
+
+  test('a change staged and then taken back commits nothing and starts no program', async () => {
+    await inHostileWorktree(form, ({ root, inner }) => {
+      writeFileSync(join(root, 'a.txt'), 'edited\n')
+      fixtureGit(root, 'add', 'a.txt')
+      writeFileSync(join(root, 'a.txt'), 'a\n')
+      inner.forget()
+      expect(() => defaultCommitWorktree(root, 'Chore: nothing')).toThrow('nothing to commit')
+      expect(inner.starts()).toEqual([])
+    })
   })
 })

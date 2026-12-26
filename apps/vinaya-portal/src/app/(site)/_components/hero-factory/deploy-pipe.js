@@ -10,8 +10,8 @@ import { hexagon, hexagonPath } from '../hero-spec/hexagon'
 import { CORNER, METAL } from '../hero-spec/metal'
 import { AWAY, EDGE, FACTORY, PIPE } from './deploy'
 
-/** What it is made of, and the fire in it. */
-const TUBE = {
+/** What it is made of, and the fire in it. The landing's Factory card draws its pipe from the same measures. */
+export const TUBE = {
   /* the broken edge along each side of it, and the groove in it */
   edge: 1.3,
   groove: 3,

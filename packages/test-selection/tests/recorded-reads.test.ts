@@ -2,6 +2,7 @@
 // a Bun test and the child processes it starts leave, and the shipped recorder that builds a record entry from them.
 // They import only the public entrypoint.
 import { describe, expect, it } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
@@ -39,7 +40,8 @@ import {
   type ReadRecord,
   type RecordedTest,
   selectTests,
-  type SelectionPolicy
+  type SelectionPolicy,
+  type TestIdentity
 } from '../src/index.js'
 import { OUTPUT_TAIL_CHARS, outputTail, recordReads } from '../src/recorder.js'
 import { fixture, type Scenario, scenarioInput, viewOf } from './fixture-repos.js'
@@ -1099,5 +1101,121 @@ describe('the record’s versions', () => {
     expect(select(notes, 1)).toEqual({ required: ['packages/app/tests/opaque.test.ts'], fallbacks: [] })
     expect(select(added, 1).required).toEqual(['packages/app/tests/tree.test.ts'])
     for (const change of [notes, added]) expect(select(change, 2)).toEqual(select(change, 1))
+  })
+})
+
+describe('a merge with an earlier record keeps the earlier entry of a test that was not recorded', () => {
+  const [passed, failed, added, gone] = ['t/passed.test.ts', 't/failed.test.ts', 't/added.test.ts', 't/gone.test.ts']
+  const entry = (read: string, over: Partial<RecordedTest> = {}): RecordedTest => ({
+    reads: [read],
+    listed: [],
+    ...over
+  })
+  const recordAt = (commit: string, tests: Record<string, RecordedTest>): ReadRecord => ({
+    schema: READ_RECORD_SCHEMA,
+    schemaVersion: READ_RECORD_VERSION,
+    commit,
+    platform: 'linux',
+    tests
+  })
+
+  /**
+   * One merge of a commit that schedules `passed`, `failed` and `added`, where only `passed` was recorded. `earlier` is
+   * the text of the file the merge is given, `null` for a path with no file, `undefined` for no `--earlier` at all.
+   */
+  async function merge(earlier: ReadRecord | string | null | undefined) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'record-earlier-')))
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+      git('init', '--quiet')
+      git('-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '--quiet', '--allow-empty', '-m', 'one')
+      const commit = git('rev-parse', 'HEAD')
+      const shard = join(root, 'parts', '1')
+      mkdirSync(shard, { recursive: true })
+      const scheduled = [added, failed, passed] as string[]
+      writeFileSync(
+        join(shard, 'shard.json'),
+        JSON.stringify({ index: 1, count: 1, commit, tests: scheduled, unrecorded: [added, failed] })
+      )
+      writeFileSync(
+        join(shard, 'read-record.json'),
+        JSON.stringify(recordAt(commit, { [passed as string]: entry('now.ts') }))
+      )
+      const file = join(root, 'earlier.json')
+      if (earlier !== null && earlier !== undefined)
+        writeFileSync(file, typeof earlier === 'string' ? earlier : JSON.stringify(earlier))
+      const said: string[] = []
+      const status = await recordCommand(
+        [
+          '--merge',
+          join(root, 'parts'),
+          '--out',
+          join(root, 'out'),
+          ...(earlier === undefined ? [] : ['--earlier', file])
+        ],
+        {
+          name: 'record',
+          cwd: root,
+          inventory: () => ({
+            tests: scheduled.map((id) => ({ id }) as TestIdentity)
+          }),
+          write: (text) => said.push(text)
+        }
+      )
+      const record = JSON.parse(readFileSync(join(root, 'out', 'read-record.json'), 'utf8')) as ReadRecord
+      return { status, said, record, commit }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+  const older = 'a'.repeat(40)
+  const failedRead = entry('then.ts', { listed: ['src'] })
+
+  it('keeps the entry of a test that failed while recorded, marked as earlier', async () => {
+    const { status, record, said } = await merge(recordAt(older, { [failed as string]: failedRead }))
+    expect(status).toBe(0)
+    expect(record.tests[failed as string]).toEqual({ ...failedRead, fallback: 'earlier' })
+    expect(Object.keys(record.tests)).toEqual([failed, passed] as string[])
+    expect(said).toContain(
+      `record: earlier record of ${older.slice(0, 12)}: kept its entry for 1 of 2 test file(s) not recorded here\n`
+    )
+  })
+
+  it('keeps an earlier entry again at the next merge', async () => {
+    const first = await merge(recordAt(older, { [failed as string]: failedRead }))
+    const second = await merge(first.record)
+    expect(second.record.tests[failed as string]).toEqual({ ...failedRead, fallback: 'earlier' })
+  })
+
+  it('keeps an incomplete earlier entry too', async () => {
+    const incomplete = entry('then.ts', { fallback: 'git-read', gitReaders: ['git log'] })
+    const { record } = await merge(recordAt(older, { [failed as string]: incomplete }))
+    expect(record.tests[failed as string]).toEqual(entry('then.ts', { fallback: 'earlier' }))
+  })
+
+  it('takes no earlier entry for a test that was recorded, nor for one the commit no longer has', async () => {
+    const { record } = await merge(
+      recordAt(older, { [passed as string]: entry('then.ts'), [gone as string]: entry('then.ts') })
+    )
+    expect(record.tests).toEqual({ [passed as string]: entry('now.ts') })
+  })
+
+  it('writes what it writes today without an earlier record, and with a missing earlier entry file says so', async () => {
+    const today = await merge(undefined)
+    const missing = await merge(null)
+    expect(today.record.tests).toEqual({ [passed as string]: entry('now.ts') })
+    expect(missing.status).toBe(0)
+    expect(missing.record.tests).toEqual(today.record.tests)
+    expect(today.said.some((line) => line.includes('earlier'))).toBe(false)
+    expect(missing.said.filter((line) => line.includes('no earlier record'))).toHaveLength(1)
+  })
+
+  it('writes what it writes today with an unreadable or foreign earlier entry file, and says so in one line', async () => {
+    for (const text of ['{ not json', '{"schema":"other"}']) {
+      const { status, record, said } = await merge(text)
+      expect(status).toBe(0)
+      expect(record.tests).toEqual({ [passed as string]: entry('now.ts') })
+      expect(said.filter((line) => line.includes('no earlier record'))).toHaveLength(1)
+    }
   })
 })

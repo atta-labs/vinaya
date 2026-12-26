@@ -19,6 +19,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { Readable, Writable } from 'node:stream'
 
 import { type DevToolContext, devToolError } from '@harness/kernel/tools/dev-tools-server'
+import type { DeveloperToolContext } from '../actions/developer-dev-tools-context.js'
 import { forgeOutageRefusal } from '../actions/developer-dev-tools-context'
 import type { ReviewInputManifest } from '@harness/workflow/tools/task-contract/review-input-manifest'
 import { briefHash } from '@harness/workflow/tools/task-contract/review-input-manifest'
@@ -256,6 +257,8 @@ import { readRequiredCiLive } from './ci-recovery'
 import { CONTROL_FD, parseSupervisedCommandResult, RESULT_FD } from './supervised-command'
 import { carriedPass, carryKey } from './test-plan-carry'
 import { acquireRoundTestLock, type RoundTestLockOptions } from './round-test-lock'
+import { readAvailableMemory } from '../run-control/free-memory'
+import { formatGiB, runWaitWriter } from '../run-control/run-wait'
 import { runtimeDirForThisRepo } from '@harness/kernel/run-paths'
 import { extractFailureExcerpt, sanitizeForgeText } from '../run-control/pr-facts'
 
@@ -455,7 +458,7 @@ export function endReadyDeferral(worktreePath: string): void {
  * open, every tool is the version 1 one.
  */
 export function withV2DevTools(
-  base: DevToolContext,
+  base: DeveloperToolContext,
   options: {
     worktreePath: string
     /** The run the storage marker belongs to. */
@@ -646,6 +649,9 @@ export function withV2DevTools(
     },
     runChecks: async () => {
       if (openPr() !== null || !options.runLocalChecks) return base.runChecks()
+      // The local checks run here, past the context's own `run_checks`, so its early judgement is asked first.
+      const refusal = await base.protectedChangeRefusal?.()
+      if (refusal) return refusal
       const staged = options.store.read()
       const result = options.runLocalChecks({
         BRANCH: options.branch,
@@ -949,7 +955,12 @@ async function worktreeDrift(
 ): Promise<string | null> {
   const gitEnv = gitEnvOf()
   const actualHead = await runGit(['rev-parse', 'HEAD'], worktreePath, gitEnv, signal)
-  const status = await runGit(['status', '--porcelain', ...(trackedOnly ? ['-uno'] : [])], worktreePath, gitEnv, signal)
+  const status = await runGit(
+    ['status', '--porcelain', '--ignore-submodules=dirty', ...(trackedOnly ? ['-uno'] : [])],
+    worktreePath,
+    gitEnv,
+    signal
+  )
   return actualHead.status !== 0 || actualHead.stdout.trim() !== head
     ? `the worktree head is ${actualHead.stdout.trim() || 'unreadable'}, not the approved head ${head}`
     : status.status !== 0
@@ -1525,7 +1536,7 @@ const ROUND_TEST_PROGRESS_INTERVAL_MS = 250
  * function adds no parallelism of its own. The verdict is the structured last-push result the run recorded for this
  * head during this run, never an exit status or printed text; the adapter itself leaves the passing and the failed
  * records the next run on a descendant head builds on. Only a verified red run is `failed`: a timeout (the lock wait
- * counts against the same deadline), a cancel, a drift, a missing adapter, an unreadable record and a runner that
+ * counts against the same deadline; a wait for memory does not), a cancel, a drift, a missing adapter, an unreadable record and a runner that
  * crashed before reporting are `timed_out`, `unavailable` or `none`, each with one line in the driver log. It never
  * throws.
  */
@@ -1542,8 +1553,13 @@ export async function runRoundTestsLive(input: {
   register?: typeof registerProcess
   /** The directory holding the host lock; the parent of this repository's runtime directory when absent. */
   lockRoot?: string
-  /** Lock timing, host and clock overrides, for a test. */
-  lock?: Partial<Omit<RoundTestLockOptions, 'rootDir' | 'deadlineAt' | 'signal' | 'onWait'>>
+  /** Lock timing, host, memory reader and clock overrides. Without a memory reader the run makes no memory check. */
+  lock?: Partial<
+    Omit<
+      RoundTestLockOptions,
+      'rootDir' | 'deadlineAt' | 'signal' | 'onWait' | 'onMemoryShort' | 'onMemoryWaitEnd' | 'onMemoryUnknown'
+    >
+  >
   /** Where the run's live progress goes; none when absent. */
   progress?: ProgressContext | null
   /** The install command a round install and a base install run, for a test; `bun install --frozen-lockfile --ignore-scripts` when absent. */
@@ -1562,12 +1578,21 @@ export async function runRoundTestsLive(input: {
   }
   const deadlineMs = input.deadlineMs ?? READY_GATE_DEADLINE_MS
   const deadlineAt = started + deadlineMs
+  const at = input.head.slice(0, 12)
   const minutes = Math.round(deadlineMs / 60000)
   try {
     if (!existsSync(join(input.worktreePath, REPOSITORY_LOCAL_RUN)))
       return done('none', { detail: 'the repository commits no native test adapter' })
     const drift = await worktreeDrift(input.worktreePath, input.head, input.signal, true)
     if (drift !== null) return done('unavailable', { detail: `refused before any test ran: ${drift.split('\n')[0]}` })
+    // What `task status` reads while this run waits for memory; none without a task's run directory.
+    const wait = input.progress
+      ? runWaitWriter({
+          root: dirname(dirname(input.progress.runDir)),
+          task: input.progress.task,
+          now: input.lock?.now ?? now
+        })
+      : null
     const lock = await acquireRoundTestLock({
       rootDir: input.lockRoot ?? dirname(runtimeDirForThisRepo()),
       deadlineAt,
@@ -1577,8 +1602,22 @@ export async function runRoundTestsLive(input: {
       onWait: ({ slots }) =>
         log(
           `round tests: waiting for a round-test slot at ${input.head.slice(0, 12)}: all ${slots} on this host are held`
-        )
-    })
+        ),
+      onMemoryShort: ({ started: first, availableBytes, neededBytes }) => {
+        if (first)
+          log(
+            `round tests: waiting for memory at ${at}: ${formatGiB(availableBytes)} available, ${formatGiB(neededBytes)} needed`
+          )
+        wait?.note({ reason: 'memory', availableBytes, neededBytes })
+      },
+      onMemoryWaitEnd: ({ waitedMs, known }) => {
+        wait?.clear()
+        const why = known ? 'there is enough memory' : 'the available memory is no longer known'
+        log(`round tests: going on at ${at}: ${why} after waiting ${formatWait(waitedMs)}`)
+      },
+      onMemoryUnknown: () =>
+        log(`round tests: the available memory is not known at ${at}: taking a slot without a memory check`)
+    }).finally(() => wait?.clear())
     if (!lock.ok) {
       if (lock.reason === 'timeout')
         return done('timed_out', {
@@ -1599,7 +1638,8 @@ export async function runRoundTestsLive(input: {
         now,
         log,
         started,
-        deadlineAt,
+        // The wait for memory does not use up the tests' own limit.
+        deadlineAt: deadlineAt + lock.memoryWaitedMs,
         minutes,
         fileConcurrency: lock.fileConcurrency,
         done
@@ -2740,6 +2780,8 @@ export function liveV2Functions(input: {
   startDeadline?: (fire: () => void, ms: number) => () => void
   /** A line for the driver's log: the containment backend, the no-local-tests state, a timeout, an Evidence failure. */
   log?: (line: string) => void
+  /** The reader of the memory a round's tests wait for; the host's own report when absent. */
+  availableMemory?: () => Promise<number | null>
   /** The repository's URL the default branch's tip is read and fetched from, or null when the run names none. */
   remoteUrl?: string | null
   /** The run the ready push's deferral marker and record belong to. */
@@ -2803,6 +2845,7 @@ export function liveV2Functions(input: {
         ...(input.readyPushDeadlineMs ? { deadlineMs: input.readyPushDeadlineMs() } : {}),
         ...(input.startDeadline ? { startDeadline: input.startDeadline } : {}),
         ...(input.log ? { log: input.log } : {}),
+        lock: { availableMemory: input.availableMemory ?? (() => readAvailableMemory()) },
         progress
       }),
     stagedPullRequest: input.store.read,
@@ -2870,7 +2913,7 @@ export function readFetchedMainTip(worktreePath: string, remoteUrl: string | nul
   const present = () =>
     spawnSync('git', ['cat-file', '-e', `${tip}^{commit}`], { cwd: worktreePath, stdio: 'ignore' }).status === 0
   if (present()) return tip
-  spawnSync('git', ['fetch', '-q', remoteUrl, 'refs/heads/main'], {
+  spawnSync('git', ['fetch', '-q', '--no-recurse-submodules', remoteUrl, 'refs/heads/main'], {
     cwd: worktreePath,
     stdio: 'ignore',
     timeout: 120_000

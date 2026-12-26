@@ -26,6 +26,7 @@ describe('isProtectedAdminPath', () => {
       '.claude/hooks/',
       '.codex/',
       '.mcp.json',
+      '.vinaya/hooks/',
       ...DOCTRINE_REPO_PATHS
     ])
   })
@@ -51,6 +52,29 @@ describe('isProtectedAdminPath', () => {
   ])('%s is not protected', (path) => {
     expect(isProtectedAdminPath(path)).toBe(false)
   })
+})
+
+describe('the tracked hook folder', () => {
+  test.each([
+    '.vinaya/hooks/pre-commit',
+    '.vinaya/hooks/nested/helper.sh',
+    '.vinaya/hooks',
+    './.vinaya/hooks/pre-push',
+    '.vinaya/Hooks/pre-commit',
+    '.VINAYA/hooks/new-hook',
+    '.Vinaya/HOOKS',
+    '.vinaya',
+    '.Vinaya'
+  ])('hook folder: %s is protected', (path) => {
+    expect(isProtectedAdminPath(path)).toBe(true)
+  })
+
+  test.each(['.vinaya/hooks-notes.md', '.vinaya/projects.md', '.husky/pre-commit', 'apps/cli/.vinaya/hooks/x'])(
+    'hook folder: %s is not protected',
+    (path) => {
+      expect(isProtectedAdminPath(path)).toBe(false)
+    }
+  )
 })
 
 describe('agent settings', () => {

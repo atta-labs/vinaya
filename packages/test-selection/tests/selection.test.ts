@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'bun:test'
 import { posix } from 'node:path'
 import {
+  type InventoryDeclarations,
+  inventoryViewOf,
   lineDiffRanges,
   memoryRepository,
   passEntryKey,
@@ -942,5 +944,196 @@ describe('workspaceInventory builds one commit’s inventory from its own manife
       policy: { depth: 'transitive' }
     })
     expect(plannedTests(plan)).toEqual(['packages/core/tests/core.test.ts'])
+  })
+})
+
+// ── Entries that add and never decide ──────────────────────────────────────
+
+const ENTRY_A = 'tests/a.test.ts'
+const ENTRY_B = 'tests/b.test.ts'
+const ENTRY_LIB = 'export function used(): number {\n  return 1\n}\nexport function unused(): number {\n  return 2\n}\n'
+const ENTRY_FILES: Record<string, string> = {
+  'src/lib.ts': ENTRY_LIB,
+  'src/other.ts': 'export const other = 1\n',
+  [ENTRY_A]: "import { used } from '../src/lib'\n",
+  [ENTRY_B]: "import { unused } from '../src/lib'\nimport { other } from '../src/other'\n",
+  'data/table.txt': '1\n',
+  'data/stale.txt': 'now\n',
+  'data/keys.json': '{ "version": 1, "name": "x" }\n',
+  'folder/one.txt': 'one\n'
+}
+/** `b` is the declared reader of every data file, so the static rules never take `a` for a change of one. */
+const ENTRY_DECLARATIONS: InventoryDeclarations = {
+  suites: [{ id: 'all', dir: '.', runner: 'bun', preload: null }],
+  edges: ['data/table.txt', 'data/stale.txt', 'data/keys.json', 'folder/'].map((input) => ({
+    input,
+    kind: 'fixture' as const,
+    readerKind: 'raw-bytes' as const,
+    readers: [ENTRY_B],
+    source: 'declared'
+  })),
+  unknowns: [],
+  policies: [],
+  settled: [
+    { id: 'version', input: 'data/keys.json', format: 'json', domain: { keys: ['version'] }, readers: [ENTRY_B] }
+  ]
+}
+const ENTRY_OF_A: RecordedTest = {
+  reads: [ENTRY_A, 'src/lib.ts', 'data/table.txt', 'data/stale.txt', 'data/keys.json'],
+  listed: ['folder']
+}
+
+/** A selection over the files above, `a` recorded as `entry`; `outdated` takes the record where one file it read differed. */
+function selectEntry(
+  change: Record<string, string>,
+  entry: RecordedTest | null,
+  options: { outdated?: boolean; passes?: { test: string; key: string; head: string; source: string }[] } = {}
+) {
+  const recorded = { ...ENTRY_FILES, ...(options.outdated ? { 'data/stale.txt': 'then\n' } : {}) }
+  const head = { ...ENTRY_FILES, ...change }
+  const record: ReadRecord = {
+    schema: READ_RECORD_SCHEMA,
+    schemaVersion: 2,
+    commit: options.outdated ? 'recorded' : 'base',
+    platform: 'linux',
+    tests: {
+      [ENTRY_B]: { reads: [ENTRY_B, 'src/lib.ts', 'src/other.ts'], listed: [] },
+      ...(entry ? { [ENTRY_A]: entry } : {})
+    }
+  }
+  const repo = memoryRepository({ recorded, base: ENTRY_FILES, head })
+  const plan = selectTests({
+    repo,
+    base: 'base',
+    head: 'head',
+    inventory: {
+      head: inventoryViewOf('head', head, ENTRY_DECLARATIONS),
+      base: inventoryViewOf('base', ENTRY_FILES, ENTRY_DECLARATIONS)
+    },
+    policy: { depth: 'transitive' },
+    records: { record, platform: 'linux' },
+    ...(options.passes ? { history: { context: 'context', passes: options.passes, failures: [] } } : {})
+  })
+  const reasons = plan.required.find((t) => t.test === ENTRY_A)?.reasons.map((r) => r.kind) ?? []
+  return { plan, planned: plannedTests(plan), reasonsOfA: [...new Set(reasons)].sort(), record, repo }
+}
+
+const TABLE_CHANGE = { 'data/table.txt': '2\n' }
+const USED_CHANGE = { 'src/lib.ts': ENTRY_LIB.replace('return 1', 'return 3') }
+const UNUSED_CHANGE = { 'src/lib.ts': ENTRY_LIB.replace('return 2', 'return 3') }
+
+/** A pass stored under the key a whole entry gives, offered to a selection that holds the same entry marked `fallback`. */
+function storedPass(fallback: NonNullable<RecordedTest['fallback']>) {
+  // The entry lists no file the change touches, so a whole one keys the test by what it lists, unchanged.
+  const whole: RecordedTest = { reads: [ENTRY_A, 'data/table.txt'], listed: [] }
+  const marked = { ...whole, fallback }
+  const keyOf = (entry: RecordedTest): string => {
+    const { repo, record } = selectEntry(USED_CHANGE, entry)
+    return passEntryKey({
+      repo,
+      revision: 'head',
+      context: 'context',
+      records: { record, platform: 'linux' },
+      test: ENTRY_A
+    }) as string
+  }
+  const wholeKey = keyOf(whole)
+  const passes = [{ test: ENTRY_A, key: wholeKey, head: 'earlier', source: 'hand' }]
+  const { plan, planned } = selectEntry(USED_CHANGE, marked, { passes })
+  return { wholeKey, markedKey: keyOf(marked), reused: plan.reused, planned }
+}
+
+describe('an outdated record adds its test', () => {
+  const outdated = (change: Record<string, string>, entry: RecordedTest | null = ENTRY_OF_A) =>
+    selectEntry(change, entry, { outdated: true })
+
+  it('is selected by a change to a file only its record knows', () => {
+    expect(outdated(TABLE_CHANGE, null).planned).toEqual([])
+    const { planned, reasonsOfA } = outdated(TABLE_CHANGE)
+    expect(planned).toEqual([ENTRY_A])
+    expect(reasonsOfA).toEqual(['recorded-read'])
+  })
+
+  it('is selected by a file added in a folder it listed', () => {
+    expect(outdated({ 'folder/two.txt': 'two\n' }, null).planned).toEqual([])
+    expect(outdated({ 'folder/two.txt': 'two\n' }).planned).toEqual([ENTRY_A])
+  })
+
+  it('keeps its static reasons beside that, and stays among the tests left to the static rules', () => {
+    const without = outdated(USED_CHANGE, null).reasonsOfA
+    const { plan, reasonsOfA } = outdated(USED_CHANGE)
+    expect(without.length).toBeGreaterThan(0)
+    expect(reasonsOfA).toEqual([...without, 'recorded-read' as const].sort())
+    expect(plan.records.recorded).toEqual([ENTRY_B])
+    expect(plan.records.fallbacks).toEqual([
+      {
+        id: 'record-input-changed',
+        reason: 'a path in the test record changed between the record commit and the base',
+        tests: [ENTRY_A]
+      }
+    ])
+  })
+
+  it('is left out by a change its record does not reach and the static rules do not take', () => {
+    expect(outdated({ 'src/other.ts': 'export const other = 2\n' }).planned).toEqual([ENTRY_B])
+  })
+
+  it('is left out by a settled change, and selected by another change of the same file', () => {
+    expect(outdated({ 'data/keys.json': '{ "version": 2, "name": "x" }\n' }).planned).toEqual([])
+    expect(outdated({ 'data/keys.json': '{ "version": 1, "name": "y" }\n' }).planned).toEqual([ENTRY_A])
+  })
+
+  it('is left out by changed names its imports never reach', () => {
+    expect(outdated(UNUSED_CHANGE).planned).toEqual([ENTRY_B])
+  })
+})
+
+describe('an incomplete entry adds its test', () => {
+  const gitRead: RecordedTest = { ...ENTRY_OF_A, fallback: 'git-read', gitReaders: ['git log'] }
+  const truncated: RecordedTest = { ...ENTRY_OF_A, fallback: 'truncated-path' }
+
+  for (const entry of [gitRead, truncated])
+    it(`selects a test whose entry is ${entry.fallback} for a change of a file only that entry lists`, () => {
+      const { plan, planned, reasonsOfA } = selectEntry(TABLE_CHANGE, entry)
+      expect(plan.records.commit).toBe('base')
+      expect(planned).toEqual([ENTRY_A])
+      expect(reasonsOfA).toEqual(['recorded-read'])
+      expect(plan.records.fallbacks.map((f) => [f.id, f.tests])).toEqual([[`record-${entry.fallback}`, [ENTRY_A]]])
+    })
+
+  it('still selects it where the static rules take it', () => {
+    expect(selectEntry(USED_CHANGE, { ...gitRead, reads: [ENTRY_A] }).planned).toContain(ENTRY_A)
+  })
+
+  it('leaves it out for a declared settled change', () => {
+    expect(selectEntry({ 'data/keys.json': '{ "version": 2, "name": "x" }\n' }, gitRead).planned).toEqual([])
+  })
+
+  it('counts no stored pass for it', () => {
+    const pass = storedPass('git-read')
+    expect(pass.markedKey).not.toBe(pass.wholeKey)
+    expect(pass.planned).toContain(ENTRY_A)
+    expect(pass.reused).toEqual([])
+  })
+})
+
+describe('an earlier entry adds its test', () => {
+  it('takes the test for a change only its earlier entry knows, with a record of the base itself', () => {
+    const { plan, planned } = selectEntry(TABLE_CHANGE, { ...ENTRY_OF_A, fallback: 'earlier' })
+    expect(planned).toEqual([ENTRY_A])
+    expect(plan.records.fallbacks).toEqual([
+      {
+        id: 'record-earlier',
+        reason: 'the test could not be recorded at the record’s commit, so its entry is from an earlier one',
+        tests: [ENTRY_A]
+      }
+    ])
+  })
+
+  it('counts no stored pass for an earlier entry', () => {
+    const pass = storedPass('earlier')
+    expect(pass.markedKey).not.toBe(pass.wholeKey)
+    expect(pass.planned).toContain(ENTRY_A)
+    expect(pass.reused).toEqual([])
   })
 })

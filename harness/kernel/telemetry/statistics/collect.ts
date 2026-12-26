@@ -12,7 +12,8 @@
  * A summary already stored is never replaced by one read from records that lack
  * the run's started event: the folder may hold only part of a run, such as the
  * sweep's end of it. A stored summary built with an older `SUMMARY_VERSION` is
- * read again whole from the server, and only from there.
+ * read again whole from the server, and only from there. A batch is not a run:
+ * its events give a batch summary, kept apart and counted in no run figure.
  */
 
 import { readdir, stat } from 'node:fs/promises'
@@ -20,6 +21,7 @@ import { join } from 'node:path'
 import { ATTRIBUTE_NAMES as A, EVENT_NAMES as E, SPAN_NAMES as S } from '@attalabs/vinaya-log-sdk/catalogue'
 import { createFolderSource, createOtlpSource, createReader, type OtelRecord } from '@attalabs/vinaya-log-sdk/reader'
 import { traceIdFor } from '@attalabs/vinaya-log-sdk/ids'
+import { type BatchFact, batchFacts, isBatchRecord, summarizeBatchFacts } from './batch-summary'
 import { createStatisticsStore, type FolderPrint, type FolderPrintEntry, type StatisticsStore } from './store'
 import { type RunSummary, SUMMARY_VERSION, summarizeRun, summaryVersionOf, withSummaryVersion } from './summary'
 
@@ -251,6 +253,13 @@ function createRoute(server: CollectServer) {
   return { page, pages }
 }
 
+/** Keeps a batch's events with those already stored for it: neither source is sure to hold them all for ever. */
+async function keepBatch(store: StatisticsStore, traceId: string, facts: readonly BatchFact[]): Promise<void> {
+  const stored = await store.batch(traceId)
+  const summary = summarizeBatchFacts(traceId, [...(stored?.facts ?? []), ...facts])
+  if (summary !== null && JSON.stringify(summary) !== JSON.stringify(stored)) await store.putBatch(summary)
+}
+
 const stringAttribute = (record: OtelRecord, name: string): string | null => {
   const value = record.attributes[name]
   return typeof value === 'string' && value !== '' ? value : null
@@ -263,6 +272,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
   let runsRead = 0
   let summariesAdded = 0
   let noRunStart = 0
+  const batchesCollected = await store.batchesCollected()
 
   async function keep(summary: RunSummary, stored: RunSummary | null, whole: boolean): Promise<void> {
     // Records without the run's started event are part of the run at most: what is stored stays.
@@ -288,7 +298,8 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       continue
     }
     // A print is saved only for a run stored finished, a run with no run start, or a run id that held only command records.
-    if (before !== null && (stored === null || stored.finished)) {
+    // A print saved before batches were read may be a batch's: a run id with no stored summary is opened once more.
+    if (before !== null && (stored?.finished === true || (stored === null && batchesCollected))) {
       if (samePrint(before, print) && !lacksWorkflow) continue
       // Files the folder's cleaning removed: the summary read from them whole stays, though new files arrived.
       if (stored !== null && lostFiles(before, print)) continue
@@ -298,8 +309,14 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       await store.saveFolderPrint(traceId, print)
       continue
     }
-    runsRead += 1
     const summary = summarizeRun(records)
+    const facts = summary === null ? batchFacts(records) : []
+    if (facts.length > 0) {
+      await keepBatch(store, traceId, facts)
+      await store.saveFolderPrint(traceId, print)
+      continue
+    }
+    runsRead += 1
     if (summary === null) {
       if (stored?.finished !== true) noRunStart += 1
     } else {
@@ -312,6 +329,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
     if ((await store.get(traceId))?.finished === true || (summary === null && stored === null))
       await store.saveFolderPrint(traceId, print)
   }
+  if (!batchesCollected) await store.markBatchesCollected()
 
   let server: ServerOutcome = { state: 'not-asked' }
   if (options.server !== undefined) {
@@ -320,6 +338,7 @@ export async function collectSummaries(options: CollectOptions): Promise<Collect
       runsRead += read.runsRead
       noRunStart += read.noRunStart
       for (const { summary, stored, whole } of read.reads) await keep(summary, stored, whole)
+      for (const { traceId, facts } of read.batches) await keepBatch(store, traceId, facts)
       // Only now, with every summary of the stretch stored, does the position move.
       const pending: string[] = []
       for (const { runId, summary } of read.reads) {
@@ -351,6 +370,8 @@ type ServerRead = {
   reads: { runId: string; summary: RunSummary; stored: RunSummary | null; whole: boolean }[]
   /** Runs of an older summary version the server answered for without a whole replacement. */
   unavailable: string[]
+  /** Each batch with an event on the new pages, read whole. */
+  batches: { traceId: string; facts: BatchFact[] }[]
 }
 
 /** Reads the server without storing anything: a failure anywhere leaves the store and its position as they were. */
@@ -364,9 +385,16 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
   const seenTraces = new Set<string>()
   // Traces with a record other than their run start or run span, with the run id one of those records carried.
   const changed = new Map<string, string | null>()
+  const batchRuns = new Set<string>()
   const note = async ({ documents }: Page): Promise<void> => {
     for (const record of await decode(documents)) {
       if (isCommandRecord(record)) continue
+      // A batch has no start to find: one of its events says to read it whole.
+      if (isBatchRecord(record)) {
+        const runId = stringAttribute(record, A.runId)
+        if (runId !== null && traceIdFor(runId) === record.traceId) batchRuns.add(runId)
+        continue
+      }
       seenTraces.add(record.traceId)
       const isStart =
         (record.kind === 'started' && record.name === E.runStarted) ||
@@ -423,9 +451,21 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
   const wanted = new Set<string>([...pending, ...started, ...refresh, ...outdated])
   const known = new Set<string>()
   for (const runId of wanted) known.add(traceIdFor(runId))
+  for (const runId of batchRuns) known.add(traceIdFor(runId))
   let noRunStart = 0
   for (const traceId of seenTraces) {
-    if (!known.has(traceId) && (await store.get(traceId)) === null) noRunStart += 1
+    if (!known.has(traceId) && (await store.get(traceId)) === null && (await store.batch(traceId)) === null) {
+      noRunStart += 1
+    }
+  }
+
+  const batches: ServerRead['batches'] = []
+  for (const runId of batchRuns) {
+    const documents: unknown[] = []
+    await route.pages(0, runId, async (next) => {
+      documents.push(...next.documents)
+    })
+    batches.push({ traceId: traceIdFor(runId), facts: batchFacts(await decode(documents)) })
   }
 
   const reads: ServerRead['reads'] = []
@@ -448,5 +488,5 @@ async function collectFromServer(server: CollectServer, store: StatisticsStore):
     }
     reads.push({ runId, summary, stored, whole: holdsRunStart(records) })
   }
-  return { runsRead, noRunStart, after: end, reads, unavailable: [...unavailable].sort() }
+  return { runsRead, noRunStart, after: end, reads, unavailable: [...unavailable].sort(), batches }
 }

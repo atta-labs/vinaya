@@ -3,7 +3,8 @@
 import { Heading } from '@vinaya/ui'
 import { BrandIcon } from '@/process/components/BrandIcon'
 import { ButtonLink } from '../landing/ButtonLink'
-import { DOCS_HOME, GITHUB } from './HeroPortalCopy'
+import { GITHUB } from '@/lib/github'
+import { DOCS_HOME } from './HeroPortalCopy'
 
 /* the factory opening's own words (the homepage's default): what Vinaya is, centred over the scene, the
    five steps in one row under that, which become one name, and the ways on. They are in the page's own render, so the title is

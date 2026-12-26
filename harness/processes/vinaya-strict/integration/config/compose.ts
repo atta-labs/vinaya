@@ -63,6 +63,7 @@ import {
   resolveReleaseActor as sectionResolveReleaseActor,
   resolveReviewAgent as sectionResolveReviewAgent,
   resolveReviewRoundLimit as sectionResolveReviewRoundLimit,
+  resolveRoundTests as sectionResolveRoundTests,
   resolveReviewPolicy as sectionResolveReviewPolicy,
   resolveScopeBoundary as sectionResolveScopeBoundary,
   resolveSecurityScanCommand as sectionResolveSecurityScanCommand,
@@ -383,6 +384,7 @@ export const resolveSecurityScanCommand: (config: VinayaConfig | null) => readon
 export const resolveGateCutovers: (config: VinayaConfig | null) => GateCutovers = sectionResolveGateCutovers
 export const resolveCollisionThreshold: (config: VinayaConfig | null) => number = sectionResolveCollisionThreshold
 export const resolveReviewRoundLimit: (config: VinayaConfig | null) => number = sectionResolveReviewRoundLimit
+export const resolveRoundTests: (config: VinayaConfig | null) => 'change' | 'selection' = sectionResolveRoundTests
 export const resolveReviewAgent: (config: VinayaConfig | null) => 'same' | 'different' = sectionResolveReviewAgent
 export const resolveRuntimeDirSetting: (config: VinayaConfig | null) => string | null = kernelResolveRuntimeDirSetting
 export const resolveTrustAnchorRuntimeDir: (

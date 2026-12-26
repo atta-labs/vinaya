@@ -953,3 +953,54 @@ describe('classifyProseChange', () => {
     expect(classifyProseChange('a\n\n> ```\n> x\n', 'a\n\n> ```\n> y\n').prose).toBe(false)
   })
 })
+
+describe('an outdated record and the exceptions that rest on the recorded run', () => {
+  /** `TEST` recorded at a commit where `file` differed from the base, then `head` applied to the base. */
+  function outdated(files: Record<string, string>, file: string, head: Record<string, string>, entry: RecordedTest) {
+    const after = { ...files, ...head }
+    return selectTests({
+      repo: memoryRepository({ recorded: { ...files, [file]: `// then\n${files[file]}` }, base: files, head: after }),
+      base: 'base',
+      head: 'head',
+      inventory: {
+        head: inventoryViewOf('head', after, DECLARATIONS),
+        base: inventoryViewOf('base', files, DECLARATIONS)
+      },
+      policy: { depth: 'transitive', installLayout: 'hoisted' },
+      records: { record: { ...recordOf({ [TEST]: entry }), commit: 'recorded' }, platform: 'linux' }
+    })
+  }
+  const reached = (plan: SelectionPlan): string[] =>
+    plan.required.find((t) => t.test === TEST)?.reasons.map((r) => r.via) ?? []
+
+  it('selects by a manifest whose dependency lists alone changed', () => {
+    const manifest = 'packages/example/package.json'
+    const source = 'packages/example/src/main.ts'
+    const files = {
+      ...BASE,
+      'bun.lock': '{"workspaces":{"":{"name":"root"},"packages/example":{"name":"example",},},"packages":{}}',
+      [manifest]: '{"name":"example","dependencies":{"external":"^1"}}',
+      [source]: 'export const value = 1\n'
+    }
+    const plan = outdated(
+      files,
+      source,
+      { [manifest]: '{"name":"example","dependencies":{"external":"^2"}}' },
+      {
+        reads: [TEST, manifest, source],
+        listed: [],
+        opens: { [manifest]: 1 },
+        childOpens: [],
+        coverage: { [source]: { instrumented: [[1, 1]], executed: [] } }
+      }
+    )
+    expect(reached(plan)).toContain(manifest)
+    expect(plan.records.leftOut).toEqual([])
+  })
+
+  it('selects by a changed function its recorded run never entered', () => {
+    const plan = outdated(BASE, OTHER, { [LIB]: LIB_BODY_CHANGED }, goodEntry([TEST, LIB, OTHER]))
+    expect(reached(plan)).toEqual([LIB])
+    expect(plan.records.leftOut).toEqual([])
+  })
+})

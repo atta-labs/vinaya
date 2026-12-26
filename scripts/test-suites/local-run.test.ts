@@ -26,6 +26,7 @@ import {
   type LocalRunOutcome,
   localNativePlan,
   nativeContext,
+  parseSelectArgs,
   recordLocalRun,
   runFrozenPlan
 } from './local-run'
@@ -41,6 +42,7 @@ import {
   type NativeSelection,
   readJsonUnderGit,
   readLastPushResult,
+  SELECTION_NOTE,
   type SelectionNote,
   writeJsonUnderGit
 } from '../../harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
@@ -1375,6 +1377,196 @@ describe('the generated hook hands every test-running push to the adapter', () =
     expect(run).toBeGreaterThan(select)
     expect(hook.slice(run, hook.indexOf('\nfi\n', run))).toContain('exit "$VINAYA_TEST_STATUS"')
   })
+})
+
+// ── A review round's plan ────────────────────────────────────────────────────
+
+describe("a review round's plan", () => {
+  const APP = 'packages/app'
+  const T = {
+    changed: `${APP}/tests/changed.test.ts`,
+    beside: `${APP}/src/thing.test.ts`,
+    always: 'scripts/check.test.ts',
+    listed: `${APP}/tests/listed.test.ts`,
+    unpicked: `${APP}/tests/unpicked.test.ts`,
+    named: `${APP}/tests/named.test.ts`,
+    importer: `${APP}/tests/importer.test.ts`
+  }
+  const KEPT = [T.beside, T.changed, T.listed, T.named, T.always].sort()
+  const passing = (imports: string, used = 'true') =>
+    `import { test } from 'bun:test'\n${imports}test('passes', () => void ${used})\n`
+
+  /** A small repository whose branch changes three sources and one test. */
+  function smallRepository() {
+    const base = fixtureDir('local-run-round-')
+    const dir = join(realpathSync(base), 'repo')
+    mkdirSync(dir, { recursive: true })
+    const env = stripVinayaEnv(process.env)
+    for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key]
+    for (const key of ['BASE_SHA', 'PR_BODY', 'BRANCH', 'CI']) delete env[key]
+    env.VINAYA_RUNTIME_DIR = join(base, 'runtime')
+    env.VINAYA_REPO = `round-fixture-${process.pid}/repo`
+    env.VINAYA_READ_RECORD = 'off'
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir, env, encoding: 'utf8' })
+    const put = (files: Record<string, string>) => {
+      for (const [path, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, path)), { recursive: true })
+        writeFileSync(join(dir, path), text)
+      }
+    }
+    const inventory = {
+      schema: 'vinaya.test-inventory',
+      schemaVersion: 1,
+      declarationVersion: 1,
+      suites: [
+        { id: 'app', owner: '@fx/app', kind: 'workspace', dir: APP, runner: 'bun', preload: null },
+        {
+          id: 'repository',
+          owner: 'repository',
+          kind: 'repository',
+          dir: '.',
+          runner: 'bun',
+          preload: null,
+          tests: [T.always]
+        }
+      ],
+      typeInputs: [{ path: 'packages/core', role: 'the library the app tests import' }],
+      exclusions: [],
+      inputs: [],
+      providers: [],
+      policies: [
+        {
+          id: 'pre-push-always-run',
+          kind: 'always-run',
+          inputs: ['vinaya.config.json#prePush.alwaysRun'],
+          duty: 'the listed test runs on every change',
+          source: 'vinaya.config.json'
+        }
+      ],
+      unknowns: []
+    }
+    const add = "import { add } from '../../core/src/add.ts'\n"
+    put({
+      'package.json': '{ "name": "round", "private": true, "workspaces": ["packages/*"] }\n',
+      'packages/core/package.json': '{ "name": "@fx/core" }\n',
+      'packages/core/src/add.ts': 'export const add = (a: number, b: number) => a + b\n',
+      [`${APP}/package.json`]: '{ "name": "@fx/app", "scripts": { "test": "bun test" } }\n',
+      [`${APP}/src/thing.ts`]: 'export const thing = 1\n',
+      [T.beside]: passing("import { thing } from './thing.ts'\n", 'thing'),
+      [T.changed]: passing(''),
+      [T.always]: passing(''),
+      [T.listed]: passing(add, 'add'),
+      [T.unpicked]: passing(''),
+      [T.named]: passing(''),
+      [T.importer]: passing(add, 'add'),
+      'scripts/test-suites/inventory.json': `${JSON.stringify(inventory, null, 2)}\n`,
+      'scripts/test-suites/file-level-tests.json': `${JSON.stringify({
+        'review-round': { [T.listed]: 'a rule', [T.unpicked]: 'a rule' }
+      })}\n`,
+      'vinaya.config.json': `{ "prePush": { "alwaysRun": ["${T.always}"] } }\n`
+    })
+    git('init', '-q', '-b', 'main')
+    git('add', '-A')
+    git('commit', '-q', '-m', 'base')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('checkout', '-q', '-b', 'task/x/1')
+    put({
+      'packages/core/src/add.ts': 'export const add = (a: number, b: number) => b + a\n',
+      [`${APP}/src/thing.ts`]: 'export const thing = 2\n',
+      [T.changed]: `${passing('')}// changed\n`
+    })
+    git('commit', '-q', '-am', 'head')
+    const script = join(REPO_ROOT, REPOSITORY_LOCAL_RUN)
+    const cli = (...args: string[]) => {
+      const run = spawnSync('bun', [script, ...args], {
+        cwd: dir,
+        env,
+        encoding: 'utf8',
+        timeout: 120_000,
+        killSignal: 'SIGKILL'
+      })
+      return { status: run.status, out: `${run.stdout}${run.stderr}` }
+    }
+    const note = () => JSON.parse(readJsonUnderGit(dir, SELECTION_NOTE) as string) as SelectionNote
+    /** Freezes a plan and returns its note and its repository-relative tests. */
+    const select = (...args: string[]) => {
+      const run = cli('select', ...args)
+      expect(run.out).not.toContain('refused')
+      expect(run.status).toBe(0)
+      const frozen = note()
+      return { note: frozen, tests: frozen.selected.map((file) => file.slice(dir.length + 1)).sort(), out: run.out }
+    }
+    return { dir, cli, select, git, put }
+  }
+
+  it('keeps the changed test, the test beside a changed file, the every-push test, the picked rule test and a named file', () => {
+    const { select } = smallRepository()
+    const round = select('--review-round', '--named', T.named)
+    expect(round.tests).toEqual(KEPT)
+    expect(round.note.native?.command).toBeNull()
+    expect(round.out).toContain("a review round's plan")
+  }, 120_000)
+
+  it('leaves out and counts a test that only imports the changed file, and adds no listed test the selection did not pick', () => {
+    const { select } = smallRepository()
+    const round = select('--review-round', '--named', T.named)
+    expect(round.tests).not.toContain(T.importer)
+    expect(round.tests).not.toContain(T.unpicked)
+    expect(round.note.reviewRound).toEqual({ leftOut: 1 })
+  }, 120_000)
+
+  it('without the option the plan is today’s, with no round mark', () => {
+    const { select } = smallRepository()
+    const whole = select()
+    expect(whole.tests).toEqual([T.beside, T.changed, T.importer, T.listed, T.always].sort())
+    expect(whole.note).not.toHaveProperty('reviewRound')
+    expect(whole.note.native?.command).not.toBeNull()
+  }, 120_000)
+
+  it('after a green round a whole selection still picks the test left out; the files that passed are reused', () => {
+    const { dir, cli, select } = smallRepository()
+    select('--review-round', '--named', T.named)
+    const run = cli('run', '--all-groups', '--log', '/dev/null')
+    expect(run.out).toContain('all green')
+    expect(run.status).toBe(0)
+    expect(readLastPushResult(dir)).toMatchObject({ outcome: 'passed', selection: { reviewRound: { leftOut: 1 } } })
+    // No record a later selection starts from, and no command a receipt could be filed under.
+    expect(readJsonUnderGit(dir, FAILED_TESTS_RECORD)).toBeNull()
+    expect(readLastPushResult(dir)?.selection?.native?.command).toBeNull()
+    const whole = select()
+    expect(whole.tests).toEqual([T.importer])
+    expect(whole.out).toContain('compared with merge-base')
+    expect(whole.out).toContain(`reusing ${T.changed}`)
+  }, 240_000)
+
+  it('compares with the merge base whatever an earlier run left, and a failed round leaves that record as it was', () => {
+    const { dir, cli, select, git, put } = smallRepository()
+    select()
+    expect(cli('run', '--log', '/dev/null').status).toBe(0)
+    const record = readJsonUnderGit(dir, FAILED_TESTS_RECORD)
+    expect(record).toContain('"passed"')
+    put({ [T.changed]: `import { test } from 'bun:test'\ntest('fails', () => { throw new Error('no') })\n` })
+    git('commit', '-q', '-am', 'break')
+    const round = select('--review-round')
+    expect(round.out).toContain('compared with merge-base')
+    expect(round.tests).toContain(T.beside)
+    expect(cli('run', '--all-groups', '--log', '/dev/null').status).toBe(1)
+    expect(readJsonUnderGit(dir, FAILED_TESTS_RECORD)).toBe(record)
+    expect(readLastPushResult(dir)?.outcome).toBe('failed')
+  }, 240_000)
+
+  it('refuses a named path that is no test of the inventory, and a name without the round', () => {
+    const { cli } = smallRepository()
+    const run = cli('select', '--review-round', '--named', `${APP}/src/thing.ts`)
+    expect(run.status).toBe(1)
+    expect(run.out).toContain(`${APP}/src/thing.ts: not a test file`)
+    expect(parseSelectArgs(['--named', T.named])).toBeNull()
+    expect(parseSelectArgs(['--review-round', '--named'])).toBeNull()
+    expect(parseSelectArgs(['--review-round', '--named', 'a', '--named', 'b'])).toEqual({
+      reviewRound: { named: ['a', 'b'] }
+    })
+  }, 120_000)
 })
 
 // ── The real adapter on a fixture clone ──────────────────────────────────────

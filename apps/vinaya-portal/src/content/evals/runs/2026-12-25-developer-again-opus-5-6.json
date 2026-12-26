@@ -1,0 +1,31 @@
+{
+  "id": "2026-12-25-developer-again-opus-5-6",
+  "set": "developer",
+  "counted": true,
+  "startedAt": "2026-12-25T10:09:01+07:00",
+  "model": "Claude Opus 5.6",
+  "commit": "a91e303ba673d48e34ee676d8062792c02077769",
+  "outputTokens": null,
+  "cases": {
+    "pr-1003": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-1166": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-987": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    },
+    "pr-990": {
+      "tries": 1,
+      "passed": 1,
+      "unfinished": 0
+    }
+  }
+}

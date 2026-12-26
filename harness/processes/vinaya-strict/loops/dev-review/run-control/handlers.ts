@@ -40,6 +40,7 @@ import { resolveTaskIssueRef } from '@harness/workflow/tools/task-contract/forge
 import { runtimeDir } from '../driver/reviewer-dispatch.js'
 import {
   gatherTaskStatusList,
+  runWaitNote,
   taskStatusIdentityMatches,
   type TaskStatusRow,
   type TaskStatusSelector
@@ -67,6 +68,11 @@ export function describeTaskRef(ref: TaskToolRef): string {
 }
 
 // --- task_status -------------------------------------------------------------
+
+/** The `state` phrase one `task_status` item carries: the run's state, and what a running run waits for. */
+export function statusToolState(row: Pick<TaskStatusRow, 'state' | 'engine'>): string {
+  return `${describeTaskLoopState(row.state)}${runWaitNote(row)}`
+}
 
 /**
  * `task-status.ts`'s own forge-touching entry point, called once per handler
@@ -109,7 +115,7 @@ export function taskStatusHandler(input: unknown): TaskToolCallResult<TaskStatus
     task: row.tranche === 'backlog' ? { issue: row.issue } : { tranche: row.tranche, id: row.id },
     issue: row.issue,
     pr: row.pr ? row.pr.number : null,
-    state: describeTaskLoopState(row.state),
+    state: statusToolState(row),
     // Where the run is, straight off the same row the CLI table renders —
     // structured, so an Operator presents its own table rather than parsing
     // this one's state phrase (`whereTheRunIs`).

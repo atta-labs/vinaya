@@ -106,7 +106,7 @@ export const MOVEMENTS: readonly { what: string; enter: string; leave: string; h
 ]
 
 export const MOTION_RULES: readonly string[] = [
-  'Only the picture inside a landing tile may slide or rise',
+  'Only the picture inside a product card may move, while the card is pointed at or focused from the keyboard',
   'Content replaced in place uses `FadeSwap`',
   'Section titles do not animate in, except the landing’s last one',
   'With reduced motion, popups keep a fade and lose their slide; every loop stands still'

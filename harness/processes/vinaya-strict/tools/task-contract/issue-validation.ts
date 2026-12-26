@@ -51,7 +51,7 @@ import {
   topLevelSectionText
 } from '@attalabs/harness/issue-documentation'
 import { normalizeTouchedPath } from '@attalabs/harness/tools/host/touched-path'
-import { isAgentSettingsFolder, isProtectedAdminPath } from './protected-paths'
+import { isProtectedAdminPath, isProtectedFolder } from './protected-paths'
 import { isValidCitedFilePath } from '../quoted-command'
 import { locateTestPlanSection } from './test-plan-section'
 import { stripObjectiveIdSpans } from './test-plan-proof'
@@ -429,7 +429,7 @@ export function globCoversPath(glob: string, path: string): boolean {
  * that folder itself or one above it: an entry for something inside it never allows replacing the whole folder.
  */
 export function surfaceNamesProtectedPath(surfaceIn: readonly string[], normalizedPath: string): boolean {
-  if (!isAgentSettingsFolder(normalizedPath)) return surfaceIn.some((glob) => globCoversPath(glob, normalizedPath))
+  if (!isProtectedFolder(normalizedPath)) return surfaceIn.some((glob) => globCoversPath(glob, normalizedPath))
   return surfaceIn.some((glob) => {
     const folder = glob.replace(/\/\*\*?$/, '').replace(/\/+$/, '')
     return normalizedPath === folder || normalizedPath.startsWith(`${folder}/`)

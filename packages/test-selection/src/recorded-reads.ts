@@ -21,8 +21,12 @@ import { posix } from 'node:path'
 /** The schema name of a stored record. */
 export const READ_RECORD_SCHEMA = 'vinaya.read-record'
 
-/** Why a recorded test is decided by static selection instead of its record. */
-export type RecordFallback = 'git-read' | 'truncated-path'
+/**
+ * Why a recorded test is left to static selection instead of being decided by its entry; what the entry lists can
+ * still add the test. `earlier`: the test could not be recorded at the record's commit, so the entry is the last one an
+ * earlier record had for it.
+ */
+export type RecordFallback = 'git-read' | 'truncated-path' | 'earlier'
 
 /** One test file's recorded reads. */
 export type RecordedTest = {
@@ -36,7 +40,7 @@ export type RecordedTest = {
    * without the listing probe: an added or deleted path then reaches the test through any folder in `listed`.
    */
   scanned?: string[]
-  /** Set when the test read under `.git/`: the record cannot say what the repository's history changes, so static selection decides. */
+  /** Set when the entry cannot decide the test alone ({@link RecordFallback}): static selection decides, and the entry only adds. */
   fallback?: RecordFallback
   /** For a `git-read` fallback: the commands that read repository content under `.git/` with no path to name. */
   gitReaders?: string[]
@@ -76,7 +80,10 @@ export type ReadRecordVersion = 1 | 2
 /** The version the recorder writes. */
 export const READ_RECORD_VERSION = 2 as const
 
-/** A commit's record: one entry per test file that ran to success while it was recorded. */
+/**
+ * A commit's record: one entry per test file that ran to success while it was recorded and, marked `earlier`, one per
+ * test file that did not and had an entry in the earlier record the merge was given.
+ */
 export type ReadRecord = {
   schema: typeof READ_RECORD_SCHEMA
   schemaVersion: ReadRecordVersion

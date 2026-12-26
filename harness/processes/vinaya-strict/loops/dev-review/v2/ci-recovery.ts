@@ -82,7 +82,7 @@ export type RequiredCiRead =
 
 const FAILED = new Set(['failure', 'timed_out', 'cancelled', 'startup_failure', 'action_required'])
 
-/** Steps a job runs before the repository's own code: their failure is setup, not code. */
+/** Steps that make the machine ready for the suites: their failure is setup, not code. */
 const SETUP_STEP = [
   /^Set up job$/,
   /^Run actions\/checkout/,
@@ -91,6 +91,8 @@ const SETUP_STEP = [
   /^Install dependencies$/,
   /^Install the Linux sandbox tools$/,
   /^Install the checks' own tools?$/,
+  // Repairs or refuses the runner's own resolver: its failure says the machine cannot run the sandbox suite.
+  /^Point the runner at its usual resolver$/,
   /^Complete job$/,
   /^Post /
 ]

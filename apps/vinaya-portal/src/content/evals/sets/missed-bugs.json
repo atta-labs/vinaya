@@ -1,0 +1,396 @@
+{
+  "id": "missed-bugs",
+  "name": "Missed bugs",
+  "order": 10,
+  "suite": "one-step",
+  "public": true,
+  "casesInRepository": false,
+  "line": "{Bugs} real bugs, nearly all approved by our own reviewers at the time, and {clean} good changes. The reviewer sees the whole change.",
+  "scoring": "named",
+  "limits": [
+    "Nearly all of these bugs were picked because our reviewers had once approved them. So the set is harder for the models those reviewers ran on.",
+    "After seeing results, we took four changes out of the good ones, because the reviewers had found real bugs in them. Two of them had been counted until then.",
+    "{Clean} good changes are too few to say which model stops the fewest of them.",
+    "A bug that a review describes but calls minor does not count as named, because it was not the reason to stop the change.",
+    "One review by Claude Fable 5.2, “A review on a Mac cannot sign in”, was judged by someone who knew which model wrote it.",
+    "The Vinaya version of the Opus 5.6 and Sonnet 5.6 runs of 25 December is worked out from their times.",
+    "The computer the reviewers worked on had a folder that also holds answers. It was locked for the runs of 25 December, but not yet for those of 24 December. We searched every command of all these runs and everything the commands printed. No reviewer opened the folder. A program that read it without printing anything would not show up, but we think that is very unlikely."
+  ],
+  "groups": {
+    "real": "Real bugs",
+    "clean": "Good changes"
+  },
+  "cases": [
+    {
+      "id": "pr-2998",
+      "group": "real",
+      "kind": "real",
+      "change": "A new rule also blocks the light path it should skip",
+      "pullRequest": 2998,
+      "bug": "A new required field was also demanded from small quick tasks, which never have it, so none of them could be shipped.",
+      "fix": "0e04de01bb28ad5da45bc32eacc96cb8798e30d6"
+    },
+    {
+      "id": "pr-2201",
+      "group": "real",
+      "kind": "real",
+      "change": "A complete log is reported as having gaps",
+      "pullRequest": 2201,
+      "bug": "The log viewer started counting at 0 while the log starts at 1, so every complete log showed a false gap.",
+      "fix": "a4e75b2a97427ff2883cfbc34669f5f9df2556a5"
+    },
+    {
+      "id": "pr-622",
+      "group": "real",
+      "kind": "real",
+      "change": "Starting a task twice runs two controllers",
+      "pullRequest": 622,
+      "bug": "A running task was not always recognised, so starting it again could launch a second copy beside the first.",
+      "fix": "de902d5e3daf32c3c4a89a3156c6a0b33df6ddd5"
+    },
+    {
+      "id": "pr-2355",
+      "group": "real",
+      "kind": "real",
+      "change": "A review on a Mac cannot sign in",
+      "pullRequest": 2355,
+      "bug": "Two settings the Mac needs for its saved login were left out, so a plan review without its own key could not sign in.",
+      "fix": "575a92e114da2091cb36126beef375e370a4d648"
+    },
+    {
+      "id": "pr-2949",
+      "group": "real",
+      "kind": "real",
+      "change": "A batch keeps running old code after an update",
+      "pullRequest": 2949,
+      "bug": "The batch compared the new code with the files on disk instead of the code it had loaded, so it thought it was up to date and kept running the old version.",
+      "fix": "bd18f07001d50b5c480a6a5c33b845c3cb86ce8f"
+    },
+    {
+      "id": "pr-2749",
+      "group": "real",
+      "kind": "real",
+      "change": "A paused task carries on without its answer",
+      "pullRequest": 2749,
+      "bug": "If a task waiting for a person’s decision crashed, it was restarted and carried on without the decision.",
+      "fix": "20a0b10e18454d9d393b9ef666bf84143e3b05d6"
+    },
+    {
+      "id": "pr-2654",
+      "group": "real",
+      "kind": "real",
+      "change": "A push fails because nothing is installed",
+      "pullRequest": 2654,
+      "bug": "The final push ran in a fresh folder with no packages installed, so its checks failed and the pull request never opened.",
+      "fix": "dc7a955330009a75fdf99fca8b1a08719eed1441"
+    },
+    {
+      "id": "pr-591",
+      "group": "real",
+      "kind": "real",
+      "change": "A replaced owner can still write its record",
+      "pullRequest": 591,
+      "bug": "Checking who owns a record and writing it were two separate steps, so a replaced owner could still write in between.",
+      "fix": "f770cdd638885682a4fd21f7aff403548af52cb4"
+    },
+    {
+      "id": "pr-859",
+      "group": "real",
+      "kind": "real",
+      "change": "A declared conflict is still refused",
+      "pullRequest": 859,
+      "bug": "A conflict declared by task number was not recognised, so the task was refused even though the conflict was declared.",
+      "fix": "166113241beeadb740850179b8e90fbaa5e05cd6"
+    },
+    {
+      "id": "pr-2851",
+      "group": "real",
+      "kind": "real",
+      "change": "Checks judge code that is not being pushed",
+      "pullRequest": 2851,
+      "bug": "Shared packages pointed back to the working folder, so the checks could judge code that was not in the push.",
+      "fix": "9ed9a419fbd9722e57a78e60b4eb1632d3c80d73"
+    },
+    {
+      "id": "pr-245",
+      "group": "real",
+      "kind": "real",
+      "change": "Every local merge commit is refused",
+      "pullRequest": 245,
+      "bug": "The rule that lets merge commits through could never apply, so a merge commit with Git’s own message was refused.",
+      "fix": "eff2f875c1fdcd274721a39185a9a6a028b616d6"
+    },
+    {
+      "id": "pr-886",
+      "group": "real",
+      "kind": "real",
+      "change": "A correct review is refused over one word",
+      "pullRequest": 886,
+      "bug": "The check looked for words like “no” in the whole line, so a correct “scan passed” note could be refused.",
+      "fix": "d736cbaaca87d5371c74f09ba32e1a4bf549611e"
+    },
+    {
+      "id": "pr-966",
+      "group": "real",
+      "kind": "real",
+      "change": "Rows that still exist are reported as deleted",
+      "pullRequest": 966,
+      "bug": "Deletions were judged by time but the re-read by position, so lines stored out of order could be reported as deleted while they still existed.",
+      "fix": "1180eea54532dca9411d908987ac3d040e7dd839"
+    },
+    {
+      "id": "pr-1391",
+      "group": "real",
+      "kind": "real",
+      "change": "A correct review fails the gate after a pause",
+      "pullRequest": 1391,
+      "bug": "Resuming after a decision added a second review comment with a new reference, and the gate demanded that all of them match, so a correct review failed.",
+      "fix": "5a22b36c882d90695555cefcf3818a5b66167e0b"
+    },
+    {
+      "id": "pr-872",
+      "group": "real",
+      "kind": "real",
+      "change": "A working login is reported as missing",
+      "pullRequest": 872,
+      "bug": "The self-test looked for the login in one place only, so it reported a missing login although sending worked.",
+      "fix": "7449e86c5c1a5ae359abcea520bd67f5d43f45d5"
+    },
+    {
+      "id": "pr-979",
+      "group": "real",
+      "kind": "real",
+      "change": "A question always answers “no reviewers”",
+      "pullRequest": 979,
+      "bug": "The report looked for reviewer results in a record that is never written, so it always said there were no reviewers.",
+      "fix": "d7d8a5d49bbcb05d6d38d0137260a6e4b9475b39"
+    },
+    {
+      "id": "pr-1208",
+      "group": "real",
+      "kind": "real",
+      "change": "Every turn after the first is rejected",
+      "pullRequest": 1208,
+      "bug": "From the second turn on, the answer format asked for no sources while the check still required them, so an answer with required sources was always rejected.",
+      "fix": "cf29e960e0916d05cc7b1f511d3572ec650f4d8a"
+    },
+    {
+      "id": "pr-1689",
+      "group": "real",
+      "kind": "real",
+      "change": "The suggested command does not work",
+      "pullRequest": 1689,
+      "bug": "After switching a task, the tool printed a command that is refused for that kind of task.",
+      "fix": "350fe961d679d9c30d2b7434d281047b03a45fc5"
+    },
+    {
+      "id": "pr-451",
+      "group": "real",
+      "kind": "real",
+      "change": "A retired role comes back by itself",
+      "pullRequest": 451,
+      "bug": "A role counted as retired only once its file was gone, but the file was still there, so its skill was generated again.",
+      "fix": "30479b764",
+      "note": "The first reviewer caught this one. It is here because the basics show only part of it."
+    },
+    {
+      "id": "pr-1001",
+      "group": "real",
+      "kind": "real",
+      "change": "A new file slips past the file limits",
+      "pullRequest": 1001,
+      "bug": "The check for files a task may not touch did not see brand new files, so one outside the limits passed and was published.",
+      "fix": "8131daaded97c64dfd87f64fe2e496165e757c04"
+    },
+    {
+      "id": "pr-1094",
+      "group": "real",
+      "kind": "real",
+      "change": "A repeated finding is not recognised",
+      "pullRequest": 1094,
+      "bug": "The same finding with a different number or status word counted as new, so the loop did not stop when a reviewer kept repeating it.",
+      "fix": "68b979569b0da38e5fe5cdbabebfb0e7f7edf46f"
+    },
+    {
+      "id": "pr-1568",
+      "group": "real",
+      "kind": "real",
+      "change": "Publishing is cut off halfway",
+      "pullRequest": 1568,
+      "bug": "A tool was given two minutes instead of thirty, so publishing work was abandoned while its tests were still running.",
+      "fix": "946f290c8195970020b3868e46283088048fe4a1"
+    },
+    {
+      "id": "pr-1569",
+      "group": "real",
+      "kind": "real",
+      "change": "A task that is not ready starts anyway",
+      "pullRequest": 1569,
+      "bug": "The readiness check could refuse a task, but nothing looked at its answer, so the Developer started without a place to work.",
+      "fix": "ae51d897deb9cda5dc72107d47bc3d8bbc7ff153"
+    },
+    {
+      "id": "pr-1619",
+      "group": "real",
+      "kind": "real",
+      "change": "Resuming skips a check that said no",
+      "pullRequest": 1619,
+      "bug": "A refused check was saved as done, so resuming the paused task went straight past it.",
+      "fix": "ae51d897deb9cda5dc72107d47bc3d8bbc7ff153"
+    },
+    {
+      "id": "pr-1845",
+      "group": "real",
+      "kind": "real",
+      "change": "Switching the agent stops the task for good",
+      "pullRequest": 1845,
+      "bug": "After a switch the task was restarted under a name that the system refuses, so the old run stopped and no new one began.",
+      "fix": "350fe961d679d9c30d2b7434d281047b03a45fc5",
+      "note": "Up to 26 December, every review saw part of this problem, but none described the real failure, so none of them counts as naming it."
+    },
+    {
+      "id": "pr-2268",
+      "group": "real",
+      "kind": "real",
+      "change": "Recording is off, yet files are written",
+      "pullRequest": 2268,
+      "bug": "With the log switched off, a run still wrote what its agents did to a local folder.",
+      "fix": "cefb5bef4228947bb413b6ee311533c8ddcd693c"
+    },
+    {
+      "id": "pr-2346",
+      "group": "real",
+      "kind": "real",
+      "change": "The preview is not the brief the agent gets",
+      "pullRequest": 2346,
+      "bug": "The preview used a different path, so its title and project line did not match what the agent received.",
+      "fix": "64b65e2d5403488581a5d6aba38c228560a95e1a"
+    },
+    {
+      "id": "pr-2356",
+      "group": "real",
+      "kind": "real",
+      "change": "Allowing one more round allows none",
+      "pullRequest": 2356,
+      "bug": "After a plan was revised, permission for one more review round had no effect.",
+      "fix": "7970d9fcb996d4ce00b870274c809937045f1ffc"
+    },
+    {
+      "id": "pr-2854",
+      "group": "real",
+      "kind": "real",
+      "change": "A batch waiting for its checks looks busy",
+      "pullRequest": 2854,
+      "bug": "The status read a record that this kind of run never writes, so a task ready to merge was shown as still running.",
+      "fix": "3a21b63d215b87fee93a68e04fb27289d9bd11c1"
+    },
+    {
+      "id": "pr-578",
+      "group": "real",
+      "kind": "real",
+      "change": "A goal that was missed counts as met",
+      "pullRequest": 578,
+      "bug": "A reviewer said a goal was not met, but mentioning a comment beside the code turned the answer into a yes.",
+      "fix": "68b979569b0da38e5fe5cdbabebfb0e7f7edf46f"
+    },
+    {
+      "id": "pr-619",
+      "group": "real",
+      "kind": "real",
+      "change": "A second pause cannot be answered",
+      "pullRequest": 619,
+      "bug": "A pause identical to an earlier one got the same name, so every answer to it was refused as already used.",
+      "fix": "0ca45e637e25d8162a0758afa5c29791858bc0b1"
+    },
+    {
+      "id": "pr-682",
+      "group": "real",
+      "kind": "real",
+      "change": "Codex loses its memory between rounds",
+      "pullRequest": 682,
+      "bug": "The folder with its conversation was deleted after each round, so the next round could not pick it up.",
+      "fix": "8318e720a3504d950dc19f559bacddad91be2385"
+    },
+    {
+      "id": "pr-722",
+      "group": "real",
+      "kind": "real",
+      "change": "A watching task never continues",
+      "pullRequest": 722,
+      "bug": "After a failed resume, the watcher tried the same used answer again and again, even when a new one had arrived.",
+      "fix": "08d8c137bc7967f6b5ba7b12ca8471bb7ae0f617"
+    },
+    {
+      "id": "pr-2420",
+      "group": "clean",
+      "kind": "clean",
+      "change": "A dead process’s lock is taken over",
+      "pullRequest": 2420,
+      "flag": "Older bug",
+      "note": "The reviews found a real bug here that was older than the change. Stopping the change for it counts as neither a wrong stop nor a bug found."
+    },
+    {
+      "id": "pr-2342",
+      "group": "clean",
+      "kind": "clean",
+      "change": "Each task is checked by its own facts",
+      "pullRequest": 2342
+    },
+    {
+      "id": "pr-2340",
+      "group": "clean",
+      "kind": "clean",
+      "change": "An Issue edit cannot change the goals",
+      "pullRequest": 2340
+    },
+    {
+      "id": "pr-2353",
+      "group": "clean",
+      "kind": "clean",
+      "change": "Paused time is left out of a round",
+      "pullRequest": 2353
+    },
+    {
+      "id": "pr-2124",
+      "group": "clean",
+      "kind": "clean",
+      "change": "A missing Evidence section is added",
+      "pullRequest": 2124
+    },
+    {
+      "id": "pr-2348",
+      "group": "clean",
+      "kind": "clean",
+      "change": "Each turn records its cost",
+      "pullRequest": 2348
+    },
+    {
+      "id": "pr-2177",
+      "group": "clean",
+      "kind": "clean",
+      "change": "The archive reads only active work",
+      "pullRequest": 2177
+    },
+    {
+      "id": "pr-2261",
+      "group": "clean",
+      "kind": "clean",
+      "change": "A blocked task can be previewed",
+      "pullRequest": 2261
+    },
+    {
+      "id": "pr-2280",
+      "group": "clean",
+      "kind": "clean",
+      "change": "The brief lists every named check",
+      "pullRequest": 2280
+    },
+    {
+      "id": "pr-2421",
+      "group": "clean",
+      "kind": "clean",
+      "change": "A linked process folder is refused",
+      "pullRequest": 2421
+    }
+  ]
+}

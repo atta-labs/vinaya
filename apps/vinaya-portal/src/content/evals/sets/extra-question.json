@@ -1,0 +1,19 @@
+{
+  "id": "extra-question",
+  "name": "One extra question",
+  "order": 20,
+  "suite": "one-step",
+  "public": true,
+  "casesInRepository": false,
+  "line": "Does our code reviewer do better when we also ask it: “What else relies on what this change touches, and does it still hold?” Claude Sonnet 5.6 reviews the same changes as in Missed bugs.",
+  "scoring": "named",
+  "limits": [
+    "Before the first review we fixed what would count as a difference, for two tries on each change. Better means at least 61 of 66 bugs named and at most 5 of 20 wrong stops. Worse means at most 51 bugs named, or at least 8 wrong stops.",
+    "The first runs of the two sides were on different days: without the question on 24 and 25 December, with it in the night to 26 December. So a gap in tokens says little about the question.",
+    "The question may have been written after looking at these bugs. That would favour it.",
+    "The reviews of those runs were judged together, without showing which side they came from.",
+    "A review that stops a good change for a real bug older than the change does not count as a wrong stop.",
+    "The question was only in the test’s own copies. Vinaya itself did not change."
+  ],
+  "sameCasesAs": "missed-bugs"
+}

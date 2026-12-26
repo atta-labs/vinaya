@@ -11,6 +11,10 @@ import { ScreenStates } from './brain/ScreenStates'
 import { Stats } from './brain/Stats'
 import { StatusMarks } from './brain/StatusMarks'
 import { Terminal } from './brain/Terminal'
+import { Comparison } from './data/Comparison'
+import { OpeningRows } from './data/OpeningRows'
+import { Scores } from './data/Scores'
+import { WhichTable } from './data/WhichTable'
 import { AppWindow } from './harness/AppWindow'
 import { Command } from './harness/Command'
 import { Flow } from './harness/Flow'
@@ -58,5 +62,9 @@ export const PIECES: Record<PieceId, ComponentType> = {
   terminal: Terminal,
   'answer-card': AnswerCards,
   'question-list': Questions,
-  'screen-states': ScreenStates
+  'screen-states': ScreenStates,
+  tables: WhichTable,
+  'score-badge': Scores,
+  'row-that-opens': OpeningRows,
+  'comparison-table': Comparison
 }

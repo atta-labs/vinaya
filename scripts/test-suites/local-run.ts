@@ -17,10 +17,14 @@
  *
  * Three subcommands, the first two the generated pre-push hook's:
  *
- *   bun scripts/test-suites/local-run.ts select
+ *   bun scripts/test-suites/local-run.ts select [--review-round [--named <test>]...]
  *     freezes the push's plan into the selection note under the worktree's git
  *     directory and prints one absolute test path per line (none: nothing
  *     selected). Exits 1, with the reason, when no plan can be made.
+ *     `--review-round` freezes a review round's smaller plan instead
+ *     ({@link reviewRoundTests}), and each `--named` test file joins it. The
+ *     note says so, and its run records the last result and each passed file,
+ *     with no passing or failed record and no receipt.
  *   bun scripts/test-suites/local-run.ts run [--all-groups] --log <capture>
  *     runs exactly the frozen plan for the current head, leaves after each
  *     runner group the failed record a stop there would need, then records the
@@ -34,7 +38,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join, posix, relative } from 'node:path'
 import {
   clearRecordOfKind,
   computeVerificationContext,
@@ -87,14 +91,17 @@ import {
   validateExecutedIdentities,
   type WholeSuiteRequest
 } from '@attalabs/test-selection'
-import { readTestInventory } from './inventory-check.js'
+import { readTestInventory, revisionReader } from './inventory-check.js'
 
 import {
+  FILE_LEVEL_TESTS_PATH,
+  type LoadedSelectionInputs,
   LOCAL_RUN_EXECUTION,
   loadSelectionInputs,
   nativeContext,
   passEntriesOfRun,
   recordAt,
+  repositorySelectionInput,
   type SelectionAccount,
   storePassEntries
 } from './repository-selection.js'
@@ -233,6 +240,108 @@ function noteMode(
   return { mode: 'full', fullCount: selected.length }
 }
 
+// ── A review round's plan ──────────────────────────────────────────────────
+
+/** What a review round asks of the plan: the test files the caller names on top, repository-relative or absolute. */
+export type ReviewRound = { named: readonly string[] }
+
+/** The list of the file-level data file whose tests a review round keeps when the selection picks them. */
+export const REVIEW_ROUND_LIST = 'review-round'
+
+/** The rule tests the head commit lists for a review round; a commit without the file or the list has none. */
+function reviewRoundRules(repoRoot: string, head: string): string[] {
+  const text = revisionReader(repoRoot, head).read(FILE_LEVEL_TESTS_PATH)
+  if (text === null) return []
+  const list = (JSON.parse(text) as Record<string, unknown> | null)?.[REVIEW_ROUND_LIST]
+  if (list === undefined) return []
+  if (typeof list !== 'object' || list === null || Array.isArray(list))
+    throw new Error(`${FILE_LEVEL_TESTS_PATH} at ${head}: "${REVIEW_ROUND_LIST}" is not an object of paths`)
+  return Object.keys(list)
+}
+
+/**
+ * The inputs of a review round's selection: always the whole branch, from its merge base — never from an earlier
+ * passing or refused run, whose records speak for whole selections, so no failed test or branch-side set comes with
+ * it — with the named test files as one more obligation. Earlier passes of single files still count. A named path
+ * that is no test of the inventory is refused.
+ */
+function reviewRoundInputs(
+  repoRoot: string,
+  loaded: LoadedSelectionInputs,
+  named: readonly string[]
+): LoadedSelectionInputs {
+  const base = loaded.account.mergeBase as string
+  const change =
+    loaded.base === base
+      ? loaded
+      : {
+          ...loaded,
+          ...repositorySelectionInput(repoRoot, { base, head: loaded.head, record: loaded.records?.record ?? null })
+        }
+  const paths = named.map((path) => posix.normalize(isAbsolute(path) ? relative(repoRoot, path) : path))
+  const known = new Set(change.inventory.head.tests.map((t) => t.id))
+  const unknown = named.filter((_, at) => !known.has(paths[at] as string))
+  if (unknown.length > 0)
+    throw new Error(`--named ${unknown.join(', ')}: not a test file the head commit's inventory holds`)
+  const obligation = { id: 'review-round-named', kind: 'policy' as const, reason: 'the caller named it', tests: paths }
+  return {
+    ...change,
+    policy:
+      paths.length > 0
+        ? { ...change.policy, obligations: [...(change.policy.obligations ?? []), obligation] }
+        : change.policy,
+    history: loaded.history ? { ...loaded.history, failures: [] } : loaded.history,
+    branchSide: null,
+    account: {
+      ...loaded.account,
+      choice: { base, kind: 'merge-base', obligations: [], reason: 'a review round compares the whole branch' }
+    }
+  }
+}
+
+/**
+ * The tests a review round keeps of the ones the selection planned: a test file the branch changed or added, a test
+ * file in the folder of a changed file whose name starts with that file's name, a test the plan owes whatever changed
+ * (the named files among them) and a listed rule test. It only ever removes: a listed test the selection did not pick
+ * is not added.
+ */
+export function reviewRoundTests(input: {
+  planned: readonly string[]
+  changes: SelectionPlan['changes']
+  obligations: SelectionPlan['obligations']
+  rules: readonly string[]
+}): string[] {
+  const changed = input.changes.flatMap((c) => (c.from ? [c.path, c.from] : [c.path]))
+  const exact = new Set([...changed, ...input.obligations.map((o) => o.test), ...input.rules])
+  const beside = changed.map((path) => ({
+    folder: posix.dirname(path),
+    name: posix.basename(path, posix.extname(path))
+  }))
+  return input.planned.filter(
+    (test) =>
+      exact.has(test) || beside.some((b) => posix.dirname(test) === b.folder && posix.basename(test).startsWith(b.name))
+  )
+}
+
+/**
+ * The selection's plan cut down to a review round's tests, each to run as its own file (no suite runs whole), with the
+ * number of planned tests left out. A test an earlier pass covers stays reused and is not counted.
+ */
+function reviewRoundPlan(plan: SelectionPlan, view: InventoryView, rules: readonly string[]) {
+  const removed = new Set(plan.removedTests)
+  const planned = plannedTests(plan).filter((test) => !removed.has(test))
+  const kept = reviewRoundTests({ planned, changes: plan.changes, obligations: plan.obligations, rules })
+  const byId = new Map(view.tests.map((t) => [t.id, t]))
+  const required = kept.map((test) => ({
+    test,
+    suite: byId.get(test)?.suite ?? '',
+    runner: byId.get(test)?.runner ?? ('bun' as const),
+    reasons: []
+  }))
+  const narrowed: SelectionPlan = { ...plan, required, fallbacks: [], wholeSuites: [] }
+  return { plan: narrowed, leftOut: planned.length - kept.length }
+}
+
 export type FrozenPlan = { note: SelectionNote; summary: string[] }
 
 /**
@@ -242,12 +351,18 @@ export type FrozenPlan = { note: SelectionNote; summary: string[] }
  * (`largestFilesFirst`, sizes read from the checkout now). Throws, with the reason,
  * when no plan can be made — an unreadable revision or inventory, or a planned
  * test the inventory does not hold — so the push refuses rather than running
- * something else.
+ * something else. With `reviewRound`, the plan is a review round's
+ * ({@link reviewRoundInputs}, {@link reviewRoundTests}) and the note says so.
  */
-export function freezeLocalPlan(repoRoot: string): FrozenPlan {
+export function freezeLocalPlan(repoRoot: string, reviewRound?: ReviewRound): FrozenPlan {
   const started = performance.now()
-  const input = loadSelectionInputs({ repoRoot, caller: 'push' })
-  const plan = selectTests(input)
+  const loaded = loadSelectionInputs({ repoRoot, caller: 'push' })
+  const input = reviewRound ? reviewRoundInputs(repoRoot, loaded, reviewRound.named) : loaded
+  const selection = selectTests(input)
+  const round = reviewRound
+    ? reviewRoundPlan(selection, input.inventory.head, reviewRoundRules(repoRoot, input.head))
+    : null
+  const plan = round?.plan ?? selection
   const { account } = input
   const choice = account.choice as NonNullable<SelectionAccount['choice']>
   const view = input.inventory.head
@@ -279,7 +394,9 @@ export function freezeLocalPlan(repoRoot: string): FrozenPlan {
     obligations,
     groups: largestFilesFirst(repoRoot, local.groups),
     expanded: local.expanded,
-    command: local.identities.length > 0 && context !== null ? nativeRunCommand(context, local.identities) : null
+    // A round's plan proves nothing about what it left out: it names no aggregate command, so it leaves no receipt.
+    command:
+      !round && local.identities.length > 0 && context !== null ? nativeRunCommand(context, local.identities) : null
   }
   const note = {
     version: 1,
@@ -287,6 +404,7 @@ export function freezeLocalPlan(repoRoot: string): FrozenPlan {
     selected,
     ...noteMode(choice.kind, choice.base, selected, choice.obligations, account.fullCount),
     ...(usable ? { context: usable } : {}),
+    ...(round ? { reviewRound: { leftOut: round.leftOut } } : {}),
     native
   } as SelectionNote
   const elapsed = performance.now() - started
@@ -294,6 +412,7 @@ export function freezeLocalPlan(repoRoot: string): FrozenPlan {
     `vinaya pre-push: native plan — ${local.identities.length} test(s) in ${local.groups.length} runner group(s), ` +
       `compared with ${choice.kind} ${choice.base.slice(0, 12)} (${choice.reason}) ` +
       `[${elapsed.toFixed(0)} ms selection, ${plan.profile.programMs.toFixed(0)} ms program]`,
+    ...(round ? [`vinaya pre-push: a review round's plan — ${round.leftOut} test(s) left out`] : []),
     ...obligations.map((test) => `vinaya pre-push: re-running unresolved failed test ${test}`),
     ...plan.reused.map((r) => `vinaya pre-push: reusing ${r.test}, passed at ${r.head.slice(0, 12)} (${r.source})`),
     plan.records.commit
@@ -649,6 +768,8 @@ function realRoot(repoRoot: string): string {
  * structured authority), the failed record a refusal leaves or the passing
  * record a verified run leaves, and — on a complete green run only — the
  * receipt of its aggregate native command under its own verification context.
+ * A review round's run (`note.reviewRound`) records the last result and
+ * nothing else: an earlier passing or failed record stays as it was.
  */
 export async function recordLocalRun(input: {
   repoRoot: string
@@ -669,7 +790,9 @@ export async function recordLocalRun(input: {
   const branch = currentBranch(repoRoot)
   const absolute = (failed: string[] | 'all') => (failed === 'all' ? 'all' : failed.map((id) => join(repoRoot, id)))
   const unconfirmed = outcome.unconfirmed
-  if (outcome.passed) {
+  if (note.reviewRound) {
+    // A later selection starts from a passing or failed record, and both speak for a whole selection.
+  } else if (outcome.passed) {
     const passing = nativePassingRecord({
       note,
       previous: readPassingRecord(repoRoot),
@@ -745,7 +868,7 @@ export async function recordLocalRun(input: {
     ...(failures.length > 0 ? { failures } : {})
   }
   writeJsonUnderGit(repoRoot, LAST_PUSH_RESULT, result)
-  if (!outcome.passed || native.command === null) return { receipt: false }
+  if (note.reviewRound || !outcome.passed || native.command === null) return { receipt: false }
   try {
     const receipt = await recordGreenTestRun(
       native.command,
@@ -787,10 +910,26 @@ function pushMode(): LastPushResult['mode'] {
   return mode === 'storage' || mode === 'ready' ? mode : 'default'
 }
 
-function selectCommand(repoRoot: string): number {
+/**
+ * The `select` command's options: whether the plan is a review round's, and the test files named for it. `null` for a
+ * `--named` with no path after it, or without `--review-round`.
+ */
+export function parseSelectArgs(argv: readonly string[]): { reviewRound?: ReviewRound } | null {
+  const named: string[] = []
+  for (let at = 0; at < argv.length; at++) {
+    if (argv[at] !== '--named') continue
+    const path = argv[at + 1]
+    if (path === undefined || path.startsWith('--')) return null
+    named.push(path)
+  }
+  if (argv.includes('--review-round')) return { reviewRound: { named } }
+  return named.length > 0 ? null : {}
+}
+
+function selectCommand(repoRoot: string, reviewRound?: ReviewRound): number {
   let frozen: FrozenPlan
   try {
-    frozen = freezeLocalPlan(repoRoot)
+    frozen = freezeLocalPlan(repoRoot, reviewRound)
   } catch (error) {
     process.stderr.write(
       `vinaya pre-push: refused — no native test plan: ${error instanceof Error ? error.message : String(error)}\n`
@@ -853,13 +992,18 @@ async function runCommand(repoRoot: string, logPath: string | undefined, allGrou
           }
         }
       : {}),
-    groupRecord: {
-      head: note.head,
-      branch: currentBranch(repoRoot),
-      runStartedAt,
-      treeClean: trackedTreeClean(repoRoot),
-      write: (record) => writeJsonUnderGit(repoRoot, FAILED_TESTS_RECORD, record)
-    }
+    // A review round's run leaves no failed record, so none per finished group either.
+    ...(note.reviewRound
+      ? {}
+      : {
+          groupRecord: {
+            head: note.head,
+            branch: currentBranch(repoRoot),
+            runStartedAt,
+            treeClean: trackedTreeClean(repoRoot),
+            write: (record: FailedTestsRecord) => writeJsonUnderGit(repoRoot, FAILED_TESTS_RECORD, record)
+          }
+        })
   })
   const elapsed = Math.round((Date.now() - started) / 1000)
   let log = ''
@@ -970,14 +1114,17 @@ async function exactCommand(repoRoot: string, argv: readonly string[]): Promise<
 
 async function main(argv: readonly string[]): Promise<number> {
   const repoRoot = repositoryRoot()
-  if (argv[0] === 'select') return selectCommand(repoRoot)
+  if (argv[0] === 'select') {
+    const options = parseSelectArgs(argv.slice(1))
+    if (options) return selectCommand(repoRoot, options.reviewRound)
+  }
   if (argv[0] === 'run') {
     const { log, allGroups } = parseRunArgs(argv)
     return runCommand(repoRoot, log, allGroups)
   }
   if (argv[0] === 'exact') return exactCommand(repoRoot, argv)
   process.stderr.write(
-    'usage: local-run.ts select | run [--all-groups] --log <capture> | exact --context <digest> -- <test@configuration>...\n'
+    'usage: local-run.ts select [--review-round [--named <test>]...] | run [--all-groups] --log <capture> | exact --context <digest> -- <test@configuration>...\n'
   )
   return 2
 }

@@ -5,7 +5,20 @@ import {
   makeGeneratedOutputRepo
 } from '@harness/workflow/tools/task-contract/generated-output-fixture'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { defaultControlStoreDeps, readEffect } from '@harness/kernel/connectors/checkpoint/control-store/index'
@@ -28,17 +41,26 @@ import {
 } from '@harness/workflow/bin/run-engine'
 import { recordedBeyondSurfacePaths } from '@harness/workflow/tools/task-contract/issue-validation'
 import { stripVinayaEnv } from '../dispatch/dispatch-fixtures'
+import { askToLookInside, fixtureGit, INNER_FORMS, innerRepository } from '../../inner-repository-fixture'
 import {
   defaultClassifyAgainstDefaultTip,
   defaultGitWorktreeChangedPaths,
-  defaultRebaseOntoDefaultTip
+  defaultMergeDefaultTip,
+  defaultGitWorktreeUntrackedPaths,
+  defaultReadMergedDefaultCommit,
+  defaultRebaseOntoDefaultTip,
+  ownChangesRangeBase
 } from '@harness/workflow/loops/dev-review/driver/git-defaults'
+import { defaultCommitWorktree } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
+import { readUnpushedWorkDetail } from '@harness/workflow/loops/dev-review/driver/unpushed-work'
+import type { IssueSurface } from '@harness/workflow/tools/task-contract/issue-validation'
 import { pushBranchClassified } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
 import {
   attributeDriverToolCalls,
   commitAndPushPrompt,
   createGeneratedOutputControl,
+  remoteDefaultRefs,
   createLiveDeveloperContext,
   type GeneratedOutputControl,
   createLivePublicationState,
@@ -101,6 +123,19 @@ function paramsFor(
 }
 
 const PR_BODY = '## Report\n\nbody'
+
+/** Whether the temporary folder's file system creates a name that is not valid UTF-8. */
+function holdsNonUtf8Names(): boolean {
+  const dir = mkdtempSync(join(tmpdir(), 'non-utf8-name-'))
+  try {
+    mkdirSync(Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0xff])]))
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 describe('Engine publication transport reconciliation', () => {
   test('binds the complete repository name and captured authentication across restarts', async () => {
@@ -880,7 +915,7 @@ describe('write attribution', () => {
 describe('the Broker refuses a protected path the Surface does not name', () => {
   const push = brokerPush(() => runtimeRoot)
 
-  test('a workflow file outside the Surface leaves the work committed and unpushed', async () => {
+  test('a workflow file outside the Surface is refused with nothing committed or pushed', async () => {
     const world = makeWorld({ changed: [OWN, WORKFLOW] })
     world.push = push
     const state = createLivePublicationState(BASE)
@@ -888,7 +923,7 @@ describe('the Broker refuses a protected path the Surface does not name', () => 
     const result = await createLiveDeveloperContext(paramsFor(world, state)).publishChanges(HEADER)
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.output).toContain('protected administrative policy path')
-    expect(world.commits).toEqual([HEADER])
+    expect(world.commits).toEqual([])
     expect(world.remote).toBe('head-0')
   })
 
@@ -1616,7 +1651,7 @@ describe('agent settings at publication', () => {
         expect(result.error.output).not.toContain(OWN)
         expect(result.error.output).toContain('Restore each file as the default branch has it')
         expect(result.error.output).toContain('widen_surface')
-        expect(world.commits).toEqual([HEADER])
+        expect(world.commits).toEqual([])
         expect(pushed).toEqual([])
         expect(world.remote).toBe('head-0')
       })
@@ -1799,3 +1834,567 @@ describe('agent settings at publication', () => {
     }
   })
 })
+
+describe('a protected change is refused before anything of the branch runs', () => {
+  const HOOK = '.vinaya/hooks/pre-commit'
+  const WORKFLOW_FILE = '.github/workflows/ci.yml'
+  const NAMED: IssueSurface = { in: ['apps/cli/**', '.vinaya/hooks/**'], out: [] }
+
+  /** A task branch cut from a default branch that already holds the hook and a workflow file. */
+  function taskRepo(config: unknown | null = null) {
+    const repo = makeGeneratedOutputRepo(config)
+    repo.git('config', 'user.name', 't')
+    repo.git('config', 'user.email', 't@t')
+    repo.git('config', 'commit.gpgsign', 'false')
+    repo.git('checkout', '-q', 'main')
+    repo.write(HOOK, 'original\n')
+    repo.write(WORKFLOW_FILE, 'original\n')
+    repo.commit('Chore: the protected files')
+    repo.git('checkout', '-q', 'task/fixture/1')
+    repo.git('merge', '-q', '--ff-only', 'main')
+    return repo
+  }
+
+  function session(
+    repo: ReturnType<typeof makeGeneratedOutputRepo>,
+    agent: 'claude' | 'codex',
+    options: { surface?: IssueSurface; generatedOutputs?: GeneratedOutputControl } = {}
+  ) {
+    const git = (...args: string[]) => repo.git(...args).trim()
+    const base = git('merge-base', 'HEAD', 'main')
+    const started: string[] = []
+    const hookAtCommit: string[] = []
+    const world = makeWorld({ remote: null, surface: options.surface ?? makeWorld().surface })
+    const state = createLivePublicationState(base)
+    state.turnPreHead = git('rev-parse', 'HEAD')
+    const context = createLiveDeveloperContext({
+      ...paramsFor(world, state, {
+        ...fakeDeps(world),
+        readWorktreeHead: () => git('rev-parse', 'HEAD'),
+        readUnpushedWorkDetail,
+        gitMergeBase: async () => git('merge-base', 'HEAD', 'main'),
+        gitWorktreeChangedPaths: defaultGitWorktreeChangedPaths,
+        readDefaultBranchTip: () => git('rev-parse', 'main'),
+        readMergedDefaultCommit: (worktree, since) => defaultReadMergedDefaultCommit(worktree, since, repo.root),
+        classifyAgainstDefaultTip: defaultClassifyAgainstDefaultTip,
+        buildVendoredCliIfMissing: () => {
+          started.push('build')
+        },
+        commitWorktree: (worktree, header) => {
+          started.push('commit')
+          hookAtCommit.push(readFileSync(join(worktree, HOOK), 'utf8'))
+          return defaultCommitWorktree(worktree, header)
+        },
+        pushTaskBranch: (input) => {
+          started.push('push')
+          return brokerPush(() => runtimeRoot)(input)
+        },
+        runWorktreeChecks: async () => {
+          started.push('checks')
+          return { passed: true, output: '' }
+        }
+      }),
+      worktree: repo.root,
+      agent,
+      helpers: {
+        ownChangesRangeBase,
+        defaultGitWorktreeUntrackedPaths,
+        worktreeCheckEnv: (input) => ({ BRANCH: input.branch })
+      },
+      ...(options.generatedOutputs ? { generatedOutputs: options.generatedOutputs } : {})
+    })
+    return { context, started, hookAtCommit, state }
+  }
+
+  async function expectRefused(run: ReturnType<typeof session>, named: string[]) {
+    for (const call of [() => run.context.publishChanges(HEADER), () => run.context.runChecks()]) {
+      const result = await call()
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      expect(result.error).toMatchObject({ check: 'protected-path', effectState: 'not_started' })
+      expect(result.error.output).toContain('protected administrative policy path')
+      expect(result.error.output).toContain('Restore each file as the default branch has it')
+      expect(result.error.output).toContain('widen_surface')
+      for (const path of named) expect(result.error.output).toContain(`- \`${path}\``)
+    }
+    expect(run.started).toEqual([])
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    for (const committed of [false, true]) {
+      const state = committed ? 'already committed' : 'uncommitted'
+
+      test(`${agent}: an unnamed protected change, ${state}, starts no build, commit, push or check`, async () => {
+        const repo = taskRepo()
+        try {
+          repo.write(HOOK, 'edited\n')
+          repo.write('.vinaya/Hooks-new/unrelated.txt', 'x\n')
+          repo.write('.vinaya/hooks/added', 'new\n')
+          if (committed) repo.commit('Feat(engine): edit the hooks')
+          await expectRefused(session(repo, agent), [HOOK, '.vinaya/hooks/added'])
+        } finally {
+          repo.cleanup()
+        }
+      })
+
+      test(`${agent}: the same change, ${state}, goes on when the Surface names the folder`, async () => {
+        const repo = taskRepo()
+        try {
+          await withPublicationLaunch(runtimeRoot, agent, async () => {
+            repo.write(HOOK, 'edited\n')
+            if (committed) repo.commit('Feat(engine): edit the hooks')
+            const run = session(repo, agent, { surface: NAMED })
+            expect(await run.context.runChecks()).toMatchObject({ ok: true })
+            expect(await run.context.publishChanges(HEADER)).toMatchObject({ ok: true })
+            expect(run.started).toContain('checks')
+            expect(run.started).toContain('push')
+          })
+        } finally {
+          repo.cleanup()
+        }
+      })
+    }
+
+    test(`${agent}: the refusal runs no hook of the worktree, not even while reading it`, async () => {
+      const repo = taskRepo()
+      try {
+        const marker = join(runtimeRoot, 'hook-ran')
+        repo.git('config', 'core.hooksPath', '.vinaya/hooks')
+        repo.write('.vinaya/hooks/post-index-change', `#!/bin/sh\ntouch '${marker}'\n`)
+        chmodSync(join(repo.root, '.vinaya/hooks/post-index-change'), 0o755)
+        // Stale stat data makes a plain `git status` rewrite the index, which runs that hook.
+        utimesSync(join(repo.root, WORKFLOW_FILE), new Date(0), new Date(0))
+        await expectRefused(session(repo, agent), ['.vinaya/hooks/post-index-change'])
+        expect(existsSync(marker)).toBe(false)
+      } finally {
+        repo.cleanup()
+      }
+    })
+
+    test(`${agent}: a hook folder reached through a link is refused, though every file in it reads the same`, async () => {
+      const repo = taskRepo()
+      try {
+        cpSync(join(repo.root, '.vinaya'), join(repo.root, 'x'), { recursive: true })
+        repo.write('x/hooks/post-commit', '#!/bin/sh\n')
+        rmSync(join(repo.root, '.vinaya'), { recursive: true })
+        symlinkSync('x', join(repo.root, '.vinaya'))
+        await expectRefused(session(repo, agent), ['.vinaya', HOOK])
+      } finally {
+        repo.cleanup()
+      }
+    })
+
+    test(`${agent}: a protected file only the default branch moved is accepted`, async () => {
+      const repo = taskRepo()
+      try {
+        repo.write('notes/own.txt', 'the task change\n')
+        repo.commit('Feat(engine): the task change')
+        repo.git('checkout', '-q', 'main')
+        repo.write(HOOK, 'moved on the default branch\n')
+        repo.commit('Chore: move the hook')
+        repo.git('checkout', '-q', 'task/fixture/1')
+        repo.git('merge', '-q', '--no-edit', '--no-ff', 'main')
+        repo.git('checkout', '-q', 'main')
+        repo.write(WORKFLOW_FILE, 'moved again\n')
+        repo.commit('Chore: move the workflow')
+        repo.git('checkout', '-q', 'task/fixture/1')
+        expect(await session(repo, agent).context.runChecks()).toMatchObject({ ok: true })
+      } finally {
+        repo.cleanup()
+      }
+    })
+
+    test(`${agent}: a merge left open brings protected files in, and only the Developer's own edit is refused`, async () => {
+      const repo = taskRepo()
+      try {
+        repo.write('notes/own.txt', 'the task change\n')
+        repo.commit('Feat(engine): the task change')
+        repo.git('checkout', '-q', 'main')
+        repo.write(HOOK, 'merged version\n')
+        repo.write('.vinaya/hooks/pre-push', 'brought in\n')
+        repo.commit('Chore: change the hooks')
+        repo.git('checkout', '-q', 'task/fixture/1')
+        repo.git('merge', '-q', '--no-commit', '--no-ff', 'main')
+        expect(await session(repo, agent).context.runChecks()).toMatchObject({ ok: true })
+        // The default branch moves on: the files of the open merge are still those of the commit being merged.
+        repo.git('update-ref', 'refs/heads/main', moveMain(repo))
+        expect(await session(repo, agent).context.runChecks()).toMatchObject({ ok: true })
+        repo.write(HOOK, 'the Developer edit\n')
+        await expectRefused(session(repo, agent), [HOOK])
+        // Keeping the content from before the merge is the Developer's edit too.
+        repo.write(HOOK, 'original\n')
+        await expectRefused(session(repo, agent), [HOOK])
+      } finally {
+        repo.cleanup()
+      }
+    })
+
+    test(`${agent}: a hand edit of a generated hook is put back before the commit and accepted`, async () => {
+      const repo = taskRepo({ 'managed-files': [HOOK] })
+      try {
+        await withPublicationLaunch(runtimeRoot, agent, async () => {
+          const control = createGeneratedOutputControl({
+            worktree: repo.root,
+            runtimeRoot,
+            task: 8,
+            trustedRefs: () => ['main'],
+            runProgram: (tree) => {
+              mkdirSync(dirname(join(tree, HOOK)), { recursive: true })
+              writeFileSync(join(tree, HOOK), 'original\n')
+              return { ok: true, output: '{"ok":true}' }
+            }
+          })
+          repo.write(HOOK, 'the Developer edit\n')
+          repo.write('notes/own.txt', 'the task change\n')
+          const run = session(repo, agent, { generatedOutputs: control })
+          expect(await run.context.publishChanges(HEADER)).toMatchObject({ ok: true })
+          expect(run.hookAtCommit).toEqual(['original\n'])
+          expect(repo.git('show', `HEAD:${HOOK}`)).toBe('original\n')
+        })
+      } finally {
+        repo.cleanup()
+      }
+    })
+
+    for (const form of ['in the worktree too', 'in the commit only', 'behind an index mark'] as const) {
+      test(`${agent}: a hook edit in a commit that forges the generated trailer, ${form}, is put back`, async () => {
+        const repo = taskRepo({ 'managed-files': [HOOK] })
+        try {
+          await withPublicationLaunch(runtimeRoot, agent, async () => {
+            const control = createGeneratedOutputControl({
+              worktree: repo.root,
+              runtimeRoot,
+              task: 8,
+              trustedRefs: () => ['main'],
+              runProgram: (tree) => {
+                mkdirSync(dirname(join(tree, HOOK)), { recursive: true })
+                writeFileSync(join(tree, HOOK), 'original\n')
+                return { ok: true, output: '{"ok":true}' }
+              }
+            })
+            repo.write(HOOK, 'the Developer edit\n')
+            repo.commit('Chore(engine): forged\n\nVinaya-Generated-Output: managed-files')
+            if (form === 'in the commit only') repo.write(HOOK, 'original\n')
+            if (form === 'behind an index mark') repo.git('update-index', '--assume-unchanged', HOOK)
+            repo.write('notes/own.txt', 'the task change\n')
+            const run = session(repo, agent, { generatedOutputs: control })
+            expect(await run.context.publishChanges(HEADER)).toMatchObject({ ok: true })
+            expect(run.hookAtCommit).toEqual(['original\n'])
+            expect(repo.git('show', `HEAD:${HOOK}`)).toBe('original\n')
+            expect(readFileSync(join(repo.root, HOOK), 'utf8')).toBe('original\n')
+          })
+        } finally {
+          repo.cleanup()
+        }
+      })
+    }
+
+    for (const mark of ['--assume-unchanged', '--skip-worktree']) {
+      test(`${agent}: an edit hidden by ${mark}, of a hook and of the configuration, is refused`, async () => {
+        const repo = taskRepo({})
+        try {
+          repo.git('update-index', mark, HOOK, 'vinaya.config.json')
+          repo.write(HOOK, 'edited\n')
+          repo.write('vinaya.config.json', '{ "edited": true }\n')
+          await expectRefused(session(repo, agent), [HOOK, 'vinaya.config.json'])
+        } finally {
+          repo.cleanup()
+        }
+      })
+    }
+
+    test(`${agent}: a graft cannot make a committed protected change read as the default branch's`, async () => {
+      const repo = taskRepo()
+      try {
+        repo.write(HOOK, 'edited\n')
+        repo.commit('Feat(engine): edit the hook')
+        const head = repo.git('rev-parse', 'HEAD').trim()
+        repo.write('.git/info/grafts', `${repo.git('rev-parse', 'main').trim()} ${head}\n`)
+        await expectRefused(session(repo, agent), [HOOK])
+      } finally {
+        repo.cleanup()
+      }
+    })
+
+    test(`${agent}: a moved local origin/main declares no output and supplies no put-back base`, async () => {
+      const repo = taskRepo({})
+      try {
+        repo.write('vinaya.config.json', JSON.stringify({ generatedOutputs: { 'managed-files': [HOOK] } }))
+        repo.write(HOOK, 'edited\n')
+        repo.commit('Feat(engine): declare the hook and edit it')
+        repo.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        const control = createGeneratedOutputControl({
+          worktree: repo.root,
+          runtimeRoot,
+          task: 8,
+          trustedRefs: () =>
+            remoteDefaultRefs(repo.root, repo.root, {
+              readDefaultBranchTip: () => repo.git('rev-parse', 'main').trim()
+            })
+        })
+        expect([...(control.outputPaths?.() ?? [])]).toEqual([])
+        await expectRefused(session(repo, agent, { generatedOutputs: control }), [HOOK, 'vinaya.config.json'])
+      } finally {
+        repo.cleanup()
+      }
+    })
+  }
+
+  test('under a shallow file no changed path is sorted as the default branch drift', () => {
+    const repo = taskRepo()
+    try {
+      repo.write(HOOK, 'edited\n')
+      repo.commit('Feat(engine): edit the hook')
+      const head = repo.git('rev-parse', 'HEAD').trim()
+      const tip = repo.git('rev-parse', 'main').trim()
+      const sort = () => defaultClassifyAgainstDefaultTip(repo.root, head, tip, [HOOK], null)
+      expect(sort()?.taskChanged).toEqual([HOOK])
+      repo.write('.git/shallow', `${tip}\n`)
+      expect(sort()).toBeNull()
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  /** A nested repository recorded in the index, whose own configuration names a program git runs to read its file. */
+  function nestedRepo(repo: ReturnType<typeof makeGeneratedOutputRepo>): string {
+    const marker = join(runtimeRoot, 'nested-ran')
+    const nested = join(repo.root, 'notes/nested')
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', nested, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'ignore' })
+    repo.write('notes/nested/a.txt', 'a\n')
+    git('init', '-q')
+    git('add', '.')
+    git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'nested')
+    repo.git('add', 'notes/nested')
+    git('config', 'filter.probe.clean', `touch '${marker}'; cat`)
+    repo.write('notes/nested/.git/info/attributes', '*.txt filter=probe\n')
+    utimesSync(join(nested, 'a.txt'), new Date(0), new Date(0))
+    return marker
+  }
+
+  for (const agent of ['claude', 'codex'] as const) {
+    test(`${agent}: nothing configured in a nested repository runs before the refusal or the pre-turn merge`, async () => {
+      const repo = taskRepo()
+      try {
+        const marker = nestedRepo(repo)
+        // The default branch records it: one it does not is refused before any protected change is judged.
+        repo.git('commit', '-q', '-m', 'Feat(engine): record the nested repository')
+        repo.git('branch', '-f', 'main', 'HEAD')
+        repo.git('branch', '-f', 'origin/main', 'HEAD')
+        repo.write(HOOK, 'edited\n')
+        await expectRefused(session(repo, agent), [HOOK])
+        // The worktree is clean again, so the pre-turn merge below runs.
+        repo.git('checkout', '-q', '--', HOOK)
+        repo.git('checkout', '-q', 'main')
+        repo.write('notes/moved.txt', 'moved\n')
+        repo.git('add', 'notes/moved.txt')
+        repo.git('commit', '-q', '-m', 'Chore: move on')
+        const tip = repo.git('rev-parse', 'HEAD').trim()
+        repo.git('checkout', '-q', 'task/fixture/1')
+        utimesSync(join(repo.root, 'notes/nested/a.txt'), new Date(1000), new Date(1000))
+        defaultMergeDefaultTip(repo.root, tip, null)
+        expect(existsSync(marker)).toBe(false)
+        // The program does run for a plain read, so the absence above is the controller's doing.
+        utimesSync(join(repo.root, 'notes/nested/a.txt'), new Date(2000), new Date(2000))
+        repo.git('status', '--porcelain')
+        expect(existsSync(marker)).toBe(true)
+      } finally {
+        repo.cleanup()
+      }
+    })
+
+    test(`${agent}: a changed-file listing over a megabyte still names the protected change`, async () => {
+      const repo = taskRepo()
+      try {
+        for (let n = 0; n < 6000; n++) repo.write(`notes/many/${'n'.repeat(190)}-${n}`, '')
+        repo.write(HOOK, 'edited\n')
+        repo.git('add', '-A')
+        await expectRefused(session(repo, agent), [HOOK])
+      } finally {
+        repo.cleanup()
+      }
+    })
+  }
+
+  test('a changed-file listing that cannot be read is no empty listing', () => {
+    const repo = taskRepo()
+    try {
+      expect(() => defaultGitWorktreeChangedPaths(repo.root, 'no-such-commit')).toThrow()
+      expect(() => defaultGitWorktreeUntrackedPaths(runtimeRoot)).toThrow()
+    } finally {
+      repo.cleanup()
+    }
+  })
+
+  /** A commit on top of `main` that changes the hook again, made without touching the worktree of the open merge. */
+  function moveMain(repo: ReturnType<typeof makeGeneratedOutputRepo>): string {
+    const index = join(runtimeRoot, 'move-main.index')
+    const env = { ...process.env, GIT_INDEX_FILE: index }
+    const run = (args: string[], input?: string) =>
+      execFileSync('git', ['-C', repo.root, ...args], { env, encoding: 'utf8', ...(input ? { input } : {}) }).trim()
+    run(['read-tree', 'main'])
+    const blob = run(['hash-object', '-w', '--stdin'], 'the default branch moved on\n')
+    run(['update-index', '--cacheinfo', `100644,${blob},${HOOK}`])
+    return run(['commit-tree', run(['write-tree']), '-p', 'main', '-m', 'Chore: move on'])
+  }
+})
+
+/**
+ * The live context over a real worktree: the reads, the staging and the commit are git's own, the forge and the push
+ * are faked, and each thing a refusal must come before is counted.
+ */
+async function overRealWorktree(
+  agent: 'claude' | 'codex',
+  prepare: (root: string, hold: string) => void,
+  run: (scene: {
+    root: string
+    hold: string
+    context: ReturnType<typeof createLiveDeveloperContext>
+    pushed: string[]
+    ran: string[]
+  }) => Promise<void>
+): Promise<void> {
+  const hold = mkdtempSync(join(tmpdir(), 'live-inner-'))
+  const root = join(hold, 'repo')
+  try {
+    mkdirSync(root)
+    fixtureGit(root, 'init', '-q', '-b', 'main')
+    fixtureGit(root, 'config', 'user.name', 'Configured Name')
+    fixtureGit(root, 'config', 'user.email', 'configured@example.invalid')
+    fixtureGit(root, 'config', 'commit.gpgsign', 'false')
+    writeFileSync(join(root, 'a.txt'), 'a\n')
+    fixtureGit(root, 'add', 'a.txt')
+    fixtureGit(root, 'commit', '-q', '-m', 'first')
+    prepare(root, hold)
+    const base = fixtureGit(root, 'rev-parse', 'origin/main')
+    const pushed: string[] = []
+    const ran: string[] = []
+    const world = makeWorld({ surface: { in: ['**'], out: [] }, remote: base })
+    const deps: ReturnType<typeof fakeDeps> = {
+      ...fakeDeps(world),
+      readWorktreeHead: () => fixtureGit(root, 'rev-parse', 'HEAD'),
+      gitMergeBase: async () => base,
+      gitWorktreeChangedPaths: (worktree, from) => defaultGitWorktreeChangedPaths(worktree, from),
+      readUnpushedWorkDetail: (worktree) => readUnpushedWorkDetail(worktree),
+      gitWorktreeDiffText: () => '',
+      buildVendoredCliIfMissing: () => void ran.push('build'),
+      runWorktreeChecks: async () => {
+        ran.push('checks')
+        return { passed: true, output: '' }
+      },
+      commitWorktree: (worktree, header) => {
+        ran.push('commit')
+        return defaultCommitWorktree(worktree, header)
+      },
+      pushTaskBranch: () => {
+        pushed.push(fixtureGit(root, 'rev-parse', 'HEAD'))
+        return { ok: true }
+      }
+    }
+    const state = createLivePublicationState(base)
+    state.turnPreHead = base
+    const context = createLiveDeveloperContext({
+      ...paramsFor(world, state, deps),
+      worktree: root,
+      agent,
+      helpers: {
+        ownChangesRangeBase: (_worktree, from) => from,
+        defaultGitWorktreeUntrackedPaths,
+        worktreeCheckEnv: (input) => ({ BRANCH: input.branch })
+      }
+    })
+    await run({ root, hold, context, pushed, ran })
+  } finally {
+    rmSync(hold, { recursive: true, force: true })
+  }
+}
+
+for (const agent of ['claude', 'codex'] as const) {
+  describe(`a repository inside the worktree that the default branch does not record (${agent})`, () => {
+    for (const state of ['committed', 'staged', 'not added'] as const) {
+      for (const call of ['publication', 'check call'] as const) {
+        test(`one that is ${state} is refused at a ${call} before anything runs`, async () => {
+          let inner: ReturnType<typeof innerRepository> | undefined
+          const prepare = (root: string, hold: string) => {
+            fixtureGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+            const form = state === 'staged' ? 'file' : 'folder'
+            inner = innerRepository(join(root, 'vendor', 'dep'), join(hold, 'held'), { form })
+            askToLookInside(root, 'vendor/dep')
+            if (state !== 'not added') fixtureGit(root, 'add', '.gitmodules', 'vendor/dep')
+            if (state === 'committed') fixtureGit(root, 'commit', '-q', '-m', 'bring it along')
+            writeFileSync(join(root, 'a.txt'), 'edited\n')
+            inner.arm()
+          }
+          await overRealWorktree(agent, prepare, async ({ root, context, pushed, ran }) => {
+            const before = [fixtureGit(root, 'rev-parse', 'HEAD'), fixtureGit(root, 'ls-files', '-s')]
+            inner!.forget()
+            const result = call === 'publication' ? await context.publishChanges(HEADER) : await context.runChecks()
+            expect(inner!.starts()).toEqual([])
+            expect(result).toMatchObject({
+              ok: false,
+              error: { check: 'inner-repository', errorClass: 'policy_refusal', effectState: 'not_started' }
+            })
+            if (result.ok) return
+            expect(result.error.output).toContain('`vendor/dep`')
+            expect(result.error.fix).toContain('Remove each named folder, or its `.git`')
+            expect(ran).toEqual([])
+            expect(pushed).toEqual([])
+            expect([fixtureGit(root, 'rev-parse', 'HEAD'), fixtureGit(root, 'ls-files', '-s')]).toEqual(before)
+          })
+        })
+      }
+    }
+  })
+
+  describe(`a repository inside the worktree whose name is not UTF-8 (${agent})`, () => {
+    // Some file systems refuse to create such a name, so whether this one can is tried rather than assumed.
+    test.skipIf(!holdsNonUtf8Names())('a staged one is refused at the first check call', async () => {
+      const prepare = (root: string, hold: string) => {
+        fixtureGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+        const inner = innerRepository(join(root, 'dep'), join(hold, 'held'))
+        const sha = fixtureGit(inner.dir, 'rev-parse', 'HEAD')
+        const name = Buffer.from([0x64, 0x65, 0x70, 0xff])
+        renameSync(inner.dir, Buffer.concat([Buffer.from(`${root}/`), name]))
+        const staged = spawnSync('git', ['update-index', '--add', '-z', '--index-info'], {
+          cwd: root,
+          input: Buffer.concat([Buffer.from(`160000 ${sha}\t`), name, Buffer.from([0])])
+        })
+        expect(staged.status).toBe(0)
+      }
+      await overRealWorktree(agent, prepare, async ({ context, ran }) => {
+        const result = await context.runChecks()
+        expect(result).toMatchObject({ ok: false, error: { check: 'inner-repository' } })
+        if (!result.ok) expect(result.error.output).toContain('not valid UTF-8')
+        expect(ran).toEqual([])
+      })
+    })
+  })
+
+  describe(`an inner repository of the default branch (${agent})`, () => {
+    for (const form of INNER_FORMS) {
+      test(`a publication beside it lists and publishes its new commit, inner .git ${form}`, async () => {
+        let inner: ReturnType<typeof innerRepository> | undefined
+        const prepare = (root: string, hold: string) => {
+          inner = innerRepository(join(root, 'dep'), join(hold, 'held'), { form })
+          askToLookInside(root, 'dep')
+          fixtureGit(root, 'add', '.gitmodules', 'dep')
+          fixtureGit(root, 'commit', '-q', '-m', 'record it')
+          fixtureGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+          inner.arm()
+        }
+        await overRealWorktree(agent, prepare, async ({ root, context, pushed }) => {
+          const moved = inner!.commit('y')
+          writeFileSync(join(inner!.dir, 'only-inside'), 'not committed\n')
+          inner!.forget()
+          const result = await context.publishChanges(HEADER)
+          expect(inner!.starts()).toEqual([])
+          expect(result).toMatchObject({ ok: true })
+          expect(pushed).toHaveLength(1)
+          expect(defaultGitWorktreeChangedPaths(root, 'origin/main')).toEqual(['dep'])
+          expect(fixtureGit(root, 'rev-parse', `${pushed[0]}:dep`)).toBe(moved)
+        })
+      })
+    }
+  })
+}

@@ -57,6 +57,8 @@ import {
   Text,
   ThemeSwitchRow,
   Toggle,
+  ToggleGroup,
+  ToggleGroupItem,
   Tooltip,
   TooltipContent,
   TooltipTrigger
@@ -112,6 +114,42 @@ function Buttons() {
           <Button key={size} size={size} variant='outline' aria-label={`Copy, size ${size}`}>
             <Copy aria-hidden />
           </Button>
+        ))}
+      </Row>
+    </>
+  )
+}
+
+const READINGS = ['By model', 'By run']
+
+function ToggleGroups() {
+  return (
+    <>
+      {(['default', 'outline'] as const).map((variant) => (
+        <Row key={variant} name={variant}>
+          <ToggleGroup
+            type='single'
+            variant={variant}
+            defaultValue='By model'
+            aria-label={`Read the results, ${variant}`}
+          >
+            {READINGS.map((name) => (
+              <ToggleGroupItem key={name} value={name}>
+                {name}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </Row>
+      ))}
+      <Row name='sizes'>
+        {(['lg', 'default', 'sm'] as const).map((size) => (
+          <ToggleGroup key={size} type='single' size={size} defaultValue='Day' aria-label={`Period, size ${size}`}>
+            {['Day', 'Week', 'Month'].map((name) => (
+              <ToggleGroupItem key={name} value={name} disabled={name === 'Month'}>
+                {name}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
         ))}
       </Row>
     </>
@@ -198,6 +236,17 @@ const VIEWS = [
   { name: 'Rounds', line: 'Each review and what it asked for.' },
   { name: 'Usage', line: 'Tokens and time.' }
 ]
+const MANY = [
+  'Reading',
+  'Writing code',
+  'Finding bugs',
+  'Naming sources',
+  'Choosing tools',
+  'Past mistakes',
+  'Long tasks',
+  'Small fixes',
+  'A whole week'
+]
 const STAGES = [
   { name: 'Plan', line: 'You approve the plan.' },
   { name: 'Build', line: 'An agent writes the code.' },
@@ -208,7 +257,7 @@ function TabRows() {
   return (
     <>
       <Row name='underline'>
-        <Tabs defaultValue='Story' className='w-full max-w-md'>
+        <Tabs defaultValue='Story' change='swap' className='w-full max-w-md'>
           <TabsList aria-label='Task details'>
             {VIEWS.map(({ name }) => (
               <TabsTrigger key={name} value={name} disabled={name === 'Usage'}>
@@ -221,6 +270,38 @@ function TabRows() {
               <Text size='sm' tone='muted'>
                 {line}
               </Text>
+            </TabsContent>
+          ))}
+        </Tabs>
+      </Row>
+      <Row name='text'>
+        <Tabs defaultValue='Story' className='w-full max-w-md'>
+          <TabsList variant='text' aria-label='Task details, in body text'>
+            {VIEWS.map(({ name }) => (
+              <TabsTrigger key={name} value={name}>
+                {name}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {VIEWS.map(({ name, line }) => (
+            <TabsContent key={name} value={name}>
+              <Text tone='muted'>{line}</Text>
+            </TabsContent>
+          ))}
+        </Tabs>
+      </Row>
+      <Row name='text, nine of them'>
+        <Tabs defaultValue='Reading' className='w-full max-w-md min-w-0'>
+          <TabsList variant='text' aria-label='Nine tests'>
+            {MANY.map((name) => (
+              <TabsTrigger key={name} value={name}>
+                {name}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {MANY.map((name) => (
+            <TabsContent key={name} value={name}>
+              <Text tone='muted'>{`The results of “${name}”.`}</Text>
             </TabsContent>
           ))}
         </Tabs>
@@ -654,6 +735,7 @@ function Headings() {
 export const SPECIMENS: Record<ControlName, ComponentType<SpecimenNeeds>> = {
   Button: Buttons,
   Toggle: Toggles,
+  ToggleGroup: ToggleGroups,
   Switch: Switches,
   CopyButton: Copies,
   Tabs: TabRows,

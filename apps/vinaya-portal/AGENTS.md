@@ -4,6 +4,13 @@
 
 Any design or UI work for this site, in code, on a canvas or as a drawing made outside the repository, starts by reading [`design/DESIGN.md`](design/DESIGN.md). It says how the site looks, which page patterns exist and in which file, where 3D is used, and the steps to follow, the first of which is looking at the live site. An agent you hand design work to needs the same instruction in its task.
 
+Two more files hold that start. Read both before designing, drawing or building anything for the site:
+
+- [`.claude/rules/ui-look-first.md`](../../.claude/rules/ui-look-first.md) — the rule: look at the live site first, reuse a listed pattern, and look at the result rendered.
+- [`.agents/skills/ui-design-page/SKILL.md`](../../.agents/skills/ui-design-page/SKILL.md) — the `ui-design-page` skill: the steps for a page, a section, a diagram or a picture, and the list of what to look at rendered.
+
+For design work handed to a helper, Claude Code has the `portal-designer` agent, which starts with three skills loaded. Any other agent starts by reading the same three skills, in this order: `ui-design-page`, `ui-use-library`, `ui-new-component`. The last two are linked below.
+
 ## UI rules
 
 Every UI change in this app follows three rule files at the repository root. Read all three before writing or editing any component, page, style or icon here:

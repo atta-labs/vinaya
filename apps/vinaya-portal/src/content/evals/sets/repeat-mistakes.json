@@ -1,0 +1,114 @@
+{
+  "id": "repeat-mistakes",
+  "name": "Past mistakes",
+  "order": 70,
+  "suite": "one-step",
+  "public": true,
+  "casesInRepository": false,
+  "line": "Can one agent, working without Vinaya’s roles, avoid mistakes we really made? A hidden test looks for the bug that once got in.",
+  "scoring": "passed",
+  "pending": [
+    {
+      "state": "queued",
+      "model": "Claude Opus 5.6"
+    },
+    {
+      "state": "queued",
+      "model": "Claude Fable 5.2"
+    }
+  ],
+  "limits": [
+    "This shows what one agent does alone. It says nothing about whether Vinaya does better.",
+    "Each case was checked first without a model: the known solution passes its hidden test, and the unchanged code fails it."
+  ],
+  "groups": {
+    "mistakes": "Mistakes we really made"
+  },
+  "cases": [
+    {
+      "id": "pr-2949",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "A running batch moves to new code",
+      "pullRequest": 2949
+    },
+    {
+      "id": "pr-1094",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "A new problem is not mistaken for an old one",
+      "pullRequest": 1094
+    },
+    {
+      "id": "pr-2201",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "Read a task’s records while they are written",
+      "pullRequest": 2201
+    },
+    {
+      "id": "pr-1208",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "Judge the structured result of a turn",
+      "pullRequest": 1208
+    },
+    {
+      "id": "pr-2998",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "A plan says where its data comes from",
+      "pullRequest": 2998,
+      "note": "This is about the tries up to 26 December. Both tries reached the time limit of about 58 minutes, so neither counts as passed. The agent had finished its code each time, then kept waiting for its own test run. We graded that code afterwards, and it passes the hidden test both times. That does not change the total."
+    },
+    {
+      "id": "pr-886",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "A clean security review rests on a real scan",
+      "pullRequest": 886
+    },
+    {
+      "id": "pr-872",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "A command that proves log delivery works",
+      "pullRequest": 872
+    },
+    {
+      "id": "pr-1689",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "Switch a task to another agent",
+      "pullRequest": 1689
+    },
+    {
+      "id": "pr-2356",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "Plan reviews keep count of their rounds",
+      "pullRequest": 2356
+    },
+    {
+      "id": "pr-1391",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "Know which ruling a review ran with",
+      "pullRequest": 1391
+    },
+    {
+      "id": "pr-245",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "A commit message is checked when it is made",
+      "pullRequest": 245
+    },
+    {
+      "id": "pr-2355",
+      "group": "mistakes",
+      "kind": "task",
+      "change": "A plan is reviewed by a fresh agent",
+      "pullRequest": 2355
+    }
+  ]
+}

@@ -4,15 +4,11 @@ import { MISSION_CONTROL_ENGRAVING } from '@/app/(site)/_components/engravings'
 import {
   type MissionControlState,
   MOCK_REPOSITORY,
-  mockMissionControl,
   mockTerminal,
   type StoryEntryView,
-  TASK_STATE_NAMES,
-  type TaskView,
   type TerminalFetch
 } from '@vinaya/mission-control'
 import {
-  cn,
   LiveFeed,
   LiveList,
   LiveProvider,
@@ -26,9 +22,7 @@ import {
   ShowcaseSplit
 } from '@vinaya/ui'
 import { useInView } from 'motion/react'
-import { memo, type ReactNode, type RefObject, useEffect, useMemo, useRef } from 'react'
-import { FlowLink } from '@/app/(site)/_components/hero-canvas/product-showcase/FlowLink'
-import { StatisticsPeek } from '../../statistics/_components/StatisticsShowcase'
+import { memo, type ReactNode, useEffect, useMemo, useRef } from 'react'
 
 /* Mission Control, alive: the real app's parts from `@vinaya/ui`, fed by the mock engine from `@vinaya/mission-control`,
    laid out as a picture on one big panel: one part behind running off the edge, one in front, both cut to their
@@ -305,176 +299,6 @@ function Window({ children }: { children: ReactNode }) {
       className='flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground'
     >
       <div className='flex min-h-0 flex-1 flex-col'>{children}</div>
-    </div>
-  )
-}
-
-/** Hides each of a picture's parts that its box would cut: a part (`items`) past the bottom or the right edge of the
- * box that holds it (its closest `edge`) is not drawn, so a cut picture ends on whole rows and whole counts, never on
- * half of one. Measured again whenever the picture changes or its tile does. */
-function useWholeParts(ref: RefObject<HTMLElement | null>, parts: readonly { items: string; edge: string }[]) {
-  useEffect(() => {
-    const root = ref.current
-    if (!root) return
-    let frame = 0
-    const measure = () => {
-      frame = 0
-      for (const { items, edge } of parts) {
-        for (const item of root.querySelectorAll<HTMLElement>(items)) {
-          const box = item.parentElement?.closest(edge)?.getBoundingClientRect()
-          if (!box) continue
-          const at = item.getBoundingClientRect()
-          item.style.visibility = at.bottom > box.bottom + 1 || at.right > box.right + 1 ? 'hidden' : ''
-        }
-      }
-    }
-    const soon = () => {
-      if (!frame) frame = requestAnimationFrame(measure)
-    }
-    const resized = new ResizeObserver(soon)
-    resized.observe(root)
-    const changed = new MutationObserver(soon)
-    changed.observe(root, { childList: true, subtree: true, characterData: true })
-    soon()
-    return () => {
-      resized.disconnect()
-      changed.disconnect()
-      cancelAnimationFrame(frame)
-    }
-  }, [ref, parts])
-}
-
-/** The board's parts a peek shows whole or not at all: its counts, cut at the counts bar, and its tasks, cut at the
- * window. */
-const BOARD_PARTS = [
-  { items: '[data-count]', edge: "[aria-label='Counts']" },
-  { items: '[data-task]', edge: '[data-peek-window]' }
-] as const
-
-/** A peek at Mission Control for a tile: the live board, running on the mock engine, as wide as the tile, drawn small
- * enough that it keeps its desktop layout wherever the tile has room for it, and cut to whole counts and whole rows. A
- * picture: nothing in it takes focus or a click. */
-export function MissionControlPeek() {
-  return (
-    <MotionProvider>
-      <PeekBoard />
-    </MotionProvider>
-  )
-}
-
-/** How long the peek shows a task that waits on a person, in ms: a person answered it within the minute. The board's
- * first rows are the ones that wait; held there they would stand still in a tile that shows only one or two rows. */
-const PEEK_WAIT_MS = 60_000
-
-/** How many of its first rows a peek draws in full; no tile has room for more. */
-const PEEK_ROWS = 4
-
-/** Each task without its rounds, one object for each, so a row that did not move is not drawn again. */
-const without = new WeakMap<TaskView, TaskView>()
-function roundless(task: TaskView): TaskView {
-  const bare = without.get(task) ?? { ...task, rounds: [] }
-  without.set(task, bare)
-  return bare
-}
-
-/** The picture a peek draws: every task that has waited past the peek's minute left out, so its first row is one at
- * work, and the rows no tile has room for without their rounds, so each tick redraws only what shows. */
-function peekOf(state: MissionControlState, now: number): MissionControlState {
-  const mock = state.repositories.mock
-  if (!mock) return state
-  const rank = (task: TaskView) => TASK_STATE_NAMES.indexOf(task.state)
-  const tasks = Object.values(mock.tasks)
-    .filter((task) => !task.amber && (task.attentionSince === null || now - task.attentionSince < PEEK_WAIT_MS))
-    .sort((a, b) => rank(a) - rank(b) || a.task - b.task)
-    .map((task, row) => [task.task, row < PEEK_ROWS ? task : roundless(task)])
-  return { ...state, repositories: { mock: { ...mock, tasks: Object.fromEntries(tasks) } } }
-}
-
-/** In a tile with room for one row only, that row is as tall as the window under the counts, so it ends where the window
- * does; the rows after it start past it. */
-const PEEK_FILL =
-  "@max-[30rem]:[&_[data-board-status]]:min-h-0 @max-[30rem]:[&_[data-board-part='board']]:min-h-0 @max-[30rem]:[&_[data-board-part='list']]:flex-1 @max-[30rem]:[&_[data-board-part='list']>div]:h-full @max-[30rem]:[&_[data-task-row]]:min-h-full @max-[30rem]:[&_[data-task-row]]:shrink-0 @max-[30rem]:[&_[data-task-row]]:content-evenly"
-
-function PeekBoard() {
-  const { state: full, now, links } = useMockMissionControl()
-  const state = peekOf(full, now)
-  const ref = useRef<HTMLDivElement>(null)
-  useWholeParts(ref, BOARD_PARTS)
-  /* a picture, not a tool: nothing in it scrolls, so no scrollbar is drawn (one that takes room, as on Windows or
-     with a mouse on a Mac, would make every row taller and cost the board its second row). Important, because the
-     site's own rule gives every element a thin scrollbar (site.css) and is not in a layer. */
-  return (
-    <div inert ref={ref} className='@container h-full overflow-hidden [&_*]:[scrollbar-width:none]!'>
-      {/* the board's width is the tile's, undone by its zoom: wide tiles draw its desktop layout, a narrow one draws
-          the layout a phone gets, larger. Across a whole row the board is as tall as its counts, its head and two
-          rows, whatever its zoom; in a third of a row or on a phone, as tall as the tile's picture */}
-      <div className='h-full md:max-xl:h-70 w-[calc(100cqw/0.78)] [zoom:0.78] @max-[44rem]:w-[calc(100cqw/0.64)] @max-[44rem]:[zoom:0.64] md:max-lg:w-[calc(100cqw/0.64)] md:max-lg:[zoom:0.64] @max-[30rem]:w-[calc(100cqw/0.75)] @max-[30rem]:[zoom:0.75]'>
-        <div data-peek-window className={cn('h-full', PEEK_FILL)}>
-          <Window>
-            <LiveList state={state} now={now} links={links} ages='seconds' />
-          </Window>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-/** A peek at the Log for a small tile: the live feed, every task's events arriving at the top, as Mission Control
- * draws it. Under the pointer the picture scrolls down past the feed to what reads it: lines run from the Log to
- * Mission Control's board and to a Statistics answer. A picture: nothing in it takes focus or a click. */
-export function LogFeedPeek() {
-  return (
-    <MotionProvider>
-      <PeekFeed />
-    </MotionProvider>
-  )
-}
-
-/** The feed's lines a peek shows whole or not at all, cut at the feed's own scrolling box. */
-const FEED_PARTS = [{ items: '[data-feed-line]', edge: "[role='log']" }] as const
-
-/** How often the small board under the feed is redrawn, in ms: it shows only under the pointer, and as a thumbnail. */
-const THUMBNAIL_MS = 5_000
-const SteadyBoard = memo(LiveList)
-
-function PeekFeed() {
-  const { state, now, links } = useMockMissionControl()
-  const small = Math.floor(now / THUMBNAIL_MS) * THUMBNAIL_MS
-  const thumbnail = useMemo(() => peekOf(mockMissionControl(small), small), [small])
-  const ref = useRef<HTMLDivElement>(null)
-  useWholeParts(ref, FEED_PARTS)
-  return (
-    <div inert ref={ref} className='h-full overflow-hidden'>
-      <div className='flex flex-col transition-transform duration-[1800ms] ease-in-out group-hover:-translate-y-[10.5rem] motion-reduce:transition-none'>
-        {/* the feed as wide as the tile and as tall as it, its window whole, drawn a little smaller, so its lines fit
-            it rather than run off its edge; a line the window would cut is not drawn */}
-        <div className='h-55 overflow-hidden'>
-          <div className='h-full [zoom:0.82] max-md:[zoom:0.72]'>
-            <Window>
-              <MockFeed state={state} />
-            </Window>
-          </div>
-        </div>
-        {/* clear of the feed's window, so the lines' sparks never glow over its foot */}
-        <div className='grid grid-cols-2 gap-3 pt-3'>
-          <FlowLink vertical label='Mission Control' />
-          <FlowLink vertical label='Statistics' />
-        </div>
-        <div className='grid grid-cols-2 gap-3'>
-          <div className='h-40 overflow-hidden'>
-            <div className='lg:zoom-72 lg:w-300'>
-              <Window>
-                <SteadyBoard state={thumbnail} now={small} links={links} ages='seconds' />
-              </Window>
-            </div>
-          </div>
-          <div className='h-40 overflow-hidden'>
-            <div className='lg:zoom-60 lg:w-75'>
-              <StatisticsPeek answer='q4' />
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   )
 }

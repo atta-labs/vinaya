@@ -1,0 +1,160 @@
+{
+  "id": "developer",
+  "name": "Writing code",
+  "order": 60,
+  "suite": "one-step",
+  "public": true,
+  "casesInRepository": true,
+  "line": "Can the Developer build a real past change, so that tests it never sees pass, and stay within its limits?",
+  "scoring": "passed",
+  "limits": [
+    "This is Vinaya’s Developer without its reviewers.",
+    "After the first run we found task texts that asked for things they did not say. We corrected those texts and ran the cases again. One case is out until its text is fair.",
+    "The texts also became more exact, so a high score mostly shows careful reading of a clear task, not that harder work would go as well.",
+    "The first runs of 25 December used two versions of Vinaya. The later one is worked out from the time of the run.",
+    "The computer the agents worked on had a folder that also holds answers, and it was not locked for all runs of 25 December. We searched every recorded command of the runs without the lock, and none that we count named the folder. A command could still have reached it without naming it, so we cannot rule that out."
+  ],
+  "groups": {
+    "developer": "The Developer"
+  },
+  "cases": [
+    {
+      "id": "pr-1003",
+      "group": "developer",
+      "kind": "task",
+      "change": "Review agents read their inputs from files",
+      "pullRequest": 1003,
+      "note": "We corrected this task’s text after a failed run, then ran it again. Runs on the old text do not count. In the tries up to 26 December, Sonnet 5.6 failed its first and passed its second. We graded the failed one again, and it failed the same test."
+    },
+    {
+      "id": "pr-1012",
+      "group": "developer",
+      "kind": "task",
+      "change": "Record more about each review round",
+      "pullRequest": 1012
+    },
+    {
+      "id": "pr-1060",
+      "group": "developer",
+      "kind": "task",
+      "change": "Decide what was deleted by its place in the log",
+      "pullRequest": 1060
+    },
+    {
+      "id": "pr-1074",
+      "group": "developer",
+      "kind": "task",
+      "change": "Do not blame an agent for what a tool wrote",
+      "pullRequest": 1074
+    },
+    {
+      "id": "pr-1079",
+      "group": "developer",
+      "kind": "task",
+      "change": "Show the agent the end of a failed check’s log",
+      "pullRequest": 1079
+    },
+    {
+      "id": "pr-1088",
+      "group": "developer",
+      "kind": "task",
+      "change": "Explain why a push was refused",
+      "pullRequest": 1088
+    },
+    {
+      "id": "pr-1091",
+      "group": "developer",
+      "kind": "task",
+      "change": "Keep tests out of the real working folder",
+      "pullRequest": 1091
+    },
+    {
+      "id": "pr-1093",
+      "group": "developer",
+      "kind": "task",
+      "change": "Count a web page as read only when it has text",
+      "pullRequest": 1093
+    },
+    {
+      "id": "pr-1094",
+      "group": "developer",
+      "kind": "task",
+      "change": "A new problem is not mistaken for an old one",
+      "pullRequest": 1094
+    },
+    {
+      "id": "pr-1100",
+      "group": "developer",
+      "kind": "task",
+      "change": "Refuse to start when a safety control is off",
+      "pullRequest": 1100
+    },
+    {
+      "id": "pr-1151",
+      "group": "developer",
+      "kind": "task",
+      "change": "Turn Claude’s tool calls into plain words",
+      "pullRequest": 1151
+    },
+    {
+      "id": "pr-1166",
+      "group": "developer",
+      "kind": "task",
+      "change": "Turn Codex’s actions into plain words",
+      "pullRequest": 1166,
+      "note": "In a first run, Opus 5.6 had opened a folder that also holds answers. That run does not count. We locked the folder and ran the task again, and Opus passed again. We found no sign that Sonnet 5.6 opened the folder in its run of 25 December."
+    },
+    {
+      "id": "pr-1213",
+      "group": "developer",
+      "kind": "task",
+      "change": "Show a task’s details by default",
+      "pullRequest": 1213
+    },
+    {
+      "id": "pr-1240",
+      "group": "developer",
+      "kind": "task",
+      "change": "Check that the documentation matches the code",
+      "pullRequest": 1240
+    },
+    {
+      "id": "pr-1249",
+      "group": "developer",
+      "kind": "task",
+      "change": "Bring the instructions in line with the tools",
+      "pullRequest": 1249,
+      "note": "This is about the tries up to 26 December. Sonnet 5.6 passed its first try and failed its second. That time, 77 of 78 hidden tests passed. The last one wants a full stop at the end of a line, which the task’s text does not clearly ask for. The agent also used a tool this task does not allow. The result stays failed."
+    },
+    {
+      "id": "pr-1273",
+      "group": "developer",
+      "kind": "task",
+      "change": "Continue a task that needs more files",
+      "pullRequest": 1273
+    },
+    {
+      "id": "pr-1320",
+      "group": "developer",
+      "kind": "task",
+      "change": "Report what the evals do not cover yet",
+      "pullRequest": 1320
+    },
+    {
+      "id": "pr-987",
+      "group": "developer",
+      "kind": "task",
+      "change": "Keep the local copy in a real database",
+      "pullRequest": 987,
+      "note": "We corrected this task’s text after a failed run, then ran it again. Runs on the old text do not count."
+    },
+    {
+      "id": "pr-990",
+      "group": "developer",
+      "kind": "task",
+      "change": "Copy events into the local database",
+      "pullRequest": 990,
+      "note": "We corrected this task’s text after a failed run, then ran it again. Runs on the old text do not count."
+    }
+  ]
+}

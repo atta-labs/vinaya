@@ -84,3 +84,53 @@ The result states `runsRead`, `runsKept`, the earliest and latest start of the k
 
 <!-- VINAYA:CLAIM: apps/cli/src/commands/findings.ts contains:newestProposal -->
 <!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/findings.ts contains:export function computeFindings( -->
+
+## The development set
+
+A development set says whether a change makes findings notice more. It is real run records and an answer key of known problems, frozen once, then scored again after each change. `harness/kernel/telemetry/findings/exam-run.ts` reads and writes the files, over the pure functions of `harness/kernel/telemetry/findings/exam.ts`. It calls no model, no server and no code host, and it is not a `vinaya` command.
+
+### The input
+
+- A folder with one `.json` file for each run: a list of records in the shape the Log SDK reader returns.
+- A key file: `{ "problems": [ … ] }`. Each problem has an `id`, a start time `from` (a wall-clock time such as `2026-01-05 03:00`), the `timezone` it is read in (such as `Europe/Madrid`), the `tasks` it happened in (work references) and `candidateFindings`, the keys of the findings that would notice it. It may hold `causeFindings`, the keys of the findings that name its cause. A person writes that list; the code only compares keys and never judges a cause. Every other field is ignored and is not copied into the set.
+
+### Freeze and score
+
+```
+bun harness/kernel/telemetry/findings/exam-run.ts freeze --records <folder> --key <file> --out <set folder>
+bun harness/kernel/telemetry/findings/exam-run.ts score --set <set folder> --out <score file>
+```
+
+`freeze` writes the records, the key and `manifest.json`: each file with its SHA-256 digest, and one fingerprint over that list. The same input gives the same fingerprint on any machine.
+
+`score` replays the findings over the set as they would have been at each past moment, one every six hours (00:00, 06:00, 12:00 and 18:00 UTC): only records whose `time` is at or before the moment count, summarized by `summarizeRun` and judged by `computeFindings` with `DEFAULT_THRESHOLDS`, whatever the machine's configuration says. Records of single tool calls and of step starts feed no finding and are left out of the replay, not out of the set. It prints the score and saves it to a new file. The score names the set's fingerprint, the commit of the code that ran and whether that code had uncommitted changes.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/exam.ts contains:export const MOMENT_HOURS = 6 -->
+
+A file that does not match its digest, a records file the list does not name, and a problem that names no task or no start time are each refused by name, and nothing is scored.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/exam-run.ts contains:does not match its digest -->
+
+### The three results
+
+A finding notices a problem at a moment when the problem's `candidateFindings` holds its key, it lists one of the problem's tasks, and the moment is not before the problem's start. A `task-over-threshold` finding never notices a problem.
+
+- **`caught`** — a finding that names the exact check or refusal noticed it: `check-refusal`, `check-not-passing` or `write-refusal`.
+- **`vague`** — only a wider finding noticed it: a pause, a ruling, a category or a severe run.
+- **`missed`** — no finding noticed it.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/exam.ts contains:const EXACT: ReadonlySet<FindingKind> = new Set(['check-refusal', 'check-not-passing', 'write-refusal']) -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/exam.ts contains:result: exact ? 'caught' : keys.length > 0 ? 'vague' : 'missed', -->
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/exam.ts contains:finding.kind !== 'task-over-threshold' && -->
+
+A noticed problem also reads **`cause named`** (`causeNamed`) when one of the findings that noticed it is in its `causeFindings`. Without that list its cause reads as not named. This says the key's author accepts that finding as naming the cause, not that the code checked it.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/exam.ts contains:causeNamed: keys.some((key) => problem.causeFindings?.includes(key) === true), -->
+
+The score also gives each noticed problem's delay in hours, from its start to the first moment that noticed it, the findings seen at any moment that no problem expects, and the count of each result.
+
+### Where a set may live
+
+A set is private to the machine that made it: real records hold task titles, link addresses, host ids and an agent's own words. Neither command writes a set or a score inside a Git working tree. A held-out answer key never belongs in a repository, so that no one who changes the findings can read it. The repository holds only a small invented set, inside `harness/kernel/telemetry/findings/exam.test.ts`.
+
+<!-- VINAYA:CLAIM: harness/kernel/telemetry/findings/exam-run.ts contains:is inside the Git working tree -->

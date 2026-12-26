@@ -27,8 +27,10 @@ export function readUnpushedWorkDetail(worktreePath: string): UnpushedWork {
     // there is ` M` (unstaged modify) — the single most common code — before
     // this function's own fixed-width slice ever runs. `execFileSync` here
     // keeps every byte porcelain actually printed.
-    const raw = execFileSync('git', ['-C', worktreePath, 'status', '--porcelain'], {
+    // Nothing is run inside a nested repository, and a long listing is not cut to nothing.
+    const raw = execFileSync('git', ['-C', worktreePath, 'status', '--porcelain', '--ignore-submodules=dirty'], {
       encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe']
     })
     dirtyFiles = raw

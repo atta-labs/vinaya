@@ -1154,6 +1154,56 @@ describe('a new run needs a current review record; a run already started does no
       expect(posted).toBe(false)
     })
 
+    for (const ownChanged of [false, true]) {
+      const title = ownChanged
+        ? 'a change to the task itself beside it keeps the refusal, so not only a related task changed'
+        : 'only a related task changed: the refusal names plan_publish first, then the way through review'
+      it(`${form}: ${title}`, async () => {
+        const text = (label: string): IssueText => ({ title: 'T', body: 'B', labels: [label] })
+        const record = refreshPlanReviewRecord(
+          {
+            fingerprint: 'approved-plan',
+            questionVersion: PLAN_REVIEW_QUESTION_VERSION,
+            taskHash: '',
+            related: [{ issue: 428, hash: '' }]
+          },
+          text('own'),
+          new Map([[428, text('neighbour')]])
+        )
+        const body = `${PLAN_REVIEW_RECORD_MARKER}\n${renderPlanReviewRecord(record as NonNullable<typeof record>)}\n`
+        const readers: ReviewRecordReaders = {
+          readIssue: (n) => (n === 428 ? text('neighbour-changed') : text(ownChanged ? 'own-changed' : 'own')),
+          readComments: () => [{ author: 'principal', body }],
+          principals: () => ['principal'],
+          questionVersion: PLAN_REVIEW_QUESTION_VERSION
+        }
+        let posted = false
+        const err = await run({
+          readReviewRecord: () => readReviewRecord(427, readers),
+          postMarkedComment: () => {
+            posted = true
+            return 'u'
+          }
+        }).catch((e: Error) => e)
+        const message = (err as Error).message
+        expect(message).toContain('related task #428')
+        expect(posted).toBe(false)
+        const review =
+          'Bring the task back with the planner tools: `plan_draft_from_issues` to draft the plan from the published Issues, `plan_review_start` to review it, `plan_approve` to approve it, then `plan_publish` to post the record.'
+        if (ownChanged) {
+          expect(message.endsWith(`related task #428. ${review}`)).toBe(true)
+          expect(message).not.toContain('Only related tasks changed')
+        } else {
+          expect(message).toContain('Only related tasks changed: call `plan_publish`')
+          expect(message).toContain("and the task's own Issue equals the text `plan_draft_preview` shows")
+          expect(message).toContain(
+            `or a task whose own Issue differs from that text, also by an edit that left its record current: ${review}`
+          )
+          expect(message.indexOf('`plan_publish`')).toBeLessThan(message.indexOf('`plan_draft_from_issues`'))
+        }
+      })
+    }
+
     it(`${form}: a record that could not be read is a failed read, never a missing record`, async () => {
       const err = await run({
         readReviewRecord: () => ({ state: 'unread', reason: 'HTTP 502' })

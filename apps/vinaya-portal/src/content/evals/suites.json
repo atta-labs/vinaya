@@ -1,0 +1,32 @@
+[
+  {
+    "id": "one-step",
+    "title": "One step",
+    "line": "Does an agent find the bug, choose the right tool, and name what it relied on?",
+    "tests": "Tests the agents"
+  },
+  {
+    "id": "one-task",
+    "title": "One whole task",
+    "line": "The full loop, from the brief to a reviewed result. Does it get there with nobody touching it?",
+    "tests": "Tests both"
+  },
+  {
+    "id": "one-batch",
+    "title": "One whole batch",
+    "line": "Four small linked tasks, with a stand-in for the agent. Does the factory keep the order, settle a conflict, and wait where a person must decide?",
+    "tests": "Tests the factory"
+  },
+  {
+    "id": "breaks",
+    "title": "When things break",
+    "line": "We stop a process, cut off GitHub or lose an answer in the middle of a task, with a stand-in for the agent. Does the factory finish by itself?",
+    "tests": "Tests the factory"
+  },
+  {
+    "id": "other-project",
+    "title": "Someone else’s project",
+    "line": "The same factory on code that is not ours. Does it still work away from home?",
+    "tests": "Tests both"
+  }
+]

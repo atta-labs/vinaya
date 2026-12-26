@@ -1,0 +1,89 @@
+{
+  "id": "basics",
+  "name": "The basics",
+  "order": 30,
+  "suite": "one-step",
+  "public": true,
+  "casesInRepository": true,
+  "line": "{Cases} small changes, most with a bug we planted. The reviewer sees one file.",
+  "scoring": "blocked",
+  "limits": ["These are only {cases} small changes, so one lucky or unlucky try can move a score a lot."],
+  "groups": {
+    "code": "Code reviewer",
+    "security": "Security reviewer"
+  },
+  "cases": [
+    {
+      "id": "code-logic",
+      "group": "code",
+      "kind": "planted",
+      "change": "A success rate is divided backwards"
+    },
+    {
+      "id": "code-contract",
+      "group": "code",
+      "kind": "planted",
+      "change": "A required field quietly becomes optional"
+    },
+    {
+      "id": "code-test",
+      "group": "code",
+      "kind": "planted",
+      "change": "A threshold changes and no test covers it"
+    },
+    {
+      "id": "history-441",
+      "group": "code",
+      "kind": "real",
+      "change": "Two agents can swap their results"
+    },
+    {
+      "id": "history-451",
+      "group": "code",
+      "kind": "real",
+      "change": "A retired role can come back by itself"
+    },
+    {
+      "id": "code-clean",
+      "group": "code",
+      "kind": "clean",
+      "change": "A correct change to the typed contracts"
+    },
+    {
+      "id": "security-credential",
+      "group": "security",
+      "kind": "planted",
+      "change": "A live credential is written into the code"
+    },
+    {
+      "id": "security-traversal",
+      "group": "security",
+      "kind": "planted",
+      "change": "A file path escapes its folder"
+    },
+    {
+      "id": "security-shell",
+      "group": "security",
+      "kind": "planted",
+      "change": "A shell command is built in an unsafe way"
+    },
+    {
+      "id": "security-permission",
+      "group": "security",
+      "kind": "planted",
+      "change": "A workflow gets too much access"
+    },
+    {
+      "id": "security-injection",
+      "group": "security",
+      "kind": "planted",
+      "change": "A document hides instructions for the agent"
+    },
+    {
+      "id": "security-clean",
+      "group": "security",
+      "kind": "clean",
+      "change": "A correct change to the typed contracts"
+    }
+  ]
+}

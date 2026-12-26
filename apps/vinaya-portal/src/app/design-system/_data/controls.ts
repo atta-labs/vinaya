@@ -14,9 +14,18 @@ export interface Control {
 export const CONTROLS = [
   { name: 'Button', line: 'Starts an action', keys: 'Enter or Space presses it' },
   { name: 'Toggle', line: 'Stays on or off', keys: 'Enter or Space turns it' },
+  {
+    name: 'ToggleGroup',
+    line: 'One of two or three, side by side',
+    keys: 'Tab reaches it once, arrows move and pick, Home and End the first and last'
+  },
   { name: 'Switch', line: 'Changes a setting at once', keys: 'Enter or Space flips it' },
   { name: 'CopyButton', line: 'Copies a text and says so', keys: 'Enter or Space copies' },
-  { name: 'Tabs', line: 'One of several panels', keys: 'Arrows pick the next tab, Home and End the first and last' },
+  {
+    name: 'Tabs',
+    line: 'One of several panels. Panels of text swap, pictures crossfade',
+    keys: 'Arrows pick the next tab, Home and End the first and last'
+  },
   {
     name: 'Select',
     line: 'Picks from a list',

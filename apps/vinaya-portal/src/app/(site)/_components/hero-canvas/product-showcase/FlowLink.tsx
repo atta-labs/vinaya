@@ -3,8 +3,9 @@
 import { cn, useLive } from '@vinaya/ui'
 import { motion, useReducedMotion } from 'motion/react'
 
-/** A line joining two windows of a tile's picture, with sparks running along it from the first to the second, so the
- * one reads as feeding the other. Across by default, down with `vertical`; `label` names what crosses, beside the
+/** A line joining two windows of one picture, with sparks running along it from the first to the second, so the
+ * one reads as feeding the other. No page of the site draws it today: only the design system's Product page shows
+ * it, as the piece "Flow link". Across by default, down with `vertical`; `label` names what crosses, beside the
  * line. Under reduced motion, and while the picture is off screen, the line is drawn without its sparks. */
 export function FlowLink({ vertical, label, className }: { vertical?: boolean; label?: string; className?: string }) {
   const reduced = useReducedMotion()

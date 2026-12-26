@@ -22,7 +22,8 @@
  * The work splits into shards: `--shard <i>/<n>` records only the i-th of n disjoint slices of the sorted test list
  * (`shardTests`) and writes, next to the partial `read-record.json`, a `shard.json` naming the slice and every test it
  * attempted. `--merge <dir>` reads every shard's output under `<dir>`, refuses an incomplete or overlapping set, and
- * writes the one `read-record.json` an unsharded run would have written (`mergeShardRecords`).
+ * writes the one `read-record.json` an unsharded run would have written (`mergeShardRecords`); `--earlier <file>`
+ * adds, marked `earlier`, that record's entry for each test no shard could record (`keepEarlierEntries`).
  *
  * Node's own modules only: the recorder runs from the built `dist/` under Node as well as from its source under Bun.
  */
@@ -189,6 +190,41 @@ export function mergeShardRecords(parts: readonly { shard: ShardManifest; record
     },
     attempted: [...attempted].sort(),
     unrecorded: unrecorded.sort()
+  }
+}
+
+/**
+ * `record` with the entry `earlier` has for each test of `unrecorded`, marked `earlier`: a test that could not be
+ * recorded at this commit keeps what was last known of its reads. Any entry is taken, a marked one included, since a
+ * marked entry only ever adds its test to a selection. Keys stay sorted.
+ */
+function keepEarlierEntries(
+  record: ReadRecord,
+  earlier: ReadRecord,
+  unrecorded: readonly string[]
+): { record: ReadRecord; kept: string[] } {
+  const tests: Record<string, RecordedTest> = { ...record.tests }
+  const kept: string[] = []
+  for (const test of unrecorded) {
+    const entry = earlier.tests[test]
+    if (tests[test] || !entry) continue
+    const { gitReaders: _gitReaders, ...reads } = entry
+    tests[test] = { ...reads, fallback: 'earlier' }
+    kept.push(test)
+  }
+  if (kept.length === 0) return { record, kept }
+  const sorted: Record<string, RecordedTest> = {}
+  for (const test of Object.keys(tests).sort()) sorted[test] = tests[test] as RecordedTest
+  return { record: { ...record, tests: sorted }, kept: kept.sort() }
+}
+
+/** The earlier record at `path`, or why there is none: missing, unreadable, or not a read record. */
+function readEarlierRecord(path: string): ReadRecord | string {
+  try {
+    const record: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    return isReadRecord(record) ? record : `${path} is not a read record`
+  } catch (error) {
+    return `${path} cannot be read (${(error as NodeJS.ErrnoException).code ?? 'not JSON'})`
   }
 }
 
@@ -961,7 +997,7 @@ export type RecordCommandOptions = RecorderSetup & {
 
 const formatRecordUsage = (name: string, suffix: string): string =>
   `usage: ${name} --out <dir> [--commit <sha>] [--concurrency <n>] [--shard <i>/<n>] [--only <test,test>] [--expect <test>=<path>] [--summary <file>]${suffix}\n` +
-  `       ${name} --merge <dir> --out <dir> [--commit <sha>] [--summary <file>]${suffix}\n`
+  `       ${name} --merge <dir> --out <dir> [--earlier <file>] [--commit <sha>] [--summary <file>]${suffix}\n`
 
 /** The command's usage lines, for a command named `name`. */
 export const recordUsage = (name: string): string => formatRecordUsage(name, ' [--help]')
@@ -971,6 +1007,7 @@ const RECORD_HELP_FLAGS = `  --out <dir>            Directory to write the read 
   --concurrency <n>      Number of test files to trace at once (default: 3).
   --shard <i>/<n>        Record slice i of n.
   --merge <dir>          Directory containing shard outputs to merge.
+  --earlier <file>       With --merge: an earlier record, for the tests not recorded here.
   --only <test,test>     Comma-separated test files to record.
   --expect <test>=<path> Require the test's record to reach the path.
   --summary <file>       File to append the Markdown summary to.
@@ -1022,7 +1059,21 @@ function mergeMain(argv: readonly string[], partsDir: string, out: string, optio
     return 1
   }
   mkdirSync(out, { recursive: true })
-  writeFileSync(join(out, RECORD_FILE), `${JSON.stringify(merged.record)}\n`)
+  let record = merged.record
+  const earlierPath = argValue(argv, '--earlier')
+  if (earlierPath !== undefined) {
+    const earlier = readEarlierRecord(earlierPath)
+    if (typeof earlier === 'string') say(`no earlier record: ${earlier}`)
+    else {
+      const unrecorded = scheduled.filter((test) => !merged.record.tests[test])
+      const taken = keepEarlierEntries(merged.record, earlier, unrecorded)
+      record = taken.record
+      say(
+        `earlier record of ${earlier.commit.slice(0, 12)}: kept its entry for ${taken.kept.length} of ${unrecorded.length} test file(s) not recorded here`
+      )
+    }
+  }
+  writeFileSync(join(out, RECORD_FILE), `${JSON.stringify(record)}\n`)
   const line = `${Object.keys(merged.record.tests).length} of ${merged.attempted.length} test file(s) recorded at ${commit.slice(0, 12)}, merged from every shard`
   say(line)
   writeSummary(

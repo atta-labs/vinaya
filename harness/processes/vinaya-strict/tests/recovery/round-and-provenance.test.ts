@@ -148,6 +148,64 @@ test('a fresh publication context settles the started effect at its original rou
   }
 })
 
+test('before anything of the branch runs is judged, a leg killed after a push was sent settles it and is not refused', async () => {
+  const runtimeRoot = mkdtempSync(join(tmpdir(), 'publication-settled-protected-'))
+  try {
+    await withPublicationLaunch(runtimeRoot, 'claude', async () => {
+      const world = makeWorld()
+      let lost = true
+      let pushes = 0
+      let untracked: string[] = []
+      const transport: EnginePublication = {
+        remoteUrl: 'https://github.com/controller/repo.git',
+        readHead: () => {
+          if (lost && pushes > 0) throw new Error('remote unavailable')
+          return world.remote
+        },
+        push: (input, trace) => {
+          pushes++
+          writeFileSync(trace, passedPushHookTrace())
+          world.remote = input.sha
+          if (lost) throw new Error('push acknowledgement lost')
+        }
+      }
+      const publish = () => {
+        const state = createLivePublicationState(BASE)
+        state.turnPreHead = world.head
+        return createLiveDeveloperContext({
+          d: fakeDeps(world),
+          task: 8,
+          branch: BRANCH,
+          repo: null,
+          worktree: '/worktree',
+          runtimeRoot,
+          loopLogPath: join(runtimeRoot, 'driver.log'),
+          state,
+          agent: 'claude',
+          round: () => 1,
+          enginePublication: transport,
+          helpers: {
+            ownChangesRangeBase: (_worktree, base) => base,
+            defaultGitWorktreeUntrackedPaths: () => untracked,
+            worktreeCheckEnv: () => ({})
+          }
+        }).publishChanges('Fix(engine): Settle after a killed leg')
+      }
+      expect(await publish()).toMatchObject({ ok: false, error: { effectState: 'uncertain' } })
+      // The lost leg leaves a protected file in the worktree; the next leg only settles the push already sent.
+      lost = false
+      untracked = ['.vinaya/hooks/left-behind']
+      expect(await publish()).toMatchObject({ ok: true, result: { pushedHead: 'commit-1' } })
+      expect(pushes).toBe(1)
+      // With nothing left to settle, the same file is refused.
+      expect(await publish()).toMatchObject({ ok: false, error: { check: 'protected-path' } })
+      expect(world.commits).toHaveLength(1)
+    })
+  } finally {
+    rmSync(runtimeRoot, { recursive: true, force: true })
+  }
+})
+
 test('a push that failed before its pre-push hook started is pushed again after a restart, never refused', async () => {
   const runtimeRoot = mkdtempSync(join(tmpdir(), 'publication-unstarted-'))
   try {

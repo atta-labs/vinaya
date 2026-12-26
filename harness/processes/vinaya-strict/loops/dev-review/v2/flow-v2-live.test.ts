@@ -77,6 +77,7 @@ import {
   withV2DevTools
 } from './flow-v2-live'
 import { acquireRoundTestLock, ROUND_TEST_FILE_CONCURRENCY } from './round-test-lock'
+import { runWaitPath } from '../run-control/run-wait'
 import {
   repairDeveloperPlan,
   toolPlanRepairCovers,
@@ -569,6 +570,61 @@ describe('withV2DevTools', () => {
     expect(await tools.runChecks()).toEqual({ ok: true, result: { passed: true, output: 'local' } })
     expect(seen).toEqual([{ BRANCH: 'task/issue-1', PR_BODY: 'Closes #1' }])
   })
+
+  for (const agent of ['claude', 'codex'] as const) {
+    for (const named of [false, true]) {
+      test(`${agent}: run_checks judges a protected change before anything of the branch runs, folder ${named ? 'named' : 'unnamed'}`, async () => {
+        const dir = repo()
+        const world = makeWorld({
+          changed: ['.vinaya/hooks/pre-commit'],
+          ...(named ? { surface: { in: ['.vinaya/hooks/**'], out: [] } } : {})
+        })
+        const context = createLiveDeveloperContext({
+          d: fakeDeps(world),
+          task: 8,
+          branch: BRANCH,
+          repo: null,
+          worktree: '/worktree',
+          runtimeRoot: join(dir, 'run'),
+          loopLogPath: join(dir, 'driver.log'),
+          state: createLivePublicationState(BASE),
+          agent,
+          round: () => 1,
+          helpers: {
+            ownChangesRangeBase: (_worktree, base) => base,
+            defaultGitWorktreeUntrackedPaths: () => [],
+            worktreeCheckEnv: () => ({})
+          }
+        })
+        const started: string[] = []
+        const tools = withV2DevTools(context, {
+          worktreePath: dir,
+          runId: 'run-1',
+          branch: BRANCH,
+          store: stagedPullRequestStore(join(dir, 'run')),
+          findOpenPullRequest: () => null,
+          onStoragePush: () => {},
+          runLocalChecks: () => {
+            started.push('local checks')
+            return { passed: true, output: 'local' }
+          }
+        })
+        const result = await tools.runChecks()
+        if (named) {
+          expect(result).toEqual({ ok: true, result: { passed: true, output: 'local' } })
+          expect(started).toEqual(['local checks'])
+          return
+        }
+        expect(result).toMatchObject({ ok: false, error: { check: 'protected-path' } })
+        if (!result.ok) {
+          expect(result.error.output).toContain('- `.vinaya/hooks/pre-commit`')
+          expect(result.error.output).toContain('Restore each file as the default branch has it')
+          expect(result.error.output).toContain('widen_surface')
+        }
+        expect(started).toEqual([])
+      })
+    }
+  }
 
   test('a staged body the opening checks refuse is refused at once, and nothing is saved', async () => {
     const dir = repo()
@@ -3744,6 +3800,140 @@ if (failIn === 'any' || (failIn === 'base' && inBase) || (failIn === 'head' && !
     })
     expect(typeof functions.runRoundTests).toBe('function')
   })
+
+  describe('waiting for memory', () => {
+    const MINUTE = 60_000
+
+    /** A run on a clock that moves only when the lock sleeps; `available` is read at the clock's elapsed time. */
+    const waitingRun = async (available: (elapsedMs: number) => number, cfg: Adapter = {}) => {
+      const { dir, head } = repoWith({ selected: ['a.test.ts'], result: { outcome: 'passed' }, ...cfg })
+      const start = Date.now()
+      let at = start
+      const logs: string[] = []
+      const limits: number[] = []
+      const shared = common(dir)
+      const result = await runRoundTestsLive({
+        ...shared,
+        head,
+        now: () => at,
+        deadlineMs: 20 * MINUTE,
+        startDeadline: (_fire, ms) => {
+          limits.push(ms)
+          return () => {}
+        },
+        log: (line) => logs.push(line),
+        lock: {
+          ...shared.lock,
+          pollMs: MINUTE,
+          sleep: async (ms) => {
+            at += ms
+          },
+          availableMemory: () => available(at - start) * 1024 ** 3
+        }
+      })
+      return { result, logs, limits, head }
+    }
+
+    test('after a wait of 25 minutes the tests have their full 20, and the log says both ends once', async () => {
+      const { result, logs, limits, head } = await waitingRun((elapsed) => (elapsed < 25 * MINUTE ? 1 : 6))
+      expect(result.outcome).toBe('passed')
+      expect(limits[0]).toBe(20 * MINUTE)
+      expect(logs.filter((line) => line.includes('memory'))).toEqual([
+        `round tests: waiting for memory at ${head.slice(0, 12)}: 1.0 GiB available, 2.0 GiB needed`,
+        `round tests: going on at ${head.slice(0, 12)}: there is enough memory after waiting 25m 0s`
+      ])
+    }, 30_000)
+
+    test('a wait of three hours goes on and the tests then pass', async () => {
+      const { result } = await waitingRun((elapsed) => (elapsed < 180 * MINUTE ? 0 : 6))
+      expect(result.outcome).toBe('passed')
+      expect(result.wallMs).toBeGreaterThanOrEqual(180 * MINUTE)
+    }, 30_000)
+
+    test('memory that runs short after the tests have started does not end them', async () => {
+      let reads = 0
+      const { result, logs } = await waitingRun(() => (reads++ === 0 ? 6 : 0), { groups: 2, groupMs: 100 })
+      expect(result.outcome).toBe('passed')
+      expect(logs.some((line) => line.includes('waiting for memory'))).toBe(false)
+    }, 30_000)
+
+    test('the run records its wait where status reads it, and removes the record however the wait ends', async () => {
+      for (const ending of ['memory', 'cancel'] as const) {
+        const { dir, head } = repoWith({ selectFails: true })
+        const root = fixtureDir('round-wait-')
+        const record = runWaitPath(root, 7)
+        const controller = new AbortController()
+        const shared = common(dir)
+        const seen: boolean[] = []
+        let reads = 0
+        await runRoundTestsLive({
+          ...shared,
+          head,
+          signal: controller.signal,
+          progress: { runDir: join(root, 'engine-runs', '7'), task: 7, logPath: join(root, 'loop.log') },
+          lock: {
+            ...shared.lock,
+            pollMs: 1,
+            availableMemory: () => {
+              if (reads++ === 0) return 0
+              seen.push(existsSync(record))
+              if (ending === 'cancel') controller.abort()
+              return 6 * 1024 ** 3
+            }
+          }
+        })
+        expect(seen[0]).toBe(true)
+        expect(existsSync(record)).toBe(false)
+      }
+    }, 30_000)
+
+    test('a cancel ends the wait and no test starts', async () => {
+      const events = join(fixtureDir('round-events-'), 'events.log')
+      const { dir, head } = repoWith({ selected: ['a.test.ts'], events })
+      const controller = new AbortController()
+      const shared = common(dir)
+      const result = await runRoundTestsLive({
+        ...shared,
+        head,
+        signal: controller.signal,
+        log: (line) => {
+          if (line.includes('waiting for memory')) controller.abort()
+        },
+        lock: { ...shared.lock, availableMemory: () => 0 }
+      })
+      expect(result).toMatchObject({ outcome: 'unavailable', stoppedBy: 'cancel' })
+      expect(existsSync(events)).toBe(false)
+    })
+  })
+
+  test('memory check of a real round: the live functions carry the reader, and no memory starts no test', async () => {
+    const events = join(fixtureDir('round-events-'), 'events.log')
+    const { dir, head } = repoWith({ selected: ['a.test.ts'], events, result: { outcome: 'passed' } })
+    const controller = new AbortController()
+    let reads = 0
+    const logs: string[] = []
+    const functions = liveV2Functions({
+      worktreePath: dir,
+      branch: 'task/issue-1',
+      store: stagedPullRequestStore(join(dir, '.git', 'run')),
+      findOpenPullRequest: () => null,
+      remoteHead: () => head,
+      openWithDeveloperTool: async () => ({ ok: false, error: { message: 'unused' } }) as never,
+      availableMemory: async () => {
+        reads++
+        return 0
+      },
+      log: (line) => {
+        logs.push(line)
+        if (line.includes('waiting for memory')) controller.abort()
+      }
+    })
+    const result = await functions.runRoundTests?.({ head, signal: controller.signal })
+    expect(result).toMatchObject({ outcome: 'unavailable', stoppedBy: 'cancel' })
+    expect(reads).toBeGreaterThan(0)
+    expect(logs.some((line) => line.includes('waiting for memory'))).toBe(true)
+    expect(existsSync(events)).toBe(false)
+  }, 30_000)
 })
 
 describe('classifying a failing round test file from its reruns', () => {

@@ -153,6 +153,30 @@ text, a missing or invalid `packages` object, or changes to fields outside
 a caller parser, changes to `bun.lockb`, `package-lock.json`,
 `pnpm-lock.yaml` or `yarn.lock` also select every recorded package reader.
 
+A record decides a test only while its entry can speak for the base. An entry
+cannot when it is:
+
+- **outdated** — a path the test read or listed changed between the record's
+  commit and the base (`record-input-changed`);
+- **incomplete** — the test read under `.git/` (`record-git-read`) or the tracer
+  cut a path short (`record-truncated-path`);
+- **earlier** — the test could not be recorded at the record's commit, so the
+  record holds the entry an earlier one had (`record-earlier`).
+
+The static rules then decide the test as they do without a record, and the plan
+names it under `records.fallbacks`. What the entry lists only adds: a change
+between the base and the head that reaches what it says the test read or listed
+adds a `recorded-read` reason beside the static ones. Two exceptions still leave
+an exactly read, modified file (not the test itself) out: a declared settled
+change, and changed exported names the test's imports never reach. The rules
+that rest on what happened during the recorded run (manifest dependency lists,
+unentered bodies) do not apply, and no stored pass is keyed by such an entry. A
+test with no entry at all, and every test when no record of the comparison
+commit is within reach, has the static rules only: nothing better is known.
+
+A reader from before entries of this kind added tests leaves a test with any
+`fallback` value, `earlier` included, to the static rules alone.
+
 On the record path a test whose reads include a changed file is left out, with
 a reason in the plan, in five independent ways. All five require a modified
 file that the test read directly. The test file itself always runs when changed.
@@ -506,7 +530,8 @@ npx test-selection --help
   `isReadRecord`), passed to `selectTests` as its `records` with
   `process.platform` as the platform. A test with a valid record is decided by
   what it read; every other test, and every test when the record's commit
-  cannot be compared with the base, by static selection.
+  cannot be compared with the base, by static selection, to which an outdated,
+  incomplete or earlier entry can still add (below).
 - `--fetch-record` — finds a read record itself and passes it as `--record`
   would. Given together with `--record` it is refused (exit 2). It needs the
   GitHub CLI `gh` on the `PATH`, a login or a `GH_TOKEN`, and, inside a
@@ -712,7 +737,8 @@ the record keeps per source file. The trace takes no `status=successful`
 filter, which would drop the failed lookups the record keeps; an open counts
 as successful when its printed result, on a `<... resumed>` line too, is a
 descriptor. Each process keeps its own working folder (`chdir`, `fchdir`),
-shared by its threads. A file whose run does not exit 0 gets no record, so its
+shared by its threads. A file whose run does not exit 0 gets no record of this run (a merge given
+`--earlier` may keep an older entry, which only adds), so its
 selection stays static, and the recorder logs the end of what that run printed
 right after the file's failure line: it reads the run's standard output and
 standard error as they come, keeps only the newest 40 lines, and cuts those to
@@ -733,6 +759,13 @@ Flags:
   `shard.json` and `read-record.json`) directly under `<dir>` into the record
   an unsharded run would have written; it refuses a missing, doubled or
   overlapping shard, and shards that do not attempt every test of the commit;
+- `--earlier <file>` — with `--merge`: an earlier record, normally the default
+  branch's last one. Each test this commit schedules and no shard could record
+  keeps the entry that record has for it, whatever its kind, with `fallback`
+  set to `earlier`. A test recorded here, and one the commit no longer has,
+  takes nothing. A missing, unreadable or foreign file (not a read record)
+  means no earlier record: the merge says so in one line and writes what it
+  writes without the flag;
 - `--only <test,test>` — record only these test files;
 - `--expect <test>=<path>` — fail unless the test's record reaches `path`;
 - `--summary <file>` — append a Markdown summary, such as
@@ -764,7 +797,8 @@ It writes `<out>/read-record.json`, one JSON document:
 ```
 
 A test entry may also hold `fallback` (`git-read`, with the `gitReaders` that
-read repository content under `.git/`, or `truncated-path`) and
+read repository content under `.git/`; `truncated-path`; or `earlier`, the
+entry a merge kept from an earlier record for a test it could not record) and
 `branchesOnPlatform`. A merge refuses shards whose records are of different
 versions. It exits 0 when it writes a record or prints help; 2 for a missing
 `--out`, a malformed `--shard`, a host that is not Linux or a missing

@@ -1,5 +1,6 @@
 import type { ComponentProps, ComponentType } from 'react'
 import { cn } from '../../lib/utils'
+import { ScoreBadgeLook } from '../score-badge'
 
 export type ScrollableTableProps = ComponentProps<'table'> & {
   /**
@@ -96,7 +97,10 @@ export function makeScrollableTable(InstalledTable: ComponentType<ComponentProps
             containerClassName
           )}
         >
-          <InstalledTable className={cn(tableVariants[variant], className)} {...props} />
+          {/* rows of bordered scores shout: in a table a score is a dot and its figure */}
+          <ScoreBadgeLook variant='plain'>
+            <InstalledTable className={cn(tableVariants[variant], className)} {...props} />
+          </ScoreBadgeLook>
         </div>
       </div>
     )

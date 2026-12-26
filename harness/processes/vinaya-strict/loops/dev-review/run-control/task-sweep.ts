@@ -537,7 +537,8 @@ async function listWorktreesAsync(): Promise<WorktreeListing> {
 }
 
 export async function worktreeHasUncommittedAsync(path: string): Promise<boolean> {
-  return (await shAsync('git', ['-C', path, 'status', '--porcelain'])) !== ''
+  // `dirty`: git starts nothing inside a repository the worktree holds, and still lists a new commit of one.
+  return (await shAsync('git', ['-C', path, 'status', '--porcelain', '--ignore-submodules=dirty'])) !== ''
 }
 
 export async function worktreeHasUnpushedCommitsAsync(path: string, prHeadSha: string | null): Promise<boolean> {

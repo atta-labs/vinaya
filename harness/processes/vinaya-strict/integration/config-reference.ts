@@ -894,7 +894,7 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     key: 'planning.reviewRoundLimit',
     type: 'number (optional, positive integer)',
     semantics: [
-      "How many independent review rounds a plan draft may spend before review stops and only the Principal decides. The count is kept with the stored draft of the tranche on this machine and is never reset: revising the draft, submitting it again or opening a new chat leaves the rounds spent as they were. After this many rounds without approval, `plan_review_start` is refused and `plan_review_status` shows the findings still open; `plan_review_decide` records the Principal's choice to allow one more round or to stop the plan.",
+      "How many independent review rounds in a row may bring no progress before review stops and only the Principal decides. A round that does not approve makes progress when it leaves fewer blocking findings open than every round since the last approval; the first round, and the first round after an approval, always do. A larger number allows more rounds in a row without progress, not more rounds in all, which have no maximum. The count of rounds spent is kept with the stored draft of the tranche on this machine and is never reset: revising the draft, submitting it again or opening a new chat leaves it as it was. Once review has stopped, `plan_review_start` is refused and `plan_review_status` shows the findings still open; `plan_review_decide` records the Principal's choice to allow one more round or to stop the plan.",
       'Absent → `2`.'
     ],
     example: `{ "planning": { "reviewRoundLimit": 2 } }`
@@ -959,6 +959,20 @@ export const CONFIG_REFERENCE: readonly ConfigField[] = [
     example: `{
   "prePush": {
     "requiredCi": { "workflow": ".github/workflows/ci.yml", "check": "Vinaya CI" }
+  }
+}`
+  },
+  {
+    key: 'prePush.roundTests',
+    type: "'change' (optional)",
+    semantics: [
+      "Chooses the smaller test plan for a review round in a self-hosting repository: of the tests the selection picks for the whole branch, a round keeps the test files the branch changed or added, those beside a changed file whose name starts with that file's name, the ones every push runs, the listed rule tests and any the caller names. The rest run only in the required check, which runs every test for a pull request whose base commit has this setting.",
+      'Needs `prePush.readyTests`, which hands the tests to that check; a configuration without it is refused, as is any other value. Read from the default branch only. Absent means a review round runs what it runs today.'
+    ],
+    example: `{
+  "prePush": {
+    "readyTests": { "mode": "ci", "workflow": ".github/workflows/ci.yml", "check": "Vinaya CI" },
+    "roundTests": "change"
   }
 }`
   },

@@ -8,6 +8,8 @@ This package is the component library every Vinaya web app builds from, with its
 
 How the public site looks, and which page pattern to reuse, is in [`apps/vinaya-portal/design/DESIGN.md`](../../apps/vinaya-portal/design/DESIGN.md). Read it before changing a showcase component, a frame or a material here.
 
+A change here can alter how the public site looks. When it does, follow [`.claude/rules/ui-look-first.md`](../../.claude/rules/ui-look-first.md): look at the live site first, and at the result rendered. For a showcase component, a frame or a material, also follow the `ui-design-page` skill, [`.agents/skills/ui-design-page/SKILL.md`](../../.agents/skills/ui-design-page/SKILL.md).
+
 Before routine UI work — before a hand-written class, a new component or a design plugin's type choices — read the `ui-use-library` skill, [`.agents/skills/ui-use-library/SKILL.md`](../../.agents/skills/ui-use-library/SKILL.md): its table names the library component and the props that express each routine need.
 
 A status is never drawn by hand: its icon, colour and word come from `STATUS_TABLE`, through `StatusMark`. A screen never says 'none' when it could not read: `StatePanel` has a state for loading, empty, failed, not found, partly read and disconnected.
