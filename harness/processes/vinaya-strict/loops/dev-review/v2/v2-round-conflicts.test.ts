@@ -305,6 +305,56 @@ for (const agent of AGENTS) {
   })
 }
 
+// The same re-entry when the one failed job only had no answer from the code host.
+const silentReentry = (extra: Scenario = {}) => {
+  const host = { clock: 0, asked: 0 }
+  const scenario = ciRedReentry({
+    // The published run saved its pull request's title and body.
+    setUp: (world) => {
+      world.commit(true)
+      world.staged = { title: 'Feat(sample): Do the thing', body: `Closes #${TASK}` }
+    },
+    failingRuns: [{ name: 'vinaya checks', id: 601 }],
+    failedWorkflowRunIds: () => [42],
+    silentJob: () => true,
+    ci: () => (host.asked > 0 ? 'green' : 'red'),
+    rerun: () => {
+      host.asked += 1
+    },
+    ciPolls: 8,
+    onPoll: () => {
+      host.clock += 30_000
+    },
+    v2: () => ({ wallNow: () => host.clock }),
+    ...extra
+  })
+  return scenario
+}
+
+for (const agent of AGENTS) {
+  describe(`a run that starts again on a silent red (${agent})`, () => {
+    test('no Developer turn is sent, and the required-CI wait asks for the rerun', async () => {
+      const observed = await runV2(
+        agent,
+        silentReentry({ readyTests: { mode: 'ci', workflow: '.github/workflows/ci.yml', check: 'Vinaya CI' } })
+      )
+      expect(observed.outcome).toBe('completed')
+      const [reconciled] = records(observed, 'reconcile-external-state')
+      expect(reconciled).toMatchObject({ number: PR })
+      expect(reconciled?.sendBack).toBeUndefined()
+      expect(observed.spawns.developer).toBe(0)
+      expect(observed.world.reruns).toEqual([42])
+    })
+
+    test('with no required check configured the Developer is sent as today', async () => {
+      const observed = await runV2(agent, silentReentry())
+      const [reconciled] = records(observed, 'reconcile-external-state')
+      expect(reconciled?.sendBack).toMatchObject({ kind: 'ci-red' })
+      expect(observed.spawns.developer).toBe(1)
+    })
+  })
+}
+
 test('an open pull request whose CI is not red attaches at the local checks, as before', async () => {
   const observed = await runV2('claude', ciRedReentry({ settledCi: 'pending' }))
   expect(observed.outcome).toBe('completed')

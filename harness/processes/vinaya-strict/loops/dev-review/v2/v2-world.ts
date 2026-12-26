@@ -75,6 +75,8 @@ interface Launch {
 /** The test files the fake ready push knows; a full selection runs all three. */
 export const ALL_TESTS = ['/repo/a.test.ts', '/repo/b.test.ts', '/repo/c.test.ts']
 
+type FailingRun = { name: string; id: number; detail?: string }
+
 export interface Scenario {
   /** Adds to the default branch's first commit, before the task's worktree is made; `git` commits as the world. */
   seedRepository?: (repo: string, git: (...args: string[]) => string) => void
@@ -92,9 +94,13 @@ export interface Scenario {
   /** Wall clock used by the version 2 actions. */
   now?: () => number
   /** The CI conclusions read once per approved head, in turn; the last repeats. Default green. */
-  ci?: Array<'green' | 'red' | 'pending'>
+  ci?: Array<'green' | 'red' | 'pending'> | (() => 'green' | 'red' | 'pending')
   /** The failed check runs a red CI read names; default none. */
-  failingRuns?: Array<{ name: string; id: number; detail?: string }>
+  failingRuns?: FailingRun[] | (() => FailingRun[])
+  /** Whether a failed job's log shows only the code host's silence; default no job's does. */
+  silentJob?: (jobId: number) => boolean
+  /** Runs at each gate poll's wait, so a test clock moves with the polls. */
+  onPoll?: () => void
   /**
    * The workflow run ids the ordinary reader finds failed on the head, given the ordinary CI reads so far; default none.
    * The first red read's own recovery reads them too, so a scenario answers none until the recheck's reads.
@@ -666,7 +672,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     fetchSourceRevision: () => 'revision',
     fetchCiConclusion: () => {
       const all = scenario.ci ?? ['green']
-      const conclusion = all[Math.min(world.ciReads, all.length - 1)] ?? 'green'
+      const conclusion = typeof all === 'function' ? all() : (all[Math.min(world.ciReads, all.length - 1)] ?? 'green')
       world.ciReads += 1
       world.bodyAtCiRead.push(world.body)
       return conclusion
@@ -685,7 +691,10 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       world.reruns.push(runId)
       scenario.rerun?.(runId, world.reruns.length)
     },
-    fetchFailingCheckRuns: () => (scenario.failingRuns ?? []).map((run) => ({ ...run, startedAt: null })),
+    fetchFailingCheckRuns: () => {
+      const runs = scenario.failingRuns ?? []
+      return (typeof runs === 'function' ? runs() : runs).map((run) => ({ ...run, startedAt: null }))
+    },
     fetchIssueRulingsAfterBrief: () => [],
     fetchRulings: () => [],
     fetchLoopHistory: () => ({
@@ -762,7 +771,11 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
     }
     if (scenario.clock) fresh.clock = scenario.clock
     // A mergeability the forge never resolves spends its poll budget at once.
-    fresh.gatePoll = { gatePollMaxAttempts: scenario.ciPolls ?? 2, gatePollIntervalMs: 0, sleep: async () => {} }
+    fresh.gatePoll = {
+      gatePollMaxAttempts: scenario.ciPolls ?? 2,
+      gatePollIntervalMs: 0,
+      sleep: async () => scenario.onPoll?.()
+    }
     // Version 2: the staged pull request, the ready push (selecting with the pre-push hook's own re-run rule) and
     // the opening, all fake; the local checks run the stand-in check command through the real step.
     fresh.flow = 'v2'
@@ -784,6 +797,7 @@ export async function runV2(agent: Agent, scenario: Scenario = {}): Promise<Obse
       },
       readUnconsumedSendBack: () => scenario.unconsumedSendBack?.(world) ?? null,
       readCheckExcerpt: (jobId) => scenario.jobExcerpts?.[jobId] ?? null,
+      readJobSilentHost: (jobId) => scenario.silentJob?.(jobId) ?? false,
       stagedPullRequest: () => world.staged,
       findOpenPullRequest: () => (world.prOpen && !scenario.pullRequestLookupFails?.(world) ? { number: PR } : null),
       ...(scenario.readyTests !== undefined

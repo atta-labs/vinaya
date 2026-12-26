@@ -24,11 +24,15 @@ import {
   MAX_FAILURE_EXCERPT_CHARS,
   MAX_FAILURE_EXCERPT_TOTAL_CHARS,
   readFailedCheckExcerpt,
+  readJobRedOnlyForSilentHost,
   renderFailureExcerpt,
   sanitizeForgeText
 } from '../run-control/pr-facts'
 import type { SelectionNote } from '@harness/kernel/gates/ring0-hooks/pre-push/pre-push-failed-tests'
-import { PROGRESS_SUMMARY_INTERVAL_MS } from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
+import {
+  ENGINE_RUNS_DIRNAME,
+  PROGRESS_SUMMARY_INTERVAL_MS
+} from '@harness/kernel/gates/ring0-hooks/pre-push/push-progress'
 import { manifestDigest } from '@harness/workflow/executing/code-reviewer/review-result'
 import {
   ADOPTER_TEST_RUNNER,
@@ -65,7 +69,8 @@ import {
 import { draftRerunsOf, draftRoundTests, type HeadWorkflows, promoteDraft } from './early-draft'
 import { readUnpushedWorkDetail } from '../driver/unpushed-work'
 import { spawnSync } from 'node:child_process'
-import { relative, resolve, sep } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { runGit } from './git-read-memo'
 
 import {
@@ -430,6 +435,8 @@ export interface V2Functions {
   runNamedTest?: (input: { cwd: string; file: string; name: string; timeoutMs: number }) => NamedTestRun
   /** One failed job's failure-naming log lines, at most `max` characters: null when its log cannot be read. Live: the full-log reader. */
   readCheckExcerpt?: (jobId: number, max: number) => string | null
+  /** Whether a failed job's log shows it is red only because the code host gave no answer. Live: the full-log reader. */
+  readJobSilentHost?: (jobId: number) => boolean
   /** Milliseconds since an arbitrary origin, for the time a step spends. */
   now?: () => number
   /** The wall clock the provider's own timestamps are compared against (the CI queue and execution bounds). */
@@ -1943,6 +1950,120 @@ export function requiredCiOwed(results: Results): { workflow: string; check: str
 const describeFailure = (failure: ClassifiedFailure): string =>
   `${failure.job} (job ${failure.jobId}${failure.step ? `, step "${failure.step}"` : ''}${failure.url ? `, ${failure.url}` : ''}${failure.diagnostic ? `: ${failure.diagnostic}` : ''})`
 
+/** A head's red that is only the code host's silence: its failed jobs, and the workflow runs to ask to run again. */
+type SilentRed = { jobs: { id: number; name: string }[]; runIds: number[] }
+
+/**
+ * Whether everything that failed on `head` is red only because the code host gave no answer; null makes it an ordinary
+ * red. Every failed job's own log must show it (`readJobSilentHost`). A failed workflow run has no log: it is covered
+ * only when it is one of the failed jobs' runs and had a failing job. `seen` keeps each job's answer, since a completed
+ * job's log never changes.
+ */
+function silentRedOn(task: TaskInput, fns: V2Functions, head: string, seen: Map<number, boolean>): SilentRed | null {
+  const failing = requiredRead(() => (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head)) ?? []
+  const jobs = failing.filter((run) => run.detail === undefined)
+  if (jobs.length === 0) return null
+  const read = fns.readJobSilentHost ?? ((jobId: number) => readJobRedOnlyForSilentHost(jobId))
+  for (const job of jobs) {
+    let silent = seen.get(job.id)
+    if (silent === undefined) {
+      silent = safeRead(() => read(job.id)) === true
+      seen.set(job.id, silent)
+    }
+    if (!silent) return null
+  }
+  const runIds =
+    requiredRead(() => (task.bound?.fetchFailedCheckWorkflowRunIds ?? fetchFailedCheckWorkflowRunIds)(head)) ?? []
+  const uncovered = failing.some(
+    (run) => run.detail !== undefined && (!runIds.includes(run.id) || run.detail.includes('with no failing job'))
+  )
+  if (uncovered || runIds.length === 0) return null
+  return { jobs: jobs.map((job) => ({ id: job.id, name: job.name })), runIds }
+}
+
+/** The wait before each rerun of a silent red, from when that red was first seen; its length is the most ever asked. */
+const SILENT_RERUN_WAITS_MS = [60_000, 180_000, 300_000] as const
+
+/** One rerun request of a silent red. `round` counts the reruns of its head; one rerun may name several runs. */
+type SilentRerun = { head: string; runId: number; checkRunIds: number[]; round: number; refused?: true }
+
+const silentRerunsPath = (task: TaskInput): string =>
+  join(task.runtimeDir, ENGINE_RUNS_DIRNAME, String(task.issueNumber), 'silent-reruns.json')
+
+/** The reruns asked so far, kept in the task's run folder; null when the file is there and cannot be read. */
+function readSilentReruns(task: TaskInput): SilentRerun[] | null {
+  const valid = (entry: SilentRerun) =>
+    typeof entry?.head === 'string' &&
+    typeof entry.runId === 'number' &&
+    typeof entry.round === 'number' &&
+    Array.isArray(entry.checkRunIds)
+  try {
+    const parsed = JSON.parse(readFileSync(silentRerunsPath(task), 'utf8')) as unknown
+    return Array.isArray(parsed) && (parsed as SilentRerun[]).every(valid) ? (parsed as SilentRerun[]) : null
+  } catch (error) {
+    return (error as { code?: string }).code === 'ENOENT' ? [] : null
+  }
+}
+
+function writeSilentReruns(task: TaskInput, requests: SilentRerun[]): void {
+  mkdirSync(dirname(silentRerunsPath(task)), { recursive: true })
+  writeFileSync(silentRerunsPath(task), JSON.stringify(requests), { mode: 0o600 })
+}
+
+/**
+ * The reruns of a silent red over one wait's polls: each call waits, asks the code host to run the failed jobs again,
+ * or says why the run must pause. A request is on disk before it is made, so a restarted driver goes on counting; it
+ * stays out of the ledger of the required check's own reruns.
+ */
+function silentRerunner(task: TaskInput, fns: V2Functions, head: string, wallNow: () => number) {
+  let firstSeen: { red: string; at: number } | null = null
+  return (silent: SilentRed): { waiting: string } | { pause: string } => {
+    const names = silent.jobs.map((job) => `${sanitizeForgeText(job.name, 200)} (job ${job.id})`).join(', ')
+    const what = `The check(s) ${names} on ${head}, workflow run(s) ${silent.runIds.join(', ')}, are red only because the code host gave no answer`
+    const requests = readSilentReruns(task)
+    if (requests === null)
+      return {
+        pause: `${what}, and the file of reruns already asked (${silentRerunsPath(task)}) cannot be read, so none is asked. No Developer turn was sent; repair the file or rerun the check yourself, then resume.`
+      }
+    const ofHead = requests.filter((request) => request.head === head)
+    const asked = new Set(ofHead.map((request) => request.round)).size
+    const checkRunIds = silent.jobs.map((job) => job.id).sort((a, b) => a - b)
+    // While a red check run is one a rerun was asked for, its failure is the old one and never that rerun's result.
+    if (ofHead.some((request) => !request.refused && request.checkRunIds.some((id) => checkRunIds.includes(id))))
+      return { waiting: `rerun ${asked} of the failed jobs on ${head} is not visible yet` }
+    const wait = SILENT_RERUN_WAITS_MS[asked]
+    if (wait === undefined)
+      return {
+        pause: `${what}, still after ${asked} reruns were asked. No Developer turn was sent; rerun the check once the code host answers, then resume.`
+      }
+    const red = checkRunIds.join(',')
+    if (firstSeen?.red !== red) firstSeen = { red, at: wallNow() }
+    if (wallNow() - firstSeen.at < wait) return { waiting: `${what}; rerun ${asked + 1} waits ${wait / 60_000} min` }
+    const round = asked + 1
+    const made: SilentRerun[] = []
+    for (const runId of silent.runIds) {
+      made.push({ head, runId, checkRunIds, round })
+      writeSilentReruns(task, [...requests, ...made])
+      fns.log?.(
+        `asking the code host to run the failed jobs of run ${runId} again on ${head} (rerun ${round} of ${SILENT_RERUN_WAITS_MS.length}), no answer from it in ${names}`
+      )
+      try {
+        ;(task.bound?.rerunFailedWorkflowJobs ?? rerunFailedWorkflowJobs)(runId)
+      } catch (error) {
+        writeSilentReruns(task, [...requests, ...made.map((request) => ({ ...request, refused: true as const }))])
+        const why = sanitizeForgeText(
+          (error instanceof Error ? error.message : String(error)).split('\n')[0] ?? '',
+          300
+        )
+        return {
+          pause: `${what}, and the code host refused to rerun run ${runId}: ${why}. Reruns asked: ${round}. No Developer turn was sent; rerun the check yourself, then resume.`
+        }
+      }
+    }
+    return { waiting: `rerun ${round} of the failed jobs on ${head} was asked` }
+  }
+}
+
 /**
  * The CI read of a head that owes a required check, whether its ready push deferred its selected tests or ran them locally (version 2 only). Polled within the gate poll
  * budget, each poll reads two things: the strict required-CI verdict (`readRequiredCi` — the configured workflow's
@@ -2147,6 +2268,8 @@ async function readRequiredCiStep(
     )
     return 'asked-now'
   }
+  const silentJobs = new Map<number, boolean>()
+  const rerunSilent = silentRerunner(task, fns, owed.head, wallNow)
   for (let attempt = 1; attempt <= poll.gatePollMaxAttempts; attempt++) {
     let view: RequiredCiView | null = null
     const read = fns.readRequiredCi!({ ...owed, now: wallNow() }, (seen) => {
@@ -2321,6 +2444,19 @@ async function readRequiredCiStep(
         `${strict.detail} (${strict.url ?? `job ${strict.jobId}`}); the ${strict.bound === 'queue' ? 'queue' : 'execution'} bound is not a code failure. No Developer turn was sent and nothing was rerun; resolve the runner, then resume — only a successful run on this head completes the task.`,
         { stalled: strict.bound, jobId: strict.jobId }
       )
+    const silent = generic === 'red' ? silentRedOn(task, fns, owed.head, silentJobs) : null
+    if (silent !== null) {
+      // Nothing a Developer could change: the code host is asked to run the failed jobs again.
+      const step = rerunSilent(silent)
+      if ('pause' in step) return pause(step.pause, {}, 'infrastructure', 'forge-unreadable')
+      last = step.waiting
+      if (!recheck && strict.state === 'pending') {
+        const conflict = conflictSendBack()
+        if (conflict !== null) return conflict
+      }
+      if (attempt < poll.gatePollMaxAttempts) await poll.sleep(poll.gatePollIntervalMs)
+      continue
+    }
     if (generic === 'red') {
       // Another required mechanical check failed: the ordinary CI send-back, with its failing checks.
       const failingRuns =
@@ -2595,7 +2731,8 @@ function reconcileSendBack(
  * under the every-run-completed rule (`fetchSettledCiConclusion`), never waited on. Red records the CI send-back —
  * each failing check by name and run, and the failure lines of each failed job — and routes to the Developer, so a
  * fresh run re-entering a pull request whose CI turned red after publication starts with the turn that fixes it.
- * Null when the head cannot be read or CI is not red: the run attaches as before.
+ * Null when the head cannot be read or CI is not red: the run attaches as before. Null too when the default branch names
+ * a required check and the red is only the code host's silence: the required-CI wait asks for the rerun.
  */
 function reconcileCiRed(
   task: TaskInput,
@@ -2607,6 +2744,8 @@ function reconcileCiRed(
   const conclusion = requiredRead(() => (task.bound?.fetchSettledCiConclusion ?? fetchSettledCiConclusion)(head))
   if (conclusion !== 'red') return null
   const fns = v2Of(task)
+  const policy = safeRead(() => (fns.requiredCiPolicy ? fns.requiredCiPolicy() : (fns.readyTestsPolicy?.() ?? null)))
+  if (policy && 'workflow' in policy && silentRedOn(task, fns, head, new Map()) !== null) return null
   const failingChecks =
     requiredRead(() =>
       (task.bound?.fetchFailingCheckRuns ?? fetchFailingCheckRuns)(head).map(describeFailingCheckRun)

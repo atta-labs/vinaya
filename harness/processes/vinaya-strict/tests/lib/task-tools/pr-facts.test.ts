@@ -3,6 +3,7 @@ import {
   extractFailureExcerpt,
   MAX_FAILURE_EXCERPT_CHARS,
   readFailedCheckExcerpt,
+  readJobRedOnlyForSilentHost,
   renderFailureExcerpt
 } from '@harness/workflow/loops/dev-review/run-control/pr-facts'
 import { failedCheckLogsOnHead } from '@harness/workflow/loops/dev-review/driver/developer-defaults'
@@ -329,5 +330,67 @@ describe('an unhandled error between tests', () => {
     expect(logs[0]?.logTail).toContain(`##[group]${group}:`)
     expect(logs[0]?.logTail).toContain("SyntaxError: Export named 'gone' not found in module")
     expect(logs[0]?.logTail).not.toContain('Quota: 12 of 100 used')
+  })
+})
+
+describe('a job red only because the code host was silent', () => {
+  const errorLine = (check: string, message: string, extra: Record<string, unknown> = {}) =>
+    stamp(JSON.stringify({ schema: 1, check, severity: 'error', message, agent_recovery_prompt: 'x', ...extra }))
+  const silent = () => errorLine('dispatch-readiness', 'dispatch-gate severity:infra — no answer.')
+  const finding = (check: string) => errorLine(check, 'a real finding')
+  const pending = () => errorLine('test-plan', 'an open item', { pending: true })
+  const failed = (check: string, mark = '') => stamp(`✗ ${check}: fail (7865ms)${mark}`)
+  const answer = (...lines: string[]) => readJobRedOnlyForSilentHost(1, () => lines.join('\n'))
+
+  test('yes when each blocking check has only infra errors, read from the whole job log with its times', () => {
+    const calls: string[][] = []
+    const log = [
+      silent(),
+      silent(),
+      stamp('✓ doc-claims: pass (10ms)'),
+      failed('dispatch-readiness'),
+      stamp('    error: repeated under the result line')
+    ]
+    const read = (args: string[]) => {
+      calls.push(args)
+      return log.join('\n')
+    }
+    expect(readJobRedOnlyForSilentHost(77, read)).toBe(true)
+    expect(calls[0]?.[1]).toContain('actions/jobs/77/logs')
+  })
+
+  test('yes with a red advisory check beside it', () => {
+    expect(answer(silent(), finding('prose'), failed('prose', ' — advisory'), failed('dispatch-readiness'))).toBe(true)
+  })
+
+  test('yes with a test-plan beside it whose errors are all pending', () => {
+    expect(answer(silent(), pending(), failed('test-plan'), failed('dispatch-readiness'))).toBe(true)
+  })
+
+  test('no when the only failed check is pending', () => {
+    expect(answer(pending(), failed('test-plan'))).toBe(false)
+  })
+
+  test('no for a second blocking check with a finding', () => {
+    expect(answer(silent(), finding('prose'), failed('dispatch-readiness'), failed('prose'))).toBe(false)
+  })
+
+  test('no for one check with one infra error and one finding', () => {
+    expect(answer(silent(), finding('dispatch-readiness'), failed('dispatch-readiness'))).toBe(false)
+  })
+
+  test('no for a blocking failed line without an error line', () => {
+    expect(answer(silent(), failed('dispatch-readiness'), failed('prose'))).toBe(false)
+  })
+
+  test('no for a log without result lines', () => {
+    expect(answer(silent(), stamp('##[error]Process completed with exit code 1.'))).toBe(false)
+  })
+
+  test('no for a log that cannot be read', () => {
+    const read = () => {
+      throw new Error('HTTP 502')
+    }
+    expect(readJobRedOnlyForSilentHost(1, read)).toBe(false)
   })
 })

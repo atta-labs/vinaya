@@ -34,6 +34,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
+import { stripVTControlCharacters } from 'node:util'
 import {
   extractCodeReviewVerdict,
   extractSecurityReviewVerdict
@@ -400,19 +401,81 @@ export function readFailedCheckExcerpt(
   max: number = MAX_FAILURE_EXCERPT_CHARS,
   read: GhRead = ghRead
 ): string | null {
+  const raw = readJobLog(jobId, read)
+  if (raw === null) return null
+  const excerpt = extractFailureExcerpt(raw, max)
+  return excerpt === '' ? null : excerpt
+}
+
+/** A GitHub Actions job's whole log, or null when it cannot be read. */
+function readJobLog(jobId: number, read: GhRead): string | null {
   const endpoint = `repos/{owner}/{repo}/actions/jobs/${jobId}/logs`
-  let raw: string
   try {
-    raw = read(['api', endpoint, '--allow-escape-sequences'])
+    return read(['api', endpoint, '--allow-escape-sequences'])
   } catch {
     try {
-      raw = read(['api', endpoint])
+      return read(['api', endpoint])
     } catch {
       return null
     }
   }
-  const excerpt = extractFailureExcerpt(raw, max)
-  return excerpt === '' ? null : excerpt
+}
+
+/** A check's result line that says it did not pass, as `vinaya check` prints it: `✗ <name>: <status> (<ms>ms)`. */
+const FAILED_CHECK_RESULT_LINE = /^✗ ([^\s:]+): /
+/** What the runner puts before each line of a job's log. */
+const RUNNER_LINE_PREFIX = /^\uFEFF?(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z )?/
+const HOST_SILENT_MARK = 'severity:infra'
+
+type LoggedCheckError = { check: string; severity: string; message: string; pending?: unknown }
+
+/** One of `vinaya check`'s JSON error lines, or null for any other line. */
+function loggedCheckError(line: string): LoggedCheckError | null {
+  if (!line.startsWith('{')) return null
+  try {
+    const parsed = JSON.parse(line) as Partial<LoggedCheckError> & { schema?: unknown }
+    return parsed.schema !== undefined &&
+      typeof parsed.check === 'string' &&
+      typeof parsed.severity === 'string' &&
+      typeof parsed.message === 'string'
+      ? (parsed as LoggedCheckError)
+      : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether a failed job's log shows it is red only because the code host gave no answer: at least one blocking check
+ * printed `✗`, and every one of them has at least one error line, all saying `severity:infra`. An advisory check, and
+ * one whose errors are all pending on a person, block nothing and are left out. The log is text the change under test
+ * can write, so a yes may only ever lead to a rerun or a pause, never to a pass.
+ */
+export function logShowsSilentHost(log: string): boolean {
+  const failed: { check: string; advisory: boolean }[] = []
+  const errors: LoggedCheckError[] = []
+  for (const raw of log.split('\n')) {
+    const line = stripVTControlCharacters(raw).replace(RUNNER_LINE_PREFIX, '').trimEnd()
+    const result = FAILED_CHECK_RESULT_LINE.exec(line)
+    if (result) failed.push({ check: result[1] ?? '', advisory: line.endsWith('— advisory') })
+    const error = loggedCheckError(line)
+    if (error?.severity === 'error') errors.push(error)
+  }
+  let blocking = 0
+  for (const { check, advisory } of failed) {
+    if (advisory) continue
+    const own = errors.filter((error) => error.check === check)
+    if (own.length > 0 && own.every((error) => error.pending === true)) continue
+    if (own.length === 0 || !own.every((error) => error.message.includes(HOST_SILENT_MARK))) return false
+    blocking++
+  }
+  return blocking > 0
+}
+
+/** `logShowsSilentHost` over the job's whole log, never a shortened excerpt; false when the log cannot be read. */
+export function readJobRedOnlyForSilentHost(jobId: number, read: GhRead = ghRead): boolean {
+  const log = readJobLog(jobId, read)
+  return log !== null && logShowsSilentHost(log)
 }
 
 /**
