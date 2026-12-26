@@ -179,40 +179,78 @@ jobs:
           # query matches that immutable display_title exactly.
           set -o pipefail
           RUN_TITLE="Vinaya Review Gate PR #$PR_NUMBER @ $HEAD_SHA"
-          # O7 (found live 2026-09-04): dropped `select(.status == "completed")`
-          # — two retriggers for the same head race the SAME required run
-          # (PR #401, PR #409: runs 33841069791/33841065139), and the loser's
-          # query landed while the winner's `gh run rerun` had already
-          # flipped the run to `in_progress`. Requiring `completed` made
-          # that run invisible to the loser entirely — not "already handled,
-          # skip", but "nothing matched, give up" — so when that in-flight
-          # attempt itself later failed, nothing retried it again and the
-          # gate stayed red until a hand rerun. Matching on title+event alone
-          # (any status) lets the loser find the SAME run mid-run and try
-          # `gh run rerun` on it too; the existing "declined (already
-          # queued)" fallback below already handles that outcome harmlessly
-          # — it is not a new failure mode, only a query that used to see
-          # nothing at all now sees the run and takes the same safe no-op.
-          RUN_ID=$(gh api --paginate \
-            "repos/${{ github.repository }}/actions/workflows/vinaya-review.yml/runs?event=pull_request_target&per_page=100" \
-            | jq -sr --arg title "$RUN_TITLE" '
-                [.[].workflow_runs[]
-                 | select(.display_title == $title)
-                 | select(.event == "pull_request_target")
-                 | select(.conclusion != "cancelled")
-                 | .id][0] // empty')
-          if [ -z "$RUN_ID" ]; then
-            echo "No completed, non-cancelled pull_request_target run of vinaya-review.yml for PR #$PR_NUMBER at $HEAD_SHA - nothing to re-run."
-            exit 0
-          fi
-          echo "Re-running vinaya-review.yml run $RUN_ID for PR #$PR_NUMBER at $HEAD_SHA"
+          # Prints "<id> <status> <conclusion> <created_at>" of the run with the
+          # highest id for this title, or nothing. $1 narrows the query. No run
+          # is left out for its state: two runs of one head cancel each other,
+          # so starting any run but the newest can leave the newest cancelled
+          # and the pull request blocked. A run already going is found too, and
+          # its start is declined.
+          newest_run() {
+            gh api --paginate \
+              "repos/${{ github.repository }}/actions/workflows/vinaya-review.yml/runs?event=pull_request_target&per_page=100$1" \
+              | jq -sr --arg title "$RUN_TITLE" '
+                  [.[].workflow_runs[]
+                   | select(.display_title == $title)
+                   | select(.event == "pull_request_target")]
+                  | max_by(.id) // empty
+                  | "\(.id) \(.status) \(.conclusion // "none") \(.created_at)"'
+          }
           # Two verdict comments landing together run two retriggers in
           # parallel (this workflow has no concurrency group, deliberately —
           # a queued retrigger is a delayed one). Both can select the same
-          # run, and the loser gets "already queued". That is the mechanism
+          # run, and the loser's start is declined. That is the mechanism
           # working, not a failure worth reddening the step over; a real
           # 403 or an expired run still surfaces in the log.
-          gh run rerun "$RUN_ID" --repo "${{ github.repository }}" || echo "rerun declined (already queued, or run too old) - the other verdict's retrigger covers it"
+          start_again() {
+            gh run rerun "$1" --repo "${{ github.repository }}" || echo "Run $1 could not be started again: rerun declined (already going, or too old)."
+          }
+          if ! NEWEST=$(newest_run); then
+            echo "::error::The list of vinaya-review.yml runs could not be read - nothing was started again."
+            exit 1
+          fi
+          if [ -z "$NEWEST" ]; then
+            echo "No pull_request_target run of vinaya-review.yml for PR #$PR_NUMBER at $HEAD_SHA - nothing to re-run."
+            exit 0
+          fi
+          read -r RUN_ID STATUS CONCLUSION CREATED <<< "$NEWEST"
+          echo "Re-running vinaya-review.yml run $RUN_ID for PR #$PR_NUMBER at $HEAD_SHA: it has the highest id of this head's runs (status $STATUS, conclusion $CONCLUSION)."
+          start_again "$RUN_ID"
+          # A run that began in the same seconds (an edit of the pull request's
+          # text) can be cancelled by the start above. Look again: at most six
+          # readings, and at most one more start.
+          # These readings ask only for runs created since the chosen one, which
+          # includes it and every newer run: paging the whole history each time
+          # would spend the job token's hourly request budget.
+          SINCE="&created=%3E%3D$CREATED"
+          for READING in 1 2 3 4 5 6; do
+            sleep 10
+            if ! NEWEST=$(newest_run "$SINCE"); then
+              echo "::warning::Reading $READING of 6: the list of vinaya-review.yml runs could not be read."
+              continue
+            fi
+            ID=""
+            read -r ID STATUS CONCLUSION _ <<< "$NEWEST" || true
+            if [ "$ID" = "$RUN_ID" ]; then
+              echo "Run $RUN_ID is still the newest - done."
+              exit 0
+            fi
+            if [ -z "$ID" ] || [ "$ID" -lt "$RUN_ID" ]; then
+              echo "Reading $READING of 6: the list does not show run $RUN_ID."
+              continue
+            fi
+            if [ "$STATUS" != "completed" ]; then
+              echo "Reading $READING of 6: a newer run $ID has appeared and has not ended (status $STATUS)."
+              continue
+            fi
+            if [ "$CONCLUSION" = "cancelled" ]; then
+              echo "Re-running run $ID: it is newer than run $RUN_ID and ended cancelled. This is the last start."
+              start_again "$ID"
+              exit 0
+            fi
+            echo "A newer run $ID ended with conclusion $CONCLUSION - leaving it alone."
+            exit 0
+          done
+          echo "::warning::Stopping after 6 readings without seeing how the newest run ended - nothing more is started."
       - name: Record the GraphQL budget at job end
         if: ${{ !cancelled() }}
         env:

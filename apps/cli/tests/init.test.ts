@@ -1008,14 +1008,14 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     expect(verdict).not.toContain('RUN_IDS')
     expect(verdict).toContain('set -o pipefail')
     expect(verdict).toContain('jq -sr')
-    expect(verdict).toContain('| .id][0] // empty')
+    expect(verdict).toContain('| max_by(.id) // empty')
     expect(verdict).not.toContain('| head -n 1')
     // pull_request_target's run SHA is the default-branch SHA, not the PR
     // head. The immutable run-name carries the PR/head identity instead.
     expect(verdict).toContain('gh api --paginate')
     expect(verdict).toContain('event=pull_request_target')
     expect(verdict).toContain('select(.display_title == $title)')
-    expect(verdict).toContain('select(.conclusion != "cancelled")')
+    expect(verdict).not.toContain('select(.conclusion != "cancelled")')
     expect(verdict).toContain('--arg title "$RUN_TITLE"')
     expect(verdict).not.toContain('gh run list')
     expect(verdict).not.toContain('--commit "$HEAD_SHA"')
@@ -1025,8 +1025,8 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     // testing the emitted text.
     // biome-ignore lint/suspicious/noTemplateCurlyInString: asserts emitted Actions syntax, not a JS template
     expect(verdict).toContain('HEAD_SHA: ${{ needs.evaluate.outputs.sha }}')
-    expect(verdict.indexOf('if [ -z "$HEAD_SHA" ]')).toBeLessThan(verdict.indexOf('RUN_ID=$(gh api --paginate'))
-    expect(verdict.indexOf('if [ -z "$PR_NUMBER" ]')).toBeLessThan(verdict.indexOf('RUN_ID=$(gh api --paginate'))
+    expect(verdict.indexOf('if [ -z "$HEAD_SHA" ]')).toBeLessThan(verdict.indexOf('NEWEST=$(newest_run)'))
+    expect(verdict.indexOf('if [ -z "$PR_NUMBER" ]')).toBeLessThan(verdict.indexOf('NEWEST=$(newest_run)'))
   })
 
   it('the retrigger lookup never requires status == "completed" — a concurrent retrigger racing an in-flight rerun must still find it (O7, PRs #401/#409)', async () => {
@@ -1041,7 +1041,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     expect(verdict).not.toContain('| select(.status == "completed")')
     expect(verdict).toContain('select(.display_title == $title)')
     expect(verdict).toContain('select(.event == "pull_request_target")')
-    expect(verdict).toContain('select(.conclusion != "cancelled")')
+    expect(verdict).not.toContain('select(.conclusion != "cancelled")')
   })
 
   it('the verdict retrigger fires on BOTH verdicts — the gate must close, not only open', async () => {
@@ -1062,7 +1062,7 @@ describe('generated workflows: published vs vendored invocation (atta-labs/attal
     // Outputs can still be empty when Resolve PR head fails; both immutable
     // run-name components must be guarded before querying all workflow runs.
     expect(verdict).toContain('if [ -z "$PR_NUMBER" ]')
-    expect(verdict.indexOf('if [ -z "$PR_NUMBER" ]')).toBeLessThan(verdict.indexOf('RUN_ID=$(gh api --paginate'))
+    expect(verdict.indexOf('if [ -z "$PR_NUMBER" ]')).toBeLessThan(verdict.indexOf('NEWEST=$(newest_run)'))
   })
 
   it('ordinary adopter: gains the credential opt-out, and no vendored token', async () => {
@@ -2963,7 +2963,7 @@ describe('onboarding notes: correct groups and per-vendor wording (PR #279 revie
       ciSetup: config.ci?.setup ?? null,
       agents: new Set<AgentVendor>()
     })
-    for (const path of [CHECKS_WORKFLOW_PATH, REVIEW_WORKFLOW_PATH]) {
+    for (const path of [CHECKS_WORKFLOW_PATH, REVIEW_WORKFLOW_PATH, REVIEW_VERDICT_WORKFLOW_PATH]) {
       const op = ops.find((o) => o.kind === 'create-file' && o.path === path)
       expect(op?.kind === 'create-file' ? op.content : '').toBe(readFileSync(join(repoRoot, path), 'utf-8'))
     }
