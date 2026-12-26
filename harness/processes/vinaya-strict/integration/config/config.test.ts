@@ -2065,6 +2065,21 @@ describe('prePush.roundTests', () => {
       expect(VinayaConfigSchema.safeParse({ prePush: { readyTests, roundTests } }).success).toBe(false)
   })
 
+  it('this repository runs small test rounds, with its tests handed to the required check', () => {
+    const raw = JSON.parse(
+      readFileSync(join(import.meta.dir, '..', '..', '..', '..', '..', 'vinaya.config.json'), 'utf-8')
+    )
+    const parsed = VinayaConfigSchema.safeParse(raw)
+    expect(parsed.success).toBe(true)
+    if (!parsed.success) return
+    expect(resolveRoundTests(parsed.data)).toBe('change')
+    expect(parsed.data.prePush?.readyTests).toEqual({
+      mode: 'ci',
+      workflow: '.github/workflows/ci.yml',
+      check: 'Vinaya CI'
+    })
+  })
+
   it('reads an absent setting as the round that runs today', () => {
     expect(resolveRoundTests(null)).toBe('selection')
     for (const config of [{}, { prePush: {} }, { prePush: { readyTests } }]) {
