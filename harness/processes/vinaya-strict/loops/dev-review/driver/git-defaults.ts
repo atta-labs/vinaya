@@ -19,7 +19,7 @@ import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { firstErrorLine, openMergeFilesInConflict } from '../actions/live-developer-context.js'
 import { agentOwnConfigSubpaths } from '@harness/kernel/adapters/agents/own-config-paths.js'
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync, readlinkSync } from 'node:fs'
 
 export function defaultGitIsAncestor(ancestor: string, descendant: string): boolean {
   try {
@@ -393,6 +393,54 @@ export function treeEntriesAt(
     entries.set(record.slice(tab + 1), `${mode} ${object}`)
   }
   return entries
+}
+
+/**
+ * The paths the worktree holds otherwise than the last commit: changed, staged or not, and untracked. `null` when git
+ * cannot answer.
+ */
+export function uncommittedPaths(worktreePath: string): string[] | null {
+  const listings = [
+    ['diff', '--name-only', '--no-renames', '-z', 'HEAD'],
+    ['ls-files', '--others', '--exclude-standard', '-z']
+  ]
+  try {
+    return listings.flatMap((args) =>
+      execFileSync('git', ['-C', worktreePath, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+        .split('\0')
+        .filter((path) => path.length > 0)
+    )
+  } catch {
+    return null
+  }
+}
+
+/** The `<mode> <object>` git would record for the worktree's `path`: `null` when absent, `undefined` when unreadable. */
+function worktreeEntry(worktreePath: string, path: string): string | null | undefined {
+  const file = join(worktreePath, path)
+  const hash = (args: string[], input?: string): string =>
+    execFileSync('git', ['-C', worktreePath, 'hash-object', ...args], {
+      encoding: 'utf8',
+      ...(input === undefined ? {} : { input }),
+      stdio: ['pipe', 'pipe', 'pipe']
+    }).trim()
+  try {
+    const stat = lstatSync(file)
+    if (stat.isSymbolicLink()) return `120000 ${hash(['--stdin'], readlinkSync(file))}`
+    if (!stat.isFile()) return undefined
+    return `${stat.mode & 0o100 ? '100755' : '100644'} ${hash(['--', path])}`
+  } catch (err) {
+    const code = (err as { code?: string }).code
+    return code === 'ENOENT' || code === 'ENOTDIR' ? null : undefined
+  }
+}
+
+/** The paths among `paths` the worktree holds exactly as `commit` does, absence included. None when git cannot answer. */
+export function worktreePathsAsAt(worktreePath: string, commit: string, paths: readonly string[]): string[] {
+  if (paths.length === 0) return []
+  const entries = treeEntriesAt(worktreePath, commit, paths)
+  if (entries === null) return []
+  return paths.filter((path) => worktreeEntry(worktreePath, path) === (entries.get(path) ?? null))
 }
 
 /**

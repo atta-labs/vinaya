@@ -319,7 +319,7 @@ test('a supervisor that dies before its child registers cannot leave live setup 
   expect(readFileSync(marker, 'utf8')).toBe('held')
   expect(readDriverLock(runtime, 7)).toMatchObject({ pid, token: 'startup' })
 })
-import { stagedPullRequestStore } from '../loops/dev-review/v2/flow-v2-live'
+import { stagedPullRequestStore, withV2DevTools } from '../loops/dev-review/v2/flow-v2-live'
 import { ENGINE_FORGE_RETRY_MAX_ATTEMPTS } from '../loops/dev-review/driver/stop-decision'
 import { VINAYA_LAUNCHED_ROLES } from '../integration/policies/launched-roles'
 import { createDispatchCapabilityTable } from '@harness/kernel/tools/host/dev-tools-host'
@@ -2425,7 +2425,7 @@ describe('the Engine builds its Developer context from the shared live context',
     expect(live.changedProtectedPaths()).toContain(control)
   })
 
-  test('a protected path the Surface does not name is refused by the Broker, leaving the work committed', async () => {
+  test('a protected path the Surface does not name is refused before anything is committed', async () => {
     const world = makeWorld({ changed: [OWN, WORKFLOW] })
     const { live, runtimeDir } = liveContext(world)
     world.push = brokerPush(() => runtimeDir)
@@ -2433,8 +2433,39 @@ describe('the Engine builds its Developer context from the shared live context',
     const result = await live.context.publishChanges(HEADER)
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.output).toContain('protected administrative policy path')
-    expect(world.commits).toEqual([HEADER])
+    expect(world.commits).toEqual([])
     expect(world.remote).toBe('head-0')
+  })
+
+  test('before anything of the branch runs: the check call with no pull request open asks the Engine context', async () => {
+    const world = makeWorld({ changed: [OWN, '.vinaya/hooks/pre-commit'] })
+    const started: string[] = []
+    const { live, runtimeDir } = liveContext(world, {
+      buildVendoredCliIfMissing: () => {
+        started.push('build')
+      },
+      runWorktreeChecks: async () => {
+        started.push('checks')
+        return { passed: true, output: '' }
+      }
+    })
+    await live.beginTurn()
+    const tools = withV2DevTools(live.context, {
+      worktreePath: runtimeDir,
+      runId: 'run-1',
+      branch: BRANCH,
+      store: stagedPullRequestStore(join(runtimeDir, 'v2')),
+      findOpenPullRequest: () => null,
+      onStoragePush: () => {},
+      runLocalChecks: () => {
+        started.push('local checks')
+        return { passed: true, output: '' }
+      }
+    })
+    const result = await tools.runChecks()
+    expect(result).toMatchObject({ ok: false, error: { check: 'protected-path' } })
+    if (!result.ok) expect(result.error.output).toContain('- `.vinaya/hooks/pre-commit`')
+    expect(started).toEqual([])
   })
 
   test('a refused push leaves the work committed and unpushed, and the next Developer prompt quotes the refusal', async () => {

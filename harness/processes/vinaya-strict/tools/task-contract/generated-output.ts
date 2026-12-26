@@ -1256,6 +1256,8 @@ export type RestoreGeneratedOutputsInput = {
   paths: readonly string[]
   history?: GeneratedOutputHistory
   git?: (args: string[]) => string
+  /** `false` puts each path back in the worktree and the index and makes no commit: the caller's next commit holds it. */
+  commit?: boolean
 }
 
 export type RestoreGeneratedOutputsOutcome = { ok: true; restored: string[] } | { ok: false; reason: string }
@@ -1317,7 +1319,7 @@ export function restoreGeneratedOutputs(input: RestoreGeneratedOutputsInput): Re
       }
       restored.push(path)
     }
-    if (restored.length === 0) return { ok: true, restored }
+    if (restored.length === 0 || input.commit === false) return { ok: true, restored }
     if (git(['status', '--porcelain', '-z', '--', ...restored]).trim() !== '') {
       // The controller's own identity and no repository hook, as for the generated commit itself.
       git([

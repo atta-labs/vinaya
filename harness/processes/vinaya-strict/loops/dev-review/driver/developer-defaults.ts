@@ -4,6 +4,8 @@ import { isGitHubOutageText } from './round-assess.js'
 import type { VerdictObservation } from '@harness/workflow/tools/dev-review-policy/types'
 import type { recoverLoopState } from './pause-resume.js'
 import { detectVendoredVinaya } from '@harness/workflow/tools/self-host.js'
+import { LOG_FOLDER_ONLY_ENV } from '@harness/kernel/log/log-sink.js'
+import { RUNTIME_DIR_ENV_KEY, UNATTENDED_ENV_KEY } from '@harness/kernel/run-paths.js'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -115,11 +117,61 @@ export class PublicationRefusalPause extends Error {
   }
 }
 
+/**
+ * What the controller's own commit, and the build before it, read beyond the install's list: the files and names git
+ * takes its identity and configuration from, the names that attribute a hook's record to its task, and the marks that
+ * decide where that record goes. None holds a credential. git's inline `GIT_CONFIG_*` settings are left out, since a
+ * value there can hold one, and so is the SSH agent's socket, which can authenticate to the forge.
+ */
+const COMMIT_ENV_EXTRA_KEYS = [
+  'EMAIL',
+  'GIT_AUTHOR_NAME',
+  'GIT_AUTHOR_EMAIL',
+  'GIT_AUTHOR_DATE',
+  'GIT_COMMITTER_NAME',
+  'GIT_COMMITTER_EMAIL',
+  'GIT_COMMITTER_DATE',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_SYSTEM',
+  'GIT_CONFIG_NOSYSTEM',
+  'XDG_CONFIG_HOME',
+  'GNUPGHOME',
+  'VINAYA_ROLE',
+  'VINAYA_TASK',
+  'VINAYA_ROUND',
+  'VINAYA_RUN_ID',
+  'VINAYA_RUN',
+  'VINAYA_ATTEMPT',
+  'VINAYA_PARENT_EVENT',
+  'VINAYA_WORK_REF',
+  'VINAYA_FLOW',
+  'VINAYA_PR',
+  'VINAYA_REPO',
+  RUNTIME_DIR_ENV_KEY,
+  UNATTENDED_ENV_KEY,
+  LOG_FOLDER_ONLY_ENV
+] as const
+
+/**
+ * The environment of the controller's commit in a task's worktree and of the build before it: named keys only, never
+ * the controller's whole environment. Both run code of the branch (its hooks, its build script), so no credential the
+ * controller's process holds may be present. The home folder stays readable, so this is no sandbox.
+ */
+export function controllerCommitEnv(sourceEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = worktreeInstallEnv(sourceEnv)
+  for (const key of COMMIT_ENV_EXTRA_KEYS) {
+    const value = sourceEnv[key]
+    if (value !== undefined) env[key] = value
+  }
+  return env
+}
+
 export function defaultBuildVendoredCliIfMissing(worktreePath: string): void {
   const vendored = detectVendoredVinaya(worktreePath)
   if (vendored === null || existsSync(join(worktreePath, vendored.bin))) return
   const result = spawnSync('bun', ['run', '--cwd', vendored.dir, 'build'], {
     cwd: worktreePath,
+    env: controllerCommitEnv(),
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe']
   })
@@ -244,13 +296,21 @@ export function defaultInstallWorktreeDependencies(worktreePath: string): void {
 }
 
 export function defaultCommitWorktree(worktreePath: string, header: string): CommitWorktreeResult {
-  sh('git', ['-C', worktreePath, 'add', '-A'])
+  const env = controllerCommitEnv()
+  // `core.fsmonitor` names a program git starts when it reads the index; each command of the commit turns it off, and
+  // git hands the setting on to the git commands its hooks run.
+  const git = ['-c', 'core.fsmonitor=false', '-C', worktreePath]
+  try {
+    execFileSync('git', [...git, 'add', '-A'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  } finally {
+    clearGitReadMemo('git add')
+  }
   const traceDir = mkdtempSync(join(tmpdir(), 'vinaya-commit-trace-'))
   const tracePath = join(traceDir, 'trace.jsonl')
   try {
-    execFileSync('git', ['-C', worktreePath, 'commit', '-m', header], {
+    execFileSync('git', [...git, 'commit', '-m', header], {
       encoding: 'utf8',
-      env: { ...process.env, GIT_TRACE2_EVENT: tracePath },
+      env: { ...env, GIT_TRACE2_EVENT: tracePath },
       stdio: ['ignore', 'pipe', 'pipe']
     })
   } catch (err) {

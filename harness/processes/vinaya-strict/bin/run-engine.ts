@@ -371,6 +371,7 @@ import {
   publicationNeedsSettlement,
   resolvePublicationBase
 } from '../loops/dev-review/actions/live-developer-context'
+import type { DeveloperToolContext } from '../loops/dev-review/actions/developer-dev-tools-context'
 import {
   type EngineDeveloperOperations,
   engineDeveloperOperations
@@ -3772,7 +3773,7 @@ export function engineLiveDevToolsContext(input: {
   /** The controller's generated-output control; the real one over the default branch's own configuration unless a test supplies its own. */
   generatedOutputs?: GeneratedOutputControl
 }): {
-  context: DevToolContext
+  context: DeveloperToolContext
   beginTurn: () => Promise<DeveloperTurnStart>
   /** Closes this turn's launch record, completed, with the Developer's vendor session bound. */
   completeTurn: (resumeId: string | null) => void
@@ -3836,7 +3837,7 @@ export function engineLiveDevToolsContext(input: {
     const result = await recovery.publishChanges('Fix(engine): Settle interrupted publication')
     if (!result.ok) throw new Error(`could not settle the interrupted publication of ${head}: ${result.error.output}`)
   }
-  const buildTurnContext = (): DevToolContext => {
+  const buildTurnContext = (): DeveloperToolContext => {
     attribution = startTurnWriteAttribution(
       createWorkerBoundary(vinayaWorkerBoundaryPolicies()).protectedPathsForTurn({
         runtimeDir: input.runtimeDir,
@@ -3910,7 +3911,7 @@ export function engineLiveDevToolsContext(input: {
   }
   // Every Developer tool call the driver serves starts from an empty git read memo and reads around it: the agent
   // commits in the worktree beside it.
-  const context: DevToolContext = {
+  const context: DeveloperToolContext = {
     ...(input.repairPlan
       ? { repairPlan: () => servingDeveloperToolCall(() => attribution.driverToolCall(input.repairPlan!)) }
       : {}),
@@ -3920,6 +3921,7 @@ export function engineLiveDevToolsContext(input: {
     refreshEvidence: () => servingDeveloperToolCall(() => turn.refreshEvidence()),
     readPullRequest: () => servingDeveloperToolCall(() => turn.readPullRequest()),
     runChecks: () => servingDeveloperToolCall(() => turn.runChecks()),
+    protectedChangeRefusal: () => servingDeveloperToolCall(async () => (await turn.protectedChangeRefusal?.()) ?? null),
     fetchDocumentation: (request) => servingDeveloperToolCall(() => turn.fetchDocumentation(request))
   }
   return {

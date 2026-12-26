@@ -243,13 +243,22 @@ base.
 **A refused protected path tells the Developer the way on.** The protected
 administrative paths include the files that decide what an agent may do in a
 repository: `.claude/settings.json`, `.claude/hooks/`, `.codex/` and
-`.mcp.json`. When the Broker refuses a push for a protected path, on either
-agent, `publish_changes` returns a `policy_refusal` of the check
-`protected-path`: nothing is pushed, the work stays committed, and the text
-names every protected file the task changed that its Surface does not name and
-gives the two next steps — restore each file as the default branch has it and
-publish again, or end the turn with a request to widen the Surface that names
-it. Any other push failure outside the pre-push hook is still raised.
+`.mcp.json`, and the tracked git hook folder `.vinaya/hooks/`. When the
+worktree carries a protected change, committed or not, that the task's Surface
+does not name, `publish_changes` and `run_checks`, on either agent and with or
+without an open pull request, return a `policy_refusal` of the check
+`protected-path` before the controller builds, commits or runs a check for the
+call, so nothing of the branch has run for it: the text names every such file
+and gives the two next steps — restore each file as the default branch has it
+and publish again, or end the turn with a request to widen the Surface that
+names it. A file only the default branch moved, one a merge left open brings in
+as the merged commit has it, and a declared generated output are not refused;
+an ignored file in the hook folder is no change git reports, so it is not seen.
+A call that only settles a push already sent is not refused here. A hand edit
+of a generated output under the hook folder is put back before the commit. The
+Broker's refusal of a push stays behind this one and returns the same text,
+with the work committed and nothing pushed. Any other push failure outside the
+pre-push hook is still raised.
 Those agent settings are matched in any letter case, and the names of the
 folders that hold them (`.claude`, `.claude/hooks`, `.codex`) are protected
 too, covered only by a Surface entry for that folder or one above it. The
@@ -1427,7 +1436,7 @@ A second live proof, `task-tools result-proof --agent <claude|codex>` (`task-too
 <!-- VINAYA:CLAIM: harness/processes/vinaya-strict/integration/conformance/live-matrix/review-result-proof.ts contains:export async function reviewResultProofCommand( -->
 A third live proof, `task-tools review-result-proof --agent <claude|codex>` (`task-tools/review-result-proof.ts`), tests the same thing for the reviewers, which differ from the Developer: each session is fresh and never resumed, the code-reviewer and the security-reviewer run concurrently against one review-input manifest, the grants are narrow (Claude Code reviewers get `--tools Read,Glob,Grep`; Codex reviewers run with the dispatch's own argv, `--sandbox workspace-write`, confined by the staged worker-boundary policy home, whose read-only shell reads work; the prompt forbids creating, editing or deleting files), and no dev-tools server is registered. The result is the versioned `ReviewResult` of `review-result.ts`, keyed by `status`: `completed` (`role`, the `headSha` and `manifestDigest` it is bound to, `summary`, `findings` with the role's own severity, a required `file`, an optional `line` and `description`, and `objectiveResults`) or `blocked` (`role`, the same bindings, `summary` and a typed `blocker`). Reviewers have no `needs_ruling` status. The wire shape follows the Developer's: the union under one root key, `reviewResult`, with each optional field required but nullable. The agent's `role` decides nothing: the controller validates it, the head and the manifest digest against its own `ReviewBinding`, and refuses an objective id outside the brief, a severity outside the role's scale and a finding with no file; a finding with no line is accepted. A missing, malformed, stale, blocked, cancelled, context-exhausted, provider-errored or resumed run is recorded as no review, never approval, and a round keeps at most one accepted review per role. The proof runs a real round 2 as well as round 1: after round 1's concurrent pair it stages a new commit on the same base (`stageRoundTwo`), so round 2 has a head and a manifest round 1 never saw, runs both reviewers again concurrently on fresh sessions, and shows each round-1 result offered against round 2's binding refused as stale. It also tries to resume the round-1 code-reviewer's session: the production dispatcher's own check refuses it before any spawn (`isReviewerResume`), and the resumed session, run anyway outside the dispatcher, delivers a result the controller records as no review. The command uses the same schema, binding and classification as the loop's own reviewer dispatch ("One native reviewer result, no result files," below), and needs both vendors' subscription logins, so its live run is a person's, never a dispatched agent's.
 
-Each tool runs in the driver behind the gates publishing already has — `publish_changes` validates the commit header and the publication preconditions, then commits and pushes behind the protected-path and pre-push gates (a change under a protected administrative path passes the protected-path gate only when the `in:` globs of the task Issue's Surface cover it — the pre-push hook still runs on it); `open_pull_request`/`update_pull_request_body` validate the body first; every tool returns either a structured success (the pushed head, the PR number, the check results) or a structured refusal naming the failing check, its output and the fix (`createDeveloperDevToolContext`, `task-tools/developer-dev-tools-context.ts`). A refusal rides the MCP error channel so the agent reads a failed tool call and acts on it — it never pauses the loop. The context's forge-touching side effects are injected closures the in-process harness fakes, so a loop test drives the tool paths with every gate real and only the forge faked.
+Each tool runs in the driver behind the gates publishing already has — `publish_changes` validates the commit header and the publication preconditions; then, unless it only settles a push already sent, it answers the scope boundary after a ruling and then refuses a protected change the Surface does not name, both before it builds a missing command line; then it builds, scans for credentials, commits (the build and the commit with a short named environment, `isolation.md` §1) and pushes behind the protected-path and pre-push gates; `run_checks` asks the same protected-change judgement before it runs a check, with or without an open pull request (a change under a protected administrative path passes the protected-path gate only when the `in:` globs of the task Issue's Surface cover it — the pre-push hook still runs on it); `open_pull_request`/`update_pull_request_body` validate the body first; every tool returns either a structured success (the pushed head, the PR number, the check results) or a structured refusal naming the failing check, its output and the fix (`createDeveloperDevToolContext`, `task-tools/developer-dev-tools-context.ts`). A refusal rides the MCP error channel so the agent reads a failed tool call and acts on it — it never pauses the loop. The context's forge-touching side effects are injected closures the in-process harness fakes, so a loop test drives the tool paths with every gate real and only the forge faked.
 
 <!-- VINAYA:CLAIM: harness/kernel/tools/fetch-documentation.ts contains:const blocked = addresses.filter((a) => !isPublicAddress(a.address)) -->
 <!-- VINAYA:CLAIM: harness/kernel/tools/fetch-documentation.ts contains:host: target.address, -->

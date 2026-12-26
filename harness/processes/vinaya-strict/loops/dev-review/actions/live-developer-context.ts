@@ -38,13 +38,16 @@ import {
 } from '../driver/developer-dispatch.js'
 import { fastForwardedOntoDefaultTip, mergedMovedParent } from '../driver/developer-publication.js'
 import { resolveHead } from '../driver/gate-reading.js'
+import { ensureDefaultTipObject, gitOk, uncommittedPaths, worktreePathsAsAt } from '../driver/git-defaults.js'
+import { isHookFolderPath } from '@harness/workflow/tools/task-contract/protected-paths'
 import type { EngineDeveloperOperations, PushTaskBranchInput } from './engine-developer-operations.js'
 import { sourceReceiptsPath, sourceStoreDir, readRequiredSourceManifest } from '@harness/kernel/source-manifest.js'
-import { devToolError, type DevToolContext } from '@harness/kernel/tools/dev-tools-server.js'
+import { devToolError } from '@harness/kernel/tools/dev-tools-server.js'
 import { isGithubRateLimitError } from '@harness/kernel/adapters/code-host/github/github-rate-limit.js'
 import {
   createDeveloperDevToolContext,
   type DeveloperDevToolDeps,
+  type DeveloperToolContext,
   forgeOutageRefusal
 } from './developer-dev-tools-context.js'
 import { bodyErrorsAreOutage } from '../driver/round-assess.js'
@@ -159,6 +162,11 @@ export type GeneratedOutputControl = {
   verify: (head: string, onStep?: GeneratedOutputListener) => ReadonlySet<string>
   /** Every path the default branch's configuration declares as a generated output: the loop owns these paths. */
   outputPaths?: () => ReadonlySet<string>
+  /**
+   * Puts a Developer's edit to a declared output under the git hook folder back in the worktree and the index, making
+   * no commit: it runs before the Developer's commit, which would otherwise run the edited hook.
+   */
+  restoreHooksBeforeCommit?: (head: string) => RestoreGeneratedOutputsOutcome
   /** Puts a Developer's own edit to a declared output back (a new commit, never a rewrite) before `produce` runs. */
   restore?: (head: string) => RestoreGeneratedOutputsOutcome
 }
@@ -235,6 +243,16 @@ export function createGeneratedOutputControl(options: {
   const declaredPaths = (): Set<string> => new Set(Object.values(trustedConfig() ?? {}).flat())
   return {
     outputPaths: declaredPaths,
+    restoreHooksBeforeCommit: (head) => {
+      const paths = [...declaredPaths()].filter(isHookFolderPath)
+      const ref = trustedRef()
+      if (paths.length === 0 || ref === null) return { ok: true, restored: [] }
+      // With a merge open, the commit being merged is what the next commit starts those paths from.
+      const incoming = gitOk(options.worktree, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])
+      const base = mergeBaseOf(options.worktree, ref, incoming ?? head)
+      if (base === null) return { ok: true, restored: [] }
+      return restoreGeneratedOutputs({ worktree: options.worktree, base, head, paths, history, commit: false })
+    },
     restore: (head) => {
       const paths = declaredPaths()
       const ref = trustedRef()
@@ -332,7 +350,7 @@ export type LiveDeveloperContextParams = LivePublicationScope & {
   }
 }
 
-export function createLiveDeveloperContext(params: LiveDeveloperContextParams): DevToolContext {
+export function createLiveDeveloperContext(params: LiveDeveloperContextParams): DeveloperToolContext {
   const {
     d,
     task,
@@ -543,6 +561,98 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         vinayaProtectedPathPolicy().isProtected(normalizeTouchedPath(path)) &&
         !surfaceNamesProtectedPath(surface?.in ?? [], normalizeTouchedPath(path))
     )
+  const generatedOutputStop = (reason: string) => ({
+    ok: false as const,
+    error: devToolError(
+      'policy_refusal',
+      'same_attempt',
+      'not_started',
+      'generated-output',
+      reason,
+      'Your committed work is preserved and nothing was published. Report the stop; do not hand-edit the generated output.'
+    )
+  })
+  const unresolvedBase = () => ({
+    ok: false as const,
+    error: devToolError(
+      'dependency_unavailable',
+      'same_attempt',
+      'not_started',
+      'credential-scan',
+      'the branch base could not be resolved before publication',
+      'Restore the branch base and call publish_changes again.'
+    )
+  })
+  // The one refusal of a protected change the Surface does not name, whether it comes before the commit or from the
+  // Broker at the push.
+  const protectedPathRefusal = (
+    refusal: string,
+    files: readonly string[],
+    effectState: 'not_started' | 'not_committed'
+  ) => {
+    const text = [
+      refusal,
+      `Protected files this publication changes and the task's Surface does not name:\n${files.map((path) => `- \`${path}\``).join('\n')}`,
+      'Nothing was pushed. Do one of these:\n1. Restore each file as the default branch has it (delete a file the default branch does not have), then call publish_changes again.\n2. If the task cannot be done without the change, end the turn with a `needs_ruling` result whose decisions include `widen_surface`, naming each file.'
+    ].join('\n\n')
+    return {
+      ok: false as const,
+      error: devToolError(
+        'policy_refusal',
+        'same_attempt',
+        effectState,
+        'protected-path',
+        text,
+        'Restore the named files and call publish_changes again, or end the turn with a request to widen the Surface that names them.'
+      )
+    }
+  }
+  // The blocking paths that are no change of the task: what only the default branch moved, what a merge left open
+  // brings in as it is, and what a verified generated commit wrote.
+  const notTheTasksOwn = (blocking: readonly string[]): Set<string> => {
+    const exempt = new Set<string>()
+    const head = d.readWorktreeHead(worktree)
+    const tip = d.readDefaultBranchTip(defaultRemoteUrl)
+    // The commit of an open merge counts only when it is the default branch's own.
+    const mergeHead = mergeInProgress(worktree) ? gitOk(worktree, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']) : null
+    const incoming =
+      mergeHead !== null && d.readMergedDefaultCommit(worktree, null, defaultRemoteUrl)?.commit === mergeHead
+        ? mergeHead
+        : null
+    const dirty = new Set(uncommittedPaths(worktree) ?? d.readUnpushedWorkDetail(worktree).dirtyFiles)
+    const committed = incoming === null ? blocking.filter((path) => !dirty.has(path)) : []
+    if (head !== null && tip !== null && committed.length > 0) {
+      const classified = d.classifyAgainstDefaultTip(worktree, head, tip, committed, defaultRemoteUrl)
+      for (const path of [...(classified?.sameAsTip ?? []), ...(classified?.mainDrift ?? [])]) exempt.add(path)
+    }
+    // Every other path is judged by what the worktree holds now, not by the last commit.
+    const byContent = blocking.filter((path) => !committed.includes(path))
+    if (incoming !== null) for (const path of worktreePathsAsAt(worktree, incoming, byContent)) exempt.add(path)
+    if (tip !== null && byContent.length > 0 && ensureDefaultTipObject(worktree, tip, defaultRemoteUrl))
+      for (const path of worktreePathsAsAt(worktree, tip, byContent)) exempt.add(path)
+    // A control that declares its outputs has them exempted by name already, so no generator is rerun here.
+    const control = params.generatedOutputs
+    if (head !== null && control && !control.outputPaths && blocking.some((path) => !exempt.has(path)))
+      for (const path of control.verify(head, driverLogListener(loopLogPath)))
+        if (committed.includes(path)) exempt.add(path)
+    return exempt
+  }
+  // Asked before a call builds, commits or runs a check: a protected change of this worktree that the task's Surface
+  // does not name is refused while nothing of the branch has run. The refusal at the push stays behind it.
+  const protectedChangeRefusal = (rangeHead: string | null) => {
+    if (publicationRange(rangeHead).base === null) return unresolvedBase()
+    const surface = d.resolveTaskSurface ? d.resolveTaskSurface(task) : null
+    // A declared generated output is the loop's own: a Developer edit there is put back, not refused.
+    const declared = params.generatedOutputs?.outputPaths?.() ?? new Set<string>()
+    const blocking = blockingPaths(worktreeChangedPaths(rangeHead), surface).filter((path) => !declared.has(path))
+    if (blocking.length === 0) return null
+    const exempt = notTheTasksOwn(blocking)
+    const own = blocking.filter((path) => !exempt.has(path))
+    const first = own[0]
+    if (first === undefined) return null
+    const line = new ProtectedPathError(first, vinayaBrokerPolicies().roles.surfaceOwner).message
+    return protectedPathRefusal(line, own, 'not_started')
+  }
   // A main-drift rebase or lease push that could not land: nothing was
   // pushed, and the Developer is told to merge the default branch at that
   // tip, the same instruction a merge conflict carries.
@@ -588,24 +698,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
         )
       }
     }
-    if (push.protectedPath) {
-      const text = [
-        push.refusal,
-        `Protected files this publication changes and the task's Surface does not name:\n${protectedFiles.map((path) => `- \`${path}\``).join('\n')}`,
-        'Nothing was pushed. Do one of these:\n1. Restore each file as the default branch has it (delete a file the default branch does not have), then call publish_changes again.\n2. If the task cannot be done without the change, end the turn with a `needs_ruling` result whose decisions include `widen_surface`, naming each file.'
-      ].join('\n\n')
-      return {
-        ok: false as const,
-        error: devToolError(
-          'policy_refusal',
-          'same_attempt',
-          'not_committed',
-          'protected-path',
-          text,
-          'Restore the named files and call publish_changes again, or end the turn with a request to widen the Surface that names them.'
-        )
-      }
-    }
+    if (push.protectedPath) return protectedPathRefusal(push.refusal, protectedFiles, 'not_committed')
     if (!push.hook) throw new Error(`task branch push failed outside the pre-push hook: ${push.refusal}`)
     state.lastPushRefusal = push.refusal
     // The hook's own text decides it: a refusal that carries the code host's rate-limit wording waits for the reset
@@ -757,21 +850,21 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       // A landed push can already be at HEAD on re-entry. Use the task base for the gates
       // when settling its pending effect, so a match cannot make the checked range empty.
       const rangeHead = pending && headBefore === remoteHeadBefore ? null : remoteHeadBefore
+      // The Principal scope boundary: after a non-scope ruling continued the run, the next change may not reach
+      // outside the frozen task Surface. Checked before the commit, over every path the push would carry — dirty
+      // files and commits already made locally alike.
+      if (pending === null && params.readContinuation !== undefined) {
+        const refusal = scopeBoundaryRefusal(params.readContinuation, rangeHead)
+        if (refusal !== null) return refusal
+      }
+      // A push already sent is settled; anything else is judged before the build and the commit.
+      if (pending === null) {
+        const refusal = protectedChangeRefusal(rangeHead)
+        if (refusal !== null) return refusal
+      }
       if (unpushed.dirtyFiles.length > 0) d.buildVendoredCliIfMissing(worktree)
       const scanBase = publicationRange(rangeHead).base
-      if (scanBase === null) {
-        return {
-          ok: false,
-          error: devToolError(
-            'dependency_unavailable',
-            'same_attempt',
-            'not_started',
-            'credential-scan',
-            'the branch base could not be resolved before publication',
-            'Restore the branch base and call publish_changes again.'
-          )
-        }
-      }
+      if (scanBase === null) return unresolvedBase()
       const diff = d.gitWorktreeDiffText(worktree, scanBase)
       if (diff === null) {
         return {
@@ -800,17 +893,20 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           )
         }
       }
-      // The Principal scope boundary: after a non-scope ruling continued the run, the next change may not reach
-      // outside the frozen task Surface. Checked before the commit, over every path the push would carry — dirty
-      // files and commits already made locally alike.
-      if (pending === null && params.readContinuation !== undefined) {
-        const refusal = scopeBoundaryRefusal(params.readContinuation, rangeHead)
-        if (refusal !== null) return refusal
-      }
       // A merge of the default branch resolved to the branch's own content
       // leaves no dirty file but still needs its merge commit.
       const settling = pending !== null
-      const committing = !settling && (unpushed.dirtyFiles.length > 0 || mergeInProgress(worktree))
+      let committing = !settling && (unpushed.dirtyFiles.length > 0 || mergeInProgress(worktree))
+      let putBack: string[] = []
+      // A hand edit of a generated hook is put back before the commit, which would otherwise run it.
+      if (committing && headBefore !== null) {
+        const restored = params.generatedOutputs?.restoreHooksBeforeCommit?.(headBefore)
+        if (restored && !restored.ok) return generatedOutputStop(restored.reason)
+        if (restored?.ok && restored.restored.length > 0) {
+          putBack = restored.restored
+          committing = d.readUnpushedWorkDetail(worktree).dirtyFiles.length > 0 || mergeInProgress(worktree)
+        }
+      }
       if (committing) {
         const committed = d.commitWorktree(worktree, header)
         if (!committed.ok) {
@@ -831,7 +927,6 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       if (settling && developerHead !== headBefore)
         throw new Error('the local head moved during publication reconciliation')
       let intendedHead = developerHead
-      let putBack: string[] = []
       if (developerHead !== null && (developerHead !== remoteHeadBefore || settling)) {
         // A commit made by this tool remains valid work if the push hook
         // refuses. Remember it so the next call can retry that same head.
@@ -849,20 +944,10 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           let generatorInput: string = developerHead
           const restore = params.generatedOutputs.restore?.(developerHead)
           if (restore && !restore.ok) {
-            return {
-              ok: false,
-              error: devToolError(
-                'policy_refusal',
-                'same_attempt',
-                'not_started',
-                'generated-output',
-                restore.reason,
-                'Your committed work is preserved and nothing was published. Report the stop; do not hand-edit the generated output.'
-              )
-            }
+            return generatedOutputStop(restore.reason)
           }
           if (restore?.ok && restore.restored.length > 0) {
-            putBack = restore.restored
+            putBack = [...new Set([...putBack, ...restore.restored])]
             const restoredHead = d.readWorktreeHead(worktree)
             if (restoredHead !== null && restoredHead !== developerHead) {
               generatorInput = restoredHead
@@ -873,17 +958,7 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
           }
           const made = params.generatedOutputs.produce(generatorInput, driverLogListener(loopLogPath))
           if (!made.ok) {
-            return {
-              ok: false,
-              error: devToolError(
-                'policy_refusal',
-                'same_attempt',
-                'not_started',
-                'generated-output',
-                made.reason,
-                'Your committed work is preserved and nothing was published. Report the stop; do not hand-edit the generated output.'
-              )
-            }
+            return generatedOutputStop(made.reason)
           }
           const generatedHead = d.readWorktreeHead(worktree)
           if (generatedHead !== null && generatedHead !== generatorInput) {
@@ -1189,7 +1264,10 @@ export function createLiveDeveloperContext(params: LiveDeveloperContextParams): 
       ok: true,
       result: await d.readPrView({ branch, repo })
     }),
+    protectedChangeRefusal: async () => protectedChangeRefusal(safeRemoteHead()),
     runChecks: async () => {
+      const refusal = protectedChangeRefusal(safeRemoteHead())
+      if (refusal !== null) return refusal
       const pr = await d.readPrView({ branch, repo })
       const env = helpers.worktreeCheckEnv({
         branch,
@@ -1471,10 +1549,11 @@ export function installDependenciesOwedAfterMerge(
  * which a concurrent worker write is attributed to the driver.
  */
 export function attributeDriverToolCalls(
-  context: DevToolContext,
+  context: DeveloperToolContext,
   driverToolCall: <T>(call: () => Promise<T>) => Promise<T>
-): DevToolContext {
+): DeveloperToolContext {
   return {
+    ...(context.protectedChangeRefusal ? { protectedChangeRefusal: context.protectedChangeRefusal } : {}),
     publishChanges: (header) => driverToolCall(() => context.publishChanges(header)),
     openPullRequest: (title, body) => driverToolCall(() => context.openPullRequest(title, body)),
     updatePullRequestBody: (body) => driverToolCall(() => context.updatePullRequestBody(body)),
